@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"runtime"
@@ -170,9 +171,12 @@ func TestNullableSiblingRepeatTerminates(t *testing.T) {
 }
 
 // TestCompileRejectsZeroStepAndNullableCycles covers A3-04 (and the direct
-// Compile side of A3-01): predicate-only matching expressions and cyclic
+// Compile side of A3-01): zero-step matching expressions used where a step
+// would be indexed (capture/quantifier suffix or field prefix) and cyclic
 // repetition must be rejected with a bounded, source-located error instead
 // of indexing a missing step, hanging, or growing the pattern map forever.
+// A bare predicate-only pattern is accepted (FU-017), as in C;
+// TestZeroStepPatternCursorMatchesPerNode pins its execution result.
 func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 	lang := minimalTestLanguage()
 
@@ -186,7 +190,6 @@ func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 		{name: "predicate_only_question", source: `((#x?))?`, wantOffset: 0},
 		{name: "predicate_only_field", source: `key: ((#x?))`, wantOffset: uint32(strings.Index(`key: ((#x?))`, "(("))},
 		{name: "predicate_only_field_direct", source: `key: (#x?)`, wantOffset: 0},
-		{name: "predicate_only_top_level", source: `(#x?)`, wantOffset: 0},
 		{name: "nullable_single_plus", source: `((number)?)+`, wantOffset: uint32(strings.Index(`((number)?)+`, "+"))},
 		{name: "nullable_siblings_plus", source: `((number)? (string)?)+`, wantOffset: uint32(strings.Index(`((number)? (string)?)+`, "+"))},
 		{name: "predicate_only_alternation_arm_first", source: `[(#x?) (number)]`, wantOffset: 1},
@@ -212,6 +215,9 @@ func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 	}
 
 	valid := []string{
+		"(number) @x\n(#eq? @x \"1\")",
+		`((#x?))`,
+		`(#x?)`,
 		`((number)? (string)?)*`,
 		`((number) @n (#eq? @n "1"))`,
 		`((number) (string)?)+`,
@@ -232,6 +238,108 @@ func TestCompileRejectsZeroStepAndNullableCycles(t *testing.T) {
 				t.Fatalf("Compile(%q) returned nil query", source)
 			}
 		})
+	}
+}
+
+// TestLastChildAnchorAfterPredicateOnlyChild covers RF-2056a-1: pinned C
+// sets last_child_step_index unconditionally after step_index-- for a
+// child that emitted no step (C/query.c:2757-2808), so a trailing anchor
+// marks the last emitted step, not the previous child's first step.
+func TestLastChildAnchorAfterPredicateOnlyChild(t *testing.T) {
+	lang := minimalTestLanguage()
+	q, err := Compile(lang, `(document (array (pair)) (#x?) .)`)
+	if err != nil {
+		t.Fatalf("Compile trailing anchor after predicate-only child error = %v, want success", err)
+	}
+	var pairStep, arrayStep *queryStep
+	for i := range q.steps {
+		switch q.steps[i].symbol {
+		case 8: // pair, the innermost (c) analogue
+			pairStep = &q.steps[i]
+		case 7: // array, the (b) analogue
+			arrayStep = &q.steps[i]
+		}
+	}
+	if pairStep == nil || arrayStep == nil {
+		t.Fatalf("steps = %+v, want pair and array steps", q.steps)
+	}
+	if !pairStep.isLastChild {
+		t.Fatalf("pair step isLastChild = false, want true (C marks the last emitted step)")
+	}
+	if arrayStep.isLastChild {
+		t.Fatalf("array step isLastChild = true, want false (only the last child is marked)")
+	}
+
+	if _, err := Compile(lang, "(number)\n(document (#x?) .)"); err != nil {
+		t.Fatalf("Compile((number) then (document (#x?) .)) error = %v, want success", err)
+	}
+}
+
+// TestFindEpsilonCycleReportsCycleDirectly covers RF-2056a-5: the
+// nullable-cycle compile tests can also be rejected by the loop-back
+// guard with the same kind and offset, so findEpsilonCycle itself is
+// asserted here. Stubbing it to report no cycle must fail this test.
+func TestFindEpsilonCycleReportsCycleDirectly(t *testing.T) {
+	q := &Query{steps: []queryStep{
+		{alternativeIndex: 1},
+		{isPassThrough: true, alternativeIndex: 0},
+		{alternativeIndex: NoStep},
+	}}
+	closing, cyclic := q.findEpsilonCycle(0, len(q.steps))
+	if !cyclic {
+		t.Fatalf("findEpsilonCycle cyclic = false, want true for step0 -> step1 -> step0")
+	}
+	if closing != 1 {
+		t.Fatalf("findEpsilonCycle closing = %d, want 1 (the pass-through step whose edge loops back)", closing)
+	}
+
+	acyclic := &Query{steps: []queryStep{
+		{alternativeIndex: 1},
+		{alternativeIndex: NoStep},
+	}}
+	if _, cyclic := acyclic.findEpsilonCycle(0, len(acyclic.steps)); cyclic {
+		t.Fatalf("findEpsilonCycle cyclic = true for a forward-only graph, want false")
+	}
+}
+
+// TestZeroStepPatternCursorMatchesPerNode covers RF-2056a-4 (FU-017):
+// a bare predicate-only pattern has only the DONE step (symbol 0 =
+// wildcard, depth PATTERN_DONE_MARKER). Pinned C inserts it in the
+// pattern map and counts it as a wildcard root (C/query.c:3126-3133);
+// its cursor adds a state per node (C/query.c:4207-4222, default
+// max_start_depth UINT32_MAX at C/query.c:3447), stored start_depth
+// truncates to depth+1 (uint16_t at C/query.c:210, assigned at
+// C/query.c:3835), the depth check then skips consuming the node
+// (C/query.c:4263), and leaving the node finishes the pattern
+// (C/query.c:4085-4090). C therefore yields one capture-less match
+// per visible node; Go's cursor mirrors the same arithmetic.
+func TestZeroStepPatternCursorMatchesPerNode(t *testing.T) {
+	lang := minimalTestLanguage()
+	for _, source := range []string{`(#x?)`, `((#x?))`} {
+		q, err := Compile(lang, source)
+		if err != nil {
+			t.Fatalf("Compile(%q) error = %v, want success", source, err)
+		}
+		root := terminationTree(6, 1, 2)
+		cur := NewGenericCursor[*synthNode, *synthCursor]()
+		cur.Exec(q, newSynthCursor(lang, root), false)
+		matches := 0
+		for {
+			m, ok := cur.NextMatch()
+			if !ok {
+				break
+			}
+			matches++
+			if m.PatternIndex != 0 {
+				t.Fatalf("Compile(%q) match pattern index = %d, want 0", source, m.PatternIndex)
+			}
+			if len(m.Captures) != 0 {
+				t.Fatalf("Compile(%q) match captures = %d, want 0", source, len(m.Captures))
+			}
+		}
+		if matches != 3 {
+			t.Fatalf("Compile(%q) cursor matches = %d, want 3 (one per node: root + 2 children)", source, matches)
+		}
 	}
 }
 
@@ -457,9 +565,9 @@ func TestLowerAlternationPlusKeepsBaseLowering(t *testing.T) {
 }
 
 // TestCompileManyRepeatsAllocationGrowth covers RF-2022-3:
-// stepRangeHasZeroConsumptionPath must allocate relative to the repeated
-// range, not from step 0, so compiling 4x as many independent consuming
-// '+' patterns must not allocate quadratically.
+// findEpsilonCycle must allocate relative to the repeated range, not
+// from step 0, so compiling 4x as many independent consuming '+' patterns
+// must not allocate quadratically.
 func TestCompileManyRepeatsAllocationGrowth(t *testing.T) {
 	lang := minimalTestLanguage()
 	measure := func(n int) uint64 {
@@ -484,6 +592,45 @@ func TestCompileManyRepeatsAllocationGrowth(t *testing.T) {
 	}
 	if alloc4N >= 8*allocN {
 		t.Fatalf("allocations grew quadratically: 500 patterns = %d bytes, 2000 patterns = %d bytes (ratio %.2f, want < 8)", allocN, alloc4N, float64(alloc4N)/float64(allocN))
+	}
+}
+
+// FU-126: capture quantifier tracking must grow amortized, not by an
+// exact-size slice per capture, so compiling 4x as many captures in one
+// pattern must not allocate quadratically.
+func TestCompileManyCapturesAllocationGrowth(t *testing.T) {
+	lang := minimalTestLanguage()
+	measure := func(n int) uint64 {
+		t.Helper()
+		var b strings.Builder
+		b.WriteString("((")
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteString(" ")
+			}
+			fmt.Fprintf(&b, "(number) @c%d", i)
+		}
+		b.WriteString("))")
+		source := b.String()
+		if _, err := Compile(lang, source); err != nil {
+			t.Fatalf("warmup Compile(%d captures) error = %v", n, err)
+		}
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if _, err := Compile(lang, source); err != nil {
+			t.Fatalf("Compile(%d captures) error = %v", n, err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	allocN := measure(500)
+	alloc4N := measure(2000)
+	if allocN == 0 {
+		t.Fatalf("allocations for 500 captures = 0, want positive")
+	}
+	if alloc4N >= 8*allocN {
+		t.Fatalf("allocations grew quadratically: 500 captures = %d bytes, 2000 captures = %d bytes (ratio %.2f, want < 8)", allocN, alloc4N, float64(alloc4N)/float64(allocN))
 	}
 }
 
@@ -550,8 +697,15 @@ func TestCompileNestedAlternationAllocationGrowth(t *testing.T) {
 	}
 	t.Run("nullable nested repeat rejected", func(t *testing.T) {
 		source := build(3, 4, true) + "+"
-		if _, err := Compile(lang, source); err == nil || err.Kind != ErrorStructure {
-			t.Fatalf("Compile(nullable nested +) error = %v, want structure error", err)
+		res := compileWithTerminationTimeout(lang, source)
+		if res.panicVal != nil {
+			t.Fatalf("Compile(nullable nested +) panicked or timed out: %v", res.panicVal)
+		}
+		if res.err == nil || res.err.Kind != ErrorStructure {
+			t.Fatalf("Compile(nullable nested +) error = %v, want structure error", res.err)
+		}
+		if want := uint32(strings.LastIndex(source, "+")); res.err.Offset != want {
+			t.Fatalf("Compile(nullable nested +) error offset = %d, want %d (kind %s)", res.err.Offset, want, res.err.Kind)
 		}
 	})
 	t.Run("consuming nested repeat accepted", func(t *testing.T) {

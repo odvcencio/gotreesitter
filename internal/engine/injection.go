@@ -258,6 +258,27 @@ func injectionTransferredTrees(oldResult *InjectionResult) map[*Tree]struct{} {
 	return set
 }
 
+// injectionParseRuntimeHook, when non-nil, is called with the parse
+// runtime of each fresh tree InjectionParser.Parse builds (the parent
+// tree and injected child trees). It is a test-only observation point:
+// production code never sets it. Tests use it to record directly which
+// runtimes a parse acquired, instead of inferring acquisition from
+// sync.Pool contents after Parse releases the previous result into
+// that pool (pool entries may be dropped or reused independently of
+// correct cleanup, especially under -race and GC).
+var injectionParseRuntimeHook func(rt *ParseRuntime)
+
+// reportInjectionParseRuntime calls injectionParseRuntimeHook, if set,
+// with tree's parse runtime.
+func reportInjectionParseRuntime(tree *Tree) {
+	if injectionParseRuntimeHook == nil || tree == nil {
+		return
+	}
+	if rt := tree.rawParseRuntime(); rt != nil && rt != &parseRuntimeNone {
+		injectionParseRuntimeHook(rt)
+	}
+}
+
 // Parse parses source as parentLang, then recursively parses injected regions.
 func (ip *InjectionParser) Parse(source []byte, parentLang string) (*InjectionResult, error) {
 	// Release previous result to allow arena reuse.
@@ -274,6 +295,7 @@ func (ip *InjectionParser) Parse(source []byte, parentLang string) (*InjectionRe
 	if err != nil {
 		return nil, fmt.Errorf("injection: parsing %q: %w", parentLang, err)
 	}
+	reportInjectionParseRuntime(tree)
 
 	injections, err := ip.findAndParseInjections(source, parentLang, tree, 0)
 	if err != nil {
@@ -479,6 +501,7 @@ func (ip *InjectionParser) findAndParseInjections(source []byte, parentLang stri
 			releaseAcquiredInjections(result, childTree, nil)
 			return nil, injectionChildParseError(det.Language, det.Ranges, err)
 		}
+		reportInjectionParseRuntime(childTree)
 		det.Tree = childTree
 
 		// Recurse: check if this child language has injection queries too.
@@ -593,6 +616,10 @@ func (ip *InjectionParser) findAndReuseInjections(source []byte, parentLang stri
 				childTree = nil
 			} else {
 				attachUTF16Source(copied, nil, utf16Map)
+				copied.source = source
+				rt := copied.ParseRuntime()
+				rt.SourceLen = uint32(len(source))
+				copied.setParseRuntime(rt)
 				childTree = copied
 			}
 		}

@@ -2,6 +2,7 @@ package grep
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -218,6 +219,16 @@ func executeMatchBound(cp *CompiledPattern, source []byte, bt *gotreesitter.Boun
 		results = append(results, r)
 	}
 
+	// Code-pattern results that are identical in span, user captures
+	// and validated target differ only in a hidden (private or
+	// wildcard) capture the user cannot see, so keeping both reports
+	// one match twice. Raw S-expression results are never deduped:
+	// distinct matches may share an empty span, and C returns one
+	// match per pattern.
+	if cp.targetRootCapture != "" {
+		results = deduplicateCodePatternResults(results)
+	}
+
 	if len(results) == 0 {
 		// No usable results: clean up immediately instead of handing
 		// the tree to a nonexistent owner.
@@ -233,6 +244,74 @@ func executeMatchBound(cp *CompiledPattern, source []byte, bt *gotreesitter.Boun
 	}
 
 	return results, nil
+}
+
+// deduplicateCodePatternResults drops code-pattern results that are
+// identical in span, user-capture ranges and validated target. A
+// target-less copy is replaced by a later copy carrying a target (and
+// a target-less copy after a targeted one is dropped), so the kept
+// result always carries a target when any duplicate does; copies with
+// different target bounds are distinct results and are all kept.
+func deduplicateCodePatternResults(results []Result) []Result {
+	type baseKey struct {
+		start, end uint32
+		captures   string
+	}
+	type key struct {
+		base                   baseKey
+		hasTarget              bool
+		targetStart, targetEnd uint32
+	}
+	seen := make(map[key]struct{}, len(results))
+	noTargetAt := make(map[baseKey]int)
+	baseHasTarget := make(map[baseKey]bool)
+	kept := make([]Result, 0, len(results))
+	for _, r := range results {
+		bk := baseKey{start: r.StartByte, end: r.EndByte, captures: captureRangesKey(r.Captures)}
+		k := key{base: bk, hasTarget: r.hasTarget}
+		if r.hasTarget {
+			k.targetStart, k.targetEnd = r.targetStartByte, r.targetEndByte
+		}
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		if r.hasTarget {
+			baseHasTarget[bk] = true
+			if idx, ok := noTargetAt[bk]; ok {
+				delete(noTargetAt, bk)
+				delete(seen, key{base: bk})
+				kept[idx] = r
+				continue
+			}
+		} else {
+			if baseHasTarget[bk] {
+				continue
+			}
+			noTargetAt[bk] = len(kept)
+		}
+		kept = append(kept, r)
+	}
+	return kept
+}
+
+// captureRangesKey canonically encodes capture names and byte ranges
+// for use as a dedup map key.
+func captureRangesKey(captures map[string]Capture) string {
+	if len(captures) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(captures))
+	for name := range captures {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var b strings.Builder
+	for _, name := range names {
+		c := captures[name]
+		fmt.Fprintf(&b, "%d;%s=%d:%d;", len(name), name, c.StartByte, c.EndByte)
+	}
+	return b.String()
 }
 
 // buildCaptureMap builds a mapping from S-expression capture names to

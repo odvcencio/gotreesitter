@@ -171,6 +171,10 @@ func CompilePattern(lang *gotreesitter.Language, pattern string) (*CompiledPatte
 
 	tc.branchShape = nil
 	sexpr := tc.compile(interesting)
+	if !tc.lastEmitted {
+		lastCapture = ""
+		endsAtLastComponent = false
+	}
 	rootShape := tc.branchShape
 	if sexpr == "" {
 		return nil, fmt.Errorf("compile: failed to generate query from parse tree")
@@ -340,6 +344,11 @@ type treeCompiler struct {
 	// so it receives the private end-boundary capture (A13-02).
 	lastTarget      *targetNodeRef
 	lastCaptureName string
+	// lastEmitted records whether the private last capture was actually
+	// appended to the generated query. A placeholder root returns from
+	// compileUncaptured without visiting the last component, so the
+	// caller must not record a last capture that was never emitted.
+	lastEmitted bool
 
 	// branchShape is the shape of the node most recently emitted by
 	// branchExpr. branchExpr sets it on return. A caller clears it before
@@ -364,6 +373,7 @@ func (tc *treeCompiler) matchesLastTarget(n *gotreesitter.Node) bool {
 func (tc *treeCompiler) compile(n *gotreesitter.Node) string {
 	expr := tc.compileUncaptured(n)
 	if expr != "" && tc.matchesLastTarget(n) {
+		tc.lastEmitted = true
 		expr += " @" + tc.lastCaptureName
 	}
 	return expr
@@ -521,6 +531,7 @@ func (tc *treeCompiler) branchExpr(n *gotreesitter.Node, nodeType string) string
 		if _, mv := tc.findSolePlaceholder(child); mv != nil {
 			childExpr = tc.bubbledPlaceholderExpr(child, mv)
 			if childExpr != "" && tc.matchesLastTarget(child) {
+				tc.lastEmitted = true
 				childExpr += " @" + tc.lastCaptureName
 			}
 		} else {
