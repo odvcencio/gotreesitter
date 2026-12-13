@@ -64,10 +64,14 @@ func writeEscape(out *strings.Builder, pattern string, i int, inClass bool) (int
 		return 0, fmt.Errorf("luapattern: malformed pattern %q (ends with '%%')", pattern)
 	}
 	ch := pattern[i]
+	// Outside a character class, %b, %f and %0-%9 are constructs Go
+	// regular expressions cannot express (balanced match, frontier,
+	// back-reference), so they are errors. Inside a character class Lua
+	// treats them as the literal characters, so "[%0]" matches "0".
 	switch {
-	case ch == 'b' || ch == 'f':
+	case !inClass && (ch == 'b' || ch == 'f'):
 		return 0, fmt.Errorf("luapattern: %%%c is not supported in pattern %q", ch, pattern)
-	case ch >= '0' && ch <= '9':
+	case !inClass && ch >= '0' && ch <= '9':
 		return 0, fmt.Errorf("luapattern: back-reference %%%c is not supported in pattern %q", ch, pattern)
 	}
 	if writeClassEscape(out, ch, inClass) {
@@ -86,8 +90,9 @@ func writeEscape(out *strings.Builder, pattern string, i int, inClass bool) (int
 
 // Compile translates a Lua pattern into a Go regular expression.
 //
-// Unsupported features (%b, %f, back-references) return an error because Go
-// regular expressions cannot express them.
+// Unsupported features (%b, %f, back-references outside a character
+// class) return an error because Go regular expressions cannot express
+// them. Inside a character class, %b, %f and %0-%9 are literal characters.
 func Compile(pattern string) (*regexp.Regexp, error) {
 	var out strings.Builder
 	// Lua's '.' matches every character, including newline.
@@ -112,6 +117,12 @@ func Compile(pattern string) (*regexp.Regexp, error) {
 				out.WriteString(`\]`)
 				i++
 			}
+			// In Lua a '-' that directly follows a '%' escape in a
+			// class is a literal, not a range operator: [%0-9] is
+			// the set {0, -, 9} and [%b-d] is {b, -, d} (Lua 5.1
+			// lstrlib.c, matchbracketclass). afterEscape tracks
+			// that position so the '-' is emitted as \-.
+			afterEscape := false
 			for ; i < len(pattern) && pattern[i] != ']'; i++ {
 				c := pattern[i]
 				switch c {
@@ -121,11 +132,29 @@ func Compile(pattern string) (*regexp.Regexp, error) {
 						return nil, err
 					}
 					i += n
+					afterEscape = true
 				case '\\', '[':
 					out.WriteByte('\\')
 					out.WriteByte(c)
+					afterEscape = false
+				case '-':
+					if afterEscape {
+						out.WriteString(`\-`)
+					} else if i+1 < len(pattern) && pattern[i+1] == '%' {
+						// A '-' that is not after an escape is a range
+						// operator. A range cannot end in an escape:
+						// emitting it would silently change the class
+						// (for example [0-%9] would become the range
+						// 0-9 instead of being rejected), so fail
+						// closed with the usual pattern error.
+						return nil, fmt.Errorf("luapattern: range cannot end in an escape in pattern %q", pattern)
+					} else {
+						out.WriteByte(c)
+					}
+					afterEscape = false
 				default:
 					out.WriteByte(c)
+					afterEscape = false
 				}
 			}
 			// An unterminated class is left for regexp.Compile to reject.
@@ -139,7 +168,7 @@ func Compile(pattern string) (*regexp.Regexp, error) {
 				return nil, err
 			}
 			i += n
-			// writeEscape rejects %b, %f and %1-%9, so a successful escape
+			// writeEscape rejects %b, %f and %1-%9 outside a class, so a successful escape
 			// here is always a single-character class or literal and may
 			// be quantified. In Lua a quantifier after %b, %f or a
 			// back-reference would be a literal (those items are not

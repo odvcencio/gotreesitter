@@ -24,10 +24,19 @@ versioning.
   using the root. Completed parses are unchanged, including returning
   root and Walker with a syntax error for error/missing nodes. See
   `docs/v1-migration.md`.
-- `grep`: an S-expression pattern's replace template now substitutes
-  `@name` captures (as documented) and no longer substitutes `$name`; a
-  `@name` in any template is substituted only when the whole name matches
-  a capture.
+- `grep`: In an S-expression pattern's replace template only, `@name`
+  is substituted when the whole capture-name run after `@` is a capture name.
+  Otherwise, the longest prefix that ends just before a `.` or `-` and is a capture name
+  is substituted, and the rest stays literal.
+  `$name` is no longer substituted in those templates.
+  Inside a Lua character class, `%b`, `%f` and `%0`–`%9`
+  are literal characters. A Lua `%0` outside a character class is rejected.
+  The `tsquery` generator returns an error for an empty capture name.
+  It returns an error for whitespace other than space, tab, CR and LF,
+  and for a top-level field name that does not start with an ASCII letter or underscore.
+  It also reports an unexpected character and a duplicate generated field name as errors.
+  It now collects a capture that follows a top-level `*`, `+` or `?`
+  ([#2070](https://github.com/odvcencio/gotreesitter/pull/2070)).
 
 ### Fixed
 

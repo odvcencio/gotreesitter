@@ -1,6 +1,9 @@
 package luapattern
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestCompileUppercaseClassesAndNonGreedy(t *testing.T) {
 	tests := []struct {
@@ -142,9 +145,97 @@ func TestCompileLuaSemantics(t *testing.T) {
 }
 
 func TestCompileUnsupportedPatterns(t *testing.T) {
-	for _, pattern := range []string{`%bxy`, `%f[%w]`, `(a)%1`, `a%9`, `[%b]`, `abc%`, `[%f]`, `%bxy*`, `%f[%w]*`, `(a)%1*`, `%0`, `a%0`} {
+	for _, pattern := range []string{`%bxy`, `%f[%w]`, `(a)%1`, `a%9`, `abc%`, `%bxy*`, `%f[%w]*`, `(a)%1*`, `%0`, `a%0`} {
 		if rx, err := Compile(pattern); err == nil {
 			t.Errorf("Compile(%q) = %s, want error", pattern, rx)
+		}
+	}
+}
+
+func TestCompilePercentLiteralInClass(t *testing.T) {
+	// Inside a character class, %0-%9, %b and %f are the literal
+	// characters in Lua, not errors or constructs.
+	matches := []struct {
+		pattern string
+		input   string
+	}{
+		{`[%0]`, "0"},
+		{`^[%0]$`, "0"},
+		{`^[%1]$`, "1"},
+		{`^[%9]$`, "9"},
+		{`^[%b]$`, "b"},
+		{`^[%f]$`, "f"},
+		{`^[a%0z]$`, "0"},
+	}
+	for _, tc := range matches {
+		rx, err := Compile(tc.pattern)
+		if err != nil {
+			t.Errorf("Compile(%q): %v", tc.pattern, err)
+			continue
+		}
+		if !rx.MatchString(tc.input) {
+			t.Errorf("Compile(%q).MatchString(%q) = false, want true", tc.pattern, tc.input)
+		}
+	}
+	// Outside a character class they remain errors.
+	for _, pattern := range []string{`%0`, `%1`, `%9`, `%b`, `%f`, `a%0`} {
+		if rx, err := Compile(pattern); err == nil {
+			t.Errorf("Compile(%q) = %s, want error outside a character class", pattern, rx)
+		}
+	}
+}
+
+func TestCompileDashAfterEscapeInClassIsLiteral(t *testing.T) {
+	// In Lua a '-' that directly follows a '%' escape inside a
+	// character class is a literal, not a range operator.
+	tests := []struct {
+		name     string
+		pattern  string
+		matches  []string
+		nonMatch []string
+	}{
+		{"escaped digit then dash", `^[%0-9]$`, []string{"0", "-", "9"}, []string{"5", "1", "a"}},
+		{"escaped b then dash", `^[%b-d]$`, []string{"b", "-", "d"}, []string{"c", "a"}},
+		{"escaped dot then dash", `^[%.-z]$`, []string{".", "-", "z"}, []string{"a", "y"}},
+		{"escaped percent dash", `^[a%-z]$`, []string{"a", "-", "z"}, []string{"b", "y", "m"}},
+		{"escaped class then trailing dash", `^[%a-]$`, []string{"a", "Z", "-"}, []string{"5", "_", "0"}},
+		{"escaped dashes only", `^[%--%-]$`, []string{"-"}, []string{"a", "0", "%", ".", "/"}},
+		{"negated escaped digit then dash", `^[^%0-9]$`, []string{"a", "5", "1"}, []string{"0", "-", "9"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rx, err := Compile(tt.pattern)
+			if err != nil {
+				t.Fatalf("Compile(%q): %v", tt.pattern, err)
+			}
+			for _, input := range tt.matches {
+				if !rx.MatchString(input) {
+					t.Errorf("Compile(%q).MatchString(%q) = false, want true (regexp %s)", tt.pattern, input, rx)
+				}
+			}
+			for _, input := range tt.nonMatch {
+				if rx.MatchString(input) {
+					t.Errorf("Compile(%q).MatchString(%q) = true, want false (regexp %s)", tt.pattern, input, rx)
+				}
+			}
+		})
+	}
+}
+
+func TestCompileRangeEndingInEscapeInClassIsError(t *testing.T) {
+	// A '-' inside a character class that is followed by '%' would
+	// end a range in an escape. Compiling it silently would change
+	// the set (for example [0-%9] would become the range 0-9), so
+	// it is rejected instead. A '-' that directly follows an escape
+	// is still a literal; see TestCompileDashAfterEscapeInClassIsLiteral.
+	for _, pattern := range []string{`[0-%9]`, `[9-%b]`, `[A-%f]`, `[%b%z--%0]`} {
+		rx, err := Compile(pattern)
+		if err == nil {
+			t.Errorf("Compile(%q) = %s, want error", pattern, rx)
+			continue
+		}
+		if !strings.Contains(err.Error(), "range cannot end in an escape") {
+			t.Errorf("Compile(%q) error = %q, want it to say a range cannot end in an escape", pattern, err)
 		}
 	}
 }

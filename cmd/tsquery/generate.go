@@ -32,12 +32,17 @@ func Generate(querySource, typeName, packageName, langName string) (string, erro
 		return "", fmt.Errorf("no patterns found in query")
 	}
 
-	for _, p := range patterns {
+	for patternIndex, p := range patterns {
+		fieldCaptures := make(map[string]string)
 		for _, captureInfo := range p.Captures {
 			fieldName := captureToFieldName(captureInfo.Name)
 			if !validExportedGoIdentifier(fieldName) {
 				return "", fmt.Errorf("tsquery: capture %q cannot be converted to a valid exported Go field name %q", captureInfo.Name, fieldName)
 			}
+			if other, dup := fieldCaptures[fieldName]; dup && other != captureInfo.Name {
+				return "", fmt.Errorf("tsquery: captures %q and %q in pattern %d both map to field name %q", other, captureInfo.Name, patternIndex, fieldName)
+			}
+			fieldCaptures[fieldName] = captureInfo.Name
 		}
 	}
 
@@ -164,12 +169,19 @@ func emitCaptureAssignments(b *strings.Builder, p PatternInfo, indent string) {
 // S-expression parser — it extracts just enough to generate typed wrappers.
 func extractPatterns(source string) ([]PatternInfo, error) {
 	var patterns []PatternInfo
+	// afterFieldColon is set after consuming a top-level field
+	// shorthand "field:"; the next element (which may be a bare
+	// identifier, as in "name: identifier @n") completes the pattern.
+	afterFieldColon := false
 	i := 0
 	for i < len(source) {
-		// Skip whitespace and comments.
-		for i < len(source) && (source[i] == ' ' || source[i] == '\t' || source[i] == '\n' || source[i] == '\r') {
-			i++
-		}
+		// Skip whitespace and comments. Whitespace is only ' ', '\t',
+		// '\n' and '\r', as in the engine's
+		// skipWhitespaceAndComments
+		// (internal/engine/query_compile_helpers.go:107-121); '\f',
+		// '\v' and U+00A0 are not whitespace and fall through to the
+		// unexpected-character error below.
+		i = skipWS(source, i)
 		if i >= len(source) {
 			break
 		}
@@ -182,6 +194,7 @@ func extractPatterns(source string) ([]PatternInfo, error) {
 		}
 
 		if source[i] == '(' || source[i] == '[' {
+			afterFieldColon = false
 			p, newI, err := parsePattern(source, i)
 			if err != nil {
 				return nil, err
@@ -189,6 +202,7 @@ func extractPatterns(source string) ([]PatternInfo, error) {
 			patterns = append(patterns, p)
 			i = newI
 		} else if source[i] == '"' {
+			afterFieldColon = false
 			// String pattern — skip it.
 			_, newI, err := skipString(source, i)
 			if err != nil {
@@ -196,12 +210,94 @@ func extractPatterns(source string) ([]PatternInfo, error) {
 			}
 			// Collect any captures after the string.
 			p := PatternInfo{RootNodeType: "string_literal"}
-			newI, p.Captures = collectCaptures(source, newI)
+			newI, caps, err := collectCaptures(source, newI)
+			if err != nil {
+				return nil, err
+			}
+			p.Captures = caps
 			patterns = append(patterns, p)
 			i = newI
-		} else {
-			// Skip unknown tokens.
+		} else if source[i] == '*' || source[i] == '+' || source[i] == '?' {
+			// A quantifier applying to the preceding pattern: parsePattern
+			// stops before it, so consume it here. A capture after the
+			// quantifier belongs to that pattern (the engine's
+			// parseStepSuffixInto,
+			// internal/engine/query_compile.go:588-609, reads the quantifier
+			// and then the captures), so collect it into the last pattern:
+			// multiple for '*' and '+', optional (singular) for '?', as
+			// parsePattern already represents quantified captures. Then
+			// skip any predicates. With no preceding pattern the
+			// quantifier is a stray character, as in the engine's
+			// top-level parser (internal/engine/query_compile.go:18-142).
+			if len(patterns) == 0 {
+				return nil, fmt.Errorf("tsquery: unexpected character %q at offset %d", rune(source[i]), i)
+			}
+			quantifier := source[i]
 			i++
+			var trailing []CaptureInfo
+			var err error
+			i, trailing, err = collectCaptures(source, i)
+			if err != nil {
+				return nil, err
+			}
+			isMultiple := quantifier == '*' || quantifier == '+'
+			last := &patterns[len(patterns)-1]
+			for _, c := range trailing {
+				last.Captures = addCapture(last.Captures, c.Name, isMultiple || c.IsMultiple)
+			}
+			i = skipPredicates(source, i)
+		} else if source[i] == '_' && (i+1 >= len(source) || !isEngineCaptureByte(source[i+1])) {
+			afterFieldColon = false
+			// Bare wildcard pattern: _ @node. Collect its captures so
+			// the '@' is not mistaken for a stray character.
+			i++
+			p := PatternInfo{RootNodeType: "_"}
+			var err error
+			i, p.Captures, err = collectCaptures(source, i)
+			if err != nil {
+				return nil, err
+			}
+			patterns = append(patterns, p)
+			i = skipPredicates(source, i)
+		} else if isEngineIdentStart(source[i]) {
+			// Top-level field shorthand: field: (pattern). The engine
+			// only accepts an identifier at the top level in this form
+			// (internal/engine/query_compile.go:867-888), and its first
+			// byte must satisfy isIdentStart
+			// (internal/engine/query_compile_helpers.go:292-294): an
+			// ASCII letter or '_', never e.g. 'é'. Consume the field
+			// name and ':' and let the loop parse the element.
+			start := i
+			i = scanIdentifier(source, i)
+			if afterFieldColon {
+				// Bare identifier element of a field shorthand.
+				afterFieldColon = false
+				p := PatternInfo{RootNodeType: source[start:i]}
+				var err error
+				i, p.Captures, err = collectCaptures(source, i)
+				if err != nil {
+					return nil, err
+				}
+				patterns = append(patterns, p)
+				i = skipPredicates(source, i)
+				continue
+			}
+			j := skipWS(source, i)
+			if j < len(source) && source[j] == ':' {
+				i = j + 1
+				afterFieldColon = true
+			} else {
+				r, _ := utf8.DecodeRuneInString(source[start:])
+				return nil, fmt.Errorf("tsquery: unexpected character %q at offset %d", r, start)
+			}
+		} else {
+			// Any other character at the top level (outside any
+			// pattern) is stray, e.g. the ',' in "(identifier) @a,".
+			// Report it as an error, as parsePattern already does for
+			// stray characters inside a pattern, instead of silently
+			// skipping it and truncating what follows.
+			r, _ := utf8.DecodeRuneInString(source[i:])
+			return nil, fmt.Errorf("tsquery: unexpected character %q at offset %d", r, i)
 		}
 	}
 	return patterns, nil
@@ -224,10 +320,12 @@ func parsePattern(source string, pos int) (PatternInfo, int, error) {
 	for i < len(source) {
 		ch := source[i]
 		afterOpenParenBefore := afterOpenParen
-		if ch != ';' {
-			if r, size := utf8.DecodeRuneInString(source[i:]); size == 0 || !unicode.IsSpace(r) {
-				afterOpenParen = false
-			}
+		if ch != ';' && ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r' {
+			// Only the engine's whitespace
+			// (internal/engine/query_compile_helpers.go:107-121)
+			// may intervene between '(' and a predicate '#'; '\f',
+			// '\v' and other Unicode spaces are not whitespace.
+			afterOpenParen = false
 		}
 
 		switch {
@@ -257,7 +355,11 @@ func parsePattern(source string, pos int) (PatternInfo, int, error) {
 			if depth == 0 {
 				// Collect captures after the closing paren and merge with existing.
 				var trailing []CaptureInfo
-				i, trailing = collectCaptures(source, i)
+				var err error
+				i, trailing, err = collectCaptures(source, i)
+				if err != nil {
+					return p, i, err
+				}
 				for _, c := range trailing {
 					p.Captures = addCapture(p.Captures, c.Name, c.IsMultiple)
 				}
@@ -267,13 +369,22 @@ func parsePattern(source string, pos int) (PatternInfo, int, error) {
 			}
 
 		case ch == '@':
-			// Capture: extract name by rune, as in the query compiler
-			// (C/query.c:423-436): Unicode letters and digits, '_', '-' and '.'.
+			// Capture: extract the name byte by byte exactly as the Go
+			// engine's query compiler does (readIdentifier,
+			// internal/engine/query_compile_helpers.go:31-45), because
+			// the generated code runs on that engine: each byte is a
+			// Latin-1 rune, accepted when it is a Unicode letter or
+			// digit or one of '_', '.', '-' or '/'. See scanCaptureName.
 			i++
 			start := i
-			i = scanIdentifier(source, i)
+			i = scanCaptureName(source, i)
 			name := source[start:i]
-			if name != "_" && name != "" {
+			if name == "" {
+				// The engine's readCapture requires a name after '@'
+				// (internal/engine/query_compile_helpers.go:49-57).
+				return p, i, fmt.Errorf("tsquery: expected capture name after '@' at offset %d", start-1)
+			}
+			if name != "_" {
 				p.Captures = addCapture(p.Captures, name, inQuantifier)
 			}
 			inQuantifier = false // quantifier applies to one capture
@@ -346,11 +457,15 @@ func parsePattern(source string, pos int) (PatternInfo, int, error) {
 			// are read by rune with the query compiler's rule
 			// (C/query.c:423-436). Any other character is an error rather
 			// than being silently skipped, so a name can never be truncated.
+			// In particular other Unicode spaces ('\f', '\v', U+00A0)
+			// are not whitespace here: the engine skips only ' ', '\t',
+			// '\n' and '\r'
+			// (internal/engine/query_compile_helpers.go:107-121), and
+			// those are handled by the case above, so they reach the
+			// error below.
 			r, size := utf8.DecodeRuneInString(source[i:])
 			if ch == '!' || ch == '/' {
 				i++
-			} else if size > 0 && unicode.IsSpace(r) {
-				i += size
 			} else if size > 0 && isIdentCharRune(r) {
 				i = scanIdentifier(source, i)
 			} else {
@@ -379,23 +494,49 @@ func addCapture(captures []CaptureInfo, name string, isMultiple bool) []CaptureI
 	return append(captures, CaptureInfo{Name: name, IsMultiple: isMultiple})
 }
 
-func collectCaptures(source string, pos int) (int, []CaptureInfo) {
+// collectCaptures reads the run of '@' captures at pos, as the
+// engine's parseStepSuffixInto does
+// (internal/engine/query_compile.go:588-609): whitespace and ';'
+// comments may intervene before and between captures, and a capture
+// name must be non-empty (internal/engine/query_compile_helpers.go:
+// 49-57), so '@' followed by a non-name character (or another '@')
+// is an error rather than being silently dropped.
+func collectCaptures(source string, pos int) (int, []CaptureInfo, error) {
 	var captures []CaptureInfo
 	i := pos
 	for {
-		i = skipWS(source, i)
+		i = skipWSAndComments(source, i)
 		if i >= len(source) || source[i] != '@' {
 			break
 		}
+		at := i
 		i++ // skip '@'
 		start := i
-		i = scanIdentifier(source, i)
+		i = scanCaptureName(source, i)
 		name := source[start:i]
-		if name != "_" && name != "" {
+		if name == "" {
+			return i, captures, fmt.Errorf("tsquery: expected capture name after '@' at offset %d", at)
+		}
+		if name != "_" {
 			captures = addCapture(captures, name, false)
 		}
 	}
-	return i, captures
+	return i, captures, nil
+}
+
+// skipWSAndComments skips the engine's whitespace (' ', '\t', '\n',
+// '\r') and ';' line comments interleaved.
+func skipWSAndComments(source string, pos int) int {
+	i := pos
+	for {
+		i = skipWS(source, i)
+		if i >= len(source) || source[i] != ';' {
+			return i
+		}
+		for i < len(source) && source[i] != '\n' {
+			i++
+		}
+	}
 }
 
 func skipPredicates(source string, pos int) int {
@@ -459,15 +600,28 @@ func skipString(source string, pos int) (string, int, error) {
 	return "", i, fmt.Errorf("unterminated string at position %d", pos)
 }
 
+// skipWS skips only the engine's whitespace: ' ', '\t', '\n' and
+// '\r' (skipWhitespaceAndComments,
+// internal/engine/query_compile_helpers.go:107-121). '\f', '\v' and
+// U+00A0 are not whitespace in a query.
 func skipWS(source string, pos int) int {
 	for pos < len(source) {
-		r, size := utf8.DecodeRuneInString(source[pos:])
-		if size == 0 || !unicode.IsSpace(r) {
-			break
+		switch source[pos] {
+		case ' ', '\t', '\n', '\r':
+			pos++
+		default:
+			return pos
 		}
-		pos += size
 	}
 	return pos
+}
+
+// isEngineIdentStart reports whether a byte can start an identifier
+// at the top level, isIdentStart in the Go engine
+// (internal/engine/query_compile_helpers.go:292-294): an ASCII letter
+// or '_'.
+func isEngineIdentStart(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
 }
 
 // isIdentStartRune is C stream_is_ident_start (C/query.c:423-425).
@@ -479,6 +633,32 @@ func isIdentStartRune(r rune) bool {
 // (C/query.c:427-436): Unicode letters and digits, '_', '-' and '.'.
 func isIdentCharRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '.'
+}
+
+// isEngineCaptureByte reports whether one byte of a capture name is
+// accepted by the Go engine's readIdentifier
+// (internal/engine/query_compile_helpers.go:31-45): the byte is read as
+// a Latin-1 rune and accepted when it is a Unicode letter or digit, or
+// one of '_', '.', '-' or '/'. There is no exported helper for this
+// rule (readIdentifier is unexported in internal/engine), so it is
+// ported here.
+func isEngineCaptureByte(b byte) bool {
+	ch := rune(b)
+	return unicode.IsLetter(ch) || unicode.IsDigit(ch) || ch == '_' || ch == '.' || ch == '-' || ch == '/'
+}
+
+// scanCaptureName returns the byte offset just past the capture name
+// starting at pos, reading byte by byte with the engine rule above. It
+// returns pos unchanged when no capture byte is present at pos. Unlike
+// scanIdentifier (by rune, for node and field names), this accepts '/'
+// and splits a multi-byte UTF-8 sequence whose later bytes are not
+// Latin-1 letters or digits, exactly as the engine does; the following
+// byte is then reported as an unexpected character by the caller.
+func scanCaptureName(source string, pos int) int {
+	for pos < len(source) && isEngineCaptureByte(source[pos]) {
+		pos++
+	}
+	return pos
 }
 
 // scanIdentifier returns the byte offset just past the identifier starting
