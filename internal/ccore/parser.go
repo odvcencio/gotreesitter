@@ -1195,17 +1195,26 @@ func (p *Parser) checkWorkLimits() bool {
 // operationsPerCheck is C OP_COUNT_PER_PARSER_CALLBACK_CHECK (C/parser.c:81).
 const operationsPerCheck = 100
 
-// checkProgress is C ts_parser__check_progress without the position fields:
-// C polls parse_options.progress_callback every 100 operations (called from
-// ts_parser__advance and from ts_parser__balance_subtree). Here the poll is the
-// ledger's limit check (Ledger().SetPoll); a parse that it stops returns no tree
-// and the text "stopped". With no limit the call sites cost one nil check.
+// checkProgress is C ts_parser__check_progress (C/parser.c:1581-1599)
+// without the position fields: C adds the operations, resets the count to
+// 0 once it reaches 100, and then polls whenever the count is 0 -- so a
+// call with 0 operations at a count of 0 fires the callback again, as the
+// balance does for a compression narrowed to uint8 0. (For operations >= 0
+// and a non-negative count these are the only cases: a positive count
+// below 100 does not poll.) C polls parse_options.progress_callback every
+// 100 operations (called from ts_parser__advance and from
+// ts_parser__balance_subtree). Here the poll is the ledger's limit check
+// (Ledger().SetPoll); a parse that it stops returns no tree and the text
+// "stopped". With no limit the call sites cost one nil check.
 func (p *Parser) checkProgress(operations int) bool {
 	p.opCount += operations
-	if p.opCount < operationsPerCheck {
-		return true
+	if p.opCount >= operationsPerCheck {
+		p.opCount = 0
 	}
-	return p.checkProgressNow()
+	if p.opCount == 0 {
+		return p.checkProgressNow()
+	}
+	return true
 }
 
 // checkProgressNow asks the hook at once, whatever the operation count.
