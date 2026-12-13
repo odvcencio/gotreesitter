@@ -481,6 +481,11 @@ func TestInjectionErrorPathReleasesTrees(t *testing.T) {
 		// runtime the failed Parse can acquire is known: a drained
 		// runtime, a previous-result runtime (released into the pool
 		// first), or one the recording New creates during the Parse.
+		// Acquisition itself is observed directly through
+		// injectionParseRuntimeHook below, not inferred from which
+		// known runtime was handed out: Parse releases the previous
+		// result into the pool before acquiring, and pool entries
+		// may be dropped or reused regardless of correct cleanup.
 		// Poison the drained runtimes before putting them back: an
 		// untouched pooled runtime keeps the sentinel, while a
 		// handed-out runtime is zeroed on acquire and again on
@@ -532,8 +537,16 @@ func TestInjectionErrorPathReleasesTrees(t *testing.T) {
 			*rt = sentinel
 			parseRuntimePool.Put(rt)
 		}
-		createdBeforeParse := createdCount()
 		ip.RegisterLanguage("arithmetic", a2BadChildNoDFA())
+		// Flush the pooled drained runtimes, as a GC under -race
+		// may: direct hook observation must still record the
+		// runtime(s) the failed Parse acquires.
+		runtime.GC()
+		var acquired []*ParseRuntime
+		injectionParseRuntimeHook = func(rt *ParseRuntime) {
+			acquired = append(acquired, rt)
+		}
+		defer func() { injectionParseRuntimeHook = nil }()
 		result, err := ip.Parse(source, "container")
 		if err == nil {
 			t.Fatalf("Parse succeeded with %+v, want registered-child error", result)
@@ -550,17 +563,13 @@ func TestInjectionErrorPathReleasesTrees(t *testing.T) {
 		if !oldChild.released {
 			t.Fatal("previous child tree was not released after failed parse")
 		}
-		handedOut := createdCount() > createdBeforeParse
-		if !handedOut {
-			for _, rt := range drained {
-				if *rt == (ParseRuntime{}) {
-					handedOut = true
-					break
-				}
-			}
+		if len(acquired) == 0 {
+			t.Fatal("failed Parse did not acquire any parse runtime")
 		}
-		if !handedOut {
-			t.Fatal("failed Parse did not acquire any runtime from the drained pool")
+		for _, rt := range acquired {
+			if *rt != (ParseRuntime{}) {
+				t.Fatalf("a tree built by the failed Parse was not released: runtime still holds %+v", *rt)
+			}
 		}
 		mu.Lock()
 		knownRuntimes := make([]*ParseRuntime, 0, len(known))
