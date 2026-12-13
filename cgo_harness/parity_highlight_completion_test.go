@@ -3,8 +3,12 @@
 package cgoharness
 
 import (
+	"context"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestCuratedHighlightCompletionRejectsZeroSelected pins the curated
@@ -96,5 +100,32 @@ func TestParityCompletionFailureSharedHelper(t *testing.T) {
 				t.Fatalf("parityCompletionFailure(%q, %d, %d) = %q, want mention of %q", tc.gate, tc.selected, tc.completed, got, tc.wantSub)
 			}
 		})
+	}
+}
+
+// TestParityHighlightCompletionGateWiring runs the real TestParityHighlight
+// gate in a child binary with a subtest filter that selects nothing and
+// requires the curated highlight completion check wired into that gate to
+// fail the child with "no cases selected" (FU-033). Deleting or bypassing
+// that check in TestParityHighlight makes the child pass and this test fail,
+// whereas the helper-only tests above would still pass.
+func TestParityHighlightCompletionGateWiring(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestParityHighlight$/^nosuch$", "-test.v", "-test.count=1")
+	cmd.Env = os.Environ()
+	outBytes, err := cmd.CombinedOutput()
+	out := string(outBytes)
+	if ctx.Err() != nil {
+		t.Fatalf("highlight completion wiring child timed out: %v\n%s", ctx.Err(), out)
+	}
+	if err == nil {
+		t.Fatalf("child succeeded, want --- FAIL with no cases selected\n%s", out)
+	}
+	if !strings.Contains(out, "--- FAIL") || !strings.Contains(out, "no cases selected") {
+		t.Fatalf("child output must contain --- FAIL and 'no cases selected', err=%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "curated highlight completion") {
+		t.Fatalf("child output must mention the curated highlight completion gate, err=%v\n%s", err, out)
 	}
 }

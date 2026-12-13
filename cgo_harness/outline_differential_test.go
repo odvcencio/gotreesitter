@@ -133,7 +133,7 @@ type outlineDiffResult struct {
 	cCaptures     int
 	mismatches    int // count of differing (match, capture) positions
 	status        outlineDiffStatus
-	skipEligible  bool // true only for infra reasons the hard tier may also skip on
+	skipEligible  bool // true only for operator exclusions (GTS_PARITY_SKIP_LANGS); C-reference load/SetLanguage failures are never skip-eligible for the hard tier
 	detail        string
 	firstDiff     string
 	outlineReport string // sanity-only Outliner receipt; never gates
@@ -306,12 +306,9 @@ func runOutlineDifferentialLanguageWithQuery(entry grammars.LangEntry, tagsQuery
 
 	cLang, err := ParityCLanguage(entry.Name)
 	if err != nil {
-		if reason := parityReferenceSkipReason(err); reason != "" {
-			result.status = outlineDiffSkipped
-			result.skipEligible = true
-			result.detail = "no C reference parser: " + reason
-			return result
-		}
+		// Required mode (FU-037): a C-reference load failure is not
+		// skip-eligible. The hard CoreNine tier fails on it; the
+		// log-only fleet census records the same skipped status.
 		result.status = outlineDiffSkipped
 		result.detail = "load C parser: " + err.Error()
 		return result
@@ -320,12 +317,6 @@ func runOutlineDifferentialLanguageWithQuery(entry grammars.LangEntry, tagsQuery
 	cParser := sitter.NewParser()
 	defer cParser.Close()
 	if err := cParser.SetLanguage(cLang); err != nil {
-		if reason := parityReferenceSkipReason(err); reason != "" {
-			result.status = outlineDiffSkipped
-			result.skipEligible = true
-			result.detail = "C SetLanguage: " + reason
-			return result
-		}
 		result.status = outlineDiffSkipped
 		result.detail = "C SetLanguage: " + err.Error()
 		return result
