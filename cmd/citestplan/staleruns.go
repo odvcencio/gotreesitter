@@ -278,7 +278,7 @@ func extractScriptVars(script string) scriptVars {
 }
 
 func resolvePatternVar(name string, sv scriptVars) (string, bool) {
-	if v, ok := sv.byName[name]; ok && !looksDynamic(v) {
+	if v, ok := sv.byName[name]; ok && !looksDynamic(firstSegment(v)) {
 		return v, true
 	}
 	if len(sv.blocks) == 1 {
@@ -294,7 +294,7 @@ func resolveContent(raw string, sv scriptVars) (pattern string, skip bool, reaso
 	if raw == "" || raw == "^$" {
 		return "", true, "intentional no-op pattern"
 	}
-	if looksDynamic(raw) {
+	if looksDynamic(firstSegment(raw)) {
 		return "", true, "dynamic value (GitHub Actions expression or shell substitution): " + raw
 	}
 	if m := bareVarRe.FindStringSubmatch(raw); m != nil {

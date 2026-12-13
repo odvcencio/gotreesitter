@@ -281,6 +281,30 @@ jobs:
 	}
 }
 
+func TestAuditWorkflowDynamicSubtestSegmentReportsGhost(t *testing.T) {
+	data := []byte(`
+jobs:
+  example_job:
+    steps:
+      - name: run tests
+        run: |
+          pattern="^(TestReal|TestGhost)/${lang}$"
+          go test . --run "$pattern" -count=1
+`)
+	defined := map[string]bool{"TestReal": true}
+	sortedNames := []string{"TestReal"}
+	findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if checked != 1 {
+		t.Fatalf("checked = %d, want 1 (the first segment must be checked despite the dynamic subtest segment)", checked)
+	}
+	if len(findings) != 1 || findings[0].Name != "TestGhost" {
+		t.Fatalf("findings = %+v, want TestGhost reported stale", findings)
+	}
+}
+
 func TestAuditWorkflowRootSelectorRequiresRootDefinition(t *testing.T) {
 	data := []byte("jobs:\n  check:\n    steps:\n      - run: go test . -run '^TestMoved$'\n")
 	defined := map[string]bool{"TestMoved": true}

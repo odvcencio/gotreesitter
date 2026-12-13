@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -28,8 +29,21 @@ type runStatus struct {
 	genericHint   string
 }
 
+// strictFailures returns the names of grammars that are unsupported,
+// failed, or degraded. A degraded grammar (parsed with recoverable
+// syntax errors) is a strict failure, unlike in the summary counts.
+func strictFailures(statuses []runStatus) []string {
+	var failures []string
+	for _, st := range statuses {
+		if st.backend == grammars.ParseBackendUnsupported || st.degraded || !st.parseOK {
+			failures = append(failures, st.name)
+		}
+	}
+	return failures
+}
+
 func main() {
-	strict := flag.Bool("strict", false, "exit non-zero unless every manifest grammar parses smoke sample")
+	strict := flag.Bool("strict", false, "exit non-zero if any grammar is unsupported, fails the smoke parse, or is degraded")
 	flag.Parse()
 
 	entries := grammars.AllLanguages()
@@ -115,14 +129,8 @@ func main() {
 	}
 
 	if *strict {
-		allGood := unsupported == 0
-		for _, st := range statuses {
-			if st.backend != grammars.ParseBackendUnsupported && !st.parseOK && !st.degraded {
-				allGood = false
-				break
-			}
-		}
-		if !allGood {
+		if failures := strictFailures(statuses); len(failures) > 0 {
+			fmt.Fprintf(os.Stderr, "parity_report -strict: %d grammar(s) not ok: %s\n", len(failures), strings.Join(failures, ", "))
 			os.Exit(1)
 		}
 	}

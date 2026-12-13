@@ -388,7 +388,8 @@ func TestLexerLockedCRegressionStepRequiresPasses(t *testing.T) {
 
 // The light tier runs ccore-equality-cgo when a change touches the certified
 // core: every file under internal/ccore/, ccore_bind.go and ccore_scanner.go,
-// and every package of this module that those two files import.
+// the scanner port files listed below, and every package of this module that
+// those files import.
 func TestCcoreScopeCoversCoreImports(t *testing.T) {
 	var scope gateWorkflowStep
 	for _, step := range readGateWorkflow(t).Jobs["exhaustive_parity_scope"].Steps {
@@ -422,7 +423,11 @@ func TestCcoreScopeCoversCoreImports(t *testing.T) {
 	if err != nil || count == 0 {
 		t.Fatalf("walk internal/ccore: %d files, %v", count, err)
 	}
-	for _, src := range []string{"internal/engine/ccore_bind.go", "internal/engine/ccore_scanner.go"} {
+	for _, src := range []string{
+		"internal/engine/ccore_bind.go", "internal/engine/ccore_scanner.go",
+		"grammars/runtime/python_scanner.go", "grammars/runtime/python_scanner_shared.go",
+		"grammars/runtime/typescript_scanner_c.go", "grammars/runtime/tsx_scanner.go",
+	} {
 		matches(src)
 		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, src), nil, parser.ImportsOnly)
 		if err != nil {

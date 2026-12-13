@@ -46,7 +46,7 @@ go run ./cmd/harnessgate -mode all
 
 This executes:
 
-- root correctness (`go test ./... -count=1`)
+- root correctness (`go test ./... -count=1`) only when explicitly opted into with `-root-tests` inside a container; root tests are off by default and must never be run on the host
 - curated cgo parity suites
 - stable perf trio (optionally benchgate-compared to a baseline)
 

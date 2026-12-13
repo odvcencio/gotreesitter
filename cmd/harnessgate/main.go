@@ -26,6 +26,14 @@ type stepResult struct {
 	Err      error
 }
 
+// registerRootTestsFlag registers -root-tests on fs. It is off by default
+// because running go test ./... on the host is forbidden for this repository;
+// root tests must be opted into explicitly with -root-tests only inside a
+// container.
+func registerRootTestsFlag(fs *flag.FlagSet, runRootTests *bool) {
+	fs.BoolVar(runRootTests, "root-tests", false, "run root go test ./... -count=1 (off by default: never run go test ./... on the host; opt in with -root-tests only inside a container)")
+}
+
 func main() {
 	var (
 		mode                    string
@@ -67,7 +75,7 @@ func main() {
 
 	flag.StringVar(&mode, "mode", "all", "one of: all, correctness, perf")
 	flag.StringVar(&outDir, "out-dir", "harness_out", "artifact output directory")
-	flag.BoolVar(&runRootTests, "root-tests", true, "run root go test ./... -count=1")
+	registerRootTestsFlag(flag.CommandLine, &runRootTests)
 	flag.BoolVar(&runCgoParity, "cgo-parity", true, "run cgo_harness parity gate")
 	flag.BoolVar(&runPerf, "perf", true, "run benchmark trio and optional benchgate compare")
 	flag.StringVar(&parityRunRegex, "parity-run", "^TestParityFreshParse$|^TestParityIncrementalParse$|^TestParityHasNoErrors$|^TestParityIssue3Repros$|^TestParityGLRCanaryGo$|^TestParityGLRCanarySet$|^TestParityGLRCapPressureTopLanguages$|^TestParityHighlight$|^TestParityScalaRealWorldCorpus$", "regex passed to cgo parity go test -run")

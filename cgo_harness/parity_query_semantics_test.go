@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -149,9 +150,25 @@ var parityQuerySemanticsCases = []parityQuerySemanticsCase{
 }
 
 func TestParityQuerySemantics(t *testing.T) {
+	var selected, completed int64
+	// Check in Cleanup, as in TestParityFreshParse: each executed subtest
+	// increments selected, and completed increments when a case reaches a
+	// terminal disposition (captures agree, both compilers reject, or a
+	// known divergence is confirmed). A C-reference skip or a failure before
+	// then leaves completed < selected, so Cleanup fails the gate instead of
+	// silently passing without comparing that case.
+	t.Cleanup(func() {
+		if failure := parityCompletionFailure("TestParityQuerySemantics", int(atomic.LoadInt64(&selected)), int(atomic.LoadInt64(&completed))); failure != "" {
+			t.Errorf("%s", failure)
+		}
+	})
 	for _, tc := range parityQuerySemanticsCases {
 		tc := tc
 		t.Run(tc.lang+"/"+strings.ReplaceAll(tc.query, " ", "_"), func(t *testing.T) {
+			// Count selected inside the subtest (before any skip or
+			// failure) so a -run filter matching no subtest leaves
+			// selected == 0, as in TestParityFreshParse.
+			atomic.AddInt64(&selected, 1)
 			src := []byte(grammars.ParseSmokeSample(tc.lang))
 			if tc.source != "" {
 				src = []byte(tc.source)
@@ -179,7 +196,7 @@ func TestParityQuerySemantics(t *testing.T) {
 			}
 			defer cTree.Close()
 			if diff := FirstDivergenceDumpV1(goTree.RootNode(), goLang, cTree.RootNode()); diff != nil {
-				t.Skipf("trees diverge before the query runs: %+v", diff)
+				t.Fatalf("trees diverge before the query runs: %+v", diff)
 			}
 			cQuery, qErr := sitter.NewQuery(cLang, tc.query)
 			goQuery, err := gotreesitter.NewQuery(tc.query, goLang)
@@ -187,6 +204,7 @@ func TestParityQuerySemantics(t *testing.T) {
 				// A query the C compiler rejects must be rejected by Go too.
 				if err == nil {
 					if tc.known != "" {
+						atomic.AddInt64(&completed, 1)
 						t.Skipf("known divergence (%s)\n C rejects the query but Go compiles it\n C: %v", tc.known, qErr)
 					}
 					t.Fatalf("C rejects the query but Go compiles it\n C: %v", qErr)
@@ -195,11 +213,13 @@ func TestParityQuerySemantics(t *testing.T) {
 					t.Fatalf("both compilers reject the query; remove the known divergence note %q", tc.known)
 				}
 				t.Logf("both compilers reject the query\n C: %v\nGo: %v", qErr, err)
+				atomic.AddInt64(&completed, 1)
 				return
 			}
 			defer cQuery.Close()
 			if err != nil {
 				if tc.known != "" {
+					atomic.AddInt64(&completed, 1)
 					t.Skipf("known divergence (%s)\n Go rejects the query but C compiles it\nGo: %v", tc.known, err)
 				}
 				t.Fatalf("Go query: %v", err)
@@ -208,6 +228,7 @@ func TestParityQuerySemantics(t *testing.T) {
 			got := parityQueryCapturesGo(goQuery, goTree, goLang, src)
 			if strings.Join(want, "\n") != strings.Join(got, "\n") {
 				if tc.known != "" {
+					atomic.AddInt64(&completed, 1)
 					t.Skipf("known divergence (%s)\n C: %v\nGo: %v", tc.known, want, got)
 				}
 				t.Fatalf("query captures diverge\n C: %v\nGo: %v\nGo tree: %s", want, got, goTree.RootNode().SExpr(goLang))
@@ -216,6 +237,7 @@ func TestParityQuerySemantics(t *testing.T) {
 				t.Fatalf("captures agree; remove the known divergence note %q", tc.known)
 			}
 			t.Logf("%d captures agree", len(want))
+			atomic.AddInt64(&completed, 1)
 		})
 	}
 }

@@ -10,6 +10,7 @@ package cgoharness
 
 import (
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	sitter "github.com/tree-sitter/go-tree-sitter"
@@ -929,9 +930,28 @@ func TestParityYAMLCorpus(t *testing.T) {
 	}
 	cQueryProbe.Close()
 
+	var selected, completed int64
+	// Check in Cleanup, as in TestParityFreshParse. Register it only
+	// after the preliminary parent-level skips above so those intentional
+	// skips stay skips, while a -run filter matching no subtest (or an
+	// empty corpus) still fails: parityCompletionFailure reports zero
+	// selected cases. Each executed subtest increments selected, and
+	// completed increments once a sample has been compared.
+	t.Cleanup(func() {
+		sel := int(atomic.LoadInt64(&selected))
+		comp := int(atomic.LoadInt64(&completed))
+		t.Logf("TestParityYAMLCorpus: compared %d of %d selected samples", comp, sel)
+		if failure := parityCompletionFailure("TestParityYAMLCorpus", sel, comp); failure != "" {
+			t.Errorf("%s", failure)
+		}
+	})
+
 	for _, sample := range yamlHighlightCorpus {
 		sample := sample
 		t.Run(sample.name, func(t *testing.T) {
+			// Count selected inside the subtest so a -run filter matching
+			// no subtest leaves selected == 0, as in TestParityFreshParse.
+			atomic.AddInt64(&selected, 1)
 			src := []byte(sample.code)
 
 			// --- Go parse ---
@@ -963,6 +983,7 @@ func TestParityYAMLCorpus(t *testing.T) {
 
 			// --- Compare ---
 			onlyGo, onlyC := diffCaptures(goCaps, cCaps)
+			atomic.AddInt64(&completed, 1)
 
 			if len(onlyGo) > 0 {
 				for _, c := range onlyGo {
@@ -978,9 +999,7 @@ func TestParityYAMLCorpus(t *testing.T) {
 			if len(onlyGo) == 0 && len(onlyC) == 0 {
 				t.Logf("HIGHLIGHT PARITY OK: %d captures match", len(goCaps))
 			} else {
-				// Diagnostic only — YAML scanner has known bugs in deeply nested
-				// structures.  Use TestParityYAMLCorpusSummary for aggregate view.
-				t.Logf("highlight parity MISMATCH: %d match, %d Go-only, %d C-only",
+				t.Errorf("highlight parity MISMATCH: %d match, %d Go-only, %d C-only",
 					len(goCaps)-len(onlyGo), len(onlyGo), len(onlyC))
 			}
 		})
@@ -1003,9 +1022,28 @@ func TestParityYAMLCorpusStructural(t *testing.T) {
 		t.Fatalf("load C parser: %v", err)
 	}
 
+	var selected, completed int64
+	// Check in Cleanup, as in TestParityFreshParse. Register it only
+	// after the preliminary parent-level skip above so that intentional
+	// skip stays a skip, while a -run filter matching no subtest (or an
+	// empty corpus) still fails: parityCompletionFailure reports zero
+	// selected cases. Each executed subtest increments selected, and
+	// completed increments once a sample has been compared.
+	t.Cleanup(func() {
+		sel := int(atomic.LoadInt64(&selected))
+		comp := int(atomic.LoadInt64(&completed))
+		t.Logf("TestParityYAMLCorpusStructural: compared %d of %d selected samples", comp, sel)
+		if failure := parityCompletionFailure("TestParityYAMLCorpusStructural", sel, comp); failure != "" {
+			t.Errorf("%s", failure)
+		}
+	})
+
 	for _, sample := range yamlHighlightCorpus {
 		sample := sample
 		t.Run(sample.name, func(t *testing.T) {
+			// Count selected inside the subtest so a -run filter matching
+			// no subtest leaves selected == 0, as in TestParityFreshParse.
+			atomic.AddInt64(&selected, 1)
 			src := []byte(sample.code)
 			tc := parityCase{name: langName, source: sample.code}
 
@@ -1028,6 +1066,7 @@ func TestParityYAMLCorpusStructural(t *testing.T) {
 
 			var errs []string
 			compareNodes(goTree.RootNode(), goLang, cTree.RootNode(), "root", &errs)
+			atomic.AddInt64(&completed, 1)
 
 			if len(errs) == 0 {
 				t.Logf("STRUCTURAL PARITY OK: trees match")
@@ -1047,8 +1086,7 @@ func TestParityYAMLCorpusStructural(t *testing.T) {
 			if extra > 0 {
 				t.Logf("  ... and %d more", extra)
 			}
-			// Diagnostic only — known YAML scanner issues in deep nesting.
-			t.Logf("structural parity MISMATCH: %d node divergence(s)", len(errs))
+			t.Errorf("structural parity MISMATCH: %d node divergence(s)", len(errs))
 		})
 	}
 }
