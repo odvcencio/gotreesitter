@@ -11,15 +11,25 @@ npm install --ignore-scripts @m31labs/gotreesitter
 npm exec -- gotreesitter outline main.go
 ```
 
-The binaries use `-tags gotreesitter_no_copyleft` (202 permissive languages;
-excludes Caddy, disassembly, jq, and Nim). Run `gotreesitter languages` to list
-the included languages.
+The package is not published yet. Until it is, build the tarballs with
+`node npm/pack.mjs 1.0.0-rc.3 npm/dist/1.0.0-rc.3 --local` (see below) and
+install the `.tgz` files they produce.
+
+The binaries use `-tags gotreesitter_no_copyleft`: 202 languages are
+registered, and Caddy, disassembly, jq, and Nim are not (their scanners are
+dropped and their compiled tables are still embedded; see
+[licensing](../docs/licensing.md)). Run `gotreesitter languages` to list the
+included languages.
 
 ## Persistent client (`gotreesitter serve`)
 
 Use `Client` to keep one warm native worker process across calls (lazy grammar,
 parser, and query caching; supports `parse`, `query`, `highlight`, `tags`,
-`outline`, `grep`, `loadBlob`, and incremental `open`/`edit`/`queryDocument`):
+`outline`, `grep`, `loadBlob`, and incremental
+`open`/`edit`/`queryDocument`/`closeDocument`). `close()` shuts the worker
+down. One-shot helpers (`parse`, `query`, `highlight`, `tags`, `outline`,
+`grep`, `languages`) start and stop a worker per call; failed requests reject
+with `ServeError` (`err.code` is the serve error code):
 
 ```js
 import { Client } from '@m31labs/gotreesitter';
@@ -46,8 +56,8 @@ try {
 Both ESM (`import`) and CommonJS (`require`) are supported with bundled
 TypeScript definitions (`gotreesitter.d.ts`). `executablePath()` and
 `queryBatch()` remain exported for direct CLI and batch-protocol v1 usage (see
-[batch-protocol.md](batch-protocol.md) and
-[serve-protocol.md](../cmd/gotreesitter/serve-protocol.md)).
+[batch-protocol.md](https://github.com/odvcencio/gotreesitter/blob/main/npm/batch-protocol.md) and
+[serve-protocol.md](https://github.com/odvcencio/gotreesitter/blob/main/cmd/gotreesitter/serve-protocol.md)).
 
 ## Build and smoke-check tarballs
 
@@ -57,7 +67,10 @@ node npm/pack.mjs 1.0.0-rc.3 npm/dist/1.0.0-rc.3 --local
 node npm/pack.mjs 1.0.0-rc.3 npm/dist/1.0.0-rc.3 --local --targets linux-x64,darwin-arm64
 ```
 
-Omit `--local` to build from the matching published Go module tag. Run
+Omit `--local` to build from the matching published Go module tag; this needs
+a tag that contains `serve` (none exists yet). Run
 `node npm/serve-smoke.mjs` with `GOTREESITTER_BIN` set to verify the persistent
-`Client` end-to-end, and `node npm/smoke-packed.mjs` to test packed tarballs in
-a compiler-free environment.
+`Client` end-to-end, and
+`node npm/smoke-packed.mjs npm/dist/1.0.0-rc.3 "$(npm root -g)/npm/bin/npm-cli.js" npm/kotlin-smoke.mjs @m31labs/gotreesitter`
+to install the packed tarballs from a local registry and test them. Run it
+with no compiler on `PATH`.

@@ -4,7 +4,7 @@ The generated manifest pins 59 shapes from `cmd/issue454bench` at 32 KiB, 137 Ki
 
 The real corpus manifest covers all 206 grammars and records 982 source entries. It records each upstream repository, commit, path, source digest, and available license evidence. Selection targets three median files and the largest file within 512 KiB. Five grammars use a named alternate source repository with matching files. Twenty repositories contain fewer than four eligible files. The manifest records every available selection for them.
 
-The repository includes 204 small source samples. They total 438,766 bytes. The CSV and Enforce samples remain in the manifest only. Vega states that dataset licenses vary. Enforce uses the DayZ Public License. Review those terms before local use. All 206 samples have pinned editing sessions. The other source files stay upstream.
+The repository includes 204 small source samples. They total 438,986 bytes. The CSV and Enforce samples remain in the manifest only. Vega states that dataset licenses vary. Enforce uses the DayZ Public License. Review those terms before local use. All 206 samples have pinned editing sessions. The other source files stay upstream.
 
 Run these commands to check the committed inputs:
 
@@ -25,9 +25,9 @@ The fetch command verifies the source commit, license evidence digest, file leng
 
 `counter_ledger.json` records one pinned sample for each of the 206 grammars. It measures a full parse and the first edit from the pinned session. The CSV and Enforce rows use small synthetic inputs because their source licenses require separate review.
 
-Each row records the default route and the admission candidate route. A candidate decline has a reason. Each accepted row records tokens, new nodes, maximum live versions, multi-version token share, reused bytes, block splices, and stop reason. The row also records the root end and error state.
+Each row records the default route. It records tokens, new nodes, maximum live versions, multi-version token share, reused bytes, block splices, and stop reason, plus the root end and error state.
 
-The share uses parts per million. The default route counts multi-stack tokens. The compact route counts elections with multiple headers, as the cliff report does.
+The share uses parts per million of tokens consumed while more than one stack version was live.
 
 The normal pull request gate samples one edit per grammar. It takes about 30 seconds locally. Continuous integration (CI) allows eight minutes. The 72-step sessions remain pinned for longer runs. This sample avoids a slow PowerShell path after its first edit.
 

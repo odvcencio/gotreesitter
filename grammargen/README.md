@@ -76,9 +76,10 @@ go run ./cmd/grammargen emit go -bin grammars/grammar_blobs/go.bin
 # Go DSL source from a resolved grammar.json
 go run ./cmd/grammargen emit \
   -json /tmp/grammar_parity/go/src/grammar.json \
-  -go grammargen/go_grammar.go \
+  -go /tmp/go_grammar.go \
   -pkg grammargen \
   -func GoGrammar
+# Do not write over `grammargen/go_grammar.go`: it also holds `GoCoreGrammar` and the Go overlays.
 
 # Resolve grammar.js through canonical grammar.json
 go run ./cmd/grammargen emit \
@@ -106,8 +107,8 @@ go run ./cmd/grammargen parse calc -text '1+2*3' -write-expect ./calc.sexpr
 go run ./cmd/grammargen parse calc -text '1+2*3' -expect ./calc.sexpr
 ```
 
-`parse -strict` exits non-zero when parsing finishes with `ERROR` nodes or an
-early stop condition. `doctor` treats sample parse errors as gate failures by
+`parse -strict` exits non-zero when the tree has `ERROR` or `MISSING` nodes
+or the parse stops early. `doctor` treats sample parse errors as gate failures by
 default.
 
 The legacy flag surface still works:
@@ -122,8 +123,11 @@ For grammars that benefit from local LR(1) state splitting, pass `-lr-split`:
 
 ```sh
 go run ./cmd/grammargen doctor <grammar> -lr-split -sample sample.<ext>
-go run ./cmd/grammargen emit <grammar> -lr-split -bin grammars/grammar_blobs/<grammar>.bin
+go run ./cmd/grammargen emit <grammar> -lr-split -bin /tmp/<grammar>.bin
 ```
+
+`-lr-split` works only with the legacy table passes; grammars that set
+`TableBuilder` reject it, and no shipped blob uses it.
 
 `-js-cli` needs Tree-sitter 0.26 or newer on `PATH`. It also needs a JavaScript
 runtime, such as Node, on `PATH`. It generates only `grammar.json` and
@@ -152,10 +156,10 @@ and `TestGoCoreBlobEqualsPinnedTables` compare the unmodified baseline
 `GoGrammar()` applies the same overlays to the older recipe with the external
 `_automatic_semicolon` token for grammars that extend it.
 
-Generate the YAML ccore candidate from the owned DSL:
+Regenerate the shipped YAML blob from the owned DSL (`yaml-core` recipe):
 
 ```sh
-go run ./cmd/grammargen emit yaml-core -bin yaml-core.bin
+go run ./cmd/grammargen emit yaml-core -bin grammars/grammar_blobs/yaml.bin
 ```
 
 ## Go DSL
@@ -315,7 +319,11 @@ or CI, scoped to one language or one regression at a time.
 - `lr.go`: LR/LALR table construction and conflict resolution.
 - `lr_split.go`, `lr_split_oracle.go`: local LR(1) split support.
 - `dfa.go`, `nfa.go`, `regex.go`: lexer construction.
+- `dfa_minimize.go`: lex-state minimization.
 - `encode.go`, `assemble.go`: `Language` assembly and blob encoding.
+- `tablebuilder.go`: `TableBuilderTreeSitter`, which builds tables with
+  `internal/tablebuild` (the port of the tree-sitter v0.27.1 generator)
+  instead of the legacy passes.
 - `diagnostics.go`: validation, embedded tests, and generation reports.
 - `emit_grammar_go.go`, `export_grammarjson.go`, `codegen_c.go`: artifact
   emitters.
@@ -338,9 +346,10 @@ For upstream imports, prefer `src/grammar.json` from a generated tree-sitter
 repository. If import fails on `grammar.js`, regenerate or locate the resolved
 JSON first.
 
-External-scanner grammars need a compatible Go scanner binding in `grammars/`.
-The generated grammar can expose external tokens, but scanner behavior is still
-hand-written runtime code.
+External-scanner grammars need a compatible Go scanner: built-in ports
+live in `grammars/runtime/`, and an out-of-tree grammar assigns
+`Language.ExternalScanner`. The generated grammar can expose external
+tokens, but scanner behavior is still hand-written runtime code.
 
 When corpus parity fails, narrow before changing generator behavior: one
 language, one focused test, one sample if possible. Use `GTS_GRAMMARGEN_REAL_CORPUS_ONLY`,

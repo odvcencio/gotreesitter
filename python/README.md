@@ -14,6 +14,12 @@ pip install gotreesitter
 uvx gotreesitter outline main.go
 ```
 
+The wheels are not published to PyPI yet. Until they are, build them with
+`python3 python/pack_wheels.py 1.0.0-rc.3 python/dist/1.0.0rc3 --local`
+(below) and install the wheel for your platform from that directory, for
+example `pip install python/dist/1.0.0rc3/gotreesitter-1.0.0rc3-py3-none-<platform>.whl`
+with `<platform>` replaced by your platform tag.
+
 ## Quick start (persistent worker)
 
 `Client` keeps one warm `gotreesitter serve` process alive across calls,
@@ -48,7 +54,10 @@ stdlib-only use).
 python3 python/pack_wheels.py 1.0.0-rc.3 python/dist/1.0.0rc3 --local
 ```
 
-This cross-compiles all 6 `CGO_ENABLED=0` Go binaries (`-tags gotreesitter_no_copyleft`)
-and packs all 8 platform wheels (`manylinux2014` & `musllinux_1_1` x64/arm64,
+This cross-compiles all 6 `CGO_ENABLED=0` Go binaries with
+`-tags gotreesitter_no_copyleft`. The tag removes Caddy, disassembly, jq, and
+Nim from the registry and drops their scanners, but their compiled tables
+stay in the binary; see [licensing](../docs/licensing.md). It packs all 8
+platform wheels (`manylinux2014` & `musllinux_1_1` x64/arm64,
 `macosx` arm64/x64, `win` amd64/arm64) plus `SHA256SUMS` using only the Python
 standard library. Pass `--targets manylinux_x64` to build a single target.
