@@ -556,6 +556,11 @@ var bareVarRe = regexp.MustCompile(`^\$([A-Za-z_][A-Za-z0-9_]*)$`)
 type scriptVars struct {
 	byName map[string]string
 	blocks []string
+	// exported holds the names assigned with an `export` prefix (or a
+	// later bare `export NAME` line) in the extracted text. It is used
+	// only to let a quoted heredoc body fall back to an outer value
+	// that the outer shell exported to the child shell running the body.
+	exported map[string]bool
 }
 
 // Go's regexp package (RE2) has no backreferences, so the single- and
@@ -564,16 +569,21 @@ type scriptVars struct {
 // forms accept an optional `export` prefix (one or more spaces or tabs
 // after `export`) exactly where a plain NAME=value assignment is
 // accepted, e.g.
-// `export NAME='value'`; `export NAME` without a value records nothing
-// because every pattern still requires `=`. `env NAME=value cmd` is
-// deliberately not handled here. The multi-line block pattern is
-// unanchored, so it already matches starting at NAME after an `export`
-// prefix; an optional prefix there changed no match and was removed.
+// `export NAME='value'`; group 1 captures that prefix (or is empty) so
+// extractScriptVars can record the name in exported. A bare
+// `export NAME` line (exportBareRe, also allowing several names on the
+// line) records the name in exported with no value, so a plain
+// assignment followed by a bare export line counts as exported.
+// `env NAME=value cmd` is deliberately not handled here. The multi-line
+// block pattern is unanchored, so it already matched starting at NAME
+// after an `export` prefix; capturing the optional prefix there changes
+// no name/body match, it only records the name as exported.
 var (
-	assignSingleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*$`)
-	assignDoubleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)="([^"\n]*)"[ \t]*$`)
-	assignBlockRe       = regexp.MustCompile(`(?s)([A-Za-z_][A-Za-z0-9_]*)='\n(.*?)\n[ \t]*'`)
-	assignCaseArmRe     = regexp.MustCompile(`(?m)^[ \t]*\S+\)[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*;;`)
+	assignSingleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*(export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*$`)
+	assignDoubleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*(export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)="([^"\n]*)"[ \t]*$`)
+	assignBlockRe       = regexp.MustCompile(`(?s)(export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='\n(.*?)\n[ \t]*'`)
+	assignCaseArmRe     = regexp.MustCompile(`(?m)^[ \t]*\S+\)[ \t]*(export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*;;`)
+	exportBareRe        = regexp.MustCompile(`(?m)^[ \t]*export[ \t]+([A-Za-z_][A-Za-z0-9_]*(?:[ \t]+[A-Za-z_][A-Za-z0-9_]*)*)[ \t]*$`)
 )
 
 var testNameTokenRe = regexp.MustCompile(`^(Test|Benchmark|Fuzz|Example)[A-Za-z0-9_]*$`)
@@ -629,7 +639,49 @@ func scanHeredocBodies(script string) ([]heredocBody, []string) {
 	}
 	var pending []pendingHeredoc
 	var bodies []heredocBody
-	for i := 0; i < len(lines); {
+	i := 0
+	for {
+		if i >= len(lines) {
+			if len(pending) == 0 {
+				break
+			}
+			// The first unclosed opener is not a heredoc: restore its
+			// tentative body by rescanning from its first body line, so
+			// a later genuine heredoc in those lines is still
+			// recognised. Bodies closed before it stay recorded.
+			// Openers that follow the dropped one on the same line are
+			// re-queued (the first of them with its body starting where
+			// the dropped opener's tentative body started, the rest
+			// waiting for the previous one to close), so a genuine
+			// opener later on that same line is not lost when the
+			// rescan resumes on the next line. Each restore drops one
+			// pending opener and rescans from strictly after its
+			// opener line, and openers found during a rescan are on
+			// later lines, so this terminates.
+			dropped := pending[0]
+			resume := dropped.bodyStartLine
+			if resume < 0 {
+				resume = dropped.openerLine + 1
+			}
+			var kept []pendingHeredoc
+			for _, p := range pending[1:] {
+				if p.openerLine == dropped.openerLine {
+					kept = append(kept, p)
+				}
+			}
+			if len(kept) > 0 {
+				kept[0].bodyStartLine = resume
+				for idx := 1; idx < len(kept); idx++ {
+					kept[idx].bodyStartLine = -1
+				}
+			}
+			pending = kept
+			if resume <= 0 || resume >= len(lines) {
+				break
+			}
+			i = resume
+			continue
+		}
 		line := lines[i]
 		if len(pending) > 0 {
 			candidate := strings.TrimSuffix(line, "\r")
@@ -665,36 +717,6 @@ func scanHeredocBodies(script string) ([]heredocBody, []string) {
 		}
 		i++
 	}
-	if len(pending) > 0 {
-		// The first unclosed opener is not a heredoc: restore its
-		// tentative body by rescanning from its first body line, so a
-		// later genuine heredoc in those lines is still recognised.
-		// Bodies closed before it stay recorded. Each rescan starts
-		// strictly later than the previous opener, so this terminates.
-		resume := pending[0].bodyStartLine
-		if resume < 0 {
-			resume = pending[0].openerLine + 1
-		}
-		if resume > 0 && resume < len(lines) {
-			// Rescan the restored lines as a fresh script (adjusting
-			// line numbers and offsets back); that scan applies the
-			// same restore-and-rescan step to any further unclosed
-			// opener it finds, and each rescan starts strictly later,
-			// so this terminates.
-			subBodies, _ := scanHeredocBodies(script[offsets[resume]:])
-			for _, sb := range subBodies {
-				sb.openerLine += resume
-				sb.bodyStartLine += resume
-				sb.endLine += resume
-				sb.startOffset += offsets[resume]
-				sb.endOffset += offsets[resume]
-				sb.openerOffset += offsets[resume]
-				bodies = append(bodies, sb)
-			}
-		}
-	}
-	// Any pending openers left here never closed; they (and the lines
-	// after them) are not heredoc bodies.
 	return bodies, lines
 }
 
@@ -916,15 +938,26 @@ func extractScriptVars(script string) scriptVars {
 	// anchored assignment patterns from matching; heredoc stripping
 	// above already handled it for opener and delimiter lines.
 	script = strings.TrimSuffix(strings.ReplaceAll(script, "\r\n", "\n"), "\r")
-	sv := scriptVars{byName: map[string]string{}}
+	sv := scriptVars{byName: map[string]string{}, exported: map[string]bool{}}
 	for _, m := range assignSingleQuoteRe.FindAllStringSubmatch(script, -1) {
-		sv.byName[m[1]] = m[2]
+		if m[1] != "" {
+			sv.exported[m[2]] = true
+		}
+		sv.byName[m[2]] = m[3]
 	}
 	for _, m := range assignDoubleQuoteRe.FindAllStringSubmatch(script, -1) {
-		sv.byName[m[1]] = m[2]
+		if m[1] != "" {
+			sv.exported[m[2]] = true
+		}
+		sv.byName[m[2]] = m[3]
+	}
+	for _, m := range exportBareRe.FindAllStringSubmatch(script, -1) {
+		for _, name := range strings.Fields(m[1]) {
+			sv.exported[name] = true
+		}
 	}
 	for _, m := range assignBlockRe.FindAllStringSubmatch(script, -1) {
-		name, body := m[1], m[2]
+		name, body := m[2], m[3]
 		var tokens []string
 		for _, line := range strings.Split(body, "\n") {
 			line = strings.TrimSpace(line)
@@ -937,13 +970,16 @@ func extractScriptVars(script string) scriptVars {
 			continue
 		}
 		resolved := "^(" + strings.Join(tokens, "|") + ")$"
+		if m[1] != "" {
+			sv.exported[name] = true
+		}
 		sv.byName[name] = resolved
 		sv.blocks = append(sv.blocks, resolved)
 	}
 	var armTokens []string
 	seenArm := map[string]bool{}
 	for _, m := range assignCaseArmRe.FindAllStringSubmatch(script, -1) {
-		tokens := strings.Fields(m[2])
+		tokens := strings.Fields(m[3])
 		valid := len(tokens) > 0
 		for _, token := range tokens {
 			if !testNameTokenRe.MatchString(token) {
@@ -953,6 +989,9 @@ func extractScriptVars(script string) scriptVars {
 		}
 		if !valid {
 			continue
+		}
+		if m[1] != "" {
+			sv.exported[m[2]] = true
 		}
 		for _, token := range tokens {
 			if !seenArm[token] {
@@ -1063,11 +1102,17 @@ type runPatternRef struct {
 //   - Inside a quoted heredoc body (<<'WORD', <<"WORD", <<\WORD, with
 //     or without '-'): the outer shell does not expand $-references in
 //     that body, so the body is a script of its own. Variables resolve
-//     only from assignments inside that same body, in order (only
-//     assignments before the reference), and the sole-block fallback
-//     never applies: a variable the body does not assign is unresolved
-//     and the reference is skipped as dynamic. A literal pattern in
-//     the body needs no variable and is still checked.
+//     from assignments inside that same body, in order (only
+//     assignments before the reference). svBody is built only from the
+//     body's own text, so an outer sole block can never leak in through
+//     it and never serves as the sole-block fallback; the body's own
+//     sole block may still serve as that fallback. If the body does not
+//     assign the referenced bare variable before the reference, the
+//     outer value is used only when the outer script exported that name
+//     before the opener line (a child shell running the body inherits
+//     exported variables); otherwise the reference stays unresolved.
+//     A literal pattern in the body needs no variable and is still
+//     checked.
 //   - Inside an unquoted heredoc body (<<WORD): the outer shell expands
 //     $-references when it writes the body, so variables resolve from
 //     the outer script's assignments made before the heredoc (the
@@ -1087,7 +1132,24 @@ func resolveRefContent(raw string, ref runPatternRef, script string, bodies []he
 			rel = maxRel
 		}
 		svBody := extractScriptVars(script[body.startOffset : body.startOffset+rel])
-		svBody.blocks = nil
+		if !ref.singleQuoted {
+			if m := bareVarRe.FindStringSubmatch(strings.TrimSpace(raw)); m != nil {
+				name := m[1]
+				if _, assigned := svBody.byName[name]; !assigned {
+					svOuter := extractScriptVars(strings.Join(strippedLines[:body.openerLine], "\n"))
+					if svOuter.exported[name] {
+						if v, ok := svOuter.byName[name]; ok {
+							svBody.byName[name] = v
+						} else if len(svOuter.blocks) == 1 {
+							// Case-arm assignments record no byName
+							// entry; their combined sole block is
+							// the outer value for the name.
+							svBody.byName[name] = svOuter.blocks[0]
+						}
+					}
+				}
+			}
+		}
 		return resolveContentQuoted(raw, svBody, ref.singleQuoted)
 	}
 	svOuter := extractScriptVars(strings.Join(strippedLines[:body.openerLine], "\n"))

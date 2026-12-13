@@ -1443,6 +1443,70 @@ func TestExtractScriptVarsExportMultiLineBlock(t *testing.T) {
 	}
 }
 
+// R7-1(a): extractScriptVars records which names were assigned with
+// `export`, including a bare `export NAME` line after a plain assignment
+// of NAME (recorded with no value of its own), so a quoted heredoc body
+// can fall back to an exported outer value.
+func TestExtractScriptVarsExportedNames(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		exported    []string
+		notExported []string
+	}{
+		{
+			name:     "export single-quoted assignment",
+			script:   "export P='^TestGhost$'\n",
+			exported: []string{"P"},
+		},
+		{
+			name:     "export double-quoted assignment",
+			script:   "export P=\"^TestGhost$\"\n",
+			exported: []string{"P"},
+		},
+		{
+			name:     "bare export after plain assignment",
+			script:   "P='^TestGhost$'\nexport P\n",
+			exported: []string{"P"},
+		},
+		{
+			name:     "bare export of several names after plain assignments",
+			script:   "P='^TestGhost$'\nQ='^TestReal$'\nexport P Q\n",
+			exported: []string{"P", "Q"},
+		},
+		{
+			name:        "plain assignment is not exported",
+			script:      "P='^TestGhost$'\n",
+			notExported: []string{"P"},
+		},
+		{
+			name:     "export multi-line block assignment",
+			script:   "export tests='\nTestGhost\n'\n",
+			exported: []string{"tests"},
+		},
+		{
+			name:     "export case-arm assignment",
+			script:   "a) export P='TestGhost' ;;\n",
+			exported: []string{"P"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sv := extractScriptVars(tc.script)
+			for _, name := range tc.exported {
+				if !sv.exported[name] {
+					t.Fatalf("exported[%s] = false, want true (exported = %v, byName = %v)", name, sv.exported, sv.byName)
+				}
+			}
+			for _, name := range tc.notExported {
+				if sv.exported[name] {
+					t.Fatalf("exported[%s] = true, want false (exported = %v)", name, sv.exported)
+				}
+			}
+		})
+	}
+}
+
 // NIT R5: an exported case-arm assignment resolves a later -run exactly
 // like the same assignment without `export`: the arm's names form the
 // sole block that the variable resolves through, so TestGhost is
@@ -2184,6 +2248,149 @@ EOF
 `,
 			wantNames:   []string{"TestGhost"},
 			wantChecked: 1,
+		},
+		{
+			name: "X01 exported outer ghost resolves in quoted body fed to child bash",
+			script: `export P='^TestGhost$'
+bash <<'EOF'
+go test . -run "$P" -count=1
+EOF
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "X01b exported outer real resolves in quoted body fed to child bash",
+			script: `export P='^TestReal$'
+bash <<'EOF'
+go test . -run "$P" -count=1
+EOF
+`,
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+		{
+			name: "X01c non-exported outer ghost does not resolve in quoted body",
+			script: `P='^TestGhost$'
+bash <<'EOF'
+go test . -run "$P" -count=1
+EOF
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name: "quoted body uses outer value exported by bare export after plain assignment",
+			script: `P='^TestGhost$'
+export P
+bash <<'EOF'
+go test . -run "$P" -count=1
+EOF
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "quoted body does not use outer value exported after the heredoc",
+			script: `bash <<'EOF'
+go test . -run "$P" -count=1
+EOF
+export P='^TestGhost$'
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name: "X06 quoted body own block reports ghost",
+			script: `cat > x.sh <<'EOF'
+tests='
+TestGhost
+TestReal
+'
+pattern="^($(echo $tests | tr ' ' '|'))$"
+go test . -run "$pattern" -count=1
+EOF
+bash x.sh
+`,
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+		{
+			name: "X13 misdetected opener before real heredoc on same line reports nothing",
+			script: `echo $[1<<2]; cat > x.sh <<'EOF'
+export P='^TestGhost$'
+EOF
+go test . -run "$P" -count=1
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		// Q1 pins single-quote tracking: a << inside single quotes opens no heredoc.
+		{
+			name: "Q1 single-quoted << before real heredoc on same line reports nothing",
+			script: `echo 'a <<X b'; cat > x.sh <<'EOF'
+P='^TestGhost$'
+EOF
+go test . -run "$P" -count=1
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		// Q2 pins double-quote tracking: a << inside double quotes opens no heredoc.
+		{
+			name: "Q2 double-quoted << before real heredoc on same line reports nothing",
+			script: `echo "a <<X b"; cat > x.sh <<'EOF'
+P='^TestGhost$'
+EOF
+go test . -run "$P" -count=1
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		// Q3 pins backslash escape inside double quotes: \" does not end the quoted region before <<X.
+		{
+			name: "Q3 escaped quote in double quotes before real heredoc on same line reports nothing",
+			script: `echo "q\" <<X"; cat > x.sh <<'EOF'
+P='^TestGhost$'
+EOF
+go test . -run "$P" -count=1
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		// Q4 pins the (( arithmetic skip: $((1<<2)) opens no heredoc.
+		{
+			name: "Q4 arithmetic shift before real heredoc on same line reports nothing",
+			script: `echo $((1<<2)); cat > x.sh <<'EOF'
+P='^TestGhost$'
+EOF
+go test . -run "$P" -count=1
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		// Q5 pins escapes in a double-quoted delimiter: <<"E\"F" ends at the line E"F.
+		{
+			name: "Q5 double-quoted delimiter with escaped quote reports nothing",
+			script: `cat > x.sh <<"E\"F"
+P='^TestGhost$'
+E"F
+go test . -run "$P" -count=1
+`,
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		// Extra pins where the second body on a line starts: after the first body closes, not on the next line.
+		{
+			name: "second heredoc body on one line does not use first body's variable",
+			script: `cat <<'A' > a.txt; cat <<'B' > b.sh
+P='^TestGhost$'
+A
+go test . -run "$P" -count=1
+B
+`,
+			wantNames:   nil,
+			wantChecked: 0,
 		},
 	}
 	for _, tc := range cases {
