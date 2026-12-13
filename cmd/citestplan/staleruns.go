@@ -1218,17 +1218,22 @@ func findRunPatternRefsWithWorkDir(script, stepWorkDir string) []runPatternRef {
 			// argument whose single quotes sit inside an open
 			// double-quoted region -- ci.yml's
 			// `-- "cd ... go test . -run '$pattern' ..."` -- is expanded
-			// by the outer shell, so it is double-quoted, not literal;
-			// symmetrically a double quote inside single quotes is
-			// literal text. A top-level single-quoted argument (state
-			// outside any quote) stays single-quoted.
+			// by the outer shell, so it is double-quoted, not literal.
+			// The reverse override deliberately does not exist: a
+			// double-quoted argument inside single quotes, as in
+			// `bash -c 'go test . -run "$P"'`, `sh -c '... "$P"'` or
+			// `eval '... "$P"'`, is text for an inner shell, and that
+			// inner shell expands "$name" just as this shell would, so
+			// it stays double-quoted (dynamic, or resolved from this
+			// script's variables) instead of being misreported as the
+			// literal name "P". A literal name there (`-run
+			// "^TestGhost$"`) is still checked, because only a "$name"
+			// expansion counts as dynamic. A top-level single-quoted
+			// argument (state outside any quote) stays single-quoted.
 			singleQuoted := quoting.singleQuoted
 			if opening := m[2] - 1; opening >= start && opening < len(script) {
-				switch shellEnclosingQuote(script, start, opening) {
-				case '"':
+				if shellEnclosingQuote(script, start, opening) == '"' {
 					singleQuoted = false
-				case '\'':
-					singleQuoted = true
 				}
 			}
 			refs = append(refs, runPatternRef{
@@ -1548,6 +1553,15 @@ func runStaleRunNamesCheck(workflowGlob, repoRoot string, out io.Writer) error {
 			fmt.Fprintln(out, f.String())
 		}
 		return fmt.Errorf("%d -run/--run reference(s) name a test, benchmark, fuzz target, or example that does not exist", len(allFindings))
+	}
+
+	// A gate that compares nothing must fail: if every pattern was
+	// skipped as dynamic or unresolved, reporting success would let a
+	// change that blinds this audit pass silently.
+	if checked == 0 {
+		fmt.Fprintf(out, "Checked 0 -run/--run pattern(s) across %d workflow file(s) against %d defined Test/Benchmark/Fuzz/Example function(s); no pattern could be checked.\n",
+			len(paths), len(defined))
+		return fmt.Errorf("checked 0 -run/--run pattern(s) across %d workflow file(s): every pattern was skipped as dynamic or unresolved, so the audit compared nothing and cannot pass", len(paths))
 	}
 
 	fmt.Fprintf(out, "Checked %d -run/--run pattern(s) across %d workflow file(s) against %d defined Test/Benchmark/Fuzz/Example function(s); no stale references found.\n",

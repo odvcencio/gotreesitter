@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -685,6 +686,44 @@ jobs:
 	}
 }
 
+// MINOR 4: a gate that compares nothing must fail. When every pattern
+// is dynamic or unresolved the checked count is 0, and the audit must
+// report that instead of passing with "no stale references found".
+// main turns this error into a non-zero exit.
+func TestRunStaleRunNamesCheckFailsWhenNothingChecked(t *testing.T) {
+	dir := t.TempDir()
+	workflowsDir := filepath.Join(dir, ".github", "workflows")
+	if err := os.MkdirAll(workflowsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "package pkg\n\nimport \"testing\"\n\nfunc TestReal(t *testing.T) {}\n"
+	if err := os.WriteFile(filepath.Join(dir, "real_test.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The only -run pattern is an unresolved shell variable, so it is
+	// skipped as dynamic and nothing is checked.
+	workflow := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          go test . -run \"$pattern\" -count=1\n")
+	if err := os.WriteFile(filepath.Join(workflowsDir, "ci.yml"), workflow, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	err := runStaleRunNamesCheck(filepath.Join(workflowsDir, "*.yml"), dir, &out)
+	if err == nil {
+		t.Fatalf("expected an error when zero patterns were checked, output = %q", out.String())
+	}
+	if !strings.Contains(err.Error(), "checked 0 -run/--run pattern(s)") {
+		t.Fatalf("error = %v, want it to report checked 0 patterns", err)
+	}
+	if !strings.Contains(err.Error(), "compared nothing") {
+		t.Fatalf("error = %v, want it to say the audit compared nothing", err)
+	}
+	if strings.Contains(out.String(), "no stale references found") {
+		t.Fatalf("output = %q, must not claim success when nothing was checked", out.String())
+	}
+}
+
 func TestHasPrefixMatch(t *testing.T) {
 	names := []string{"TestAlpha", "TestBeta", "TestBetaExtra", "TestGamma"}
 	sort.Strings(names)
@@ -1120,6 +1159,74 @@ func TestAuditWorkflowSingleQuotesInsideDoubleQuotesAreExpanded(t *testing.T) {
 	}
 }
 
+// MINOR 2: a double-quoted "$name" inside a single-quoted argument of
+// `bash -c`, `sh -c` or `eval` is expanded by the inner shell, so it
+// must not be forced to single-quoted (literal) treatment -- doing so
+// reported the variable name itself ("P") as a stale test. The real
+// name named by the variable (TestReal here) yields no finding: either
+// the variable resolves to it and is checked, or it cannot be resolved
+// statically and the pattern is skipped as dynamic. A literal name in
+// the same position is still reported.
+func TestAuditWorkflowDoubleQuotedVarInsideSingleQuotedCommand(t *testing.T) {
+	cases := []struct {
+		name        string
+		script      string
+		wantNames   []string
+		wantChecked int
+	}{
+		{
+			name:        "bash -c single-quoted command expands double-quoted variable",
+			script:      "export P='^TestReal$'\n          bash -c 'go test . -run \"$P\" -count=1'",
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name:        "sh -c single-quoted command expands double-quoted variable",
+			script:      "pattern='^TestReal$'\n          env P=\"$pattern\" sh -c 'cd /tmp && go test . -run \"$P\" -count=1'",
+			wantNames:   nil,
+			wantChecked: 0,
+		},
+		{
+			name:        "eval single-quoted command expands double-quoted variable",
+			script:      "P='^TestReal$'\n          eval 'go test . -run \"$P\" -count=1'",
+			wantNames:   nil,
+			wantChecked: 1,
+		},
+		{
+			name:        "literal name inside bash -c single quotes is still reported",
+			script:      "bash -c 'go test . -run \"^TestGhost$\" -count=1'",
+			wantNames:   []string{"TestGhost"},
+			wantChecked: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte("jobs:\n  example_job:\n    steps:\n      - name: run tests\n        run: |\n          " + tc.script + "\n")
+			defined := map[string]bool{"TestReal": true}
+			sortedNames := []string{"TestReal"}
+			findings, checked, err := auditWorkflowFile("fake.yml", data, defined, sortedNames)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checked != tc.wantChecked {
+				t.Fatalf("checked = %d, want %d (findings = %+v)", checked, tc.wantChecked, findings)
+			}
+			var gotNames []string
+			for _, f := range findings {
+				gotNames = append(gotNames, f.Name)
+			}
+			if len(gotNames) != len(tc.wantNames) {
+				t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+			}
+			for i := range tc.wantNames {
+				if gotNames[i] != tc.wantNames[i] {
+					t.Fatalf("findings = %+v, want names %q", findings, tc.wantNames)
+				}
+			}
+		})
+	}
+}
+
 func staleAuditRepoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()
@@ -1154,5 +1261,22 @@ func TestAuditWorkflowRealWorkflowsHaveNoStaleRunNames(t *testing.T) {
 	var out bytes.Buffer
 	if err := runStaleRunNamesCheck(workflowGlob, repoRoot, &out); err != nil {
 		t.Fatalf("stale-run audit over the real workflows failed: %v\n%s", err, out.String())
+	}
+	// The floor is deliberately a little below today's count (34-35
+	// checked patterns) and must only be lowered with a reason recorded
+	// here: lowering it to make a coverage loss pass would defeat the
+	// point, which is that losing most coverage -- or comparing
+	// nothing at all -- fails this gate instead of passing silently.
+	const minCheckedPatterns = 30
+	fields := strings.Fields(out.String())
+	if len(fields) < 2 || fields[0] != "Checked" {
+		t.Fatalf("output = %q, want it to start with the checked-pattern count", out.String())
+	}
+	checked, err := strconv.Atoi(fields[1])
+	if err != nil {
+		t.Fatalf("output = %q: checked count is not a number: %v", out.String(), err)
+	}
+	if checked < minCheckedPatterns {
+		t.Fatalf("checked %d -run/--run pattern(s) across the real workflows, want at least %d (see the floor comment above)", checked, minCheckedPatterns)
 	}
 }
