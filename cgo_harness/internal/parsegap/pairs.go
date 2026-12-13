@@ -34,6 +34,14 @@ type Result struct {
 	OK      bool
 }
 
+type sampleID struct {
+	run, lang, corpus, sample string
+}
+
+func identityOf(key SampleKey) sampleID {
+	return sampleID{key.RunID, key.Language, key.Corpus, key.Sample}
+}
+
 // NormalizeRows fills missing run ids and source hashes when the input
 // unambiguously provides exactly one value, and drops rows whose identity
 // cannot be disambiguated (multiple run ids with an empty one present, or
@@ -41,6 +49,11 @@ type Result struct {
 // hashes for the same run/language/corpus/sample are dropped so they can
 // never pair across different source bytes.
 func NormalizeRows(rows []Row) []Row {
+	kept, _ := normalizeRows(rows)
+	return kept
+}
+
+func normalizeRows(rows []Row) ([]Row, []Row) {
 	runs := map[string]struct{}{}
 	for _, r := range rows {
 		if r.Key.RunID != "" {
@@ -53,9 +66,6 @@ func NormalizeRows(rows []Row) []Row {
 		for id := range runs {
 			singleRun = id
 		}
-	}
-	type sampleID struct {
-		run, lang, corpus, sample string
 	}
 	hashes := map[sampleID]map[string]struct{}{}
 	for _, r := range rows {
@@ -83,16 +93,19 @@ func NormalizeRows(rows []Row) []Row {
 		}
 	}
 	out := make([]Row, 0, len(rows))
+	rejected := make([]Row, 0)
 	for _, r := range rows {
 		run := r.Key.RunID
 		if run == "" {
 			if multiRun {
+				rejected = append(rejected, r)
 				continue
 			}
 			run = singleRun
 		}
 		id := sampleID{run, r.Key.Language, r.Key.Corpus, r.Key.Sample}
 		if ambiguous[id] {
+			rejected = append(rejected, r)
 			continue
 		}
 		r.Key.RunID = run
@@ -101,7 +114,7 @@ func NormalizeRows(rows []Row) []Row {
 		}
 		out = append(out, r)
 	}
-	return out
+	return out, rejected
 }
 
 func successful(r Row) bool {
@@ -113,9 +126,10 @@ func successful(r Row) bool {
 // successful rows for one mode and sample identity are ambiguous: that
 // sample is excluded from the intersection and counted as missing.
 // Missing counts sample identities present for exactly one of the two
-// modes (after normalization) plus ambiguous identities.
+// modes (after normalization) plus ambiguous and rejected identities.
 func PairedRatio(rows []Row, numeratorMode, denominatorMode string) Result {
-	rows = NormalizeRows(rows)
+	var rejectedRows []Row
+	rows, rejectedRows = normalizeRows(rows)
 	type index struct {
 		byMode map[string]map[SampleKey]int64
 		keys   map[SampleKey]struct{}
@@ -184,6 +198,22 @@ func PairedRatio(rows []Row, numeratorMode, denominatorMode string) Result {
 	if missing < 0 {
 		missing = 0
 	}
+	unionIDs := make(map[sampleID]struct{}, len(union))
+	for k := range union {
+		unionIDs[identityOf(k)] = struct{}{}
+	}
+	rejectedIDs := map[sampleID]struct{}{}
+	for _, r := range rejectedRows {
+		if r.Mode != numeratorMode && r.Mode != denominatorMode {
+			continue
+		}
+		id := identityOf(r.Key)
+		if _, ok := unionIDs[id]; ok {
+			continue
+		}
+		rejectedIDs[id] = struct{}{}
+	}
+	missing += len(rejectedIDs)
 	if matched == 0 || denSum <= 0 {
 		return Result{Matched: matched, Missing: missing, OK: false}
 	}
@@ -201,18 +231,23 @@ func FilterClean(rows []Row, clean bool) []Row {
 	return out
 }
 
-// UniqueFailureCount counts sample identities (after normalization) for
-// which any row satisfies failed, once per identity regardless of how
-// many mode rows repeat the failure.
+// UniqueFailureCount counts sample identities (after normalization, including
+// identities rejected by normalization) for which any row satisfies failed,
+// once per identity regardless of how many mode rows repeat the failure.
 func UniqueFailureCount(rows []Row, failed func(Row) bool) int {
 	if failed == nil {
 		return 0
 	}
-	rows = NormalizeRows(rows)
-	seen := map[SampleKey]struct{}{}
-	for _, r := range rows {
+	kept, rejected := normalizeRows(rows)
+	seen := map[sampleID]struct{}{}
+	for _, r := range kept {
 		if failed(r) {
-			seen[r.Key] = struct{}{}
+			seen[identityOf(r.Key)] = struct{}{}
+		}
+	}
+	for _, r := range rejected {
+		if failed(r) {
+			seen[identityOf(r.Key)] = struct{}{}
 		}
 	}
 	return len(seen)

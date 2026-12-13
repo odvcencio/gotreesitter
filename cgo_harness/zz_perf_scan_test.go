@@ -2254,7 +2254,7 @@ func (m *perfScanLangMeasurer) measureFileAxis(axis string, src []byte) *perfSca
 	}
 }
 
-func perfScanClassifyGoFull(tree *gotreesitter.Tree, att perfScanAttempt, sourceBytes int) *perfScanFileClassification {
+func perfScanClassifyGoFull(tree *gotreesitter.Tree, att perfScanAttempt, source []byte) *perfScanFileClassification {
 	status := att.status
 	if status == "" {
 		status = perfScanStatusOK
@@ -2266,7 +2266,7 @@ func perfScanClassifyGoFull(tree *gotreesitter.Tree, att perfScanAttempt, source
 	}
 	if tree != nil && tree.RootNode() != nil {
 		root := tree.RootNode()
-		classification.FullSpan = root.StartByte() == 0 && root.EndByte() == uint32(sourceBytes)
+		classification.FullSpan = uint64(root.StartByte()) <= uint64(len(source)) && isLeadingPadding(source[:root.StartByte()]) && root.EndByte() == uint32(len(source))
 		classification.RootHasError = root.HasError() || root.IsError()
 		classification.StoppedEarly = tree.ParseStoppedEarly()
 		classification.RecoveryNodeMemoPeakTier = "none"
@@ -2295,7 +2295,7 @@ func perfScanClassifyGoFull(tree *gotreesitter.Tree, att perfScanAttempt, source
 	}
 
 	root := tree.RootNode()
-	if IsAcceptedFullSpanCleanGoTree(tree, sourceBytes) {
+	if IsAcceptedFullSpanCleanGoTree(tree, source) {
 		classification.Class = perfScanClassClean
 		classification.Reason = "accepted full-span Go tree without ERROR nodes"
 		return classification
@@ -2307,7 +2307,21 @@ func perfScanClassifyGoFull(tree *gotreesitter.Tree, att perfScanAttempt, source
 		return classification
 	}
 	if !classification.FullSpan {
-		classification.Reason = fmt.Sprintf("Go root spans bytes [%d,%d), want [0,%d)", root.StartByte(), root.EndByte(), sourceBytes)
+		// The rule is a root starting at the first non-padding byte
+		// (after an optional UTF-8 BOM) and ending at len(source); see
+		// the FullSpan definition above and isLeadingPadding.
+		wantStart := 0
+		if bytes.HasPrefix(source, []byte{0xef, 0xbb, 0xbf}) {
+			wantStart = 3
+		}
+		for wantStart < len(source) {
+			b := source[wantStart]
+			if b != ' ' && b != '\t' && b != '\n' && b != '\r' && b != '\v' && b != '\f' {
+				break
+			}
+			wantStart++
+		}
+		classification.Reason = fmt.Sprintf("Go root spans bytes [%d,%d), want [%d,%d)", root.StartByte(), root.EndByte(), wantStart, len(source))
 		return classification
 	}
 	if classification.RootHasError {
@@ -2363,7 +2377,7 @@ func (m *perfScanLangMeasurer) measureFull(src []byte) (*perfScanFileAxis, *perf
 		keepTree := i == 0
 		tree, att := m.attemptGoFull(src, keepTree)
 		if i == 0 {
-			classification = perfScanClassifyGoFull(tree, att, len(src))
+			classification = perfScanClassifyGoFull(tree, att, src)
 		}
 		releaseGoTree(tree)
 		if att.status != "" {
@@ -2431,7 +2445,7 @@ func (m *perfScanLangMeasurer) measureFull(src []byte) (*perfScanFileAxis, *perf
 	if m.cfg.Warmup == 0 {
 		m.checkpoint(perfScanAxisFull, "go", "classify", 1)
 		tree, att := m.attemptGoFull(src, true)
-		classification = perfScanClassifyGoFull(tree, att, len(src))
+		classification = perfScanClassifyGoFull(tree, att, src)
 		releaseGoTree(tree)
 	}
 	if goDetail != "" {
@@ -4074,7 +4088,7 @@ func TestPerfScanFullParseClassificationUnit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clean := perfScanClassifyGoFull(cleanTree, perfScanAttempt{}, len(src))
+	clean := perfScanClassifyGoFull(cleanTree, perfScanAttempt{}, src)
 	if clean.Class != perfScanClassClean || !clean.FullSpan || clean.RootHasError || clean.StoppedEarly || clean.GoStatus != perfScanStatusOK {
 		t.Fatalf("clean classification = %+v", clean)
 	}
@@ -4084,7 +4098,7 @@ func TestPerfScanFullParseClassificationUnit(t *testing.T) {
 
 	prefixNode := cleanTree.RootNode().Child(0).NamedChild(0)
 	prefixTree := gotreesitter.NewTree(prefixNode, src, lang)
-	prefix := perfScanClassifyGoFull(prefixTree, perfScanAttempt{}, len(src))
+	prefix := perfScanClassifyGoFull(prefixTree, perfScanAttempt{}, src)
 	prefixTree.Release()
 	cleanTree.Release()
 	if prefix.Class != perfScanClassError || prefix.FullSpan || !strings.Contains(prefix.Reason, "want [0,7)") {
@@ -4096,7 +4110,7 @@ func TestPerfScanFullParseClassificationUnit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	errorClass := perfScanClassifyGoFull(errorTree, perfScanAttempt{}, len(errSrc))
+	errorClass := perfScanClassifyGoFull(errorTree, perfScanAttempt{}, errSrc)
 	errorTree.Release()
 	if errorClass.Class != perfScanClassError || !errorClass.FullSpan || !errorClass.RootHasError || !strings.Contains(errorClass.Reason, "ERROR") {
 		t.Fatalf("error classification = %+v", errorClass)
@@ -4110,9 +4124,32 @@ func TestPerfScanFullParseClassificationUnit(t *testing.T) {
 			Reason: string(gotreesitter.ParseStopMemoryBudget),
 			Detail: "parse stopped early (memory_budget)",
 		},
-	}, len(src))
+	}, src)
 	if stopped.Class != perfScanClassStopped || !stopped.StoppedEarly || stopped.StopReason != string(gotreesitter.ParseStopMemoryBudget) || stopped.GoStatus != "go_budget_stop" {
 		t.Fatalf("stopped classification = %+v", stopped)
+	}
+}
+
+// The full-span rule starts the root at the first non-padding byte, not
+// at byte 0, so the not-full-span reason must state that rule.
+func TestPerfScanFullSpanReasonStatesLeadingPaddingRule(t *testing.T) {
+	lang := grammars.JsonLanguage()
+	parser := gotreesitter.NewParser(lang)
+	src := []byte(` {"a":1}`)
+	cleanTree, err := parser.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanTree.Release()
+	prefixNode := cleanTree.RootNode().Child(0).NamedChild(0)
+	prefixTree := gotreesitter.NewTree(prefixNode, src, lang)
+	defer prefixTree.Release()
+	prefix := perfScanClassifyGoFull(prefixTree, perfScanAttempt{}, src)
+	if prefix.FullSpan {
+		t.Fatalf("prefix-only classification is full span: %+v", prefix)
+	}
+	if !strings.Contains(prefix.Reason, "want [1,8)") {
+		t.Fatalf("prefix-only classification = %+v, want reason stating want [1,8)", prefix)
 	}
 }
 
