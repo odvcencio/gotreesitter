@@ -415,7 +415,7 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 						return
 					}
 
-					genHasError := strings.Contains(genSexp, "ERROR") || strings.Contains(genSexp, "MISSING")
+					genHasError := treeHasErrorOrMissing(genRoot, genSexp)
 					if genHasError {
 						if mismatchLogs < 25 {
 							mismatchLogs++
@@ -473,20 +473,20 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 						}
 					}
 					divs := compareTreesDeep(genRoot, genLang, refRoot, refLang, "root", 10)
-					if len(divs) == 0 {
+					// A8-1: SExpr parity counts only a real S-expression
+					// match (scoreParitySample); a clean deep compare
+					// must not credit it.
+					countSExpr, countDeep := scoreParitySample(sexprMatch, divs)
+					if countDeep {
 						metrics.DeepParity++
-						// Deep parity is stricter than SExpr parity (checks
-						// types, ranges, childCounts, named at every node).
-						// If deep passes, count SExpr as matching even if
-						// the SExpr strings differ due to Language metadata
-						// differences (visibility, named) between gen/ref.
-						sexprMatch = true
+						// A8-1: removed deep-parity credit to SExpr parity; see
+						// scoreParitySample above.
 					} else {
 						// Always record div categories regardless of sexpr status,
 						// so the summary captures deep-only failures too.
 						divCategoryCounts[divs[0].Category]++
 					}
-					if sexprMatch {
+					if countSExpr {
 						metrics.SExprParity++
 					}
 					if len(divs) > 0 {

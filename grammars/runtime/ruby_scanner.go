@@ -713,7 +713,16 @@ func rbyScanHeredocWord(lexer *gotreesitter.ExternalLexer, heredoc *rbyHeredoc) 
 		quote = lexer.Lookahead()
 		rbyAdvance(lexer)
 		for lexer.Lookahead() != quote && !rbyIsEOF(lexer) {
-			word = append(word, byte(lexer.Lookahead()))
+			// C/src/scanner.c:610-611 pushes lexer->lookahead narrowed to a
+			// byte; for an invalid byte C's lookahead is -1 (0xFF), whereas
+			// the public lexer returns U+FFFD (whose low byte is 0xFD). C
+			// and the port agree on a truncated multi-byte sequence too
+			// (for example the bytes E2 82): on a decode error C sets
+			// lookahead_size = 1 (C/lexer.c:140-142), so each invalid byte
+			// is a width-1 invalid lookahead stored as one 0xFF byte,
+			// exactly as the shared Go lexer advances one byte per
+			// invalid byte.
+			word = append(word, byte(scanmode.CLookahead(lexer)))
 			rbyAdvance(lexer)
 		}
 		rbyAdvance(lexer)
@@ -790,7 +799,7 @@ func rbyScanWhitespace(s *rbyScannerState, lexer *gotreesitter.ExternalLexer, va
 	crossedNewline := false
 
 	for {
-		// C src/scanner.c:172-176 emits a line break at a range start.
+		// C/src/scanner.c:172-176 emits a line break at a range start.
 		if !rbyIsValid(validSymbols, rbyTokNoLineBreak) && rbyIsValid(validSymbols, rbyTokLineBreak) && scanmode.AtRangeStart(lexer) {
 			lexer.MarkEnd()
 			rbySetResult(lexer, rbyTokLineBreak, syms)
