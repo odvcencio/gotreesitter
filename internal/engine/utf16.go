@@ -133,6 +133,8 @@ type UTF16Edit struct {
 	NewEndCodeUnit uint32
 }
 
+const maxUTF16MapDepth = 32
+
 type utf16SourceMap struct {
 	source []uint16
 
@@ -172,6 +174,7 @@ type utf16SourceMap struct {
 	// only the inserted segment's small map instead of re-encoding the
 	// whole document, and translates offsets through the edit (start and
 	// old-end in base coordinates, new-end in this map's coordinates).
+	depth    uint8
 	base     *utf16SourceMap
 	inserted *utf16SourceMap
 
@@ -223,6 +226,7 @@ func layeredUTF16SourceMap(base *utf16SourceMap, edit UTF16Edit, input InputEdit
 	}
 	return &utf16SourceMap{
 		base:                base,
+		depth:               base.depth + 1,
 		inserted:            inserted,
 		editStartUnit:       edit.StartCodeUnit,
 		editOldEndUnit:      edit.OldEndCodeUnit,
