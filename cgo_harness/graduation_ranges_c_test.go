@@ -147,12 +147,47 @@ func gradRangeSets(src []byte) []gradRangeSet {
 	}
 	var out []gradRangeSet
 	add := func(name string, preferred, alternate [][2]int, requireGaps bool) {
+		// Per-geometry predicate: single_interior must be interior on both
+		// spans (0 < start and end < n). Without it a line-aligned cut that
+		// reaches EOF duplicates suffix_to_eof and earns a second credit.
+		interior := func(spans [][2]int) bool {
+			return len(spans) == 1 && 0 < spans[0][0] && spans[0][1] < n
+		}
 		for _, spans := range [][][2]int{preferred, alternate} {
 			if spans == nil || !valid(spans) || (requireGaps && !gapped(spans)) {
 				continue
 			}
+			if name == "single_interior" && !interior(spans) {
+				continue
+			}
 			after := grow(spans)
+			if name == "single_interior" && !interior(after) {
+				// Grow pushed the end to EOF: trim the span instead so the
+				// after span stays interior while remaining distinct.
+				trimmed := append([][2]int(nil), spans...)
+				if width := trimmed[0][1] - trimmed[0][0]; width > 1 {
+					trim := width / 4
+					if trim < 1 {
+						trim = 1
+					}
+					trimmed[0][1] -= trim
+					after = trimmed
+				}
+			}
 			if valid(after) && !slices.Equal(spans, after) && (!requireGaps || len(after) < 2 || gapped(after)) {
+				if name == "single_interior" && !interior(after) {
+					continue
+				}
+				duplicate := false
+				for _, prev := range out {
+					if slices.Equal(prev.before, spans) && slices.Equal(prev.after, after) {
+						duplicate = true
+						break
+					}
+				}
+				if duplicate {
+					continue
+				}
 				out = append(out, gradRangeSet{name: name, before: spans, after: after})
 				return
 			}
@@ -598,10 +633,66 @@ func compareDumpsWithCOOBTail(m *gradRecordMatcher, goDump, cDump string, overfl
 	return ""
 }
 
+// gradNushellAllowedCLa is the C lookahead (in bytes) for a leaf ending at
+// end: 1 while the next byte is inside the same included range, or
+// (next range start - end) + 1 when the leaf ends exactly at a range end
+// and the C lexer jumps the gap to the next range's first byte. At the
+// end of the last range the ranged view is at EOF, again 1.
+func gradNushellAllowedCLa(end int, spans [][2]int) (uint32, bool) {
+	for i, sp := range spans {
+		if end < sp[0] {
+			return 0, false
+		}
+		if end < sp[1] {
+			return 1, true
+		}
+		if end == sp[1] {
+			if i+1 < len(spans) {
+				return uint32(spans[i+1][0] - end + 1), true
+			}
+			return 1, true
+		}
+	}
+	return 0, false
+}
+
+// gradNushellWhitespaceRunAt is the length of the visible whitespace run
+// starting at the leaf's scan position (its end byte): consecutive
+// whitespace bytes in the included ranges from that position, skipping
+// range gaps (the lexer jumps them) and stopping at the first visible
+// non-whitespace byte. This bounds the Go scanner's extra lookahead at
+// that leaf, unlike the global maximum run anywhere in the ranges.
+func gradNushellWhitespaceRunAt(src []byte, spans [][2]int, pos int) int {
+	isSpace := func(b byte) bool { return b == ' ' || (b >= '\t' && b <= '\r') }
+	run := 0
+	started := false
+	for _, sp := range spans {
+		start := sp[0]
+		if !started {
+			if pos >= sp[1] {
+				continue
+			}
+			if pos > start {
+				start = pos
+			}
+			started = true
+		}
+		for at := start; at < sp[1]; at++ {
+			if at >= len(src) || !isSpace(src[at]) {
+				return run
+			}
+			run++
+		}
+	}
+	return run
+}
+
 // compareDumpsWithNushellErrorOOBLookahead verifies that a Go error-tree dump
 // for nushellScannerOOBBlob matches C on every record field except strictly
-// larger lookahead (la) on error-mode sym=73 (st=0, c la>=1, go la>c la) leaves
-// (where c la is 1 inside a range or gap+1 across an included-range boundary)
+// larger lookahead (la) on error-mode sym=73 (st=0, go la>c la) leaves, where
+// c la must equal the exact value for the leaf's end byte (1 inside a range,
+// or gap+1 across an included-range boundary; gradNushellAllowedCLa) and
+// go la-c la must not exceed the whitespace run at the leaf's scan position
 // and their strict ancestors (caused by C's valid_symbols[3] OOB read in
 // tree-sitter-nu bb3f533e).
 func compareDumpsWithNushellErrorOOBLookahead(m *gradRecordMatcher, goDump, cDump string, src []byte, spans [][2]int) string {
@@ -624,6 +715,8 @@ func compareDumpsWithNushellErrorOOBLookahead(m *gradRecordMatcher, goDump, cDum
 		delta          uint32
 		hasWitnessLeaf bool
 		witnessDelta   uint32
+		pos            int // byte position before this node's padding
+		nextChild      int // offset within this node consumed by earlier children (their pad+size)
 	}
 	var stack []frame
 	popUntil := func(nextDepth uint32, popAll bool) string {
@@ -660,6 +753,8 @@ func compareDumpsWithNushellErrorOOBLookahead(m *gradRecordMatcher, goDump, cDum
 		}
 		var sym, st, childCount uint32
 		var hasSym, hasSt, hasN bool
+		var padBytes, sizeBytes uint32
+		var hasPad, hasSize bool
 		var laDiff bool
 		var gLa, cLa uint32
 		for j := range gf {
@@ -669,6 +764,16 @@ func compareDumpsWithNushellErrorOOBLookahead(m *gradRecordMatcher, goDump, cDum
 				st, hasSt = v, true
 			} else if v, ok := gradRangeParseUintField(gf[j], "n="); ok {
 				childCount, hasN = v, true
+			} else if strings.HasPrefix(gf[j], "pad=") {
+				rest := gf[j][len("pad="):]
+				if cut := strings.Index(rest, ","); cut >= 0 {
+					rest = rest[:cut]
+				}
+				if v, err := strconv.ParseUint(rest, 10, 32); err == nil {
+					padBytes, hasPad = uint32(v), true
+				}
+			} else if b, _, _, ok := gradRangeParseSize(gf[j]); ok {
+				sizeBytes, hasSize = b, true
 			}
 			if gf[j] == cf[j] {
 				continue
@@ -689,14 +794,39 @@ func compareDumpsWithNushellErrorOOBLookahead(m *gradRecordMatcher, goDump, cDum
 		if !hasSym || !hasSt || !hasN {
 			return fmt.Sprintf("line %d missing required sym/st/n fields", i)
 		}
+		if !hasPad || !hasSize {
+			return fmt.Sprintf("line %d missing required pad/size fields", i)
+		}
+		// Byte position of this node before its padding: the root is at 0,
+		// and a child is at its parent's position before padding plus the
+		// earlier siblings' (pad+size). C/parser.c:647 measures a token's
+		// padding from the start position (token_start - start_position:
+		// C/parser.c:516,647), and C/subtree.c:425 gives a parent its first
+		// child's padding, so the first token's pad already includes any
+		// bytes before the first included range and any leading whitespace.
+		// The leaf end byte is pos+pad+size.
+		pos := 0
+		if gd != 0 {
+			if len(stack) == 0 {
+				return fmt.Sprintf("line %d depth %d without a parent frame", i, gd)
+			}
+			parent := &stack[len(stack)-1]
+			pos = parent.pos + parent.nextChild
+			parent.nextChild += int(padBytes) + int(sizeBytes)
+		}
+		leafEnd := pos + int(padBytes) + int(sizeBytes)
 		if childCount == 0 {
 			if laDiff {
 				delta := gLa - cLa
 				if sym != 73 || st != 0 || cLa < 1 || gLa <= cLa {
 					return fmt.Sprintf("line %d leaf la diff outside nushell OOB witness (sym=%d st=%d go_la=%d c_la=%d)", i, sym, st, gLa, cLa)
 				}
-				if delta > maxDelta {
-					return fmt.Sprintf("line %d leaf la delta %d exceeds bounds-safe whitespace scan bound %d for this source/ranges", i, delta, maxDelta)
+				allowed, okAllowed := gradNushellAllowedCLa(leafEnd, spans)
+				if !okAllowed || cLa != allowed {
+					return fmt.Sprintf("line %d leaf c_la=%d, want %d for leaf end %d in ranges %v", i, cLa, allowed, leafEnd, spans)
+				}
+				if run := gradNushellWhitespaceRunAt(src, spans, leafEnd); delta > uint32(run) {
+					return fmt.Sprintf("line %d leaf la delta %d exceeds whitespace run %d at scan position %d for this source/ranges", i, delta, run, leafEnd)
 				}
 				witnessLeaves++
 				for k := range stack {
@@ -711,7 +841,7 @@ func compareDumpsWithNushellErrorOOBLookahead(m *gradRecordMatcher, goDump, cDum
 			if laDiff {
 				delta = gLa - cLa
 			}
-			stack = append(stack, frame{line: i, depth: gd, laDiff: laDiff, delta: delta})
+			stack = append(stack, frame{line: i, depth: gd, laDiff: laDiff, delta: delta, pos: pos})
 		}
 	}
 	if err := popUntil(0, true); err != "" {
@@ -1168,6 +1298,39 @@ func TestGradRangeSetsThreeRangesHaveGaps(t *testing.T) {
 	}
 }
 
+// TestGradRangeSetsSingleInteriorNotAtEOF: duplicate ranges must not
+// satisfy the geometry matrix. For this 16-byte source the line-aligned
+// single_interior preferred cut is [8,16), identical to suffix_to_eof:
+// an interior geometry must have 0 < start and end < n (before and
+// after), or be omitted rather than credited a second time.
+func TestGradRangeSetsSingleInteriorNotAtEOF(t *testing.T) {
+	src := []byte("aaa\naaa\naaaaaaa\n")
+	if len(src) != 16 {
+		t.Fatalf("fixture is %d bytes, want 16", len(src))
+	}
+	var single, suffix gradRangeSet
+	var hasSingle, hasSuffix bool
+	for _, set := range gradRangeSets(src) {
+		switch set.name {
+		case "single_interior":
+			single, hasSingle = set, true
+		case "suffix_to_eof":
+			suffix, hasSuffix = set, true
+		}
+	}
+	if hasSingle {
+		if len(single.before) != 1 || !(0 < single.before[0][0] && single.before[0][1] < 16) {
+			t.Errorf("single_interior before %v, want one span with 0 < start and end < 16", single.before)
+		}
+		if len(single.after) == 1 && !(0 < single.after[0][0] && single.after[0][1] < 16) {
+			t.Errorf("single_interior after %v, want interior (0 < start and end < 16)", single.after)
+		}
+	}
+	if hasSingle && hasSuffix && slices.Equal(single.before, suffix.before) && slices.Equal(single.after, suffix.after) {
+		t.Errorf("single_interior %v -> %v duplicates suffix_to_eof", single.before, single.after)
+	}
+}
+
 func TestGradShiftIncludesInsertedByte(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -1497,10 +1660,21 @@ func TestCompareDumpsWithNushellErrorOOBLookahead(t *testing.T) {
 		}
 	})
 	t.Run("passing_witnessed_sym73_st0_across_range_gap", func(t *testing.T) {
-		gapGo := strings.Replace(goDump, "la=3", "la=305", 3)
-		gapC := strings.Replace(cDump, "la=1", "la=302", 3)
+		// Sizes 2 (not the base fixture's 1) put the leaf end at the first
+		// range's end (2), where C la = (303-2)+1 = 302 across the gap.
+		gapGo := strings.Replace(strings.Replace(goDump, "la=3", "la=305", 3), "size=1,1,0", "size=2,2,0", 2)
+		gapC := strings.Replace(strings.Replace(cDump, "la=1", "la=302", 3), "size=1,1,0", "size=2,2,0", 2)
 		if detail := compareDumpsWithNushellErrorOOBLookahead(m, gapGo, gapC, gapSrc, gapSpans); detail != "" {
 			t.Fatalf("valid range-gap nushell OOB witness rejected: %s", detail)
+		}
+	})
+	t.Run("rejects_c_la_above_contiguous_value", func(t *testing.T) {
+		// Same delta (2) as the passing witness, but C la=2 where the leaf
+		// is inside the single contiguous range, so C's lookahead is 1.
+		badGo := strings.Replace(goDump, "la=3", "la=4", 3)
+		badC := strings.Replace(cDump, "la=1", "la=2", 3)
+		if detail := compareDumpsWithNushellErrorOOBLookahead(m, badGo, badC, baseSrc, baseSpans); detail == "" {
+			t.Fatal("c_la=2 inside a contiguous range accepted, want rejection (C lookahead is 1 there)")
 		}
 	})
 	t.Run("rejects_zero_c_la", func(t *testing.T) {
@@ -1571,6 +1745,65 @@ func TestCompareDumpsWithNushellErrorOOBLookahead(t *testing.T) {
 		}
 	})
 
+}
+
+// TestCompareDumpsWithNushellErrorOOBLookaheadLeafEnds pins the leaf-end
+// geometry: each node's position is tracked before its padding (root at
+// 0), a child's position is its parent's position plus earlier siblings'
+// (pad+size), and a leaf ends at position+pad+size. A first range above
+// byte 0 and leading whitespace both contribute to the first token's pad
+// (measured from 0), so neither may be added a second time.
+func TestCompareDumpsWithNushellErrorOOBLookaheadLeafEnds(t *testing.T) {
+	m := newGradRecordMatcherMode(t.TempDir(), false)
+	dump := func(pad, size, cLa, goLa int) (string, string) {
+		line := func(depth, sym, st, la, n int) string {
+			return fmt.Sprintf("d=%d sym=%d st=%d pad=%d,0,0 size=%d,0,0 la=%d n=%d", depth, sym, st, pad, size, la, n)
+		}
+		goDump := strings.Join([]string{
+			line(0, 300, 65535, goLa, 1),
+			line(1, 300, 3546, goLa, 1),
+			line(2, 73, 0, goLa, 0),
+		}, "\n") + "\n"
+		cDump := strings.Join([]string{
+			line(0, 300, 65535, cLa, 1),
+			line(1, 300, 3546, cLa, 1),
+			line(2, 73, 0, cLa, 0),
+		}, "\n") + "\n"
+		return goDump, cDump
+	}
+	passing := []struct {
+		name      string
+		src       []byte
+		spans     [][2]int
+		pad, size int
+		cLa, goLa int
+	}{
+		{"first_range_above_zero_with_leading_whitespace", []byte("xxxxxxxxxx  abcxxxxx  xxxxxxxx"), [][2]int{{10, 15}, {20, 30}}, 12, 3, 6, 8},
+		{"first_range_above_zero_without_leading_whitespace", []byte("xxxxxxxxxxabcde  xxx"), [][2]int{{10, 20}}, 10, 5, 1, 3},
+		{"zero_first_range_with_leading_whitespace", []byte("  abc  xxxx"), [][2]int{{0, 11}}, 2, 3, 1, 3},
+	}
+	for _, tc := range passing {
+		t.Run(tc.name, func(t *testing.T) {
+			goDump, cDump := dump(tc.pad, tc.size, tc.cLa, tc.goLa)
+			if detail := compareDumpsWithNushellErrorOOBLookahead(m, goDump, cDump, tc.src, tc.spans); detail != "" {
+				t.Fatalf("valid witness rejected: %s", detail)
+			}
+		})
+	}
+	t.Run("rejects_with_computed_leaf_end_above_zero", func(t *testing.T) {
+		goDump, cDump := dump(12, 3, 1, 3)
+		detail := compareDumpsWithNushellErrorOOBLookahead(m, goDump, cDump, []byte("xxxxxxxxxx  abcxxxxx  xxxxxxxx"), [][2]int{{10, 15}, {20, 30}})
+		if !strings.Contains(detail, "want 6") || !strings.Contains(detail, "leaf end 15") {
+			t.Fatalf("detail %q does not report want 6 for leaf end 15", detail)
+		}
+	})
+	t.Run("rejects_with_computed_leaf_end_zero_start", func(t *testing.T) {
+		goDump, cDump := dump(2, 3, 2, 4)
+		detail := compareDumpsWithNushellErrorOOBLookahead(m, goDump, cDump, []byte("  abc  xxxx"), [][2]int{{0, 11}})
+		if !strings.Contains(detail, "want 1") || !strings.Contains(detail, "leaf end 5") {
+			t.Fatalf("detail %q does not report want 1 for leaf end 5", detail)
+		}
+	})
 }
 
 func TestGraduationRanges(t *testing.T) {
