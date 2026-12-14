@@ -550,6 +550,7 @@ func TestBlobFreshnessPRBaseRatchet(t *testing.T) {
 		"GTS_TS2GO_BASE_ALLOWLIST",
 		"--- PASS: TestBlobFreshnessAllowlistAgainstBase",
 		"--- SKIP: TestBlobFreshnessAllowlistAgainstBase",
+		"blob_freshness_allowlist base_entries=",
 	} {
 		if !strings.Contains(step.Run, want) {
 			t.Errorf("base ratchet step must contain %q", want)

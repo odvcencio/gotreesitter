@@ -255,3 +255,39 @@ func TestAstroNestedTemplateBoundedStack(t *testing.T) {
 		t.Fatalf("deep nested template: got ok=%v hasTok=%v sym=%d [%d,%d) pos=%d, want ok=true sym=%d [0,%d) pos=%d", got.ok, got.hasTok, got.sym, got.start, got.end, got.pos, attrSym, len(deep), len(deep))
 	}
 }
+
+// TestAstroTemplateLiteralScanDoesNotAllocatePerLevel pins the fixed inline
+// frame buffer in runJSFrames: shallow nesting must not allocate more per
+// level. It compares relative allocations only, because portScan (and the
+// lexer it builds) allocates per call regardless of nesting depth.
+func TestAstroTemplateLiteralScanDoesNotAllocatePerLevel(t *testing.T) {
+	sc := AstroExternalScanner{}
+	valid := astroValidMask(astroTokAttributeJSExpr)
+
+	// One template literal inside braces.
+	shallow := "{`${a}`}"
+	// Four nested levels of interpolation, built by wrapping "`${a}`"
+	// in "`${...}`" three more times.
+	deep := "`${a}`"
+	for i := 0; i < 3; i++ {
+		deep = "`${" + deep + "}`"
+	}
+
+	for _, src := range []string{shallow, deep} {
+		if got := portScan(sc, sc.Create(), src, valid); !got.ok {
+			t.Fatalf("scan(%q) = ok=%v, want true", src, got.ok)
+		}
+	}
+
+	payload := sc.Create()
+	allocs := func(src string) float64 {
+		return testing.AllocsPerRun(100, func() {
+			_ = portScan(sc, payload, src, valid)
+		})
+	}
+	shallowAllocs := allocs(shallow)
+	deepAllocs := allocs(deep)
+	if deepAllocs > shallowAllocs {
+		t.Fatalf("four-level template allocated %g per run, shallow template allocated %g per run; want deep <= shallow", deepAllocs, shallowAllocs)
+	}
+}

@@ -420,7 +420,8 @@ func (a *astroExactScan) scanJSExprWithDelimiter(endType int) {
 // lexer, changes mode, pushes, pops, or ends via the EOF pop below.
 func (a *astroExactScan) runJSFrames(initial astroJSFrame) {
 	const endFrontmatter = "\n---"
-	stack := []astroJSFrame{initial}
+	var buf [16]astroJSFrame
+	stack := append(buf[:0], initial)
 	for len(stack) > 0 {
 		if a.la() == 0 {
 			stack = a.popJSFrame(stack)

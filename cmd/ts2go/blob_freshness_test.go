@@ -653,6 +653,21 @@ func TestFreshnessEntriesLeaveOutOwnedAndExemptBlobs(t *testing.T) {
 	}
 }
 
+func TestFreshnessExemptSetIsPinned(t *testing.T) {
+	var got []string
+	for name, reason := range freshnessExempt {
+		got = append(got, name)
+		if strings.TrimSpace(reason) == "" {
+			t.Errorf("freshnessExempt[%q] has an empty reason: a new exemption needs a maintainer's approval and an update of this test", name)
+		}
+	}
+	sort.Strings(got)
+	want := []string{"less", "perl"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("freshnessExempt keys = %v, want %v: a new exemption needs a maintainer's approval and an update of this test", got, want)
+	}
+}
+
 func TestGrammargenOwnedBlobsMatchesGrammarOwnership(t *testing.T) {
 	entries, err := ParseManifest(freshnessLockPath)
 	if err != nil {
