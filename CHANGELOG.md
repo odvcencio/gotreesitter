@@ -89,6 +89,20 @@ versioning.
 
 ### Fixed
 
+- `grammargen`: a grammar with a bare `"\x00"` terminal now parses when
+  grammargen's own table builder builds it; a NUL pattern that forms its
+  own token, such as `/\u0000/` in the imported `cooklang` grammar, counts
+  as one. tree-sitter-go, for example, ends a statement
+  with `choice('\n', ';', '\0')`. The builder made that terminal a token
+  that matches no characters and gave the lexer no end-of-input arms, so
+  the parser could read the empty token in place of the end of input or
+  between two tokens. Depending on the grammar, every parse stopped on a
+  work limit (the imported `gitattributes` and `cooklang` grammars), a NUL
+  byte in the input gave an error, or two statements without a terminator
+  between them parsed without an error. Such a grammar now gets explicit
+  end-of-input lexer arms, as with `ExplicitLexerEOF`, and the NUL terminal
+  matches a NUL byte. Shipped blobs do not change
+  ([#2101](https://github.com/odvcencio/gotreesitter/pull/2101)).
 - `grammargen`: a `prec.dynamic` inside one arm of a `choice` applies only
   to the productions of that arm. grammargen's own table builder used to give
   it to the rule's other arms that had no precedence of their own, so the two

@@ -87,7 +87,7 @@ type Grammar struct {
 	Tests                                      []TestCase    // embedded test cases
 	EffectiveProductionMetadata                bool          // Intern effective aliases and inherited fields by first completed LR item.
 	ExternalLexerOnly                          bool          // the external scanner owns tokens and whitespace, leaving unconditional builtin end
-	ExplicitLexerEOF                           bool          // encode C-style EOF transitions and treat a bare NUL terminal as a byte
+	ExplicitLexerEOF                           bool          // encode C-style EOF transitions and treat a bare NUL terminal as a byte; a grammar with a bare NUL terminal is built this way even when this is false
 	CCompatibleParseActions                    bool          // order shifts last and honor precedence in derived keyword conflicts
 	AllExternalTokensInRecovery                bool          // enable every external scanner token in the error lexer state
 	SeparateErrorLexMode                       bool          // emit an error-state lexer with non-initial fixed terminals

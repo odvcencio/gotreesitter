@@ -145,8 +145,15 @@ func buildLexDFA(ctx context.Context, patterns []TerminalPattern, extraSymbols [
 			lexStates[0].EOF = len(lexStates)
 			lexStates = append(lexStates, gotreesitter.LexState{AcceptEOF: true, Default: -1, EOF: -1})
 		} else if len(nulSymbols) != 0 {
-			// A bare NUL arm sees lookahead zero at physical EOF as well
-			// as on a literal NUL byte. An explicit end arm takes priority.
+			// HEURISTIC. C reads lookahead 0 at the end of input, so a '\0'
+			// arm fires there only when render.rs add_lex_state puts it in an
+			// ADVANCE_MAP (8 or more leading single-character ranges);
+			// otherwise it renders "(!eof && lookahead == 00)" and the arm
+			// does not fire. This rule takes the arm in every mode without an
+			// end arm. Of the 70 lex states with a '\0' arm and no end arm in
+			// the pinned parsers of authzed, bitbake, brightscript, djot,
+			// earthfile, gitattributes, go and templ, 55 use ADVANCE_MAP and
+			// 15 use the guard. An explicit end arm takes priority.
 			for _, edge := range lexStates[0].Transitions {
 				if edge.Lo == 0 && slices.Contains(nulSymbols, lexStates[edge.NextState].AcceptToken) {
 					lexStates[0].EOF = edge.NextState
@@ -201,6 +208,16 @@ func buildLexDFA(ctx context.Context, patterns []TerminalPattern, extraSymbols [
 
 func isBareNUL(rule *Rule) bool {
 	return rule != nil && rule.Kind == RuleString && rule.Value == "\x00"
+}
+
+// hasBareNULTerminal reports whether any terminal is the bare NUL string.
+func hasBareNULTerminal(terminals []TerminalPattern) bool {
+	for _, t := range terminals {
+		if isBareNUL(t.Rule) {
+			return true
+		}
+	}
+	return false
 }
 
 // lexModeSpec describes what a lex mode should recognize.
