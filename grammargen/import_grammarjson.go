@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -144,16 +145,17 @@ func ImportGrammarJSON(data []byte) (*Grammar, error) {
 		g.WantsForest = raw.Gotreesitter.WantsForest
 	}
 
-	// Build named precedence → numeric value mapping from the precedences array.
-	// Each level is an ordered list from highest to lowest precedence.
-	// STRING entries define named precedence values.
-	namedPrecs := buildNamedPrecMap(raw.Precedences)
-
-	// Store the full precedences table (including SYMBOL entries) for use
-	// during LR conflict resolution. SYMBOL entries define rule-level
-	// precedence ordering (e.g. update_expression > logical_and) that
-	// cannot be captured by numeric prec values alone.
-	g.Precedences = importPrecedenceLevels(raw.Precedences)
+	// Decode the precedences table once: the full typed levels (including
+	// SYMBOL entries, which define rule-level precedence ordering such as
+	// update_expression > logical_and for LR conflict resolution) plus the
+	// STRING-only named precedence → numeric value mapping, where each
+	// level is ordered from highest to lowest precedence.
+	precedenceLevels, err := importPrecedenceLevels(raw.Precedences)
+	if err != nil {
+		return nil, err
+	}
+	namedPrecs := buildNamedPrecMapFromLevels(precedenceLevels)
+	g.Precedences = precedenceLevels
 
 	conv := &jsonConverter{namedPrecs: namedPrecs}
 
@@ -231,71 +233,43 @@ func ImportGrammarJSON(data []byte) (*Grammar, error) {
 	return g, nil
 }
 
-// buildPrecMaps builds two precedence maps from the precedences array:
-//   - namedPrecs: STRING entry name → numeric value (for resolving named precs
-//     like "logical_and" used in PREC_LEFT("logical_and", ...))
-//   - symbolPrecs: SYMBOL entry name → numeric value (for overriding the outer
-//     PREC value of entire rules like update_expression)
-//
-// buildNamedPrecMap builds a mapping from named precedence strings to numeric
-// values. Levels are ordered from highest to lowest precedence; within each
-// level, earlier entries have higher precedence. Values are assigned globally
-// across all levels so that entries in earlier levels always outrank entries
-// in later levels.
-func buildNamedPrecMap(rawLevels []json.RawMessage) map[string]int {
-	// First pass: collect all STRING entries across all levels in order.
-	type precEntry struct {
-		name      string
-		globalIdx int
-	}
-	var all []precEntry
-	for _, rawLevel := range rawLevels {
-		var entries []jsonPrecEntry
-		if err := json.Unmarshal(rawLevel, &entries); err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if entry.Type == "STRING" && entry.Value != "" {
-				all = append(all, precEntry{name: entry.Value, globalIdx: len(all)})
-			}
-		}
-	}
-
-	// Second pass: assign values so first entry gets highest value.
-	m := make(map[string]int, len(all))
-	total := len(all)
-	for _, e := range all {
-		val := total - 1 - e.globalIdx
-		if existing, ok := m[e.name]; !ok || val > existing {
-			m[e.name] = val
-		}
-	}
-	return m
-}
-
-// importPrecedenceLevels converts raw JSON precedence levels into the Grammar
-// IR's PrecEntry format.
-func importPrecedenceLevels(rawLevels []json.RawMessage) [][]PrecEntry {
+// importPrecedenceLevels decodes the raw JSON precedence levels into the
+// Grammar IR's PrecEntry format, validating each entry. Malformed levels
+// or entries are contextual errors identifying the level and entry, never
+// silently dropped.
+func importPrecedenceLevels(rawLevels []json.RawMessage) ([][]PrecEntry, error) {
 	var levels [][]PrecEntry
-	for _, rawLevel := range rawLevels {
-		var entries []jsonPrecEntry
-		if err := json.Unmarshal(rawLevel, &entries); err != nil {
-			continue
+	for levelIdx, rawLevel := range rawLevels {
+		var rawEntries []json.RawMessage
+		if err := json.Unmarshal(rawLevel, &rawEntries); err != nil {
+			return nil, fmt.Errorf("precedences level %d: %w", levelIdx, err)
 		}
 		var level []PrecEntry
-		for _, e := range entries {
-			switch {
-			case e.Type == "STRING" && e.Value != "":
+		for entryIdx, rawEntry := range rawEntries {
+			var e jsonPrecEntry
+			if err := json.Unmarshal(rawEntry, &e); err != nil {
+				return nil, fmt.Errorf("precedences level %d entry %d: %w", levelIdx, entryIdx, err)
+			}
+			switch e.Type {
+			case "STRING":
+				if e.Value == "" {
+					return nil, fmt.Errorf("precedences level %d entry %d: STRING entry missing value", levelIdx, entryIdx)
+				}
 				level = append(level, PrecEntry{Name: e.Value})
-			case e.Type == "SYMBOL" && e.Name != "":
+			case "SYMBOL":
+				if e.Name == "" {
+					return nil, fmt.Errorf("precedences level %d entry %d: SYMBOL entry missing name", levelIdx, entryIdx)
+				}
 				level = append(level, PrecEntry{IsSymbol: true, Name: e.Name})
+			default:
+				return nil, fmt.Errorf("precedences level %d entry %d: unsupported type %q", levelIdx, entryIdx, e.Type)
 			}
 		}
 		if len(level) > 0 {
 			levels = append(levels, level)
 		}
 	}
-	return levels
+	return levels, nil
 }
 
 // grammarJSONExtensions holds gotreesitter-specific settings that extend the
@@ -303,9 +277,11 @@ func importPrecedenceLevels(rawLevels []json.RawMessage) [][]PrecEntry {
 // own tooling ignores this key; gotreesitter reads it during ImportGrammarJSON
 // and writes it back during ExportGrammarJSON (only when set).
 type grammarJSONExtensions struct {
-	// WantsForest opts the assembled Language into the GSS-forest GLR fast path
-	// (see gotreesitter.Language.WantsForest). Lets an existing grammar enable
-	// forest declaratively via grammar.json — no code change, no fork.
+	// WantsForest is a compatibility-only round-trip of the optional
+	// "gotreesitter": {"wantsForest": true} grammar.json extension. It has
+	// no runtime effect (the legacy Language.WantsForest flag was removed);
+	// it is preserved so existing grammar.json files round-trip unchanged
+	// (see docs/authoring-languages.md).
 	WantsForest bool `json:"wantsForest,omitempty"`
 }
 
@@ -594,138 +570,266 @@ func (c *jsonConverter) convertRuleList(members []json.RawMessage) ([]*Rule, err
 // form by expanding ASCII letters to character classes. For example, "DUP"
 // becomes "[dD][uU][pP]".
 //
-// Inside a character class the function expands each letter range x-y to
-// x-yX-Y, so both cases of the range match without also pulling in the
-// unrelated code points between the two cases (for example the punctuation
-// between 'Z' and 'a'). A lone letter inside a class expands in place to
-// both cases, with no extra brackets. Outside a class the function keeps
-// the original single-letter [xX] wrapping.
-//
-// An escape sequence — \d, \n, \p{Lu}, \P{Lu}, \pL, \u{1F600}, \uABCD,
-// \U0001F600, \xFF, and so on — passes through unchanged everywhere it
-// appears. Case does not apply to an escape sequence, and folding the
-// letters inside one would corrupt it (for example turning \p{Lu} into a
-// broken property escape).
+// Inside a character class the function parses class members (literal or
+// escaped single-rune atoms, ranges between such atoms, and opaque escapes
+// such as \p{...} or \d). Every original interval is preserved exactly as
+// written; it is intersected independently with A-Z and with a-z, and the
+// case-shifted intervals are added unless already covered. So [a-~] becomes
+// [a-~A-Z] — never [aA-~], which would widen the range to include the
+// punctuation between 'A' and '~' — and [0-Z] becomes [0-Za-z]. A negated
+// class keeps its '^', so negation applies after this positive-member
+// closure. Property escapes and non-ASCII intervals pass through with their
+// original endpoints. A lone ASCII letter inside a class expands in place
+// to both cases, as before; outside a class a letter keeps the original
+// single-letter [xX] wrapping.
 func makeCaseInsensitivePattern(pattern string) string {
 	runes := []rune(pattern)
 	n := len(runes)
 	var b strings.Builder
 	b.Grow(len(pattern) * 4)
 	inClass := false
+	classFirst := false
+	var emitted [][2]rune
 	for i := 0; i < n; {
 		ch := runes[i]
-		if ch == '\\' {
+		if ch == '\\' && !inClass {
 			escLen := caseInsensitiveEscapeLength(runes[i:])
 			b.WriteString(string(runes[i : i+escLen]))
 			i += escLen
 			continue
 		}
-		if ch == '[' {
+		if ch == '[' && !inClass {
 			inClass = true
+			classFirst = true
+			emitted = emitted[:0]
 			b.WriteRune(ch)
 			i++
+			if i < n && runes[i] == '^' {
+				b.WriteRune('^')
+				i++
+			}
 			continue
 		}
-		if ch == ']' {
+		if inClass && ch == ']' && !classFirst {
 			inClass = false
 			b.WriteRune(ch)
 			i++
 			continue
 		}
-		if inClass && isASCIILetter(ch) && i+2 < n && runes[i+1] == '-' && isASCIILetter(runes[i+2]) {
-			lo, hi := ch, runes[i+2]
-			if (lo <= 'Z') != (hi <= 'Z') {
-				// A mixed-case range such as A-z or Z-a: keep the original
-				// range (so punctuation between 'Z' and 'a' still matches)
-				// and add the case-folded counterparts of the letters it
-				// covers, unless a counterpart is already inside the range.
-				b.WriteRune(lo)
-				b.WriteRune('-')
-				b.WriteRune(hi)
-				// Uppercase part lo..'Z' folded to lowercase.
-				if lo >= 'A' && lo <= 'Z' {
-					upHi := hi
-					if upHi > 'Z' {
-						upHi = 'Z'
-					}
-					if lo <= upHi {
-						cLo, cHi := swapASCIILetterCase(lo), swapASCIILetterCase(upHi)
-						if cLo < lo || cHi > hi {
-							if cLo == cHi {
-								b.WriteRune(cLo)
-							} else {
-								b.WriteRune(cLo)
-								b.WriteRune('-')
-								b.WriteRune(cHi)
-							}
-						}
-					}
-				}
-				// Lowercase part 'a'..hi folded to uppercase.
-				if hi >= 'a' && hi <= 'z' {
-					loLo := lo
-					if loLo < 'a' {
-						loLo = 'a'
-					}
-					if loLo <= hi {
-						cLo, cHi := swapASCIILetterCase(loLo), swapASCIILetterCase(hi)
-						if cLo < lo || cHi > hi {
-							if cLo == cHi {
-								b.WriteRune(cLo)
-							} else {
-								b.WriteRune(cLo)
-								b.WriteRune('-')
-								b.WriteRune(cHi)
-							}
-						}
-					}
-				}
-				i += 3
-				// A folded member can end in a single letter, so a literal
-				// '-' right after the range would join it into a new range
-				// ([Z-a-0] would become [Z-azA-0], with the reversed range
-				// A-0). Escape that '-' so it stays a literal.
-				if i < n && runes[i] == '-' {
-					b.WriteString(`\-`)
-					i++
-				}
-				continue
-			}
-			// A letter range x-y: keep the original range and add its
-			// swapped-case counterpart, so "a-f" becomes "a-fA-F" rather
-			// than the single wide, wrong range "A-f".
-			b.WriteRune(lo)
-			b.WriteRune('-')
-			b.WriteRune(hi)
-			b.WriteRune(swapASCIILetterCase(lo))
-			b.WriteRune('-')
-			b.WriteRune(swapASCIILetterCase(hi))
-			i += 3
-			continue
-		}
-		if isASCIILetter(ch) {
-			lo := rune(ch | 0x20)
-			up := rune(ch &^ 0x20)
-			if inClass {
-				// Inside a character class, add both cases in place.
-				b.WriteRune(lo)
-				b.WriteRune(up)
-			} else {
-				// Outside a class, wrap the letter in its own class.
+		if !inClass {
+			if isASCIILetter(ch) {
+				lo := rune(ch | 0x20)
+				up := rune(ch &^ 0x20)
 				b.WriteRune('[')
 				b.WriteRune(lo)
 				b.WriteRune(up)
 				b.WriteRune(']')
+				i++
+				continue
 			}
+			b.WriteRune(ch)
 			i++
 			continue
 		}
-		b.WriteRune(ch)
-		i++
+		atom, next, _ := parseCIClassAtom(runes, i)
+		if atom.decodable && !atom.opaque && next < n && runes[next] == '-' && next+1 < n && runes[next+1] != ']' {
+			if hi, hiNext, hiOK := parseCIClassRangeEnd(runes, next+1); hiOK {
+				b.WriteString(atom.text)
+				b.WriteRune('-')
+				b.WriteString(hi.text)
+				if atom.r <= hi.r {
+					emitted = append(emitted, [2]rune{atom.r, hi.r})
+					if s, ok := ciShiftedIntersection(atom.r, hi.r, 'A', 'Z'); ok && !ciIntervalCovered(s, emitted) {
+						writeCIInterval(&b, s)
+						emitted = append(emitted, s)
+					}
+					if s, ok := ciShiftedIntersection(atom.r, hi.r, 'a', 'z'); ok && !ciIntervalCovered(s, emitted) {
+						writeCIInterval(&b, s)
+						emitted = append(emitted, s)
+					}
+				}
+				i = hiNext
+				classFirst = false
+				continue
+			}
+		}
+		writeCIClassSingle(&b, atom)
+		if atom.decodable && !atom.opaque {
+			emitted = append(emitted, [2]rune{atom.r, atom.r})
+			if isASCIILetter(atom.r) {
+				emitted = append(emitted, [2]rune{swapASCIILetterCase(atom.r), swapASCIILetterCase(atom.r)})
+			}
+		}
+		i = next
+		classFirst = false
 	}
 	return b.String()
 }
 
+// ciClassAtom is one character-class member atom: a literal rune or an
+// escape token. opaque atoms (property escapes and shorthand classes such
+// as \d) have no single-rune value as a range endpoint in this package's
+// regex parser and are preserved verbatim.
+type ciClassAtom struct {
+	text      string
+	r         rune
+	decodable bool
+	opaque    bool
+}
+
+func parseCIClassAtom(runes []rune, i int) (ciClassAtom, int, bool) {
+	if runes[i] == '\\' {
+		escLen := caseInsensitiveEscapeLength(runes[i:])
+		if escLen <= 0 {
+			escLen = 1
+		}
+		text := string(runes[i : i+escLen])
+		if escLen >= 2 {
+			switch runes[i+1] {
+			case 'd', 'D', 's', 'S', 'w', 'W', 'p', 'P':
+				return ciClassAtom{text: text, opaque: true}, i + escLen, true
+			}
+		}
+		r, ok := decodeCIClassEscape(runes[i : i+escLen])
+		return ciClassAtom{text: text, r: r, decodable: ok}, i + escLen, true
+	}
+	return ciClassAtom{text: string(runes[i]), r: runes[i], decodable: true}, i + 1, true
+}
+
+// parseCIClassRangeEnd parses a range high endpoint. Unlike a member-start
+// atom, the regex parser reads an escape here through its plain escape-char
+// path (so \d as an endpoint decodes to 'd'); property escapes are not
+// single-rune endpoints and reject the range.
+func parseCIClassRangeEnd(runes []rune, i int) (ciClassAtom, int, bool) {
+	if runes[i] == '\\' {
+		if i+1 < len(runes) && (runes[i+1] == 'p' || runes[i+1] == 'P') {
+			return ciClassAtom{}, i, false
+		}
+		escLen := caseInsensitiveEscapeLength(runes[i:])
+		if escLen <= 0 {
+			return ciClassAtom{}, i, false
+		}
+		r, ok := decodeCIClassEscape(runes[i : i+escLen])
+		if !ok {
+			return ciClassAtom{}, i, false
+		}
+		return ciClassAtom{text: string(runes[i : i+escLen]), r: r, decodable: true}, i + escLen, true
+	}
+	return ciClassAtom{text: string(runes[i]), r: runes[i], decodable: true}, i + 1, true
+}
+
+// decodeCIClassEscape decodes a single-rune escape token the way this
+// package's regex parser reads escape chars inside a class, including
+// fixed-width and braced hex/unicode escapes.
+func decodeCIClassEscape(token []rune) (rune, bool) {
+	if len(token) < 2 || token[0] != '\\' {
+		return 0, false
+	}
+	switch token[1] {
+	case 'n':
+		return '\n', true
+	case 'r':
+		return '\r', true
+	case 't':
+		return '\t', true
+	case 'a':
+		return '\a', true
+	case 'b':
+		return '\b', true
+	case 'f':
+		return '\f', true
+	case 'v':
+		return '\v', true
+	case '0':
+		return 0, true
+	case 'x', 'u', 'U':
+		if len(token) > 2 && token[2] == '{' {
+			if len(token) < 4 || token[len(token)-1] != '}' {
+				return 0, false
+			}
+			v, err := strconv.ParseUint(string(token[3:len(token)-1]), 16, 32)
+			if err != nil || v > 0x10FFFF {
+				return 0, false
+			}
+			return rune(v), true
+		}
+		need := 4
+		switch token[1] {
+		case 'x':
+			need = 2
+		case 'U':
+			need = 8
+		}
+		if len(token) != 2+need {
+			return 0, false
+		}
+		v, err := strconv.ParseUint(string(token[2:]), 16, 32)
+		if err != nil {
+			return 0, false
+		}
+		return rune(v), true
+	default:
+		return token[1], true
+	}
+}
+
+func ciShiftedIntersection(lo, hi, caseLo, caseHi rune) ([2]rune, bool) {
+	slo := lo
+	if caseLo > slo {
+		slo = caseLo
+	}
+	shi := hi
+	if caseHi < shi {
+		shi = caseHi
+	}
+	if slo > shi {
+		return [2]rune{}, false
+	}
+	shift := rune(32)
+	if caseLo == 'a' {
+		shift = -32
+	}
+	return [2]rune{slo + shift, shi + shift}, true
+}
+
+func ciIntervalCovered(s [2]rune, emitted [][2]rune) bool {
+	for _, e := range emitted {
+		if s[0] >= e[0] && s[1] <= e[1] {
+			return true
+		}
+	}
+	return false
+}
+
+func writeCIInterval(b *strings.Builder, s [2]rune) {
+	b.WriteRune(s[0])
+	if s[1] != s[0] {
+		b.WriteRune('-')
+		b.WriteRune(s[1])
+	}
+}
+
+func writeCIClassSingle(b *strings.Builder, atom ciClassAtom) {
+	if atom.opaque || !atom.decodable {
+		b.WriteString(atom.text)
+		return
+	}
+	if isASCIILetter(atom.r) {
+		b.WriteRune(rune(atom.r | 0x20))
+		b.WriteRune(rune(atom.r &^ 0x20))
+		return
+	}
+	switch atom.r {
+	case '-':
+		b.WriteString(`\-`)
+	case ']':
+		b.WriteString(`\]`)
+	case '^':
+		b.WriteString(`\^`)
+	default:
+		b.WriteString(atom.text)
+	}
+}
 func isASCIILetter(ch rune) bool {
 	return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
 }

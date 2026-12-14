@@ -1,8 +1,15 @@
 package grammargen
 
 import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"reflect"
+	"runtime/debug"
 	"strings"
 	"testing"
+	"time"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
@@ -197,4 +204,301 @@ func TestEmitEffectiveFields_ChildIndex256Rejected(t *testing.T) {
 	if !strings.Contains(err.Error(), "256") || !strings.Contains(err.Error(), "child index") {
 		t.Fatalf("error = %q, want it to report child index 256 via checkFieldChildIndex", err.Error())
 	}
+}
+
+// --- A7-28: JavaScript lexical environments after helper calls ---
+
+func TestImportGrammarJSHelperLexicalScope(t *testing.T) {
+	cases := []struct {
+		name      string
+		source    []byte
+		rule      string
+		want      *Rule
+		wantOther *Rule
+	}{
+		{
+			name: "block arrow helper shadows caller const",
+			source: []byte(`
+const h = () => { const x = 'b'; return x; };
+module.exports = grammar({
+  name: 'lexical_scope_test',
+  rules: {
+    source_file: $ => { const x = 'a'; return seq(h(), x); },
+    other: $ => x,
+  },
+});
+`),
+			rule:      "source_file",
+			want:      Seq(Str("b"), Str("a")),
+			wantOther: Sym("x"),
+		},
+		{
+			name: "function helper shadows caller const",
+			source: []byte(`
+function h() { const x = 'b'; return x; }
+module.exports = grammar({
+  name: 'lexical_scope_test',
+  rules: {
+    source_file: $ => { const x = 'a'; return seq(h(), x); },
+  },
+});
+`),
+			rule: "source_file",
+			want: Seq(Str("b"), Str("a")),
+		},
+		{
+			name: "helper does not capture caller local",
+			source: []byte(`
+const h = () => x;
+module.exports = grammar({
+  name: 'lexical_scope_test',
+  rules: {
+    source_file: $ => { const x = 'a'; return seq(h(), x); },
+  },
+});
+`),
+			rule: "source_file",
+			want: Seq(Sym("x"), Str("a")),
+		},
+		{
+			name: "arguments evaluated in caller frame",
+			source: []byte(`
+const h = (x) => x;
+const id = (v) => v;
+module.exports = grammar({
+  name: 'lexical_scope_test',
+  rules: {
+    source_file: $ => { const x = 'a'; return seq(h('b'), id(id(x)), x); },
+  },
+});
+`),
+			rule: "source_file",
+			want: Seq(Str("b"), Str("a"), Str("a")),
+		},
+		{
+			name: "nested helpers restore each frame",
+			source: []byte(`
+const inner = () => { const x = 'c'; return x; };
+const outer = () => { const x = 'b'; return seq(inner(), x); };
+module.exports = grammar({
+  name: 'lexical_scope_test',
+  rules: {
+    source_file: $ => { const x = 'a'; return seq(outer(), x); },
+  },
+});
+`),
+			rule: "source_file",
+			want: Seq(Seq(Str("c"), Str("b")), Str("a")),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g, err := ImportGrammarJS(tc.source)
+			if err != nil {
+				t.Fatalf("ImportGrammarJS: %v", err)
+			}
+			got := g.Rules[tc.rule]
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("%s = %#v, want %#v", tc.rule, got, tc.want)
+			}
+			if tc.wantOther != nil {
+				other := g.Rules["other"]
+				if !reflect.DeepEqual(other, tc.wantOther) {
+					t.Fatalf("other = %#v, want %#v (independent following rule)", other, tc.wantOther)
+				}
+			}
+		})
+	}
+
+	t.Run("mapped helper does not leak locals", func(t *testing.T) {
+		source := []byte(`
+const KEYS = ['one'];
+const h = ($, key) => { const leaked = 'q'; return $[` + "`item_${key}`" + `]; };
+module.exports = grammar({
+  name: 'map_scope_test',
+  externals: $ => [...KEYS.map(key => h($, key))],
+  rules: {
+    source_file: $ => leaked,
+    item_one: $ => 'o',
+  },
+});
+`)
+		g, err := ImportGrammarJS(source)
+		if err != nil {
+			t.Fatalf("ImportGrammarJS: %v", err)
+		}
+		if got := g.Rules["source_file"]; !reflect.DeepEqual(got, Sym("leaked")) {
+			t.Fatalf("source_file = %#v, want Sym(%q), not the mapped helper's local", got, "leaked")
+		}
+		if len(g.Externals) != 1 || !reflect.DeepEqual(g.Externals[0], Sym("item_one")) {
+			t.Fatalf("externals = %#v, want [Sym(item_one)]", g.Externals)
+		}
+	})
+
+	t.Run("helper error is contextual", func(t *testing.T) {
+		source := []byte(`
+const h = () => { const x = 'b'; return nosuchfn(x); };
+module.exports = grammar({
+  name: 'lexical_error_test',
+  rules: {
+    source_file: $ => { const x = 'a'; return seq(h(), x); },
+  },
+});
+`)
+		_, err := ImportGrammarJS(source)
+		if err == nil {
+			t.Fatal("ImportGrammarJS with failing helper = nil error, want an error")
+		}
+		if !strings.Contains(err.Error(), "source_file") {
+			t.Fatalf("error = %q, want it to name rule source_file", err.Error())
+		}
+	})
+}
+
+// --- A7-02: bounded JavaScript helper expansion ---
+
+const a702ExpansionCaseEnv = "GOTREESITTER_A7_L2_EXPANSION_CASE"
+
+func a702CaseSource(caseName string) []byte {
+	switch caseName {
+	case "direct":
+		return []byte(`
+const loop = x => loop(x);
+module.exports = grammar({
+  name: 'a702_direct',
+  rules: { source_file: $ => loop('x') },
+});
+`)
+	case "mutual":
+		return []byte(`
+function a(x) { return b(x); }
+function b(x) { return a(x); }
+module.exports = grammar({
+  name: 'a702_mutual',
+  rules: { source_file: $ => a('x') },
+});
+`)
+	case "cyclic_const":
+		return []byte(`
+module.exports = grammar({
+  name: 'a702_cyclic_const',
+  rules: {
+    source_file: $ => { const a = b; const b = a; return a; },
+  },
+});
+`)
+	case "mapped_recursive":
+		return []byte(`
+const KEYS = ['one'];
+const m = ($, key) => m($, key);
+module.exports = grammar({
+  name: 'a702_mapped',
+  externals: $ => [...KEYS.map(key => m($, key))],
+  rules: { source_file: $ => 'x' },
+});
+`)
+	case "budget":
+		var b strings.Builder
+		b.WriteString("module.exports = grammar({\n  name: 'a702_budget',\n  rules: {\n    source_file: $ => {\n      const a0 = 'x';\n")
+		for i := 1; i <= 18; i++ {
+			fmt.Fprintf(&b, "      const a%d = seq(a%d, a%d);\n", i, i-1, i-1)
+		}
+		b.WriteString("      return a18;\n    },\n  },\n});\n")
+		return []byte(b.String())
+	}
+	return nil
+}
+
+func TestImportGrammarJSRejectsRecursiveExpansion(t *testing.T) {
+	if caseName := os.Getenv(a702ExpansionCaseEnv); caseName != "" {
+		debug.SetMaxStack(32 << 20)
+		source := a702CaseSource(caseName)
+		if source == nil {
+			fmt.Printf("A7-02 UNKNOWN_CASE %s\n", caseName)
+			os.Exit(2)
+		}
+		_, err := ImportGrammarJS(source)
+		if err == nil {
+			fmt.Printf("A7-02 UNEXPECTED_SUCCESS case=%s\n", caseName)
+			os.Exit(2)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "expansion") && !strings.Contains(msg, "budget") && !strings.Contains(msg, "limit") {
+			fmt.Printf("A7-02 WRONG_ERROR case=%s err=%s\n", caseName, msg)
+			os.Exit(3)
+		}
+		fmt.Printf("A7-02 IMPORT_ERROR case=%s err=%s\n", caseName, msg)
+		os.Exit(0)
+	}
+
+	t.Run("finite nested and sibling calls", func(t *testing.T) {
+		source := []byte(`
+const id = x => x;
+function twice(x) { return seq(x, x); }
+module.exports = grammar({
+  name: 'a702_finite',
+  rules: {
+    source_file: $ => seq(id(id('x')), id('y'), twice(id('z'))),
+  },
+});
+`)
+		g, err := ImportGrammarJS(source)
+		if err != nil {
+			t.Fatalf("ImportGrammarJS: %v", err)
+		}
+		want := Seq(Str("x"), Str("y"), Seq(Str("z"), Str("z")))
+		if got := g.Rules["source_file"]; !reflect.DeepEqual(got, want) {
+			t.Fatalf("source_file = %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("repeated sibling local const", func(t *testing.T) {
+		source := []byte(`
+module.exports = grammar({
+  name: 'a702_sibling_local',
+  rules: {
+    source_file: $ => { const op = '+'; return seq(op, op); },
+  },
+});
+`)
+		g, err := ImportGrammarJS(source)
+		if err != nil {
+			t.Fatalf("ImportGrammarJS: %v", err)
+		}
+		want := Seq(Str("+"), Str("+"))
+		if got := g.Rules["source_file"]; !reflect.DeepEqual(got, want) {
+			t.Fatalf("source_file = %#v, want %#v", got, want)
+		}
+	})
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	for _, caseName := range []string{"direct", "mutual", "cyclic_const", "mapped_recursive", "budget"} {
+		t.Run("child/"+caseName, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestImportGrammarJSRejectsRecursiveExpansion$", "-test.v")
+			cmd.Env = append(os.Environ(), a702ExpansionCaseEnv+"="+caseName)
+			out, runErr := cmd.CombinedOutput()
+			text := string(out)
+			if ctx.Err() != nil {
+				t.Fatalf("child case %s timed out: %v\n%s", caseName, ctx.Err(), a702Tail(text, 2048))
+			}
+			if runErr != nil {
+				t.Fatalf("child case %s failed (%v):\n%s", caseName, runErr, a702Tail(text, 2048))
+			}
+			if !strings.Contains(text, "A7-02 IMPORT_ERROR") {
+				t.Fatalf("child case %s output = %q, want an IMPORT_ERROR marker", caseName, a702Tail(text, 2048))
+			}
+		})
+	}
+}
+
+func a702Tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[len(s)-n:]
 }
