@@ -609,3 +609,19 @@ func TestFinishQueryReleasesOwnerOnDiscard(t *testing.T) {
 		}
 	})
 }
+
+func TestRunQueryWithLang_SexpReplaceUsesAtCaptures(t *testing.T) {
+	lang := testLang(t, "javascript")
+	source := []byte("x;")
+	qr, err := RunQueryWithLang(`find sexp::(identifier) @id replace { renamed_@id }`, source, lang)
+	if err != nil {
+		t.Fatalf("RunQueryWithLang error: %v", err)
+	}
+	defer qr.Release()
+	if qr.ReplaceResult == nil {
+		t.Fatal("expected non-nil ReplaceResult")
+	}
+	if got := string(ApplyEdits(source, qr.ReplaceResult.Edits)); got != "renamed_x;" {
+		t.Errorf("rewritten source = %q, want %q", got, "renamed_x;")
+	}
+}

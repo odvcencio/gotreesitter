@@ -7,7 +7,7 @@ parse it — as a library dependency, not as a fork.
 Everything in this document works from your own
 module against an unmodified `github.com/odvcencio/gotreesitter`.
 
-The in-tree workflow (README "Adding a language") is for grammars shipped
+The in-tree workflow ([languages.md](languages.md#adding-a-language)) is for grammars shipped
 inside this repo's 200+ embedded set. You do not need it.
 
 ## The pipeline
@@ -38,7 +38,7 @@ The relevant functions are all public:
 | `grammargen.GenerateLanguageAndBlob(g *Grammar) (*gotreesitter.Language, []byte, error)` | `grammargen/encode.go` | Same, plus a serialized Grammar Format v1 blob in one pass (`GTSVER1\0` header, optional `GTSLEX\x01\x00` end-state extension, optional `GTSBLOB\0` envelope + sorted `LargeStateGotos` trailer, gzipped gob payload; see [grammar-format-v1.md](grammar-format-v1.md)). Load with `gotreesitter.LoadLanguage`. `...WithContext` variants exist for cancellation. |
 | `grammargen.EmitGrammarGo(g *Grammar, pkgName, funcName string) ([]byte, error)` | `grammargen/emit_grammar_go.go` | Emit Go DSL source that reconstructs the grammar (useful for vendoring the grammar as reviewable Go code instead of JSON). |
 | `gotreesitter.LoadLanguage(data []byte) (*Language, error)` | `load_language.go` | Deserialize a blob at runtime. The only function needed to load a pre-compiled grammar — no grammargen import, no registry. |
-| `grammars.LoadLanguage(name string, data []byte)` | `grammars/embedded_loader.go` | Like the above, but also attaches any external scanner / external lex-state tables registered for `name` in the `grammars` registry. |
+| `grammars.LoadLanguage(name string, data []byte)` | `grammars/runtime/embedded_loader.go` | Decodes with the same repairs as the built-in loaders, then attaches any external scanner and external lex-state tables registered for `name`. |
 | `grammars.Register` / `grammars.RegisterExtension` | `grammars/registry.go` | Put your language into the shared registry: file-extension detection, markdown fence aliases, highlight queries. |
 | `taproot.Parse` / `taproot.ParseFromBlob` | `taproot/taproot.go` | One-call front-end: language generation + caching + parse + syntax-error formatting. |
 
@@ -316,7 +316,7 @@ func Language() (*gts.Language, error) {
 func init() {
     grammars.RegisterExtension(grammars.ExtensionEntry{
         Name:             "pawn",
-        Extensions:       []string{".pwn", ".inc"},
+        Extensions:       []string{".pwn"}, // ".inc" is already claimed by the built-in pascal entry
         Aliases:          []string{"pawno"}, // markdown fence aliases
         GenerateLanguage: Language,
         GrammarSource:    grammars.GrammarSourceGrammargenBlob,
@@ -412,10 +412,18 @@ Things that genuinely still need an upstream PR:
 
 ## Known limits: grammargen state budgets
 
-Verified against `grammargen/lr.go` and `grammargen/assemble.go` at v0.56.0 (commit 98cf5b3b7):
+The state budgets and environment variables below apply to the legacy table
+passes (`Grammar.TableBuilder == ""`, the default for `ImportGrammarJSON` and
+the DSL). With `TableBuilder = grammargen.TableBuilderTreeSitter`, tables are
+built by `internal/tablebuild` and those budgets and variables do not apply.
+The uint32 state-ID cap, the uint16 parse-action group index and the missing
+generation timeout apply to both builders.
+
+Verified against `grammargen/lr.go` and `grammargen/assemble.go` (legacy table passes):
 
 - **Runtime state IDs are uint32.** `StateID` was widened from uint16
-  specifically for large grammars (COBOL generates ~67k states). The only
+  for large grammars (the legacy builder produced about 67,000 states
+  for COBOL; the shipped COBOL blob is built by `internal/tablebuild`). The only
   hard cap on state count is uint32 max (`lr.go`, "Cap at uint32 max").
 - **The precise external-scanner LR(1) builder has a 20,000-state budget**
   (`preciseStateBudget`, override with
@@ -487,11 +495,10 @@ specification and [versioning.md](versioning.md) for `v1.x` compatibility rules.
   only the grammar ABI version (`LanguageVersion`, 13–15, where 0 is treated as
   compatible), and `Language.BlobInfo()` reports header metadata.
 - Decode paths differ: `gotreesitter.LoadLanguage` decodes and validates the
-  blob standalone (running `InferGeneratedRepeatAuxMetadata`);
-  `grammars.LoadLanguage(name, data)` calls `gotreesitter.LoadLanguage` and then
-  `AttachLanguageSupport` to adapt and attach the registered external scanner
-  (and external lex states); and built-in embedded loaders
+  blob standalone (running `InferGeneratedRepeatAuxMetadata`).
+  `grammars.LoadLanguage(name, data)` and the built-in embedded loaders
   (`grammars.<Lang>Language()`, `grammars/<name>.Language()`) decode through
-  `decodeLanguageBlobData`, which additionally runs table compaction,
+  `decodeLanguageBlobData`, which also runs table compaction,
   `repairNoLookaheadLexModes`, sidecar ABI 15 reserved-word attachment, and
-  built-in decode repairs. Load through one door consistently.
+  built-in decode repairs, and then attach the registered external scanner
+  and external lex states.

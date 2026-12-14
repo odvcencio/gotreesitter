@@ -227,7 +227,7 @@ func (c QueryCapture) Text(source []byte) string {
 		return c.TextOverride
 	}
 	if c.hasRangeOverride {
-		if source == nil || c.endByteOverride < c.startByteOverride || int(c.endByteOverride) > len(source) {
+		if source == nil || c.endByteOverride < c.startByteOverride || uint64(c.endByteOverride) > uint64(len(source)) {
 			return ""
 		}
 		return string(source[c.startByteOverride:c.endByteOverride])

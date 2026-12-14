@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter"
 )
@@ -41,10 +43,13 @@ func Replace(lang *gotreesitter.Language, pattern string, replacement string, so
 	if err != nil {
 		return nil, fmt.Errorf("replace: %w", err)
 	}
+	return replaceCompiled(cp, replacement, source)
+}
 
+func replaceCompiled(cp *CompiledPattern, replacement string, source []byte) (*ReplaceResult, error) {
 	// Parse the source once: count its ERROR nodes for validation after
 	// rewriting, then execute the match against the same tree.
-	tree, err := parseSnippet(lang, source)
+	tree, err := parseSnippet(cp.Lang, source)
 	if err != nil {
 		return nil, fmt.Errorf("replace: parse source: %w", err)
 	}
@@ -142,7 +147,7 @@ func Replace(lang *gotreesitter.Language, pattern string, replacement string, so
 
 	// Validate output: apply edits and re-parse to check for new ERROR nodes.
 	newSource := ApplyEdits(source, rr.Edits)
-	newErrors, err := countSourceErrors(lang, newSource)
+	newErrors, err := countSourceErrors(cp.Lang, newSource)
 	if err != nil {
 		return nil, fmt.Errorf("replace: validate rewrite: %w", err)
 	}
@@ -211,10 +216,16 @@ func ApplyEdits(source []byte, edits []Edit) []byte {
 //   - $NAME is replaced second (single captures)
 //
 // In S-expression mode (hasMeta=false):
-//   - @name references are replaced
+//   - @name references are substituted as described in substituteAtNames:
+//     when the whole capture-name run after "@" is a capture, or otherwise
+//     when the longest prefix that ends just before a '.' or '-' and is a capture name
+//     is substituted (so "@recv.close()" with capture "recv" and "@id." with
+//     capture "id" substitute and keep the rest literal). $name is not
+//     substituted in S-expression templates. See substituteAtNames.
 //
-// Capture names are sorted by length descending to avoid partial prefix
-// matches (e.g., $NAMES replacing before $NAME is fully checked).
+// In code-pattern mode, capture names are sorted by length descending to
+// avoid partial prefix matches (e.g., $NAMES replacing before $NAME is
+// fully checked).
 func substituteTemplate(template string, captures map[string]string, hasMeta bool) string {
 	if len(captures) == 0 {
 		return template
@@ -272,21 +283,91 @@ func substituteTemplate(template string, captures map[string]string, hasMeta boo
 	return b.String()
 }
 
-// substituteAtNames replaces @name references in a template with captured text.
-func substituteAtNames(template string, captures map[string]string) string {
-	names := make([]string, 0, len(captures))
-	for name := range captures {
-		names = append(names, name)
-	}
-	sort.Slice(names, func(i, j int) bool {
-		return len(names[i]) > len(names[j])
-	})
+// isAtCaptureNameChar reports whether r may appear in a capture name in
+// an "@name" template reference: letters, digits, '_', '-', '.'. This is
+// the continuation set of C stream_scan_identifier (C/query.c:427-436),
+// matching internal/query's stream.scanIdentifier and
+// stream_is_ident_start (C/query.c:423-425).
+func isAtCaptureNameChar(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' || r == '.'
+}
 
-	result := template
-	for _, name := range names {
-		result = strings.ReplaceAll(result, "@"+name, captures[name])
+// substituteAtNames replaces @name references in a template with captured
+// text. It makes one left-to-right scan; captured text is copied verbatim
+// and never rescanned.
+//
+// At each '@', the longest run of capture-name characters after it
+// (letters, digits, '_', '-', '.', as in isAtCaptureNameChar) is read. If
+// that whole run is a capture name, it is substituted. Otherwise
+// the longest prefix that ends just before a '.' or '-' and is a capture name
+// is substituted and the rest of the run is kept as literal text (so
+// "@recv.close()" with capture "recv" gives the captured text followed by
+// ".close()", and "@a.b" with only capture "a" gives the captured text followed by
+// ".b", while with captures "a" and "a.b" the whole run "a.b" wins).
+// '_' is not such a boundary, so "@id_suffix" with only capture "id" is
+// not substituted. If no such prefix is a capture name, the "@" and the
+// run are copied unchanged (e.g. "@if_@i" with capture "i" keeps "@if_"
+// and substitutes only the second reference).
+//
+// '@name' is substituted wherever the text after '@' is a capture name
+// (or has a capture-name prefix that ends just before a '.' or '-'),
+// with no requirement that the '@' start a word: literal text such as
+// "user@example.com" is changed (to "user<text>.com") when a capture is
+// named "example", and "@font-face" is changed when a capture is named
+// "font". There is no escape for a literal "@name". A lone "@" or "@@"
+// with no capture-name run after it is copied unchanged, so the second
+// '@' in "@@id" can still start a reference.
+func substituteAtNames(template string, captures map[string]string) string {
+	var b strings.Builder
+	b.Grow(len(template))
+	for i := 0; i < len(template); {
+		if template[i] != '@' {
+			b.WriteByte(template[i])
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(template) {
+			r, size := utf8.DecodeRuneInString(template[j:])
+			if !isAtCaptureNameChar(r) {
+				break
+			}
+			j += size
+		}
+		if j == i+1 {
+			b.WriteByte('@')
+			i++
+			continue
+		}
+		run := template[i+1 : j]
+		if text, ok := captures[run]; ok {
+			b.WriteString(text)
+			i = j
+			continue
+		}
+		// Otherwise
+		// the longest prefix that ends just before a '.' or '-' and is a capture name
+		// is substituted; the rest of the run stays literal and is
+		// copied by later iterations (it contains no '@').
+		matched := false
+		for k := len(run) - 1; k >= 1; k-- {
+			if run[k] != '.' && run[k] != '-' {
+				continue
+			}
+			if text, ok := captures[run[:k]]; ok {
+				b.WriteString(text)
+				i = i + 1 + k
+				matched = true
+				break
+			}
+		}
+		if matched {
+			continue
+		}
+		b.WriteString(template[i:j])
+		i = j
 	}
-	return result
+	return b.String()
 }
 
 // findMatchRoot walks the tree to find the smallest node that fully contains

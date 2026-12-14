@@ -42,6 +42,31 @@ func (parityPythonTestIncrementalReuseScanner) UsesExternalScannerCheckpoints() 
 
 func (parityPythonTestIncrementalReuseScanner) PreservesStateOnScanFailure() bool { return true }
 
+// freshLoadedLanguage decodes a new, caller-owned Language for name instead
+// of copying the cached shared one: gotreesitter.Language contains lock
+// state (vet copylocks), and copying it by value is both flagged and unsafe.
+// grammars.LoadLanguage(name, data) (grammars/runtime/embedded_loader.go:231)
+// decodes data into a new Language on every call (no cache lookup) and
+// AttachLanguageSupport attaches the registered external scanner and
+// external lex states for name, the same bindings the cached embedded
+// loader attaches. Both arguments take the language name (e.g. "python");
+// BlobByName resolves aliases and reads "<name>.bin".
+func freshLoadedLanguage(t *testing.T, name string) *gotreesitter.Language {
+	t.Helper()
+	blob := grammars.BlobByName(name)
+	if len(blob) == 0 {
+		t.Fatalf("BlobByName(%q) returned no grammar blob", name)
+	}
+	lang, err := grammars.LoadLanguage(name, blob)
+	if err != nil {
+		t.Fatalf("LoadLanguage(%q): %v", name, err)
+	}
+	if lang == nil {
+		t.Fatalf("LoadLanguage(%q) returned a nil language", name)
+	}
+	return lang
+}
+
 var paritySkips = map[string]parityMeta{
 	// Keep this map for explicitly known structural mismatches.
 	// Parse-support-specific skips (e.g. missing scanners) should not live here.
@@ -1686,10 +1711,8 @@ func TestParityPythonIncrementalRepetitionFoldDelete(t *testing.T) {
 	edited = append(edited, source[:offset]...)
 	edited = append(edited, source[offset+1:]...)
 
-	base := grammars.PythonLanguage()
-	goLangValue := *base
-	goLangValue.ExternalScanner = parityPythonTestIncrementalReuseScanner{ExternalScanner: base.ExternalScanner}
-	goLang := &goLangValue
+	goLang := freshLoadedLanguage(t, "python")
+	goLang.ExternalScanner = parityPythonTestIncrementalReuseScanner{ExternalScanner: goLang.ExternalScanner}
 	goParser := gotreesitter.NewParser(goLang)
 	oldTree, err := goParser.Parse(source)
 	if err != nil {

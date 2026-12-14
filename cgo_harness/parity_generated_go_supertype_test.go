@@ -3,7 +3,6 @@
 package cgoharness
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,14 +21,10 @@ func TestGeneratedGoAliasedSupertypeLockedCParity(t *testing.T) {
 	if !ok {
 		t.Fatal("Go grammar is absent from languages.lock")
 	}
-	repoDir, ok := parityLocalRepoDir(entry)
+	grammar, ok, err := importLockedParityRepoGrammar(entry)
 	if !ok {
 		t.Skip("set GTS_PARITY_REPO_ROOT to the seeded Go grammar directory")
 	}
-	if err := verifyPinnedRepo(repoDir, entry.Commit); err != nil {
-		t.Fatal(err)
-	}
-	grammar, err := importGrammargenSourceFile(filepath.Join(repoDir, "src", "grammar.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

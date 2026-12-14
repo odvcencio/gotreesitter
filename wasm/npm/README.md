@@ -2,7 +2,12 @@
 
 Prebuilt WebAssembly runtime for `gotreesitter` (browser, Node.js, and edge
 workers) with matching `wasm_exec.js` and TypeScript definitions. Load only the
-`.bin` grammar blobs your application needs.
+`.bin` grammar blobs your application needs. Grammar blobs come from
+`@m31labs/gotreesitter-grammars` (`blobs/<name>.bin`, built with
+`--with-grammars`) or from `grammars/grammar_blobs/` in this repository.
+Neither package is published to npm yet; build them with
+`node wasm/npm/pack.mjs 1.0.0-rc.3 wasm/npm/dist/1.0.0-rc.3 --with-grammars`
+(below).
 
 ## Usage
 

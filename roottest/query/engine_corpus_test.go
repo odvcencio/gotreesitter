@@ -168,7 +168,7 @@ func normalizeDuplicateSymbolIDs(records []string, lang *gotreesitter.Language) 
 	return out
 }
 
-const expectedQueryCorpusCases = 254
+const expectedQueryCorpusCases = 258
 
 // TestQueryEngineCorpusL1ToL4 checks internal/query against pinned C's L1, L2,
 // L3, and L4 records across every case of corpus 1 (expectedQueryCorpusCases), executing directly over
@@ -283,7 +283,7 @@ func TestQueryEngineCorpusL1ToL4(t *testing.T) {
 		tree, reader, err := parseCcoreTree(b, src)
 		if err != nil {
 			// No case may skip L3/L4: a skipped case would pass without
-			// being compared. Measured 2026-12: 0 of 254 cases fail to parse.
+			// being compared. Measured 2026-12: 0 of 258 cases fail to parse.
 			ccoreSkipped++
 			t.Errorf("%s (%s): ccore parse failed, L3/L4 not compared: %v", c.ID(), c.Language, err)
 			continue

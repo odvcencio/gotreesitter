@@ -52,7 +52,7 @@ func TestJavaEOFCommentLexerWitnessMatchesLockedC(t *testing.T) {
 		t.Fatal("locked C returned no tree")
 	}
 	defer cTree.Close()
-	foreign := *lang
+	foreign := freshLoadedLanguage(t, "java")
 	foreign.SymbolNames = append([]string(nil), lang.SymbolNames...)
 	intSymbol, _ := lang.SymbolByName("int")
 	foreign.SymbolNames[intSymbol] = "foreign_int"
@@ -61,7 +61,7 @@ func TestJavaEOFCommentLexerWitnessMatchesLockedC(t *testing.T) {
 		for _, backend := range []string{"custom", "foreign_language"} {
 			t.Run(fmt.Sprintf("candidate=%t/%s", candidate, backend), func(t *testing.T) {
 				parser := gotreesitter.NewParser(lang)
-				var tokens gotreesitter.TokenSource = grammars.NewJavaTokenSourceOrEOF(source, &foreign)
+				var tokens gotreesitter.TokenSource = grammars.NewJavaTokenSourceOrEOF(source, foreign)
 				if backend == "custom" {
 					base, err := grammars.NewJavaTokenSource(source, lang)
 					if err != nil {

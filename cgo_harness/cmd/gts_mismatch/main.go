@@ -2126,14 +2126,16 @@ type incMinFinalReport struct {
 // is clean (and whose results are all clean) is decided under clean.
 // An empty or "error:" digest counts as unavailable, matching replay,
 // which DecideD8 records in Missing for the required sides.
-func incMinFinalReportFor(comparison editsession.D8Comparison, oldHasError bool, goInc, goFresh, cInc, cFresh string, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError bool) incMinFinalReport {
+func incMinFinalReportFor(comparison editsession.D8Comparison, oldHasError, digestsOK bool, goInc, goFresh, cInc, cFresh string, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError bool) incMinFinalReport {
 	errReuse := comparison == editsession.D8ComparisonErrReuse
 	goIncAvailable := goInc != "" && !strings.HasPrefix(goInc, "error:")
 	goFreshAvailable := goFresh != "" && !strings.HasPrefix(goFresh, "error:")
-	// A failed final Go parse leaves the Go digests unavailable and
-	// oldHasError at its zero value; keep the err_reuse comparison
-	// so Missing still names c_incremental_digest.
-	keepErrReuse := errReuse && (!goIncAvailable || !goFreshAvailable)
+	// A failed final Go parse (!digestsOK) leaves the Go digests
+	// unavailable and oldHasError at its zero value; keep the err_reuse
+	// comparison so Missing still names c_incremental_digest. With
+	// digestsOK=true an "error:" digest still has a known old-tree
+	// state, so a clean old tree stays on the clean comparison.
+	keepErrReuse := errReuse && !digestsOK && (!goIncAvailable || !goFreshAvailable)
 	verdict := editsession.DecideD8(editsession.D8Input{
 		ErrReuse:               errReuse,
 		OldTreeHasError:        oldHasError || keepErrReuse,
@@ -2248,7 +2250,7 @@ func (h *harness) minimizeIncrementalWith(before, after []byte, route string, ma
 			cIncDigest, cIncHasError = d, hasError
 		}
 	}
-	rep := incMinFinalReportFor(comparison, digests.oldHasError, goIncDigest, goFreshDigest, cIncDigest, cDigest, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError)
+	rep := incMinFinalReportFor(comparison, digests.oldHasError, digestsOK, goIncDigest, goFreshDigest, cIncDigest, cDigest, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError)
 	res.GoIncMatch = rep.GoIncMatch
 	res.GoFreshMatch = rep.GoFreshMatch
 	res.GoIncAfterMatchesCIncremental = rep.GoIncAfterMatchesCIncremental

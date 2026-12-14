@@ -14,7 +14,8 @@ and counts the drop in the returned `OutlineReport`, so an omission is
 always visible and never silently absorbed into the result.
 
 It reuses the same tags-query data `Tagger` consumes (see the "Tagging"
-section of the [README](../README.md)): a capture named `@name`, paired with
+section of the [API guide](api-guide.md#tagging)): a capture named `@name`,
+paired with
 a capture whose name starts with `definition.`, for example
 `@definition.function`. `Outliner` adds one thing `Tagger` does not: it
 groups matches into a nesting forest instead of a flat capture list, and it
@@ -114,9 +115,10 @@ this construction-time fact directly, without a tree.
 
 `DefinitionKinds` returns the normalized kinds the compiled query can emit,
 computed from its capture names alone, not from the language's grammar as a
-whole. A Go outliner, for example, reports only `function` and `method`,
-because the Go tags override carries no pattern for a type, a constant, or a
-variable. Check this list before trusting a zero omission count: a kind
+whole. A Go outliner, for example, reports `function`, `interface`,
+`method`, `struct` and `type`, because the Go tags query carries no pattern
+for a constant or a variable. Check this list before trusting a zero
+omission count: a kind
 absent from it can never appear in the outline, however many such
 definitions the source holds.
 
@@ -352,7 +354,7 @@ func (r *Registry) Add(name string) {}
 
 	symbols, report := outliner.OutlineTree(tree)
 	for _, sym := range symbols {
-		fmt.Println(sym.Kind, sym.Name, sym.Owner)
+		fmt.Printf("%s %s owner=%q\n", sym.Kind, sym.Name, sym.Owner)
 	}
 	fmt.Println("misses:", report.OwnerRuleMisses)
 }
@@ -361,7 +363,8 @@ func (r *Registry) Add(name string) {}
 Output:
 
 ```
-method Add Registry
+struct Registry owner=""
+method Add owner="Registry"
 misses: 0
 ```
 
@@ -380,12 +383,12 @@ resolves for a language. Not every one of the 206 registered languages
 resolves a non-empty query today.
 
 `grammars/testdata/outline_census/baseline.json` is the committed source of
-truth for coverage. Regenerate it with:
-
-```sh
-GTS_OUTLINE_CENSUS_OUT=harness_out/outline/tier_census.json \
-go test ./grammars -run TestOutlineTierCensus -count=1
-```
+truth for coverage. Check it with
+`go test ./grammars -run TestOutlineTierCensus -count=1`, which fails when
+coverage drifts from the baseline. To update the baseline, add
+`GTS_OUTLINE_CENSUS_OUT=harness_out/outline/tier_census.json` to write the
+new census (the path is relative to `grammars/`), review it, and copy it
+over `baseline.json` in the same change with a stated reason.
 
 The census sorts every language into exactly one tier:
 

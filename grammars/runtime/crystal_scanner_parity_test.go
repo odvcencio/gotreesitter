@@ -3,6 +3,11 @@
 package grammarruntime
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"runtime/debug"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,4 +104,68 @@ func TestCrystalEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestCrystalSplatLookaheadBoundedStack pins C/src/scanner.c:912-1049,1163-1193:
+// a splat lookahead must not grow the Go stack with the number of splat/paren
+// units. The deep case runs in a child process capped at a 256 KiB stack so a
+// fatal stack overflow cannot take down this process.
+func TestCrystalSplatLookaheadBoundedStack(t *testing.T) {
+	if os.Getenv("GOTREESITTER_CRYSTAL_BOUNDED_STACK_CHILD") != "1" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCrystalSplatLookaheadBoundedStack$", "-test.count=1", "-test.timeout=60s", "-test.v")
+		cmd.Env = append(os.Environ(), "GOTREESITTER_CRYSTAL_BOUNDED_STACK_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("bounded-stack child: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "--- PASS: TestCrystalSplatLookaheadBoundedStack") {
+			t.Fatalf("bounded-stack child did not pass:\n%s", out)
+		}
+		return
+	}
+	debug.SetMaxStack(256 << 10)
+
+	sc := CrystalExternalScanner{}
+	braceMask := cryValidMask(cryExactStartOfBraceBlock, cryExactStartOfTupleType)
+	hashMask := cryValidMask(cryExactStartOfHashOrTuple, cryExactStartOfTupleType)
+	cases := []struct {
+		name    string
+		input   string
+		valid   []bool
+		wantOK  bool
+		wantSym gotreesitter.Symbol
+		wantEnd uint32
+		wantPos int
+	}{
+		{"empty_input", "", braceMask, false, 0, 0, 0},
+		{"brace_without_final_newline", "{", braceMask, true, crySymOf(cryExactStartOfBraceBlock), 1, 1},
+		{"type_without_final_newline", "{A", braceMask, true, crySymOf(cryExactStartOfTupleType), 1, len("{A")},
+		{"splat_type", "{*A", braceMask, true, crySymOf(cryExactStartOfTupleType), 1, len("{*A")},
+		{"splat_paren_type", "{*(A", braceMask, true, crySymOf(cryExactStartOfTupleType), 1, len("{*(A")},
+		{"paren_type", "{(A", braceMask, true, crySymOf(cryExactStartOfTupleType), 1, len("{(A")},
+		{"splat_named_tuple_brace_mask", "{*a:}", braceMask, true, crySymOf(cryExactStartOfBraceBlock), 1, len("{*a:")},
+		{"splat_named_tuple_is_not_named_beneath_splat", "{*a:}", hashMask, true, crySymOf(cryExactStartOfHashOrTuple), 1, len("{*a:")},
+		{"named_tuple_without_splat", "{a:}", hashMask, true, crySymOf(cryExactStartOfNamedTuple), 1, len("{a:")},
+		{"splat_without_colon", "{*a", braceMask, true, crySymOf(cryExactStartOfBraceBlock), 1, len("{*a")},
+		{"double_splat_rejected", "{**A", braceMask, true, crySymOf(cryExactStartOfBraceBlock), 1, len("{*")},
+		{"splat_at_eof", "{*", braceMask, true, crySymOf(cryExactStartOfBraceBlock), 1, len("{*")},
+	}
+	for _, tc := range cases {
+		got := portScan(sc, sc.Create(), tc.input, tc.valid)
+		if got.ok != tc.wantOK || got.pos != tc.wantPos {
+			t.Fatalf("%s: got ok=%v pos=%d, want ok=%v pos=%d", tc.name, got.ok, got.pos, tc.wantOK, tc.wantPos)
+		}
+		if tc.wantOK && (!got.hasTok || got.sym != tc.wantSym || got.start != 0 || got.end != tc.wantEnd) {
+			t.Fatalf("%s: got hasTok=%v sym=%d [%d,%d), want sym=%d [0,%d)", tc.name, got.hasTok, got.sym, got.start, got.end, tc.wantSym, tc.wantEnd)
+		}
+	}
+
+	deep := "{" + strings.Repeat("*(", 32768) + "A"
+	got := portScan(sc, sc.Create(), deep, braceMask)
+	wantSym := crySymOf(cryExactStartOfTupleType)
+	if !got.ok || !got.hasTok || got.sym != wantSym || got.start != 0 || got.end != 1 || got.pos != len(deep) {
+		t.Fatalf("deep splat lookahead: got ok=%v hasTok=%v sym=%d [%d,%d) pos=%d, want ok=true sym=%d [0,1) pos=%d", got.ok, got.hasTok, got.sym, got.start, got.end, got.pos, wantSym, len(deep))
+	}
 }

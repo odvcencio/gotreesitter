@@ -6379,12 +6379,30 @@ func TestCcoreProgressCallback(t *testing.T) {
 	})
 
 	t.Run("HasError follows C", func(t *testing.T) {
-		// A stray closer before the long array forces recovery early enough
-		// for later progress callbacks to report the error.
+		// C/parser.c:1473-1481 recomputes self->has_error only at the end of
+		// ts_parser__recover, after that recovery has pushed a skipped token:
+		// the flag is then true only when EVERY stack version is in error, and
+		// false when at least one version is not in error. The early returns in
+		// ts_parser__recover (C/parser.c:1380, C/parser.c:1391, C/parser.c:1400
+		// and C/parser.c:1411) leave self->has_error unchanged, so it holds the
+		// value from the end of the last recovery that pushed a skipped token,
+		// or false when no recovery in this parse has pushed a skipped token,
+		// because C resets it in ts_parser_reset (C/parser.c:2122, called at
+		// the exit of ts_parser_parse at C/parser.c:2254), so it is false at
+		// the start of each parse, and the Go core does the same
+		// (internal/ccore/parser.go:1022).
+		// C/parser.c:1588 passes that flag to the progress callback
+		// (parse_state.has_error).
+		// C polls about every 100 operations, so after one stray closer the
+		// flag is back to false long before the first callback once the next
+		// token recovers; expecting a LATER callback to report HasError was
+		// written against the old stale flag, not against C. The C differential
+		// in cgo_harness (TestCcoreProgressHasErrorMatchesC) decides the exact
+		// recordings; here assert only what the C rule implies without C.
 		bad := append([]byte("}\n"), src...)
-		seen := false
+		var calls []gts.ParseState
 		p := ccoreRouteParser(lang)
-		p.SetProgressCallback(func(s gts.ParseState) bool { seen = seen || s.HasError; return false })
+		p.SetProgressCallback(func(s gts.ParseState) bool { calls = append(calls, s); return false })
 		tree, err := p.Parse(bad)
 		if err != nil {
 			t.Fatal(err)
@@ -6396,8 +6414,39 @@ func TestCcoreProgressCallback(t *testing.T) {
 		if !tree.RootNode().HasError() {
 			t.Fatal("the damaged source parsed clean")
 		}
-		if !seen {
-			t.Fatal("no callback reported HasError for a source with errors")
+		// (i) No callback after the first 200 bytes reports HasError.
+		for _, s := range calls {
+			if s.CurrentByteOffset > 200 && s.HasError {
+				t.Fatalf("single stray closer: callback at offset %d reported HasError after 200 bytes; want false, because the recovery that skipped the damaged token left a version that is not in error (C/parser.c:1473-1481, :1588); calls=%v", s.CurrentByteOffset, calls)
+			}
+		}
+		// (ii) 300 stray closers: a callback inside the run reports HasError
+		// (observed in the Go core: offsets 99, 199 and 299 with
+		// HasError=true). Assert that witness.
+		many := append([]byte(strings.Repeat("}", 300)+"\n"), src...)
+		var calls2 []gts.ParseState
+		p2 := ccoreRouteParser(lang)
+		p2.SetProgressCallback(func(s gts.ParseState) bool { calls2 = append(calls2, s); return false })
+		tree2, err := p2.Parse(many)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tree2.Release()
+		if !CcoreTestFromCore(tree2) {
+			t.Fatal("the Go core did not serve the many-stray-closers witness")
+		}
+		if !tree2.RootNode().HasError() {
+			t.Fatal("the many-stray-closers source parsed clean")
+		}
+		seenInRun := false
+		for _, s := range calls2 {
+			if s.CurrentByteOffset < 300 && s.HasError {
+				seenInRun = true
+				break
+			}
+		}
+		if !seenInRun {
+			t.Fatalf("many stray closers: no callback inside the first 300 bytes reported HasError; calls=%v", calls2)
 		}
 	})
 }

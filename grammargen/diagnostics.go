@@ -150,6 +150,10 @@ func buildLexModeMissingRecoveryTokensFunc(ctx context.Context, tables *LRTables
 	}
 }
 
+// The follow index built below is empty for tables built by this package
+// because the LR builder writes nonterminal transitions to GotoTable only
+// (lr.go), so the widening does not run; turning it on changes the lex
+// tables of most grammars and is proposed separately.
 func buildFollowTokensFunc(tables *LRTables, tokenCount int) func(int) []int {
 	if tables == nil {
 		return nil
@@ -1028,6 +1032,29 @@ func checkEmptyChoice(r *Rule, ruleName string, warnings *[]string) {
 	if r == nil {
 		return
 	}
+	if r.Kind == RuleChoice {
+		blankCount := 0
+		nonBlankCount := 0
+		for _, child := range r.Children {
+			if child == nil {
+				continue
+			}
+			if child.Kind == RuleBlank {
+				blankCount++
+			} else {
+				nonBlankCount++
+			}
+		}
+		// A single blank alongside other alternatives is the encoding of
+		// optional(x) (CHOICE[x, BLANK] in grammar.json), not a mistake.
+		// Warn only when there is at least one blank and no non-blank
+		// alternative at all, or when two or more blank alternatives are
+		// present. An empty Choice() has no blanks, so it is not warned on:
+		// the Blank() advice does not apply to a childless choice.
+		if (blankCount > 0 && nonBlankCount == 0) || blankCount >= 2 {
+			*warnings = append(*warnings, fmt.Sprintf("rule %q has a blank choice with no non-blank alternative or multiple blank alternatives; use Optional instead of Choice(..., Blank())", ruleName))
+		}
+	}
 	for _, child := range r.Children {
 		checkEmptyChoice(child, ruleName, warnings)
 	}
@@ -1307,10 +1334,25 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 					len(splitCandidates), extTokenCandidates, dirBCandidates)
 			}
 
+			// Comparable baseline: the tables are already post-resolution,
+			// so a second resolver pass on unchanged tables would diagnose
+			// exactly the retained GLR rows. Counting raw first-pass
+			// diagnostics (which include deterministic conflicts the first
+			// pass resolved to a single action) against that second pass
+			// would manufacture a false improvement on an unchanged rebuild.
+			comparableConflictsBefore := glrBefore
+			beforeRowSigs := conflictRowSignatures(tables, diags)
+
 			sr := &splitReport{CandidatesFound: len(splitCandidates)}
-			sr.ConflictsBefore = len(diags)
+			sr.ConflictsBefore = comparableConflictsBefore
 			statesBefore := tables.StateCount
-			splitCount, splitErr := localLR1Rebuild(tables, ng, lrCtx, splitCandidates, 200)
+			splitCount, succeededCandidates, splitErr := localLR1RebuildDetailed(tables, ng, lrCtx, splitCandidates, 200)
+			extTokenSplitSucceeded := false
+			for _, c := range succeededCandidates {
+				if c.reason == "hidden external token in merged LALR state" {
+					extTokenSplitSucceeded = true
+				}
+			}
 			sr.StatesSplit = splitCount
 			sr.NewStatesAdded = tables.StateCount - statesBefore
 			sr.Error = splitErr
@@ -1336,8 +1378,7 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 			sr.GLRBefore = glrBefore
 			sr.GLRAfter = glrAfter
 
-			keepSplit := glrAfter < glrBefore || len(diagsAfter) < len(diags) ||
-				(extTokenCandidates > 0 && splitCount > 0)
+			keepSplit := splitImprovementKeepsSplit(splitCount, glrBefore, glrAfter, extTokenSplitSucceeded)
 
 			if !keepSplit {
 				tables, _, err = buildLRTablesInternal(bgCtx, ng, false)
@@ -1354,9 +1395,9 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 				sr.ConflictsAfter = sr.ConflictsBefore
 				sr.GLRAfter = sr.GLRBefore
 				sr.Error = fmt.Errorf("rollback: conflicts %d -> %d, GLR conflicts %d -> %d (not reduced)",
-					len(diags), len(diagsAfter), glrBefore, glrAfter)
+					comparableConflictsBefore, len(diagsAfter), glrBefore, glrAfter)
 			} else if opts.includeDiagnostics {
-				report.Conflicts = diagsAfter
+				report.Conflicts = mergeSplitDiagnostics(diags, diagsAfter, beforeRowSigs, tables)
 				report.SplitCandidates = newSplitOracle(diagsAfter, prov, tables, ng).candidates()
 			}
 			if opts.includeDiagnostics {

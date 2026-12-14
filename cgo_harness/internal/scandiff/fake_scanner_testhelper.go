@@ -157,18 +157,6 @@ static int sd_test_get_max_active(void) { return sd_test_max_active; }
 static int sd_test_get_handler_seen(void) { return sd_test_handler_seen; }
 static int sd_test_get_deser_len(void) { return (int)sd_test_last_deser_len; }
 static int sd_test_get_deser_null(void) { return sd_test_last_deser_null; }
-
-// The driver's guarded-signal table (driver.go: sd_signals: SIGSEGV,
-// SIGBUS, SIGABRT, SIGFPE, SIGILL, SIGTRAP), mirrored here with the same C
-// macros: sd_signals itself is static to driver.go's translation unit, so
-// it cannot be referenced from this file. The test that the Go signal
-// table names the same signals on this platform compares against this.
-static const int sd_test_signals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL, SIGTRAP};
-static int sd_test_signal_count(void) { return (int)(sizeof sd_test_signals / sizeof sd_test_signals[0]); }
-static int sd_test_signal(int i) {
-  if (i < 0 || i >= sd_test_signal_count()) return -1;
-  return sd_test_signals[i];
-}
 */
 import "C"
 
@@ -215,7 +203,3 @@ func fakeInstallDummyForTest(sig int) { C.sd_test_install_dummy(C.int(sig)) }
 func fakeHandlerAddrForTest(sig int) uintptr { return uintptr(C.sd_test_handler_addr(C.int(sig))) }
 
 func fakeDummyAddrForTest() uintptr { return uintptr(C.sd_test_dummy_addr()) }
-
-func fakeSignalCountForTest() int { return int(C.sd_test_signal_count()) }
-
-func fakeSignalForTest(i int) int { return int(C.sd_test_signal(C.int(i))) }

@@ -1084,6 +1084,18 @@ func gradRunChains(newMatcher func() *gradRecordMatcher, chains ...func(rec, cor
 	}
 }
 
+// gradRunIncrementalChain runs one edit chain step by step with the given
+// matchers. It is the per-chain loop TestGraduationIncremental's run
+// closure uses (through its step function), factored out so
+// TestGradRecordMatcherChainStartKeepsBijection exercises the same chain
+// start: resetting or rebuilding the matchers here at the start of a
+// chain would discard pairs committed by an earlier chain and fail there.
+func gradRunIncrementalChain(chain []gradStep, rec, core *gradRecordMatcher, step func(st gradStep, rec, core *gradRecordMatcher)) {
+	for _, st := range chain {
+		step(st, rec, core)
+	}
+}
+
 func gradCloneStateMap(m map[uint32]uint32) map[uint32]uint32 {
 	if m == nil {
 		return nil
@@ -1282,14 +1294,16 @@ func TestGradRecordMatcher(t *testing.T) {
 
 // TestGradRecordMatcherChainStartKeepsBijection is the 2033-2 regression:
 // starting a new chain must not discard committed state pairs. Both chains
-// run through gradRunChains, which builds the matchers once, so a per-chain
-// reset or rebuild in run would let chain 2 accept 68->78 and fail here.
+// run through gradRunChains (which builds the matchers once) and through
+// gradRunIncrementalChain, the per-chain loop TestGraduationIncremental's
+// run closure uses, so a per-chain reset or rebuild in that loop would let
+// chain 2 accept 68->78 and fail here.
 func TestGradRecordMatcherChainStartKeepsBijection(t *testing.T) {
 	gradRun(t)
 	newMatcher := func() *gradRecordMatcher {
 		return newGradRecordMatcherMode(t.TempDir(), true)
 	}
-	chain1 := func(rec, core *gradRecordMatcher) {
+	accept := func(st gradStep, rec, core *gradRecordMatcher) {
 		for i, m := range []*gradRecordMatcher{rec, core} {
 			if d := m.compareDumps("st=70 flst=68", "st=76 flst=77"); d != "" {
 				t.Fatalf("chain 1 matcher %d: first mapping rejected: %s", i, d)
@@ -1299,7 +1313,7 @@ func TestGradRecordMatcherChainStartKeepsBijection(t *testing.T) {
 			}
 		}
 	}
-	chain2 := func(rec, core *gradRecordMatcher) {
+	rejectContradiction := func(st gradStep, rec, core *gradRecordMatcher) {
 		for i, m := range []*gradRecordMatcher{rec, core} {
 			if d := m.compareDumps("st=68", "st=78"); d == "" {
 				t.Fatalf("chain 2 matcher %d: contradictory mapping 68->78 accepted after chain start", i)
@@ -1308,6 +1322,12 @@ func TestGradRecordMatcherChainStartKeepsBijection(t *testing.T) {
 				t.Fatalf("chain 2 matcher %d: consistent mapping rejected after chain start: %s", i, d)
 			}
 		}
+	}
+	chain1 := func(rec, core *gradRecordMatcher) {
+		gradRunIncrementalChain([]gradStep{{id: "step0"}}, rec, core, accept)
+	}
+	chain2 := func(rec, core *gradRecordMatcher) {
+		gradRunIncrementalChain([]gradStep{{id: "step0"}}, rec, core, rejectContradiction)
 	}
 	gradRunChains(newMatcher, chain1, chain2)
 }
@@ -1349,7 +1369,7 @@ func TestGraduationIncremental(t *testing.T) {
 		}
 	}
 	run := func(chain []gradStep, recMatcher, coreMatcher *gradRecordMatcher) {
-		for _, st := range chain {
+		gradRunIncrementalChain(chain, recMatcher, coreMatcher, func(st gradStep, recMatcher, coreMatcher *gradRecordMatcher) {
 			var next *g.Tree
 			var err error
 			if st.edit == nil {
@@ -1485,7 +1505,7 @@ func TestGraduationIncremental(t *testing.T) {
 				tree.Release()
 			}
 			tree = next
-		}
+		})
 		if tree != nil {
 			tree.Release()
 		}
@@ -1506,7 +1526,9 @@ func TestGraduationIncremental(t *testing.T) {
 	var cleanSource []byte
 	var cleanName string
 	var cleanChain []gradStep
+	var firstRec, firstCore *gradRecordMatcher
 	sessionChain := func(rec, core *gradRecordMatcher) {
+		firstRec, firstCore = rec, core
 		run(chain, rec, core)
 		oldSteps, oldEq, oldRecords, oldRecordEqual, oldCDiff, oldCUnapproved = steps, eqC, recordSteps, recordEqual, cDiff, cUnapproved
 		oldCoreTally = coreTally
@@ -1514,6 +1536,9 @@ func TestGraduationIncremental(t *testing.T) {
 		oldService.reasons = gradCopyMap(service.reasons)
 	}
 	cleanChainRun := func(rec, core *gradRecordMatcher) {
+		if rec != firstRec || core != firstCore {
+			t.Fatalf("item 3: clean chain matchers %p/%p differ from session chain %p/%p; committed state pairs must carry across chains", rec, core, firstRec, firstCore)
+		}
 		cleanSource, cleanName = gradCleanSource(t, c, 4<<10)
 		if cleanSource != nil {
 			cleanChain = gradCleanEdits(t, c, cleanSource, 48, 4242)
@@ -3145,6 +3170,45 @@ func TestGradMeasureRouteDispatchesOneChildPerSeed(t *testing.T) {
 	}
 }
 
+// TestGraduationTimePassesGradLaunchCandidateTimeChild pins the wiring
+// TestGraduationTime uses for its candidate timing (finding 35): the
+// cheap dispatch test injects a fake launcher and
+// TestGraduationTimeCandidateChild skips unless GRAD_TIME_CHILD=1, so
+// nothing else fails if TestGraduationTime stops launching the real
+// per-seed child. It also pins the FU-088 wall-time reporting around
+// that measurement (one wall@KiB part per size, timing the
+// candidate+baseline children together).
+func TestGraduationTimePassesGradLaunchCandidateTimeChild(t *testing.T) {
+	gradRun(t)
+	src, err := os.ReadFile("graduation_gate_c_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(src)
+	const header = "func TestGraduationTime(t *testing.T) {"
+	// Anchor at a line start so this test's own header literal above (and
+	// its TestGraduationTimePasses... declaration) cannot match first.
+	start := strings.Index(text, "\n"+header)
+	if start < 0 {
+		t.Fatalf("source pin: %q not found in graduation_gate_c_test.go", header)
+	}
+	rest := text[start+1+len(header):]
+	end := strings.Index(rest, "\nfunc ")
+	if end < 0 {
+		t.Fatal("source pin: no top-level func after TestGraduationTime")
+	}
+	body := rest[:end]
+	if n := strings.Count(body, "gradLaunchCandidateTimeChild, baseline)"); n != 1 {
+		t.Fatalf("TestGraduationTime passes gradLaunchCandidateTimeChild, baseline) %d times, want exactly 1 (the real per-seed child launcher)", n)
+	}
+	if n := strings.Count(body, "wall@%dKiB="); n != 1 {
+		t.Fatalf("TestGraduationTime reports wall@%%dKiB= %d times, want exactly 1 (FU-088 wall time per size)", n)
+	}
+	if n := strings.Count(body, "time.Since(wallStart)"); n != 1 {
+		t.Fatalf("TestGraduationTime times the seed schedules with time.Since(wallStart) %d times, want exactly 1", n)
+	}
+}
+
 func TestGraduationTime(t *testing.T) {
 	c := gradLoad(t)
 	const rounds = 20
@@ -3238,6 +3302,7 @@ func TestGraduationTime(t *testing.T) {
 		baseline := gradBaselineTimeLauncher(func(sch gradSeedSchedule) (map[string][]gradBaselineTiming, error) {
 			return gradLegacyBaselineTimes(bin, c.name, size, src, sites, sch.Seed, sch.Labels)
 		})
+		wallStart := time.Now()
 		measurements, merr := gradMeasureSeedSchedules(schedules, labels, gradCandidateTimeRequest{Lang: c.name, Size: size, Src: src, Sites: sites}, gradLaunchCandidateTimeChild, baseline)
 		if merr != nil {
 			status = "fail"
@@ -3246,6 +3311,7 @@ func TestGraduationTime(t *testing.T) {
 			}
 			break
 		}
+		parts = append(parts, fmt.Sprintf("wall@%dKiB=%.1fms children=%d", size>>10, float64(time.Since(wallStart).Nanoseconds())/1e6, 2*len(schedules)))
 		routeVals := measurements.routeVals
 		routeEdits := measurements.routeEdits
 		routeReparses := measurements.routeReparses

@@ -3,7 +3,6 @@
 package cgoharness
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -25,14 +24,10 @@ func TestGeneratedHCLSplatLockedCParity(t *testing.T) {
 	if !ok {
 		t.Fatal("HCL grammar is absent from languages.lock")
 	}
-	repoDir, ok := parityLocalRepoDir(entry)
+	grammar, ok, err := importLockedParityRepoGrammar(entry)
 	if !ok {
 		t.Skip("set GTS_PARITY_REPO_ROOT to the seeded grammar root")
 	}
-	if err := verifyPinnedRepo(repoDir, entry.Commit); err != nil {
-		t.Fatal(err)
-	}
-	grammar, err := importGrammargenSourceFile(filepath.Join(repoDir, "src", "grammar.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

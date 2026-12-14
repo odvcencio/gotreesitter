@@ -43,11 +43,43 @@ const (
 	// Alternatives of this kind are skipped rather than reported, so an
 	// unmodeled construct never produces a false stale-name failure.
 	altUnknown
+	// altNeverMatch marks an alternative whose '/' lies inside a group
+	// (or at the start of a group branch, or in a nested group) so that
+	// testing's top-level '/' split can never expose it as a separate
+	// level: the whole alternative would have to match a top-level test
+	// name, and top-level names never contain '/'. Such an alternative
+	// is reported instead of being truncated to a defined top-level
+	// name (which would silently pass) unless the expanded set also
+	// contains the alternative without its slash part, in which case
+	// the slash part is optional and the alternative is dropped.
+	altNeverMatch
 )
 
 type alt struct {
 	text string
 	kind altKind
+	// classSlash reports whether text contains a '/' that came from a
+	// character class (for example "[/]") rather than a literal '/'.
+	// expandPattern uses it while filtering and clears it before
+	// returning, so callers never see it set.
+	classSlash bool
+	// The slash* fields describe the first '/' in text while
+	// expandRegexp builds alternatives. expandPattern uses them to
+	// tell a top-level, first-level-group, and nested/branch-start
+	// slash apart, and clears them before returning.
+	//
+	// slashDepth is the capture-group nesting depth of that '/'.
+	// slashSegBefore is the text before the '/' within the innermost
+	// capture/alternation segment containing it; slashSegEmpty reports
+	// whether that text is empty (the '/' starts its segment).
+	// slashSegOpen reports that no capture/alternation boundary lies
+	// between the start of the alternative and the '/', so the segment
+	// extends to the start of the alternative currently being built.
+	hasSlash       bool
+	slashDepth     int
+	slashSegEmpty  bool
+	slashSegOpen   bool
+	slashSegBefore string
 }
 
 // expandPattern parses a Go regexp source string and enumerates the set of
@@ -61,7 +93,7 @@ func expandPattern(pattern string) ([]alt, error) {
 	if err != nil {
 		return nil, err
 	}
-	alts := expandRegexp(re)
+	alts := expandRegexp(re, 0)
 	if !endsAnchored(re) {
 		for i := range alts {
 			if alts[i].kind == altExact {
@@ -69,7 +101,146 @@ func expandPattern(pattern string) ([]alt, error) {
 			}
 		}
 	}
-	return alts, nil
+	// Alternatives containing "/" need care: "/" is go test's subtest
+	// separator, but a '/' inside () or [] is part of the first level being
+	// matched against a top-level name. testing splits -run at '/' only
+	// at group depth 0, so a '/' inside a group or class can never match
+	// a top-level test (top-level names contain no '/'), unless the
+	// slash part is optional. For example "^TestReal(/.*)?$" expands to
+	// the exact name "TestReal" plus the prefix "TestReal/"; the slash
+	// alternative is dropped because the expanded set also contains the
+	// alternative without its slash part ("TestReal"), so checking it
+	// would report a false stale prefix. The same drop applies to
+	// "^TestReal(/sub)?$".
+	//
+	// An alternative of the form Name/sub from a first-level group branch
+	// (a literal '/' at group depth 1 whose name is inside the same
+	// branch, as in "^(TestGhost/sub|TestReal)$") keeps the established
+	// MINOR 2 behaviour: keep the text before the '/' and check that
+	// top-level name. A '/' that came from a character class
+	// ("^Test[/]Ghost$" -> "Test/Ghost") is not a separator the author
+	// wrote between a name and a subtest, so it is kept whole, as it was
+	// before slash alternatives were dropped.
+	//
+	// Every other group slash can never match: a slash at the start of
+	// its group branch ("^TestReal(/sub)$", "^TestReal(/sub|/other)$",
+	// "^(TestReal|/sub)$") or in a nested group
+	// ("^(TestReal|(TestReal2/x|TestGhost2))$"). Those alternatives are
+	// marked altNeverMatch with their full text, instead of being
+	// truncated to a defined top-level name and silently passing.
+	present := make(map[string]bool, len(alts))
+	for _, a := range alts {
+		present[a.text] = true
+	}
+	// syntax.Parse simplifies a single-rune class such as "[/]" to a
+	// literal '/', losing the classSlash flag above, so also scan the
+	// source pattern for a '/' inside [...] as a fallback.
+	classSlashInPattern := patternHasClassSlash(pattern)
+	type altKey struct {
+		text string
+		kind altKind
+	}
+	seenTruncated := make(map[altKey]bool)
+	seenNeverMatch := make(map[string]bool)
+	clearSlashMeta := func(a *alt) {
+		a.hasSlash = false
+		a.slashDepth = 0
+		a.slashSegEmpty = false
+		a.slashSegOpen = false
+		a.slashSegBefore = ""
+	}
+	filtered := make([]alt, 0, len(alts))
+	for _, a := range alts {
+		slash := strings.IndexByte(a.text, '/')
+		if slash < 0 {
+			a.classSlash = false
+			clearSlashMeta(&a)
+			filtered = append(filtered, a)
+			continue
+		}
+		before := a.text[:slash]
+		// The alternative without its slash part is also expanded:
+		// the slash part is optional, so drop this alternative.
+		if present[before] {
+			continue
+		}
+		if a.classSlash || classSlashInPattern {
+			a.classSlash = false
+			clearSlashMeta(&a)
+			filtered = append(filtered, a)
+			continue
+		}
+		// A first-level group branch Name/sub, or a top-level slash
+		// (only reachable on a direct expandPattern call, since the
+		// audit splits top-level '/' first), checks the top-level
+		// name before the '/'.
+		truncate := !a.hasSlash || a.slashDepth == 0 ||
+			(a.slashDepth == 1 && !a.slashSegEmpty)
+		if before != "" && truncate {
+			a.text = before
+			a.classSlash = false
+			clearSlashMeta(&a)
+			key := altKey{text: a.text, kind: a.kind}
+			if seenTruncated[key] {
+				continue
+			}
+			seenTruncated[key] = true
+			filtered = append(filtered, a)
+			continue
+		}
+		// Otherwise the '/' is inside a group at a branch start or in
+		// a nested group (or the alternative starts with '/'): it can
+		// never match a top-level test. Report the full alternative.
+		if seenNeverMatch[a.text] {
+			continue
+		}
+		seenNeverMatch[a.text] = true
+		a.kind = altNeverMatch
+		a.classSlash = false
+		clearSlashMeta(&a)
+		filtered = append(filtered, a)
+	}
+	return filtered, nil
+}
+
+// patternHasClassSlash reports whether pattern contains a '/' inside a
+// character class, respecting backslash escapes and the rule that a ']'
+// as the first character of a class (after an optional '^') is a literal.
+func patternHasClassSlash(pattern string) bool {
+	inClass := false
+	first := false
+	for i := 0; i < len(pattern); i++ {
+		c := pattern[i]
+		if c == '\\' {
+			if i+1 < len(pattern) {
+				if inClass && pattern[i+1] == '/' {
+					return true
+				}
+				i++
+				first = false
+			}
+			continue
+		}
+		if !inClass {
+			if c == '[' {
+				inClass = true
+				first = true
+			}
+			continue
+		}
+		if c == ']' && !first {
+			inClass = false
+			continue
+		}
+		if c == '/' {
+			return true
+		}
+		if first && c == '^' {
+			continue
+		}
+		first = false
+	}
+	return false
 }
 
 // endsAnchored reports whether re's match is required to reach the end of
@@ -100,25 +271,51 @@ func endsAnchored(re *syntax.Regexp) bool {
 	}
 }
 
-func expandRegexp(re *syntax.Regexp) []alt {
+// expandRegexp enumerates concrete alternatives for re, tracking the
+// capture-group depth and segment position of the first '/' in each
+// alternative (see the slash* fields on alt) so expandPattern can tell
+// a top-level slash from a group slash that starts its branch or sits
+// in a nested group.
+func expandRegexp(re *syntax.Regexp, depth int) []alt {
 	switch re.Op {
 	case syntax.OpBeginText, syntax.OpEndText, syntax.OpBeginLine, syntax.OpEndLine,
 		syntax.OpEmptyMatch, syntax.OpWordBoundary, syntax.OpNoWordBoundary:
 		return []alt{{kind: altExact}}
 	case syntax.OpLiteral:
-		return []alt{{text: string(re.Rune), kind: altExact}}
+		text := string(re.Rune)
+		a := alt{text: text, kind: altExact}
+		if idx := strings.IndexByte(text, '/'); idx >= 0 {
+			a.hasSlash = true
+			a.slashDepth = depth
+			a.slashSegBefore = text[:idx]
+			a.slashSegEmpty = idx == 0
+			a.slashSegOpen = true
+		}
+		return []alt{a}
 	case syntax.OpCapture:
-		return expandRegexp(re.Sub[0])
+		alts := expandRegexp(re.Sub[0], depth+1)
+		for i := range alts {
+			if alts[i].hasSlash {
+				alts[i].slashSegOpen = false
+			}
+		}
+		return alts
 	case syntax.OpAlternate:
 		var out []alt
 		for _, s := range re.Sub {
-			out = append(out, expandRegexp(s)...)
+			subAlts := expandRegexp(s, depth)
+			for i := range subAlts {
+				if subAlts[i].hasSlash {
+					subAlts[i].slashSegOpen = false
+				}
+			}
+			out = append(out, subAlts...)
 		}
 		return out
 	case syntax.OpConcat:
 		combined := []alt{{kind: altExact}}
 		for _, s := range re.Sub {
-			subAlts := expandRegexp(s)
+			subAlts := expandRegexp(s, depth)
 			next := make([]alt, 0, len(combined)*len(subAlts))
 			for _, c := range combined {
 				if c.kind != altExact {
@@ -128,14 +325,35 @@ func expandRegexp(re *syntax.Regexp) []alt {
 					continue
 				}
 				for _, a := range subAlts {
-					next = append(next, alt{text: c.text + a.text, kind: a.kind})
+					merged := alt{text: c.text + a.text, kind: a.kind, classSlash: c.classSlash || a.classSlash}
+					switch {
+					case c.hasSlash:
+						merged.hasSlash = true
+						merged.slashDepth = c.slashDepth
+						merged.slashSegEmpty = c.slashSegEmpty
+						merged.slashSegOpen = c.slashSegOpen
+						merged.slashSegBefore = c.slashSegBefore
+					case a.hasSlash:
+						merged.hasSlash = true
+						merged.slashDepth = a.slashDepth
+						if a.slashSegOpen {
+							merged.slashSegBefore = c.text + a.slashSegBefore
+							merged.slashSegEmpty = merged.slashSegBefore == ""
+							merged.slashSegOpen = true
+						} else {
+							merged.slashSegBefore = a.slashSegBefore
+							merged.slashSegEmpty = a.slashSegEmpty
+							merged.slashSegOpen = false
+						}
+					}
+					next = append(next, merged)
 				}
 			}
 			combined = next
 		}
 		return combined
 	case syntax.OpQuest:
-		subAlts := expandRegexp(re.Sub[0])
+		subAlts := expandRegexp(re.Sub[0], depth)
 		return append([]alt{{kind: altExact}}, subAlts...)
 	case syntax.OpStar, syntax.OpPlus, syntax.OpRepeat:
 		// An unbounded (or wide) repetition makes everything from here to
@@ -159,7 +377,14 @@ func expandRegexp(re *syntax.Regexp) []alt {
 				return []alt{{kind: altUnknown}}
 			}
 			for r := lo; r <= hi; r++ {
-				out = append(out, alt{text: string(r), kind: altExact})
+				a := alt{text: string(r), kind: altExact, classSlash: r == '/'}
+				if r == '/' {
+					a.hasSlash = true
+					a.slashDepth = depth
+					a.slashSegEmpty = true
+					a.slashSegOpen = true
+				}
+				out = append(out, a)
 			}
 		}
 		if len(out) == 0 {
@@ -171,23 +396,143 @@ func expandRegexp(re *syntax.Regexp) []alt {
 	}
 }
 
-// firstSegment returns the portion of a -run pattern before the first "/".
-// go test's -run flag treats "/" as a subtest separator and matches each
-// segment against the corresponding path element independently; only the
-// first segment names a top-level Test/Benchmark/Fuzz/Example function.
-func firstSegment(pattern string) string {
-	if idx := strings.IndexByte(pattern, '/'); idx >= 0 {
-		return pattern[:idx]
+// splitTopLevel splits s on sep bytes that are outside [] and () and are
+// not backslash-escaped, mirroring how go test's testing.splitRegexp splits
+// a -run pattern into per-level patterns: backslash escapes the following
+// byte, and separators inside a character class or a parenthesised group
+// do not split. A '|' at the top level is handled by callers splitting on
+// it first: each top-level alternative then has its own levels.
+func splitTopLevel(s string, sep byte) []string {
+	var parts []string
+	bracketDepth := 0
+	parenDepth := 0
+	last := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			if i+1 < len(s) {
+				i++
+			}
+		case '[':
+			bracketDepth++
+		case ']':
+			if bracketDepth > 0 {
+				bracketDepth--
+			}
+		case '(':
+			if bracketDepth == 0 {
+				parenDepth++
+			}
+		case ')':
+			if bracketDepth == 0 && parenDepth > 0 {
+				parenDepth--
+			}
+		default:
+			if s[i] == sep && bracketDepth == 0 && parenDepth == 0 {
+				parts = append(parts, s[last:i])
+				last = i + 1
+			}
+		}
 	}
-	return pattern
+	return append(parts, s[last:])
+}
+
+// firstSegment returns the portion of a -run pattern before the first
+// top-level "/" (outside [] and (), and not escaped). go test's -run flag
+// treats "/" as a subtest separator and matches each segment against the
+// corresponding path element independently; only the first segment names a
+// top-level Test/Benchmark/Fuzz/Example function. A top-level '|' is not a
+// '/' separator for this helper; callers that need per-alternative first
+// levels use firstLevelAlternatives.
+func firstSegment(pattern string) string {
+	return splitTopLevel(pattern, '/')[0]
+}
+
+// topLevelAlternatives splits a -run pattern on top-level '|' separators
+// (outside [] and (), and not escaped). Each alternative is a whole
+// pattern with its own '/'-separated levels.
+func topLevelAlternatives(pattern string) []string {
+	return splitTopLevel(pattern, '|')
+}
+
+// firstLevelAlternatives returns the first level of each top-level
+// alternative in pattern: alternatives are split on top-level '|' first,
+// then each alternative is split on its first top-level '/'.
+func firstLevelAlternatives(pattern string) []string {
+	alts := topLevelAlternatives(pattern)
+	out := make([]string, 0, len(alts))
+	for _, alt := range alts {
+		out = append(out, firstSegment(alt))
+	}
+	return out
 }
 
 // looksDynamic reports whether s contains GitHub Actions template syntax
-// ("${{ ... }}"), shell parameter expansion ("${...}"), or shell command
-// substitution ("$(...)"). None of those constructs can be resolved
-// statically, so content containing them is skipped rather than checked.
+// ("${{ ... }}"), shell parameter expansion ("${...}", or "$name"/"$_name"
+// when '$' is followed by a letter or underscore, as in "$lang" inside
+// double quotes), or shell command substitution ("$(...)"). None of
+// those constructs can be resolved statically, so content containing them
+// is skipped rather than checked. A lone "$name" as a whole first level
+// is handled by hasNonDynamicFirstLevel/resolveContent, which try to
+// resolve it from the script's variables before skipping.
 func looksDynamic(s string) bool {
-	return strings.Contains(s, "${") || strings.Contains(s, "$(")
+	return looksDynamicQuoted(s, false)
+}
+
+// looksDynamicQuoted is looksDynamic for a -run argument whose shell
+// quoting is known. singleQuoted reports that the argument was wrapped
+// in single quotes: the shell does not expand "$name" there, so a '$'
+// followed by a letter or underscore is literal text that go test
+// receives (for example '^TestParity_$lang$' names TestParity_lang,
+// which cannot exist) rather than a shell expansion to skip. In double
+// quotes or unquoted text the shell would expand it, so it stays
+// dynamic. The "${" and "$(" checks are deliberately not gated on
+// quoting: they predate the "$name" rule, and GitHub Actions "${{ ... }}"
+// expressions are substituted before the shell ever runs, in either
+// quote kind.
+func looksDynamicQuoted(s string, singleQuoted bool) bool {
+	if strings.Contains(s, "${") || strings.Contains(s, "$(") {
+		return true
+	}
+	if singleQuoted {
+		return false
+	}
+	for i := 0; i+1 < len(s); i++ {
+		if s[i] != '$' {
+			continue
+		}
+		c := s[i+1]
+		if c == '_' || ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') {
+			return true
+		}
+	}
+	return false
+}
+
+// hasNonDynamicFirstLevel reports whether at least one top-level
+// alternative's first level is not dynamic. A dynamic first level in one
+// alternative must not hide a checkable (or stale) name in another, so
+// callers skip a pattern as dynamic only when no alternative is checkable
+// on that basis; the audit loop then skips dynamic alternatives
+// individually. A whole first level that is a lone "$name" counts as
+// checkable here: resolveContent resolves it from the script's variables
+// (or skips it as unresolved), whereas an embedded expansion such as
+// "^TestReal_$lang$" is dynamic and is skipped per alternative.
+func hasNonDynamicFirstLevel(pattern string) bool {
+	return hasNonDynamicFirstLevelQuoted(pattern, false)
+}
+
+// hasNonDynamicFirstLevelQuoted is hasNonDynamicFirstLevel for a pattern
+// whose shell quoting is known. In single quotes a lone "$name" is not
+// a shell expansion, so it does not count as checkable-by-resolution
+// the way it does in double quotes; the literal text is checked instead.
+func hasNonDynamicFirstLevelQuoted(pattern string, singleQuoted bool) bool {
+	for _, top := range firstLevelAlternatives(pattern) {
+		if (!singleQuoted && bareVarRe.MatchString(top)) || !looksDynamicQuoted(top, singleQuoted) {
+			return true
+		}
+	}
+	return false
 }
 
 var bareVarRe = regexp.MustCompile(`^\$([A-Za-z_][A-Za-z0-9_]*)$`)
@@ -211,30 +556,408 @@ var bareVarRe = regexp.MustCompile(`^\$([A-Za-z_][A-Za-z0-9_]*)$`)
 type scriptVars struct {
 	byName map[string]string
 	blocks []string
+	// exported holds the names assigned with an `export` prefix (or a
+	// later bare `export NAME` line) in the extracted text. It is used
+	// only to let a quoted heredoc body fall back to an outer value
+	// that the outer shell exported to the child shell running the body.
+	exported map[string]bool
 }
 
 // Go's regexp package (RE2) has no backreferences, so the single- and
 // double-quoted single-line assignment forms need separate patterns instead
-// of one pattern with a \1-style same-quote-close backreference.
+// of one pattern with a \1-style same-quote-close backreference. The anchored single-line, double-quoted and case-arm
+// forms accept an optional `export` prefix (one or more spaces or tabs
+// after `export`) exactly where a plain NAME=value assignment is
+// accepted, e.g.
+// `export NAME='value'`; group 1 captures that prefix (or is empty) so
+// extractScriptVars can record the name in exported. A bare
+// `export NAME` line (exportBareRe, also allowing several names on the
+// line) records the name in exported with no value, so a plain
+// assignment followed by a bare export line counts as exported.
+// `env NAME=value cmd` is deliberately not handled here. The multi-line
+// block pattern is unanchored, so it already matched starting at NAME
+// after an `export` prefix; capturing the optional prefix there changes
+// no name/body match, it only records the name as exported.
 var (
-	assignSingleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*$`)
-	assignDoubleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)="([^"\n]*)"[ \t]*$`)
-	assignBlockRe       = regexp.MustCompile(`(?s)([A-Za-z_][A-Za-z0-9_]*)='\n(.*?)\n[ \t]*'`)
-	assignCaseArmRe     = regexp.MustCompile(`(?m)^[ \t]*\S+\)[ \t]*([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*;;`)
+	assignSingleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*(export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*$`)
+	assignDoubleQuoteRe = regexp.MustCompile(`(?m)^[ \t]*(export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)="([^"\n]*)"[ \t]*$`)
+	assignBlockRe       = regexp.MustCompile(`(?s)(export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='\n(.*?)\n[ \t]*'`)
+	assignCaseArmRe     = regexp.MustCompile(`(?m)^[ \t]*\S+\)[ \t]*(export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)='([^'\n]*)'[ \t]*;;`)
+	exportBareRe        = regexp.MustCompile(`(?m)^[ \t]*export[ \t]+([A-Za-z_][A-Za-z0-9_]*(?:[ \t]+[A-Za-z_][A-Za-z0-9_]*)*)[ \t]*$`)
 )
 
 var testNameTokenRe = regexp.MustCompile(`^(Test|Benchmark|Fuzz|Example)[A-Za-z0-9_]*$`)
 
+// heredocDelimiter is one pending shell heredoc opener found on a line:
+// the exact line that ends its body, whether leading tabs are
+// stripped before comparing (the <<- form), and whether any part of
+// the delimiter word was quoted or backslash-escaped (<<'WORD',
+// <<"WORD", <<\WORD, <<E"O"F), which stops the outer shell expanding
+// $-references in the body.
+type heredocDelimiter struct {
+	word      string
+	stripTabs bool
+	quoted    bool
+}
+
+// heredocBody is one closed heredoc: the opener line, the body lines
+// (bodyStartLine up to but not including the delimiter line endLine),
+// and the byte offsets of the body in the script. Unclosed openers
+// produce no body (see scanHeredocBodies).
+type heredocBody struct {
+	openerLine    int
+	bodyStartLine int
+	endLine       int
+	quoted        bool
+	word          string
+	startOffset   int
+	endOffset     int
+	openerOffset  int
+}
+
+// scanHeredocBodies returns the closed heredoc bodies in script, in
+// closing order, together with script's lines. A heredoc whose
+// delimiter line never appears produces no body: the scanner restores
+// the lines it tentatively treated as a body (they are simply not
+// blanked and not recorded), treating the opener as not a heredoc.
+// Real bash would treat the rest of the script as heredoc data, but a
+// misdetected opener (a `<<` inside a multi-line quoted argument or an
+// arithmetic expansion, for example) that never closes would otherwise
+// silently blank every later assignment in the step.
+func scanHeredocBodies(script string) ([]heredocBody, []string) {
+	lines := strings.Split(script, "\n")
+	offsets := make([]int, len(lines))
+	off := 0
+	for i, line := range lines {
+		offsets[i] = off
+		off += len(line) + 1
+	}
+	type pendingHeredoc struct {
+		delim         heredocDelimiter
+		openerLine    int
+		bodyStartLine int // -1 until the previous same-line heredoc closes
+	}
+	var pending []pendingHeredoc
+	var bodies []heredocBody
+	i := 0
+	for {
+		if i >= len(lines) {
+			if len(pending) == 0 {
+				break
+			}
+			// The first unclosed opener is not a heredoc: restore its
+			// tentative body by rescanning from its first body line, so
+			// a later genuine heredoc in those lines is still
+			// recognised. Bodies closed before it stay recorded.
+			// Openers that follow the dropped one on the same line are
+			// re-queued (the first of them with its body starting where
+			// the dropped opener's tentative body started, the rest
+			// waiting for the previous one to close), so a genuine
+			// opener later on that same line is not lost when the
+			// rescan resumes on the next line. Each restore drops one
+			// pending opener and rescans from strictly after its
+			// opener line, and openers found during a rescan are on
+			// later lines, so this terminates.
+			dropped := pending[0]
+			resume := dropped.bodyStartLine
+			if resume < 0 {
+				resume = dropped.openerLine + 1
+			}
+			var kept []pendingHeredoc
+			for _, p := range pending[1:] {
+				if p.openerLine == dropped.openerLine {
+					kept = append(kept, p)
+				}
+			}
+			if len(kept) > 0 {
+				kept[0].bodyStartLine = resume
+				for idx := 1; idx < len(kept); idx++ {
+					kept[idx].bodyStartLine = -1
+				}
+			}
+			pending = kept
+			if resume <= 0 || resume >= len(lines) {
+				break
+			}
+			i = resume
+			continue
+		}
+		line := lines[i]
+		if len(pending) > 0 {
+			candidate := strings.TrimSuffix(line, "\r")
+			if pending[0].delim.stripTabs {
+				candidate = strings.TrimLeft(candidate, "\t")
+			}
+			if candidate == pending[0].delim.word {
+				p := pending[0]
+				bodies = append(bodies, heredocBody{
+					openerLine:    p.openerLine,
+					bodyStartLine: p.bodyStartLine,
+					endLine:       i,
+					quoted:        p.delim.quoted,
+					word:          p.delim.word,
+					startOffset:   offsets[p.bodyStartLine],
+					endOffset:     offsets[i],
+					openerOffset:  offsets[p.openerLine],
+				})
+				pending = pending[1:]
+				if len(pending) > 0 && pending[0].bodyStartLine < 0 {
+					pending[0].bodyStartLine = i + 1
+				}
+			}
+			i++
+			continue
+		}
+		for idx, opener := range heredocOpeners(line) {
+			bodyStart := i + 1
+			if idx > 0 {
+				bodyStart = -1
+			}
+			pending = append(pending, pendingHeredoc{delim: opener, openerLine: i, bodyStartLine: bodyStart})
+		}
+		i++
+	}
+	return bodies, lines
+}
+
+// blankHeredocBodies returns a copy of lines with every closed
+// heredoc's body lines and delimiter line blanked, preserving line
+// positions.
+func blankHeredocBodies(lines []string, bodies []heredocBody) []string {
+	out := make([]string, len(lines))
+	copy(out, lines)
+	for _, b := range bodies {
+		for l := b.bodyStartLine; l <= b.endLine && l < len(out); l++ {
+			out[l] = ""
+		}
+	}
+	return out
+}
+
+// stripHeredocBodies blanks the body lines (and delimiter lines) of every
+// closed heredoc in script, preserving line positions. Lines inside a heredoc
+// body are data fed to the command on the opening line, not commands the
+// outer shell runs, so an assignment-shaped line there (for example a
+// generated script containing an export assignment) must not be
+// collected as a variable of the outer script. The opening line itself
+// is kept, so assignments on it still count. A heredoc that never
+// closes is restored (see scanHeredocBodies). Only variable collection
+// uses this; -run pattern discovery is unchanged.
+func stripHeredocBodies(script string) string {
+	bodies, lines := scanHeredocBodies(script)
+	if len(bodies) == 0 {
+		return script
+	}
+	return strings.Join(blankHeredocBodies(lines, bodies), "\n")
+}
+
+// heredocBodyForOffset returns the closed heredoc body containing byte
+// offset in script, or nil if offset is outside every heredoc body.
+func heredocBodyForOffset(bodies []heredocBody, offset int) *heredocBody {
+	for i := range bodies {
+		if offset >= bodies[i].startOffset && offset < bodies[i].endOffset {
+			return &bodies[i]
+		}
+	}
+	return nil
+}
+
+// heredocOpeners returns the heredocs opened on one shell line, in order.
+// It recognises <<WORD, <<'WORD', <<"WORD" and the <<- forms (with
+// optional blanks between the operator and the word). A << inside single
+// or double quotes, inside an arithmetic expansion or command such as
+// $((1<<2)), in a comment, or as part of a <<< here-string does not open
+// a heredoc. There is deliberately no separate $(( case (the (( case
+// below already skips it when the first '(' is reached) and no <<< case
+// (parsing a delimiter at the third '<' fails, as '<' is a word break,
+// and scanning resumes past it); both were verified redundant.
+func heredocOpeners(line string) []heredocDelimiter {
+	var openers []heredocDelimiter
+	inSingle := false
+	inDouble := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inSingle {
+			if c == '\'' {
+				inSingle = false
+			}
+			continue
+		}
+		if inDouble {
+			if c == '\\' {
+				i++
+				continue
+			}
+			if c == '"' {
+				inDouble = false
+			}
+			continue
+		}
+		switch {
+		case c == '\\':
+			i++
+		case c == '\'':
+			inSingle = true
+		case c == '"':
+			inDouble = true
+		case c == '#' && (i == 0 || strings.IndexByte(" \t;&|(", line[i-1]) >= 0):
+			return openers
+		case c == '(' && i+1 < len(line) && line[i+1] == '(':
+			i = skipArithmetic(line, i)
+		case c == '<' && i+1 < len(line) && line[i+1] == '<':
+			opener, end, ok := parseHeredocDelimiter(line, i+2)
+			if !ok {
+				i++
+				continue
+			}
+			openers = append(openers, opener)
+			i = end - 1
+		}
+	}
+	return openers
+}
+
+// skipArithmetic returns the index of the closing parenthesis matching
+// the opening parenthesis at line[start], or the last index of line if
+// the parentheses never balance.
+func skipArithmetic(line string, start int) int {
+	depth := 0
+	for i := start; i < len(line); i++ {
+		switch line[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(line) - 1
+}
+
+// parseHeredocDelimiter parses the delimiter word after << starting at
+// pos: an optional - (the <<- form), optional blanks, then a shell word
+// built from bare, single-quoted, double-quoted and backslash-escaped
+// parts concatenated together, so <<E"O"F and <<\EOF both give the end
+// word EOF (as bash's quote removal does) and any quoted or escaped
+// part marks the delimiter quoted. A trailing '\r' ends the word, just
+// as it is ignored on the delimiter line, so CRLF openers and end lines
+// agree. It returns the opener and the index just past the delimiter.
+func parseHeredocDelimiter(line string, pos int) (heredocDelimiter, int, bool) {
+	stripTabs := false
+	if pos < len(line) && line[pos] == '-' {
+		stripTabs = true
+		pos++
+	}
+	for pos < len(line) && (line[pos] == ' ' || line[pos] == '\t') {
+		pos++
+	}
+	if pos >= len(line) {
+		return heredocDelimiter{}, pos, false
+	}
+	var word strings.Builder
+	quoted := false
+parseWord:
+	for pos < len(line) {
+		ch := line[pos]
+		if isHeredocWordBreak(ch) {
+			break
+		}
+		switch ch {
+		case '\'':
+			quoted = true
+			pos++
+			start := pos
+			for pos < len(line) && line[pos] != '\'' {
+				pos++
+			}
+			if pos >= len(line) {
+				return heredocDelimiter{}, pos, false
+			}
+			word.WriteString(line[start:pos])
+			pos++
+		case '"':
+			quoted = true
+			pos++
+			closed := false
+			for pos < len(line) {
+				c := line[pos]
+				if c == '"' {
+					pos++
+					closed = true
+					break
+				}
+				if c == '\\' && pos+1 < len(line) {
+					if n := line[pos+1]; n == '$' || n == '`' || n == '"' || n == '\\' {
+						word.WriteByte(n)
+						pos += 2
+						continue
+					}
+				}
+				word.WriteByte(c)
+				pos++
+			}
+			if !closed {
+				return heredocDelimiter{}, pos, false
+			}
+		case '\\':
+			quoted = true
+			if pos+1 >= len(line) {
+				pos++
+				break parseWord
+			}
+			if line[pos+1] == '\r' {
+				pos++
+				break parseWord
+			}
+			word.WriteByte(line[pos+1])
+			pos += 2
+		default:
+			word.WriteByte(ch)
+			pos++
+		}
+	}
+	if word.Len() == 0 {
+		return heredocDelimiter{}, pos, false
+	}
+	return heredocDelimiter{word: word.String(), stripTabs: stripTabs, quoted: quoted}, pos, true
+}
+
+func isHeredocWordBreak(ch byte) bool {
+	switch ch {
+	case ' ', '\t', '\r', ';', '&', '|', '<', '>', '(', ')':
+		return true
+	}
+	return false
+}
+
 func extractScriptVars(script string) scriptVars {
-	sv := scriptVars{byName: map[string]string{}}
+	script = stripHeredocBodies(script)
+	// A trailing carriage return per line (CRLF script) would keep the
+	// anchored assignment patterns from matching; heredoc stripping
+	// above already handled it for opener and delimiter lines.
+	script = strings.TrimSuffix(strings.ReplaceAll(script, "\r\n", "\n"), "\r")
+	sv := scriptVars{byName: map[string]string{}, exported: map[string]bool{}}
 	for _, m := range assignSingleQuoteRe.FindAllStringSubmatch(script, -1) {
-		sv.byName[m[1]] = m[2]
+		if m[1] != "" {
+			sv.exported[m[2]] = true
+		}
+		sv.byName[m[2]] = m[3]
 	}
 	for _, m := range assignDoubleQuoteRe.FindAllStringSubmatch(script, -1) {
-		sv.byName[m[1]] = m[2]
+		if m[1] != "" {
+			sv.exported[m[2]] = true
+		}
+		sv.byName[m[2]] = m[3]
+	}
+	for _, m := range exportBareRe.FindAllStringSubmatch(script, -1) {
+		for _, name := range strings.Fields(m[1]) {
+			sv.exported[name] = true
+		}
 	}
 	for _, m := range assignBlockRe.FindAllStringSubmatch(script, -1) {
-		name, body := m[1], m[2]
+		name, body := m[2], m[3]
 		var tokens []string
 		for _, line := range strings.Split(body, "\n") {
 			line = strings.TrimSpace(line)
@@ -247,13 +970,16 @@ func extractScriptVars(script string) scriptVars {
 			continue
 		}
 		resolved := "^(" + strings.Join(tokens, "|") + ")$"
+		if m[1] != "" {
+			sv.exported[name] = true
+		}
 		sv.byName[name] = resolved
 		sv.blocks = append(sv.blocks, resolved)
 	}
 	var armTokens []string
 	seenArm := map[string]bool{}
 	for _, m := range assignCaseArmRe.FindAllStringSubmatch(script, -1) {
-		tokens := strings.Fields(m[2])
+		tokens := strings.Fields(m[3])
 		valid := len(tokens) > 0
 		for _, token := range tokens {
 			if !testNameTokenRe.MatchString(token) {
@@ -263,6 +989,9 @@ func extractScriptVars(script string) scriptVars {
 		}
 		if !valid {
 			continue
+		}
+		if m[1] != "" {
+			sv.exported[m[2]] = true
 		}
 		for _, token := range tokens {
 			if !seenArm[token] {
@@ -278,7 +1007,7 @@ func extractScriptVars(script string) scriptVars {
 }
 
 func resolvePatternVar(name string, sv scriptVars) (string, bool) {
-	if v, ok := sv.byName[name]; ok && !looksDynamic(v) {
+	if v, ok := sv.byName[name]; ok && hasNonDynamicFirstLevel(v) {
 		return v, true
 	}
 	if len(sv.blocks) == 1 {
@@ -290,19 +1019,29 @@ func resolvePatternVar(name string, sv scriptVars) (string, bool) {
 // resolveContent turns one raw -run/--run argument into a checkable regexp
 // pattern, or reports why it cannot be checked statically.
 func resolveContent(raw string, sv scriptVars) (pattern string, skip bool, reason string) {
+	return resolveContentQuoted(raw, sv, false)
+}
+
+// resolveContentQuoted is resolveContent for a -run argument whose shell
+// quoting is known. A single-quoted argument is not shell-expanded, so
+// its "$name" parts are literal (see looksDynamicQuoted) and a lone
+// "$name" is not resolved from the script's variables.
+func resolveContentQuoted(raw string, sv scriptVars, singleQuoted bool) (pattern string, skip bool, reason string) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || raw == "^$" {
 		return "", true, "intentional no-op pattern"
 	}
-	if looksDynamic(raw) {
+	if !hasNonDynamicFirstLevelQuoted(raw, singleQuoted) {
 		return "", true, "dynamic value (GitHub Actions expression or shell substitution): " + raw
 	}
-	if m := bareVarRe.FindStringSubmatch(raw); m != nil {
-		resolved, ok := resolvePatternVar(m[1], sv)
-		if !ok {
-			return "", true, "unresolved shell variable: " + raw
+	if !singleQuoted {
+		if m := bareVarRe.FindStringSubmatch(raw); m != nil {
+			resolved, ok := resolvePatternVar(m[1], sv)
+			if !ok {
+				return "", true, "unresolved shell variable: " + raw
+			}
+			return resolveContent(resolved, sv)
 		}
-		return resolveContent(resolved, sv)
 	}
 	return raw, false, ""
 }
@@ -343,6 +1082,78 @@ func findRunPatterns(script string) []string {
 type runPatternRef struct {
 	raw  string
 	pkgs []string
+	// singleQuoted reports whether the shell treats the -run argument
+	// as single-quoted, where it does not expand "$name". An argument
+	// in single quotes inside an open double-quoted region is expanded
+	// by the outer shell and reports false here (see
+	// findRunPatternRefsWithWorkDir).
+	singleQuoted bool
+	// offset is the byte offset of the -run argument's content in the
+	// script, used to tell whether the reference lies inside a heredoc
+	// body (and, for a quoted heredoc, to scope resolution to that body).
+	offset int
+}
+
+// resolveRefContent resolves one -run reference in script, scoping
+// variables by whether the reference lies inside a heredoc body:
+//
+//   - Outside every heredoc body: the outer script's variables, as
+//     before (sv).
+//   - Inside a quoted heredoc body (<<'WORD', <<"WORD", <<\WORD, with
+//     or without '-'): the outer shell does not expand $-references in
+//     that body, so the body is a script of its own. Variables resolve
+//     from assignments inside that same body, in order (only
+//     assignments before the reference). svBody is built only from the
+//     body's own text, so an outer sole block can never leak in through
+//     it and never serves as the sole-block fallback; the body's own
+//     sole block may still serve as that fallback. If the body does not
+//     assign the referenced bare variable before the reference, the
+//     outer value is used only when the outer script exported that name
+//     before the opener line (a child shell running the body inherits
+//     exported variables); otherwise the reference stays unresolved.
+//     A literal pattern in the body needs no variable and is still
+//     checked.
+//   - Inside an unquoted heredoc body (<<WORD): the outer shell expands
+//     $-references when it writes the body, so variables resolve from
+//     the outer script's assignments made before the heredoc (the
+//     stripped script up to the opener line, which excludes every
+//     heredoc body), keeping the sole-block fallback.
+func resolveRefContent(raw string, ref runPatternRef, script string, bodies []heredocBody, strippedLines []string, sv scriptVars) (pattern string, skip bool, reason string) {
+	body := heredocBodyForOffset(bodies, ref.offset)
+	if body == nil {
+		return resolveContentQuoted(raw, sv, ref.singleQuoted)
+	}
+	if body.quoted {
+		rel := ref.offset - body.startOffset
+		if rel < 0 {
+			rel = 0
+		}
+		if maxRel := body.endOffset - body.startOffset; rel > maxRel {
+			rel = maxRel
+		}
+		svBody := extractScriptVars(script[body.startOffset : body.startOffset+rel])
+		if !ref.singleQuoted {
+			if m := bareVarRe.FindStringSubmatch(strings.TrimSpace(raw)); m != nil {
+				name := m[1]
+				if _, assigned := svBody.byName[name]; !assigned {
+					svOuter := extractScriptVars(strings.Join(strippedLines[:body.openerLine], "\n"))
+					if svOuter.exported[name] {
+						if v, ok := svOuter.byName[name]; ok {
+							svBody.byName[name] = v
+						} else if len(svOuter.blocks) == 1 {
+							// Case-arm assignments record no byName
+							// entry; their combined sole block is
+							// the outer value for the name.
+							svBody.byName[name] = svOuter.blocks[0]
+						}
+					}
+				}
+			}
+		}
+		return resolveContentQuoted(raw, svBody, ref.singleQuoted)
+	}
+	svOuter := extractScriptVars(strings.Join(strippedLines[:body.openerLine], "\n"))
+	return resolveContentQuoted(raw, svOuter, ref.singleQuoted)
 }
 
 // rootTestCommandRe matches "go test" aimed at the root package. Flags, flag
@@ -762,16 +1573,124 @@ func findUnescapedDoubleQuote(s string) int {
 	return -1
 }
 
+// shellEnclosingQuote returns the shell quote ('\” or '"') enclosing
+// byte offset upto in s[start:upto], or 0 if upto is outside any quote.
+// It scans from start tracking single-quoted, double-quoted, and
+// command-substitution ($( ... )) contexts: a backslash escapes the
+// next byte outside single quotes (so \" inside double quotes does not
+// close them, and a backslash-newline line continuation is skipped),
+// single quotes have no escapes, and a command substitution starts a
+// fresh quoting context that resumes the enclosing one at its closing
+// ')'.
+func shellEnclosingQuote(s string, start, upto int) byte {
+	if start < 0 {
+		start = 0
+	}
+	if upto > len(s) {
+		upto = len(s)
+	}
+	if upto < start {
+		return 0
+	}
+	type frame struct {
+		quote byte
+		subst bool
+		depth int
+	}
+	stack := []frame{{}}
+	for i := start; i < upto; i++ {
+		f := &stack[len(stack)-1]
+		c := s[i]
+		if f.quote == '\'' {
+			if c == '\'' {
+				f.quote = 0
+			}
+			continue
+		}
+		if f.quote == '"' {
+			if c == '\\' && i+1 < upto {
+				i++
+				continue
+			}
+			if c == '"' {
+				f.quote = 0
+				continue
+			}
+			if c == '$' && i+1 < upto && s[i+1] == '(' {
+				stack = append(stack, frame{subst: true, depth: 1})
+				i++
+			}
+			continue
+		}
+		if c == '\\' && i+1 < upto {
+			i++
+			continue
+		}
+		if c == '\'' || c == '"' {
+			f.quote = c
+			continue
+		}
+		if c == '$' && i+1 < upto && s[i+1] == '(' {
+			stack = append(stack, frame{subst: true, depth: 1})
+			i++
+			continue
+		}
+		if f.subst {
+			if c == '(' {
+				f.depth++
+			} else if c == ')' {
+				f.depth--
+				if f.depth == 0 {
+					stack = stack[:len(stack)-1]
+				}
+			}
+		}
+	}
+	return stack[len(stack)-1].quote
+}
+
 func findRunPatternRefsWithWorkDir(script, stepWorkDir string) []runPatternRef {
 	var refs []runPatternRef
-	for _, re := range []*regexp.Regexp{runSingleQuotedRe, runDoubleQuotedRe} {
-		for _, m := range re.FindAllStringSubmatchIndex(script, -1) {
+	for _, quoting := range []struct {
+		re           *regexp.Regexp
+		singleQuoted bool
+	}{
+		{re: runSingleQuotedRe, singleQuoted: true},
+		{re: runDoubleQuotedRe, singleQuoted: false},
+	} {
+		for _, m := range quoting.re.FindAllStringSubmatchIndex(script, -1) {
 			start, end := logicalCommandSpan(script, m[0])
 			baseDir := workingDirBeforeOffset(script, start, stepWorkDir)
 			pkgs := extractGoTestPackages(script[start:end], m[0]-start, baseDir)
+			// Decide quoting from the shell quote state at the opening
+			// quote, scanning from the start of the logical command
+			// (which honours backslash line continuations). A '-run'
+			// argument whose single quotes sit inside an open
+			// double-quoted region -- ci.yml's
+			// `-- "cd ... go test . -run '$pattern' ..."` -- is expanded
+			// by the outer shell, so it is double-quoted, not literal.
+			// The reverse override deliberately does not exist: a
+			// double-quoted argument inside single quotes, as in
+			// `bash -c 'go test . -run "$P"'`, `sh -c '... "$P"'` or
+			// `eval '... "$P"'`, is text for an inner shell, and that
+			// inner shell expands "$name" just as this shell would, so
+			// it stays double-quoted (dynamic, or resolved from this
+			// script's variables) instead of being misreported as the
+			// literal name "P". A literal name there (`-run
+			// "^TestGhost$"`) is still checked, because only a "$name"
+			// expansion counts as dynamic. A top-level single-quoted
+			// argument (state outside any quote) stays single-quoted.
+			singleQuoted := quoting.singleQuoted
+			if opening := m[2] - 1; opening >= start && opening < len(script) {
+				if shellEnclosingQuote(script, start, opening) == '"' {
+					singleQuoted = false
+				}
+			}
 			refs = append(refs, runPatternRef{
-				raw:  script[m[2]:m[3]],
-				pkgs: pkgs,
+				raw:          script[m[2]:m[3]],
+				pkgs:         pkgs,
+				singleQuoted: singleQuoted,
+				offset:       m[2],
 			})
 		}
 	}
@@ -843,6 +1762,11 @@ func scopedNamesForPackages(byPackage map[string]map[string]bool, pkgs []string)
 }
 
 func auditWorkflowFileByPackage(path string, data []byte, defined map[string]bool, sortedNames []string, byPackage map[string]map[string]bool) ([]finding, int, error) {
+	findings, checked, _, err := auditWorkflowFileByPackageWithRefs(path, data, defined, sortedNames, byPackage)
+	return findings, checked, err
+}
+
+func auditWorkflowFileByPackageWithRefs(path string, data []byte, defined map[string]bool, sortedNames []string, byPackage map[string]map[string]bool) ([]finding, int, int, error) {
 	type runDefaults struct {
 		Run struct {
 			WorkingDirectory string `yaml:"working-directory"`
@@ -861,10 +1785,10 @@ func auditWorkflowFileByPackage(path string, data []byte, defined map[string]boo
 		Jobs     map[string]runJob `yaml:"jobs"`
 	}
 	if err := yaml.Unmarshal(data, &wf); err != nil {
-		return nil, 0, fmt.Errorf("%s: %w", path, err)
+		return nil, 0, 0, fmt.Errorf("%s: %w", path, err)
 	}
 	if wf.Jobs == nil {
-		return nil, 0, fmt.Errorf("%s: %w", path, errNoJobs)
+		return nil, 0, 0, fmt.Errorf("%s: %w", path, errNoJobs)
 	}
 
 	jobNames := make([]string, 0, len(wf.Jobs))
@@ -875,6 +1799,7 @@ func auditWorkflowFileByPackage(path string, data []byte, defined map[string]boo
 
 	var findings []finding
 	checked := 0
+	refsFound := 0
 	for _, jobName := range jobNames {
 		j := wf.Jobs[jobName]
 		jobDir := wf.Defaults.Run.WorkingDirectory
@@ -891,7 +1816,10 @@ func auditWorkflowFileByPackage(path string, data []byte, defined map[string]boo
 			}
 			script := stripDocLines(step.Run)
 			sv := extractScriptVars(script)
+			heredocBodies, scriptLines := scanHeredocBodies(script)
+			strippedLines := blankHeredocBodies(scriptLines, heredocBodies)
 			for _, ref := range findRunPatternRefsWithWorkDir(script, stepDir) {
+				refsFound++
 				raw := ref.raw
 				names := defined
 				sorted := sortedNames
@@ -900,46 +1828,65 @@ func auditWorkflowFileByPackage(path string, data []byte, defined map[string]boo
 					names, sorted = scopedNamesForPackages(byPackage, ref.pkgs)
 					pkgLabel = strings.Join(ref.pkgs, ", ")
 				}
-				pattern, skip, _ := resolveContent(raw, sv)
+				pattern, skip, _ := resolveRefContent(raw, ref, script, heredocBodies, strippedLines, sv)
 				if skip {
 					continue
 				}
-				top := firstSegment(pattern)
-				if top == "" || top == "^$" || looksDynamic(top) {
-					continue
-				}
-				alts, err := expandPattern(top)
-				if err != nil {
-					findings = append(findings, finding{
-						File: path, Job: jobName, Step: stepIdx, Pattern: raw, Package: pkgLabel,
-						Reason: "invalid regexp: " + err.Error(),
-					})
-					continue
-				}
-				checked++
-				for _, a := range alts {
-					switch a.kind {
-					case altUnknown:
+				// Split on top-level '|' first, then take the first level of
+				// each alternative: a top-level alternative (for example the
+				// TestGhost in "^TestReal/x$|^TestGhost$") has its own levels
+				// and must be checked separately, and a dynamic alternative
+				// must not hide a stale name in another. A '/' inside [] or
+				// () is not a level separator, so a pattern such as
+				// "^(TestReal/${lang}|TestReal)$" has the whole pattern as its
+				// only first level and is skipped as dynamic below (or in
+				// resolveContent), never parsed as a truncated regexp.
+				checkedAny := false
+				for _, top := range firstLevelAlternatives(pattern) {
+					if top == "" || top == "^$" || looksDynamicQuoted(top, ref.singleQuoted) {
 						continue
-					case altExact:
-						if a.text != "" && !names[a.text] {
+					}
+					alts, err := expandPattern(top)
+					if err != nil {
+						findings = append(findings, finding{
+							File: path, Job: jobName, Step: stepIdx, Pattern: raw, Package: pkgLabel,
+							Reason: "invalid regexp: " + err.Error(),
+						})
+						continue
+					}
+					checkedAny = true
+					for _, a := range alts {
+						switch a.kind {
+						case altUnknown:
+							continue
+						case altNeverMatch:
 							findings = append(findings, finding{
 								File: path, Job: jobName, Step: stepIdx, Pattern: raw, Name: a.text, Package: pkgLabel,
+								Reason: fmt.Sprintf("alternative %q can never match a top-level test", a.text),
 							})
-						}
-					case altPrefix:
-						if !hasPrefixMatch(sorted, a.text) {
-							findings = append(findings, finding{
-								File: path, Job: jobName, Step: stepIdx, Pattern: raw, Name: a.text, Package: pkgLabel,
-								Reason: fmt.Sprintf("prefix %q matches no defined test/benchmark/fuzz/example", a.text),
-							})
+						case altExact:
+							if a.text != "" && !names[a.text] {
+								findings = append(findings, finding{
+									File: path, Job: jobName, Step: stepIdx, Pattern: raw, Name: a.text, Package: pkgLabel,
+								})
+							}
+						case altPrefix:
+							if !hasPrefixMatch(sorted, a.text) {
+								findings = append(findings, finding{
+									File: path, Job: jobName, Step: stepIdx, Pattern: raw, Name: a.text, Package: pkgLabel,
+									Reason: fmt.Sprintf("prefix %q matches no defined test/benchmark/fuzz/example", a.text),
+								})
+							}
 						}
 					}
+				}
+				if checkedAny {
+					checked++
 				}
 			}
 		}
 	}
-	return findings, checked, nil
+	return findings, checked, refsFound, nil
 }
 
 var funcDeclRe = regexp.MustCompile(`^func\s+((?:Test|Benchmark|Fuzz|Example)[A-Za-z0-9_]*)\s*\(`)
@@ -1048,17 +1995,19 @@ func runStaleRunNamesCheck(workflowGlob, repoRoot string, out io.Writer) error {
 
 	var allFindings []finding
 	checked := 0
+	refsFound := 0
 	for _, p := range paths {
 		data, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		findings, n, err := auditWorkflowFileByPackage(p, data, defined, sortedNames, byPackage)
+		findings, n, refs, err := auditWorkflowFileByPackageWithRefs(p, data, defined, sortedNames, byPackage)
 		if err != nil {
 			return err
 		}
 		allFindings = append(allFindings, findings...)
 		checked += n
+		refsFound += refs
 	}
 
 	if len(allFindings) > 0 {
@@ -1066,6 +2015,20 @@ func runStaleRunNamesCheck(workflowGlob, repoRoot string, out io.Writer) error {
 			fmt.Fprintln(out, f.String())
 		}
 		return fmt.Errorf("%d -run/--run reference(s) name a test, benchmark, fuzz target, or example that does not exist", len(allFindings))
+	}
+
+	// A gate that compares nothing must fail: if every pattern was
+	// skipped as dynamic or unresolved, reporting success would let a
+	// change that blinds this audit pass silently. When the workflows
+	// contain no -run/--run pattern at all there was nothing to skip,
+	// so that case gets its own text.
+	if checked == 0 {
+		fmt.Fprintf(out, "Checked 0 -run/--run pattern(s) across %d workflow file(s) against %d defined Test/Benchmark/Fuzz/Example function(s); no pattern could be checked.\n",
+			len(paths), len(defined))
+		if refsFound == 0 {
+			return fmt.Errorf("found no -run/--run pattern in %d workflow file(s), so the audit compared nothing and cannot pass", len(paths))
+		}
+		return fmt.Errorf("checked 0 -run/--run pattern(s) across %d workflow file(s): every pattern was skipped as dynamic or unresolved, so the audit compared nothing and cannot pass", len(paths))
 	}
 
 	fmt.Fprintf(out, "Checked %d -run/--run pattern(s) across %d workflow file(s) against %d defined Test/Benchmark/Fuzz/Example function(s); no stale references found.\n",

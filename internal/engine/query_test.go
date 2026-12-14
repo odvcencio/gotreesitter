@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -93,10 +94,10 @@ func queryTestLanguageWithSupertypes() *Language {
 	lang := queryTestLanguage()
 	lang.StandaloneFields().SymbolNames = append(lang.symbolNames(), "declaration")
 	lang.StandaloneFields().SymbolMetadata = append(lang.symbolMetadata(), SymbolMetadata{
-		SymbolName:      "declaration",
-		Visible:   true,
-		Named:     true,
-		Supertype: true,
+		SymbolName: "declaration",
+		Visible:    true,
+		Named:      true,
+		Supertype:  true,
 	})
 	lang.StandaloneFields().SupertypeSymbols = []Symbol{16}
 	lang.StandaloneFields().SupertypeMapSlices = make([][2]uint16, 17)
@@ -740,6 +741,134 @@ func TestParsePredicateUnsupportedErrors(t *testing.T) {
 	lang := queryTestLanguage()
 	if _, err := NewQuery(`(identifier) @name (#does-not-exist? @name)`, lang); err == nil {
 		t.Fatal("expected error for unsupported predicate")
+	}
+	// A group that starts with a predicate may hold only predicates in
+	// this engine, even though C accepts a following node pattern; the
+	// message must say so rather than ask for a predicate.
+	_, err := NewQuery(`((#is? local) (number) @a)`, lang)
+	if err == nil || !strings.Contains(err.Error(), "a group that starts with a predicate may hold only predicates") {
+		t.Fatalf("((#is? local) (number) @a): err = %v, want group-starts-with-predicate message", err)
+	}
+}
+
+// TestNewQueryAcceptsBarePredicateOnlyPattern covers Finding 12: pinned C
+// accepts a top-level pattern holding only a predicate (the predicate
+// branch returns from ts_query__parse_pattern with no step emitted,
+// C/query.c:2537-2540; the grouped form recurses the same way,
+// C/query.c:2491-2529), as does internal/query. #is? is used because it
+// is a supported no-capture engine predicate; unknown predicate names
+// stay rejected everywhere (TestParsePredicateUnsupportedErrors).
+func TestNewQueryAcceptsBarePredicateOnlyPattern(t *testing.T) {
+	lang := queryTestLanguage()
+	for _, source := range []string{`(#is? local)`, `((#is? local))`} {
+		q, err := NewQuery(source, lang)
+		if err != nil {
+			t.Fatalf("NewQuery(%q): %v", source, err)
+		}
+		if q.PatternCount() != 1 {
+			t.Fatalf("NewQuery(%q) PatternCount: got %d, want 1", source, q.PatternCount())
+		}
+		if len(q.patterns[0].steps) != 0 {
+			t.Fatalf("NewQuery(%q) steps: got %d, want 0", source, len(q.patterns[0].steps))
+		}
+		if len(q.patterns[0].predicates) != 1 || q.patterns[0].predicates[0].kind != predicateIs {
+			t.Fatalf("NewQuery(%q) predicates: got %+v, want one predicateIs", source, q.patterns[0].predicates)
+		}
+	}
+	// Consecutive bare predicates each start their own zero-step
+	// pattern, as in C's ts_query_new loop (C/query.c:3061-3075);
+	// the grouped form does the same.
+	for _, source := range []string{
+		`(#is? local) (#is? local)`,
+		`(#is? local) (#is-not? local)`,
+		`((#is? local)) ((#is? local))`,
+	} {
+		q, err := NewQuery(source, lang)
+		if err != nil {
+			t.Fatalf("NewQuery(%q): %v", source, err)
+		}
+		if q.PatternCount() != 2 {
+			t.Fatalf("NewQuery(%q) PatternCount: got %d, want 2", source, q.PatternCount())
+		}
+		for i := range q.patterns {
+			if len(q.patterns[i].steps) != 0 || len(q.patterns[i].predicates) != 1 {
+				t.Fatalf("NewQuery(%q) patterns[%d]: steps=%d predicates=%d, want 0 steps and 1 predicate",
+					source, i, len(q.patterns[i].steps), len(q.patterns[i].predicates))
+			}
+		}
+	}
+
+	// Executing two predicate-only patterns on a small JSON tree gives
+	// twice the matches of the single-predicate query (the review
+	// measured 42 against 21 on this source).
+	blob, err := os.ReadFile("../../grammars/grammar_blobs/json.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonLang, err := LoadLanguage(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := NewParser(jsonLang).Parse([]byte(`[1, "x", {"a": 2}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	countMatches := func(source string) int {
+		q, err := NewQuery(source, jsonLang)
+		if err != nil {
+			t.Fatalf("NewQuery(%q): %v", source, err)
+		}
+		cursor := q.Exec(tree.RootNode(), tree.Language(), tree.Source())
+		count := 0
+		for {
+			if _, ok := cursor.NextMatch(); !ok {
+				break
+			}
+			count++
+		}
+		return count
+	}
+	single := countMatches(`(#is? local)`)
+	if single == 0 {
+		t.Fatal("single predicate-only query produced no matches")
+	}
+	for _, source := range []string{`(#is? local) (#is? local)`, `(#is? local) (#is-not? local)`, `((#is? local)) ((#is? local))`} {
+		if got := countMatches(source); got != 2*single {
+			t.Errorf("matches for %q: got %d, want %d (2x single %d)", source, got, 2*single, single)
+		}
+	}
+
+	// Regression guard: an ungrouped (or grouped) predicate after a
+	// pattern WITH steps still attaches to that pattern.
+	for _, source := range []string{`(identifier) @a (#eq? @a "x")`, `((identifier) @a (#eq? @a "x"))`} {
+		q, err := NewQuery(source, lang)
+		if err != nil {
+			t.Fatalf("NewQuery(%q): %v", source, err)
+		}
+		if q.PatternCount() != 1 || len(q.patterns[0].predicates) != 1 || q.patterns[0].predicates[0].kind != predicateEq {
+			t.Fatalf("NewQuery(%q): patterns=%d predicates=%+v, want 1 pattern with the predicate attached",
+				source, q.PatternCount(), q.patterns[0].predicates)
+		}
+	}
+
+	// Pinned divergence from C: C gives 3 patterns for this query
+	// (every top-level item is its own pattern), but here the older
+	// attach rule gives 2, because the ungrouped trailing predicate
+	// attaches to the preceding pattern when that pattern has steps.
+	q, err := NewQuery(`(#is? local) (number) @a (#eq? @a "1")`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery pin: %v", err)
+	}
+	if q.PatternCount() != 2 {
+		t.Fatalf("pin: PatternCount: got %d, want 2 (C gives 3; trailing predicate attaches to the (number) pattern)", q.PatternCount())
+	}
+
+	// A quantifier or capture suffix would have no step to attach to.
+	for _, source := range []string{`((#is? local)) @c`, `((#is? local))+`, `(#is? local)?`} {
+		if _, err := NewQuery(source, lang); err == nil {
+			t.Errorf("NewQuery(%q): expected error for suffix on predicate-only pattern", source)
+		}
 	}
 }
 
@@ -2173,8 +2302,8 @@ func TestMatchRootStarEmitsEmptyMatchesBeforeRunEnd(t *testing.T) {
 
 func TestMatchNamedNodeDoesNotMatchAnonymousTokenWithSameName(t *testing.T) {
 	lang := NewLanguage(&LanguageFields{
-		LanguageName:       "test_query_name_collision",
-		TokenCount: 2,
+		LanguageName: "test_query_name_collision",
+		TokenCount:   2,
 		SymbolNames: []string{
 			"",
 			"module",
@@ -4877,10 +5006,10 @@ func TestQueryNestedAlternativesQuantifiedAndNegatedFieldArms(t *testing.T) {
 	// 2. Quantified single-step arm [(identifier)+ (string)] @x inside a parent.
 	srcQuant := []byte("a b \"s\" true")
 	blkQuant := parent(14, true, []*Node{
-		leaf(1, true, 0, 1),   // a
-		leaf(1, true, 2, 3),   // b
-		leaf(15, true, 4, 7),  // "s"
-		leaf(3, true, 8, 12),  // true
+		leaf(1, true, 0, 1),  // a
+		leaf(1, true, 2, 3),  // b
+		leaf(15, true, 4, 7), // "s"
+		leaf(3, true, 8, 12), // true
 	}, []FieldID{0, 0, 0, 0})
 	treeQuant := NewTree(blkQuant, srcQuant, lang)
 
@@ -5034,10 +5163,10 @@ func TestQueryDefaultWorkBudgetAndLimitProbePreservesExhaustion(t *testing.T) {
 func TestQueryNineSupertypesAndMismatchedLanguageNamedness(t *testing.T) {
 	// 1. Subnode Exec with >=9 active supertype bits must not truncate the 9th/10th bit.
 	superLang := NewLanguage(&LanguageFields{
-		LanguageName:               "many_supers",
-		SymbolNames:        make([]string, 13),
-		SymbolMetadata:     make([]SymbolMetadata, 13),
-		SupertypeMapSlices: make([][2]uint16, 13),
+		LanguageName:        "many_supers",
+		SymbolNames:         make([]string, 13),
+		SymbolMetadata:      make([]SymbolMetadata, 13),
+		SupertypeMapSlices:  make([][2]uint16, 13),
 		SupertypeMapEntries: []Symbol{2},
 	})
 	superLang.symbolNames()[1] = "program"
@@ -5070,8 +5199,8 @@ func TestQueryNineSupertypesAndMismatchedLanguageNamedness(t *testing.T) {
 	// 2. Mismatched *Language: named identifier at ID 1 in langA must NOT match
 	// anonymous "+" at ID 1 in langB, and must remap to langB's named identifier at ID 3.
 	langA := NewLanguage(&LanguageFields{
-		LanguageName:        "lang_a",
-		SymbolNames: []string{"", "identifier", "program"},
+		LanguageName: "lang_a",
+		SymbolNames:  []string{"", "identifier", "program"},
 		SymbolMetadata: []SymbolMetadata{
 			{},
 			{SymbolName: "identifier", Visible: true, Named: true},
@@ -5079,8 +5208,8 @@ func TestQueryNineSupertypesAndMismatchedLanguageNamedness(t *testing.T) {
 		},
 	})
 	langB := NewLanguage(&LanguageFields{
-		LanguageName:        "lang_b",
-		SymbolNames: []string{"", "+", "program", "identifier"},
+		LanguageName: "lang_b",
+		SymbolNames:  []string{"", "+", "program", "identifier"},
 		SymbolMetadata: []SymbolMetadata{
 			{},
 			{SymbolName: "+", Visible: true, Named: false},
@@ -5089,8 +5218,8 @@ func TestQueryNineSupertypesAndMismatchedLanguageNamedness(t *testing.T) {
 		},
 	})
 	langC := NewLanguage(&LanguageFields{
-		LanguageName:        "lang_c",
-		SymbolNames: []string{"", "+", "program"},
+		LanguageName: "lang_c",
+		SymbolNames:  []string{"", "+", "program"},
 		SymbolMetadata: []SymbolMetadata{
 			{},
 			{SymbolName: "+", Visible: true, Named: false},

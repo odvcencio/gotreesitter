@@ -160,7 +160,7 @@ func TestBashRealCorpusParityFloor(t *testing.T) {
 				return
 			}
 
-			genHasError := strings.Contains(genSexp, "ERROR") || strings.Contains(genSexp, "MISSING")
+			genHasError := treeHasErrorOrMissing(genRoot, genSexp)
 			if genHasError {
 				if mismatchLogs < 10 {
 					mismatchLogs++
@@ -193,14 +193,17 @@ func TestBashRealCorpusParityFloor(t *testing.T) {
 			}
 
 			divs := compareTreesDeep(genRoot, genLang, refRoot, refLang, "root", 10)
-			if len(divs) == 0 {
+			// A8-1: SExpr parity counts only a real S-expression
+			// match (scoreParitySample); a clean deep compare
+			// must not credit it.
+			countSExpr, countDeep := scoreParitySample(sexprMatch, divs)
+			if countDeep {
 				metrics.DeepParity++
-				sexprMatch = true
 			} else if mismatchLogs < 10 {
 				mismatchLogs++
 				t.Logf("sample %d (%s:%s) deep mismatch: %s", i, cand.Source, cand.Path, divs[0].String())
 			}
-			if sexprMatch {
+			if countSExpr {
 				metrics.SExprParity++
 			}
 		}()

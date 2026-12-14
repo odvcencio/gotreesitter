@@ -3,6 +3,11 @@
 package grammarruntime
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"runtime/debug"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,5 +151,63 @@ func TestElmScannerParityWithC(t *testing.T) {
 				t.Fatalf("got hasTok=%v sym=%d, want sym=%d", obs.hasTok, obs.sym, tc.wantSym)
 			}
 		})
+	}
+}
+
+// TestElmNestedCommentBoundedStack pins C/src/scanner.c:123-154,340-355: a
+// deeply nested block comment must not grow the Go stack with nesting depth.
+// The deep case runs in a child process capped at a 256 KiB stack so a fatal
+// stack overflow cannot take down this process.
+func TestElmNestedCommentBoundedStack(t *testing.T) {
+	if os.Getenv("GOTREESITTER_ELM_BOUNDED_STACK_CHILD") != "1" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestElmNestedCommentBoundedStack$", "-test.count=1", "-test.timeout=60s", "-test.v")
+		cmd.Env = append(os.Environ(), "GOTREESITTER_ELM_BOUNDED_STACK_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("bounded-stack child: %v\n%s", err, out)
+		}
+		if !strings.Contains(string(out), "--- PASS: TestElmNestedCommentBoundedStack") {
+			t.Fatalf("bounded-stack child did not pass:\n%s", out)
+		}
+		return
+	}
+	debug.SetMaxStack(256 << 10)
+
+	sc := ElmExternalScanner{}
+	valid := make([]bool, elmTokenCount)
+	valid[elmTokBlockCommentBody] = true
+	wantSym := elmDefaultSymTable[elmTokBlockCommentBody]
+	cases := []struct {
+		name      string
+		input     string
+		wantStart uint32
+		wantEnd   uint32
+		wantPos   int
+	}{
+		{"empty_input", "", 0, 0, 0},
+		{"unterminated_without_final_newline", "{- tail", 0, uint32(len("{- tail")), len("{- tail")},
+		{"closed_comment", "{- x -}", 0, uint32(len("{- x -}")), len("{- x -}")},
+		{"closed_nested_comment", "{- {- x -} y -}", 0, uint32(len("{- {- x -} y -}")), len("{- {- x -} y -}")},
+		{"unclosed_outer_after_nested_close", "{- {- x -}", 0, uint32(len("{- {- x -}")), len("{- {- x -}")},
+		{"solitary_brace_inside_comment", "{- {x -}", 0, uint32(len("{- {x -}")), len("{- {x -}")},
+		{"malformed_opening_without_dash", "{x", 0, 0, len("{x")},
+		{"opening_at_eof", "{-", 0, uint32(len("{-")), len("{-")},
+	}
+	for _, tc := range cases {
+		got := portScan(sc, sc.Create(), tc.input, valid)
+		if !got.ok || got.pos != tc.wantPos {
+			t.Fatalf("%s: got ok=%v pos=%d, want ok=true pos=%d", tc.name, got.ok, got.pos, tc.wantPos)
+		}
+		if !got.hasTok || got.sym != wantSym || got.start != tc.wantStart || got.end != tc.wantEnd {
+			t.Fatalf("%s: got hasTok=%v sym=%d [%d,%d), want sym=%d [%d,%d)", tc.name, got.hasTok, got.sym, got.start, got.end, wantSym, tc.wantStart, tc.wantEnd)
+		}
+	}
+
+	deep := strings.Repeat("{-", 32768)
+	got := portScan(sc, sc.Create(), deep, valid)
+	if !got.ok || !got.hasTok || got.sym != wantSym || got.start != 0 || got.end != uint32(len(deep)) || got.pos != len(deep) {
+		t.Fatalf("deep nested comment: got ok=%v hasTok=%v sym=%d [%d,%d) pos=%d, want ok=true sym=%d [0,%d) pos=%d", got.ok, got.hasTok, got.sym, got.start, got.end, got.pos, wantSym, len(deep), len(deep))
 	}
 }

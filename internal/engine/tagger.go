@@ -8,6 +8,12 @@ import (
 // Tag represents a tagged symbol in source code, extracted by a Tagger.
 // Kind follows tree-sitter convention: "definition.function", "reference.call", etc.
 // Name is the captured symbol text (e.g., the function name).
+//
+// When no @name text could be read and the fallback to the tag's Range
+// also cannot be read because Range lies outside the source being tagged
+// (for example a tree edited past the source it still holds), SymbolName
+// is left empty and NameRange is set to Range, rather than slicing past
+// the source.
 type Tag struct {
 	Kind       string // e.g. "definition.function", "reference.call"
 	SymbolName string // the captured symbol text
@@ -367,7 +373,7 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 			for _, c := range nm.Captures {
 				caps = append(caps, queryValueCapture[ccore.Node]{
 					captureName: cq.CaptureNameForID(uint32(c.Index)),
-					Node: c.Node,
+					Node:        c.Node,
 				})
 			}
 			if len(caps) > maxCoreCaps {
@@ -391,7 +397,7 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 				}
 			}
 			if tag.Kind != "" && tag.SymbolName == "" {
-				if tag.Range.EndByte >= tag.Range.StartByte && int(tag.Range.EndByte) <= len(source) {
+				if tag.Range.StartByte <= tag.Range.EndByte && uint64(tag.Range.EndByte) <= uint64(len(source)) {
 					tag.SymbolName = string(source[tag.Range.StartByte:tag.Range.EndByte])
 				}
 				tag.NameRange = tag.Range
@@ -449,7 +455,9 @@ func (tg *Tagger) extractTag(m QueryMatch, source []byte) Tag {
 		}
 	}
 	if tag.Kind != "" && tag.SymbolName == "" {
-		tag.SymbolName = string(source[tag.Range.StartByte:tag.Range.EndByte])
+		if tag.Range.StartByte <= tag.Range.EndByte && uint64(tag.Range.EndByte) <= uint64(len(source)) {
+			tag.SymbolName = string(source[tag.Range.StartByte:tag.Range.EndByte])
+		}
 		tag.NameRange = tag.Range
 	}
 	return tag

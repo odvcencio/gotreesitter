@@ -610,6 +610,10 @@ func (t *Tree) UTF16RangeForRange(r Range) (UTF16Range, bool) {
 }
 
 // UTF16SourceForNode returns the original UTF-16 code units covered by n.
+// It slices only a flat source stored on the current-document map: a
+// layered map published by EditUTF16 retains no flat source (only its
+// base and inserted segment), so it fails closed instead of slicing
+// the pre-edit source with post-edit coordinates.
 func (t *Tree) UTF16SourceForNode(n *Node) ([]uint16, bool) {
 	r0, r1 := (*engine.Tree)(unsafe.Pointer(t)).UTF16SourceForNode((*engine.Node)(unsafe.Pointer(n)))
 	return r0, r1

@@ -24,6 +24,7 @@ func TestRepositoryWorkflowAssignsSupportRaceLane(t *testing.T) {
 		"/internal/lexbuild":       "lexbuild",
 		"/internal/tablebuild":     "tablebuild",
 		"/internal/tablebuild/ref": "tablebuild",
+		"/overlay":                 "support",
 	}
 	for path, wantLane := range wantLanes {
 		plan, err := buildPlan(module, []packageInfo{{ImportPath: module + path}}, wf)

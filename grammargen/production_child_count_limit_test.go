@@ -126,3 +126,84 @@ func TestSerializeActionGroupKeyStableForSmallShiftTargets(t *testing.T) {
 		t.Fatalf("serializeActionGroupKey collided for distinct small shift targets 42 and 43")
 	}
 }
+
+func buildOversizedLALRProductionGrammar(rhsLen int) *Grammar {
+	g := NewGrammar("oversized_child_count_test")
+	g.Define("start", Choice(Sym("big_rule"), Sym("filler_rule")))
+	big := make([]*Rule, rhsLen)
+	for i := range big {
+		big[i] = Str("a")
+	}
+	g.Define("big_rule", Seq(big...))
+	filler := make([]*Rule, 401)
+	for i := range filler {
+		filler[i] = Str(fillerLiteral(i))
+	}
+	g.Define("filler_rule", Choice(filler...))
+	return g
+}
+
+func fillerLiteral(i int) string {
+	return "filler" + string(rune('A'+i%26)) + string(rune('a'+(i/26)%26)) + string(rune('0'+i%10)) + string(rune(33+i%90))
+}
+
+func TestGenerateLanguageRejectsOversizedLALRProduction(t *testing.T) {
+	g := buildOversizedLALRProductionGrammar(256)
+	ng, err := Normalize(g)
+	if err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	if len(ng.Productions) <= 400 {
+		t.Fatalf("normalized production count = %d, want > 400 to select LALR path", len(ng.Productions))
+	}
+	found := false
+	for _, prod := range ng.Productions {
+		if len(prod.RHS) == 256 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("256-symbol sequence did not survive normalization; want a 256-symbol production")
+	}
+	_, err = GenerateLanguage(g)
+	if err == nil {
+		t.Fatal("GenerateLanguage(256-symbol LALR production) = nil error, want child-count error")
+	}
+	for _, want := range []string{"oversized_child_count_test", "big_rule", "256", "255"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err.Error(), want)
+		}
+	}
+
+	g255 := buildOversizedLALRProductionGrammar(255)
+	lang, err := GenerateLanguage(g255)
+	if err != nil {
+		t.Fatalf("GenerateLanguage(255-symbol production) error = %v, want success", err)
+	}
+	if lang == nil {
+		t.Fatal("GenerateLanguage(255) = nil Language")
+	}
+}
+
+func TestCheckLR0ProductionCountLimitBoundary(t *testing.T) {
+	if err := checkLR0ProductionCountLimit("g", 0x01000000); err != nil {
+		t.Fatalf("checkLR0ProductionCountLimit(0x01000000) = %v, want nil (exactly 0x01000000 productions indexed from zero)", err)
+	}
+	err := checkLR0ProductionCountLimit("g", 0x01000001)
+	if err == nil {
+		t.Fatal("checkLR0ProductionCountLimit(0x01000001) = nil, want error")
+	}
+	for _, want := range []string{"g", "16777217", "16777216", "16777215"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err.Error(), want)
+		}
+	}
+	if err := validateLRRepresentationLimits(nil); err != nil {
+		t.Fatalf("validateLRRepresentationLimits(nil) = %v, want nil", err)
+	}
+	ng := &NormalizedGrammar{GrammarName: "g2", Symbols: []SymbolInfo{{Name: "x"}}, Productions: []Production{{LHS: 99, RHS: make([]int, 256)}}}
+	err = validateLRRepresentationLimits(ng)
+	if err == nil {
+		t.Fatal("validateLRRepresentationLimits(out-of-range LHS, 256 RHS) = nil, want error without panic")
+	}
+}

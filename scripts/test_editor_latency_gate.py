@@ -1103,6 +1103,7 @@ class DetailedArtifactPolicyTests(unittest.TestCase):
         self.assertIn('"$evidence/summary.json"', v1)
         self.assertIn("GITHUB_STEP_SUMMARY", section("perf-regression"))
         self.assertIn("actions/upload-artifact@", section("parity_report"))
+        self.assertIn("-strict", section("parity_report"))
         build = section("build")
         for gate in ("race_root", "race_packages", "v1_edit_sessions"):
             self.assertIn("- " + gate, build)

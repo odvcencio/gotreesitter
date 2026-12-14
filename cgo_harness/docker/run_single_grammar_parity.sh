@@ -11,6 +11,7 @@ set -euo pipefail
 #   ./run_single_grammar_parity.sh --all            # test all grammars sequentially
 #   ./run_single_grammar_parity.sh --list           # list available grammars
 #   ./run_single_grammar_parity.sh --failing        # test only grammars with gaps
+#   ./run_single_grammar_parity.sh --self-test      # check pass/fail log decision (no Docker)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUNNER="$SCRIPT_DIR/run_parity_in_docker.sh"
@@ -90,7 +91,7 @@ FAILING_GRAMMARS=(
 
 usage() {
   cat <<'USAGE'
-Usage: run_single_grammar_parity.sh [options] <grammar|--langs <list>|--all|--failing|--list>
+Usage: run_single_grammar_parity.sh [options] <grammar|--langs <list>|--all|--failing|--list|--self-test>
 
 Run grammargen real corpus parity for individual grammars in isolated Docker
 containers. Each grammar gets its own container with strict memory limits.
@@ -101,6 +102,7 @@ Arguments:
   --all            Test all grammars sequentially
   --failing        Test only grammars with known parity gaps
   --list           List all available grammar names
+  --self-test      Run the log pass/fail self-test (no Docker) and exit
 
 Options:
   --memory <limit>     Container memory limit (default: 8g)
@@ -149,6 +151,41 @@ Output:
 USAGE
 }
 
+# Pass/fail decision for a per-grammar log: exit_code 0 and every
+# no-error/sexpr/deep count equal to its total. The trailing
+# ([^0-9]|$) after \3 is required: without it "deep parity 2/25"
+# matches as "2/2" and a partial parity result would count as passed.
+grammar_log_passed() {
+  local log="$1"
+  grep -q '^exit_code: 0$' "$log" 2>/dev/null &&
+    grep -Eq 'real-corpus\[.*no-error[[:space:]]+([0-9]+)/\1,[[:space:]]+sexpr[[:space:]]+parity[[:space:]]+([0-9]+)/\2,[[:space:]]+deep[[:space:]]+parity[[:space:]]+([0-9]+)/\3([^0-9]|$)' "$log" 2>/dev/null
+}
+
+run_self_test() {
+  local partial_log full_log self_test_failed=0
+  partial_log="$(mktemp)"
+  full_log="$(mktemp)"
+  printf '%s\n' 'exit_code: 0' 'real-corpus[aggressive]: no-error 25/25, sexpr parity 25/25, deep parity 2/25 (requireParity=false, seen=25/25)' >"$partial_log"
+  printf '%s\n' 'exit_code: 0' 'real-corpus[aggressive]: no-error 25/25, sexpr parity 25/25, deep parity 25/25 (requireParity=false, seen=25/25)' >"$full_log"
+
+  if grammar_log_passed "$partial_log"; then
+    echo "self-test FAILED: log with deep parity 2/25 was judged passed" >&2
+    self_test_failed=1
+  fi
+  if ! grammar_log_passed "$full_log"; then
+    echo "self-test FAILED: log with deep parity 25/25 was judged failed" >&2
+    self_test_failed=1
+  fi
+
+  rm -f "$partial_log" "$full_log"
+  if [[ "$self_test_failed" -ne 0 ]]; then
+    echo "self-test: grammar_log_passed misjudged a synthetic log" >&2
+    return 1
+  fi
+  echo "self-test: ok (deep parity 2/25 judged failed, 25/25 judged passed)"
+  return 0
+}
+
 MODE=""
 TARGET_GRAMMAR=""
 LANGS_CSV=""
@@ -167,9 +204,13 @@ while [[ $# -gt 0 ]]; do
       MODE="list"
       shift
       ;;
+    --self-test)
+      MODE="self-test"
+      shift
+      ;;
     --langs)
       if [[ -n "$MODE" ]]; then
-        echo "cannot combine --langs with grammar name/--all/--failing/--list" >&2
+        echo "cannot combine --langs with grammar name/--all/--failing/--list/--self-test" >&2
         exit 2
       fi
       MODE="langs"
@@ -270,7 +311,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     *)
       if [[ -n "$MODE" ]]; then
-        echo "cannot combine grammar name with --langs/--all/--failing/--list" >&2
+        echo "cannot combine grammar name with --langs/--all/--failing/--list/--self-test" >&2
         exit 2
       fi
       MODE="single"
@@ -281,7 +322,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ -z "$MODE" ]]; then
-  echo "error: specify a grammar name, --langs, --all, --failing, or --list" >&2
+  echo "error: specify a grammar name, --langs, --all, --failing, --list, or --self-test" >&2
   usage >&2
   exit 2
 fi
@@ -289,6 +330,13 @@ fi
 if [[ "$MODE" == "list" ]]; then
   printf '%s\n' "${ALL_GRAMMARS[@]}"
   exit 0
+fi
+
+if [[ "$MODE" == "self-test" ]]; then
+  if run_self_test; then
+    exit 0
+  fi
+  exit 1
 fi
 
 canonical_grammar() {
@@ -891,8 +939,7 @@ record_grammar_result() {
   log="$REPORT_DIR/diag_${grammar}.log"
   if grep -q '^oom_killed: true$' "$log" 2>/dev/null; then
     ((oom++)) || true
-  elif grep -q '^exit_code: 0$' "$log" 2>/dev/null &&
-       grep -Eq 'real-corpus\[.*no-error[[:space:]]+([0-9]+)/\1,[[:space:]]+sexpr[[:space:]]+parity[[:space:]]+([0-9]+)/\2,[[:space:]]+deep[[:space:]]+parity[[:space:]]+([0-9]+)/\3' "$log" 2>/dev/null; then
+  elif grammar_log_passed "$log"; then
     ((passed++)) || true
   else
     ((failed++)) || true

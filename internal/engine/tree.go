@@ -113,18 +113,87 @@ type overlayNodeState struct {
 	startPoint   Point
 	endPoint     Point
 	dirty        bool
-	dependsOnCol bool
-	hasError     bool
-	isMissing    bool
-	kidsBuilt    bool
-	syncedEdits  int
-	actions      []overlayEditKind
-	postStartRow []uint32
-	kids         []*overlayNodeState
+	// visibleFirstChild records whether this node is its visible
+	// parent's first child (the root counts as reached); it is only
+	// used by the fallback in editHitsPadding when no first-edit
+	// value is available for this edit step.
+	visibleFirstChild bool
+	dependsOnCol      bool
+	hasError          bool
+	isMissing         bool
+	kidsBuilt         bool
+	// kidsFirstEditAssigned records that the first-edit values of this
+	// node's kids have been decided (assigned, or conclusively not
+	// assignable) in overlayChildrenAtLocked.
+	kidsFirstEditAssigned bool
+	syncedEdits           int
+	actions               []overlayEditKind
+	postStartRow          []uint32
+	kids                  []*overlayNodeState
 	// handle and store identify the pinned core record this state was
 	// built from, for deriving its lookahead bytes (see lookaheadBytes).
 	handle ccore.Handle
 	store  *ccore.Store
+	// firstEdit is the first edit (op 0, when it can touch padding) as
+	// C hands it to this node, in this node's raw coordinates; it is
+	// valid only when hasFirstEdit is set. firstReached reports whether
+	// C's descent reaches and marks this node for that edit. See
+	// editHitsPadding and treeOwner.overlayAssignFirstEditKids.
+	firstEdit    overlayRawEdit
+	hasFirstEdit bool
+	firstReached bool
+	isRoot       bool
+}
+
+// overlayRawLen is a C Length (bytes plus row/column extent) kept as plain
+// numbers so the overlay can replay C's length_add/length_sub/
+// length_saturating_sub (C/length.h) on raw child offsets.
+type overlayRawLen struct {
+	bytes uint32
+	row   uint32
+	col   uint32
+}
+
+func overlayRawLenAdd(a, b overlayRawLen) overlayRawLen {
+	r := overlayRawLen{bytes: a.bytes + b.bytes}
+	if b.row > 0 {
+		r.row, r.col = a.row+b.row, b.col
+	} else {
+		r.row, r.col = a.row, a.col+b.col
+	}
+	return r
+}
+
+func overlayRawLenSub(a, b overlayRawLen) overlayRawLen {
+	var r overlayRawLen
+	if a.bytes >= b.bytes {
+		r.bytes = a.bytes - b.bytes
+	}
+	if a.row > b.row {
+		r.row, r.col = a.row-b.row, a.col
+	} else if a.col >= b.col {
+		r.col = a.col - b.col
+	}
+	return r
+}
+
+func overlayRawLenSatSub(a, b overlayRawLen) overlayRawLen {
+	if a.bytes > b.bytes {
+		return overlayRawLenSub(a, b)
+	}
+	return overlayRawLen{}
+}
+
+func overlayRawLenOf(l ccore.Length) overlayRawLen {
+	return overlayRawLen{bytes: l.Bytes(), row: l.Row(), col: l.Col()}
+}
+
+// overlayRawEdit is an edit in one raw node's padded-start coordinates:
+// C's Edit struct (C/subtree.c:16-20).
+type overlayRawEdit struct {
+	start  overlayRawLen
+	oldEnd overlayRawLen
+	newEnd overlayRawLen
 }
 
 func (s *overlayNodeState) recordStep(kind overlayEditKind) {
@@ -143,6 +212,24 @@ func (s *overlayNodeState) noopEditMarks(edit InputEdit) bool {
 	return uint64(edit.StartByte) < uint64(s.endByte)+uint64(s.lookaheadBytes())
 }
 
+// rootEditMarks reports whether C would mark the root changed for edit:
+// C/subtree.c:706,715-716 drops the edit only when the start is past
+// end+lookahead, or when the edit is a no-op (old_end == new_end ==
+// start) and the start is exactly end+lookahead; every node C does not
+// drop is marked at C/subtree.c:777. Unlike a child before the edit,
+// which C hands a no-op child edit (C/subtree.c:826-827) and which
+// therefore keeps the strict < in noopEditMarks, the root receives the
+// edit itself, so a real edit starting exactly at end+lookahead still
+// marks it.
+func (s *overlayNodeState) rootEditMarks(edit InputEdit) bool {
+	end := uint64(s.endByte) + uint64(s.lookaheadBytes())
+	if uint64(edit.StartByte) > end {
+		return false
+	}
+	isNoop := edit.OldEndByte == edit.StartByte && edit.NewEndByte == edit.StartByte
+	return !(isNoop && uint64(edit.StartByte) == end)
+}
+
 // lookaheadBytes reads the pinned subtree's lookahead (C/subtree.h:246).
 func (s *overlayNodeState) lookaheadBytes() uint32 {
 	if s.store == nil || s.handle == 0 {
@@ -151,8 +238,316 @@ func (s *overlayNodeState) lookaheadBytes() uint32 {
 	return s.store.LookaheadBytes(s.handle)
 }
 
+// editHitsPadding reports whether C's ts_subtree_edit descent reaches s
+// for an edit with OldEndByte <= s.startByte (the call sites keep kid
+// states synced to the previous step, so edit is in that step's
+// coordinates). The visible index of s must not decide this: the raw
+// descent to s may pass through hidden nodes and past invisible
+// siblings, and C applies its conditions at every raw level
+// (C/subtree.c:703-830: the no-op early skip at C/subtree.c:716, the
+// padding rewrite at C/subtree.c:720-729, has_changes being set on
+// every visited node at C/subtree.c:777, the ends-before-the-edit skip
+// at C/subtree.c:788, the break at C/subtree.c:793-805 including its
+// two column clauses, the child-coordinate transform at
+// C/subtree.c:807-812, the new_end rewrite after the first child that
+// touches the edit at C/subtree.c:820-821, and the no-op child edit
+// for a child before the edit at C/subtree.c:824-827). The
+// C/subtree.c:716 check on a kid and the C/subtree.c:824-827 no-op
+// child edit cannot be observed through any current call site; both
+// are kept to mirror C.
+//
+// That descent is not replayed per node. treeOwner.overlayAssignFirstEditKids
+// runs C's loop once per reached parent for the first edit and stores
+// only the resulting O(1) value on each kid: the edit as C hands it to
+// the kid (s.firstEdit) and whether the descent reaches the kid at all
+// (s.firstReached, which includes the C/subtree.c:716 check on the kid
+// itself). The replay is in the pinned tree's original coordinates, so
+// it is used only while s is synced to step 0, only for owners rooted
+// at the tree root with no offset, and only when op 0 can touch padding
+// (includePadding). In every other case -- later steps (whose edits
+// have already resized raw siblings the overlay does not track),
+// subtree-rooted or offset owners, and a non-root state with no
+// first-edit value -- the visible fallback on padStartByte,
+// visibleFirstChild and zero total size decides. The root has no
+// incoming child edit; C always queues it, so it is reached exactly
+// when the edit ends at or after its padded start (its own early skip
+// is handled by the root call sites), which is what the fallback gives
+// for the root because visibleFirstChild is set on it.
 func (s *overlayNodeState) editHitsPadding(edit InputEdit) bool {
-	return s.padStartByte < s.startByte && edit.StartByte >= s.padStartByte && edit.OldEndByte <= s.startByte
+	if edit.OldEndByte > s.startByte {
+		return false
+	}
+	// hasFirstEdit is set only on kid states (overlayAssignFirstEditKids),
+	// never on the root state, so this branch needs no root check.
+	// Behaviour is the same as with the former !s.isRoot condition,
+	// which could never be false here.
+	if s.hasFirstEdit && s.syncedEdits == 0 {
+		return s.firstReached
+	}
+	if s.padStartByte < edit.OldEndByte {
+		return true
+	}
+	return s.padStartByte == edit.OldEndByte &&
+		(s.visibleFirstChild || s.endByte == s.padStartByte)
+}
+
+// overlayRawEditOf converts an InputEdit to the overlayRawEdit C hands the
+// root: C's Edit struct (C/subtree.c:16-20) in the root's coordinates.
+func overlayRawEditOf(edit InputEdit) overlayRawEdit {
+	return overlayRawEdit{
+		start:  overlayRawLen{bytes: edit.StartByte, row: edit.StartPoint.Row, col: edit.StartPoint.Column},
+		oldEnd: overlayRawLen{bytes: edit.OldEndByte, row: edit.OldEndPoint.Row, col: edit.OldEndPoint.Column},
+		newEnd: overlayRawLen{bytes: edit.NewEndByte, row: edit.NewEndPoint.Row, col: edit.NewEndPoint.Column},
+	}
+}
+
+// overlayRawEditReachesNode applies the early skip at C/subtree.c:716 to a
+// raw node with the given total size (padding plus size) and lookahead:
+// drop a no-op edit at exactly the node's end, or any edit starting past
+// it. Passing it means C/subtree.c:777 marks the node.
+func overlayRawEditReachesNode(totalBytes, lookahead uint32, cur overlayRawEdit) bool {
+	endByte := totalBytes + lookahead
+	if cur.start.bytes > endByte {
+		return false
+	}
+	if cur.oldEnd.bytes == cur.start.bytes && cur.newEnd.bytes == cur.start.bytes && cur.start.bytes == endByte {
+		return false
+	}
+	return true
+}
+
+// overlayRawChildInfo describes one raw child of a raw parent in the
+// parent's padded-start coordinates, the space C's loop at
+// C/subtree.c:781-830 works in. relevant matches the visible-children
+// flattening (visible, or aliased); descend marks a hidden child whose
+// visible descendants are visible kids of this parent.
+type overlayRawChildInfo struct {
+	handle    ccore.Handle
+	left      overlayRawLen
+	total     overlayRawLen
+	lookahead uint32
+	depends   bool
+	relevant  bool
+	descend   bool
+}
+
+func (o *treeOwner) overlayRawChildren(parent ccore.Handle) []overlayRawChildInfo {
+	s := o.rd.S
+	if s == nil || parent == 0 {
+		return nil
+	}
+	list, count := s.ChildSlots(parent)
+	if count == 0 {
+		return nil
+	}
+	var seq []ccore.Symbol
+	if o.rd.T != nil && o.rd.T.Base != nil {
+		if prod := s.ProductionID(parent); prod != 0 && int(prod) < len(o.rd.T.Base.Alias) {
+			seq = o.rd.T.Base.Alias[prod]
+		}
+	}
+	infos := make([]overlayRawChildInfo, 0, count)
+	left := overlayRawLen{}
+	structural := uint32(0)
+	for i := uint32(0); i < count; i++ {
+		child := s.ChildHandle(list, count, i)
+		var alias ccore.Symbol
+		if !s.Extra(child) {
+			if int(structural) < len(seq) {
+				alias = seq[structural]
+			}
+			structural++
+		}
+		total := overlayRawLenAdd(overlayRawLenOf(s.Padding(child)), overlayRawLenOf(s.Size(child)))
+		relevant := s.Visible(child) || alias != 0
+		infos = append(infos, overlayRawChildInfo{
+			handle:    child,
+			left:      left,
+			total:     total,
+			lookahead: s.LookaheadBytes(child),
+			depends:   s.DependsOnColumn(child),
+			relevant:  relevant,
+			descend:   !relevant && s.VisibleChildCount(child) > 0,
+		})
+		left = overlayRawLenAdd(left, total)
+	}
+	return infos
+}
+
+// overlayRawFrame is one raw level of C's ts_subtree_edit loop for a node
+// whose kids are being assigned their first-edit values. In mark mode the
+// level only enumerates visible targets to record them as not reached.
+type overlayRawFrame struct {
+	infos         []overlayRawChildInfo
+	idx           int
+	cur           overlayRawEdit
+	padding       overlayRawLen
+	depends       bool
+	pureInsertion bool
+	columnShifted bool
+	mark          bool
+}
+
+// overlayRawEditFrame prepares the frame for the raw node handle receiving
+// cur, applying the early skip at C/subtree.c:706-716 and the padding
+// rewrite at C/subtree.c:720-729. It reports false when C drops the node,
+// in which case its visible descendants are not reached.
+func (o *treeOwner) overlayRawEditFrame(handle ccore.Handle, cur overlayRawEdit) (overlayRawFrame, bool) {
+	s := o.rd.S
+	if s == nil || handle == 0 {
+		return overlayRawFrame{}, false
+	}
+	total := overlayRawLenAdd(overlayRawLenOf(s.Padding(handle)), overlayRawLenOf(s.Size(handle)))
+	if !overlayRawEditReachesNode(total.bytes, s.LookaheadBytes(handle), cur) {
+		return overlayRawFrame{}, false
+	}
+	padding := overlayRawLenOf(s.Padding(handle))
+	if cur.oldEnd.bytes <= padding.bytes {
+		padding = overlayRawLenAdd(cur.newEnd, overlayRawLenSub(padding, cur.oldEnd))
+	} else if cur.start.bytes < padding.bytes {
+		padding = cur.newEnd
+	}
+	return overlayRawFrame{
+		infos:         o.overlayRawChildren(handle),
+		cur:           cur,
+		padding:       padding,
+		depends:       s.DependsOnColumn(handle),
+		pureInsertion: cur.oldEnd.bytes == cur.start.bytes,
+		columnShifted: cur.newEnd.col != cur.oldEnd.col,
+	}, true
+}
+
+// overlayAssignFirstEditKids records, for every visible kid of pState, the
+// first edit (op 0) exactly as C's ts_subtree_edit (C/subtree.c:716-830)
+// hands it to that kid, plus whether the descent reaches the kid. It runs
+// C's loop once over pState's raw children (descending hidden children on
+// a small explicit stack, in the same flattening order the visible kids
+// are built in), so the cost is O(raw children) once per parent and
+// nothing proportional to depth. It reports whether the decision is
+// conclusive: false only while op 0 does not exist yet, or while a
+// non-root parent has no first-edit value yet (first-edit data is never
+// attached under a parent that has none, except the root, which gets
+// op 0 as given). Owners that are subtree-rooted or carry an offset use
+// no raw replay at all: their kids keep no first-edit value and
+// editHitsPadding falls back to the visible rule. Kids of a parent C
+// never reaches are recorded as not reached without running C's loop.
+func (o *treeOwner) overlayAssignFirstEditKids(ov *treeEditOverlay, pVal ccore.Node, pState *overlayNodeState, kids []*overlayNodeState) bool {
+	if ov == nil || len(ov.ops) == 0 {
+		return false
+	}
+	if o.subtreeRooted || o.offset != nil {
+		return true
+	}
+	op := ov.ops[0]
+	if op.isOffset || !op.includePadding {
+		return true
+	}
+	markAllNotReached := func() {
+		for _, k := range kids {
+			k.hasFirstEdit = true
+			k.firstEdit = overlayRawEdit{}
+			k.firstReached = false
+		}
+	}
+	var cur overlayRawEdit
+	if pState.isRoot {
+		cur = overlayRawEditOf(op.edit)
+	} else {
+		if !pState.hasFirstEdit {
+			return false
+		}
+		if !pState.firstReached {
+			markAllNotReached()
+			return true
+		}
+		cur = pState.firstEdit
+	}
+	frame, ok := o.overlayRawEditFrame(pVal.H, cur)
+	if !ok {
+		markAllNotReached()
+		return true
+	}
+	nextKid := 0
+	assign := func(info overlayRawChildInfo, ce overlayRawEdit, reached bool) {
+		if nextKid >= len(kids) {
+			return
+		}
+		if kids[nextKid].handle == info.handle {
+			kids[nextKid].hasFirstEdit = true
+			kids[nextKid].firstEdit = ce
+			kids[nextKid].firstReached = reached
+		}
+		nextKid++
+	}
+	markFrame := func(handle ccore.Handle) overlayRawFrame {
+		return overlayRawFrame{infos: o.overlayRawChildren(handle), mark: true}
+	}
+	stack := []overlayRawFrame{frame}
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		if top.idx >= len(top.infos) {
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		info := top.infos[top.idx]
+		if top.mark {
+			top.idx++
+			if info.relevant {
+				assign(info, overlayRawEdit{}, false)
+			} else if info.descend {
+				stack = append(stack, markFrame(info.handle))
+			}
+			continue
+		}
+		rightBytes := info.left.bytes + info.total.bytes
+		if rightBytes+info.lookahead < top.cur.start.bytes {
+			// C/subtree.c:788: this child ends before the edit.
+			top.idx++
+			if info.relevant {
+				assign(info, overlayRawEdit{}, false)
+			} else if info.descend {
+				stack = append(stack, markFrame(info.handle))
+			}
+			continue
+		}
+		if (info.left.bytes > top.cur.oldEnd.bytes || (info.left.bytes == top.cur.oldEnd.bytes && info.total.bytes > 0 && top.idx > 0)) &&
+			(!top.depends || info.left.row > top.padding.row) &&
+			(!info.depends || !top.columnShifted || info.left.row > top.cur.oldEnd.row) {
+			// C/subtree.c:793-805: break out of this level's loop; this
+			// and later raw siblings are not queued from this level.
+			top.mark = true
+			continue
+		}
+		top.idx++
+		// C/subtree.c:807-812: transform into the child's space.
+		ce := overlayRawEdit{
+			start:  overlayRawLenSatSub(top.cur.start, info.left),
+			oldEnd: overlayRawLenSatSub(top.cur.oldEnd, info.left),
+			newEnd: overlayRawLenSatSub(top.cur.newEnd, info.left),
+		}
+		if rightBytes > top.cur.start.bytes || (rightBytes == top.cur.start.bytes && top.pureInsertion) {
+			// C/subtree.c:820-821: later siblings get no inserted text.
+			top.cur.newEnd = top.cur.start
+		} else {
+			// C/subtree.c:824-827: a child before the edit gets a no-op edit.
+			ce.oldEnd = ce.start
+			ce.newEnd = ce.start
+		}
+		if info.relevant {
+			assign(info, ce, overlayRawEditReachesNode(info.total.bytes, info.lookahead, ce))
+			continue
+		}
+		if info.descend {
+			if hidden, reached := o.overlayRawEditFrame(info.handle, ce); reached {
+				stack = append(stack, hidden)
+			} else {
+				stack = append(stack, markFrame(info.handle))
+			}
+			continue
+		}
+		// An invisible leaf queued by C has no visible target to record.
+	}
+	return true
 }
 
 func (s *overlayNodeState) shift(edit InputEdit, byteDelta, rowDelta int64) {
@@ -434,17 +829,19 @@ func (o *treeOwner) baseOverlayNodeState(c ccore.Node, isRoot bool) *overlayNode
 		padStart = rng.StartByte - padBytes
 	}
 	return &overlayNodeState{
-		padStartByte: padStart,
-		startByte:    rng.StartByte,
-		endByte:      rng.EndByte,
-		startPoint:   rng.StartPoint,
-		endPoint:     rng.EndPoint,
-		dirty:        o.rd.HasChanges(c),
-		dependsOnCol: o.rd.S.DependsOnColumn(c.H),
-		hasError:     hasErr,
-		isMissing:    o.rd.Missing(c),
-		handle:       c.H,
-		store:        o.rd.S,
+		padStartByte:      padStart,
+		startByte:         rng.StartByte,
+		endByte:           rng.EndByte,
+		startPoint:        rng.StartPoint,
+		endPoint:          rng.EndPoint,
+		dirty:             o.rd.HasChanges(c),
+		visibleFirstChild: isRoot,
+		dependsOnCol:      o.rd.S.DependsOnColumn(c.H),
+		hasError:          hasErr,
+		isMissing:         o.rd.Missing(c),
+		handle:            c.H,
+		store:             o.rd.S,
+		isRoot:            isRoot,
 	}
 }
 
@@ -494,7 +891,9 @@ func applyOverlayOpToRoot(st *overlayNodeState, op overlayOp, extendAtEndBoundar
 	edit := op.edit
 	if inputEditIsSingleByteReplacement(edit) {
 		if st.endByte <= edit.StartByte {
-			if st.noopEditMarks(edit) {
+			// C/subtree.c:716: at the root a real edit starting
+			// exactly at end+lookahead still marks (see rootEditMarks).
+			if st.rootEditMarks(edit) {
 				st.dirty = true
 				st.recordStep(overlayEditNoopMark)
 				return
@@ -513,17 +912,21 @@ func applyOverlayOpToRoot(st *overlayNodeState, op overlayOp, extendAtEndBoundar
 	byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
 	rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
 	hasTailShift := byteDelta != 0 || edit.NewEndPoint != edit.OldEndPoint
-	applyOverlayEditOverlap(st, edit, byteDelta, rowDelta, hasTailShift, extendAtEndBoundary, op.includePadding)
+	applyOverlayEditOverlap(st, edit, byteDelta, rowDelta, hasTailShift, extendAtEndBoundary, op.includePadding, true)
 }
 
-func applyOverlayEditOverlap(st *overlayNodeState, edit InputEdit, byteDelta, rowDelta int64, hasTailShift, extendAtEndBoundary, includePadding bool) {
+func applyOverlayEditOverlap(st *overlayNodeState, edit InputEdit, byteDelta, rowDelta int64, hasTailShift, extendAtEndBoundary, includePadding, root bool) {
 	// C/subtree.c:707,732-735,817-828: only a pure insertion may resize
 	// a node ending exactly at the edit start.
 	isPureInsertion := edit.OldEndByte == edit.StartByte
 	if st.endByte <= edit.StartByte && !(hasTailShift && extendAtEndBoundary && isPureInsertion && st.endByte == edit.StartByte) {
 		// C/subtree.c:716,788,826-827: a node before the edit can
 		// still be marked through lookahead without changing its span.
-		if st.noopEditMarks(edit) {
+		marks := st.noopEditMarks(edit)
+		if root {
+			marks = st.rootEditMarks(edit)
+		}
+		if marks {
 			st.dirty = true
 			st.recordStep(overlayEditNoopMark)
 			return
@@ -665,6 +1068,18 @@ func applyOverlayOpToChildren(pState *overlayNodeState, kids []*overlayNodeState
 						c.recordStep(overlayEditRecurse)
 						continue
 					}
+					if op.includePadding && c.hasFirstEdit && c.syncedEdits == 0 {
+						// The memoized first-edit value (including the column
+						// clauses at C/subtree.c:793-805) says C breaks or
+						// skips before this kid at some raw level, so the
+						// visible column rule must not mark it through a
+						// hidden sibling. The break is inside that raw
+						// level's own loop (C/subtree.c:781), so later
+						// visible siblings are judged on their own raw
+						// paths, not stopped here.
+						c.recordStep(overlayEditNone)
+						continue
+					}
 					if !rule.active() || rule.breaksAt(c.dependsOnCol, childLeftRow) {
 						broke = true
 						c.recordStep(overlayEditNone)
@@ -718,6 +1133,19 @@ func applyOverlayOpToChildren(pState *overlayNodeState, kids []*overlayNodeState
 					c.recordStep(overlayEditRecurse)
 					continue
 				}
+				if op.includePadding && c.hasFirstEdit && c.syncedEdits == 0 {
+					// The memoized first-edit value says C does not reach
+					// this kid (see the single-byte branch above); shift
+					// its range without marking it, and judge later
+					// siblings on their own raw paths.
+					if hasTailShift {
+						c.shift(edit, byteDelta, rowDelta)
+						c.recordStep(overlayEditShift)
+					} else {
+						c.recordStep(overlayEditNone)
+					}
+					continue
+				}
 				invalidate := rule.active() && !rule.breaksAt(c.dependsOnCol, childLeftRow)
 				if !invalidate && !hasTailShift {
 					broke = true
@@ -739,7 +1167,7 @@ func applyOverlayOpToChildren(pState *overlayNodeState, kids []*overlayNodeState
 				}
 				continue
 			}
-			applyOverlayEditOverlap(c, edit, byteDelta, rowDelta, hasTailShift, extendAtEndBoundary, op.includePadding)
+			applyOverlayEditOverlap(c, edit, byteDelta, rowDelta, hasTailShift, extendAtEndBoundary, op.includePadding, false)
 		}
 	}
 }
@@ -835,6 +1263,7 @@ func (o *treeOwner) overlayChildrenAtLocked(ov *treeEditOverlay, pVal ccore.Node
 		kids := make([]*overlayNodeState, len(rawKids))
 		for i := range rawKids {
 			kids[i] = o.baseOverlayNodeState(rawKids[i], false)
+			kids[i].visibleFirstChild = i == 0
 		}
 		pState.kids = kids
 		pState.kidsBuilt = true
@@ -842,6 +1271,14 @@ func (o *treeOwner) overlayChildrenAtLocked(ov *treeEditOverlay, pVal ccore.Node
 	kids := pState.kids
 	if len(kids) == 0 {
 		return kids
+	}
+	// Record each kid's first-edit value before step 0 is applied to
+	// them, so editHitsPadding can consult it during that sync. This is
+	// also where kids built before op 0 existed get their values.
+	if !pState.kidsFirstEditAssigned && kids[0].syncedEdits == 0 && totalOps > 0 {
+		if o.overlayAssignFirstEditKids(ov, pVal, pState, kids) {
+			pState.kidsFirstEditAssigned = true
+		}
 	}
 	synced := kids[0].syncedEdits
 	for step := synced; step < totalOps; step++ {
@@ -2661,42 +3098,47 @@ func (t *Tree) SourceUTF16() []uint16 {
 
 // UTF16OffsetForByte converts a parser UTF-8 byte offset to a UTF-16 code-unit offset.
 func (t *Tree) UTF16OffsetForByte(offset uint32) (uint32, bool) {
-	if t == nil || t.utf16Map == nil {
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil {
 		return 0, false
 	}
-	return t.utf16Map.byteToUTF16Unit(offset)
+	return sourceMap.byteToUTF16Unit(offset)
 }
 
 // UTF8ByteForUTF16Offset converts a UTF-16 code-unit offset to a UTF-8 byte offset.
 func (t *Tree) UTF8ByteForUTF16Offset(offset uint32) (uint32, bool) {
-	if t == nil || t.utf16Map == nil {
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil {
 		return 0, false
 	}
-	return t.utf16Map.utf16UnitToByte(offset)
+	return sourceMap.utf16UnitToByte(offset)
 }
 
 // UTF16PointForByte converts a parser UTF-8 byte offset to a UTF-16 point.
 func (t *Tree) UTF16PointForByte(offset uint32) (Point, bool) {
-	if t == nil || t.utf16Map == nil {
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil {
 		return Point{}, false
 	}
-	return t.utf16Map.pointForByte(offset)
+	return sourceMap.pointForByte(offset)
 }
 
 // UTF16RangeForNode returns a node range in UTF-16 code-unit coordinates.
 func (t *Tree) UTF16RangeForNode(n *Node) (UTF16Range, bool) {
-	if t == nil || t.utf16Map == nil {
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil {
 		return UTF16Range{}, false
 	}
-	return t.utf16Map.rangeForNode(n)
+	return sourceMap.rangeForNode(n)
 }
 
 // UTF16RangeForByteRange converts a canonical UTF-8 byte range into UTF-16 code-unit coordinates.
 func (t *Tree) UTF16RangeForByteRange(startByte, endByte uint32) (UTF16Range, bool) {
-	if t == nil || t.utf16Map == nil {
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil {
 		return UTF16Range{}, false
 	}
-	return t.utf16Map.rangeForByteRange(startByte, endByte)
+	return sourceMap.rangeForByteRange(startByte, endByte)
 }
 
 // UTF16RangeForRange converts a canonical UTF-8 Range into UTF-16 code-unit coordinates.
@@ -2705,14 +3147,18 @@ func (t *Tree) UTF16RangeForRange(r Range) (UTF16Range, bool) {
 }
 
 func (t *Tree) descendantForUTF16Range(startCodeUnit, endCodeUnit uint32, namedOnly bool) *Node {
-	if t == nil || t.utf16Map == nil || t.root == nil || endCodeUnit < startCodeUnit {
+	if t == nil || t.root == nil || endCodeUnit < startCodeUnit {
 		return nil
 	}
-	startByte, ok := t.utf16Map.utf16UnitToByte(startCodeUnit)
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil {
+		return nil
+	}
+	startByte, ok := sourceMap.utf16UnitToByte(startCodeUnit)
 	if !ok {
 		return nil
 	}
-	endByte, ok := t.utf16Map.utf16UnitToByte(endCodeUnit)
+	endByte, ok := sourceMap.utf16UnitToByte(endCodeUnit)
 	if !ok {
 		return nil
 	}
@@ -2730,12 +3176,20 @@ func (t *Tree) NamedDescendantForUTF16Range(startCodeUnit, endCodeUnit uint32) *
 }
 
 // UTF16SourceForNode returns the original UTF-16 code units covered by n.
+// It slices only a flat source stored on the current-document map: a
+// layered map published by EditUTF16 retains no flat source (only its
+// base and inserted segment), so it fails closed instead of slicing
+// the pre-edit source with post-edit coordinates.
 func (t *Tree) UTF16SourceForNode(n *Node) ([]uint16, bool) {
-	rng, ok := t.UTF16RangeForNode(n)
+	sourceMap := t.utf16CurrentMap()
+	if sourceMap == nil || t.sourceEncoding != InputEncodingUTF16 || sourceMap.isLayered() {
+		return nil, false
+	}
+	rng, ok := sourceMap.rangeForNode(n)
 	if !ok || rng.EndCodeUnit < rng.StartCodeUnit {
 		return nil, false
 	}
-	source := t.SourceUTF16()
+	source := sourceMap.source
 	if uint64(rng.EndCodeUnit) > uint64(len(source)) {
 		return nil, false
 	}
@@ -2982,6 +3436,14 @@ type InputEdit struct {
 	StartPoint  Point
 	OldEndPoint Point
 	NewEndPoint Point
+}
+
+// utf16CurrentMap returns the map for the current document, or nil when the tree has none or it is stale.
+func (t *Tree) utf16CurrentMap() *utf16SourceMap {
+	if t == nil || t.utf16Map == nil || t.utf16Map.currentStale {
+		return nil
+	}
+	return t.utf16EditSourceMap()
 }
 
 // utf16EditSourceMap returns the map for the current (post-edit)

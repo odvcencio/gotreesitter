@@ -558,3 +558,39 @@ func TestAttemptWorkBudgetDoesNotTruncateLargeOrdinaryQuery(t *testing.T) {
 		t.Fatal("16-pattern wide parent set DidExceedMatchLimit=true, want false")
 	}
 }
+
+// TestBuildFromASTEmptyStepsPatternMatchesPerNode covers Finding 12's
+// lowering half: a zero-step pattern's DONE step must enter the pattern
+// map (C/query.c:3094-3145) so the cursor yields one capture-less match
+// per node, mirroring Compile's zero-step handling
+// (TestZeroStepPatternCursorMatchesPerNode in termination_test.go).
+func TestBuildFromASTEmptyStepsPatternMatchesPerNode(t *testing.T) {
+	lang := minimalTestLanguage()
+	q := BuildFromAST(lang, nil, []LowerPattern{{}})
+	if q.PatternCount() != 1 {
+		t.Fatalf("PatternCount = %d, want 1", q.PatternCount())
+	}
+	root := terminationTree(6, 1, 2)
+	cur := NewGenericCursor[*synthNode, *synthCursor]()
+	cur.Exec(q, newSynthCursor(lang, root), false)
+	matches := 0
+	for {
+		m, ok := cur.NextMatch()
+		if !ok {
+			break
+		}
+		matches++
+		if matches > 3 {
+			t.Fatalf("cursor yielded more than 3 matches on a 3-node tree")
+		}
+		if m.PatternIndex != 0 {
+			t.Fatalf("match pattern index = %d, want 0", m.PatternIndex)
+		}
+		if len(m.Captures) != 0 {
+			t.Fatalf("match captures = %d, want 0", len(m.Captures))
+		}
+	}
+	if matches != 3 {
+		t.Fatalf("cursor matches = %d, want 3 (one per node: root + 2 children)", matches)
+	}
+}

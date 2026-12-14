@@ -208,9 +208,10 @@ var noEditAllocSink []byte
 var noEditAllocCalls int
 
 // totalNoEditMallocs measures runs calls to f per window across three
-// windows (3*runs calls in all) and returns the total malloc count
-// across the whole measurement. A few thousand warmup calls absorb
-// one-time runtime costs (for example Go building an interface
+// windows (3*runs calls in all, or twice that when a repeat runs)
+// and returns the total malloc count across the whole measurement.
+// The counted variants also return the actual measured calls.
+// A few thousand warmup calls absorb one-time runtime costs (for example Go building an interface
 // type-switch cache on a rare call-site miss in scanner unwrapping,
 // which mallocs exactly once on the measuring goroutine). At most one
 // stray allocation across the whole measurement is tolerated, and
@@ -224,14 +225,23 @@ func totalNoEditMallocs(runs int, f func()) uint64 {
 	return totalNoEditMallocsWindows(3000, 3, runs, f)
 }
 
+func totalNoEditMallocsCounted(runs int, f func()) (uint64, int) {
+	return totalNoEditMallocsWindowsCounted(3000, 3, runs, f)
+}
+
 // totalNoEditMallocsWindows is totalNoEditMallocs with explicit warmup,
 // window count and window size so tests can place a one-time allocation
 // deterministically inside the measured calls. The windows parameter
 // only fixes the total number of measured calls (windows*runsPerWindow);
 // no window is singled out.
 func totalNoEditMallocsWindows(warmup, windows, runsPerWindow int, f func()) uint64 {
+	mallocs, _ := totalNoEditMallocsWindowsCounted(warmup, windows, runsPerWindow, f)
+	return mallocs
+}
+
+func totalNoEditMallocsWindowsCounted(warmup, windows, runsPerWindow int, f func()) (uint64, int) {
 	if windows <= 0 || runsPerWindow <= 0 {
-		return 0
+		return 0, 0
 	}
 	noEditAllocMu.Lock()
 	defer noEditAllocMu.Unlock()
@@ -252,19 +262,22 @@ func totalNoEditMallocsWindows(warmup, windows, runsPerWindow int, f func()) uin
 		return after.Mallocs - before.Mallocs
 	}
 	first := measure()
+	measuredCalls := total
 	if first == 0 {
-		return 0
+		return 0, measuredCalls
 	}
 	if first > 1 {
-		return first
+		return first, measuredCalls
 	}
 	// Exactly one stray allocation: tolerate it only if a repeat of
 	// the full measurement is clean, which a recurring allocation
 	// (at any period that lands in the repeated total) is not.
-	if repeat := measure(); repeat != 0 {
-		return first + repeat
+	repeat := measure()
+	measuredCalls += total
+	if repeat != 0 {
+		return first + repeat, measuredCalls
 	}
-	return 0
+	return 0, measuredCalls
 }
 
 // TestNoEditAllocationAccounting pins the total-allocation helper used by
@@ -365,6 +378,30 @@ func TestNoEditAllocationAccounting(t *testing.T) {
 	}
 }
 
+// TestTotalNoEditMallocsWindowsCountedRepeatPath pins the counted
+// accounting: when the first measurement reads exactly one stray
+// allocation and the repeat also allocates, the summed mallocs span
+// two full measurements, so measuredCalls must report both (120,
+// not 60). The non-repeat path reports a single measurement (60).
+func TestTotalNoEditMallocsWindowsCountedRepeatPath(t *testing.T) {
+	repeatCalls := 0
+	mallocs, measuredCalls := totalNoEditMallocsWindowsCounted(5, 3, 20, func() {
+		repeatCalls++
+		if repeatCalls == 6 || repeatCalls == 66 {
+			noEditAllocSink = make([]byte, 64)
+		}
+	})
+	if mallocs != 2 || measuredCalls != 120 {
+		t.Fatalf("repeat path: mallocs=%d measuredCalls=%d, want mallocs=2 measuredCalls=120", mallocs, measuredCalls)
+	}
+	mallocs, measuredCalls = totalNoEditMallocsWindowsCounted(5, 3, 20, func() {
+		noEditAllocSink = make([]byte, 64)
+	})
+	if mallocs != 60 || measuredCalls != 60 {
+		t.Fatalf("every-call path: mallocs=%d measuredCalls=%d, want mallocs=60 measuredCalls=60", mallocs, measuredCalls)
+	}
+}
+
 func TestIncrementalNoEditAllocations(t *testing.T) {
 	fixtures := append(issue454SessionFixtures(), issue454SessionFixture{
 		name: "python", lang: grammars.PythonLanguage(), source: invariantProbeSource("python"),
@@ -377,7 +414,7 @@ func TestIncrementalNoEditAllocations(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer old.Release()
-			allocations := totalNoEditMallocs(100, func() {
+			allocations, measuredCalls := totalNoEditMallocsCounted(100, func() {
 				next, err := parser.ParseIncremental(fixture.source, old)
 				if err != nil {
 					panic(err)
@@ -385,7 +422,7 @@ func TestIncrementalNoEditAllocations(t *testing.T) {
 				next.Release()
 			})
 			if allocations != 0 {
-				t.Fatalf("no-edit reparse allocated %d times across 300 measured calls, want 0", allocations)
+				t.Fatalf("no-edit reparse allocated %d times across %d measured calls, want 0", allocations, measuredCalls)
 			}
 		})
 	}

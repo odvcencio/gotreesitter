@@ -450,3 +450,83 @@ func TestSubstituteTemplate_SingleScan(t *testing.T) {
 		}
 	}
 }
+
+func TestSubstituteTemplate_AtNamesSingleScan(t *testing.T) {
+	captures := map[string]string{
+		"long": "u@x.c",
+		"x":    "B",
+	}
+	if got, want := substituteTemplate("f(@long, @x)", captures, false), "f(u@x.c, B)"; got != want {
+		t.Errorf("substituteTemplate = %q, want %q", got, want)
+	}
+}
+
+func TestSubstituteTemplate_AtNamesEqualLengthDeterministic(t *testing.T) {
+	captures := map[string]string{
+		"aa": "@ab",
+		"ab": "Z",
+	}
+	want := "@ab Z"
+	for i := 0; i < 50; i++ {
+		if got := substituteTemplate("@aa @ab", captures, false); got != want {
+			t.Fatalf("run %d: substituteTemplate = %q, want %q", i, got, want)
+		}
+	}
+}
+
+func TestSubstituteTemplate_AtNameNeedsBoundary(t *testing.T) {
+	cases := []struct {
+		name     string
+		template string
+		caps     map[string]string
+		want     string
+	}{
+		{"prefix capture does not rewrite literal word", "@if_@i", map[string]string{"i": "x"}, "@if_x"},
+		{"absent capture leaves at-word unchanged", "@media", map[string]string{"m": "M"}, "@media"},
+		{"trailing dot kept after substitution", "@id.", map[string]string{"id": "X"}, "X."},
+		{"trailing hyphen kept after substitution", "@id-", map[string]string{"id": "X"}, "X-"},
+		{"repeated trailing dots stripped one at a time", "@id..", map[string]string{"id": "X"}, "X.."},
+		{"longest whole name wins", "@ab", map[string]string{"a": "A", "ab": "AB"}, "AB"},
+		{"run longer than any capture unchanged", "@abc", map[string]string{"a": "A", "ab": "AB"}, "@abc"},
+		{"double at substitutes second", "@@id", map[string]string{"id": "X"}, "@X"},
+		{"trailing at unchanged", "x@", map[string]string{"id": "X"}, "x@"},
+		{"lone at unchanged", "@", map[string]string{"id": "X"}, "@"},
+		{"dotted capture is whole run", "@a.b", map[string]string{"a": "A", "a.b": "AB"}, "AB"},
+		{"strip to dotted capture", "@a.b.", map[string]string{"a": "A", "a.b": "AB"}, "AB."},
+		// Prefix before a '.' or '-' boundary (new rule):
+		{"capture before member access substitutes", "@recv.close()", map[string]string{"recv": "f"}, "f.close()"},
+		{"prefix before dot substitutes when dotted capture absent", "@a.b", map[string]string{"a": "A"}, "A.b"},
+		{"prefix before hyphen substitutes", "@a-b", map[string]string{"a": "A"}, "A-b"},
+		{"underscore is not a boundary", "@id_suffix", map[string]string{"id": "X"}, "@id_suffix"},
+		{"longest prefix before dot or hyphen wins", "@a.b-c", map[string]string{"a": "A", "a.b": "AB"}, "AB-c"},
+		{"prefix before first of repeated dots substitutes", "@id..x", map[string]string{"id": "X"}, "X..x"},
+	}
+	for _, tc := range cases {
+		if got := substituteTemplate(tc.template, tc.caps, false); got != tc.want {
+			t.Errorf("%s: substituteTemplate(%q) = %q, want %q", tc.name, tc.template, got, tc.want)
+		}
+	}
+}
+
+// TestReplace_SexpAtCaptureBeforeMemberAccess is the reviewer's
+// JavaScript case: "@recv.close()" must substitute the "recv" capture
+// (the longest prefix ending just before '.') and keep ".close()" as
+// literal text, instead of leaving the whole "@recv.close()" unchanged.
+func TestReplace_SexpAtCaptureBeforeMemberAccess(t *testing.T) {
+	lang := testLang(t, "javascript")
+	source := []byte("f.open();")
+	qr, err := RunQueryWithLang(`find sexp::(call_expression function: (member_expression object: (identifier) @recv)) replace { @recv.close() }`, source, lang)
+	if err != nil {
+		t.Fatalf("RunQueryWithLang error: %v", err)
+	}
+	defer qr.Release()
+	if qr.ReplaceResult == nil {
+		t.Fatal("expected non-nil ReplaceResult")
+	}
+	if len(qr.ReplaceResult.Diagnostics) != 0 {
+		t.Errorf("expected no diagnostics, got %v", qr.ReplaceResult.Diagnostics)
+	}
+	if got, want := string(ApplyEdits(source, qr.ReplaceResult.Edits)), "f.close().open();"; got != want {
+		t.Errorf("rewritten source = %q, want %q", got, want)
+	}
+}

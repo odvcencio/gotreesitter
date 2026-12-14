@@ -43,5 +43,3 @@ changes, so every `query.c` line number from the pinned commit still holds.
 `internal/query/testdata/cases.jsonl`.
 `LICENSE` preserves the binding
 notice, and `RUNTIME_LICENSE` preserves the upstream runtime notice.
-Diagnostic work-count builds apply their separate versioned instrumentation
-patch to a copy of the runtime.

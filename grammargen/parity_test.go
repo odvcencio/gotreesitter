@@ -281,6 +281,17 @@ func compareTreesDeepRec(
 		})
 	}
 
+	// Check missing status (A8-2). A MISSING node never appears as
+	// "MISSING" in an S-expression (see treeHasErrorOrMissing), so
+	// compare IsMissing explicitly.
+	if genNode.IsMissing() != refNode.IsMissing() {
+		*divs = append(*divs, parityDivergence{
+			Path: path, Category: "missing",
+			GenValue: fmt.Sprintf("%v", genNode.IsMissing()),
+			RefValue: fmt.Sprintf("%v", refNode.IsMissing()),
+		})
+	}
+
 	// Check child count.
 	genCC := genNode.ChildCount()
 	refCC := refNode.ChildCount()
@@ -2652,9 +2663,9 @@ func TestMultiGrammarImportPipeline(t *testing.T) {
 				genSexp := genTree.RootNode().SExpr(genLang)
 				refSexp := refTree.RootNode().SExpr(refLang)
 
-				genHasError := strings.Contains(genSexp, "ERROR") || strings.Contains(genSexp, "MISSING")
+				genRoot := genTree.RootNode()
+				genHasError := treeHasErrorOrMissing(genRoot, genSexp)
 				if genHasError || genSexp != refSexp {
-					genRoot := genTree.RootNode()
 					refRoot := refTree.RootNode()
 					t.Logf("sample %q generatedError=%t referenceError=%t\n  gen: %s\n  ref: %s",
 						sample,

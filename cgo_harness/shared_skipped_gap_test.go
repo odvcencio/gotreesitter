@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -20,8 +19,7 @@ func TestSharedSkippedGapLockedC(t *testing.T) {
 			// Exercise the shared fallback on both grammars. JavaScript ships
 			// with this recovery route; TypeScript normally uses C-style recovery.
 			t.Setenv("GOT_C_RECOVERY", "0")
-			entry := grammars.DetectLanguageByName(name)
-			language := *entry.Language()
+			language := freshLoadedLanguage(t, name)
 			cLanguage, err := ParityCLanguage(name)
 			if err != nil {
 				t.Fatal(err)
@@ -36,7 +34,7 @@ func TestSharedSkippedGapLockedC(t *testing.T) {
 			// leave stale children or lexer state in the next operation.
 			var parsers [2]*gts.Parser
 			for i := range parsers {
-				parsers[i] = gts.NewParser(&language)
+				parsers[i] = gts.NewParser(language)
 			}
 			for _, source := range []string{"%O", "  %O", "let a = 1;\n\n%O();\n", "let a = 1;\n\t%F();\n%G();\n", "let a = 1;\n", "%O"} {
 				t.Run(source, func(t *testing.T) {
@@ -56,7 +54,7 @@ func TestSharedSkippedGapLockedC(t *testing.T) {
 							t.Fatalf("parse compact=%t: %v", compact, err)
 						}
 						defer tree.Release()
-						inspection, err := benchfixtures.InspectGoTree(tree.RootNode(), &language)
+						inspection, err := benchfixtures.InspectGoTree(tree.RootNode(), language)
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -66,7 +64,7 @@ func TestSharedSkippedGapLockedC(t *testing.T) {
 						}
 						if inspection.SHA256 != want {
 							t.Fatalf("compact=%t digest Go=%s C=%s divergence=%+v", compact, inspection.SHA256, want,
-								FirstDivergenceDumpV1(tree.RootNode(), &language, oracle.RootNode()))
+								FirstDivergenceDumpV1(tree.RootNode(), language, oracle.RootNode()))
 						}
 						if tree.ParseStopReason() != gts.ParseStopAccepted {
 							t.Fatalf("compact=%t stop=%s", compact, tree.ParseStopReason())
@@ -85,7 +83,7 @@ func TestSharedSkippedGapInvalidPrefixLockedC(t *testing.T) {
 	for _, name := range []string{"javascript", "typescript"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("GOT_C_RECOVERY", "0")
-			language := *grammars.DetectLanguageByName(name).Language()
+			language := freshLoadedLanguage(t, name)
 			cLanguage, err := ParityCLanguage(name)
 			if err != nil {
 				t.Fatal(err)
@@ -107,7 +105,7 @@ func TestSharedSkippedGapInvalidPrefixLockedC(t *testing.T) {
 						t.Fatal("C fixture must retain the invalid prefix under ERROR")
 					}
 					for _, compact := range []bool{false, true} {
-						parser := gts.NewParser(&language)
+						parser := gts.NewParser(language)
 						tree, err := parser.Parse([]byte(source))
 						if err != nil || tree == nil {
 							t.Fatalf("compact=%t parse: %v", compact, err)
@@ -117,8 +115,8 @@ func TestSharedSkippedGapInvalidPrefixLockedC(t *testing.T) {
 						if tree.ParseStopReason() != gts.ParseStopAccepted || uint(root.StartByte()) != want.StartByte() || uint(root.EndByte()) != want.EndByte() || root.HasError() != want.HasError() {
 							t.Fatalf("compact=%t stop=%s Go span=%d..%d error=%t C span=%d..%d error=%t", compact, tree.ParseStopReason(), root.StartByte(), root.EndByte(), root.HasError(), want.StartByte(), want.EndByte(), want.HasError())
 						}
-						if root.ChildCount() == 0 || root.Child(0).Type(&language) != "ERROR" || uint(root.Child(0).StartByte()) != want.Child(0).StartByte() || uint(root.Child(0).EndByte()) != want.Child(0).EndByte() || !root.Child(0).HasError() {
-							t.Fatalf("compact=%t invalid prefix lost from ERROR: %s", compact, root.SExpr(&language))
+						if root.ChildCount() == 0 || root.Child(0).Type(language) != "ERROR" || uint(root.Child(0).StartByte()) != want.Child(0).StartByte() || uint(root.Child(0).EndByte()) != want.Child(0).EndByte() || !root.Child(0).HasError() {
+							t.Fatalf("compact=%t invalid prefix lost from ERROR: %s", compact, root.SExpr(language))
 						}
 					}
 				})
@@ -140,10 +138,10 @@ func testSharedSkippedGapEditSession(t *testing.T, profiled bool) {
 	for _, name := range []string{"javascript", "typescript"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("GOT_C_RECOVERY", "0")
-			language := *grammars.DetectLanguageByName(name).Language()
+			language := freshLoadedLanguage(t, name)
 			for _, input := range []string{"let a = 1;\n\t%F();\n%G();\n", "\x01%O"} {
 				for _, compact := range []bool{false, true} {
-					parser := gts.NewParser(&language)
+					parser := gts.NewParser(language)
 					source := []byte(input)
 					old, err := parser.Parse(source)
 					if err != nil {
@@ -171,7 +169,7 @@ func testSharedSkippedGapEditSession(t *testing.T, profiled bool) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						freshParser := gts.NewParser(&language)
+						freshParser := gts.NewParser(language)
 						fresh, err := freshParser.Parse(step.Source)
 						if err != nil {
 							t.Fatal(err)
@@ -185,11 +183,11 @@ func testSharedSkippedGapEditSession(t *testing.T, profiled bool) {
 								t.Fatalf("step=%d accepted root ends at %d of %d", i+1, root.EndByte(), len(step.Source))
 							}
 						}
-						a, err := benchfixtures.InspectGoTree(next.RootNode(), &language)
+						a, err := benchfixtures.InspectGoTree(next.RootNode(), language)
 						if err != nil {
 							t.Fatal(err)
 						}
-						b, err := benchfixtures.InspectGoTree(fresh.RootNode(), &language)
+						b, err := benchfixtures.InspectGoTree(fresh.RootNode(), language)
 						if err != nil {
 							t.Fatal(err)
 						}

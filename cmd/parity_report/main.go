@@ -3,8 +3,10 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -28,8 +30,52 @@ type runStatus struct {
 	genericHint   string
 }
 
+// strictFailures returns the names of grammars that are unsupported,
+// failed, or degraded. A degraded grammar (parsed with recoverable
+// syntax errors) is a strict failure, unlike in the summary counts.
+// An empty report compares nothing, so it returns a single synthetic
+// failure rather than vacuously passing: a gate must fail when it
+// compares no inputs.
+func strictFailures(statuses []runStatus) []string {
+	if len(statuses) == 0 {
+		return []string{"strict: the report has no grammars"}
+	}
+	var failures []string
+	for _, st := range statuses {
+		if st.backend == grammars.ParseBackendUnsupported || st.degraded || !st.parseOK {
+			failures = append(failures, st.name)
+		}
+	}
+	return failures
+}
+
+// strictFailureMessage formats the -strict failure line for statuses.
+// An empty report is not "1 grammar(s) not ok": it prints the single
+// message "strict: the report has no grammars". It returns "" when
+// there are no failures.
+func strictFailureMessage(statuses []runStatus) string {
+	if len(statuses) == 0 {
+		return "strict: the report has no grammars"
+	}
+	failures := strictFailures(statuses)
+	if len(failures) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("parity_report -strict: %d grammar(s) not ok: %s", len(failures), strings.Join(failures, ", "))
+}
+
+// writeStrictFailure prints a -strict failure line to both stdout and
+// stderr. CI redirects stdout to a log file, so a line printed only to
+// stdout (including the empty-report line from strictFailureMessage)
+// never reaches the job console; the stderr copy stays visible there
+// while the stdout copy lands in the captured report log.
+func writeStrictFailure(stdout, stderr io.Writer, msg string) {
+	fmt.Fprintln(stdout, msg)
+	fmt.Fprintln(stderr, msg)
+}
+
 func main() {
-	strict := flag.Bool("strict", false, "exit non-zero unless every manifest grammar parses smoke sample")
+	strict := flag.Bool("strict", false, "exit non-zero if any grammar is unsupported, fails the smoke parse, or is degraded")
 	flag.Parse()
 
 	entries := grammars.AllLanguages()
@@ -115,14 +161,10 @@ func main() {
 	}
 
 	if *strict {
-		allGood := unsupported == 0
-		for _, st := range statuses {
-			if st.backend != grammars.ParseBackendUnsupported && !st.parseOK && !st.degraded {
-				allGood = false
-				break
-			}
-		}
-		if !allGood {
+		if msg := strictFailureMessage(statuses); msg != "" {
+			// Both streams: stdout lands in the captured report log,
+			// stderr reaches the job console when stdout is redirected.
+			writeStrictFailure(os.Stdout, os.Stderr, msg)
 			os.Exit(1)
 		}
 	}

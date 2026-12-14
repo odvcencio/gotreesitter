@@ -1,9 +1,40 @@
 package ccore
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"unsafe"
 )
+
+// sparseLookupDiscrepancy compares prepared against the independently decoded
+// raw reference over every state and symbol. It returns "" when they agree,
+// or a description of the first discrepancy, naming its state and symbol.
+func sparseLookupDiscrepancy(prepared, raw *Tables) string {
+	pPrep := &Parser{t: prepared}
+	pRaw := &Parser{t: raw}
+	for state := uint32(0); state < prepared.StateCount; state++ {
+		for sym := Symbol(0); int(sym) < len(prepared.Meta); sym++ {
+			if got, want := prepared.ActionIndex(state, sym), raw.ActionIndex(state, sym); got != want {
+				return fmt.Sprintf("ActionIndex(state=%d sym=%d) prepared=%d raw=%d", state, sym, got, want)
+			}
+			if got, want := prepared.Goto(state, sym), raw.Goto(state, sym); got != want {
+				return fmt.Sprintf("Goto(state=%d sym=%d) prepared=%d raw=%d", state, sym, got, want)
+			}
+			eGot := pPrep.tableEntry(uint16(state), sym)
+			eWant := pRaw.tableEntry(uint16(state), sym)
+			if eGot.Reusable != eWant.Reusable || len(eGot.Actions) != len(eWant.Actions) {
+				return fmt.Sprintf("tableEntry(state=%d sym=%d) prepared=%+v raw=%+v", state, sym, eGot, eWant)
+			}
+			for i := range eGot.Actions {
+				if eGot.Actions[i] != eWant.Actions[i] {
+					return fmt.Sprintf("tableEntry(state=%d sym=%d) action[%d]=%+v raw=%+v", state, sym, i, eGot.Actions[i], eWant.Actions[i])
+				}
+			}
+		}
+	}
+	return ""
+}
 
 func TestTablesPrepareSeparateAndContiguousRows(t *testing.T) {
 	t.Run("separately_allocated_rows", func(t *testing.T) {
@@ -103,15 +134,23 @@ func TestTablesPrepareSeparateAndContiguousRows(t *testing.T) {
 	})
 
 	t.Run("small_goto_span_and_table_entry_match_unprepared", func(t *testing.T) {
-		raw := loadJSONTestTables(t)
-		unprepared := *raw
-		unprepared.rowTable = nil
-		unprepared.rowTableComplete = false
-		unprepared.smallPairFlat = nil
-		unprepared.smallPairSpan = nil
-		unprepared.smallGotoSpan = nil
+		// The raw reference is decoded independently and never prepared, so
+		// it has no flat, row or pair caches. Its serialized derived sparse
+		// lookups are also cleared: the reference must answer from the raw
+		// compressed Small table, not from the same SmallLookup rows that
+		// Prepare flattens into smallPairFlat.
+		raw := linTables(t)
+		raw.flatTable = nil
+		raw.flatStates, raw.flatCols = 0, 0
+		raw.rowTable = nil
+		raw.rowTableComplete = false
+		raw.smallPairFlat = nil
+		raw.smallPairSpan = nil
+		raw.smallGotoSpan = nil
+		raw.SmallLookup = nil
+		raw.SmallTokenLookup = nil
 
-		prepared := *raw
+		prepared := linTables(t)
 		prepared.Prepare()
 
 		if !prepared.rowTableComplete {
@@ -124,27 +163,110 @@ func TestTablesPrepareSeparateAndContiguousRows(t *testing.T) {
 		if len(prepared.smallGotoSpan) == 0 {
 			t.Fatal("expected prepared json tables to populate smallGotoSpan")
 		}
-		pPrep := &Parser{t: &prepared}
-		pRaw := &Parser{t: &unprepared}
-		for state := uint32(0); state < prepared.StateCount; state++ {
-			for sym := Symbol(0); sym < Symbol(len(prepared.Meta)); sym++ {
-				if got, want := prepared.Goto(state, sym), unprepared.Goto(state, sym); got != want {
-					t.Fatalf("Goto(state=%d, sym=%d) = %d, want %d", state, sym, got, want)
-				}
-				if got, want := prepared.ActionIndex(state, sym), unprepared.ActionIndex(state, sym); got != want {
-					t.Fatalf("ActionIndex(state=%d, sym=%d) = %d, want %d", state, sym, got, want)
-				}
-				eGot := pPrep.tableEntry(uint16(state), sym)
-				eWant := pRaw.tableEntry(uint16(state), sym)
-				if len(eGot.Actions) != len(eWant.Actions) || eGot.Reusable != eWant.Reusable {
-					t.Fatalf("tableEntry(state=%d, sym=%d) mismatch", state, sym)
-				}
+		// Witnesses around state 10, checked against the independent raw
+		// reference before relying on the derived spans for that state:
+		// (10,1) is a sparse terminal hit, (10,16) a sparse nonterminal
+		// goto, and (10,0) a missing terminal.
+		if got := raw.ActionIndex(10, 1); got != 7 {
+			t.Fatalf("raw witness ActionIndex(10, 1) = %d, want 7", got)
+		}
+		if got := raw.Goto(10, 16); got != 29 {
+			t.Fatalf("raw witness Goto(10, 16) = %d, want 29", got)
+		}
+		if got := raw.ActionIndex(10, 0); got != 0 {
+			t.Fatalf("raw witness ActionIndex(10, 0) = %d, want 0 (missing terminal)", got)
+		}
+		smallIdx10 := 10 - prepared.SmallBase
+		if smallIdx10 < 0 || smallIdx10 >= len(prepared.smallPairSpan) {
+			t.Fatalf("state 10 small index %d out of span range", smallIdx10)
+		}
+		span10 := prepared.smallPairSpan[smallIdx10]
+		seen1, seen16 := false, false
+		for _, pr := range prepared.smallPairFlat[span10[0] : span10[0]+span10[1]] {
+			if pr.Sym == 1 && pr.Val == 7 {
+				seen1 = true
 			}
+			if pr.Sym == 16 && pr.Val == 29 {
+				seen16 = true
+			}
+		}
+		if !seen1 || !seen16 {
+			t.Fatalf("prepared span for state 10 missing witness pair(s): sym1=%v sym16=%v", seen1, seen16)
+		}
+
+		// Disable only the prepared copy's flat path so the comparison
+		// exercises the sparse pair and goto spans.
+		prepared.flatTable = nil
+		prepared.flatStates = 0
+		prepared.flatCols = 0
+
+		if disc := sparseLookupDiscrepancy(prepared, raw); disc != "" {
+			t.Fatalf("sparse lookup mismatch: %s", disc)
+		}
+		pSparse := &Parser{t: prepared}
+		for state := uint32(0); state < prepared.StateCount; state++ {
 			for _, errSym := range []Symbol{symErrorRepeat, symError} {
-				if e := pPrep.tableEntry(uint16(state), errSym); len(e.Actions) != 0 || e.fastKind != actionKindEmpty {
+				if e := pSparse.tableEntry(uint16(state), errSym); len(e.Actions) != 0 || e.fastKind != actionKindEmpty {
 					t.Fatalf("tableEntry(state=%d, errSym=%#x) = %+v, want emptyActionEntry", state, errSym, e)
 				}
 			}
+		}
+
+		// Dedicated sparse coverage: rows beyond the dense boundary whose
+		// query is answered by neither a complete row nor SmallTokenLookup.
+		var sparseTerminalHits, sparseNonterminalGotos, sparseMissing int
+		for state := uint32(0); state < prepared.StateCount; state++ {
+			if int(state) < prepared.DenseLimit {
+				continue
+			}
+			smallIdx := int(state) - prepared.SmallBase
+			if smallIdx < 0 || smallIdx >= len(prepared.smallPairSpan) || prepared.smallPairSpan[smallIdx][1] == 0 {
+				continue
+			}
+			for sym := Symbol(0); int(sym) < len(prepared.Meta); sym++ {
+				if int(state) < len(prepared.rowTable) && int(sym) < len(prepared.rowTable[state]) {
+					continue
+				}
+				if smallIdx < len(prepared.SmallTokenLookup) && int(sym) < len(prepared.SmallTokenLookup[smallIdx]) {
+					continue
+				}
+				if uint32(sym) < prepared.TokenCount {
+					if prepared.ActionIndex(state, sym) != 0 {
+						sparseTerminalHits++
+					} else {
+						sparseMissing++
+					}
+				} else if prepared.Goto(state, sym) != 0 {
+					sparseNonterminalGotos++
+				} else {
+					sparseMissing++
+				}
+			}
+		}
+		if sparseTerminalHits == 0 || sparseNonterminalGotos == 0 || sparseMissing == 0 {
+			t.Fatalf("sparse coverage counters terminalHits=%d nonterminalGotos=%d missing=%d, want each > 0",
+				sparseTerminalHits, sparseNonterminalGotos, sparseMissing)
+		}
+
+		// Negative control: corrupting one known sparse terminal pair in a
+		// private copy must be reported at that exact state and symbol.
+		corrupt := *prepared
+		corruptPairs := append([]SmallPair(nil), prepared.smallPairFlat...)
+		corrupt.smallPairFlat = corruptPairs
+		if span10[1] == 0 {
+			t.Fatal("state 10 has no sparse pairs to corrupt")
+		}
+		first := corruptPairs[span10[0]]
+		if first.Sym != 1 || first.Val != 7 {
+			t.Fatalf("sparse pair for (10, 1) = %+v, want {1 7}", first)
+		}
+		corruptPairs[span10[0]] = SmallPair{Sym: 1, Val: 42}
+		disc := sparseLookupDiscrepancy(&corrupt, raw)
+		if disc == "" {
+			t.Fatal("corrupted sparse pair (state=10 sym=1) was not detected")
+		}
+		if !strings.Contains(disc, "state=10") || !strings.Contains(disc, "sym=1)") {
+			t.Fatalf("corruption discrepancy %q does not identify state=10 sym=1", disc)
 		}
 	})
 }
@@ -161,15 +283,15 @@ func TestTablesPrepareFlatTableCapAndFastActions(t *testing.T) {
 		acc := Action{Type: ActionAccept}
 		tbl := &Tables{
 			Actions: []ActionEntry{
-				{},                                    // 0: empty
-				{Actions: []Action{shift}},            // 1: single shift
-				{Actions: []Action{repShift}},         // 2: single rep shift -> other
-				{Actions: []Action{red}},              // 3: single reduce
-				{Actions: []Action{red, repShift}},    // 4: repeat reduce (red first)
-				{Actions: []Action{repShift, red}},    // 5: repeat reduce (repShift first)
-				{Actions: []Action{shift, red}},       // 6: conflict -> other
-				{Actions: []Action{acc}},              // 7: accept -> other
-				{Actions: []Action{red, red, shift}},  // 8: 3 actions -> other
+				{},                                   // 0: empty
+				{Actions: []Action{shift}},           // 1: single shift
+				{Actions: []Action{repShift}},        // 2: single rep shift -> other
+				{Actions: []Action{red}},             // 3: single reduce
+				{Actions: []Action{red, repShift}},   // 4: repeat reduce (red first)
+				{Actions: []Action{repShift, red}},   // 5: repeat reduce (repShift first)
+				{Actions: []Action{shift, red}},      // 6: conflict -> other
+				{Actions: []Action{acc}},             // 7: accept -> other
+				{Actions: []Action{red, red, shift}}, // 8: 3 actions -> other
 			},
 		}
 		tbl.Prepare()

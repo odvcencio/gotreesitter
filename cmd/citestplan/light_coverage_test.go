@@ -388,7 +388,8 @@ func TestLexerLockedCRegressionStepRequiresPasses(t *testing.T) {
 
 // The light tier runs ccore-equality-cgo when a change touches the certified
 // core: every file under internal/ccore/, ccore_bind.go and ccore_scanner.go,
-// and every package of this module that those two files import.
+// the scanner port files in grammars/runtime matched by the ccore_pattern
+// segment below, and every package of this module that those files import.
 func TestCcoreScopeCoversCoreImports(t *testing.T) {
 	var scope gateWorkflowStep
 	for _, step := range readGateWorkflow(t).Jobs["exhaustive_parity_scope"].Steps {
@@ -409,6 +410,27 @@ func TestCcoreScopeCoversCoreImports(t *testing.T) {
 	}
 	const module = "github.com/odvcencio/gotreesitter"
 	root := "../.."
+	// Every non-test file in grammars/runtime matched by the CI pattern's
+	// scanner segment, so a new python/typescript/tsx scanner file is
+	// checked here without extending a hard-coded list.
+	scannerPattern := regexp.MustCompile(`^grammars/runtime/(python|typescript|tsx)_scanner[^/]*\.go$`)
+	scannerEntries, scannerErr := os.ReadDir(filepath.Join(root, "grammars/runtime"))
+	if scannerErr != nil {
+		t.Fatalf("read grammars/runtime: %v", scannerErr)
+	}
+	var scannerFiles []string
+	for _, entry := range scannerEntries {
+		if entry.IsDir() || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		rel := "grammars/runtime/" + entry.Name()
+		if scannerPattern.MatchString(rel) {
+			scannerFiles = append(scannerFiles, rel)
+		}
+	}
+	if len(scannerFiles) < 4 {
+		t.Fatalf("grammars/runtime scanner pattern matched %d files (%v), want at least 4", len(scannerFiles), scannerFiles)
+	}
 	count := 0
 	err := filepath.WalkDir(filepath.Join(root, "internal/ccore"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -422,7 +444,8 @@ func TestCcoreScopeCoversCoreImports(t *testing.T) {
 	if err != nil || count == 0 {
 		t.Fatalf("walk internal/ccore: %d files, %v", count, err)
 	}
-	for _, src := range []string{"internal/engine/ccore_bind.go", "internal/engine/ccore_scanner.go"} {
+	srcs := append([]string{"internal/engine/ccore_bind.go", "internal/engine/ccore_scanner.go"}, scannerFiles...)
+	for _, src := range srcs {
 		matches(src)
 		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, src), nil, parser.ImportsOnly)
 		if err != nil {
@@ -449,13 +472,14 @@ func TestCcoreScopeCoversCoreImports(t *testing.T) {
 	for _, rel := range []string{
 		"tree.go", "external.go", "internal/scanner/external_lexer.go",
 		"internal/engine/cursor.go", "internal/engine/arena.go", "internal/engine/parser_cold_state.go", "internal/engine/query_reader.go",
-		"grammars/runtime/python_scanner.go", "grammars/runtime/python_scanner_shared.go",
-		"grammars/runtime/typescript_scanner_c.go", "grammars/runtime/tsx_scanner.go",
 		"grammars/grammar_blobs/json.bin", "testdata/ccore_certificates.json",
 		"cgo_harness/go.mod", "cgo_harness/internal/coracle/lib.c", "cgo_harness/internal/corecords/records.go",
 		"cgo_harness/testdata/ccore/json/sample.json", "cgo_harness/docker/ccore_equality.sh",
 		"scripts/graduation_gate.sh", ".github/workflows/ci.yml",
 	} {
+		matches(rel)
+	}
+	for _, rel := range scannerFiles {
 		matches(rel)
 	}
 	for _, rel := range []string{"parser.go", "docs/ci-gate-coverage.md", "grammars/runtime/go_scanner.go", "internal/incr/reuse.go", ".github/workflows/release.yml", "ccore_bind.go.orig/x"} {

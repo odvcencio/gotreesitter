@@ -27,7 +27,8 @@ method signatures, and documented behavioral contracts of:
 `wasm/runtime` (`//go:build js && wasm`) is a `package main` WebAssembly
 command rather than an importable Go library package; its public surface is the
 JavaScript/WASM runtime API exposed on `globalThis.gotreesitter` (`parse`,
-`query`, `highlight`, `loadBlob`, `open`, `update`, `close`, `queryDocument`).
+`query`, `highlight`, `loadBlob`, `open`, `update`, `close`, `queryDocument`). `wasm/grammargen` is also a `package main` WebAssembly
+command, not a library package.
 
 The following paths are **not** part of the Go library API compatibility
 contract:
@@ -69,7 +70,9 @@ removed in a future major version (`v2.0.0`).
 - **Zero third-party runtime dependencies**: The root runtime package
   (`gotreesitter`), `grammars`, `grammargen`, and all runtime `internal/*`
   packages import only the Go standard library. (Third-party entries in
-  `go.mod` are used exclusively by maintainer CLI tools under `cmd/`.)
+  `go.mod` are used only by commands under `cmd/`: `golang.org/x/sync` by
+  `cmd/ts2go`, and `gopkg.in/yaml.v3` by `cmd/citestplan`, `cmd/gen_linguist`,
+  and `cmd/releasegate` tests.)
 - **Go version**: `go.mod` currently specifies `go 1.22.0`. Bumping the minimum
   supported Go version occurs only in a minor (`v1.x.0`) release when required
   by toolchain or standard-library features, and is recorded in `CHANGELOG.md`.

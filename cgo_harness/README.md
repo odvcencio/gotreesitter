@@ -46,7 +46,7 @@ go run ./cmd/harnessgate -mode all
 
 This executes:
 
-- root correctness (`go test ./... -count=1`)
+- root correctness (`go test ./... -count=1`) only when explicitly opted into with `-root-tests` inside a container; root tests are off by default and must never be run on the host
 - curated cgo parity suites
 - stable perf trio (optionally benchgate-compared to a baseline)
 
@@ -63,15 +63,59 @@ go run ./cmd/harnessgate -mode correctness \
   -confidence-min 0.90
 ```
 
-Framework details (oracles, corpus tiers, gate policy):
+### Oracles and corpus sources
 
-- `cgo_harness/HARNESS_FRAMEWORK.md`
+Differential testing against the C runtime is the primary oracle.
+
+- Structural oracle: node-by-node comparison (`type`, start and end byte,
+  `named`, `missing`, child count, and field names; `has_error` too when
+  `GTS_PARITY_COMPARE_HAS_ERROR=1`, which CI sets). The GLR canary, GLR
+  cap-pressure and Scala real-world suites also require a complete parse
+  (stop reason `accepted`, not truncated).
+- Highlight oracle: capture-level diff by (capture name, start byte, end
+  byte). The curated gate is strict: no new regressions.
+
+The harness uses two corpus sources: the `smoke` samples for fast CI, and the
+lock-pinned real corpus built by `cmd/build_real_corpus`, whose manifest
+assigns files to small, medium and large buckets. Files come from
+lock-pinned upstream commits, and the manifest records source path, commit
+and SHA-256 for reproducibility. `TestRealCorpusManifestQuality` requires at
+least 2 files per language and total bytes at least the manifest's medium
+threshold.
+
+### Gates
+
+Correctness and perf are separate gates. Do not infer correctness from perf
+numbers.
+
+- Correctness gate: focused package tests in Docker
+  (`run_parity_in_docker.sh`), scoped with `-run`, plus the cgo parity suites:
+  `TestParityFreshParse`, `TestParityIncrementalParse`,
+  `TestParityHasNoErrors`, `TestParityIssue3Repros`, `TestParityGLRCanaryGo`,
+  `TestParityGLRCanarySet`, `TestParityGLRCapPressureTopLanguages`,
+  `TestParityHighlight`, and `TestParityScalaRealWorldCorpus`.
+- Perf gate: use `scripts/run_randomized_benchmarks.sh` for before-and-after
+  evidence (AGENTS.md section 8, Performance loop and metrics).
+  `harnessgate -mode perf` is a quick fixed-order check on
+  `./roottest/bench` (`-count=10` by default), not comparison evidence;
+  `-bench-base <file>` compares its output with an earlier run through
+  `cmd/benchgate`.
+
+### When parity fails
+
+1. Reduce to the smallest reproducer.
+2. Add it as a named regression test or fixture next to the parity suite
+   that found it.
+3. Name the test in the `--run` list of a CI step in `.github/workflows/ci.yml`;
+   each cgo step runs a fixed list, so a test that no step names never runs.
 
 ## Run Parity Tests
 
-Default parity runs use `smoke` mode: a small representative subset that is
-fast enough for CI. For local OOM diagnosis, prefer the single-language Docker
-commands above instead of broad host-side sweeps. The direct `go test` examples
+A direct `go test` run defaults to `smoke` mode, a small representative
+subset. `run_parity_in_docker.sh` defaults to `top50`; set
+`GTS_PARITY_MODE=smoke` for the fast smoke gate. For local OOM diagnosis,
+prefer the single-language Docker commands above instead of broad
+host-side sweeps. The direct `go test` examples
 below are best treated as CI/lab references, not the default local workflow.
 
 ```sh
@@ -139,8 +183,8 @@ go test . -tags treesitter_c_parity -run '^$' \
 ## Run Locked Canonical Incremental Benchmarks
 
 `BenchmarkParityGoCanonicalIncremental` uses a versioned, hash-locked matrix
-that distinguishes unchanged-snapshot identity, same-length leaf validation,
-real-code incremental GLR work, recovery, and stateful external-scanner edits.
+that distinguishes unchanged-snapshot identity, real-code incremental GLR
+work, and recovery.
 Every changed-source lane runs in both directions and requires fresh Go = C and
 C incremental = fresh C, including exact deep digests, full spans, and accepted
 stop state. Timing-eligible lanes also require Go incremental = fresh Go.
@@ -148,17 +192,15 @@ Runtime/profile assertions prove the named mechanism actually ran and reject
 any unplanned full-parse fallback. The manifest never searches dynamically for
 an easier edit.
 
-The locked `language.go` length-change row proves the bounded accepted-error
-retry path in both directions. The retry retains the edited old-tree route,
-uses the ordinary fresh-parse merge policy, and is admitted only when the
-second result is strictly better. The receipt records the attempt, adoption,
-merge cap, typed cause, and route alongside exact four-way parity evidence.
+Three manifest rows expect classifications the current classifier cannot
+produce: `token_invariant_leaf_validation`, `accepted_error_base_merge_retry`,
+and `scanner_state_incremental`. Those lanes fail until the classifier and
+the manifest agree.
 
-The unchanged-snapshot identity lane, small Go leaf fixture, and Python scanner
-fixture are semantic controls. They remain timing eligible but are reported
-separately and must not be included in representative real-code aggregates or
-performance headlines. The representative aggregate contains only the four
-genuine real-code edit rows.
+The unchanged-snapshot identity lane is a semantic control. It remains
+timing eligible but is reported separately and must not be included in
+representative real-code aggregates or performance headlines. The
+representative aggregate contains only the four genuine real-code edit rows.
 
 ```sh
 bash cgo_harness/docker/run_parity_in_docker.sh --cpus 1 -- \
@@ -210,24 +252,15 @@ Useful narrow-run knobs:
 - `GTS_REAL_CORPUS_BENCH_SKIP_MISMATCH=1` to benchmark only parity-clean files.
 - `GTS_REAL_CORPUS_BENCH_ALLOW_MISMATCH=1` for timing-only diagnosis when the
   selected corpus exposes a known structural mismatch.
-- `GOT_PARSE_PHASE_TIMING=1` to enable parser-loop, token, action, GLR stack,
-  and result-selection/tree-build/finalization phase timing for full parses
-  beyond the default large-Python diagnostic lane.
 
-The gotreesitter incremental lanes also report parser attribution counters:
-`edit_ns/op`, `parse_wall_ns/op`, `reuse_ns/op`, `reparse_ns/op`,
-`unattributed_ns/op`, parser buckets such as `parser_loop_ns/op`,
-`token_next_ns/op`, `action_dispatch_ns/op`, `action_lookup_ns/op`,
-`action_apply_ns/op`, `glr_merge_ns/op`, and `glr_cull_ns/op`, reused
-subtree/byte counts, reuse rejection counts, GLR stack iteration counts,
-recovery counts, survivor-node counts, and result phase buckets such as
-`result_tree_build_ns/op`, `result_compatibility_ns/op`,
-`result_parent_link_ns/op`, and `normalization_ns/op`. The no-edit lane
+The gotreesitter incremental lanes report `edit_ns/op`, `parse_wall_ns/op`,
+`reuse_ns/op`, `reparse_ns/op`, reused subtree and byte counts, new-node
+counts, GLR stack and iteration counts, and token counts. The no-edit lane
 reports zero parser work when the unchanged-tree fast path returns the previous
 tree.
 
 For cross-language optimization sweeps, use the Docker matrix runner. It runs
-one language per container, enables phase timing by default, keeps the raw logs,
+one language per container, keeps the raw logs,
 and writes a ranked JSON/Markdown report with Go/C ratios and top attribution
 buckets:
 
@@ -366,7 +399,7 @@ go test . -tags treesitter_c_parity \
 
 Scala real-world probe modes:
 
-- default: regression ratchet against pinned divergence baselines with stable budgets (`GOT_PARSE_NODE_LIMIT_SCALE=3`, `GOT_GLR_MAX_STACKS=8` unless already set)
+- default: regression ratchet against pinned divergence baselines with stable budgets
 - strict: exact parity required (zero divergences + no Go error nodes)
 
 Strict mode command:
@@ -530,9 +563,10 @@ Use the corpus builder to materialize production-grade real corpus fixtures from
 `grammars/languages.lock` pinned upstream commits:
 
 ```sh
-go run ./cgo_harness/cmd/build_real_corpus \
-  -profile cgo_harness/testdata/top50_manifest.json \
-  -out cgo_harness/corpus_real
+cd cgo_harness
+GOWORK=off go run ./cmd/build_real_corpus \
+  -profile testdata/top50_manifest.json \
+  -out corpus_real
 ```
 
 Notes:
@@ -563,11 +597,12 @@ go run ./cmd/harnessgate -mode correctness \
 - Produce an explicit L3/L4 board from the manifest + parity results:
 
 ```sh
-go run ./cmd/real_corpus_board \
-  --manifest cgo_harness/corpus_real/manifest.json \
-  --results harness_out/03_real_corpus_results.jsonl \
-  --out-json harness_out/03_real_corpus_board.json \
-  --out-md harness_out/03_real_corpus_board.md \
+cd cgo_harness
+GOWORK=off go run ./cmd/real_corpus_board \
+  --manifest corpus_real/manifest.json \
+  --results ../harness_out/03_real_corpus_results.jsonl \
+  --out-json ../harness_out/03_real_corpus_board.json \
+  --out-md ../harness_out/03_real_corpus_board.md \
   --l4-limit 20
 ```
 
@@ -588,13 +623,15 @@ bash cgo_harness/docker/run_grammargen_focus_targets.sh --mode real-corpus --lan
 bash cgo_harness/docker/run_grammargen_focus_targets.sh --mode cgo --langs typescript
 ```
 
-It limits work to `javascript`, `typescript`, `tsx`, `c`, `cpp`, `c_sharp`,
-`cobol`, and `fortran`; keep local diagnosis to one `--langs` value at a time.
-Each real-corpus grammar runs in its own container, and the direct
-grammargen-vs-C oracle also runs one language at a time. That keeps OOMs
-contained to a single target instead of killing the host. `fortran` is
-currently real-corpus-only because the direct C-oracle harness does not expose
-it yet.
+The default lane is `css`, `javascript`, `typescript`, `tsx`, `c`, `c_sharp`,
+`cobol`, and `fortran`; `cpp` and `cuda` run only with `--langs`. Keep local
+diagnosis to one `--langs` value at a time. Each real-corpus grammar runs in
+its own container, and the direct grammargen-vs-C oracle also runs one
+language at a time. That keeps OOMs contained to a single target instead of
+killing the host. `css`, `cpp`, `cuda`, and `fortran` are real-corpus-only:
+`css`, `cpp` and `cuda` until they have approved
+`grammargen_cgo_parity_floors.json` entries, and `fortran` because the direct
+C-oracle harness does not expose it.
 
 For Fortran real-corpus work, the single-grammar runner and focused target lane
 now default to a tighter bounded preset unless you explicitly override it or
@@ -658,7 +695,7 @@ These harnesses are intentionally kept in a separate module so the root
 
 ## Run Pure-C Runtime Matrix (No CGo)
 
-This compares against the tree-sitter C runtime compiled directly with `gcc`/`g++` and does not execute through Go cgo bindings.
+This compares against the tree-sitter C runtime compiled directly with `gcc`/`g++` and does not execute through Go cgo bindings. It compiles the C runtime bundled with `smacker/go-tree-sitter` (an older runtime), not the pinned C oracle, so its ratios are not oracle ratios.
 
 ```sh
 ./pure_c/run_matrix.sh
@@ -726,56 +763,24 @@ go test . -tags treesitter_c_bench \
   -run '^TestCOracleStaticDeepParity$' -count=1 -v
 ```
 
-From the repository root, the strict publication driver performs that
-admission, materializes the authenticated real-Go fixture matrix, calibrates
-the static C loop, and collects ten pinned-core Go-C-C-Go samples per backend
-and fixture:
-
-```sh
-bash cgo_harness/pure_c/run_canonical_go_full_parse.sh --core <idle-cpu>
-```
-
-Publication mode requires a clean worktree, a quiet Docker-capable host, and no
-parser or Go runtime tuning overrides. Short smoke runs require `--diagnostic`;
-their receipts are explicitly marked `NONPUBLICATION_DIAGNOSTIC`.
-
-## Run the Authenticated Work-Count Board
-
-The four-fixture work-count board compares diagnostic Go and locked static-C
-parser events without timing either instrumented artifact. Its versioned event
-contract records whether each engine's value is present or unavailable and
-whether the two definitions are comparable. A present zero is distinct from a
-missing hook; a Go/C ratio is emitted only for comparable, present values with
-a nonzero C denominator.
-
-```sh
-cd cgo_harness
-GTS_WORK_COUNT_BOARD=1 \
-GTS_WORK_COUNT_BOARD_RECEIPT=/tmp/gotreesitter-work-count-board.json \
-go test -tags 'treesitter_c_parity treesitter_c_perfscan' . \
-  -run '^TestAuthenticatedFourFixtureWorkCountBoard$' -count=1 -v
-```
-
-Authoritative receipts require a clean source tree. The admission verifies all
-four frozen source and deep-tree identities, locked grammar and runtime inputs,
-static linkage, identical tagged/untagged Go scheduling, and absence of
-diagnostic scaffolding in the ordinary Go build. Instrumented artifacts are
-always marked timing-ineligible. `instrumentation_status` is `blocked` until
-every mandatory event has a paired direct hook with one shared semantic
-definition. Independently, `work_audit_status` is `findings` when a comparable,
-present mandatory-event ratio falls outside the inclusive `[0.8,1.2]` band;
-those findings do not change instrumentation completeness.
+The publication driver `pure_c/run_canonical_go_full_parse.sh` builds
+`./roottest/bench` and runs `BenchmarkGoParseWarmRealDFA` on the locked
+fixtures, with `GOMAXPROCS=1`. It cannot yet produce a receipt: the missing
+`multi_iters/op` metric is one known blocker, not necessarily the only
+one (the driver's floors for `max_stacks` and `multi_tokens` are stricter
+than the Go fixture floors and were not measured). Today the driver runs
+a one-iteration probe of the `rewrite` fixture and stops there, in
+preflight, before C-oracle, calibration, and sampling work, with a
+`publication blocked` message naming the missing metric.
 
 ## Run Go Head-to-Head Comparison
 
-This runs both:
-
-- `gotreesitter` Go benchmarks
-- pure-C runtime benchmark (no cgo)
-
-```sh
-./pure_c/run_go_head_to_head.sh
-```
+`./pure_c/run_go_head_to_head.sh` runs a `gotreesitter` Go lane and a pure-C
+runtime lane (no cgo). Its Go lane runs `BenchmarkGoParseFull`,
+`BenchmarkGoParseIncrementalSingleByteEdit`,
+`BenchmarkGoParseIncrementalRandomSingleByteEdit`, and
+`BenchmarkGoParseIncrementalNoEdit` from `./roottest/bench`, with
+`GOT_BENCH_FUNC_COUNT` set from its first argument (default 500).
 
 ## Run Multi-Language Head-to-Head Matrix
 
@@ -791,20 +796,12 @@ This runs:
 
 ## Run Full Claim Suite (3-way, multi-size, repeated)
 
-This runs repeated benchmarks across:
-
-- `gotreesitter` (pure Go)
-- tree-sitter C runtime via cgo bindings
-- tree-sitter C runtime compiled directly with GCC (no cgo)
-
-and generates a median-based report.
-
-```sh
-./pure_c/run_claim_suite.sh
-```
-
-Tunable inputs:
-
-```sh
-RUNS=7 SIZES="500 2000 10000" CFLAGS_EXTRA="-march=native -flto" ./pure_c/run_claim_suite.sh
-```
+`./pure_c/run_claim_suite.sh` repeats benchmarks for `gotreesitter` (pure Go),
+the C runtime through cgo, and the C runtime compiled directly with GCC, and
+writes a median-based `report.md` (set `RUNS` and `SIZES` to change the
+repetitions and sizes, and `OUT_DIR` for the output root). Its pure-Go lane
+runs `BenchmarkGoParseFull`, `BenchmarkGoParseIncrementalSingleByteEdit`,
+`BenchmarkGoParseIncrementalRandomSingleByteEdit`, and
+`BenchmarkGoParseIncrementalNoEdit` from `./roottest/bench`, with
+`GOT_BENCH_FUNC_COUNT` set to each size; the cgo lane stays in `cgo_harness`
+(`go test .`).

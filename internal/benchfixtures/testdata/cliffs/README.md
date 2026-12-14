@@ -88,13 +88,13 @@ The generated fixtures are gotreesitter's own output and fall under its MIT lice
 
 ## Reading a report
 
-Each fixture writes one JSON report. It holds a `c` block for the C oracle and two Go routes, `legacy` and `compact`.
+Each fixture writes one JSON report. It holds a `c` block for the C oracle and a `routes` array with one Go route, `ccore`.
 Read each field by its kind:
 
-- Deterministic fields, which repeat exactly between runs: `tokens`, `new_nodes`, `frontier` (`max_live` and `multi_share`), `stop`, `has_error`, `root_end`, the tree hashes (`tree_sha256`), the tree-equals-C flags (`matches_locked_c_tree`), and the `decline` text.
-- Approximate fields: `allocs_per_op`, `b_per_op`, and `max_rss_kib`. They change between identical runs. In local runs at 1 and 20 seeds, `allocs_per_op` differed in up to 31 of 114 measurements (the two Go routes and C, for each of 38 fixtures), by up to 11 allocations, and `b_per_op` by up to 4.5%. One 1-seed run reported a `php` legacy `b_per_op` 20 times the usual value. Do not use them as exact counters.
-- Directional fields: `ns_per_op` and `go_c`. Timing evidence comes only from `scripts/run_randomized_benchmarks.sh` (AGENTS.md, section 3).
-- Unmeasured rows: a route that took the forest fast path (`forest_fast_path` true) reports `frontier.measured` false, with zero tokens and nodes. A declined compact row has no frontier of its own and repeats the legacy tree.
+- Deterministic fields, which repeat exactly between runs: `tokens`, `new_nodes`, `frontier` (`max_live` and `multi_share`), `stop`, `has_error`, `root_end`, the tree hashes (`tree_sha256`), and the tree-equals-C flag (`matches_locked_c_tree`).
+- Approximate fields: `allocs_per_op`, `b_per_op`, and `max_rss_kib`. They change between identical runs; do not use them as exact counters.
+- Directional fields: `ns_per_op` and `go_c`. Timing evidence comes only from `scripts/run_randomized_benchmarks.sh` (AGENTS.md, section 8).
+- Unmeasured rows: a row with `frontier.measured` false has no frontier counts.
 - Full parses only: the report has no reuse counters, so an incremental pull request still needs the counter ledger (`internal/benchfixtures/counter_ledger.json`).
 - Error-recovery rows: check `has_error` before you read a row's counters as a clean parse. Some rows have an `ERROR` on C itself, such as `cpp_sample` (the `FMT_TRY` and `FMT_CATCH` macros) and `html`. Others have an `ERROR` on a Go route while C is clean, such as `kotlin_sample`. Those rows measure error recovery, not clean parsing.
 - The latest nightly: run `gh run list --workflow cliff-report.yml --event schedule --branch main --limit 1`, then `gh run download <id> -p 'cliff-report-nightly-*'`. A nightly turns red when a report is missing or the fixture table check fails, so do not read a red run as a baseline. Add `--status success` to the list command to skip red runs.

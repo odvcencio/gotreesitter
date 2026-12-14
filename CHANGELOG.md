@@ -9,6 +9,10 @@ versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `overlay` package: layered views of a set of parsed documents. `Fork` gives each worker its own view without copying trees; a changed file is re-parsed incrementally from the base tree; `ChangedRanges` reports where tokens or structure differ. `Parent`, `ChangedSince`, `ChangedRangesSince`, and `Flatten` expose a layer's lineage so a coordinator can compare a worker's view with an ancestor, merge its changes, and promote the result to a new root layer. See the API guide. `Options.FreshParse` (via `NewWithOptions`) parses changed files in full so a tree depends only on its bytes and language, and `Document(name)` returns the visible document (bytes, language and token source) without parsing for promotion.
+
 ### Changed
 
 - Documentation: retired pages for removed code, fixed stale paths, and added
@@ -24,6 +28,24 @@ versioning.
   using the root. Completed parses are unchanged, including returning
   root and Walker with a syntax error for error/missing nodes. See
   `docs/v1-migration.md`.
+- `grep`: In an S-expression pattern's replace template only, `@name`
+  is substituted when the whole capture-name run after `@` is a capture name.
+  Otherwise, the longest prefix that ends just before a `.` or `-` and is a capture name
+  is substituted, and the rest stays literal.
+  `$name` is no longer substituted in those templates
+  ([#2070](https://github.com/odvcencio/gotreesitter/pull/2070)).
+- `tsquery` generator: It returns an error for an empty capture name.
+  It returns an error for whitespace other than space, tab, CR and LF,
+  and for a top-level field name that does not start with an ASCII letter or underscore.
+  It also reports an unexpected character and a duplicate generated field name as errors.
+  It now collects a capture that follows a top-level `*`, `+` or `?`
+  ([#2070](https://github.com/odvcencio/gotreesitter/pull/2070)).
+- Lua patterns in `#lua-match?`: inside a character class `%b`, `%f` and `%0`-`%9`
+  are literal characters, and ranges and literal `-` follow Lua 5.1's rule;
+  `%0` outside a class is rejected
+  ([#2070](https://github.com/odvcencio/gotreesitter/pull/2070)).
+- Lua patterns in `#lua-match?`: a class range that ends in a non-ASCII character and is followed by `-` and another class character (for example `[a-ã-à]`) returns an error instead of matching a different set. Ranges such as `[a-ã]` and `[a-zà-ÿ]` are unchanged
+  ([#2074](https://github.com/odvcencio/gotreesitter/pull/2074)).
 
 ### Fixed
 

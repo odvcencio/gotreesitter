@@ -93,7 +93,7 @@ externals list this honest.
 
 ### The interface
 
-From `language.go`:
+From `external.go`:
 
 ```go
 type ExternalScanner interface {
@@ -106,7 +106,7 @@ type ExternalScanner interface {
 ```
 
 Here is the lifecycle, as the runtime actually drives it
-(`ccore_scanner.go` and `internal/ccore`):
+(`internal/engine/ccore_scanner.go` and `internal/ccore/scanner.go`):
 
 - The runtime calls `Create` when it initializes a token source for a
   parse; the returned payload is passed to every other method. Use a
@@ -114,17 +114,18 @@ Here is the lifecycle, as the runtime actually drives it
   payload type.
 - The runtime calls `Destroy` when it closes or resets the token source.
 - `Serialize(payload, buf) int` writes scanner state into `buf` and returns
-  the byte count. The runtime hands you a 4096-byte buffer
-  (`externalScannerSerializationBufferSize`) — larger than C's 1024 — and
-  snapshots state around retries and, when checkpoints are enabled, **after
-  external tokens**. Keep `Serialize` allocation-free and cheap.
+  the byte count. The runtime hands you a 1024-byte buffer
+  (`extSerializationBufferSize` in `internal/ccore/scanner.go`), the same
+  size as C's `TREE_SITTER_SERIALIZATION_BUFFER_SIZE`. Keep `Serialize`
+  allocation-free and cheap.
   `Deserialize` restores from a snapshot, which may be empty; treat an
   empty snapshot as a reset to initial state.
 - `Scan` returns true if it recognized a token. On true, the runtime reads
   the result from the lexer (symbol + span). On false, the runtime
-  discards position effects and restores the serialized start state by
-  default. Implement `FailureStateRetainingExternalScanner` only when the
-  failed-scan state change is required by the next scan.
+  discards position effects. Like C, the core calls `Deserialize` with
+  the state of the last external token before every `Scan`, and calls
+  `Serialize` only after a `Scan` that returns true. A failed scan
+  therefore never carries state into the next scan.
 
 ### The dual numbering contract (differs from C!)
 
@@ -203,10 +204,6 @@ func (s *PawnScanner) Destroy(any)                           {}
 func (s *PawnScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (s *PawnScanner) Deserialize(payload any, buf []byte)   {}
 
-// Stateless scanners can safely opt into both fast paths.
-func (s *PawnScanner) SupportsIncrementalReuse() bool    { return true }
-func (s *PawnScanner) PreservesStateOnScanFailure() bool { return true }
-
 func (s *PawnScanner) Scan(payload any, lx *gts.ExternalLexer, valid []bool) bool {
     if valid[tokCallbackSignatureStart] && scanCallbackSignatureStart(lx) {
         lx.SetResultSymbol(s.syms[tokCallbackSignatureStart])
@@ -255,16 +252,18 @@ func scanCallbackSignatureStart(lx *gts.ExternalLexer) bool {
     // then ">", then reject if the line effectively ends (EOF/'\n'/';'/line
     // comment) — consuming freely, because the mark already froze the span.
     // Port the C control flow 1:1; do not "simplify" the reject conditions.
-    ...
+    // ... (validation elided)
     return true
 }
+
+func scanStatementLineTerminator(lx *gts.ExternalLexer) bool { return false } // elided; port the C control flow
 ```
 
 Gate every branch on `valid[...]`. The runtime computes `validSymbols` from
 the grammar tables — for grammargen-built languages, through the
 `Language.ExternalLexStates` table (built automatically when the grammar
-has externals; it mirrors C's `ts_external_scanner_states`), unioned
-across all live GLR stacks when the parse has forked (`SetGLRStates`).
+has externals; it mirrors C's `ts_external_scanner_states`). Each GLR
+stack version lexes with the row of its own parse state, as in C.
 Returning a symbol that is not valid in the current state is
 undefined-behavior territory: at best it gets pruned, at worst it triggers
 an error cascade.
@@ -369,32 +368,13 @@ renders those records into `internal/ccore/certified/gen.go`.
 
 ### Incremental reuse
 
-On `internal/ccore`, all **206/206** built-in grammars (including all **118**
-with external scanners) use C-faithful serialized scanner checkpoints for
-incremental reuse — see
+On `internal/ccore`, all **206/206** built-in grammars are certified for
+incremental reuse, and the **118** with external scanners reuse
+C-faithful serialized scanner state — see
 [Registering a port for the C-faithful core](#registering-a-port-for-the-c-faithful-core),
 `testdata/ccore_certificates.json`, and [grammar-dashboard.md](grammar-dashboard.md).
 
 ## Hard-learned behavioral contracts
-
-### Unreleased byte-equivalence contract
-
-`ASCIIEquivalenceExternalScanner` declares interchangeable ASCII bytes for
-bounded token-invariant reuse. Zero means unknown. Equal nonzero classes certify
-substitutions in every surrounding source, at every scan origin.
-
-For every payload and valid-symbol mask, substitutions must preserve:
-
-- Scan success and failure.
-- Cursor positions, marks, and result symbols.
-- Final scanner state, including state absent from serialization.
-- The maximum examined source position.
-
-The classification must remain pure and immutable for each scanner binding.
-Return zero for non-ASCII bytes. This contract does not certify statelessness
-or general subtree reuse. The parser also authenticates internal lexer reads
-and source-sensitive parser rules before it permits token-invariant reuse.
-Unknown custom token-source coverage requires reparsing.
 
 ### Token-source behavior
 
@@ -411,7 +391,7 @@ token source skipped horizontal whitespace instead of emitting the
 grammar's `_whitespace` extra. C shifts whitespace extras, which advances
 the parse position, so when error recovery re-lexed, the Go anchor sat one
 byte behind C's and the ERROR spans diverged. The fix and its rationale
-are preserved as a comment in `grammars/authzed_lexer.go` ("Emit it the
+are preserved as a comment in `grammars/runtime/authzed_lexer.go` ("Emit it the
 same way instead of silently skipping, so error recovery re-lexes at the
 true content byte"). For external scanners, the same rule applies
 differently: use `Advance(skip=true)` only for bytes the grammar genuinely
@@ -486,7 +466,7 @@ exported names, so out-of-tree types satisfy them):
 - [ ] Test **error inputs**, not just clean ones. Recovery is where (a),
       (b), and (c) show up, and it is the least-tested path in every port.
 - [ ] If the scanner holds state: confirm `Serialize` → `Deserialize` →
-      `Serialize` reaches a fixed point, and confirm the state fits 4096
+      `Serialize` reaches a fixed point, and confirm the state fits 1024
       bytes at your worst nesting depth.
 - [ ] If any token can be zero-width: confirm the parser makes progress on
       adversarial inputs (the runtime caps consecutive zero-width tokens,
@@ -496,7 +476,7 @@ exported names, so out-of-tree types satisfy them):
 
 ## Registering a port for the C-faithful core
 
-`internal/ccore` serves a grammar with an external scanner only when the port is registered with `scanmode.RegisterScanner` (see the `init` functions in `grammars/runtime/*_scanner.go`). All **118** built-in grammars with external scanners are now registered and certified on `internal/ccore`: `TestEveryRegisteredLanguageBinds` in `internal/ccore/bind/bindall` enforces that every registered built-in language binds (`206 / 206` bound, `0` refused in default builds; `202 / 202` bound, `0` refused with `-tags gotreesitter_no_copyleft`) while a synthetic unregistered scanner is still refused fail-closed.
+Built-in ports register with `scanmode.RegisterScanner` from `register<Name>Scanner`, which `Register<Name>Support` in `grammars/runtime` calls once. All **118** built-in grammars with external scanners are registered and certified on `internal/ccore`: `TestEveryRegisteredLanguageBinds` in `internal/ccore/bind/bindall` checks that every registered built-in language binds (`206 / 206` in default builds; `202 / 202` with `-tags gotreesitter_no_copyleft`), that an unregistered custom scanner also binds, and that a typed-nil scanner is refused.
 
 Register any new or updated port only after the scanner differential test shows that it does what the pinned C scanner does, call by call. The test compiles the C scanner with the C runtime's own lexer and drives both scanners with the same calls:
 

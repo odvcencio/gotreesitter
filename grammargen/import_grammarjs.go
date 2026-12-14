@@ -58,6 +58,108 @@ type jsImporter struct {
 	topLevelConsts       map[string]map[string]int     // top-level const objects: PREC.control → int
 	topLevelStringArrays map[string][]string           // top-level const string arrays: const NAME = ["a", "b"]
 	namedPrecs           map[string]int                // grammar precedences: "end" → numeric value
+
+	// Expansion guards: active expansions keyed by source-node
+	// identity and kind, an ordered stack for diagnostics, and a work counter
+	// that is reset at the start of each top-level rule (so the visit budget
+	// applies per rule, not per import) so cyclic or exponentially-doubling
+	// helper/local/mapped expansions fail with an ordinary error instead of
+	// exhausting the stack.
+	expansionStack     []jsExpansionFrame
+	activeExpansions   map[jsExpansionKey]bool
+	expansionWork      int
+	totalExpansionWork int // never reset: charged against the per-import cap
+}
+
+// Bounds on helper/local/mapped expansion: at most 256 active
+// expansions at once, and at most 100000 charged visits within a single
+// top-level rule (the visit counter is reset per rule; see extractRules).
+// The per-import cap bounds the total across all rules: without it, many
+// rules each just under the per-rule budget could take tens of seconds.
+// 5,000,000 is far above real grammars (the heaviest of 271 measured real
+// grammar.js files used 292 visits in its largest rule).
+const (
+	maxActiveJSExpansions   = 256
+	maxJSExpansionWork      = 100000
+	maxJSExpansionTotalWork = 5000000
+)
+
+type jsExpansionKey struct {
+	kind       string
+	typ        string
+	start, end uint32
+}
+
+type jsExpansionFrame struct {
+	kind string
+	name string
+}
+
+// jsEnvFrame is one lexical environment frame: parameter substitutions plus
+// local initializer bindings. Helper and mapped-helper calls save
+// the caller's frame, install their own, and restore on every return path.
+type jsEnvFrame struct {
+	paramSubst  map[string]*Rule
+	localConsts map[string]*gotreesitter.Node
+}
+
+func (imp *jsImporter) envFrame() jsEnvFrame {
+	return jsEnvFrame{paramSubst: imp.paramSubst, localConsts: imp.localConsts}
+}
+
+func (imp *jsImporter) restoreEnvFrame(f jsEnvFrame) {
+	imp.paramSubst = f.paramSubst
+	imp.localConsts = f.localConsts
+}
+
+func (imp *jsImporter) expansionChain(extra string) string {
+	names := make([]string, 0, len(imp.expansionStack)+1)
+	for _, f := range imp.expansionStack {
+		names = append(names, f.name)
+	}
+	if extra != "" {
+		names = append(names, extra)
+	}
+	return strings.Join(names, " -> ")
+}
+
+func (imp *jsImporter) chargeExpansionWork(what string) error {
+	imp.expansionWork++
+	imp.totalExpansionWork++
+	if imp.expansionWork > maxJSExpansionWork {
+		return fmt.Errorf("expansion work budget exceeded (limit %d visits) at %s: %s", maxJSExpansionWork, what, imp.expansionChain(""))
+	}
+	if imp.totalExpansionWork > maxJSExpansionTotalWork {
+		return fmt.Errorf("per-import expansion work budget exceeded (limit %d visits) at %s: %s", maxJSExpansionTotalWork, what, imp.expansionChain(""))
+	}
+	return nil
+}
+
+// enterExpansion marks the declaration rooted at n active under kind and
+// returns the exit closure. Re-entering the same declaration while it is
+// active is a cyclic expansion; sibling and nested-argument calls are not
+// active at the same time because callers convert arguments before entering
+// and exit on return.
+func (imp *jsImporter) enterExpansion(kind, name string, n *gotreesitter.Node) (func(), error) {
+	key := jsExpansionKey{kind: kind, typ: imp.nodeType(n), start: n.StartByte(), end: n.EndByte()}
+	if imp.activeExpansions == nil {
+		imp.activeExpansions = make(map[jsExpansionKey]bool)
+	}
+	if imp.activeExpansions[key] {
+		return nil, fmt.Errorf("recursive expansion of %s %q: %s", kind, name, imp.expansionChain(name))
+	}
+	if len(imp.expansionStack) >= maxActiveJSExpansions {
+		return nil, fmt.Errorf("expansion depth limit exceeded (limit %d active expansions) entering %s %q: %s", maxActiveJSExpansions, kind, name, imp.expansionChain(name))
+	}
+	if err := imp.chargeExpansionWork(kind + " " + name); err != nil {
+		return nil, err
+	}
+	imp.activeExpansions[key] = true
+	imp.expansionStack = append(imp.expansionStack, jsExpansionFrame{kind: kind, name: name})
+	return func() {
+		delete(imp.activeExpansions, key)
+		imp.expansionStack = imp.expansionStack[:len(imp.expansionStack)-1]
+	}, nil
 }
 
 // nodeText returns the source text of a node.
@@ -107,9 +209,15 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 	if err != nil {
 		return nil, err
 	}
-	imp.namedPrecs = imp.extractNamedPrecs(grammarObj)
+	imp.expansionWork = 0
+	precs, namedPrecs, err := imp.extractTypedPrecs(grammarObj)
+	if err != nil {
+		return nil, fmt.Errorf("precedences: %w", err)
+	}
+	imp.namedPrecs = namedPrecs
 
 	g := NewGrammar("")
+	g.Precedences = precs
 
 	for _, child := range imp.namedChildrenWithoutComments(grammarObj) {
 		if imp.nodeType(child) != "pair" {
@@ -129,6 +237,7 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 			}
 
 		case "extras":
+			imp.expansionWork = 0
 			extras, err := imp.extractRuleArray(value)
 			if err != nil {
 				return nil, fmt.Errorf("extract extras: %w", err)
@@ -136,6 +245,7 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 			g.Extras = extras
 
 		case "conflicts":
+			imp.expansionWork = 0
 			conflicts, err := imp.extractConflicts(value)
 			if err != nil {
 				return nil, fmt.Errorf("extract conflicts: %w", err)
@@ -143,6 +253,7 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 			g.Conflicts = conflicts
 
 		case "externals":
+			imp.expansionWork = 0
 			externals, err := imp.extractExternals(value)
 			if err != nil {
 				return nil, fmt.Errorf("extract externals: %w", err)
@@ -150,12 +261,15 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 			g.Externals = externals
 
 		case "inline":
+			imp.expansionWork = 0
 			g.Inline = imp.extractStringArray(value)
 
 		case "word":
+			imp.expansionWork = 0
 			g.Word = imp.extractWordRef(value)
 
 		case "supertypes":
+			imp.expansionWork = 0
 			g.Supertypes = imp.extractStringArray(value)
 		}
 	}
@@ -164,14 +278,21 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 	return g, nil
 }
 
-// extractNamedPrecs extracts grammar-level named precedence groups from
-// precedences: $ => [["name1", "name2"], ...].
-func (imp *jsImporter) extractNamedPrecs(grammarObj *gotreesitter.Node) map[string]int {
+// extractTypedPrecs extracts grammar-level precedence groups from
+// precedences: $ => [[...], ...] as typed levels, preserving group and
+// entry order and the distinction between string precedence names
+// (PrecEntry{Name}) and rule references (PrecEntry{IsSymbol: true}).
+// It also derives the STRING-only named precedence ranks using the same
+// policy as the JSON importer. Malformed declarations are errors.
+func (imp *jsImporter) extractTypedPrecs(grammarObj *gotreesitter.Node) ([][]PrecEntry, map[string]int, error) {
 	if grammarObj == nil || imp.nodeType(grammarObj) != "object" {
-		return nil
+		return nil, nil, nil
 	}
+	// Extracting a block-bodied precedences arrow may collect local consts;
+	// keep that out of the importer's environments.
+	saved := imp.envFrame()
+	defer imp.restoreEnvFrame(saved)
 
-	var levels [][]string
 	for _, child := range imp.namedChildrenWithoutComments(grammarObj) {
 		if imp.nodeType(child) != "pair" || imp.getPairKey(child) != "precedences" {
 			continue
@@ -182,45 +303,42 @@ func (imp *jsImporter) extractNamedPrecs(grammarObj *gotreesitter.Node) map[stri
 			body = value
 		}
 		if body == nil || imp.nodeType(body) != "array" {
-			return nil
+			return nil, nil, fmt.Errorf("expected an array of precedence groups")
 		}
-		for _, group := range imp.namedChildrenWithoutComments(body) {
+		var levels [][]PrecEntry
+		for groupIdx, group := range imp.namedChildrenWithoutComments(body) {
 			if imp.nodeType(group) != "array" {
-				continue
+				return nil, nil, fmt.Errorf("group %d is not an array: %s", groupIdx, truncate(imp.nodeText(group), 80))
 			}
-			var level []string
-			for _, entry := range imp.namedChildrenWithoutComments(group) {
+			var level []PrecEntry
+			for entryIdx, entry := range imp.namedChildrenWithoutComments(group) {
 				switch imp.nodeType(entry) {
-				case "string":
-					level = append(level, imp.extractStringValue(entry))
+				case "string", "template_string":
+					name, err := imp.stringLiteralValue(entry)
+					if err != nil {
+						return nil, nil, fmt.Errorf("group %d entry %d: %w", groupIdx, entryIdx, err)
+					}
+					if name == "" {
+						return nil, nil, fmt.Errorf("group %d entry %d: empty precedence name is not supported by this importer", groupIdx, entryIdx)
+					}
+					level = append(level, PrecEntry{Name: name})
 				case "member_expression":
-					level = append(level, imp.extractMemberProp(entry))
+					prop := imp.extractMemberProp(entry)
+					if prop == "" {
+						return nil, nil, fmt.Errorf("group %d entry %d has an empty symbol name: %s", groupIdx, entryIdx, truncate(imp.nodeText(entry), 80))
+					}
+					level = append(level, PrecEntry{IsSymbol: true, Name: prop})
+				default:
+					return nil, nil, fmt.Errorf("group %d entry %d has unsupported type %q: %s", groupIdx, entryIdx, imp.nodeType(entry), truncate(imp.nodeText(entry), 80))
 				}
 			}
 			if len(level) > 0 {
 				levels = append(levels, level)
 			}
 		}
-		break
+		return levels, buildNamedPrecMapFromLevels(levels), nil
 	}
-	if len(levels) == 0 {
-		return nil
-	}
-
-	var ordered []string
-	for _, level := range levels {
-		ordered = append(ordered, level...)
-	}
-
-	m := make(map[string]int, len(ordered))
-	total := len(ordered)
-	for idx, name := range ordered {
-		val := total - 1 - idx
-		if existing, ok := m[name]; !ok || val > existing {
-			m[name] = val
-		}
-	}
-	return m
+	return nil, nil, nil
 }
 
 // findGrammarCall locates the grammar({...}) call expression and returns
@@ -269,9 +387,7 @@ func (imp *jsImporter) getPairKey(pair *gotreesitter.Node) string {
 	if key == nil {
 		return ""
 	}
-	text := imp.nodeText(key)
-	text = strings.Trim(text, `"'`)
-	return text
+	return imp.extractStringValue(key)
 }
 
 // getPairValue returns the value node of an object pair.
@@ -279,16 +395,35 @@ func (imp *jsImporter) getPairValue(pair *gotreesitter.Node) *gotreesitter.Node 
 	return pair.ChildByFieldName("value", imp.lang)
 }
 
-// extractStringValue extracts a string value from a string literal node.
+// extractStringValue extracts a string value from a string literal node,
+// decoding JavaScript escapes.
 func (imp *jsImporter) extractStringValue(n *gotreesitter.Node) string {
 	text := imp.nodeText(n)
 	if len(text) >= 2 {
 		if (text[0] == '"' && text[len(text)-1] == '"') ||
 			(text[0] == '\'' && text[len(text)-1] == '\'') {
-			return text[1 : len(text)-1]
+			return decodeJSStringEscapes(text[1 : len(text)-1])
 		}
 	}
 	return text
+}
+
+// stringLiteralValue decodes a string or plain template literal node.
+func (imp *jsImporter) stringLiteralValue(n *gotreesitter.Node) (string, error) {
+	if imp.nodeType(n) == "template_string" {
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			if imp.nodeType(n.NamedChild(i)) == "template_substitution" {
+				return "", fmt.Errorf("template string with substitution is not supported: %s", truncate(imp.nodeText(n), 80))
+			}
+		}
+		text := imp.nodeText(n)
+		inner := text
+		if len(inner) >= 2 {
+			inner = inner[1 : len(inner)-1]
+		}
+		return decodeJSStringEscapes(inner), nil
+	}
+	return imp.extractStringValue(n), nil
 }
 
 // extractRules extracts the rules object: { rule_name: $ => rule_expr, ... }
@@ -307,6 +442,7 @@ func (imp *jsImporter) extractRules(rulesObj *gotreesitter.Node, g *Grammar) err
 				imp.localConsts = nil
 				continue
 			}
+			imp.expansionWork = 0 // per-rule visit budget
 			rule, err := imp.convertRuleExpr(body)
 			imp.localConsts = nil // clear per-rule local consts
 			if err != nil {
@@ -327,6 +463,7 @@ func (imp *jsImporter) extractRules(rulesObj *gotreesitter.Node, g *Grammar) err
 			ruleExpr = value
 		}
 
+		imp.expansionWork = 0 // per-rule visit budget
 		rule, err := imp.convertRuleExpr(ruleExpr)
 		imp.localConsts = nil // clear per-rule local consts
 		if err != nil {
@@ -390,6 +527,14 @@ func (imp *jsImporter) convertRuleExpr(n *gotreesitter.Node) (*Rule, error) {
 	if n == nil {
 		return nil, fmt.Errorf("nil node")
 	}
+	// Charge expression visits made while an expansion is active so
+	// repeated substitution work (e.g. doubling local consts) is bounded,
+	// not just recursion depth.
+	if len(imp.expansionStack) > 0 {
+		if err := imp.chargeExpansionWork("expression"); err != nil {
+			return nil, err
+		}
+	}
 
 	typ := imp.nodeType(n)
 	text := imp.nodeText(n)
@@ -399,12 +544,14 @@ func (imp *jsImporter) convertRuleExpr(n *gotreesitter.Node) (*Rule, error) {
 		return imp.convertCallExpr(n)
 
 	case "string":
-		val := imp.extractStringValue(n)
-		return Str(val), nil
+		return Str(imp.extractStringValue(n)), nil
 
 	case "regex":
-		pattern := imp.extractRegexPattern(n)
-		return Pat(pattern), nil
+		pattern, flags, err := imp.extractRegexLiteral(n)
+		if err != nil {
+			return nil, err
+		}
+		return PatFlags(pattern, flags), nil
 
 	case "member_expression":
 		return imp.convertMemberExpr(n)
@@ -422,6 +569,11 @@ func (imp *jsImporter) convertRuleExpr(n *gotreesitter.Node) (*Rule, error) {
 		// Check local const declarations (block arrow bodies).
 		if imp.localConsts != nil {
 			if initNode, ok := imp.localConsts[text]; ok {
+				exit, err := imp.enterExpansion("local const", text, initNode)
+				if err != nil {
+					return nil, err
+				}
+				defer exit()
 				return imp.convertRuleExpr(initNode)
 			}
 		}
@@ -738,7 +890,20 @@ func (imp *jsImporter) convertPrecCall(args []*gotreesitter.Node, make_ func(int
 		if err != nil {
 			return nil, err
 		}
-		return make_(prec, child), nil
+		r := make_(prec, child)
+		// Preserve the named precedence spelling (as the JSON importer does
+		// in Rule.Value) so a subsequent export can reconstruct it.
+		if imp.nodeType(args[0]) == "string" || imp.nodeType(args[0]) == "template_string" {
+			name, err := imp.stringLiteralValue(args[0])
+			if err != nil {
+				return nil, err
+			}
+			if name == "" {
+				return nil, fmt.Errorf("prec: empty precedence name is not supported by this importer")
+			}
+			r.Value = name
+		}
+		return r, nil
 	default:
 		return nil, fmt.Errorf("prec expects 1-2 args, got %d", len(args))
 	}
@@ -777,6 +942,11 @@ func (imp *jsImporter) convertRuleArgs(nodes []*gotreesitter.Node) ([]*Rule, err
 
 // extractRuleArray extracts an array of rule expressions (e.g. extras: $ => [...]).
 func (imp *jsImporter) extractRuleArray(n *gotreesitter.Node) ([]*Rule, error) {
+	// A block-bodied extras/externals arrow's locals must not leak into
+	// later rules; restore the caller's frame when done.
+	saved := imp.envFrame()
+	defer imp.restoreEnvFrame(saved)
+
 	body := imp.extractArrowBody(n)
 	if body == nil {
 		body = n
@@ -811,6 +981,11 @@ func (imp *jsImporter) extractRuleArray(n *gotreesitter.Node) ([]*Rule, error) {
 
 // extractConflicts extracts conflict declarations: $ => [[$.a, $.b], ...]
 func (imp *jsImporter) extractConflicts(n *gotreesitter.Node) ([][]string, error) {
+	// A block-bodied conflicts arrow's locals must not leak into later
+	// rules; restore the caller's frame when done.
+	saved := imp.envFrame()
+	defer imp.restoreEnvFrame(saved)
+
 	body := imp.extractArrowBody(n)
 	if body == nil {
 		body = n
@@ -845,6 +1020,11 @@ func (imp *jsImporter) extractExternals(n *gotreesitter.Node) ([]*Rule, error) {
 
 // extractStringArray extracts an array of strings (for inline, supertypes).
 func (imp *jsImporter) extractStringArray(n *gotreesitter.Node) []string {
+	// A block-bodied arrow's locals must not leak into later rules;
+	// restore the caller's frame when done.
+	saved := imp.envFrame()
+	defer imp.restoreEnvFrame(saved)
+
 	body := imp.extractArrowBody(n)
 	if body == nil {
 		body = n
@@ -867,6 +1047,11 @@ func (imp *jsImporter) extractStringArray(n *gotreesitter.Node) []string {
 
 // extractWordRef extracts the word token reference: $ => $.identifier
 func (imp *jsImporter) extractWordRef(n *gotreesitter.Node) string {
+	// A block-bodied word arrow's locals must not leak into later rules;
+	// restore the caller's frame when done.
+	saved := imp.envFrame()
+	defer imp.restoreEnvFrame(saved)
+
 	body := imp.extractArrowBody(n)
 	if body == nil {
 		body = n
@@ -910,11 +1095,12 @@ func (imp *jsImporter) extractIntValue(n *gotreesitter.Node) (int, error) {
 	// String precedence values (e.g., prec.left("end", ...)) — resolve via the
 	// grammar's precedences array when available, otherwise treat as 0.
 	if imp.nodeType(n) == "string" || imp.nodeType(n) == "template_string" {
-		name := imp.nodeText(n)
-		if imp.nodeType(n) == "string" {
-			name = imp.extractStringValue(n)
-		} else if len(name) >= 2 {
-			name = name[1 : len(name)-1]
+		name, err := imp.stringLiteralValue(n)
+		if err != nil {
+			return 0, err
+		}
+		if name == "" {
+			return 0, fmt.Errorf("empty precedence name is not supported by this importer")
 		}
 		if imp.namedPrecs != nil {
 			if v, ok := imp.namedPrecs[name]; ok {
@@ -927,16 +1113,40 @@ func (imp *jsImporter) extractIntValue(n *gotreesitter.Node) (int, error) {
 	return 0, fmt.Errorf("expected integer, got %q", text)
 }
 
-// extractRegexPattern extracts the pattern from a regex literal /pattern/flags.
-func (imp *jsImporter) extractRegexPattern(n *gotreesitter.Node) string {
+// extractRegexLiteral extracts the pattern and flags from a regex literal
+// /pattern/flags. The closing delimiter is located with a scanner that is
+// aware of escaping and character classes. Flags are passed through as
+// written, matching the JSON importer (PatFlags(val, node.Flags) in
+// import_grammarjson.go), so a grammar that imports from grammar.json does
+// not fail from grammar.js. An i flag remains in the returned flags
+// (it is not folded into the pattern here), exactly as before.
+func (imp *jsImporter) extractRegexLiteral(n *gotreesitter.Node) (string, string, error) {
 	text := imp.nodeText(n)
-	if len(text) >= 2 && text[0] == '/' {
-		end := strings.LastIndex(text, "/")
-		if end > 0 {
-			return text[1:end]
+	if len(text) < 2 || text[0] != '/' {
+		return "", "", fmt.Errorf("malformed regex literal %q", truncate(text, 80))
+	}
+	inClass := false
+	escaped := false
+	for i := 1; i < len(text); i++ {
+		c := text[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		switch c {
+		case '\\':
+			escaped = true
+		case '[':
+			inClass = true
+		case ']':
+			inClass = false
+		case '/':
+			if !inClass {
+				return text[1:i], text[i+1:], nil
+			}
 		}
 	}
-	return text
+	return "", "", fmt.Errorf("malformed regex literal %q", truncate(text, 80))
 }
 
 func truncate(s string, n int) string {
@@ -1113,6 +1323,9 @@ func (imp *jsImporter) resolveTemplateString(n *gotreesitter.Node, subst map[str
 // `opLeft = ($, key) => $[`_op_left_${key}`]`). Anything else is an error,
 // so an unrecognized shape fails loudly rather than silently misresolving.
 func (imp *jsImporter) resolveMapSymbol(n *gotreesitter.Node, subst map[string]string) (*Rule, error) {
+	if err := imp.chargeExpansionWork("map symbol"); err != nil {
+		return nil, err
+	}
 	switch imp.nodeType(n) {
 	case "subscript_expression":
 		obj := n.ChildByFieldName("object", imp.lang)
@@ -1147,6 +1360,17 @@ func (imp *jsImporter) resolveMapSymbol(n *gotreesitter.Node, subst map[string]s
 				newSubst[p] = v
 			}
 		}
+		// Arguments were resolved in the caller's subst above; enter the
+		// mapped helper in its own environment frame before
+		// extracting its body, which may collect local consts.
+		exit, err := imp.enterExpansion("mapped helper", imp.nodeText(fn), helper)
+		if err != nil {
+			return nil, err
+		}
+		defer exit()
+		saved := imp.envFrame()
+		defer imp.restoreEnvFrame(saved)
+		imp.localConsts = nil
 		body := imp.extractArrowBody(helper)
 		if body == nil {
 			return nil, fmt.Errorf("helper %q has no expression body", imp.nodeText(fn))
@@ -1162,6 +1386,10 @@ func (imp *jsImporter) resolveMapSymbol(n *gotreesitter.Node, subst map[string]s
 // element (the only spread shape supported inside externals/extras arrays)
 // into the list of Rules its map produces, one per ARRAY element.
 func (imp *jsImporter) resolveSpreadMapSymbols(spread *gotreesitter.Node) ([]*Rule, error) {
+	// Extracting the callback body may collect local consts; restore the
+	// caller's environment when the spread is done.
+	saved := imp.envFrame()
+	defer imp.restoreEnvFrame(saved)
 	call := imp.firstNamedChildWithoutComments(spread)
 	if call == nil || imp.nodeType(call) != "call_expression" {
 		return nil, fmt.Errorf("unsupported spread element: %s", truncate(imp.nodeText(spread), 80))
@@ -1227,41 +1455,52 @@ func (imp *jsImporter) inlineHelperCall(funcName string, argNodes []*gotreesitte
 	if !ok {
 		funcNode = imp.arrowConstHelpers[funcName]
 	}
+	if funcNode == nil {
+		return nil, fmt.Errorf("helper %s: not found", funcName)
+	}
 
 	// Get parameter names.
 	params := imp.getHelperParams(funcNode)
 
-	// Convert arguments using the current context.
+	// Convert arguments in the caller's environment, before the callee is
+	// marked active, so finite nested calls such as id(id('x')) expand.
 	args, err := imp.convertRuleArgs(argNodes)
 	if err != nil {
 		return nil, fmt.Errorf("helper %s args: %w", funcName, err)
 	}
 
-	// Save and set parameter substitutions.
-	oldSubst := imp.paramSubst
-	imp.paramSubst = make(map[string]*Rule)
-	// Carry forward existing substitutions for nested helpers.
-	for k, v := range oldSubst {
-		imp.paramSubst[k] = v
+	exit, err := imp.enterExpansion("helper", funcName, funcNode)
+	if err != nil {
+		return nil, err
 	}
+	defer exit()
+
+	// Install the callee frame (parameters plus its own locals) and restore
+	// the caller's frame on every return path. The frame is installed
+	// before getHelperBody because extracting a block body collects the
+	// helper's local consts. A top-level helper does not capture the
+	// caller's locals or parameter substitutions.
+	saved := imp.envFrame()
+	defer imp.restoreEnvFrame(saved)
+	imp.paramSubst = make(map[string]*Rule, len(params))
 	for i, p := range params {
 		if i < len(args) {
 			imp.paramSubst[p] = args[i]
 		}
 	}
+	imp.localConsts = nil
 
 	// Get the function body's return expression.
 	body := imp.getHelperBody(funcNode)
 	if body == nil {
-		imp.paramSubst = oldSubst
 		return nil, fmt.Errorf("helper %s: could not find return expression", funcName)
 	}
 
 	result, err := imp.convertRuleExpr(body)
-
-	// Restore.
-	imp.paramSubst = oldSubst
-	return result, err
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // getHelperParams extracts parameter names from a function_declaration or an
@@ -1290,6 +1529,9 @@ func (imp *jsImporter) getHelperBody(funcNode *gotreesitter.Node) *gotreesitter.
 	body := funcNode.ChildByFieldName("body", imp.lang)
 	if body == nil {
 		return nil
+	}
+	if imp.nodeType(body) == "statement_block" {
+		imp.collectLocalConsts(body)
 	}
 	return imp.findReturnExpr(body)
 }
@@ -1329,10 +1571,84 @@ func (imp *jsImporter) collectLocalConsts(block *gotreesitter.Node) {
 	}
 }
 
+// jsSkipLineContinuationsAt returns the first index at or after pos
+// that does not start a line continuation, skipping any number of them.
+// A line continuation is a backslash followed by LF, CR, CRLF, U+2028
+// or U+2029; it produces nothing.
+func jsSkipLineContinuationsAt(s string, pos int) int {
+	for pos+1 < len(s) && s[pos] == '\\' {
+		switch s[pos+1] {
+		case '\n':
+			pos += 2
+		case '\r':
+			pos += 2
+			if pos < len(s) && s[pos] == '\n' {
+				pos++
+			}
+		default:
+			if strings.HasPrefix(s[pos+1:], "\u2028") || strings.HasPrefix(s[pos+1:], "\u2029") {
+				pos += 4
+			} else {
+				return pos
+			}
+		}
+	}
+	return pos
+}
+
+// jsLowSurrogateEscapeAt reports whether s[pos:] begins with a
+// low-surrogate escape (after skipping any line continuations), either
+// \uDC00-\uDFFF or the braced form
+// \u{DC00}... (any number of hex digits, leading zeros allowed). It
+// returns the surrogate value and the length in bytes from pos to the
+// end of the escape, including any skipped line continuations (they
+// produce nothing, so the code units end up adjacent, as in Node).
+func jsLowSurrogateEscapeAt(s string, pos int) (uint64, int, bool) {
+	start := pos
+	pos = jsSkipLineContinuationsAt(s, pos)
+	if pos+1 >= len(s) || s[pos] != '\\' || s[pos+1] != 'u' {
+		return 0, 0, false
+	}
+	if pos+2 < len(s) && s[pos+2] == '{' {
+		end := strings.IndexByte(s[pos+3:], '}')
+		if end < 1 {
+			return 0, 0, false
+		}
+		v, err := strconv.ParseUint(s[pos+3:pos+3+end], 16, 32)
+		if err != nil || v < 0xDC00 || v > 0xDFFF {
+			return 0, 0, false
+		}
+		return v, pos - start + end + 4, true
+	}
+	if pos+5 >= len(s) {
+		return 0, 0, false
+	}
+	v, err := strconv.ParseUint(s[pos+2:pos+6], 16, 16)
+	if err != nil || v < 0xDC00 || v > 0xDFFF {
+		return 0, 0, false
+	}
+	return v, pos - start + 6, true
+}
+
 // decodeJSStringEscapes decodes the JavaScript escape sequences in the body
-// of a string or template literal: \n, \r, \t, \\, \`, \$, \', \", \0,
-// \xHH, \uHHHH and \u{H...}. Any other escape, or a malformed hex escape,
-// keeps the character after the backslash.
+// of a string or template literal, following the ECMAScript "String
+// Literals" rules: the single-character escapes \b, \t, \n, \v, \f, \r,
+// \", \', \\ (and \`, \$ in template literals), \0 when not followed by a
+// decimal digit, \xHH, \uHHHH and \u{H...} (any number of hex digits, value at
+// most U+10FFFF; leading zeros are allowed); a high surrogate \uD800-\uDBFF
+// directly followed (after any line continuations, which produce
+// nothing) by a low surrogate escape in either form combines
+// into one code point, and a lone surrogate becomes U+FFFD; a backslash
+// before LF, CR, CRLF, U+2028 or
+// U+2029 is a line continuation and produces nothing. Any other escaped
+// character stands for itself (NonEscapeCharacter). This function cannot
+// tell a quoted string from a template literal, so legacy octal escapes
+// (\1-\7, \0 followed by a digit; errors in strict mode and in template
+// literals) are decoded to their values here too, as they are valid in the
+// sloppy-mode quoted strings of a grammar.js run by Node. The function
+// returns only a string and cannot report an error, so a malformed \x or
+// \u escape keeps the previous behaviour: the 'x'/'u' itself is written
+// and the following characters are then processed literally.
 func decodeJSStringEscapes(s string) string {
 	if !strings.Contains(s, `\`) {
 		return s
@@ -1344,16 +1660,57 @@ func decodeJSStringEscapes(s string) string {
 			b.WriteByte(s[i])
 			continue
 		}
+		// Line continuation: a backslash followed by a line terminator
+		// (LF, CR, CRLF, U+2028 or U+2029) produces nothing.
+		switch s[i+1] {
+		case '\n':
+			i++
+			continue
+		case '\r':
+			i++
+			if i+1 < len(s) && s[i+1] == '\n' {
+				i++
+			}
+			continue
+		}
+		if strings.HasPrefix(s[i+1:], "\u2028") || strings.HasPrefix(s[i+1:], "\u2029") {
+			i += 3
+			continue
+		}
 		i++
 		switch c := s[i]; c {
+		case 'b':
+			b.WriteByte('\b')
+		case 'f':
+			b.WriteByte('\f')
 		case 'n':
 			b.WriteByte('\n')
 		case 'r':
 			b.WriteByte('\r')
 		case 't':
 			b.WriteByte('\t')
-		case '0':
-			b.WriteByte(0)
+		case 'v':
+			b.WriteByte('\v')
+		case '0', '1', '2', '3', '4', '5', '6', '7':
+			// Legacy octal escape, valid in sloppy-mode quoted strings
+			// (grammar.js runs as a sloppy script). This function cannot
+			// tell a quoted string from a template literal, so it decodes
+			// it there too, where ECMAScript would reject it. Up to three
+			// octal digits are consumed when the first digit is at most
+			// '3', otherwise up to two; a '0' not followed by an octal
+			// digit (including before '8'/'9') is NUL.
+			maxDigits := 2
+			if c <= '3' {
+				maxDigits = 3
+			}
+			value := int(c - '0')
+			for digits := 1; digits < maxDigits && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '7'; digits++ {
+				i++
+				value = value*8 + int(s[i]-'0')
+			}
+			b.WriteRune(rune(value))
+		case '8', '9':
+			b.WriteByte(c)
 		case 'x':
 			if i+2 < len(s) {
 				if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
@@ -1365,24 +1722,63 @@ func decodeJSStringEscapes(s string) string {
 			b.WriteByte(c)
 		case 'u':
 			if i+1 < len(s) && s[i+1] == '{' {
-				if end := strings.IndexByte(s[i+2:], '}'); end > 0 {
+				// Any number of hex digits is allowed, leading
+				// zeros included (\u{0000041} is "A"); only the
+				// value is bounded.
+				if end := strings.IndexByte(s[i+2:], '}'); end >= 1 {
 					if v, err := strconv.ParseUint(s[i+2:i+2+end], 16, 32); err == nil && v <= 0x10FFFF {
-						b.WriteRune(rune(v))
+						switch {
+						case v >= 0xD800 && v <= 0xDBFF:
+							// High surrogate written with braces:
+							// pair with a following low-surrogate
+							// escape in either form.
+							if lo, adv, ok := jsLowSurrogateEscapeAt(s, i+3+end); ok {
+								b.WriteRune(rune(0x10000 + ((v - 0xD800) << 10) + (lo - 0xDC00)))
+								i += 2 + end + adv
+								continue
+							}
+							b.WriteRune('\uFFFD')
+						case v >= 0xDC00 && v <= 0xDFFF:
+							b.WriteRune('\uFFFD')
+						default:
+							b.WriteRune(rune(v))
+						}
 						i += 2 + end
 						continue
 					}
 				}
 			} else if i+4 < len(s) {
 				if v, err := strconv.ParseUint(s[i+1:i+5], 16, 16); err == nil {
-					b.WriteRune(rune(v))
+					switch {
+					case v >= 0xD800 && v <= 0xDBFF:
+						// High surrogate: combine with a directly
+						// following low-surrogate \u escape in
+						// either form, if any; otherwise it is
+						// lone and becomes U+FFFD.
+						if lo, adv, ok := jsLowSurrogateEscapeAt(s, i+5); ok {
+							b.WriteRune(rune(0x10000 + ((v - 0xD800) << 10) + (lo - 0xDC00)))
+							i += 4 + adv
+							continue
+						}
+						b.WriteRune('\uFFFD')
+					case v >= 0xDC00 && v <= 0xDFFF:
+						b.WriteRune('\uFFFD')
+					default:
+						b.WriteRune(rune(v))
+					}
 					i += 4
 					continue
 				}
 			}
 			b.WriteByte(c)
+		case '"', '\'', '\\', '`', '$':
+			// \", \', \\ and, in template literals, \` and \$ stand for
+			// the character itself.
+			b.WriteByte(c)
 		default:
-			// \\, \`, \$, \', \" and any unknown escape keep the
-			// character after the backslash.
+			// NonEscapeCharacter: any other escaped character is that
+			// character itself. A multi-byte character keeps its
+			// remaining bytes on the following iterations.
 			b.WriteByte(c)
 		}
 	}
