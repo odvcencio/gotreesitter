@@ -5,6 +5,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HARNESS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
+# Pure-Go synthetic benchmarks live in the bench package, not the root.
+# The CGo arm below stays in the harness module (`go test .` there).
+GO_PACKAGE="./roottest/bench"
+
 RUNS="${RUNS:-5}"
 SIZES="${SIZES:-500 2000 10000}"
 OUT_DIR="${OUT_DIR:-$HARNESS_DIR/reports}"
@@ -13,9 +17,6 @@ RUN_DIR="$OUT_DIR/claim-suite-$STAMP"
 RAW_DIR="$RUN_DIR/raw"
 DATA_TSV="$RUN_DIR/data.tsv"
 REPORT_MD="$RUN_DIR/report.md"
-
-mkdir -p "$RAW_DIR"
-printf "size\tengine\tmetric\tns_op\n" >"$DATA_TSV"
 
 calc_full_iters() {
   local size="$1"
@@ -68,6 +69,52 @@ record_value() {
   printf "%s\t%s\t%s\t%s\n" "$size" "$engine" "$metric" "$value" >>"$DATA_TSV"
 }
 
+require_positive_bench_rows() {
+  local file="$1" label="$2"
+  shift 2
+  if [[ ! -s "$file" ]]; then
+    echo "missing benchmark output: $label output $file is empty (expected: $*)" >&2
+    exit 1
+  fi
+  local bench value
+  for bench in "$@"; do
+    value="$(parse_go_bench_ns "$file" "$bench")"
+    if [[ -z "$value" ]]; then
+      echo "missing benchmark row: $label $bench in $file" >&2
+      exit 1
+    fi
+    if ! awk -v v="$value" 'BEGIN { exit !(v + 0 > 0) }'; then
+      echo "non-positive benchmark measurement: $label $bench ns/op=$value in $file" >&2
+      exit 1
+    fi
+  done
+}
+
+require_positive_pure_c_rows() {
+  local file="$1"
+  shift
+  if [[ ! -s "$file" ]]; then
+    echo "missing benchmark output: pure_c output $file is empty (expected: $*)" >&2
+    exit 1
+  fi
+  local key value
+  for key in "$@"; do
+    value="$(parse_pure_c_ns "$file" "$key")"
+    if [[ -z "$value" ]]; then
+      echo "missing benchmark row: pure_c $key in $file" >&2
+      exit 1
+    fi
+    if ! awk -v v="$value" 'BEGIN { exit !(v + 0 > 0) }'; then
+      echo "non-positive benchmark measurement: pure_c $key=$value in $file" >&2
+      exit 1
+    fi
+  done
+}
+
+main() {
+mkdir -p "$RAW_DIR"
+printf "size\tengine\tmetric\tns_op\n" >"$DATA_TSV"
+
 echo "claim suite output: $RUN_DIR"
 echo "runs=$RUNS sizes=$SIZES"
 
@@ -91,23 +138,47 @@ for size in $SIZES; do
     cgo_file="$RAW_DIR/cgo_${size}_run${run}.txt"
     pure_c_file="$RAW_DIR/purec_${size}_run${run}.txt"
 
-    (
+    if ! (
       cd "$REPO_ROOT"
       GOT_BENCH_FUNC_COUNT="$size" \
-        go test . -run '^$' \
+        go test "$GO_PACKAGE" -run '^$' \
           -bench '^(BenchmarkGoParseFull|BenchmarkGoParseIncrementalSingleByteEdit|BenchmarkGoParseIncrementalRandomSingleByteEdit|BenchmarkGoParseIncrementalNoEdit)$' \
           -benchmem -count=1
-    ) >"$go_file"
+    ) >"$go_file"; then
+      echo "pure-Go benchmark command failed: size=$size package=$GO_PACKAGE" >&2
+      exit 1
+    fi
+    require_positive_bench_rows "$go_file" "gotreesitter size=$size" \
+      "BenchmarkGoParseFull" \
+      "BenchmarkGoParseIncrementalSingleByteEdit" \
+      "BenchmarkGoParseIncrementalRandomSingleByteEdit" \
+      "BenchmarkGoParseIncrementalNoEdit"
 
-    (
+    if ! (
       cd "$HARNESS_DIR"
       GOT_BENCH_FUNC_COUNT="$size" \
         go test . -run '^$' -tags treesitter_c_bench \
           -bench '^(BenchmarkCTreeSitterGoParseFull|BenchmarkCTreeSitterGoParseIncrementalSingleByteEdit|BenchmarkCTreeSitterGoParseIncrementalRandomSingleByteEdit|BenchmarkCTreeSitterGoParseIncrementalNoEdit)$' \
           -benchmem -count=1
-    ) >"$cgo_file"
+    ) >"$cgo_file"; then
+      echo "cgo benchmark command failed: size=$size" >&2
+      exit 1
+    fi
+    require_positive_bench_rows "$cgo_file" "cgo size=$size" \
+      "BenchmarkCTreeSitterGoParseFull" \
+      "BenchmarkCTreeSitterGoParseIncrementalSingleByteEdit" \
+      "BenchmarkCTreeSitterGoParseIncrementalRandomSingleByteEdit" \
+      "BenchmarkCTreeSitterGoParseIncrementalNoEdit"
 
-    "$SCRIPT_DIR/run_go_benchmark.sh" "$size" "$full_iters" "$inc_iters" >"$pure_c_file"
+    if ! "$SCRIPT_DIR/run_go_benchmark.sh" "$size" "$full_iters" "$inc_iters" >"$pure_c_file"; then
+      echo "pure-C benchmark command failed: size=$size" >&2
+      exit 1
+    fi
+    require_positive_pure_c_rows "$pure_c_file" \
+      "pure_c_full_ns_op" \
+      "pure_c_inc_edit_ns_op" \
+      "pure_c_inc_edit_random_ns_op" \
+      "pure_c_inc_noedit_ns_op"
 
     record_value "$size" "gotreesitter" "full" "$(parse_go_bench_ns "$go_file" "BenchmarkGoParseFull")"
     record_value "$size" "gotreesitter" "inc_edit" "$(parse_go_bench_ns "$go_file" "BenchmarkGoParseIncrementalSingleByteEdit")"
@@ -201,3 +272,8 @@ done
 } >"$REPORT_MD"
 
 echo "report: $REPORT_MD"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi
