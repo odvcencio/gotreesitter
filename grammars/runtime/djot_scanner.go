@@ -731,9 +731,7 @@ func djotCountBlocks(s *djotScannerState, bt djotBlockType) uint8 {
 func djotCloseBlocks(s *djotScannerState, lexer *gotreesitter.ExternalLexer, count int) {
 	if len(s.openBlocks) > 0 {
 		djotRemoveBlock(s)
-		if count > 1 {
-			s.blocksToClose = s.blocksToClose + uint8(count) - 1
-		}
+		s.blocksToClose = s.blocksToClose + uint8(count) - 1 // C/src/scanner.c:490-515
 	}
 	djotSetResult(s, lexer, djotTokBlockClose)
 }
@@ -1239,7 +1237,8 @@ func djotScanOrderedListType(s *djotScannerState, lexer *gotreesitter.ExternalLe
 	var scannedUpperAlpha uint8
 
 	for !scanmode.AtEOF(lexer) {
-		c := lexer.Lookahead()
+		// C/src/scanner.c:1020: char c = lexer->lookahead keeps the low 8 bits; the ASCII class checks give the same answer for signed and unsigned char.
+		c := rune(int8(scanmode.CLookahead(lexer)))
 
 		if canBeDecimal {
 			if djotMatchesOrderedList(djotDecimal, c) {

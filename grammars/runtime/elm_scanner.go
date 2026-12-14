@@ -551,7 +551,11 @@ func elmIsSpace(lexer *gotreesitter.ExternalLexer) bool {
 	return ch == ' ' || ch == '\r' || ch == '\n'
 }
 
-// elmScanBlockComment mirrors C/src/scanner.c:123-154 (scan_block_comment).
+// elmScanBlockComment mirrors C/src/scanner.c:123-154 (scan_block_comment),
+// with the recursive call on a nested '{' iterated as a depth counter
+// instead (C/src/scanner.c:123-154,340-355). Each would-be recursive entry
+// still calls MarkEnd, and a '{' not followed by '-' still only consumes
+// the '{' before the enclosing scan continues.
 func elmScanBlockComment(lexer *gotreesitter.ExternalLexer) bool {
 	lexer.MarkEnd()
 	if lexer.Lookahead() != '{' {
@@ -562,15 +566,24 @@ func elmScanBlockComment(lexer *gotreesitter.ExternalLexer) bool {
 		return false
 	}
 	lexer.Advance(false)
+	depth := 1
 	for lexer.Lookahead() != 0 {
 		switch lexer.Lookahead() {
 		case '{':
-			elmScanBlockComment(lexer)
+			lexer.MarkEnd()
+			lexer.Advance(false)
+			if lexer.Lookahead() == '-' {
+				lexer.Advance(false)
+				depth++
+			}
 		case '-':
 			lexer.Advance(false)
 			if lexer.Lookahead() == '}' {
 				lexer.Advance(false)
-				return true
+				depth--
+				if depth == 0 {
+					return true
+				}
 			}
 		default:
 			lexer.Advance(false)
