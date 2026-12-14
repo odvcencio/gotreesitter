@@ -4423,9 +4423,13 @@ func flattenRule2Under(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int, 
 			altIncludesBlankChoice := false
 			altHasInnerPrec := false
 			altPrecInline := false
+			blankDyn := 0
 			for _, elem := range alt {
 				if elem.blank {
 					altIncludesBlankChoice = true
+					if dynPrec == 0 && absInt(elem.dynPrec) > absInt(blankDyn) {
+						blankDyn = elem.dynPrec
+					}
 					continue
 				}
 				if elem.hasPrec || elem.assoc != AssocNone {
@@ -4461,10 +4465,23 @@ func flattenRule2Under(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int, 
 				altAssoc = AssocNone
 			}
 			if !altHasPrec && altPrec == 0 && altAssoc == AssocNone && altDyn == 0 {
-				altPrec, altAssoc, altDyn, altHasPrec, altPrecIsNamed = scanInnerPrec(inner)
+				// The whole-rule scan supplies static precedence and
+				// associativity only. A dynamic precedence belongs to the
+				// alternatives that pass through its wrapper, and the loop
+				// above has read those. Taking it from the whole rule gave
+				// one choice arm's prec.dynamic to its sibling arms.
+				altPrec, altAssoc, _, altHasPrec, altPrecIsNamed = scanInnerPrec(inner)
 				if altHasPrec || altAssoc != AssocNone {
 					altPrecInline = true
 				}
+			}
+			// A prec.dynamic wrapper around a choice also covers the arm
+			// that expands to nothing. Read it after the blank-arm reset and
+			// the whole-rule scan so that it changes no static field, and
+			// keep the value of larger magnitude, as tree-sitter does
+			// (flatten_grammar.rs: fn apply).
+			if absInt(blankDyn) > absInt(altDyn) {
+				altDyn = blankDyn
 			}
 
 			prod := Production{
@@ -6568,6 +6585,8 @@ func applyHiddenRenames(r *Rule, renames map[string]string) *Rule {
 // scanInnerPrec walks a rule tree looking for prec wrappers inside seq elements.
 // In tree-sitter, prec.left(N, $.symbol) inside a seq propagates the precedence
 // to the containing production. Returns the last (rightmost) prec/assoc/dynPrec found.
+// flattenRule2 ignores dynPrec: a dynamic precedence belongs only to the
+// alternatives that pass through its wrapper.
 func scanInnerPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool, precIsNamed bool) {
 	if r == nil {
 		return 0, AssocNone, 0, false, false
@@ -6604,6 +6623,13 @@ func scanInnerPrec(r *Rule) (prec int, assoc Assoc, dynPrec int, hasPrec bool, p
 		}
 	}
 	return
+}
+
+func absInt(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
 }
 
 // unwrapPrec strips precedence/associativity wrappers from a rule.

@@ -94,9 +94,8 @@ The last hunk mirrors `tree-sitter/tree-sitter-go#202` and
 `applyGoNewExpressionArguments`. It accepts Go 1.26 expressions such as
 `new(42)` while preferring a type when both readings are possible. That
 upstream pull request was still open when checked on 14 December 2026, so
-this hunk carries a grammar change ahead of upstream. `GoGrammar()`, the
-older recipe, does not carry the rule (see `applyGoNewExpressionArguments`).
-Remove that hunk when the pinned grammar handles these expressions itself.
+this hunk carries a grammar change ahead of upstream. Remove that hunk when
+the pinned grammar handles these expressions itself.
 
 The upstream pull requests `tree-sitter/tree-sitter-go#205` and
 `tree-sitter/tree-sitter-go#206` were also open and not merged on
