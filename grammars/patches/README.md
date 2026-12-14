@@ -90,6 +90,10 @@ headers accept a semicolon without a preceding simple statement. Remove this
 diff when the Go pin accepts empty initializers in all three headers and
 still requires an `if` condition.
 
+Both upstream pull requests were open and not merged on 14 December 2026, so
+this repository carries both changes ahead of upstream, and the committed
+patch equals the pinned `grammar.js` plus only these changes.
+
 `tree-sitter-make-function-variables.patch` accepts bare variable references
 whose names also name builtin functions, such as `$(file)`, `${dir}` and
 `$(foreach file,files,$(file))`. It aliases the existing function-name tokens

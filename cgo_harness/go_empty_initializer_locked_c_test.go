@@ -20,15 +20,16 @@ func TestGoEmptyInitializersLockedCParity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			const prefix = "package main\n\nfunc f(x bool, v interface{}) {\n\t"
 			const suffix = " {\n\t}\n}\n"
-			checkGoStatementEdit(t, []byte(prefix+tc.before+suffix), []byte(prefix+tc.after+suffix))
+			checkGoEmptyInitializerEdit(t, []byte(prefix+tc.before+suffix), []byte(prefix+tc.after+suffix))
 		})
 	}
 }
 
-func checkGoStatementEdit(t *testing.T, before, after []byte) {
+func checkGoEmptyInitializerEdit(t *testing.T, before, after []byte) {
 	t.Helper()
 	lang, oracle := ccoreLanguages(t, "go")
 	parser := gts.NewParser(lang)
+	parser.SetTimeoutMicros(5_000_000)
 	cp := sitter.NewParser()
 	defer cp.Close()
 	if err := cp.SetLanguage(oracle); err != nil {
@@ -66,4 +67,30 @@ func checkGoStatementEdit(t *testing.T, before, after []byte) {
 	}
 	defer cNext.Close()
 	assertLockedCTreeExact(t, "incremental", next, lang, cNext)
+}
+
+func TestGoEmptyInitializersLockedCFreshEdges(t *testing.T) {
+	lang, oracle := ccoreLanguages(t, "go")
+	parser := gts.NewParser(lang)
+	parser.SetTimeoutMicros(5_000_000)
+
+	for _, tc := range []struct{ name, src string }{
+		{"empty_input", ""},
+		{"no_final_newline_if", "package main\nfunc f(x bool) { if ; x {} }"},
+		{"no_final_newline_switch", "package main\nfunc f(x int) { switch ; x {} }"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := []byte(tc.src)
+			tree, err := parser.Parse(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tree.Release()
+			cTree := compactT3ParseC(t, oracle, src)
+			defer cTree.Close()
+			// Empty input and sources without a final newline must match
+			// locked C exactly, errors included.
+			assertLockedCTreeExactWithErrors(t, tc.name, tree, lang, cTree)
+		})
+	}
 }

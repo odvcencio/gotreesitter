@@ -46,6 +46,11 @@ versioning.
   ([#2070](https://github.com/odvcencio/gotreesitter/pull/2070)).
 - Lua patterns in `#lua-match?`: a class range that ends in a non-ASCII character and is followed by `-` and another class character (for example `[a-ã-à]`) returns an error instead of matching a different set. Ranges such as `[a-ã]` and `[a-zà-ÿ]` are unchanged
   ([#2074](https://github.com/odvcencio/gotreesitter/pull/2074)).
+- `grammargen.ImportGrammarJSON` and `ImportGrammarJS` select C-compatible
+  parse actions for a grammar named `go`, so an imported Go grammar gives
+  `type_identifier` for the type argument of `new(T)` and `make(T, n)`, as
+  the C parser does; shipped blobs do not change
+  ([#2066](https://github.com/odvcencio/gotreesitter/pull/2066)).
 
 ### Fixed
 
@@ -94,6 +99,12 @@ versioning.
 - Case-insensitive pattern flags are kept through grammar.json import and
   export; Java number literals split at underscores as the pinned grammar
   does ([#2004](https://github.com/odvcencio/gotreesitter/pull/2004)).
+- The Go grammar accepts an empty initializer in `if` and `switch` headers,
+  such as `if ; x {}` and `switch ; v.(type) {}`, which Go allows and the
+  pinned grammar rejected; the change mirrors the open upstream pull request
+  tree-sitter/tree-sitter-go#205 and the Go blob and its certificate are
+  regenerated
+  ([#2066](https://github.com/odvcencio/gotreesitter/pull/2066)).
 
 ## [1.0.0-rc.3] - 2026-12-06
 
