@@ -220,17 +220,21 @@ source_child_status() {
   case "$status" in pass|na) printf '%s' "$status" ;; *) printf '%s' invalid ;; esac
 }
 
-# rss_prepare_verdict <prepare log> <source file>: prints "status<TAB>reason".
-# Pass only when the prepare step printed GRADRSSPREP status=pass and wrote a
-# non-empty source file. A GRADRSS status=na line from the prepare step is n/a
-# with its reason; anything else is a failure.
+# rss_prepare_verdict <prepare log> <source file> <exit status>: prints "status<TAB>reason".
+# Pass only when the exit status is 0, the prepare step printed GRADRSSPREP
+# status=pass and wrote a non-empty source file. A GRADRSS status=na line
+# from the prepare step is n/a with its reason only when the exit status
+# is 0; anything else is a failure.
 rss_prepare_verdict() {
-  local log=$1 file=$2 line reason
-  if grep -aq '^GRADRSSPREP status=pass' "$log" 2>/dev/null && [ -s "$file" ]; then printf 'pass\t\n'; return; fi
-  line=$(grep -a '^GRADRSS ' "$log" 2>/dev/null | tail -n 1)
-  reason=$(rss_child_na "$line" || true)
-  if [ -n "$reason" ]; then printf 'na\t%s\n' "$reason"; return; fi
-  printf 'fail\tprepare step failed\n'
+  local log=$1 file=$2 rc=${3:-} line reason tail
+  if [ "$rc" = 0 ] && grep -aq '^GRADRSSPREP status=pass' "$log" 2>/dev/null && [ -s "$file" ]; then printf 'pass\t\n'; return; fi
+  if [ "$rc" = 0 ]; then
+    line=$(grep -a '^GRADRSS ' "$log" 2>/dev/null | tail -n 1)
+    reason=$(rss_child_na "$line" || true)
+    if [ -n "$reason" ]; then printf 'na\t%s\n' "$reason"; return; fi
+  fi
+  tail=$(tail -n 2 "$log" 2>/dev/null | tr '\n' ' ' | cut -c1-200)
+  printf 'fail\tprepare step failed: %s\n' "${tail:-no prepare output}"
 }
 
 # median <numbers...>
@@ -399,11 +403,16 @@ if [ "${1:-}" = "--self-test" ]; then
   printf '%s\n' 'GRADRSS arm=route work=edits1000 status=na source="x.c" bytes=3 reason="only 3 clean edits"' >"$d/prep-na.log"
   printf '%s\n' 'FAIL: arm check' 'panic: boom' >"$d/prep-fail.log"
   : >"$d/prep-empty-source"
-  ok "RSS prepare pass" "$(rss_prepare_verdict "$d/prep-pass.log" "$d/prep-source" | cut -f1)" "pass"
-  ok "RSS prepare unavailable" "$(rss_prepare_verdict "$d/prep-na.log" "$d/prep-source-missing" | cut -f1)" "na"
-  ok "RSS prepare unavailable keeps its reason" "$(rss_prepare_verdict "$d/prep-na.log" "$d/prep-source-missing" | cut -f2)" "only 3 clean edits"
-  ok "RSS prepare failure" "$(rss_prepare_verdict "$d/prep-fail.log" "$d/prep-source-missing" | cut -f1)" "fail"
-  ok "RSS prepare empty source file fails" "$(rss_prepare_verdict "$d/prep-pass.log" "$d/prep-empty-source" | cut -f1)" "fail"
+  ok "RSS prepare pass" "$(rss_prepare_verdict "$d/prep-pass.log" "$d/prep-source" 0 | cut -f1)" "pass"
+  ok "RSS prepare unavailable" "$(rss_prepare_verdict "$d/prep-na.log" "$d/prep-source-missing" 0 | cut -f1)" "na"
+  ok "RSS prepare unavailable keeps its reason" "$(rss_prepare_verdict "$d/prep-na.log" "$d/prep-source-missing" 0 | cut -f2)" "only 3 clean edits"
+  ok "RSS prepare unavailable with a non-zero exit fails" "$(rss_prepare_verdict "$d/prep-na.log" "$d/prep-source-missing" 1 | cut -f1)" "fail"
+  ok "RSS prepare pass with a non-zero exit fails" "$(rss_prepare_verdict "$d/prep-pass.log" "$d/prep-source" 1 | cut -f1)" "fail"
+  ok "RSS prepare failure" "$(rss_prepare_verdict "$d/prep-fail.log" "$d/prep-source-missing" 0 | cut -f1)" "fail"
+  ok "RSS prepare empty source file fails" "$(rss_prepare_verdict "$d/prep-pass.log" "$d/prep-empty-source" 0 | cut -f1)" "fail"
+  : >"$d/prep-empty.log"
+  ok "RSS prepare with no output fails with a reason" "$(rss_prepare_verdict "$d/prep-empty.log" "$d/prep-source-missing" 0 | cut -f2-)" "prepare step failed: no prepare output"
+  ok "RSS prepare with a missing log fails with a reason" "$(rss_prepare_verdict "$d/prep-missing.log" "$d/prep-source-missing" 0 | cut -f2-)" "prepare step failed: no prepare output"
   exit "$fails"
 fi
 
@@ -594,7 +603,8 @@ for item in 1 2 3 4 5 6 7 8 9 10 11; do
       source9file="$out/item9-source"
       source_name9=""
       GRAD_RSS_SOURCE_FILE="$source9file" GRAD_RSS_PREPARE=1 GRAD_RSS_EDITS_FILE="$edits9" GRAD_RSS_ARM=route GRAD_RSS_WORK=edits1000 "$hbin" -test.run '^TestGraduationRSSChild$' -test.count=1 -test.v -test.timeout=40m >"$out/item9-prepare.log" 2>&1
-      prep9=$(rss_prepare_verdict "$out/item9-prepare.log" "$source9file")
+      prep_rc=$?
+      prep9=$(rss_prepare_verdict "$out/item9-prepare.log" "$source9file" "$prep_rc")
       case "$(printf '%s' "$prep9" | cut -f1)" in
         pass) export GRAD_RSS_EDITS_FILE="$edits9"; source_name9=$(field "$(grep -a '^GRADRSSPREP ' "$out/item9-prepare.log" | tail -n 1)" source) ;;
         na)
@@ -605,7 +615,7 @@ for item in 1 2 3 4 5 6 7 8 9 10 11; do
           stop_if_needed 9; continue ;;
         *)
           unset GRAD_RSS_EDITS_FILE
-          emit "$lang" 9 fail "runs=$runs source=unavailable bytes=0 baseline=v0.59.0" "prepare step failed: $(tail -n 2 "$out/item9-prepare.log" 2>/dev/null | tr '\n' ' ' | cut -c1-200)"
+          emit "$lang" 9 fail "runs=$runs source=unavailable bytes=0 baseline=v0.59.0" "$(printf '%s' "$prep9" | cut -f2-)"
           stop_if_needed 9; continue ;;
       esac
       for r in $(seq 1 "$runs"); do
