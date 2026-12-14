@@ -133,6 +133,7 @@ func tsSignatureRules() []gts.SignatureRule {
 	for _, name := range []string{"property_identifier", "private_property_identifier"} {
 		for _, node := range []string{"method_definition", "method_signature", "abstract_method_signature"} {
 			row := tsSignature(node, "method", name)
+			row.ModifierNodeTypes = []string{"accessibility_modifier", "static", "abstract", "override_modifier", "async"}
 			row.Ancestors, row.ContainerPath = []string{"class_body"}, owners
 			rules = append(rules, row)
 		}

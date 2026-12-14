@@ -59,7 +59,7 @@ func TestSignatureRulesGateMissingGrammarData(t *testing.T) {
 	if wrappers[len(wrappers)-1].NodeType != "parenthesized_type" {
 		t.Fatal("missing parenthesized receiver type path")
 	}
-	for _, part := range []string{"node", "name", "parameters", "receiver", "parameter node", "parameter field", "base node", "base field", "receiver wrapper node", "receiver wrapper field", "ancestor"} {
+	for _, part := range []string{"node", "name", "parameters", "receiver", "parameter node", "parameter field", "base node", "base field", "receiver wrapper node", "receiver wrapper field", "ancestor", "modifier"} {
 		t.Run(part, func(t *testing.T) {
 			bad := rules[1]
 			bad.Parameters = append([]gts.ParameterRule(nil), bad.Parameters...)
@@ -87,6 +87,8 @@ func TestSignatureRulesGateMissingGrammarData(t *testing.T) {
 				bad.TypeNames[len(bad.TypeNames)-1].Field = "absent"
 			case "ancestor":
 				bad.Ancestors = []string{"absent"}
+			case "modifier":
+				bad.ModifierNodeTypes = []string{"absent"}
 			}
 			if got := gateSignatureRules(entry, []gts.SignatureRule{bad, rules[0]}); len(got) != 1 {
 				t.Fatalf("gate = %#v", got)

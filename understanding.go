@@ -112,10 +112,14 @@ type DefinitionSpan struct {
 // Zero metadata means not applicable and is omitted from JSON.
 type DeclarationFact = declarationfacts.Fact
 
+// ModifierFact holds the source text and byte range of one explicit modifier.
+type ModifierFact = syntaxfacts.ModifierFact
+
 // SignatureFact is an opt-in declared function or method signature. It excludes
 // unbound function literals and function types. Named function values can have
 // grammar-owned binding rows. Container names a method's receiver base
 // type (without pointer or type arguments), or an interface's syntax owner.
+// Modifiers lists the modifiers selected by the grammar in source order.
 type SignatureFact = syntaxfacts.SignatureFact
 
 // ParameterFact holds one name (empty when unnamed), its exact source type and

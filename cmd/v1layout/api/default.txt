@@ -515,6 +515,7 @@ type LexState struct { AcceptToken Symbol AcceptPriority int16 Skip bool AcceptE
 type LexTransition struct { Lo rune Hi rune NextState int Skip bool }
 type Lexer struct { raw engine.Lexer }
 type LookaheadIterator struct { raw engine.LookaheadIterator }
+type ModifierFact = syntaxfacts.ModifierFact
 type Node struct { raw engine.Node }
 type OutlineOwnerRule struct { NodeType string OwnerField string Unwrap []string NameTypes []string }
 type OutlineReport struct { Symbols int OmittedNoName int OmittedDuplicate int OmittedNameConflict int OmittedConflict int OmittedOverlap int OmittedInvalidNameRange int OmittedMultipleDefinitions int OwnerRuleMisses int DeclineReason string Truncated bool TreeHasError bool }

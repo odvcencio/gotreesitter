@@ -146,6 +146,7 @@ func gateSignatureRules(entry LangEntry, candidates []gts.SignatureRule) []gts.S
 			row.Parameters[i].VariadicNodeTypes = append([]string(nil), row.Parameters[i].VariadicNodeTypes...)
 			row.Parameters[i].AnonymousPatterns = append([]string(nil), row.Parameters[i].AnonymousPatterns...)
 		}
+		row.ModifierNodeTypes = append([]string(nil), row.ModifierNodeTypes...)
 		row.TypeWrapperNodeTypes = append([]string(nil), row.TypeWrapperNodeTypes...)
 		row.DelegateNodeTypes = append([]string(nil), row.DelegateNodeTypes...)
 		row.TypeNames = append([]gts.TypeNameRule(nil), row.TypeNames...)

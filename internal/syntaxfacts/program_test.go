@@ -77,6 +77,7 @@ func TestCompileNewSignatureFieldsFailClosed(t *testing.T) {
 		"parent node absent":    func(r *SignatureRule) { r.ParentChildField, r.ParentChildNodeType = "name", "absent" },
 		"variadic wrapper":      func(r *SignatureRule) { r.Parameters[0].VariadicNodeTypes = []string{"absent"} },
 		"anonymous pattern":     func(r *SignatureRule) { r.Parameters[0].AnonymousPatterns = []string{"absent"} },
+		"modifier absent":       func(r *SignatureRule) { r.ModifierNodeTypes = []string{"absent"} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			bad := good
