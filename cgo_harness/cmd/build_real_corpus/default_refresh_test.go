@@ -198,17 +198,8 @@ func TestMaterializationRefresh(t *testing.T) {
 	}
 }
 
-func TestCorpusCommandDeadlineKillsHungProcess(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("sleeper is a shell script")
-	}
-	sleeper := filepath.Join(t.TempDir(), "sleeper.sh")
-	if err := os.WriteFile(sleeper, []byte("#!/bin/sh\nexec sleep 5\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	cmd, ctx := corpusCommandWithWaitDelay(t, 50*time.Millisecond, corpusCommandWaitDelay, sleeper)
-	_, err := cmd.CombinedOutput()
+func requireDeadlineKilledSleeper(t *testing.T, err error, ctx context.Context) {
+	t.Helper()
 	if err == nil {
 		t.Fatal("hung sleeper exited successfully; deadline did not kill it")
 	}
@@ -223,6 +214,20 @@ func TestCorpusCommandDeadlineKillsHungProcess(t *testing.T) {
 	if !ok || !ws.Signaled() {
 		t.Fatalf("sleeper did not start or was not killed by a signal: err=%v sys=%#v", err, exitErr.Sys())
 	}
+}
+
+func TestCorpusCommandDeadlineKillsHungProcess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sleeper is a shell script")
+	}
+	sleeper := filepath.Join(t.TempDir(), "sleeper.sh")
+	if err := os.WriteFile(sleeper, []byte("#!/bin/sh\nexec sleep 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	cmd, ctx := corpusCommandWithWaitDelay(t, 500*time.Millisecond, corpusCommandWaitDelay, sleeper)
+	_, err := cmd.CombinedOutput()
+	requireDeadlineKilledSleeper(t, err, ctx)
 	if elapsed := time.Since(start); elapsed >= 2*time.Second {
 		t.Fatalf("hung sleeper ran for %v; deadline did not kill it promptly: %v", elapsed, err)
 	}
@@ -238,11 +243,9 @@ func TestCorpusCommandDeadlineStopsWaitingForGrandchild(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	cmd, _ := corpusCommandWithWaitDelay(t, 50*time.Millisecond, 200*time.Millisecond, sleeper)
+	cmd, ctx := corpusCommandWithWaitDelay(t, 500*time.Millisecond, 200*time.Millisecond, sleeper)
 	_, err := cmd.CombinedOutput()
-	if err == nil {
-		t.Fatal("hung sleeper exited successfully; deadline did not kill it")
-	}
+	requireDeadlineKilledSleeper(t, err, ctx)
 	if elapsed := time.Since(start); elapsed >= 2*time.Second {
 		t.Fatalf("command waited %v for grandchild holding output pipe; WaitDelay did not stop waiting: %v", elapsed, err)
 	}
