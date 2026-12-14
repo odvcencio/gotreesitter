@@ -34,6 +34,8 @@ type newMakeCorpusEntry struct {
 //   - composite: unambiguous composite types already correct pre-#384; kept as
 //     regression controls (the retag must never disturb them).
 //   - expression: Go 1.26 permits values that cannot be parsed as types.
+//   - invalid-error: not valid Go; the tree must contain an error, as the C
+//     oracle's does (TestGoNewMakeResidualParity compares the full tree).
 var goNewMakeDiffCorpus = []newMakeCorpusEntry{
 	// fixed-residual (this change)
 	{"new(pkg.Type)", "(qualified_type (package_identifier) (type_identifier))", true, "fixed-residual"},

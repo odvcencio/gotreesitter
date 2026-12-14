@@ -86,8 +86,11 @@ without accepting `const ( G = 1 H = 2 )`.
 
 The second hunk mirrors `tree-sitter/tree-sitter-go#202` and
 `applyGoNewExpressionArguments`. It accepts Go 1.26 expressions such as
-`new(42)` while preferring a type when both readings are possible. Remove
-that hunk when the pinned grammar handles these expressions itself.
+`new(42)` while preferring a type when both readings are possible. That
+upstream pull request was still open when checked on 14 December 2026, so
+this hunk carries a grammar change ahead of upstream. `GoGrammar()`, the
+older recipe, does not carry the rule (see `applyGoNewExpressionArguments`).
+Remove that hunk when the pinned grammar handles these expressions itself.
 
 `tree-sitter-make-function-variables.patch` accepts bare variable references
 whose names also name builtin functions, such as `$(file)`, `${dir}` and

@@ -2,11 +2,12 @@
 
 package grammargen
 
-// GoGrammar returns the go grammar.
+// GoGrammar returns the older Go recipe, compiled by grammargen's
+// own table builder. It does not carry the Go 1.26 new(expression)
+// rule; see applyGoNewExpressionArguments.
 func GoGrammar() *Grammar {
 	g := goUpstreamGrammar(false)
 	applyGoMethodTypeParameters(g)
-	applyGoNewExpressionArguments(g)
 	applyGoConstGroupTerminators(g, goTerminator(false))
 	return g
 }
@@ -2738,9 +2739,14 @@ func GoCoreGrammar() *Grammar {
 	return g
 }
 
-// Go 1.26 allows new to point at the value of an expression. Prefer the
-// type reading of ambiguous arguments such as T and pkg.T, as in
-// tree-sitter/tree-sitter-go#202. The grammar shares this list with make.
+// Go 1.26 allows new to take an expression. The rule prefers the type
+// reading of an argument that can be read both ways, such as T, pkg.T
+// and *T, as in tree-sitter/tree-sitter-go#202. It mirrors the second
+// hunk of grammars/patches/tree-sitter-go-syntax.patch, and the grammar
+// shares this list with make. Only GoCoreGrammar applies it. grammargen's
+// own table builder, which GoGrammar uses, gives the dynamic precedence to
+// every production of special_argument_list instead of only to those that
+// start with _type, so both readings tie and new(T) would give identifier.
 func applyGoNewExpressionArguments(g *Grammar) {
 	first := Choice(PrecDynamic(2, Sym("_type")), Sym("_expression"))
 	g.Define("special_argument_list", Seq(
