@@ -104,11 +104,11 @@ func normalizeRows(rows []Row) ([]Row, []Row) {
 			run = singleRun
 		}
 		id := sampleID{run, r.Key.Language, r.Key.Corpus, r.Key.Sample}
+		r.Key.RunID = run
 		if ambiguous[id] {
 			rejected = append(rejected, r)
 			continue
 		}
-		r.Key.RunID = run
 		if h, ok := singleHash[id]; ok {
 			r.Key.SourceSHA256 = h
 		}

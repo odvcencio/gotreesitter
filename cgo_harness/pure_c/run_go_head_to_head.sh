@@ -77,9 +77,13 @@ main() {
   local func_count="${1:-500}"
   local full_iters="${2:-2000}"
   local inc_iters="${3:-20000}"
+  # Install the cleanup trap before either mktemp so a failure creating
+  # the second temp file still removes the first one.
+  go_out_file=""
+  pure_c_out_file=""
+  trap 'for out_file in "$go_out_file" "$pure_c_out_file"; do if [[ -n "$out_file" ]]; then rm -f -- "$out_file"; fi; done' EXIT
   go_out_file="$(mktemp "${TMPDIR:-/tmp}/gts-go-head-to-head.XXXXXX")"
   pure_c_out_file="$(mktemp "${TMPDIR:-/tmp}/gts-pure-c-head-to-head.XXXXXX")"
-  trap 'rm -f -- "$go_out_file" "$pure_c_out_file"' EXIT
 
   echo "== gotreesitter (pure Go) =="
   if ! (
@@ -101,10 +105,13 @@ main() {
 
   echo
   echo "== tree-sitter C runtime (pure C, no cgo) =="
-  if ! "$SCRIPT_DIR/run_go_benchmark.sh" "$func_count" "$full_iters" "$inc_iters" >"$pure_c_out_file"; then
+  # Capture the pure-C exit code so a failure exits with it, not 1.
+  pure_c_status=0
+  "$SCRIPT_DIR/run_go_benchmark.sh" "$func_count" "$full_iters" "$inc_iters" >"$pure_c_out_file" || pure_c_status=$?
+  if [[ "$pure_c_status" -ne 0 ]]; then
     echo "pure-C benchmark command failed (func_count=$func_count)" >&2
     cat -- "$pure_c_out_file" >&2
-    exit 1
+    exit "$pure_c_status"
   fi
   if ! validate_pure_c_bench_output "$pure_c_out_file" \
       "pure_c_full_ns_op" \

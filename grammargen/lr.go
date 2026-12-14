@@ -39,6 +39,50 @@ func packLR0CoreEntry(prodIdx, dot int) lr0CoreEntry {
 	return lr0CoreEntry(uint32(prodIdx) | uint32(dot)<<24)
 }
 
+// maxPackedLR0ProdIdx is the largest production index the 24-bit packed
+// LR(0) core can hold, and maxPackedLR0ProductionCount is the largest
+// production count indexed from zero (indices 0..maxPackedLR0ProdIdx).
+const (
+	maxPackedLR0ProdIdx         = 0x00FFFFFF
+	maxPackedLR0ProductionCount = maxPackedLR0ProdIdx + 1 // 0x01000000
+)
+
+// checkLR0ProductionCountLimit reports an error when productionCount would
+// require a production index above the 24-bit packed LR(0) limit.
+func checkLR0ProductionCountLimit(grammarName string, productionCount int) error {
+	if productionCount > maxPackedLR0ProductionCount {
+		return fmt.Errorf(
+			"grammar %q: production count %d exceeds the packed LR(0) production limit of %d productions (max production index %d); "+
+				"split the grammar into smaller grammars",
+			grammarName, productionCount, maxPackedLR0ProductionCount, maxPackedLR0ProdIdx)
+	}
+	return nil
+}
+
+// validateLRRepresentationLimits rejects productions that LR table
+// construction or assembly cannot represent, before any builder runs.
+// C/parser.h:73-79 defines uint8_t child_count, so a production may have
+// at most 255 right-hand-side symbols. The 24-bit packed index above is a
+// Go generator implementation limit.
+func validateLRRepresentationLimits(ng *NormalizedGrammar) error {
+	if ng == nil {
+		return nil
+	}
+	if err := checkLR0ProductionCountLimit(ng.GrammarName, len(ng.Productions)); err != nil {
+		return err
+	}
+	for _, prod := range ng.Productions {
+		prodName := ""
+		if prod.LHS >= 0 && prod.LHS < len(ng.Symbols) {
+			prodName = ng.Symbols[prod.LHS].Name
+		}
+		if err := checkProductionChildCount(ng.GrammarName, prodName, len(prod.RHS)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (ce lr0CoreEntry) prodIdx() uint32 {
 	return uint32(ce) & 0x00FFFFFF
 }
@@ -398,6 +442,9 @@ func buildLRTablesWithProvenance(ng *NormalizedGrammar) (*LRTables, *lrContext, 
 }
 
 func buildLRTablesInternal(bgCtx context.Context, ng *NormalizedGrammar, trackProvenance bool) (*LRTables, *lrContext, error) {
+	if err := validateLRRepresentationLimits(ng); err != nil {
+		return nil, nil, err
+	}
 	newCtx := func() *lrContext {
 		ctx := &lrContext{
 			bgCtx:           bgCtx,
@@ -3862,9 +3909,6 @@ func resolveActionConflict(lookaheadSym int, actions []lrAction, ng *NormalizedG
 		if shouldKeepExpressionStructInitializerConflict(lookaheadSym, shifts, reduces, ng) {
 			return actions, nil
 		}
-		if preferred, ok := preferredClosureParametersReduce(shifts, reduces, ng); ok {
-			return preferred, nil
-		}
 
 		// Tree-sitter keeps S/R as GLR when the reduce LHS and a shift LHS
 		// are both in the same declared conflict group.
@@ -6236,22 +6280,6 @@ func firstSetIntersectsTargets(firstSet []uint64, targets map[int]bool) bool {
 	return false
 }
 
-func preferredClosureParametersReduce(shifts, reduces []lrAction, ng *NormalizedGrammar) ([]lrAction, bool) {
-	if ng == nil || len(shifts) == 0 || len(reduces) == 0 {
-		return nil, false
-	}
-	var preferred []lrAction
-	for _, reduce := range reduces {
-		if symbolNameMatches(reduce.lhsSym, ng, "closure_parameters") {
-			preferred = append(preferred, reduce)
-		}
-	}
-	if len(preferred) == 0 {
-		return nil, false
-	}
-	return preferred, true
-}
-
 func shouldKeepExpressionStructInitializerConflict(lookaheadSym int, shifts, reduces []lrAction, ng *NormalizedGrammar) bool {
 	if ng == nil || lookaheadSym < 0 || lookaheadSym >= len(ng.Symbols) || ng.Symbols[lookaheadSym].Name != "{" {
 		return false
@@ -8376,7 +8404,7 @@ func isConflictAuxSymbol(sym int, ng *NormalizedGrammar) bool {
 		return false
 	}
 	info := ng.Symbols[sym]
-	return info.GeneratedRepeatAux || strings.Contains(info.Name, "_token")
+	return info.GeneratedRepeatAux || info.GeneratedAux
 }
 
 func (cache *conflictResolutionCache) resolveAuxToParents(sym int, ng *NormalizedGrammar) []int {

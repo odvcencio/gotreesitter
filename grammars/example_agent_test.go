@@ -223,9 +223,8 @@ func Example_parseLimits() {
 	if entry == nil {
 		panic("go registry entry not found")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
-	time.Sleep(time.Millisecond)
 	t2, err := entry.ParseContext(ctx, big) // ctx must be non-nil
 	fmt.Println("context:", t2 != nil, err)
 	if t2 != nil {

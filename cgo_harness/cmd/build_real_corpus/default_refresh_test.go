@@ -1,20 +1,44 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
+
+const corpusCommandTimeout = 2 * time.Minute
+
+const corpusCommandWaitDelay = 10 * time.Second
+
+func corpusCommand(t *testing.T, timeout time.Duration, name string, args ...string) *exec.Cmd {
+	t.Helper()
+	cmd, _ := corpusCommandWithWaitDelay(t, timeout, corpusCommandWaitDelay, name, args...)
+	return cmd
+}
+
+func corpusCommandWithWaitDelay(t *testing.T, timeout, waitDelay time.Duration, name string, args ...string) (*exec.Cmd, context.Context) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = waitDelay
+	return cmd, ctx
+}
 
 func buildCorpusBinary(t *testing.T) string {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "build_real_corpus")
-	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", out, ".")
+	cmd := corpusCommand(t, corpusCommandTimeout, "go", "build", "-buildvcs=false", "-o", out, ".")
 	data, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("go build: %v\n%s", err, data)
@@ -53,7 +77,7 @@ func seedFailedDefaultRefresh(t *testing.T) (outDir, lockPath, tmpDir, oldConten
 
 func runCorpusBinaryDefaultRefresh(t *testing.T, bin, outDir, lockPath, tmpDir string) int {
 	t.Helper()
-	cmd := exec.Command(bin, "-lock", lockPath, "-langs", "go", "-out", outDir)
+	cmd := corpusCommand(t, corpusCommandTimeout, bin, "-lock", lockPath, "-langs", "go", "-out", outDir)
 	cmd.Env = append(os.Environ(), "TMPDIR="+tmpDir)
 	out, err := cmd.CombinedOutput()
 	t.Logf("binary output:\n%s", out)
@@ -135,7 +159,7 @@ func TestCorruptRefresh(t *testing.T) {
 	refreshSource(t, lock)
 	mustWriteText(t, filepath.Join(out, "manifest.json"), "{")
 	t.Setenv("GTS_PARITY_REPO_CACHE", "")
-	cmd := exec.Command(bin, "-lock", lock, "-langs", "go", "-out", out, "-merge-existing")
+	cmd := corpusCommand(t, corpusCommandTimeout, bin, "-lock", lock, "-langs", "go", "-out", out, "-merge-existing")
 	if data, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(data), "load existing manifest") {
 		t.Fatalf("merge %s %v", data, err)
 	}
@@ -160,7 +184,7 @@ func TestMaterializationRefresh(t *testing.T) {
 	if status := gitOutputTest(t, repo, "status", "--porcelain"); status != "" {
 		t.Fatal(status)
 	}
-	cmd := exec.Command(bin, "-lock", lock, "-langs", "go", "-out", out, "-work-dir", work, "-repo-cache", "")
+	cmd := corpusCommand(t, corpusCommandTimeout, bin, "-lock", lock, "-langs", "go", "-out", out, "-work-dir", work, "-repo-cache", "")
 	data, err := cmd.CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.ExitCode() != 2 || !strings.Contains(string(data), `materialize "go" failed`) || !strings.Contains(string(data), "examples/new.go") {
@@ -171,5 +195,58 @@ func TestMaterializationRefresh(t *testing.T) {
 	}
 	if m := readRefreshManifest(t, out); len(m.Entries) != 1 || m.Entries[0].SHA256 != hash || m.Entries[0].SourcePath != "old.go" {
 		t.Fatalf("entries %+v", m.Entries)
+	}
+}
+
+func requireDeadlineKilledSleeper(t *testing.T, err error, ctx context.Context) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("hung sleeper exited successfully; deadline did not kill it")
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("sleeper did not start: %v (context: %v)", err, ctx.Err())
+	}
+	if ctxErr := ctx.Err(); !errors.Is(ctxErr, context.DeadlineExceeded) {
+		t.Fatalf("sleeper did not start or deadline did not act: context error = %v, want %v: %v", ctxErr, context.DeadlineExceeded, err)
+	}
+	ws, ok := exitErr.Sys().(syscall.WaitStatus)
+	if !ok || !ws.Signaled() {
+		t.Fatalf("sleeper did not start or was not killed by a signal: err=%v sys=%#v", err, exitErr.Sys())
+	}
+}
+
+func TestCorpusCommandDeadlineKillsHungProcess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sleeper is a shell script")
+	}
+	sleeper := filepath.Join(t.TempDir(), "sleeper.sh")
+	if err := os.WriteFile(sleeper, []byte("#!/bin/sh\nexec sleep 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	cmd, ctx := corpusCommandWithWaitDelay(t, 500*time.Millisecond, corpusCommandWaitDelay, sleeper)
+	_, err := cmd.CombinedOutput()
+	requireDeadlineKilledSleeper(t, err, ctx)
+	if elapsed := time.Since(start); elapsed >= 2*time.Second {
+		t.Fatalf("hung sleeper ran for %v; deadline did not kill it promptly: %v", elapsed, err)
+	}
+}
+
+func TestCorpusCommandDeadlineStopsWaitingForGrandchild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sleeper is a shell script")
+	}
+	sleeper := filepath.Join(t.TempDir(), "sleeper.sh")
+	// No exec: sleep is a grandchild that inherits the output pipe.
+	if err := os.WriteFile(sleeper, []byte("#!/bin/sh\nsleep 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	cmd, ctx := corpusCommandWithWaitDelay(t, 500*time.Millisecond, 200*time.Millisecond, sleeper)
+	_, err := cmd.CombinedOutput()
+	requireDeadlineKilledSleeper(t, err, ctx)
+	if elapsed := time.Since(start); elapsed >= 2*time.Second {
+		t.Fatalf("command waited %v for grandchild holding output pipe; WaitDelay did not stop waiting: %v", elapsed, err)
 	}
 }

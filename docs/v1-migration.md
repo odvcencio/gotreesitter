@@ -206,15 +206,20 @@ standard `race` build constraint remains on the root package.
 and `taproot/walk.ParseFromBlob` reject stopped-early parses instead of
 publishing their partial tree. A stopped parse returns a nil root, a nil
 Walker, and an error matching `gotreesitter.ErrParseStoppedEarly`.
-Completed parses are unchanged: they return a root and Walker, with a
-syntax error when the tree has error/missing nodes.
+Other parse failures return the same nil root and Walker with a
+non-stopped error; only a completed parse returns a non-nil root and
+Walker (with a syntax error when the tree has error/missing nodes).
 
-**Migration**: check for a stopped parse before using the root:
+**Migration**: check for a stopped parse, and any other failure via
+`root == nil`, before using the root:
 
 ```go
 root, walker, err := walk.ParseWithLanguage(lang, src)
 if errors.Is(err, gotreesitter.ErrParseStoppedEarly) {
     return err // root and walker are nil; do not use them
+}
+if root == nil || walker == nil {
+    return err // other parse failure: also nil root/walker; do not use them
 }
 if err != nil {
     // Syntax error on a completed parse: root and walker are non-nil.

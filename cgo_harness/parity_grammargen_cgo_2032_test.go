@@ -3,6 +3,10 @@
 package cgoharness
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,63 +118,50 @@ func TestGrammargenFocusSupportsCgoParityHasFloors(t *testing.T) {
 }
 
 // TestGrammargenImportConcretePathOutsideConfiguredRoot is the 2032-3
-// regression test: callers that resolved and verified a concrete repo dir
-// pass its absolute (or ../-relative) grammar.json path to
-// importGrammargenSourceFile directly (FU-040). It must read that file
-// directly even when
+// regression test: the locked-C callers' shared path
+// (importLockedParityRepoGrammar, FU-040) resolves and verifies a concrete
+// repo dir and reads its grammar.json directly, even when
 // GTS_GRAMMARGEN_CGO_ROOT points at a different root.
 func TestGrammargenImportConcretePathOutsideConfiguredRoot(t *testing.T) {
 	rootA := t.TempDir()
 	rootB := t.TempDir()
-	grammarJSON := `{"name":"concrete_css","rules":{"source_file":{"type":"BLANK"},"concrete_marker":{"type":"STRING","value":"CONCRETE"}}}` + "\n"
-	dirB := filepath.Join(rootB, "css", "src")
+	repoB := filepath.Join(rootB, "css")
+	initPinnedTestRepo(t, repoB)
+	grammarJSON := `{"name":"concrete_css","rules":{"source_file":{"type":"BLANK"}}}` + "\n"
+	dirB := filepath.Join(repoB, "src")
 	if err := os.MkdirAll(dirB, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dirB, "grammar.json"), []byte(grammarJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	runPinnedTestGit(t, repoB, "add", "src/grammar.json")
+	runPinnedTestGit(t, repoB, "commit", "-m", "grammar")
+	head := strings.TrimSpace(runPinnedTestGit(t, repoB, "rev-parse", "HEAD"))
+	t.Setenv(parityRepoRootEnv, rootB)
 	t.Setenv(grammargenCGORootEnv, rootA)
-	absPath := filepath.Join(rootB, "css", "src", "grammar.json")
-	gram, err := importGrammargenSourceFile(absPath)
+	entry := parityLockEntry{Name: "css", RepoURL: "https://github.com/tree-sitter/tree-sitter-css.git", Commit: head}
+	gram, ok, err := importLockedParityRepoGrammar(entry)
 	if err != nil {
-		t.Fatalf("import absolute concrete path outside configured root: %v", err)
+		t.Fatalf("import locked grammar outside configured root: %v", err)
+	}
+	if !ok {
+		t.Fatal("importLockedParityRepoGrammar did not resolve the concrete repo")
 	}
 	if gram.Name != "concrete_css" {
 		t.Fatalf("grammar name = %q, want concrete_css", gram.Name)
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	relPath, err := filepath.Rel(cwd, absPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if filepath.IsAbs(relPath) {
-		t.Skipf("environment cannot express concrete path relatively: %q", relPath)
-	}
-	gram2, err := importGrammargenSourceFile(relPath)
-	if err != nil {
-		t.Fatalf("import relative concrete path %q outside configured root: %v", relPath, err)
-	}
-	if gram2.Name != "concrete_css" {
-		t.Fatalf("relative grammar name = %q, want concrete_css", gram2.Name)
 	}
 }
 
 // TestGrammargenImportRelativeParityRepoRootNoDoubleJoin is the FU-040
 // regression: a relative GTS_PARITY_REPO_ROOT (./seed) must not be joined
-// twice. It builds the path exactly as the locked-C callers do from
-// parityLocalRepoDir.
+// twice. It exercises importLockedParityRepoGrammar, the exact function
+// the locked-C callers use, so a configured-root join would fail here.
 func TestGrammargenImportRelativeParityRepoRootNoDoubleJoin(t *testing.T) {
-	pkgDir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
 	dir := t.TempDir()
-	t.Chdir(dir)
-	grammarDir := filepath.Join(dir, "seed", "css", "src")
+	repoDir := filepath.Join(dir, "seed", "css")
+	initPinnedTestRepo(t, repoDir)
+	grammarDir := filepath.Join(repoDir, "src")
 	if err := os.MkdirAll(grammarDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -178,30 +169,114 @@ func TestGrammargenImportRelativeParityRepoRootNoDoubleJoin(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(grammarDir, "grammar.json"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GTS_PARITY_REPO_ROOT", "./seed")
-	t.Setenv(grammargenCGORootEnv, "")
-	entry := parityLockEntry{Name: "css", RepoURL: "https://github.com/tree-sitter/tree-sitter-css.git"}
-	repoDir, ok := parityLocalRepoDir(entry)
-	if !ok {
-		t.Fatal("parityLocalRepoDir did not resolve ./seed/css")
-	}
-	grammar, err := importGrammargenSourceFile(filepath.Join(repoDir, "src", "grammar.json"))
+	runPinnedTestGit(t, repoDir, "add", "src/grammar.json")
+	runPinnedTestGit(t, repoDir, "commit", "-m", "grammar")
+	head := strings.TrimSpace(runPinnedTestGit(t, repoDir, "rev-parse", "HEAD"))
+	t.Chdir(dir)
+	t.Setenv(parityRepoRootEnv, "./seed")
+	t.Setenv(grammargenCGORootEnv, filepath.Join(dir, "unused-configured-root"))
+	entry := parityLockEntry{Name: "css", RepoURL: "https://github.com/tree-sitter/tree-sitter-css.git", Commit: head}
+	grammar, ok, err := importLockedParityRepoGrammar(entry)
 	if err != nil {
 		t.Fatalf("import via relative parity root: %v", err)
+	}
+	if !ok {
+		t.Fatal("importLockedParityRepoGrammar did not resolve ./seed/css")
 	}
 	if grammar.Name != "seed_marker_css" {
 		t.Fatalf("grammar name = %q, want seed_marker_css", grammar.Name)
 	}
-	// The three locked-C callers must pass their verified concrete path
-	// to the direct-file helper, not back through configured-root joining.
-	for _, caller := range []string{"css_immediate_parity_test.go", "hcl_splat_parity_test.go", "parity_generated_go_supertype_test.go"} {
-		data, err := os.ReadFile(filepath.Join(pkgDir, caller))
+}
+
+// TestLockedCParityTestsImportThroughVerifiedPath is the MINOR 3
+// regression: the three locked-C callers must import their grammar
+// through importLockedParityRepoGrammar, which verifies the pinned
+// repo, not through the configured-root importers. A caller that went
+// back to a configured-root importer could read the same seeded file
+// in CI while skipping verifyPinnedRepo.
+func TestLockedCParityTestsImportThroughVerifiedPath(t *testing.T) {
+	// Source-reading tests in this package (for example
+	// TestParityIncrementalD8WiringSource) read sibling files by name:
+	// go test runs with the package folder as the working directory.
+	for _, name := range []string{
+		"css_immediate_parity_test.go",
+		"hcl_splat_parity_test.go",
+		"parity_generated_go_supertype_test.go",
+	} {
+		src, err := os.ReadFile(name)
 		if err != nil {
-			t.Fatalf("read caller %s: %v", caller, err)
+			t.Fatalf("read %s: %v", name, err)
 		}
-		if !strings.Contains(string(data), `importGrammargenSourceFile(filepath.Join(repoDir, "src", "grammar.json"))`) {
-			t.Fatalf("%s does not call importGrammargenSourceFile on the joined repo path", caller)
+		if err := checkLockedCParityVerifiedImport(name, src); err != nil {
+			t.Errorf("%s does not import through the verified path: %v", name, err)
 		}
+	}
+}
+
+// checkLockedCParityVerifiedImport requires src to call
+// importLockedParityRepoGrammar at least once and to call neither
+// importGrammargenSource nor importGrammargenSourceFile nor
+// importGrammargenSourceAtRoot.
+func checkLockedCParityVerifiedImport(filename string, src []byte) error {
+	file, err := parser.ParseFile(token.NewFileSet(), filename, src, 0)
+	if err != nil {
+		return fmt.Errorf("parse %s: %w", filename, err)
+	}
+	foundVerified := false
+	forbidden := ""
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		ident, ok := call.Fun.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		switch ident.Name {
+		case "importLockedParityRepoGrammar":
+			foundVerified = true
+		case "importGrammargenSource", "importGrammargenSourceFile", "importGrammargenSourceAtRoot":
+			if forbidden == "" {
+				forbidden = ident.Name
+			}
+		}
+		return true
+	})
+	if forbidden != "" {
+		return fmt.Errorf("calls %s, want importLockedParityRepoGrammar only", forbidden)
+	}
+	if !foundVerified {
+		return fmt.Errorf("does not call importLockedParityRepoGrammar")
+	}
+	return nil
+}
+
+// TestLockedCParityVerifiedImportCheckerSelfTest proves
+// checkLockedCParityVerifiedImport accepts a source that calls only
+// importLockedParityRepoGrammar and rejects one that calls the
+// configured-root importGrammargenSource, the direct-file
+// importGrammargenSourceFile, or importGrammargenSourceAtRoot instead.
+func TestLockedCParityVerifiedImportCheckerSelfTest(t *testing.T) {
+	accepted := "package p\nfunc f() { _, _, _ = importLockedParityRepoGrammar(entry) }\n"
+	if err := checkLockedCParityVerifiedImport("accepted.go", []byte(accepted)); err != nil {
+		t.Fatalf("verified-path source rejected: %v", err)
+	}
+	rejected := "package p\nfunc f() { _ = importGrammargenSource(\"css\") }\n"
+	err := checkLockedCParityVerifiedImport("rejected.go", []byte(rejected))
+	if err == nil {
+		t.Fatal("configured-root source accepted, want error")
+	}
+	if !strings.Contains(err.Error(), "importGrammargenSource") {
+		t.Fatalf("rejected source error = %v, want it to name importGrammargenSource", err)
+	}
+	rejectedFile := "package p\nfunc f() { _ = importGrammargenSourceFile(path) }\n"
+	if err := checkLockedCParityVerifiedImport("rejected_file.go", []byte(rejectedFile)); err == nil {
+		t.Fatal("direct-file source accepted, want error")
+	}
+	rejectedAtRoot := "package p\nfunc f() { _, _, _ = importLockedParityRepoGrammar(entry); _, _ = importGrammargenSourceAtRoot(g, root) }\n"
+	if err := checkLockedCParityVerifiedImport("rejected_at_root.go", []byte(rejectedAtRoot)); err == nil {
+		t.Fatal("verified-plus-at-root source accepted, want error")
 	}
 }
 

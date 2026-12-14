@@ -30,3 +30,41 @@ func TestBuildSummaryRendersIncidentAndDelayAsCodeSpans(t *testing.T) {
 		t.Fatalf("markdown link/image rendered outside a code span:\n%s", out)
 	}
 }
+
+func TestBuildSummaryRendersEmptyIncidentAsMissing(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string
+	}{
+		{"empty", ""},
+		{"whitespace only", " \t\r\n "},
+		{"backticks only", "```"},
+		{"control characters only", "\x00\x01\x07\x1f\x7f"},
+		{"backtick-space-backtick", "` `"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := validationInput{
+				Version:           "v1.0.0",
+				CandidateSHA:      strings.Repeat("a", 40),
+				ReleaseKind:       "urgent-patch",
+				ReceiptURI:        "hypha-receipt:2026-08-01:release-1",
+				Incident:          tc.value,
+				WhyWaitingIsWorse: tc.value,
+			}
+			out := buildSummary(input, time.Unix(0, 0).UTC(), time.Time{}, false, 0, policyFacts{}, receiptEvidence{Reason: receiptReasonMalformedID})
+			if !strings.Contains(out, "- Incident: `missing`\n") {
+				t.Fatalf("%s incident line does not render as `missing`:\n%s", tc.name, out)
+			}
+			if !strings.Contains(out, "- Delay rationale: `missing`\n") {
+				t.Fatalf("%s delay rationale line does not render as `missing`:\n%s", tc.name, out)
+			}
+			if strings.Contains(out, "- Incident: ``") {
+				t.Fatalf("%s incident rendered as two backticks:\n%s", tc.name, out)
+			}
+			if strings.Contains(out, "- Incident: ` `") {
+				t.Fatalf("%s incident rendered as a one-space code span:\n%s", tc.name, out)
+			}
+		})
+	}
+}

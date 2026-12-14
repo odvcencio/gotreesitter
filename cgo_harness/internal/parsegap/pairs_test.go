@@ -110,3 +110,19 @@ func TestRejectedSampleIdentitiesCountFailuresAndMissing(t *testing.T) {
 		t.Fatalf("PairedRatio = %+v, want ratio 1 matched 1 missing >=1", got)
 	}
 }
+
+func TestRejectedAmbiguousBlankRunIDCountsOnce(t *testing.T) {
+	rows := []Row{
+		{Key: key("r1", "a.go", "sha-a"), Mode: "cgo_full", MedianNS: 100, Clean: true},
+		{Key: key("r1", "a.go", "sha-a"), Mode: "go_full", MedianNS: 100, Clean: true},
+		{Key: key("r1", "b.go", "sha-b1"), Mode: "go_full", MedianNS: 10, ParityError: "boom"},
+		{Key: key("", "b.go", "sha-b2"), Mode: "cgo_full", MedianNS: 10, ParityError: "boom"},
+	}
+	if n := UniqueFailureCount(rows, func(r Row) bool { return r.ParityError != "" }); n != 1 {
+		t.Fatalf("UniqueFailureCount = %d, want 1 (blank-run rejected row must share the r1 identity)", n)
+	}
+	got := PairedRatio(rows, "go_full", "cgo_full")
+	if !got.OK || got.Ratio != 1 || got.Matched != 1 || got.Missing != 1 {
+		t.Fatalf("PairedRatio = %+v, want ratio 1 matched 1 missing 1", got)
+	}
+}

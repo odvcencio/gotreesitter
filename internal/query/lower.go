@@ -130,11 +130,9 @@ func buildFromAST(lang *Language, captures []string, patterns []LowerPattern, fi
 		q.patterns = append(q.patterns, qp)
 		q.captureQuantifiers = append(q.captureQuantifiers, nil)
 
-		if len(pat.Steps) == 0 {
-			continue
-		}
-
 		// Pattern map population + wildcard-root skip (C/query.c:3094-3145).
+		// A zero-step pattern flows through this walk on its DONE step
+		// alone, as in Compile: symbol 0 enters the map as a wildcard root.
 		wildcardRootAlt := NoStep
 		curStart := startStepIndex
 		// Each jump to a saved wildcard-root alternative may go backward
