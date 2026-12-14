@@ -2,8 +2,27 @@ package grammargen
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
+
+func TestImportGoBuiltinArgumentTypes(t *testing.T) {
+	g, err := ImportGrammarJSON(goCoreExport(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lang := mustGenerate(t, g)
+	for _, tc := range []struct{ expr, args string }{
+		{"new(T)", "(argument_list (type_identifier))"},
+		{"make(T, n)", "(argument_list (type_identifier) (identifier))"},
+		{"f(T)", "(argument_list (identifier))"},
+	} {
+		root := mustParseClean(t, lang, "package p\nvar x = "+tc.expr+"\n")
+		if tree := root.SExpr(lang); !strings.Contains(tree, tc.args) {
+			t.Errorf("%s: want %s, got %s", tc.expr, tc.args, tree)
+		}
+	}
+}
 
 func TestApplyImportGrammarShapeHintsPowerShellBinaryRepeat(t *testing.T) {
 	for _, name := range []string{"d", "objc", "perl", "powershell"} {

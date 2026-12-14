@@ -11,7 +11,35 @@ diff --git a/grammar.js b/grammar.js
            ')',
          ),
        ),
-@@ -709,7 +710,7 @@ module.exports = grammar({
+@@ -556,7 +557,8 @@ module.exports = grammar({
+     if_statement: $ => seq(
+       'if',
+       optional(seq(
+-        field('initializer', $._simple_statement),
++        // The initializer may be empty: `if ; x {}`, `switch ; {}`.
++        field('initializer', optional($._simple_statement)),
+         ';',
+       )),
+       field('condition', $._expression),
+@@ -593,7 +595,7 @@ module.exports = grammar({
+     expression_switch_statement: $ => seq(
+       'switch',
+       optional(seq(
+-        field('initializer', $._simple_statement),
++        field('initializer', optional($._simple_statement)),
+         ';',
+       )),
+       field('value', optional($._expression)),
+@@ -625,7 +627,7 @@ module.exports = grammar({
+
+     _type_switch_header: $ => seq(
+       optional(seq(
+-        field('initializer', $._simple_statement),
++        field('initializer', optional($._simple_statement)),
+         ';',
+       )),
+       optional(seq(field('alias', $.expression_list), ':=')),
+@@ -709,7 +712,7 @@ module.exports = grammar({
      special_argument_list: $ => seq(
        '(',
        optional(seq(

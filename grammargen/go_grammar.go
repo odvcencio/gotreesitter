@@ -9,6 +9,7 @@ func GoGrammar() *Grammar {
 	g := goUpstreamGrammar(false)
 	applyGoMethodTypeParameters(g)
 	applyGoConstGroupTerminators(g, goTerminator(false))
+	applyGoEmptyInitializers(g)
 	return g
 }
 
@@ -2736,6 +2737,7 @@ func GoCoreGrammar() *Grammar {
 	applyGoMethodTypeParameters(g)
 	applyGoNewExpressionArguments(g)
 	applyGoConstGroupTerminators(g, goTerminator(true))
+	applyGoEmptyInitializers(g)
 	return g
 }
 
@@ -2754,6 +2756,28 @@ func applyGoNewExpressionArguments(g *Grammar) {
 		Optional(Seq(first, Repeat(Seq(Str(","), Sym("_expression"))), Optional(Str(",")))),
 		Str(")"),
 	))
+}
+
+// applyGoEmptyInitializers makes the initializer of the if, expression switch
+// and type switch headers optional, so `if ; x {}` and `switch ; v.(type) {}`
+// parse, as in tree-sitter/tree-sitter-go#205. It mirrors the initializer hunks
+// of grammars/patches/tree-sitter-go-syntax.patch.
+func applyGoEmptyInitializers(g *Grammar) {
+	for _, header := range []struct {
+		name string
+		init int
+	}{
+		{"if_statement", 1},
+		{"expression_switch_statement", 1},
+		{"_type_switch_header", 0},
+	} {
+		prefix := g.Rules[header.name].Children[header.init]
+		field := prefix.Children[0].Children[0]
+		if field.Kind != RuleField || field.Value != "initializer" || field.Children[0].Value != "_simple_statement" {
+			panic("go: unexpected initializer in " + header.name)
+		}
+		field.Children[0] = Optional(field.Children[0])
+	}
 }
 
 func applyGoConstGroupTerminators(g *Grammar, terminator *Rule) {
