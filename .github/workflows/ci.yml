@@ -1746,8 +1746,8 @@ jobs:
           log="${RUNNER_TEMP}/ts2go-base-allowlist-test.log"
           if ! GTS_TS2GO_BASE_ALLOWLIST="${RUNNER_TEMP}/ts2go-base-allowlist.txt" go test ./cmd/ts2go -run '^TestBlobFreshnessAllowlistAgainstBase$' -count=1 -v >"$log" 2>&1; then cat "$log"; echo "::error::blob freshness allowlist grew relative to the PR base"; exit 1; fi
           cat "$log"
-          python3 .github/scripts/require_test_passes.py --text "$log" TestBlobFreshnessAllowlistAgainstBase
           if grep -Eq '^--- SKIP: TestBlobFreshnessAllowlistAgainstBase' "$log"; then echo "::error::TestBlobFreshnessAllowlistAgainstBase skipped; a skipped test cannot authorize the allowlist"; exit 1; fi
+          python3 .github/scripts/require_test_passes.py --text "$log" TestBlobFreshnessAllowlistAgainstBase
           if ! grep -Eq '^--- PASS: TestBlobFreshnessAllowlistAgainstBase' "$log"; then echo "::error::TestBlobFreshnessAllowlistAgainstBase did not pass"; exit 1; fi
           if ! grep -Eq 'blob_freshness_allowlist base_entries=[0-9]+ candidate_entries=[0-9]+' "$log"; then echo "::error::TestBlobFreshnessAllowlistAgainstBase did not confirm both allowlists were read"; exit 1; fi
 
@@ -2706,6 +2706,10 @@ jobs:
               --memory 4g --gomemlimit 3GiB --cpus 1 --wall-timeout 10m \
               -- "cd /workspace/cgo_harness && GOWORK=off GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags treesitter_c_parity -run '^TestRecoverySkippedEOFMatchesLockedC/$grammar$' -count=1 -timeout=8m -v" 2>&1 | tee "$log"
             python3 .github/scripts/require_test_passes.py --text "$log" TestRecoverySkippedEOFMatchesLockedC
+            if ! grep -q -- "^[[:space:]]*--- PASS: TestRecoverySkippedEOFMatchesLockedC/${grammar} " "$log"; then
+              echo "::error::no PASS line for TestRecoverySkippedEOFMatchesLockedC/${grammar}"
+              exit 1
+            fi
           done
 
       - name: Shared skipped-gap recovery and incremental parity
@@ -2721,9 +2725,23 @@ jobs:
               --out-root "${RUNNER_TEMP}/shared-skipped-gap-$grammar-harness" \
               --mount "$reference:/tmp/grammar_parity" \
               --memory 4g --gomemlimit 3GiB --cpus 1 --wall-timeout 10m \
-              -- "cd /workspace/cgo_harness && GOWORK=off GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags treesitter_c_parity -run '^(TestSharedSkippedGapLockedC|TestSharedSkippedGapInvalidPrefixLockedC|TestSharedSkippedGapEditSession(Profiled)?)/$grammar$' -count=1 -timeout=8m -v" >"$log" 2>&1
-            if [ -f .github/scripts/require_test_passes.py ]; then
-              python3 .github/scripts/require_test_passes.py --text "$log" TestSharedSkippedGapLockedC TestSharedSkippedGapInvalidPrefixLockedC TestSharedSkippedGapEditSession TestSharedSkippedGapEditSessionProfiled
+              -- "cd /workspace/cgo_harness && GOWORK=off GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags treesitter_c_parity -run '^(TestSharedSkippedGapLockedC|TestSharedSkippedGapInvalidPrefixLockedC|TestSharedSkippedGapEditSession(Profiled)?)/$grammar$' -count=1 -timeout=8m -v" 2>&1 | tee "$log"
+            python3 .github/scripts/require_test_passes.py --text "$log" TestSharedSkippedGapLockedC TestSharedSkippedGapInvalidPrefixLockedC TestSharedSkippedGapEditSession TestSharedSkippedGapEditSessionProfiled
+            if ! grep -q -- "^[[:space:]]*--- PASS: TestSharedSkippedGapLockedC/${grammar} " "$log"; then
+              echo "::error::no PASS line for TestSharedSkippedGapLockedC/${grammar}"
+              exit 1
+            fi
+            if ! grep -q -- "^[[:space:]]*--- PASS: TestSharedSkippedGapInvalidPrefixLockedC/${grammar} " "$log"; then
+              echo "::error::no PASS line for TestSharedSkippedGapInvalidPrefixLockedC/${grammar}"
+              exit 1
+            fi
+            if ! grep -q -- "^[[:space:]]*--- PASS: TestSharedSkippedGapEditSession/${grammar} " "$log"; then
+              echo "::error::no PASS line for TestSharedSkippedGapEditSession/${grammar}"
+              exit 1
+            fi
+            if ! grep -q -- "^[[:space:]]*--- PASS: TestSharedSkippedGapEditSessionProfiled/${grammar} " "$log"; then
+              echo "::error::no PASS line for TestSharedSkippedGapEditSessionProfiled/${grammar}"
+              exit 1
             fi
           done
 

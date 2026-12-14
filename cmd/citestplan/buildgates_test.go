@@ -244,10 +244,37 @@ func TestSharedSkippedGapParityGateRunsEachGrammar(t *testing.T) {
 	if script == "" || !containsGate(wf.Jobs["build"].Needs, "parity-cgo") {
 		t.Fatal("shared skipped-gap tests must run in the required parity gate")
 	}
-	for _, failGrammar := range []string{"", "javascript"} {
-		t.Run("fail="+failGrammar, func(t *testing.T) {
+	for _, tool := range []string{"python3", "tee"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Fatalf("%s is required to run the shared skipped-gap step: %v", tool, err)
+		}
+	}
+	witness, err := os.ReadFile("../../.github/scripts/require_test_passes.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name         string
+		failGrammar  string
+		omitPass     string
+		omitSubtests bool
+		wantFail     bool
+		wantOutput   string
+	}{
+		{name: "pass", wantOutput: "--- PASS: TestSharedSkippedGapLockedC (0.00s)"},
+		{name: "fail=javascript", failGrammar: "javascript", wantFail: true},
+		{name: "missing pass for one test", omitPass: "TestSharedSkippedGapLockedC", wantFail: true, wantOutput: "::error::no top-level PASS line for TestSharedSkippedGapLockedC"},
+		{name: "missing subtest pass lines", omitSubtests: true, wantFail: true, wantOutput: "::error::no PASS line for TestSharedSkippedGapLockedC/javascript"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			if err := os.MkdirAll(filepath.Join(root, "cgo_harness", "docker"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(root, ".github", "scripts"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, ".github", "scripts", "require_test_passes.py"), witness, 0o644); err != nil {
 				t.Fatal(err)
 			}
 			seedLog, runnerLog := filepath.Join(root, "seed.log"), filepath.Join(root, "runner.log")
@@ -257,23 +284,43 @@ func TestSharedSkippedGapParityGateRunsEachGrammar(t *testing.T) {
 printf '%s %s\n' "$GOMAXPROCS" "$*" >> "$GTS_TEST_RUNNER_LOG"
 if [[ -n "${GTS_TEST_FAIL_GRAMMAR:-}" && "$*" == *"/$GTS_TEST_FAIL_GRAMMAR"* ]]; then
   exit 1
-fi`,
+fi
+grammar=javascript
+case "$*" in *"/typescript"*) grammar=typescript ;; esac
+for name in TestSharedSkippedGapLockedC TestSharedSkippedGapInvalidPrefixLockedC TestSharedSkippedGapEditSession TestSharedSkippedGapEditSessionProfiled; do
+  if [[ -n "${GTS_TEST_OMIT_PASS:-}" && "$name" == "$GTS_TEST_OMIT_PASS" ]]; then
+    continue
+  fi
+  printf '=== RUN %s/%s\n' "$name" "$grammar"
+  printf -- '--- PASS: %s (0.00s)\n' "$name"
+  if [[ -z "${GTS_TEST_OMIT_SUBTESTS:-}" ]]; then
+    printf '    --- PASS: %s/%s (0.00s)\n' "$name" "$grammar"
+  fi
+done`,
 			}
 			for path, stub := range stubs {
 				if err := os.WriteFile(filepath.Join(root, path), []byte(stub), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
+			omitSubtests := ""
+			if tc.omitSubtests {
+				omitSubtests = "1"
+			}
 			cmd := exec.Command("bash", "-c", script)
 			cmd.Dir = root
 			cmd.Env = append(os.Environ(), "RUNNER_TEMP="+root, "GTS_TEST_SEED_LOG="+seedLog,
-				"GTS_TEST_RUNNER_LOG="+runnerLog, "GTS_TEST_FAIL_GRAMMAR="+failGrammar)
+				"GTS_TEST_RUNNER_LOG="+runnerLog, "GTS_TEST_FAIL_GRAMMAR="+tc.failGrammar,
+				"GTS_TEST_OMIT_PASS="+tc.omitPass, "GTS_TEST_OMIT_SUBTESTS="+omitSubtests)
 			output, err := cmd.CombinedOutput()
-			if (err != nil) != (failGrammar != "") {
-				t.Fatalf("parity gate failure=%q: err=%v output=%s", failGrammar, err, output)
+			if (err != nil) != tc.wantFail {
+				t.Fatalf("parity gate %s: err=%v output=%s", tc.name, err, output)
+			}
+			if tc.wantOutput != "" && !strings.Contains(string(output), tc.wantOutput) {
+				t.Fatalf("parity gate %s output omits %q: %s", tc.name, tc.wantOutput, output)
 			}
 			grams := []string{"javascript", "typescript"}
-			if failGrammar != "" {
+			if tc.wantFail {
 				grams = grams[:1]
 			}
 			for path, runner := range map[string]bool{seedLog: false, runnerLog: true} {
