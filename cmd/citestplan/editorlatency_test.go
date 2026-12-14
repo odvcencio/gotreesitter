@@ -111,8 +111,11 @@ func TestSharedSkippedGapRequiredDockerSelectors(t *testing.T) {
 	}
 	dir := t.TempDir()
 	stub := "#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\n"
-	for _, name := range []string{"bash", "tee", "python3", "grep"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(stub), 0o755); err != nil {
+	// tee and the Docker runner are the two sides of one pipeline and run
+	// concurrently, so tee records into its own file to keep $CALLS ordered.
+	teeStub := "#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"$CALLS.tee\"\n"
+	for name, body := range map[string]string{"bash": stub, "tee": teeStub, "python3": stub, "grep": stub} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,11 +130,19 @@ func TestSharedSkippedGapRequiredDockerSelectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 16 {
-		t.Fatalf("expected seed, Docker, tee, witness and four subtest checks for each grammar: %s", data)
+	if len(lines) != 14 {
+		t.Fatalf("expected seed, Docker, witness and four subtest checks for each grammar: %s", data)
+	}
+	teeData, err := os.ReadFile(calls + ".tee")
+	if err != nil {
+		t.Fatalf("tee record: %v", err)
+	}
+	teeLines := strings.Split(strings.TrimSpace(string(teeData)), "\n")
+	if len(teeLines) != 2 {
+		t.Fatalf("expected one tee call per grammar: %s", teeData)
 	}
 	for i, grammar := range []string{"javascript", "typescript"} {
-		base := 8 * i
+		base := 7 * i
 		if !strings.Contains(lines[base], "seed_parity_repos.sh") || !strings.HasSuffix(lines[base], "--langs "+grammar) {
 			t.Fatalf("%s requires its own seeded grammar: %s", grammar, lines[base])
 		}
@@ -147,17 +158,17 @@ func TestSharedSkippedGapRequiredDockerSelectors(t *testing.T) {
 			}
 		}
 		logPath := dir + "/shared-skipped-gap-" + grammar + ".log"
-		if !strings.Contains(lines[base+2], logPath) {
-			t.Errorf("%s tee call omits the log path: %s", grammar, lines[base+2])
+		if !strings.Contains(teeLines[i], logPath) {
+			t.Errorf("%s tee call omits the log path: %s", grammar, teeLines[i])
 		}
-		pythonLine := lines[base+3]
+		pythonLine := lines[base+2]
 		for _, want := range []string{".github/scripts/require_test_passes.py --text " + logPath, "TestSharedSkippedGapLockedC", "TestSharedSkippedGapInvalidPrefixLockedC", "TestSharedSkippedGapEditSession TestSharedSkippedGapEditSessionProfiled"} {
 			if !strings.Contains(pythonLine, want) {
 				t.Errorf("%s witness call omits %q: %s", grammar, want, pythonLine)
 			}
 		}
 		for j, name := range []string{"TestSharedSkippedGapLockedC", "TestSharedSkippedGapInvalidPrefixLockedC", "TestSharedSkippedGapEditSession", "TestSharedSkippedGapEditSessionProfiled"} {
-			grepLine := lines[base+4+j]
+			grepLine := lines[base+3+j]
 			if !strings.Contains(grepLine, "-q --") || !strings.Contains(grepLine, "--- PASS: "+name+"/"+grammar+" ") || !strings.Contains(grepLine, logPath) {
 				t.Errorf("%s subtest check for %s is out of order or omits the log: %s", grammar, name, grepLine)
 			}

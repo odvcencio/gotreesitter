@@ -315,13 +315,18 @@ critical path:
   `TestSharedSkippedGapEditSessionProfiled`) and also checks each
   grammar's subtest line, and the
   "Skipped EOF recovery and padding against locked C" step does the
-  same for its one test, `TestRecoverySkippedEOFMatchesLockedC`. The
-  one known step that still has no pass check is
+  same for its one test, `TestRecoverySkippedEOFMatchesLockedC`. Among
+  the steps that name a test in the workflow file, the one step that
+  still has no pass check is
   "Root Package Isolated Race Gate (${{ matrix.target }})": it runs
   `-run '^${{ matrix.target }}$' -json`, with the test name taken from
-  the matrix. The two prefix patterns (`^TestEmitC` and
-  `^TestScandiffSelf`) keep their existing witnesses, which name every
-  current declaration with that prefix.
+  the matrix. The steps that take their test pattern from a variable
+  have no pass check either: "Root Package Race Tests, Examples, and
+  Fuzz Targets (shard ${{ matrix.shard }} of 5)" in `race_root_shards`
+  runs `-run "$pattern"`, and "Non-root Race Tests (${{ matrix.name }})"
+  in `race_packages` runs `-run "$test_filter"`. The two prefix
+  patterns (`^TestEmitC` and `^TestScandiffSelf`) keep their existing
+  witnesses, which name every current declaration with that prefix.
 
 ## Harness image: build once, cache, retry
 
