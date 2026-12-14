@@ -928,8 +928,11 @@ func TestReplaceBashSingleMetavarWrapperRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompilePattern error: %v", err)
 	}
-	if cp.targetLastCapture != "" && !strings.Contains(cp.SExpr, "@__GREP_MATCH_LAST__") {
-		t.Fatalf("targetLastCapture = %q but SExpr %q does not emit @__GREP_MATCH_LAST__", cp.targetLastCapture, cp.SExpr)
+	if cp.targetLastCapture != "" {
+		t.Fatalf("targetLastCapture = %q, want \"\" for $C:command placeholder root (SExpr %q)", cp.targetLastCapture, cp.SExpr)
+	}
+	if strings.Contains(cp.SExpr, "@__GREP_MATCH_LAST__") {
+		t.Fatalf("SExpr %q emits @__GREP_MATCH_LAST__, want none for $C:command placeholder root", cp.SExpr)
 	}
 	source := []byte("ls\npwd\n")
 	res, err := Replace(lang, "$C:command", "time $C", source)
