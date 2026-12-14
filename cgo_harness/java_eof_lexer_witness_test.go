@@ -4,11 +4,11 @@ package cgoharness
 
 import (
 	"bytes"
-	"fmt"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -57,38 +57,56 @@ func TestJavaEOFCommentLexerWitnessMatchesLockedC(t *testing.T) {
 	intSymbol, _ := lang.SymbolByName("int")
 	foreign.SymbolNames[intSymbol] = "foreign_int"
 	identifier, _ := lang.SymbolByName("identifier")
-	for _, candidate := range []bool{false, true} {
-		for _, backend := range []string{"custom", "foreign_language"} {
-			t.Run(fmt.Sprintf("candidate=%t/%s", candidate, backend), func(t *testing.T) {
-				parser := gotreesitter.NewParser(lang)
-				var tokens gotreesitter.TokenSource = grammars.NewJavaTokenSourceOrEOF(source, foreign)
-				if backend == "custom" {
-					base, err := grammars.NewJavaTokenSource(source, lang)
-					if err != nil {
-						t.Fatal(err)
-					}
-					tokens = &javaIdentifierTypeWitness{base: base, identifier: identifier}
-				}
-				old, err := parser.ParseWithTokenSource(source, tokens)
-				if err != nil || old == nil || old.RootNode().HasError() {
-					t.Fatalf("old lexer did not produce a clean tree: %v", err)
-				}
-				defer old.Release()
-				old.Edit(gotreesitter.InputEdit{StartByte: uint32(len(source)), OldEndByte: uint32(len(source)), NewEndByte: uint32(len(edited)),
-					StartPoint: gotreesitter.Point{Row: 1, Column: 3}, OldEndPoint: gotreesitter.Point{Row: 1, Column: 3},
-					NewEndPoint: gotreesitter.Point{Row: 1, Column: 4}})
-				next, err := parser.ParseIncrementalWithTokenSource(edited, old, grammars.NewJavaTokenSourceOrEOF(edited, lang))
+	for _, backend := range []string{"custom", "foreign_language", "qualified"} {
+		t.Run(backend, func(t *testing.T) {
+			parser := gotreesitter.NewParser(lang)
+			var tokens gotreesitter.TokenSource = grammars.NewJavaTokenSourceOrEOF(source, foreign)
+			if backend == "custom" {
+				base, err := grammars.NewJavaTokenSource(source, lang)
 				if err != nil {
 					t.Fatal(err)
 				}
+				tokens = &javaIdentifierTypeWitness{base: base, identifier: identifier}
+			} else if backend == "qualified" {
+				// Lang-pointer marked source: qualified provider parse, fromStream=false.
+				tokens = grammars.NewJavaTokenSourceOrEOF(source, lang)
+			}
+			old, err := parser.ParseWithTokenSource(source, tokens)
+			if err != nil || old == nil || old.RootNode().HasError() {
+				t.Fatalf("old lexer did not produce a clean tree: %v", err)
+			}
+			defer old.Release()
+			old.Edit(gotreesitter.InputEdit{StartByte: uint32(len(source)), OldEndByte: uint32(len(source)), NewEndByte: uint32(len(edited)),
+				StartPoint: gotreesitter.Point{Row: 1, Column: 3}, OldEndPoint: gotreesitter.Point{Row: 1, Column: 3},
+				NewEndPoint: gotreesitter.Point{Row: 1, Column: 4}})
+			_, freshBefore, incrBefore := bind.RouteCounters()
+			fbBefore := bind.IncrFallbacks()
+			next, err := parser.ParseIncrementalWithTokenSource(edited, old, grammars.NewJavaTokenSourceOrEOF(edited, lang))
+			_, freshAfter, incrAfter := bind.RouteCounters()
+			fbAfter := bind.IncrFallbacks()
+			if next != nil {
 				defer next.Release()
-				if next.ParseStopReason() != gotreesitter.ParseStopAccepted || next.RootNode().EndByte() != uint32(len(edited)) {
-					t.Fatal("incremental result did not accept the complete input")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next == nil {
+				t.Fatal("incremental parse returned no tree")
+			}
+			foreignDelta := fbAfter["old_tree_foreign"] - fbBefore["old_tree_foreign"]
+			if backend == "qualified" {
+				if incrAfter-incrBefore != 1 || freshAfter-freshBefore != 0 || foreignDelta != 0 {
+					t.Fatalf("java qualified incremental: served incr=%d fresh=%d old_tree_foreign=%d, want 1, 0, 0", incrAfter-incrBefore, freshAfter-freshBefore, foreignDelta)
 				}
-				if diff := FirstDivergenceDumpV1(next.RootNode(), lang, cTree.RootNode()); diff != nil {
-					t.Fatalf("new lexer differs from locked C: %+v", diff)
-				}
-			})
-		}
+			} else if incrAfter-incrBefore != 0 || freshAfter-freshBefore != 1 || foreignDelta != 1 {
+				t.Fatalf("java %s incremental: served incr=%d fresh=%d old_tree_foreign=%d, want 0, 1, 1", backend, incrAfter-incrBefore, freshAfter-freshBefore, foreignDelta)
+			}
+			if next.ParseStopReason() != gotreesitter.ParseStopAccepted || next.RootNode().EndByte() != uint32(len(edited)) {
+				t.Fatal("incremental result did not accept the complete input")
+			}
+			if diff := FirstDivergenceDumpV1(next.RootNode(), lang, cTree.RootNode()); diff != nil {
+				t.Fatalf("new lexer differs from locked C: %+v", diff)
+			}
+		})
 	}
 }

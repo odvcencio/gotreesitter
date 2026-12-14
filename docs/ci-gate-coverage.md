@@ -170,11 +170,26 @@ critical path:
   failed enumeration fails the step and an empty one is an explicit error;
   the step prints the number of tracked shell tests it checked.
 - **Runner self-tests** (`compile` guards): the Docker-free shell contracts
-  step and `run_grammargen_c_parity.sh --self-test` /
+  step, `run_grammargen_c_parity.sh --self-test`,
+  `cgo_harness/docker/scandiff.sh --self-test`, and
   `run_grammargen_focus_targets.sh --self-test`.
 - **`docker_parity` contracts**: the `parity-cgo` smoke shard, inside the
   harness container (`-tags docker_parity`, PASS witness per test), instead
-  of the guards leg.
+  of the guards leg. Includes `TestExecDockerCallCountCheckerSelfTest`.
+- **Scanner differential smoke**: the `parity-cgo` smoke shard, inside the
+  harness image, runs `cgo_harness/docker/scandiff.sh python 20000 1`
+  (`TestScannerDiff`, 20,000 calls, seed 1). The full 200,000-call gate
+  stays manual.
+- **Perf-scan full-span classification unit tests**: the `parity-cgo`
+  witnesses shard, inside the harness image, runs
+  `TestPerfScanFullParseClassificationUnit`,
+  `TestPerfScanFullSpanReasonStatesLeadingPaddingRule`, and
+  `TestPerfScanFullSpanReasonAllowsPaddingOnlyStart` with a PASS witness
+  per test and no sweep corpus.
+- **Scanner differential self-tests**: the `parity-cgo` witnesses shard,
+  inside the harness image, runs `-run '^TestScandiffSelf'` with tags
+  `cgo treesitter_c_parity` (`-count=1 -v -timeout=8m`) and a PASS witness
+  for each of its 29 tests.
 - **#2032 grammargen tests**: the `parity-cgo` smoke shard, in the harness
   container against the seeded `javascript` reference.
 - **Real-corpus tool tests**: the `parity-cgo` smoke shard. All eight
@@ -211,7 +226,8 @@ critical path:
   skipped on native builds.
 - The exhaustive selector step "CGo Structural Parity Exhaustive
   (Incremental + GLR)" now PASS-witnesses
-  `TestParityGateRequiredModeRatchet`.
+  `TestParityGateRequiredModeRatchet` and
+  `TestGraduatedCHandlesIssue454Edits`.
 - **#2060 parity harness tests** (`parity-cgo` smoke shard, "CGo Parity
   Smoke Gate", label `ci-parity-cgo-smoke`): the following tests, added by
   #2060 (merged at `36d24ca30`), are now selected by that step's anchored

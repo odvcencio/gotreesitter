@@ -869,8 +869,30 @@ func decodeWitnessManifest(r io.Reader, limit int) (ExtractedManifest, bool) {
 	if !take('}') {
 		return m, false
 	}
-	_, err := dec.Token()
-	return m, err == io.EOF
+	if _, err := dec.Token(); err != io.EOF {
+		return m, false
+	}
+	// io.LimitReader stops at budget, so Token can report EOF while r
+	// still holds unread bytes. Drain the buffered remainder plus the
+	// rest of r, accepting only JSON whitespace until EOF, with no
+	// limit on the length of a whitespace-only tail; any other byte
+	// or a read error rejects the manifest.
+	rest := io.MultiReader(dec.Buffered(), r)
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := rest.Read(buf)
+		for _, b := range buf[:n] {
+			if b != ' ' && b != '\t' && b != '\n' && b != '\r' {
+				return m, false
+			}
+		}
+		if err == io.EOF {
+			return m, true
+		}
+		if err != nil {
+			return m, false
+		}
+	}
 }
 
 // ValidateExtractedWitnesses validates .gts-extracted/<language>/manifest.json
