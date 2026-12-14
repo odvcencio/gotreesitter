@@ -1,6 +1,28 @@
 package ccore
 
-import "testing"
+import (
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// blpPollSite names the nearest core function on the stack of the current
+// ledger poll, so a test can refuse a poll by its site and not by its count.
+func blpPollSite() string {
+	pcs := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for {
+		f, more := frames.Next()
+		for _, s := range []string{"findMultiWalkInto", "findMultiBitsInto", "checkProgressNow", "(*Parser).balance"} {
+			if strings.HasSuffix(f.Function, s) {
+				return s
+			}
+		}
+		if !more {
+			return ""
+		}
+	}
+}
 
 // blpUnaryChainHandles builds n visible unary internal nodes (symbol 4) over
 // one leaf, returning the root and every handle in leaf-to-root order.
@@ -21,6 +43,9 @@ func blpUnaryChainHandles(p *Parser, n int) (Handle, []Handle) {
 // without ever invoking the public progress callback (which is installed
 // here and would be invoked by the general path's checkProgress if the walk
 // ran to completion), restoring p.scratch/p.seen and clearing heapMark.
+// The refusal is identified by its poll site, not by its count, so this
+// test cannot pass if the bitset discovery walk (findMultiBitsInto) polls
+// instead.
 func TestBalanceNonLoggingWalkLedgerPollStopsWithoutProgress(t *testing.T) {
 	saved := maxMarkIndex
 	t.Cleanup(func() { maxMarkIndex = saved })
@@ -32,14 +57,23 @@ func TestBalanceNonLoggingWalkLedgerPollStopsWithoutProgress(t *testing.T) {
 		return false
 	})
 	root, handles := blpUnaryChainHandles(p, 150)
-	// Pre-size the discovery buffers so no grow reservation can poll (or
-	// panic on a refusal) before the walk's own poll.
-	p.seen = make([]Handle, 0, 256)
+	// Pre-size p.scratch so the walk stack cannot grow before the walk's own
+	// poll. p.seen is deliberately pre-sized far below the 100 entries the
+	// walk records before refusing, so it must grow during the walk: its
+	// growth reservations total well under two kilobytes, far below
+	// LedgerGranularity of unpolled pending bytes, so they cannot poll (and
+	// the polls == 1 assertion below catches it if one ever does). Growing
+	// p.seen makes the deferred restore in findMultiWalkInto observable:
+	// that defer sets p.scratch, p.seen = stack[:0], seen[:0], so after the
+	// refusal p.seen must be empty but hold the grown backing array.
+	p.seen = make([]Handle, 0, 1)
 	p.scratch = make([]Handle, 0, 256)
 	seenCap := cap(p.seen)
 	polls := 0
+	var pollSites []string
 	p.led.SetPoll(func(int64, bool) bool {
 		polls++
+		pollSites = append(pollSites, blpPollSite())
 		return false
 	})
 	p.finished = root
@@ -54,10 +88,19 @@ func TestBalanceNonLoggingWalkLedgerPollStopsWithoutProgress(t *testing.T) {
 		t.Fatalf("progress calls = %d, want 0", progressCalls)
 	}
 	if polls != 1 {
-		t.Fatalf("ledger polls = %d, want 1 (the refusal at the 100th internal node)", polls)
+		t.Fatalf("ledger polls = %d, want 1 (the refusal at the 100th internal node); poll sites = %v", polls, pollSites)
 	}
-	if cap(p.seen) != seenCap {
-		t.Fatalf("cap(p.seen) = %d, want %d unchanged", cap(p.seen), seenCap)
+	if pollSites[0] != "findMultiWalkInto" {
+		t.Fatalf("refused ledger poll site = %q, want %q; poll sites = %v", pollSites[0], "findMultiWalkInto", pollSites)
+	}
+	if len(p.seen) != 0 {
+		t.Fatalf("len(p.seen) = %d, want 0 (the deferred seen[:0] restore in findMultiWalkInto)", len(p.seen))
+	}
+	if len(p.scratch) != 0 {
+		t.Fatalf("len(p.scratch) = %d, want 0 (the deferred stack[:0] restore in findMultiWalkInto)", len(p.scratch))
+	}
+	if cap(p.seen) <= seenCap {
+		t.Fatalf("cap(p.seen) = %d, want > %d: the walk must have grown p.seen and the deferred restore must keep the grown array", cap(p.seen), seenCap)
 	}
 	for _, h := range handles {
 		if h&1 == 0 && p.rec(h).flags&heapMark != 0 {
@@ -85,9 +128,10 @@ func blpBalancedRepeat(p *Parser, depth int) Handle {
 // the top of the fast-path stack loop (progress == nil, ledger active). The
 // balanced repeat tree has 255 internal nodes, of which the 127 with
 // repeatDepth > 0 are visited by the fast path, so it passes 100 visits. It
-// performs no compression, so no compression poll can stop the balance: the
-// only polls are the two bitset discovery polls (at the 100th and 200th
-// internal nodes, allowed through here) and then the visit poll itself.
+// performs no compression, so no compression poll can stop the balance. The
+// poll refuses only a poll issued directly by (*Parser).balance (the
+// fast-path visit poll); every other poll, such as the bitset discovery
+// polls from findMultiBitsInto, is allowed whatever its count or cadence.
 func TestBalanceFastPathVisitLedgerPollStops(t *testing.T) {
 	p := bpParser(bpTables(), true, nil)
 	root := blpBalancedRepeat(p, 8)
@@ -100,11 +144,16 @@ func TestBalanceFastPathVisitLedgerPollStops(t *testing.T) {
 	p.compressTmp = make([]Handle, 0, 256)
 	p.reachBits = make([]uint64, 0, 64)
 	polls := 0
+	refusals := 0
+	refusedSite := ""
 	p.led.SetPoll(func(int64, bool) bool {
 		polls++
-		// Allow the two discovery polls; refuse the next one, which is the
-		// fast-path visit poll at the 100th visit.
-		return polls < 3
+		if site := blpPollSite(); site == "(*Parser).balance" {
+			refusals++
+			refusedSite = site
+			return false
+		}
+		return true
 	})
 	p.finished = root
 	p.opCount = 0
@@ -114,8 +163,11 @@ func TestBalanceFastPathVisitLedgerPollStops(t *testing.T) {
 	if p.stop != stopProgress {
 		t.Fatalf("stop = %q, want %q", p.stop, stopProgress)
 	}
-	if polls != 3 {
-		t.Fatalf("ledger polls = %d, want 3 (discovery polls allowed, visit refused)", polls)
+	if refusals != 1 {
+		t.Fatalf("refused ledger polls = %d of %d polls, want exactly 1 (the fast-path visit poll)", refusals, polls)
+	}
+	if refusedSite != "(*Parser).balance" {
+		t.Fatalf("refused ledger poll site = %q, want %q", refusedSite, "(*Parser).balance")
 	}
 	if p.compressions != 0 {
 		t.Fatalf("compressions = %d, want 0 (a balanced tree compresses nothing)", p.compressions)
@@ -130,9 +182,10 @@ func TestBalanceFastPathVisitLedgerPollStops(t *testing.T) {
 // rotates 4096, so ledgerWork gains 256 while the public contribution is 0;
 // the refusal must land on that poll, with compressions == 1. A shared node
 // (multi != nil) forces the general path with no progress callback, and the
-// poll refuses only while compressions == 1, so discovery polls (before any
-// compression) and every later poll pass: disabling the ledgerWork poll
-// lets the balance run to completion and return true.
+// poll refuses only a poll issued directly by (*Parser).balance while
+// compressions == 1, so discovery polls (before any compression, from
+// findMultiBitsInto) and every later poll pass: disabling the ledgerWork
+// poll lets the balance run to completion and return true.
 func TestBalanceGeneralPathLedgerWorkPollStops(t *testing.T) {
 	p := bpParser(bpTables(), true, nil)
 	left := bpSpine(p, 8192)
@@ -163,10 +216,12 @@ func TestBalanceGeneralPathLedgerWorkPollStops(t *testing.T) {
 	p.reachBits = make([]uint64, 0, 256)
 	polls := 0
 	refused := false
+	refusedSite := ""
 	p.led.SetPoll(func(int64, bool) bool {
 		polls++
-		if p.compressions == 1 {
+		if site := blpPollSite(); site == "(*Parser).balance" && p.compressions == 1 {
 			refused = true
+			refusedSite = site
 			return false
 		}
 		return true
@@ -180,7 +235,10 @@ func TestBalanceGeneralPathLedgerWorkPollStops(t *testing.T) {
 		t.Fatalf("stop = %q, want %q", p.stop, stopProgress)
 	}
 	if !refused {
-		t.Fatal("ledger never refused while compressions == 1")
+		t.Fatal("ledger never refused a (*Parser).balance poll while compressions == 1")
+	}
+	if refusedSite != "(*Parser).balance" {
+		t.Fatalf("refused ledger poll site = %q, want %q", refusedSite, "(*Parser).balance")
 	}
 	if polls == 0 {
 		t.Fatal("ledger was never polled")
