@@ -349,16 +349,6 @@ func TestCompileEscapedNonASCIIClassRange(t *testing.T) {
 		t.Errorf("Compile(%q).MatchString(%q) = false, want true (regexp %s)", `^[a-z日]+$`, "ab日", anchoredJP)
 	}
 
-	// [é-z] without '%' is not the shape above and keeps its
-	// previous behaviour exactly: Compile already rejected it
-	// before this change (the bytewise range from 0xA9 down to
-	// 'z' is empty, leaving a lone 0xC3 byte that regexp rejects
-	// as invalid UTF-8), so it must not gain the new error above.
-	if rx, err := Compile(`[é-z]`); err == nil {
-		t.Errorf("Compile(%q) = %s, want previous invalid-UTF-8 error", `[é-z]`, rx)
-	} else if strings.Contains(err.Error(), "range after an escaped non-ASCII character") {
-		t.Errorf("Compile(%q) error = %q, want previous error, not the escaped-non-ASCII range error", `[é-z]`, err)
-	}
 }
 
 func TestCompileBracketClassExactSets(t *testing.T) {
@@ -686,7 +676,15 @@ func TestCompileBracketClassesNonASCIIAgainstLua51Oracle(t *testing.T) {
 	// classes changed, and both must be explained in the same
 	// commit. In particular, over-rejecting valid classes
 	// inflates generated and a rejection count, which these
-	// pins catch.
+	// pins catch. A range whose low end is a multi-byte
+	// character is now read as one code point, so classes
+	// that the regexp compiler used to reject as invalid
+	// UTF-8 or an invalid range now compile: generated
+	// falls because 10000 accepted classes are reached
+	// sooner, and those two rejection counts fall to zero.
+	// rejectedEscaped falls from 95 to 94 for the same reason:
+	// the 95th escaped rejection is generated class 11258, and
+	// the run now stops at class 11238, before reaching it.
 	pinnedCounts := struct {
 		compared             int
 		generated            int
@@ -698,12 +696,12 @@ func TestCompileBracketClassesNonASCIIAgainstLua51Oracle(t *testing.T) {
 		rejectedUnclassified int
 	}{
 		compared:             10000,
-		generated:            11329,
-		rejected:             176,
-		rejectedEscaped:      95,
+		generated:            11238,
+		rejected:             96,
+		rejectedEscaped:      94,
 		rejectedRangeEnd:     2,
-		rejectedInvalidUTF8:  73,
-		rejectedInvalidRange: 6,
+		rejectedInvalidUTF8:  0,
+		rejectedInvalidRange: 0,
 		rejectedUnclassified: 0,
 	}
 
@@ -788,7 +786,10 @@ func TestCompileBracketClassesNonASCIIAgainstLua51Oracle(t *testing.T) {
 			// character: "invalid UTF-8" when it leaves a lone
 			// lead or continuation byte, and "invalid character
 			// class range" when the joined bytes form a reversed
-			// range in Go (for example [é-à]). Deciding (c) from
+			// range in Go. A descending range whose low end is
+			// non-ASCII is now read as a code-point range, contributes
+			// nothing, and compiles, so it no longer reaches this
+			// cause. Deciding (c) from
 			// the bytes alone would mean re-deriving which
 			// dropped empty ranges leave a lone byte and which
 			// joined ranges Go reads backwards, so it is matched
@@ -946,5 +947,47 @@ func TestCompileLazyDashExtent(t *testing.T) {
 	}
 	if got := rx.FindString("aabaaab"); got != "aab" {
 		t.Errorf("Compile(%q).FindString(%q) = %q, want %q (regexp %s)", `a-b`, "aabaaab", got, "aab", rx)
+	}
+}
+
+func TestCompileLeadingDashNonASCIIRange(t *testing.T) {
+	// A multi-byte character at the low end of a range is read
+	// as one code point here, and a descending range emits
+	// nothing, as for [z-a]. A '-' at the start of a class is
+	// a literal before such a range.
+	tests := []struct {
+		name     string
+		pattern  string
+		matches  []string
+		nonMatch []string
+	}{
+		{"leading dash then descending non-ASCII range", `^[-é-z]$`, []string{"-"}, []string{"é", "z", "y", "a"}},
+		{"negated leading dash then descending non-ASCII range", `^[^-é-z]$`, []string{"é", "z", "a"}, []string{"-"}},
+		{"leading dash then ascending non-ASCII range", `^[-à-ÿ]$`, []string{"-", "à", "é", "ÿ"}, []string{"a", "z"}},
+		{"leading dash then ascending non-ASCII range two", `^[-é-ú]$`, []string{"-", "é", "ê", "ú"}, []string{"z", "a"}},
+		{"descending non-ASCII range", `^[é-z]$`, nil, []string{"é", "z", "-", "a"}},
+		{"descending non-ASCII range two", `^[ú-é]$`, nil, []string{"ú", "é", "ê"}},
+		{"escaped class then trailing dash", `^[%a-]$`, []string{"a", "Z", "-"}, []string{"5", "_"}},
+		{"trailing dash", `^[a-]$`, []string{"a", "-"}, []string{"b"}},
+		{"leading close bracket range", `^[]-a]$`, []string{"]", "^", "_", "`", "a"}, []string{"-", "b"}},
+		{"negated leading dash", `^[^-a]$`, []string{"b", "é"}, []string{"-", "a"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rx, err := Compile(tt.pattern)
+			if err != nil {
+				t.Fatalf("Compile(%q): %v", tt.pattern, err)
+			}
+			for _, input := range tt.matches {
+				if !rx.MatchString(input) {
+					t.Errorf("Compile(%q).MatchString(%q) = false, want true (regexp %s)", tt.pattern, input, rx)
+				}
+			}
+			for _, input := range tt.nonMatch {
+				if rx.MatchString(input) {
+					t.Errorf("Compile(%q).MatchString(%q) = true, want false (regexp %s)", tt.pattern, input, rx)
+				}
+			}
+		})
 	}
 }
