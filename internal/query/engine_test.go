@@ -323,8 +323,8 @@ func TestCursorClearTreeDropsOversizedScratchAndRetainsNormal(t *testing.T) {
 	wantCap := NodeCapture{Node: ccore.Node{H: 42, Ordinal: 7}, Index: 1}
 	cur.pool.lists[0][0] = wantCap
 	savedCap := cur.pool.lists[0][:1]
-	cur.pool.active = make([]bool, 4, 8)
-	cur.pool.active[0] = true
+	cur.pool.slots = make([]captureListSlot, 4, 8)
+	cur.pool.slots[0].active = true
 	cur.pool.freeIDStack = make([]uint32, 0, 8)
 
 	cur.ClearTree()
@@ -354,8 +354,8 @@ func TestCursorClearTreeDropsOversizedScratchAndRetainsNormal(t *testing.T) {
 	if len(cur.pool.lists) != 4 || cap(cur.pool.lists[0]) != 16 || len(cur.pool.lists[0]) != 0 {
 		t.Fatalf("normal pool = lists %d list0 len/cap %d/%d, want 4 and 0/16", len(cur.pool.lists), len(cur.pool.lists[0]), cap(cur.pool.lists[0]))
 	}
-	if cur.pool.active[0] || len(cur.pool.freeIDStack) != 4 {
-		t.Fatalf("normal pool active/free = (%v, %d), want (false, 4)", cur.pool.active[0], len(cur.pool.freeIDStack))
+	if cur.pool.slots[0].active || len(cur.pool.freeIDStack) != 4 {
+		t.Fatalf("normal pool active/free = (%v, %d), want (false, 4)", cur.pool.slots[0].active, len(cur.pool.freeIDStack))
 	}
 
 	// Single oversized inner capture list must be dropped while keeping a normal-sized outer pool.
@@ -373,7 +373,7 @@ func TestCursorClearTreeDropsOversizedScratchAndRetainsNormal(t *testing.T) {
 	cur.patternAttemptWork = make([]uint64, 1, cursorMaxRetainedPatterns+1)
 	cur.patternLiveStates = make([]uint32, 1, cursorMaxRetainedPatterns+1)
 	cur.pool.lists = make([][]NodeCapture, cursorMaxRetainedCaptureLists+1)
-	cur.pool.active = make([]bool, cursorMaxRetainedCaptureLists+1)
+	cur.pool.slots = make([]captureListSlot, cursorMaxRetainedCaptureLists+1)
 	cur.pool.freeIDStack = make([]uint32, cursorMaxRetainedCaptureLists+1)
 
 	cur.ClearTree()
@@ -390,8 +390,8 @@ func TestCursorClearTreeDropsOversizedScratchAndRetainsNormal(t *testing.T) {
 	if cap(cur.patternAttemptWork) != 0 || cap(cur.patternLiveStates) != 0 {
 		t.Fatalf("oversized pattern work buffers retained caps=%d/%d", cap(cur.patternAttemptWork), cap(cur.patternLiveStates))
 	}
-	if cap(cur.pool.lists) != 0 || cap(cur.pool.active) != 0 || cap(cur.pool.freeIDStack) != 0 {
-		t.Fatalf("oversized pool retained caps=%d/%d/%d", cap(cur.pool.lists), cap(cur.pool.active), cap(cur.pool.freeIDStack))
+	if cap(cur.pool.lists) != 0 || cap(cur.pool.slots) != 0 || cap(cur.pool.freeIDStack) != 0 {
+		t.Fatalf("oversized pool retained caps=%d/%d/%d", cap(cur.pool.lists), cap(cur.pool.slots), cap(cur.pool.freeIDStack))
 	}
 
 	// Cursor remains usable after dropping oversized buffers.

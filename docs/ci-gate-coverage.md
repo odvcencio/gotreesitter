@@ -368,8 +368,10 @@ that compare query results with pinned C:
 
 | Test | What it checks |
 |---|---|
-| `TestQueryCorpus` | Every record of `internal/query/testdata/cases.jsonl` (254 cases in 8 languages) against pinned C. It also checks that the corpus holds every guard case and every semantics case. |
+| `TestQueryCorpus` | Every record of `internal/query/testdata/cases.jsonl` (258 cases in 8 languages) against pinned C. It also checks that the corpus holds every guard case and every semantics case. |
 | `TestParityQueryMatchOrderGuard` | The ordered matches of the 31 guard cases equal pinned C. The 2 known differences skip. |
+| `TestParityQueryNextCaptureOrder` | The public `NextCapture` stream equals pinned C's `ts_query_cursor_next_capture` stream, unsorted, on 11 cases. |
+| `TestParityQueryPointRangeEmptyNodeBoundaries` | Capture streams and match sets at empty-node range boundaries equal pinned C. |
 | `TestParityQuerySemantics` | The 103 query-semantics cases. The 3 known differences skip. |
 
 These tests add four grammars to the smoke step: json, hare, luau and squirrel.
@@ -378,6 +380,5 @@ These tests add four grammars to the smoke step: json, hare, luau and squirrel.
 (`roottest/query`) run in the `query` race lane: in `packages_no_race`
 (light tier) and in `race_packages` (heavy tier).
 
-Still run by no job: the `TestParityQueryExact*` tests and
-`TestParityQueryPointRangeEmptyNodeBoundaries`
+Still run by no job: the `TestParityQueryExact*` tests
 (`cgo_harness/parity_query_exact_test.go`, `parity_query_top50_test.go`).

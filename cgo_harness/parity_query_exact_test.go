@@ -430,16 +430,17 @@ func TestParityQueryPointRangeEmptyNodeBoundaries(t *testing.T) {
 		name       string
 		start, end gotreesitter.Point
 		want       []string
+		wantStream []string
 	}{
-		{name: "zero_width_at_start", start: boundary, end: after, want: []string{"candidate", "clause"}},
-		{name: "zero_width_at_end", start: before, end: boundary, want: []string{"clause"}},
+		{name: "zero_width_at_start", start: boundary, end: after, want: []string{"candidate", "clause"}, wantStream: []string{"clause"}},
+		{name: "zero_width_at_end", start: before, end: boundary, want: []string{"clause"}, wantStream: []string{"clause"}},
 		{name: "strictly_outside", start: after, end: gotreesitter.Point{Row: after.Row + 1}},
-		{name: "reversed_is_ignored", start: after, end: boundary, want: []string{"candidate", "candidate", "candidate", "candidate", "clause"}},
+		{name: "reversed_is_ignored", start: after, end: boundary, want: []string{"candidate", "candidate", "candidate", "candidate", "clause"}, wantStream: []string{"candidate", "candidate", "candidate", "clause", "candidate"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			goNames := collectGoPointRangeCaptureNames(goQuery, goTree, goLang, src, tc.start, tc.end)
-			cNames := collectCPointRangeCaptureNames(cQuery, cTree, src, tc.start, tc.end)
+			goNames := collectGoPointRangeMatchNames(goQuery, goTree, goLang, src, tc.start, tc.end)
+			cNames := collectCPointRangeMatchNames(cQuery, cTree, src, tc.start, tc.end)
 			slices.Sort(goNames)
 			slices.Sort(cNames)
 			want := append([]string(nil), tc.want...)
@@ -447,25 +448,40 @@ func TestParityQueryPointRangeEmptyNodeBoundaries(t *testing.T) {
 			if !reflect.DeepEqual(goNames, cNames) || !reflect.DeepEqual(goNames, want) {
 				t.Fatalf("captures Go=%v C=%v want=%v", goNames, cNames, want)
 			}
+			goStream := collectGoPointRangeStreamNames(goQuery, goTree, goLang, src, tc.start, tc.end)
+			cStream := collectCPointRangeStreamNames(cQuery, cTree, src, tc.start, tc.end)
+			if !slices.Equal(goStream, cStream) || !slices.Equal(goStream, tc.wantStream) {
+				t.Fatalf("stream captures Go=%v C=%v wantStream=%v", goStream, cStream, tc.wantStream)
+			}
 		})
 	}
 
 	t.Run("zero_end_sentinels_are_unbounded", func(t *testing.T) {
-		goPointNames := collectGoPointRangeCaptureNames(goQuery, goTree, goLang, src, boundary, gotreesitter.Point{})
-		cPointNames := collectCPointRangeCaptureNames(cQuery, cTree, src, boundary, gotreesitter.Point{})
+		goPointNames := collectGoPointRangeMatchNames(goQuery, goTree, goLang, src, boundary, gotreesitter.Point{})
+		cPointNames := collectCPointRangeMatchNames(cQuery, cTree, src, boundary, gotreesitter.Point{})
 		slices.Sort(goPointNames)
 		slices.Sort(cPointNames)
 		if len(goPointNames) == 0 || !reflect.DeepEqual(goPointNames, cPointNames) {
 			t.Fatalf("zero point end captures Go=%v C=%v, want equal non-empty unbounded suffix", goPointNames, cPointNames)
 		}
+		goPointStream := collectGoPointRangeStreamNames(goQuery, goTree, goLang, src, boundary, gotreesitter.Point{})
+		cPointStream := collectCPointRangeStreamNames(cQuery, cTree, src, boundary, gotreesitter.Point{})
+		if !slices.Equal(goPointStream, cPointStream) || !slices.Equal(goPointStream, []string{"clause"}) {
+			t.Fatalf("zero point end stream Go=%v C=%v, want [clause]", goPointStream, cPointStream)
+		}
 
 		startByte := missing.StartByte()
-		goByteNames := collectGoByteRangeCaptureNames(goQuery, goTree, goLang, src, startByte, 0)
-		cByteNames := collectCByteRangeCaptureNames(cQuery, cTree, src, startByte, 0)
+		goByteNames := collectGoByteRangeMatchNames(goQuery, goTree, goLang, src, startByte, 0)
+		cByteNames := collectCByteRangeMatchNames(cQuery, cTree, src, startByte, 0)
 		slices.Sort(goByteNames)
 		slices.Sort(cByteNames)
 		if len(goByteNames) == 0 || !reflect.DeepEqual(goByteNames, cByteNames) {
 			t.Fatalf("zero byte end captures Go=%v C=%v, want equal non-empty unbounded suffix", goByteNames, cByteNames)
+		}
+		goByteStream := collectGoByteRangeStreamNames(goQuery, goTree, goLang, src, startByte, 0)
+		cByteStream := collectCByteRangeStreamNames(cQuery, cTree, src, startByte, 0)
+		if !slices.Equal(goByteStream, cByteStream) || !slices.Equal(goByteStream, []string{"clause"}) {
+			t.Fatalf("zero byte end stream Go=%v C=%v, want [clause]", goByteStream, cByteStream)
 		}
 	})
 }
@@ -477,7 +493,22 @@ func pointBefore(p gotreesitter.Point) gotreesitter.Point {
 	return p
 }
 
-func collectGoPointRangeCaptureNames(q *gotreesitter.Query, tree *gotreesitter.Tree, lang *gotreesitter.Language, source []byte, start, end gotreesitter.Point) []string {
+func collectGoPointRangeMatchNames(q *gotreesitter.Query, tree *gotreesitter.Tree, lang *gotreesitter.Language, source []byte, start, end gotreesitter.Point) []string {
+	cursor := q.Exec(tree.RootNode(), lang, source)
+	cursor.SetPointRange(start, end)
+	var names []string
+	for {
+		match, ok := cursor.NextMatch()
+		if !ok {
+			return names
+		}
+		for _, capture := range match.Captures {
+			names = append(names, capture.Name)
+		}
+	}
+}
+
+func collectGoPointRangeStreamNames(q *gotreesitter.Query, tree *gotreesitter.Tree, lang *gotreesitter.Language, source []byte, start, end gotreesitter.Point) []string {
 	cursor := q.Exec(tree.RootNode(), lang, source)
 	cursor.SetPointRange(start, end)
 	var names []string
@@ -490,7 +521,7 @@ func collectGoPointRangeCaptureNames(q *gotreesitter.Query, tree *gotreesitter.T
 	}
 }
 
-func collectCPointRangeCaptureNames(q *sitter.Query, tree *sitter.Tree, source []byte, start, end gotreesitter.Point) []string {
+func collectCPointRangeMatchNames(q *sitter.Query, tree *sitter.Tree, source []byte, start, end gotreesitter.Point) []string {
 	cursor := sitter.NewQueryCursor()
 	defer cursor.Close()
 	cursor.SetPointRange(
@@ -513,7 +544,44 @@ func collectCPointRangeCaptureNames(q *sitter.Query, tree *sitter.Tree, source [
 	}
 }
 
-func collectGoByteRangeCaptureNames(q *gotreesitter.Query, tree *gotreesitter.Tree, lang *gotreesitter.Language, source []byte, start, end uint32) []string {
+func collectCPointRangeStreamNames(q *sitter.Query, tree *sitter.Tree, source []byte, start, end gotreesitter.Point) []string {
+	cursor := sitter.NewQueryCursor()
+	defer cursor.Close()
+	cursor.SetPointRange(
+		sitter.NewPoint(uint(start.Row), uint(start.Column)),
+		sitter.NewPoint(uint(end.Row), uint(end.Column)),
+	)
+	namesByID := q.CaptureNames()
+	captures := cursor.Captures(q, tree.RootNode(), source)
+	var names []string
+	for {
+		m, index := captures.Next()
+		if m == nil {
+			return names
+		}
+		c := m.Captures[index]
+		if int(c.Index) < len(namesByID) {
+			names = append(names, namesByID[c.Index])
+		}
+	}
+}
+
+func collectGoByteRangeMatchNames(q *gotreesitter.Query, tree *gotreesitter.Tree, lang *gotreesitter.Language, source []byte, start, end uint32) []string {
+	cursor := q.Exec(tree.RootNode(), lang, source)
+	cursor.SetByteRange(start, end)
+	var names []string
+	for {
+		match, ok := cursor.NextMatch()
+		if !ok {
+			return names
+		}
+		for _, capture := range match.Captures {
+			names = append(names, capture.Name)
+		}
+	}
+}
+
+func collectGoByteRangeStreamNames(q *gotreesitter.Query, tree *gotreesitter.Tree, lang *gotreesitter.Language, source []byte, start, end uint32) []string {
 	cursor := q.Exec(tree.RootNode(), lang, source)
 	cursor.SetByteRange(start, end)
 	var names []string
@@ -526,7 +594,7 @@ func collectGoByteRangeCaptureNames(q *gotreesitter.Query, tree *gotreesitter.Tr
 	}
 }
 
-func collectCByteRangeCaptureNames(q *sitter.Query, tree *sitter.Tree, source []byte, start, end uint32) []string {
+func collectCByteRangeMatchNames(q *sitter.Query, tree *sitter.Tree, source []byte, start, end uint32) []string {
 	cursor := sitter.NewQueryCursor()
 	defer cursor.Close()
 	cursor.SetByteRange(uint(start), uint(end))
@@ -542,6 +610,25 @@ func collectCByteRangeCaptureNames(q *sitter.Query, tree *sitter.Tree, source []
 			if int(capture.Index) < len(namesByID) {
 				names = append(names, namesByID[capture.Index])
 			}
+		}
+	}
+}
+
+func collectCByteRangeStreamNames(q *sitter.Query, tree *sitter.Tree, source []byte, start, end uint32) []string {
+	cursor := sitter.NewQueryCursor()
+	defer cursor.Close()
+	cursor.SetByteRange(uint(start), uint(end))
+	namesByID := q.CaptureNames()
+	captures := cursor.Captures(q, tree.RootNode(), source)
+	var names []string
+	for {
+		m, index := captures.Next()
+		if m == nil {
+			return names
+		}
+		c := m.Captures[index]
+		if int(c.Index) < len(namesByID) {
+			names = append(names, namesByID[c.Index])
 		}
 	}
 }

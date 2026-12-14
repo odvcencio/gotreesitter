@@ -17,6 +17,30 @@ versioning.
 
 - Documentation: retired pages for removed code, fixed stale paths, and added
   doc comments for undocumented API ([#1991](https://github.com/odvcencio/gotreesitter/pull/1991)).
+- **Behaviour change:** `QueryCursor.NextCapture` now returns captures in
+  document order across matches, by start byte and then pattern index, as
+  C's `ts_query_cursor_next_capture` returns them. It checks predicates on
+  the captures a match holds when a capture is returned; a match that
+  fails is dropped, captures already returned from it stay returned, and
+  `NextCapture` can therefore return nothing for a match that `NextMatch`
+  returns (text predicates follow the C bindings here). It skips captures
+  outside the cursor's byte or point range, while `NextMatch` is
+  unchanged. One node can be returned more than once: each match that
+  captures it returns it, including matches that never finish. Matches
+  that split from one match after the node was returned share that
+  return, so a node can also come back fewer times than `NextMatch`
+  matches hold it. `NextMatch` after
+  `NextCapture` skips the matches `NextCapture` started, which differs
+  from C. With `SetMatchLimit`, each match counts once on its first
+  capture that passes the predicates, even when that capture is disabled
+  or removed by a directive, and the stream ends at the first capture of
+  the match after the limit, so later captures of matches already counted
+  are not returned and `NextCapture` and `NextMatch` can return different
+  sets. `NextCapture` no longer buffers a match's captures and, for a
+  pattern without directives, allocates nothing per capture. To keep the
+  old order, call `NextMatch` and loop over each match's captures; see
+  `docs/v1-migration.md`
+  ([#2098](https://github.com/odvcencio/gotreesitter/pull/2098)).
 - `grammars`: `DetectLanguage`, `DetectLanguageByName` and
   `DetectLanguageByShebang` return a shared read-only entry; an entry
   held across a later `Register` of the same name keeps the old

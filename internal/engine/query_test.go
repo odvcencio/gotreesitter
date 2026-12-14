@@ -2725,7 +2725,7 @@ func TestQueryChildRepetitionMatchesPostorder(t *testing.T) {
 	}
 }
 
-func TestQueryCursorNextCaptureThenNextMatchDropsRemainingCaptureBuffer(t *testing.T) {
+func TestQueryCursorNextCaptureThenNextMatchSkipsStartedMatch(t *testing.T) {
 	lang := queryTestLanguage()
 	tree := buildSimpleTree(lang)
 
@@ -2744,7 +2744,7 @@ func TestQueryCursorNextCaptureThenNextMatchDropsRemainingCaptureBuffer(t *testi
 		t.Fatalf("first capture text: got %q, want %q", got, "main")
 	}
 
-	// NextMatch advances at match granularity and discards unconsumed captures.
+	// NextMatch skips a match that NextCapture has started.
 	if _, ok := cursor.NextMatch(); ok {
 		t.Fatal("expected no next match after mixed NextCapture/NextMatch on single-match query")
 	}
@@ -2838,14 +2838,19 @@ func TestQueryCursorPointRangeUsesLockedCEmptyNodeBoundaries(t *testing.T) {
 		t.Fatalf("NewQuery: %v", err)
 	}
 
+	// NextMatch returns a match whose node intersects the range
+	// (C/query.c:4004-4018), so an empty node at the range start matches.
+	// NextCapture also skips a capture whose node ends at or before the
+	// range start or starts at or after its end (C/query.c:4787-4801,
+	// 3635-3642), so it skips that empty node.
 	tests := []struct {
-		name       string
-		start, end Point
-		wantZero   bool
-		wantNumber bool
+		name                     string
+		start, end               Point
+		wantZero, wantNumber     bool
+		wantCapZero, wantCapNumb bool
 	}{
 		{name: "zero_at_start", start: Point{Column: 5}, end: Point{Column: 6}, wantZero: true},
-		{name: "zero_at_end", start: Point{Column: 4}, end: Point{Column: 5}, wantNumber: true},
+		{name: "zero_at_end", start: Point{Column: 4}, end: Point{Column: 5}, wantNumber: true, wantCapNumb: true},
 		{name: "strictly_after", start: Point{Column: 6}, end: Point{Column: 7}},
 	}
 	for _, tc := range tests {
@@ -2854,6 +2859,22 @@ func TestQueryCursorPointRangeUsesLockedCEmptyNodeBoundaries(t *testing.T) {
 			cursor.SetPointRange(tc.start, tc.end)
 			gotZero, gotNumber := false, false
 			for {
+				match, ok := cursor.NextMatch()
+				if !ok {
+					break
+				}
+				for _, capture := range match.Captures {
+					gotZero = gotZero || capture.Node == zero
+					gotNumber = gotNumber || capture.Node == nonEmpty
+				}
+			}
+			if gotZero != tc.wantZero || gotNumber != tc.wantNumber {
+				t.Fatalf("matches zero=%t number=%t, want zero=%t number=%t", gotZero, gotNumber, tc.wantZero, tc.wantNumber)
+			}
+			cursor = query.Exec(tree.RootNode(), lang, tree.Source())
+			cursor.SetPointRange(tc.start, tc.end)
+			gotZero, gotNumber = false, false
+			for {
 				capture, ok := cursor.NextCapture()
 				if !ok {
 					break
@@ -2861,8 +2882,8 @@ func TestQueryCursorPointRangeUsesLockedCEmptyNodeBoundaries(t *testing.T) {
 				gotZero = gotZero || capture.Node == zero
 				gotNumber = gotNumber || capture.Node == nonEmpty
 			}
-			if gotZero != tc.wantZero || gotNumber != tc.wantNumber {
-				t.Fatalf("matches zero=%t number=%t, want zero=%t number=%t", gotZero, gotNumber, tc.wantZero, tc.wantNumber)
+			if gotZero != tc.wantCapZero || gotNumber != tc.wantCapNumb {
+				t.Fatalf("captures zero=%t number=%t, want zero=%t number=%t", gotZero, gotNumber, tc.wantCapZero, tc.wantCapNumb)
 			}
 		})
 	}

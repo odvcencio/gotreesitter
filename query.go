@@ -354,9 +354,24 @@ func (c *QueryCursor) DidExceedMatchLimit() bool {
 	return r0
 }
 
-// NextCapture yields captures in match order by draining NextMatch results.
-// This is a practical first-pass ordering: captures are returned in each
-// match's capture order, then by subsequent matches in DFS match order.
+// NextCapture yields the next capture in document order across all matches.
+// The order is by the start byte of the capture, then by pattern index, as
+// C ts_query_cursor_next_capture does (C/query.c:4736-4872).
+// Predicates are checked on the captures the match holds when a capture is
+// returned. A match that fails is dropped. Captures of it that were already
+// returned stay returned. So NextCapture can drop a match that NextMatch
+// returns.
+// Captures outside the cursor's range are skipped.
+// One node can be returned more than once: each match that captures it
+// returns it, including matches that never finish. Matches that split
+// from one match after the node was returned share that return, so a
+// node can also come back fewer times than NextMatch matches hold it.
+// A call to NextMatch after NextCapture skips the matches NextCapture
+// started. This differs from C.
+// SetMatchLimit counts each match once, on its first capture that passes
+// the predicates. This count happens even if that capture is then dropped
+// by a directive or disabled. The stream ends at the first capture of the
+// match after the limit.
 func (c *QueryCursor) NextCapture() (QueryCapture, bool) {
 	r0, r1 := (*engine.QueryCursor)(unsafe.Pointer(c)).NextCapture()
 	return valueCast[engine.QueryCapture, QueryCapture](r0), r1
