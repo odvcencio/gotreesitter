@@ -1476,6 +1476,17 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 	patternSyms := patternTerminalSymSet(ng)
 	zeroWidthSyms := zeroWidthTerminalSymSet(ng)
 	skipExtras := computeSkipExtras(ng)
+	// A bare "\x00" terminal is C's NUL character, not an empty token. The
+	// tree-sitter generator rejects a token that matches the empty string
+	// (expand_tokens.rs), expands "\0" to a transition on character 0, and
+	// gives every lex state where the end token is valid an end-of-input arm
+	// (build_lex_table.rs populate_state; render.rs add_lex_state renders it
+	// as "if (eof) ADVANCE(n)"). Without explicitEOF, nfa.go buildString
+	// makes the NUL string an empty token and the lex states get no
+	// end-of-input arm, so internal/ccore lexes the empty token where the
+	// end token belongs. With explicitEOF, buildLexDFA matches the NUL
+	// terminal on a NUL byte and adds the arms.
+	explicitEOF := g.ExplicitLexerEOF || hasBareNULTerminal(ng.Terminals)
 
 	var lexModes []lexModeSpec
 	var stateToMode []int
@@ -1505,7 +1516,7 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 		suppressAfterWhitespaceSymbols(g, ng),
 		patternSyms,
 		zeroWidthSyms,
-		g.ExplicitLexerEOF,
+		explicitEOF,
 	)
 	if err != nil {
 		endPhase(map[string]any{"error": true})
@@ -1584,7 +1595,7 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 			})
 		}
 	}
-	if g.ExplicitLexerEOF {
+	if explicitEOF {
 		for _, terminal := range ng.Terminals {
 			if !isBareNUL(terminal.Rule) {
 				continue
