@@ -11,8 +11,17 @@ Two modes, standard library only:
       Reads `go test -v` output. A name passes only when a line matches
       ^--- PASS: <name> \\( exactly, so indented subtest lines do not count.
 
+  --min-passes N (either mode, before the names)
+      Also requires at least N distinct top-level tests that passed: pass
+      events with distinct Package and Test in JSON mode, distinct names on
+      ^--- PASS: lines in text mode. Use it where the test names come from a
+      pattern computed at run time, so no name can be listed: a pattern that
+      selects nothing, or only tests that skip, then fails. With
+      --min-passes the name list may be empty.
+
 On failure, prints one ::error:: line per missing name and exits 1. An
-unreadable file or an empty name list is also a failure.
+unreadable file is a failure, and so is an empty name list without
+--min-passes.
 """
 
 import argparse
@@ -47,15 +56,37 @@ def json_passed(lines):
     return passed
 
 
+def text_passed(lines):
+    passed = set()
+    for line in lines:
+        match = re.match(r"^--- PASS: (\S+) \(", line)
+        if match:
+            passed.add(match.group(1))
+    return passed
+
+
+def positive_int(text):
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--json", metavar="FILE", help="file with go test -json output")
     mode.add_argument("--text", metavar="FILE", help="file with go test -v output")
+    parser.add_argument(
+        "--min-passes",
+        type=positive_int,
+        metavar="N",
+        help="also require at least N distinct top-level tests that passed",
+    )
     parser.add_argument("names", nargs="*", metavar="NAME")
     args = parser.parse_args(argv)
 
-    if not args.names:
+    if not args.names and args.min_passes is None:
         print("::error::no test names given")
         return 1
 
@@ -69,16 +100,20 @@ def main(argv=None):
                 print(f"::error::no pass event for {name}")
             else:
                 print(f"::error::no top-level PASS line for {name}")
+        if args.min_passes is not None:
+            print(f"::error::0 top-level passes, need {args.min_passes}")
         return 1
 
     missing = []
     if args.json is not None:
         passed = json_passed(lines)
+        top_level = {key for key in passed if "/" not in key[1]}
         for name in args.names:
             package, sep, test = name.rpartition(":")
             if not sep or not package or not test or (package, test) not in passed:
                 missing.append(name)
     else:
+        top_level = text_passed(lines)
         for name in args.names:
             pattern = r"^--- PASS: " + re.escape(name) + r" \("
             if not any(re.match(pattern, line) for line in lines):
@@ -89,7 +124,13 @@ def main(argv=None):
             print(f"::error::no pass event for {name}")
         else:
             print(f"::error::no top-level PASS line for {name}")
-    return 1 if missing else 0
+    short = args.min_passes is not None and len(top_level) < args.min_passes
+    if short:
+        print(
+            f"::error::{len(top_level)} top-level passes in {path}, "
+            f"need {args.min_passes}"
+        )
+    return 1 if missing or short else 0
 
 
 if __name__ == "__main__":

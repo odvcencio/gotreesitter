@@ -146,6 +146,110 @@ class RequireTestPassesTest(unittest.TestCase):
         result = self.run_script("--text", text_passes("TestFoo"), [])
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    # --min-passes, JSON mode.
+
+    def test_json_min_passes_met_without_names(self):
+        content = json_passes("TestFoo", "ExampleBar")
+        self.assert_passes("--json", content, ["--min-passes", "2"])
+
+    def test_json_min_passes_not_met(self):
+        content = json_passes("TestFoo")
+        result = self.run_script("--json", content, ["--min-passes", "2"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("::error::1 top-level passes", result.stdout)
+
+    def test_json_min_passes_empty_run(self):
+        result = self.run_script("--json", "", ["--min-passes", "1"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("::error::0 top-level passes", result.stdout)
+
+    def test_json_min_passes_skips_and_failures_do_not_count(self):
+        content = (
+            json_event("skip", "TestFoo")
+            + "\n"
+            + json_event("fail", "TestBar")
+            + "\n"
+        )
+        result = self.run_script("--json", content, ["--min-passes", "1"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_json_min_passes_subtests_do_not_count(self):
+        content = (
+            json_event("pass", "TestFoo/a")
+            + "\n"
+            + json_event("pass", "TestFoo/b")
+            + "\n"
+        )
+        result = self.run_script("--json", content, ["--min-passes", "1"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_json_min_passes_counts_a_test_once(self):
+        content = json_passes("TestFoo") + json_passes("TestFoo")
+        result = self.run_script("--json", content, ["--min-passes", "2"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_json_min_passes_counts_packages_separately(self):
+        content = json_passes("TestFoo") + json_passes(
+            "TestFoo", package="example.com/other"
+        )
+        self.assert_passes("--json", content, ["--min-passes", "2"])
+
+    def test_json_min_passes_with_names_checks_both(self):
+        content = json_passes("TestFoo", "TestBar")
+        self.assert_passes(
+            "--json", content, ["--min-passes", "2", f"{PKG}:TestFoo"]
+        )
+        self.assert_missing(
+            "--json", content, ["--min-passes", "2", f"{PKG}:TestBaz"], "TestBaz"
+        )
+        result = self.run_script(
+            "--json", content, ["--min-passes", "3", f"{PKG}:TestFoo"]
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_json_min_passes_unreadable_file(self):
+        result = self.run_script("--json", None, ["--min-passes", "1"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("::error::", result.stdout)
+
+    def test_min_passes_rejects_zero(self):
+        result = self.run_script(
+            "--json", json_passes("TestFoo"), ["--min-passes", "0"]
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    # --min-passes, text mode.
+
+    def test_text_min_passes_met_without_names(self):
+        content = text_passes("TestFoo", "TestBar")
+        self.assert_passes("--text", content, ["--min-passes", "2"])
+
+    def test_text_min_passes_not_met(self):
+        content = text_passes("TestFoo")
+        result = self.run_script("--text", content, ["--min-passes", "2"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("::error::1 top-level passes", result.stdout)
+
+    def test_text_min_passes_skips_failures_and_subtests_do_not_count(self):
+        content = (
+            "=== RUN   TestFoo\n"
+            "--- SKIP: TestFoo (0.00s)\n"
+            "=== RUN   TestBar\n"
+            "    --- PASS: TestBar/sub (0.00s)\n"
+            "--- FAIL: TestBar (0.01s)\n"
+            "ok  \texample.com/pkg\t0.01s\n"
+        )
+        result = self.run_script("--text", content, ["--min-passes", "1"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("::error::0 top-level passes", result.stdout)
+
+    def test_text_min_passes_with_names_checks_both(self):
+        content = text_passes("TestFoo", "TestBar")
+        self.assert_passes("--text", content, ["--min-passes", "2", "TestFoo"])
+        self.assert_missing(
+            "--text", content, ["--min-passes", "2", "TestBaz"], "TestBaz"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

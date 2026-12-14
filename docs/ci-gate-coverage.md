@@ -298,13 +298,13 @@ critical path:
 - **Named-run pass witnesses**: a step that names tests with a literal
   `-run`/`--run` pattern captures that run's `-v` output in a
   `$RUNNER_TEMP` log and then checks it with
-  `require_test_passes.py --text` naming the pattern's plain test names,
-  apart from two names that skip in their step's environment:
-  `TestParityGLRCapPressureTopLanguages` in the smoke gate (it requires
-  exhaustive parity mode, and that step runs in smoke mode) and
-  `TestHTTPSectionRetirementLockedCorpusCOracleParity` in
-  pinned-digest batch A (it requires the `GTS_HTTP_LOCKED_CORPUS`
-  environment variable, which that step does not set). A step that
+  `require_test_passes.py --text` naming the pattern's plain test names.
+  Two tests that can only skip in a step's environment are not named
+  there: `TestParityGLRCapPressureTopLanguages` needs exhaustive parity
+  mode, so only the exhaustive step names it, and
+  `TestHTTPSectionRetirementLockedCorpusCOracleParity` needs
+  `GTS_HTTP_LOCKED_CORPUS` to point at a rest.nvim checkout, which no
+  workflow provides, so no workflow runs it. A step that
   selects one subtest per grammar must check the subtest's own
   `--- PASS:` line, because Go prints the parent's PASS line even when
   the filter matches no subtest: the
@@ -315,16 +315,20 @@ critical path:
   `TestSharedSkippedGapEditSessionProfiled`) and also checks each
   grammar's subtest line, and the
   "Skipped EOF recovery and padding against locked C" step does the
-  same for its one test, `TestRecoverySkippedEOFMatchesLockedC`. Among
-  the steps that name a test in the workflow file, the one step that
-  still has no pass check is
-  "Root Package Isolated Race Gate (${{ matrix.target }})": it runs
-  `-run '^${{ matrix.target }}$' -json`, with the test name taken from
-  the matrix. The steps that take their test pattern from a variable
-  have no pass check either: "Root Package Race Tests, Examples, and
-  Fuzz Targets (shard ${{ matrix.shard }} of 5)" in `race_root_shards`
-  runs `-run "$pattern"`, and "Non-root Race Tests (${{ matrix.name }})"
-  in `race_packages` runs `-run "$test_filter"`. The two prefix
+  same for its one test, `TestRecoverySkippedEOFMatchesLockedC`.
+  "Root Package Isolated Race Gate (${{ matrix.target }})" takes its
+  test name from the matrix and checks that name with
+  `require_test_passes.py --json`. The steps that take their test
+  pattern from a variable cannot name a test, so they check with
+  `--min-passes 1` that at least one top-level test passed: "Root
+  Package Race Tests, Examples, and Fuzz Targets (shard
+  ${{ matrix.shard }} of 5)" in `race_root_shards`, for the root
+  package run and for the shard run, and "Non-root Race Tests
+  (${{ matrix.name }})" in `race_packages`, for the five `grammars-*`
+  lanes, which set a test filter. That step also fails when its lane
+  has no packages, and the `grammars-other` lane selects examples and
+  fuzz targets as well as the tests the other four ranges leave out.
+  The two prefix
   patterns (`^TestEmitC` and `^TestScandiffSelf`) keep their existing
   witnesses, which name every current declaration with that prefix.
 
