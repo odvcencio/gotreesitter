@@ -15,7 +15,7 @@ func preserveRegistryState(t *testing.T) {
 	ensureReady()
 
 	registryMu.RLock()
-	savedRegistry := append([]LangEntry(nil), registry...)
+	savedRegistry := append([]*LangEntry(nil), registry...)
 	savedResolved := highlightInheritanceResolved
 	savedAliases := make(map[string]string, len(extensionAliases))
 	for alias, name := range extensionAliases {
@@ -229,13 +229,14 @@ func TestParseFilePooledStrictRejectsStoppedTree(t *testing.T) {
 	const name = "zz_pool_strict"
 	preserveParserPool(t, name)
 
-	entry := DetectLanguage("sample.go")
-	if entry == nil {
+	detected := DetectLanguage("sample.go")
+	if detected == nil {
 		t.Fatal("Go language is not registered")
 	}
+	entry := *detected
 	entry.Name = name
 	entry.Extensions = []string{".zz-pool-strict"}
-	Register(*entry)
+	Register(entry)
 
 	lang := entry.Language()
 	poolsMu.Lock()

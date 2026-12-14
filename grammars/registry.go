@@ -34,6 +34,15 @@ const (
 )
 
 // LangEntry holds a registered language with its grammar, extensions, and highlight query.
+//
+// A LangEntry returned by DetectLanguage, DetectLanguageByName or
+// DetectLanguageByShebang is the shared stored entry and is read-only:
+// do not change its fields. To change a language, copy the entry,
+// change the copy and call Register with it. When changing
+// Extensions or Shebangs, replace the slice with a new slice; do
+// not write its elements, because a value copy shares them with the
+// stored entry. An entry obtained before a later Register of the
+// same name keeps the old registration.
 type LangEntry struct {
 	Name               string
 	Extensions         []string                      // e.g. [".go", ".mod"]
@@ -55,14 +64,16 @@ type LangEntry struct {
 
 	// gen is the registration generation stamped by Register from the
 	// package counter registryGeneration (under registryMu): every
-	// Register call gets a fresh non-zero value, and every copy of an
-	// entry the registry hands out (AllLanguages, DetectLanguage,
-	// DetectLanguageByName, ...) carries it. An entry that was never
-	// registered has gen 0. The name-keyed caches in tags_query_infer.go
-	// and outline_owner.go key validity on gen instead of retaining a
-	// *Language, so a cached value cannot keep a grammar alive after the
-	// loader evicts it, and a stale copy taken before a re-registration
-	// carries the old gen, so it is never served the new result: a hit
+	// Register call gets a fresh non-zero value, and every entry the
+	// registry hands out carries it: AllLanguages hands out value
+	// copies, while DetectLanguage, DetectLanguageByName and
+	// DetectLanguageByShebang hand out the shared stored entry. An
+	// entry that was never registered has gen 0. The name-keyed caches
+	// in tags_query_infer.go and outline_owner.go key validity on gen
+	// instead of retaining a *Language, so a cached value cannot keep a
+	// grammar alive after the loader evicts it, and an entry obtained
+	// before a re-registration (or a value copy of it) carries the old
+	// gen, so it is never served the new result: a hit
 	// requires the cached gen to equal the entry's. A store checks that
 	// the gen is current when it stores, but a registration between that
 	// check and the store can leave an older generation's value in the
@@ -71,7 +82,12 @@ type LangEntry struct {
 	gen uint64
 }
 
-var registry []LangEntry
+// registry holds the stored entries. Each published entry is
+// read-only: updates (Register, highlight inheritance resolution and
+// the token-source factory fill in ensureReady) store a copy's
+// pointer instead of writing through a pointer a reader may hold, so
+// an entry obtained earlier keeps the registration it came from.
+var registry []*LangEntry
 var highlightInheritanceResolved bool
 
 // registryGeneration stamps LangEntry.gen on each Register call. Guarded
@@ -130,7 +146,11 @@ func ensureReady() {
 	if extIndex == nil {
 		for i := range registry {
 			if registry[i].TokenSourceFactory == nil {
-				registry[i].TokenSourceFactory = defaultTokenSourceFactory(registry[i].Name)
+				if f := defaultTokenSourceFactory(registry[i].Name); f != nil {
+					copied := *registry[i]
+					copied.TokenSourceFactory = f
+					registry[i] = &copied
+				}
 			}
 		}
 		buildExtIndex()
@@ -164,6 +184,9 @@ func syncStandaloneExtensions() {
 
 // Register adds a language to the registry. If an entry with the same name
 // already exists, it is replaced so that grammar updates take effect.
+// The passed entry is copied, including its Extensions and Shebangs
+// slices, before it is stored; entries obtained earlier keep the old
+// registration.
 func Register(entry LangEntry) {
 	if !builtinRegistryBusy.Load() {
 		ensureBuiltinLanguagesRegistered()
@@ -189,6 +212,10 @@ func Register(entry LangEntry) {
 		// registry, given a real loader, and re-registered must work.
 		entry.Language = func() *gotreesitter.Language { return nil }
 	}
+	// Publish a copy whose slices no caller can reach: the stored
+	// Extensions and Shebangs are never written after publication.
+	entry.Extensions = append([]string(nil), entry.Extensions...)
+	entry.Shebangs = append([]string(nil), entry.Shebangs...)
 
 	registryMu.Lock()
 	defer registryMu.Unlock()
@@ -207,10 +234,13 @@ func Register(entry LangEntry) {
 	inferredTagsQueryCache.Delete(strings.TrimSpace(entry.Name))
 	for i := range registry {
 		if registry[i].Name == entry.Name {
-			// Copies returned by AllLanguages and DetectLanguageByName retain the
-			// private raw-query metadata. Preserve that metadata when callers
-			// re-register an otherwise unchanged composed query, but recapture a
-			// deliberately replaced public query as the new raw child query.
+			// A value copy of a returned entry (an AllLanguages
+			// element, or a dereferenced DetectLanguageByName
+			// result) retains the private raw-query metadata.
+			// Preserve that metadata when callers re-register an
+			// otherwise unchanged composed query, but recapture a
+			// deliberately replaced public query as the new raw
+			// child query.
 			if entry.highlightRawCaptured && entry.HighlightQuery == registry[i].resolvedHighlightQuery {
 				entry.rawHighlightQuery = registry[i].rawHighlightQuery
 			} else {
@@ -218,7 +248,8 @@ func Register(entry LangEntry) {
 				entry.highlightRawCaptured = true
 			}
 			entry.resolvedHighlightQuery = ""
-			registry[i] = entry
+			stored := entry
+			registry[i] = &stored
 			highlightInheritanceResolved = false
 			extIndex = nil
 			return
@@ -226,7 +257,8 @@ func Register(entry LangEntry) {
 	}
 	entry.rawHighlightQuery = entry.HighlightQuery
 	entry.highlightRawCaptured = true
-	registry = append(registry, entry)
+	stored := entry
+	registry = append(registry, &stored)
 	highlightInheritanceResolved = false
 	extIndex = nil
 }
@@ -350,11 +382,9 @@ func resolveHighlightInheritance() {
 	index := make(map[string]int, len(registry))
 	for i := range registry {
 		index[registry[i].Name] = i
-		if !registry[i].highlightRawCaptured {
-			registry[i].rawHighlightQuery = registry[i].HighlightQuery
-			registry[i].highlightRawCaptured = true
-		}
 	}
+	// The raw-query capture below is folded into the replacement
+	// copies stored at the end, so no stored entry is written.
 	const (
 		resolveVisiting uint8 = iota + 1
 		resolveDone
@@ -376,7 +406,11 @@ func resolveHighlightInheritance() {
 			return "", false
 		}
 		state[name] = resolveVisiting
-		query := registry[i].rawHighlightQuery
+		stored := registry[i]
+		query := stored.rawHighlightQuery
+		if !stored.highlightRawCaptured {
+			query = stored.HighlightQuery
+		}
 		var layers []string
 		for _, parent := range highlightParents(name, registry[i].InheritHighlights, query) {
 			parentQuery, parentCyclic := resolve(parent)
@@ -405,8 +439,25 @@ func resolveHighlightInheritance() {
 	}
 
 	for i := range registry {
-		registry[i].HighlightQuery, _ = resolve(registry[i].Name)
-		registry[i].resolvedHighlightQuery = registry[i].HighlightQuery
+		composedQuery, _ := resolve(registry[i].Name)
+		stored := registry[i]
+		if stored.highlightRawCaptured && stored.HighlightQuery == composedQuery &&
+			stored.resolvedHighlightQuery == composedQuery {
+			continue
+		}
+		rawQuery := stored.rawHighlightQuery
+		if !stored.highlightRawCaptured {
+			rawQuery = stored.HighlightQuery
+		}
+		copied := *stored
+		copied.rawHighlightQuery = rawQuery
+		copied.highlightRawCaptured = true
+		copied.HighlightQuery = composedQuery
+		copied.resolvedHighlightQuery = composedQuery
+		registry[i] = &copied
+		if extIndex != nil {
+			extIndex = nil
+		}
 	}
 }
 
@@ -418,7 +469,7 @@ func buildExtIndex() {
 		for _, ext := range registry[i].Extensions {
 			// First registration wins; mirrors the O(n²) loop behaviour.
 			if _, exists := idx[ext]; !exists {
-				idx[ext] = &registry[i]
+				idx[ext] = registry[i]
 			}
 		}
 	}
@@ -426,6 +477,12 @@ func buildExtIndex() {
 }
 
 // DetectLanguage returns the LangEntry for a filename, or nil if unknown.
+// The returned entry is the shared stored entry and is read-only: to
+// change a language, copy the entry, change the copy and call Register.
+// When changing Extensions or Shebangs, replace the slice with a new
+// slice; do not write its elements, because a value copy shares them
+// with the stored entry. An entry obtained before a later Register of
+// the same name keeps the old registration.
 // Checks in order: exact filename match (linguist), registry extensions,
 // then linguist extended extensions. Exact filenames take priority over
 // suffix matching so that e.g. ".tmux.conf" resolves to bash rather than
@@ -449,7 +506,7 @@ func lookupExtLocked(suffix string) *LangEntry {
 	for i := range registry {
 		for _, ext := range registry[i].Extensions {
 			if ext == suffix {
-				return &registry[i]
+				return registry[i]
 			}
 		}
 	}
@@ -497,6 +554,12 @@ func detectLanguageLocked(filename string) *LangEntry {
 
 // DetectLanguageByShebang checks the first line of content for shebang matches.
 // Handles both "#!/usr/bin/env python3" and "#!/usr/bin/python3" forms.
+// The returned entry is the shared stored entry and is read-only: to
+// change a language, copy the entry, change the copy and call Register.
+// When changing Extensions or Shebangs, replace the slice with a new
+// slice; do not write its elements, because a value copy shares them
+// with the stored entry. An entry obtained before a later Register of
+// the same name keeps the old registration.
 func DetectLanguageByShebang(firstLine string) *LangEntry {
 	ensureReady()
 	registryMu.RLock()
@@ -506,7 +569,7 @@ func DetectLanguageByShebang(firstLine string) *LangEntry {
 	for i := range registry {
 		for _, shebang := range registry[i].Shebangs {
 			if strings.HasPrefix(firstLine, shebang) {
-				return &registry[i]
+				return registry[i]
 			}
 		}
 	}
@@ -569,6 +632,12 @@ func extractInterpreter(line string) string {
 
 // AllLanguages returns all registered languages. This is a metadata-only
 // operation — it does NOT load grammar parse tables or decompress blobs.
+// Returned entries are value copies of the stored entries (whose
+// Extensions and Shebangs slices are never written after registration);
+// to change a language, change a copy and call Register. When
+// changing Extensions or Shebangs, replace the slice with a new
+// slice; do not write its elements, because a value copy shares
+// them with the stored entry.
 // Languages that lack an explicit TagsQuery will have an empty TagsQuery
 // field; call [ResolveTagsQuery] when you actually need the inferred query.
 func AllLanguages() []LangEntry {
@@ -576,7 +645,9 @@ func AllLanguages() []LangEntry {
 	registryMu.RLock()
 	defer registryMu.RUnlock()
 	out := make([]LangEntry, len(registry))
-	copy(out, registry)
+	for i := range registry {
+		out[i] = *registry[i]
+	}
 	return out
 }
 
@@ -605,12 +676,14 @@ func ResolveTagsQuery(entry LangEntry) string {
 	return inferredTagsQuery(entry)
 }
 
-// lookupByName returns the LangEntry with the given grammar name, or nil.
+// lookupByName returns the shared stored LangEntry with the given
+// grammar name, or nil. The stored entry is read-only; to change it,
+// copy it, change the copy and call Register.
 // MUST be called with registryMu.RLock() or Lock() held.
 func lookupByName(name string) *LangEntry {
 	for i := range registry {
 		if registry[i].Name == name {
-			return &registry[i]
+			return registry[i]
 		}
 	}
 	return nil
@@ -662,6 +735,13 @@ func normalizeLinguistKey(name string) string {
 //
 // A direct grammar name therefore takes priority over a linguist alias, so
 // "eex" resolves to the eex grammar, not to heex via an alias.
+//
+// The returned entry is the shared stored entry and is read-only: to
+// change a language, copy the entry, change the copy and call Register.
+// When changing Extensions or Shebangs, replace the slice with a new
+// slice; do not write its elements, because a value copy shares them
+// with the stored entry. An entry obtained before a later Register of
+// the same name keeps the old registration.
 func DetectLanguageByName(name string) *LangEntry {
 	ensureReady()
 	key := normalizeLinguistKey(name)

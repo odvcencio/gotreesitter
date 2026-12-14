@@ -299,7 +299,7 @@ func TestBuiltinLanguagesAdvertiseTS2GoBlobSource(t *testing.T) {
 func TestRegisterExtensionMarksGrammargenSource(t *testing.T) {
 	_ = AllLanguages()
 
-	oldRegistry := append([]LangEntry(nil), registry...)
+	oldRegistry := append([]*LangEntry(nil), registry...)
 	oldResolved := highlightInheritanceResolved
 	oldAliases := make(map[string]string, len(extensionAliases))
 	for k, v := range extensionAliases {
@@ -736,7 +736,7 @@ func TestHighlightInheritanceComposesDefaultChains(t *testing.T) {
 func TestHighlightInheritanceIdempotentAcrossReregistration(t *testing.T) {
 	before := DetectLanguageByName("typescript").HighlightQuery
 
-	oldRegistry := append([]LangEntry(nil), registry...)
+	oldRegistry := append([]*LangEntry(nil), registry...)
 	oldResolved := highlightInheritanceResolved
 	t.Cleanup(func() {
 		registry = oldRegistry
@@ -755,7 +755,7 @@ func TestHighlightInheritanceIdempotentAcrossReregistration(t *testing.T) {
 }
 
 func TestHighlightInheritanceSameNameReplacementRecapturesRawQuery(t *testing.T) {
-	oldRegistry := append([]LangEntry(nil), registry...)
+	oldRegistry := append([]*LangEntry(nil), registry...)
 	oldResolved := highlightInheritanceResolved
 	t.Cleanup(func() {
 		registry = oldRegistry
@@ -784,12 +784,14 @@ func TestHighlightInheritanceSameNameReplacementRecapturesRawQuery(t *testing.T)
 		t.Fatalf("replacement query count = %d, want 1", strings.Count(got.HighlightQuery, replacementQuery))
 	}
 
-	// DetectLanguageByName historically returns the registry entry itself, so
-	// recapture an in-place public query update too rather than mistaking it for
-	// an unchanged composed query.
+	// DetectLanguageByName returns the shared stored entry, so the
+	// update is made on a value copy of it. Register recaptures a
+	// public query update made on the copy rather than mistaking it
+	// for an unchanged composed query.
 	inPlaceQuery := "(predefined_type) @type.builtin"
-	got.HighlightQuery = inPlaceQuery
-	Register(*got)
+	updated := *got
+	updated.HighlightQuery = inPlaceQuery
+	Register(updated)
 	got = DetectLanguageByName("typescript")
 	if strings.Count(got.HighlightQuery, inPlaceQuery) != 1 {
 		t.Fatalf("in-place replacement query count = %d, want 1", strings.Count(got.HighlightQuery, inPlaceQuery))
@@ -797,7 +799,7 @@ func TestHighlightInheritanceSameNameReplacementRecapturesRawQuery(t *testing.T)
 }
 
 func TestHighlightInheritanceCycleTerminates(t *testing.T) {
-	oldRegistry := append([]LangEntry(nil), registry...)
+	oldRegistry := append([]*LangEntry(nil), registry...)
 	oldResolved := highlightInheritanceResolved
 	t.Cleanup(func() {
 		registry = oldRegistry

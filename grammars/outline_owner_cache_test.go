@@ -611,9 +611,11 @@ func TestOutlineOwnerRulesHitChecksGeneration(t *testing.T) {
 	if orig == nil || jsonEntry == nil {
 		t.Fatal("go or json not registered")
 	}
-	// DetectLanguageByName returns a pointer into the registry slice, which
-	// Register replaces in place below; copy the value out first so that
-	// origEntry.Language keeps naming the original Go loader.
+	// DetectLanguageByName returns the shared stored entry, so the
+	// value is copied out first: changing the copy's Language below
+	// must not change the stored entry, and origEntry.Language keeps
+	// naming the original Go loader after Register replaces the
+	// registered entry below.
 	origEntry := *orig
 
 	var staleCalls, curCalls atomic.Int32
@@ -692,8 +694,8 @@ func TestOutlineOwnerRulesUnregisteredEntryNotCached(t *testing.T) {
 	if orig == nil || jsonEntry == nil {
 		t.Fatal("go or json not registered")
 	}
-	// As in TestOutlineOwnerRulesHitChecksGeneration, copy the registry
-	// entry out before Register replaces it in place.
+	// As in TestOutlineOwnerRulesHitChecksGeneration, copy the shared
+	// registry entry out before Register stores a replacement for it.
 	origEntry := *orig
 
 	// A hand-built, never-registered entry (gen 0).
