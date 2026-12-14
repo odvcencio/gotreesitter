@@ -5990,9 +5990,9 @@ func (q *Query) coreMatchesNodePredicatesList(
 			if c.Index != leftID || c.Node.Null() {
 				continue
 			}
-			found = true
 			ancs, ok := coreAncestors(cur, rd, startVal, c.Node, ancBuf[:0])
 			if ok {
+				found = true
 				if parentOnly {
 					if len(ancs) > 0 {
 						if coreNodeMatchesAnyType(rd, ancs[len(ancs)-1], pred.values, lang) {

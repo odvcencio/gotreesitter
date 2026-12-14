@@ -67,6 +67,13 @@ versioning.
 - Test and harness gates that compared nothing now fail. CI and sweep scripts
   fail when grep, build, or xargs report no result, and parity phases must
   compare at least one language ([#1989](https://github.com/odvcencio/gotreesitter/pull/1989)).
+- Incremental parsing: an edit whose bytes are a no-op but whose points
+  differ no longer marks the root as changed when the root has no
+  lookahead, matching C's `ts_subtree_edit`
+  ([#2092](https://github.com/odvcencio/gotreesitter/pull/2092)).
+- Node predicates: `#not-has-parent?` and `#not-has-ancestor?` now fail
+  for a capture whose node cannot be resolved, as the public evaluator
+  does ([#2092](https://github.com/odvcencio/gotreesitter/pull/2092)).
 - `v1guard` follows language names into same-package method calls, and fails
   when the base has no registry instead of skipping the growth check
   ([#1990](https://github.com/odvcencio/gotreesitter/pull/1990)).

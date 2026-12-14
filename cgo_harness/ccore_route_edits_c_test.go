@@ -584,8 +584,9 @@ func TestCcoreKnownDifferenceDiffChangedRangesMissesBytesThatCReports(t *testing
 // HasChanges flag and byte range with C after the edit, before any
 // reparse, and fails per differing node.
 //
-// A separate root_end_sweep block below sweeps no-op, one-byte
-// replacement, insertion and deletion edits starting at or after the
+// A separate root_end_sweep block below sweeps no-op, a byte no-op
+// with differing points, one-byte replacement, insertion and
+// deletion edits starting at or after the
 // end of three small JSON documents (one with trailing whitespace,
 // and "[1, 2] [3]   " parsed with the included range [0,6) on both
 // sides, whose root ends well before the document does, so its
@@ -883,19 +884,22 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 				starts:   []int{5, 6, 7, 8, 9, 10},
 			},
 		}
-		// Four shapes at every start, relative to the start: a
-		// no-op, a one-byte replacement, a one-byte insertion
+		// Five shapes at every start, relative to the start: a
+		// no-op, a byte no-op whose new end point differs by one
+		// column, a one-byte replacement, a one-byte insertion
 		// (old end == start, new end == start+1) and a one-byte
 		// deletion (old end == start+1, new end == start). The
 		// insertion and deletion shapes go through the general
 		// applyOverlayEditOverlap branch, not the single-byte
 		// replacement branch.
 		sweepShapes := []struct {
-			name     string
-			oldDelta int
-			newDelta int
+			name         string
+			oldDelta     int
+			newDelta     int
+			pointsDiffer bool
 		}{
 			{name: "noop", oldDelta: 0, newDelta: 0},
+			{name: "noop_points_differ", oldDelta: 0, newDelta: 0, pointsDiffer: true},
 			{name: "one_byte_replacement", oldDelta: 1, newDelta: 1},
 			{name: "insertion", oldDelta: 0, newDelta: 1},
 			{name: "deletion", oldDelta: 1, newDelta: 0},
@@ -963,14 +967,18 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 			for _, start := range in.starts {
 				for _, shape := range sweepShapes {
 					ed := struct {
-						name   string
-						oldEnd int
-						newEnd int
-					}{name: shape.name, oldEnd: start + shape.oldDelta, newEnd: start + shape.newDelta}
+						name         string
+						oldEnd       int
+						newEnd       int
+						pointsDiffer bool
+					}{name: shape.name, oldEnd: start + shape.oldDelta, newEnd: start + shape.newDelta, pointsDiffer: shape.pointsDiffer}
 					t.Run(fmt.Sprintf("%s/start_%d_%s", in.name, start, ed.name), func(t *testing.T) {
 						sr, sc := pointAt(start)
 						er, ec := pointAt(ed.oldEnd)
 						nr, nc := pointAt(ed.newEnd)
+						if ed.pointsDiffer {
+							nc++
+						}
 						e := &bindtest.Edit{
 							StartByte: uint32(start), OldEndByte: uint32(ed.oldEnd), NewEndByte: uint32(ed.newEnd),
 							StartRow: sr, StartCol: sc, OldEndRow: er, OldEndCol: ec, NewEndRow: nr, NewEndCol: nc,
@@ -1038,9 +1046,13 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 		}
 		// Boundary witness: for every input, some start must have C
 		// marking the root for a real edit while not marking it for
-		// the no-op at the same start (C/subtree.c:715-716). Without
-		// such a start the sweep never reached the root's end plus
-		// lookahead, so it would pass while missing the boundary.
+		// the no-op at the same start (C/subtree.c:715-716). A real
+		// edit here excludes both byte no-ops, "noop" and
+		// "noop_points_differ": C's no-op test compares bytes only
+		// (C/subtree.c:706), so differing end points alone do not
+		// count. Without such a start the sweep never reached the
+		// root's end plus lookahead, so it would pass while missing
+		// the boundary.
 		for _, in := range sweepInputs {
 			witnessed := false
 			for _, start := range in.starts {
@@ -1050,7 +1062,7 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 					continue
 				}
 				for _, shape := range sweepShapes {
-					if shape.name != "noop" && byShape[shape.name] {
+					if shape.name != "noop" && !shape.pointsDiffer && byShape[shape.name] {
 						witnessed = true
 						break
 					}
