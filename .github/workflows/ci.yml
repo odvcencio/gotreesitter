@@ -2742,8 +2742,9 @@ jobs:
           # and module caches. The seven untagged packages share one
           # `go test` call; cmd/corpus_parity needs the cgo tags for a
           # second call in the same container. `-v` plus the PASS witness
-          # below (one named test per package) keep the step from passing
-          # on a "no test files" package.
+          # below (nine named tests for eight packages: one per package,
+          # plus a second for `cmd/build_real_corpus`) keep the step from
+          # passing on a "no test files" package.
           log="$RUNNER_TEMP/real-corpus-tools.log"
           bash cgo_harness/docker/run_parity_in_docker.sh \
             --no-build --label ci-real-corpus-tools \

@@ -172,7 +172,7 @@ func extractLanguage(root, lang string) (extractionSummary, error) {
 		return extractionSummary{}, err
 	}
 	recipe := lang
-	sourceFiles, snippets, err := extractSnippets(repo, lang, commit)
+	sourceFiles, committedFiles, snippets, err := extractSnippets(repo, lang, commit)
 	if err != nil {
 		return extractionSummary{}, err
 	}
@@ -186,7 +186,7 @@ func extractLanguage(root, lang string) (extractionSummary, error) {
 		return snippets[i].SourceID < snippets[j].SourceID
 	})
 
-	if err := verifyExtractedSnippetProvenance(repo, lang, commit, snippets); err != nil {
+	if err := verifyExtractedSnippetProvenance(repo, lang, commit, committedFiles, snippets); err != nil {
 		return extractionSummary{}, err
 	}
 	summary := extractionSummary{
@@ -236,15 +236,18 @@ func extractLanguage(root, lang string) (extractionSummary, error) {
 // recipe requires each "git-log:<hash>" source to name an ancestor
 // of HEAD. Untracked or modified worktree sources are rejected
 // before anything is published.
-func verifyExtractedSnippetProvenance(repo, lang, commit string, snippets []realcorpus.Snippet) error {
+func verifyExtractedSnippetProvenance(repo, lang, commit string, committed []realcorpus.CommittedFile, snippets []realcorpus.Snippet) error {
 	seen := map[string]bool{}
 	if lang == "gitcommit" {
 		// git log already traversed the reachable history.
 		return nil
 	}
-	committed, err := realcorpus.CommittedRegularFiles(repo, commit)
-	if err != nil {
-		return fmt.Errorf("enumerate committed files at %s: %w", commit, err)
+	if committed == nil {
+		var err error
+		committed, err = realcorpus.CommittedRegularFiles(repo, commit)
+		if err != nil {
+			return fmt.Errorf("enumerate committed files at %s: %w", commit, err)
+		}
 	}
 	byPath := make(map[string]realcorpus.CommittedFile, len(committed))
 	for _, cf := range committed {
@@ -344,24 +347,31 @@ func shortHash(src []byte) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-func extractSnippets(repo, lang, commit string) (int, []realcorpus.Snippet, error) {
+// extractSnippets extracts snippets for lang at commit. For file recipes
+// it lists the commit tree once, reads each committed blob through one
+// CommittedBlobBatch using the CommittedFile record from that listing,
+// and rejects a walked file that is not a committed regular file at
+// commit. It returns the number of committed source files read, the
+// committed listing (so provenance verification need not list the tree
+// again), and the snippets.
+func extractSnippets(repo, lang, commit string) (int, []realcorpus.CommittedFile, []realcorpus.Snippet, error) {
 	if lang == "gitcommit" {
 		isShallow, err := gitOutput(repo, "rev-parse", "--is-shallow-repository")
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		if isShallow == "true" {
 			cmd := exec.Command("git", "-C", repo, "fetch", "--unshallow", "--filter=blob:none", "origin")
 			if out, err := cmd.CombinedOutput(); err != nil {
-				return 0, nil, fmt.Errorf("fetch git history: %w: %s", err, strings.TrimSpace(string(out)))
+				return 0, nil, nil, fmt.Errorf("fetch git history: %w: %s", err, strings.TrimSpace(string(out)))
 			}
 		}
 		snips, err := realcorpus.GitCommitSnippets(repo, commit)
-		return len(snips), snips, err
+		return len(snips), nil, snips, err
 	}
 	exts := realcorpus.RecipeExtensions(lang)
 	if len(exts) == 0 {
-		return 0, nil, fmt.Errorf("no extraction recipe")
+		return 0, nil, nil, fmt.Errorf("no extraction recipe")
 	}
 	root := repo
 	if sub := realcorpus.RecipeSourceRoot(lang); sub != "" {
@@ -372,34 +382,56 @@ func extractSnippets(repo, lang, commit string) (int, []realcorpus.Snippet, erro
 	}
 	files, err := walkFiles(root, exts)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	committed, err := realcorpus.CommittedRegularFiles(repo, commit)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	byPath := make(map[string]realcorpus.CommittedFile, len(committed))
 	for _, cf := range committed {
 		byPath[cf.Path] = cf
 	}
 	var out []realcorpus.Snippet
+	var batch *realcorpus.CommittedBlobBatch
+	defer func() {
+		if batch != nil {
+			_ = batch.Close()
+		}
+	}()
+	sourceFiles := 0
 	for _, path := range files {
 		rel, err := filepath.Rel(repo, path)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		relSlash := filepath.ToSlash(rel)
 		cf, ok := byPath[relSlash]
-		if !ok || cf.Size < 0 {
-			return 0, nil, fmt.Errorf("%q is not a committed regular file at %s", relSlash, commit)
+		if !ok {
+			return 0, nil, nil, fmt.Errorf("%q is not a committed regular file at %s", relSlash, commit)
 		}
-		data, err := realcorpus.ReadCommittedFile(repo, commit, relSlash, cf.Size)
+		if cf.Size < 0 {
+			return 0, nil, nil, fmt.Errorf("%q is not a committed regular file at %s", relSlash, commit)
+		}
+		if batch == nil {
+			batch, err = realcorpus.StartCommittedBlobBatch(repo)
+			if err != nil {
+				return 0, nil, nil, err
+			}
+		}
+		data, err := batch.ReadBlob(cf, cf.Size)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
+		sourceFiles++
 		out = append(out, realcorpus.FileSnippets(lang, relSlash, data)...)
 	}
-	return len(files), out, nil
+	if batch != nil {
+		if err := batch.Close(); err != nil {
+			return 0, nil, nil, err
+		}
+	}
+	return sourceFiles, committed, out, nil
 }
 
 func walkFiles(root string, exts []string) ([]string, error) {

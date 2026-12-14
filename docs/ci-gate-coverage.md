@@ -182,8 +182,11 @@ critical path:
   `internal/scandiff`, and the cgo-tagged `cmd/corpus_parity`) run inside
   the harness container in a single `run_parity_in_docker.sh --no-build`
   call: `parity-cgo` never installs Go on the runner (no `setup-go` step
-  in that job), so the first call's seven packages no longer run on the
-  runner either. One container runs two `go test` calls (the seven
+  in that job), so the first call's seven packages run inside the
+  harness container: four of them moved there from the runner,
+  and three (`cmd/go_c_timing_collect`, `cmd/real_corpus_bench_report`,
+  `internal/scandiff`) had no CI step before. One container runs two
+  `go test` calls (the seven
   packages together, then `cmd/corpus_parity` with
   `-tags 'cgo treesitter_c_parity'`), both with `-v` tee'd to a log, and a
   `require_test_passes.py` witness names one real test per package, plus a

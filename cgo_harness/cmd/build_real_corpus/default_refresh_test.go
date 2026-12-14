@@ -5,22 +5,34 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 const corpusCommandTimeout = 2 * time.Minute
 
+const corpusCommandWaitDelay = 10 * time.Second
+
 func corpusCommand(t *testing.T, timeout time.Duration, name string, args ...string) *exec.Cmd {
+	t.Helper()
+	cmd, _ := corpusCommandWithWaitDelay(t, timeout, corpusCommandWaitDelay, name, args...)
+	return cmd
+}
+
+func corpusCommandWithWaitDelay(t *testing.T, timeout, waitDelay time.Duration, name string, args ...string) (*exec.Cmd, context.Context) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	t.Cleanup(cancel)
-	return exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = waitDelay
+	return cmd, ctx
 }
 
 func buildCorpusBinary(t *testing.T) string {
@@ -195,11 +207,43 @@ func TestCorpusCommandDeadlineKillsHungProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	_, err := corpusCommand(t, 50*time.Millisecond, sleeper).CombinedOutput()
+	cmd, ctx := corpusCommandWithWaitDelay(t, 50*time.Millisecond, corpusCommandWaitDelay, sleeper)
+	_, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatal("hung sleeper exited successfully; deadline did not kill it")
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("sleeper did not start: %v (context: %v)", err, ctx.Err())
+	}
+	if ctxErr := ctx.Err(); !errors.Is(ctxErr, context.DeadlineExceeded) {
+		t.Fatalf("sleeper did not start or deadline did not act: context error = %v, want %v: %v", ctxErr, context.DeadlineExceeded, err)
+	}
+	ws, ok := exitErr.Sys().(syscall.WaitStatus)
+	if !ok || !ws.Signaled() {
+		t.Fatalf("sleeper did not start or was not killed by a signal: err=%v sys=%#v", err, exitErr.Sys())
+	}
+	if elapsed := time.Since(start); elapsed >= 2*time.Second {
+		t.Fatalf("hung sleeper ran for %v; deadline did not kill it promptly: %v", elapsed, err)
+	}
+}
+
+func TestCorpusCommandDeadlineStopsWaitingForGrandchild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("sleeper is a shell script")
+	}
+	sleeper := filepath.Join(t.TempDir(), "sleeper.sh")
+	// No exec: sleep is a grandchild that inherits the output pipe.
+	if err := os.WriteFile(sleeper, []byte("#!/bin/sh\nsleep 5\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	cmd, _ := corpusCommandWithWaitDelay(t, 50*time.Millisecond, 200*time.Millisecond, sleeper)
+	_, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatal("hung sleeper exited successfully; deadline did not kill it")
 	}
 	if elapsed := time.Since(start); elapsed >= 2*time.Second {
-		t.Fatalf("hung sleeper ran for %v; deadline did not kill it promptly: %v", elapsed, err)
+		t.Fatalf("command waited %v for grandchild holding output pipe; WaitDelay did not stop waiting: %v", elapsed, err)
 	}
 }

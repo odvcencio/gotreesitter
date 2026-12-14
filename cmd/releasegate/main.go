@@ -464,12 +464,12 @@ func buildSummary(
 	fmt.Fprintln(&summary, "- Policy facts: `policy-facts.json`")
 	if input.ReleaseKind == "urgent-patch" {
 		incident := summaryField(input.Incident)
-		if incident == "" {
+		if strings.TrimSpace(incident) == "" {
 			incident = "missing"
 		}
 		fmt.Fprintf(&summary, "- Incident: `%s`\n", incident)
 		delayRationale := summaryField(input.WhyWaitingIsWorse)
-		if delayRationale == "" {
+		if strings.TrimSpace(delayRationale) == "" {
 			delayRationale = "missing"
 		}
 		fmt.Fprintf(&summary, "- Delay rationale: `%s`\n", delayRationale)

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 // CommittedFile is one regular blob in a pinned commit's tree.
@@ -123,6 +124,17 @@ func isHexCommit(s string) bool {
 	return true
 }
 
+// committedRegularFilesCalls counts CommittedRegularFiles enumerations;
+// tests read it through CommittedRegularFilesCallCount to prove a caller
+// lists a commit tree only once.
+var committedRegularFilesCalls atomic.Int64
+
+// CommittedRegularFilesCallCount returns how many times
+// CommittedRegularFiles has enumerated a commit tree so far.
+func CommittedRegularFilesCallCount() int64 {
+	return committedRegularFilesCalls.Load()
+}
+
 // CommittedRegularFiles enumerates regular blobs (modes 100644/100755) in the
 // tree of commit using NUL-delimited ls-tree output. Symlink (120000) and
 // gitlink (160000) entries are excluded.
@@ -131,6 +143,7 @@ func CommittedRegularFiles(root, commit string) ([]CommittedFile, error) {
 	if commit == "" || strings.HasPrefix(commit, "-") {
 		return nil, fmt.Errorf("invalid commit %q", commit)
 	}
+	committedRegularFilesCalls.Add(1)
 	out, err := gitOutput(root, "ls-tree", "-r", "-l", "-z", "--full-tree", commit)
 	if err != nil {
 		return nil, err
@@ -365,6 +378,25 @@ type committedBlobBatch struct {
 	stderr *bytes.Buffer
 	broken bool
 	done   bool
+}
+
+// CommittedBlobBatch is the exported name for committedBlobBatch, so a
+// caller outside this package can read many committed blobs through one
+// `git cat-file --batch` process using the CommittedFile records it
+// already holds, without re-listing the commit tree per file.
+type CommittedBlobBatch = committedBlobBatch
+
+// StartCommittedBlobBatch starts a CommittedBlobBatch process for root.
+// The caller must Close it.
+func StartCommittedBlobBatch(root string) (*CommittedBlobBatch, error) {
+	return startCommittedBlobBatch(root)
+}
+
+// ReadBlob reads the blob recorded by cf, bounded by maxBytes, through
+// the batch process. It keeps the size and object-ID checks of the
+// batch reader: cf.Size and the returned object must match cf.SHA.
+func (b *committedBlobBatch) ReadBlob(cf CommittedFile, maxBytes int64) ([]byte, error) {
+	return b.readBlob(cf, maxBytes)
 }
 
 var startCommittedBlobBatch = func(root string) (*committedBlobBatch, error) {
@@ -1037,8 +1069,7 @@ type Snippet struct {
 	Content              []byte
 }
 
-// GitCommitSnippets lists reachable commits and their messages in one traversal.
-// NUL separators keep ordinary message punctuation distinct from record boundaries.
+// gitLogStream is a readable git-log stream that can be waited on or killed.
 type gitLogStream interface {
 	io.Reader
 	Wait() error
@@ -1136,6 +1167,8 @@ func forEachGitCommitSnippet(repo, commit string, emit func(Snippet) error) erro
 	return stream.Wait()
 }
 
+// GitCommitSnippets lists reachable commits and their messages in one traversal.
+// NUL separators keep ordinary message punctuation distinct from record boundaries.
 func GitCommitSnippets(repo, commit string) ([]Snippet, error) {
 	var out []Snippet
 	err := forEachGitCommitSnippet(repo, commit, func(snip Snippet) error {
