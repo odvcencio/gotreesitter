@@ -220,8 +220,20 @@ critical path:
   `TestCompareNodesStreamingMatchesSnapshotMessages`,
   `TestCompareGoNodesStreamingMatchesSnapshotMessages`,
   `TestParityD8DigestsMatchSnapshotDigests`,
-  `TestParityGateRequiredModeRatchetTransitiveSelfTest`, and
-  `TestParityGateRequiredModeRatchet`. The subprocess helpers
+  `TestParityGateRequiredModeRatchetTransitiveSelfTest`,
+  `TestParityGateRequiredModeRatchet`,
+  `TestParityIncrementalD8FaultProbeForcesSerialChild`,
+  `TestParityIncrementalD8WiringSourceSelfTest`,
+  `TestGraduationTimePassesGradLaunchCandidateTimeChild`,
+  `TestIsAcceptedFullSpanCleanGoTreeAcceptsLeadingPadding`,
+  `TestIsAcceptedFullSpanCleanGoTreeUnicodePaddingAndRootStartAtOrBefore`,
+  `TestCompareGoNodesStreamingStopsAtFirstChildMismatch`,
+  `TestLockedCParityTestsImportThroughVerifiedPath`,
+  `TestLockedCParityVerifiedImportCheckerSelfTest`,
+  `TestGradRecordMatcherChainStartKeepsBijection`,
+  `TestCompareDumpsWithNushellErrorOOBLookaheadLeafEnds`,
+  `TestJavaEOFCommentLexerWitnessMatchesLockedC`, and
+  `TestParityPythonIncrementalRepetitionFoldDelete`. The subprocess helpers
   `TestParityIncrementalD8ProbeChild` and
   `TestParityCSetupFaultProbeChild` are deliberately not selected; their
   parents invoke them in child test binaries.

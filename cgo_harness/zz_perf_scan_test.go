@@ -2266,7 +2266,7 @@ func perfScanClassifyGoFull(tree *gotreesitter.Tree, att perfScanAttempt, source
 	}
 	if tree != nil && tree.RootNode() != nil {
 		root := tree.RootNode()
-		classification.FullSpan = uint64(root.StartByte()) <= uint64(leadingPaddingEnd(source)) && root.EndByte() == uint32(len(source))
+		classification.FullSpan = goRootSpansSource(root, source)
 		classification.RootHasError = root.HasError() || root.IsError()
 		classification.StoppedEarly = tree.ParseStoppedEarly()
 		classification.RecoveryNodeMemoPeakTier = "none"

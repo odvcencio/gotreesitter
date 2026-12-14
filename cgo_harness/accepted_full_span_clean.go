@@ -27,12 +27,21 @@ func IsAcceptedFullSpanCleanGoTree(tree *gotreesitter.Tree, source []byte) bool 
 	if root == nil {
 		return false
 	}
-	if uint64(root.StartByte()) > uint64(leadingPaddingEnd(source)) {
-		return false
-	}
-	return root.EndByte() == uint32(len(source)) &&
+	return goRootSpansSource(root, source) &&
 		!root.HasError() &&
 		!root.IsError()
+}
+
+// goRootSpansSource reports whether root starts at or before the first
+// non-padding byte of source and ends at len(source). It is shared by
+// IsAcceptedFullSpanCleanGoTree and perfScanClassifyGoFull; see the comment
+// on IsAcceptedFullSpanCleanGoTree for the reason.
+func goRootSpansSource(root *gotreesitter.Node, source []byte) bool {
+	if root == nil || uint64(len(source)) > uint64(^uint32(0)) {
+		return false
+	}
+	return uint64(root.StartByte()) <= uint64(leadingPaddingEnd(source)) &&
+		uint64(root.EndByte()) == uint64(len(source))
 }
 
 // leadingPaddingEnd returns the byte offset of the first rune in source that

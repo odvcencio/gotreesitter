@@ -215,7 +215,8 @@ func TestLockedCParityTestsImportThroughVerifiedPath(t *testing.T) {
 
 // checkLockedCParityVerifiedImport requires src to call
 // importLockedParityRepoGrammar at least once and to call neither
-// importGrammargenSource nor importGrammargenSourceFile.
+// importGrammargenSource nor importGrammargenSourceFile nor
+// importGrammargenSourceAtRoot.
 func checkLockedCParityVerifiedImport(filename string, src []byte) error {
 	file, err := parser.ParseFile(token.NewFileSet(), filename, src, 0)
 	if err != nil {
@@ -235,7 +236,7 @@ func checkLockedCParityVerifiedImport(filename string, src []byte) error {
 		switch ident.Name {
 		case "importLockedParityRepoGrammar":
 			foundVerified = true
-		case "importGrammargenSource", "importGrammargenSourceFile":
+		case "importGrammargenSource", "importGrammargenSourceFile", "importGrammargenSourceAtRoot":
 			if forbidden == "" {
 				forbidden = ident.Name
 			}
@@ -254,8 +255,8 @@ func checkLockedCParityVerifiedImport(filename string, src []byte) error {
 // TestLockedCParityVerifiedImportCheckerSelfTest proves
 // checkLockedCParityVerifiedImport accepts a source that calls only
 // importLockedParityRepoGrammar and rejects one that calls the
-// configured-root importGrammargenSource (or the direct-file
-// importGrammargenSourceFile) instead.
+// configured-root importGrammargenSource, the direct-file
+// importGrammargenSourceFile, or importGrammargenSourceAtRoot instead.
 func TestLockedCParityVerifiedImportCheckerSelfTest(t *testing.T) {
 	accepted := "package p\nfunc f() { _, _, _ = importLockedParityRepoGrammar(entry) }\n"
 	if err := checkLockedCParityVerifiedImport("accepted.go", []byte(accepted)); err != nil {
@@ -272,6 +273,10 @@ func TestLockedCParityVerifiedImportCheckerSelfTest(t *testing.T) {
 	rejectedFile := "package p\nfunc f() { _ = importGrammargenSourceFile(path) }\n"
 	if err := checkLockedCParityVerifiedImport("rejected_file.go", []byte(rejectedFile)); err == nil {
 		t.Fatal("direct-file source accepted, want error")
+	}
+	rejectedAtRoot := "package p\nfunc f() { _, _, _ = importLockedParityRepoGrammar(entry); _, _ = importGrammargenSourceAtRoot(g, root) }\n"
+	if err := checkLockedCParityVerifiedImport("rejected_at_root.go", []byte(rejectedAtRoot)); err == nil {
+		t.Fatal("verified-plus-at-root source accepted, want error")
 	}
 }
 
