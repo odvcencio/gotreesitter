@@ -89,9 +89,10 @@ versioning.
 
 ### Fixed
 
-- `grammargen`: a grammar with a bare `"\x00"` terminal, or with a pattern
-  that matches only the NUL character, now parses when grammargen's own
-  table builder builds it. tree-sitter-go, for example, ends a statement
+- `grammargen`: a grammar with a bare `"\x00"` terminal now parses when
+  grammargen's own table builder builds it; a NUL pattern that forms its
+  own token, such as `/\u0000/` in the imported `cooklang` grammar, counts
+  as one. tree-sitter-go, for example, ends a statement
   with `choice('\n', ';', '\0')`. The builder made that terminal a token
   that matches no characters and gave the lexer no end-of-input arms, so
   the parser could read the empty token in place of the end of input or

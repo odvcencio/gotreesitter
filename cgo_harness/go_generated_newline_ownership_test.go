@@ -11,8 +11,10 @@ import (
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
-// C lexes Go's line terminators internally. Model that terminal surface with
-// the owned grammar so the empty EOF alternative cannot replace a real newline.
+// C lexes Go's line terminators internally: a newline or the NUL character,
+// which the generated lexer also reads at the end of input. Model that
+// terminal surface with the owned grammar: the NUL terminal must not become
+// an empty token that replaces a real newline or the end of input.
 func TestGoGeneratedNULPreservesHiddenNewlineLockedC(t *testing.T) {
 	grammar := grammargen.GoGrammar()
 	var inlineTerminators func(*grammargen.Rule) *grammargen.Rule
