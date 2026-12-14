@@ -78,6 +78,19 @@ func gradRun(t *testing.T) {
 
 func gradLoad(t *testing.T) *gradCtx {
 	t.Helper()
+	return gradLoadArmCheck(t, true)
+}
+
+// gradLoadMeasured loads the language as gradLoad does but without the arm-check
+// parses. Item 9 uses it in the measured child, after the prepare step has run
+// the arm check in its own process.
+func gradLoadMeasured(t *testing.T) *gradCtx {
+	t.Helper()
+	return gradLoadArmCheck(t, false)
+}
+
+func gradLoadArmCheck(t *testing.T, checkArm bool) *gradCtx {
+	t.Helper()
 	name := os.Getenv("GRAD_LANG")
 	if name == "" {
 		gradRun(t)
@@ -88,7 +101,9 @@ func gradLoad(t *testing.T) *gradCtx {
 	gl, cl := ccoreLanguages(t, name)
 	sum, _ := gl.GrammarBlobSHA256()
 	c := &gradCtx{name: name, entry: grammars.DetectLanguageByName(name), lang: gl, cLang: cl, blob: fmt.Sprintf("%x", sum)}
-	gradAssertDefaultArm(t, c)
+	if checkArm {
+		gradAssertDefaultArm(t, c)
+	}
 	gradErrReuseOn = gradErrReuse(gl)
 	return c
 }
@@ -2388,8 +2403,19 @@ func gradReadRSSEdits(path string, src []byte) ([]g.InputEdit, error) {
 //
 //	GRAD_RSS_ARM=route|default GRAD_RSS_WORK=fresh|edits1000
 func TestGraduationRSSChild(t *testing.T) {
-	c := gradLoad(t)
 	arm, work := os.Getenv("GRAD_RSS_ARM"), os.Getenv("GRAD_RSS_WORK")
+	prepare := os.Getenv("GRAD_RSS_PREPARE") == "1"
+	sourceFile := os.Getenv("GRAD_RSS_SOURCE_FILE")
+	// The measured child reads the source the prepare step wrote and loads the
+	// language without the arm-check parses: the prepare step already ran that
+	// check in its own process, so a wrong arm still fails item 9 there.
+	// Every other mode keeps the checked load.
+	var c *gradCtx
+	if arm == "route" && !prepare && sourceFile != "" {
+		c = gradLoadMeasured(t)
+	} else {
+		c = gradLoad(t)
+	}
 	if arm == "" {
 		t.Skip("set GRAD_RSS_ARM")
 	}
@@ -2407,14 +2433,36 @@ func TestGraduationRSSChild(t *testing.T) {
 	}
 	_, served0, incr0 := bind.RouteCounters()
 	p = gradRoute(c.lang)
-	src, sourceName := gradCleanSource(t, c, 1<<20)
-	if src == nil {
-		fmt.Printf("GRADRSS arm=%s work=%s status=na source=%q bytes=0 reason=%q\n", arm, work, sourceName, "no clean source")
-		return
+	var src []byte
+	var sourceName string
+	if !prepare && sourceFile != "" {
+		// Measured runs read the source the prepare step wrote, as the legacy
+		// baseline reads the same file. Choosing a clean source with the C
+		// oracle is setup work that belongs to the prepare step.
+		b, err := os.ReadFile(sourceFile)
+		if err != nil {
+			t.Fatalf("item 9 arm=%s work=%s source file %s: %v", arm, work, sourceFile, err)
+		}
+		if len(b) == 0 {
+			t.Fatalf("item 9 arm=%s work=%s source file %s is empty", arm, work, sourceFile)
+		}
+		src = b
+		// The script passes the name the prepare step reported, so the
+		// result lines name that file, not the prepared source file.
+		sourceName = os.Getenv("GRAD_RSS_SOURCE_NAME")
+		if sourceName == "" {
+			sourceName = filepath.Base(sourceFile)
+		}
+	} else {
+		src, sourceName = gradCleanSource(t, c, 1<<20)
+		if src == nil {
+			fmt.Printf("GRADRSS arm=%s work=%s status=na source=%q bytes=0 reason=%q\n", arm, work, sourceName, "no clean source")
+			return
+		}
 	}
 	sourceBytes := len(src)
 	var prepared []g.InputEdit
-	editsFile, prepare := os.Getenv("GRAD_RSS_EDITS_FILE"), os.Getenv("GRAD_RSS_PREPARE") == "1"
+	editsFile := os.Getenv("GRAD_RSS_EDITS_FILE")
 	if work == "edits1000" && editsFile != "" && !prepare {
 		// The edits were prepared once, outside the timed runs.
 		var err error

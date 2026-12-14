@@ -316,9 +316,28 @@ type QueryCursor struct {
 	startPoint    Point
 	endPoint      Point
 
-	// Pending captures from the last match returned by NextMatch.
-	pendingCaptures   []QueryCapture
-	pendingCaptureIdx int
+	// captureStarted is true once NextCapture has run since the last
+	// NextMatch; NextMatch then removes the matches it started.
+	captureStarted bool
+	// captureMatchIDEnd is one past the largest core match id that
+	// NextCapture has counted against the match limit. Core ids grow by
+	// one each time NextCapture or NextMatch first returns a match
+	// (C/query.c:4677, 4832), so a larger id is a new match.
+	captureMatchIDEnd uint32
+	// predOK caches the last match whose predicates passed, keyed by id,
+	// state serial and capture count. Copies of a state share the match
+	// id and can hold different captures, so id and count alone do not
+	// identify a capture list. The serial does: it is unique to one state
+	// for the cursor run, and a state's capture list only grows by append
+	// while the state lives, so the same serial and count always hold the
+	// same captures.
+	predOKID     uint32
+	predOKSerial uint64
+	predOKLen    int
+	predOKValid  bool
+	// captureScratch and directiveScratch are reused per capture.
+	captureScratch   []QueryCapture
+	directiveScratch directiveCaptureScratch
 
 	matchLimit        uint32
 	matchCount        uint32
@@ -663,10 +682,18 @@ func (c *QueryCursor) NextMatch() (QueryMatch, bool) {
 		return QueryMatch{}, false
 	}
 
-	// If callers mix NextCapture and NextMatch, NextMatch advances at match
-	// granularity and discards any partially-consumed capture buffer.
-	c.pendingCaptures = nil
-	c.pendingCaptureIdx = 0
+	// If callers mix NextCapture and NextMatch, NextMatch skips every match
+	// that NextCapture has returned a capture from. C's next_match would
+	// return such a match again with all its captures (C/query.c:4652-4694).
+	if c.captureStarted {
+		c.captureStarted = false
+		if c.coreCursor != nil {
+			c.coreCursor.RemoveStartedMatches()
+		}
+		if c.coreNodeCursor != nil {
+			c.coreNodeCursor.RemoveStartedMatches()
+		}
+	}
 
 	if c.matchLimit == 0 {
 		return c.nextMatchRaw()
@@ -712,28 +739,77 @@ func (c *QueryCursor) nextMatchRaw() (QueryMatch, bool) {
 	return c.nextMatchCore()
 }
 
-// NextCapture yields captures in match order by draining NextMatch results.
-// This is a practical first-pass ordering: captures are returned in each
-// match's capture order, then by subsequent matches in DFS match order.
+// NextCapture yields the next capture in document order across all matches.
+// The order is by the start byte of the capture, then by pattern index, as
+// C ts_query_cursor_next_capture does (C/query.c:4736-4872).
+// Predicates are checked on the captures the match holds when a capture is
+// returned. A match that fails is dropped. Captures of it that were already
+// returned stay returned. So NextCapture can drop a match that NextMatch
+// returns.
+// Captures outside the cursor's range are skipped.
+// One node can be returned more than once: each match that captures it
+// returns it, including matches that never finish. Matches that split
+// from one match after the node was returned share that return, so a
+// node can also come back fewer times than NextMatch matches hold it.
+// A call to NextMatch after NextCapture skips the matches NextCapture
+// started. This differs from C.
+// SetMatchLimit counts each match once, on its first capture that passes
+// the predicates. This count happens even if that capture is then dropped
+// by a directive or disabled. The stream ends at the first capture of the
+// match after the limit.
 func (c *QueryCursor) NextCapture() (QueryCapture, bool) {
 	if c == nil || c.done || c.query == nil || c.lang == nil {
 		return QueryCapture{}, false
 	}
-
+	if !c.coreInitDone && !c.initCore() {
+		c.done = true
+		return QueryCapture{}, false
+	}
+	if !c.coreActive {
+		c.done = true
+		return QueryCapture{}, false
+	}
+	c.captureStarted = true
 	for {
-		if c.pendingCaptureIdx < len(c.pendingCaptures) {
-			cap := c.pendingCaptures[c.pendingCaptureIdx]
-			c.pendingCaptureIdx++
-			return cap, true
-		}
-
-		m, ok := c.NextMatch()
+		capture, matchID, dropped, ok := c.nextCaptureCore()
 		if !ok {
 			return QueryCapture{}, false
 		}
-		c.pendingCaptures = m.Captures
-		c.pendingCaptureIdx = 0
+		if matchID >= c.captureMatchIDEnd {
+			if c.matchLimit > 0 && c.matchCount >= c.matchLimit {
+				c.didExceedMatchLim = true
+				c.limitProbePending = false
+				c.done = true
+				return QueryCapture{}, false
+			}
+			c.matchCount++
+			if c.matchLimit > 0 && c.matchCount == c.matchLimit {
+				c.limitProbePending = true
+			}
+			c.captureMatchIDEnd = matchID + 1
+		}
+		if dropped {
+			continue
+		}
+		if c.query.isCaptureDisabled(capture.CaptureName) {
+			continue
+		}
+		return capture, true
 	}
+}
+
+// predicatesPassedFor reports whether the last predicate check that passed
+// was for the state with this id and serial holding n captures. Id and
+// count alone are not enough, because copies share an id and can hold
+// different captures at the same count. The serial identifies the state,
+// and its capture list only grows by append while it lives, so a hit has
+// checked exactly these captures.
+func (c *QueryCursor) predicatesPassedFor(id uint32, serial uint64, n int) bool {
+	return c.predOKValid && c.predOKID == id && c.predOKSerial == serial && c.predOKLen == n
+}
+
+func (c *QueryCursor) notePredicatesPassed(id uint32, serial uint64, n int) {
+	c.predOKID, c.predOKSerial, c.predOKLen, c.predOKValid = id, serial, n, true
 }
 
 // PatternCount returns the number of patterns in the query.

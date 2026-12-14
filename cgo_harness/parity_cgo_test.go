@@ -28,19 +28,12 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 )
 
 type parityMeta struct {
 	skipReason string // non-empty = skip with this message
 }
-
-type parityPythonTestIncrementalReuseScanner struct{ gotreesitter.ExternalScanner }
-
-func (parityPythonTestIncrementalReuseScanner) SupportsIncrementalReuse() bool { return true }
-
-func (parityPythonTestIncrementalReuseScanner) UsesExternalScannerCheckpoints() bool { return true }
-
-func (parityPythonTestIncrementalReuseScanner) PreservesStateOnScanFailure() bool { return true }
 
 // freshLoadedLanguage decodes a new, caller-owned Language for name instead
 // of copying the cached shared one: gotreesitter.Language contains lock
@@ -1712,7 +1705,6 @@ func TestParityPythonIncrementalRepetitionFoldDelete(t *testing.T) {
 	edited = append(edited, source[offset+1:]...)
 
 	goLang := freshLoadedLanguage(t, "python")
-	goLang.ExternalScanner = parityPythonTestIncrementalReuseScanner{ExternalScanner: goLang.ExternalScanner}
 	goParser := gotreesitter.NewParser(goLang)
 	oldTree, err := goParser.Parse(source)
 	if err != nil {
@@ -1727,11 +1719,21 @@ func TestParityPythonIncrementalRepetitionFoldDelete(t *testing.T) {
 		OldEndPoint: pointAtOffset(source, offset+1),
 		NewEndPoint: pointAtOffset(edited, offset),
 	})
-	goTree, err := goParser.ParseIncremental(edited, oldTree)
+	_, freshBefore, incrBefore := bind.RouteCounters()
+	fbBefore := bind.IncrFallbacks()
+	goTree, profile, err := goParser.ParseIncrementalProfiled(edited, oldTree)
+	_, freshAfter, incrAfter := bind.RouteCounters()
+	fbAfter := bind.IncrFallbacks()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer releaseGoTree(goTree)
+	if incrAfter-incrBefore != 1 || freshAfter-freshBefore != 0 || fbAfter["incr_not_certified"]-fbBefore["incr_not_certified"] != 0 {
+		t.Fatalf("python incremental: served incr=%d fresh=%d incr_not_certified=%d, want 1, 0, 0", incrAfter-incrBefore, freshAfter-freshBefore, fbAfter["incr_not_certified"]-fbBefore["incr_not_certified"])
+	}
+	if profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "" || profile.ReusedSubtrees == 0 {
+		t.Fatalf("python incremental: did not reuse old subtrees: %+v", profile)
+	}
 
 	cLang, err := ParityCLanguage("python")
 	if err != nil {

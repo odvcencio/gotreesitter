@@ -77,22 +77,32 @@ overlay, and the C oracle regenerates `src/parser.c` with `tree-sitter 0.27.1`
 so both sides match `TableBuilderTreeSitter`. Keep the C oracle patch until the
 pinned upstream Go commit includes `type_parameters` on `method_declaration`.
 
-`tree-sitter-go-upstream-grammar-fixes.patch` applies after the Go method patch. It
+`tree-sitter-go-syntax.patch` applies after the Go method patch. Its first hunk
 allows the last `const_spec` to end directly before `)` while still requiring
 a separator between specs, as in `tree-sitter/tree-sitter-go#206`. The Go DSL
-uses `applyGoConstGroupTerminators` for the same rule. Remove this diff when
+uses `applyGoConstGroupTerminators` for the same rule. Remove this hunk when
 the pinned Go grammar accepts `const ( F = 1 )` and `const ( G = 1; H = 2 )`
 without accepting `const ( G = 1 H = 2 )`.
 
-The next diff in `tree-sitter-go-upstream-grammar-fixes.patch` mirrors
-`tree-sitter/tree-sitter-go#205`. The `if`, expression switch and type switch
-headers accept a semicolon without a preceding simple statement. Remove this
-diff when the Go pin accepts empty initializers in all three headers and
-still requires an `if` condition.
+The next three hunks mirror `tree-sitter/tree-sitter-go#205` and
+`applyGoEmptyInitializers`. The `if`, expression switch and type switch
+headers accept a semicolon without a preceding simple statement. Remove
+these hunks when the Go pin accepts empty initializers in all three headers
+and still requires an `if` condition.
 
-Both upstream pull requests were open and not merged on 14 December 2026, so
-this repository carries both changes ahead of upstream, and the committed
-patch equals the pinned `grammar.js` plus only these changes.
+The last hunk mirrors `tree-sitter/tree-sitter-go#202` and
+`applyGoNewExpressionArguments`. It accepts Go 1.26 expressions such as
+`new(42)` while preferring a type when both readings are possible. That
+upstream pull request was still open when checked on 14 December 2026, so
+this hunk carries a grammar change ahead of upstream. `GoGrammar()`, the
+older recipe, does not carry the rule (see `applyGoNewExpressionArguments`).
+Remove that hunk when the pinned grammar handles these expressions itself.
+
+The upstream pull requests `tree-sitter/tree-sitter-go#205` and
+`tree-sitter/tree-sitter-go#206` were also open and not merged on
+14 December 2026. Every hunk of this patch therefore carries a grammar change
+ahead of upstream (#206, #205 and #202), and the patched `grammar.js` differs
+from the pinned file only by the method patch and these three changes.
 
 `tree-sitter-make-function-variables.patch` accepts bare variable references
 whose names also name builtin functions, such as `$(file)`, `${dir}` and

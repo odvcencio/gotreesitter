@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -28,9 +29,25 @@ func corpusCommand(t *testing.T, timeout time.Duration, name string, args ...str
 
 func corpusCommandWithWaitDelay(t *testing.T, timeout, waitDelay time.Duration, name string, args ...string) (*exec.Cmd, context.Context) {
 	t.Helper()
+	return corpusCommandWithProcessGroupOption(t, timeout, waitDelay, true, name, args...)
+}
+
+// corpusCommandWithWaitDelayWithoutProcessGroup leaves the process-group
+// kill off, so only WaitDelay bounds the wait for a grandchild that
+// holds the output pipe after the direct child is killed.
+func corpusCommandWithWaitDelayWithoutProcessGroup(t *testing.T, timeout, waitDelay time.Duration, name string, args ...string) (*exec.Cmd, context.Context) {
+	t.Helper()
+	return corpusCommandWithProcessGroupOption(t, timeout, waitDelay, false, name, args...)
+}
+
+func corpusCommandWithProcessGroupOption(t *testing.T, timeout, waitDelay time.Duration, useProcessGroup bool, name string, args ...string) (*exec.Cmd, context.Context) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, name, args...)
+	if useProcessGroup {
+		configureCorpusCommandProcessGroup(cmd)
+	}
 	cmd.WaitDelay = waitDelay
 	return cmd, ctx
 }
@@ -237,16 +254,74 @@ func TestCorpusCommandDeadlineStopsWaitingForGrandchild(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("sleeper is a shell script")
 	}
-	sleeper := filepath.Join(t.TempDir(), "sleeper.sh")
-	// No exec: sleep is a grandchild that inherits the output pipe.
-	if err := os.WriteFile(sleeper, []byte("#!/bin/sh\nsleep 5\n"), 0o755); err != nil {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "grandchild.pid")
+	sleeper := filepath.Join(dir, "sleeper.sh")
+	// Sleep runs in the background, so it is a grandchild that inherits
+	// the output pipe and records its pid for cleanup. The process-group
+	// kill is left off here, so the grandchild survives the direct child
+	// being killed and only WaitDelay ends the wait.
+	script := "#!/bin/sh\nsleep 5 &\necho $! > \"$1\"\nwait\n"
+	if err := os.WriteFile(sleeper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	cmd, ctx := corpusCommandWithWaitDelay(t, 500*time.Millisecond, 200*time.Millisecond, sleeper)
+	cmd, ctx := corpusCommandWithWaitDelayWithoutProcessGroup(t, 500*time.Millisecond, 200*time.Millisecond, sleeper, pidFile)
 	_, err := cmd.CombinedOutput()
 	requireDeadlineKilledSleeper(t, err, ctx)
 	if elapsed := time.Since(start); elapsed >= 2*time.Second {
 		t.Fatalf("command waited %v for grandchild holding output pipe; WaitDelay did not stop waiting: %v", elapsed, err)
+	}
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("grandchild pid file: %v (test did not prove the grandchild started)", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 1 {
+		t.Fatalf("bad grandchild pid %q: %v", data, err)
+	}
+	t.Cleanup(func() {
+		if corpusProcessAlive(pid) {
+			corpusKillProcess(pid)
+		}
+	})
+	if !corpusProcessAlive(pid) {
+		t.Fatalf("grandchild %d did not survive the direct child kill; WaitDelay was not what ended the wait", pid)
+	}
+}
+
+func TestCorpusCommandDeadlineKillsGrandchildProcessGroup(t *testing.T) {
+	if !corpusProcessGroupsSupported {
+		t.Skip("process groups are not supported on this platform; sleeper is a shell script")
+	}
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "grandchild.pid")
+	sleeper := filepath.Join(dir, "sleeper.sh")
+	script := "#!/bin/sh\nsleep 30 &\necho $! > \"$1\"\nwait\n"
+	if err := os.WriteFile(sleeper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd, ctx := corpusCommandWithWaitDelay(t, 500*time.Millisecond, 200*time.Millisecond, sleeper, pidFile)
+	_, err := cmd.CombinedOutput()
+	requireDeadlineKilledSleeper(t, err, ctx)
+	data, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("grandchild pid file: %v (test did not prove the grandchild started)", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 1 {
+		t.Fatalf("bad grandchild pid %q: %v", data, err)
+	}
+	t.Cleanup(func() {
+		if corpusProcessAlive(pid) {
+			corpusKillProcess(pid)
+		}
+	})
+	deadline := time.Now().Add(2 * time.Second)
+	for corpusProcessAlive(pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("grandchild %d still alive after deadline; process group was not killed", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

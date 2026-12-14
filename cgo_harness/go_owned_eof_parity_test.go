@@ -65,6 +65,7 @@ func TestGoOwnedLexerEOFAndConflictsMatchPinnedC(t *testing.T) {
 		"package p\nfunc f(){ _ = a[0].b }\n",
 		"package p\nfunc f() (A, B) { return }\n",
 		"package p\nfunc f() { _ = new(T) }\n",
+		"package p\nfunc f() { _ = new(*T) }\n",
 		"package p\nfunc f() { _ = make(T, 2) }\n",
 		"package p\nfunc f() { _ = new([]T) }\n",
 		"package p\nfunc f() { _ = f(T) }\n",

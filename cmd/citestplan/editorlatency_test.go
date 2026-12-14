@@ -111,8 +111,13 @@ func TestSharedSkippedGapRequiredDockerSelectors(t *testing.T) {
 	}
 	dir := t.TempDir()
 	stub := "#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "bash"), []byte(stub), 0o755); err != nil {
-		t.Fatal(err)
+	// tee and the Docker runner are the two sides of one pipeline and run
+	// concurrently, so tee records into its own file to keep $CALLS ordered.
+	teeStub := "#!/bin/bash\nprintf '%s\\n' \"$*\" >> \"$CALLS.tee\"\n"
+	for name, body := range map[string]string{"bash": stub, "tee": teeStub, "python3": stub, "grep": stub} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	calls := filepath.Join(dir, "calls")
 	cmd := exec.Command("/bin/bash", "-e", "-c", script)
@@ -125,14 +130,23 @@ func TestSharedSkippedGapRequiredDockerSelectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 4 {
-		t.Fatalf("expected a seed and Docker call for each grammar: %s", data)
+	if len(lines) != 14 {
+		t.Fatalf("expected seed, Docker, witness and four subtest checks for each grammar: %s", data)
+	}
+	teeData, err := os.ReadFile(calls + ".tee")
+	if err != nil {
+		t.Fatalf("tee record: %v", err)
+	}
+	teeLines := strings.Split(strings.TrimSpace(string(teeData)), "\n")
+	if len(teeLines) != 2 {
+		t.Fatalf("expected one tee call per grammar: %s", teeData)
 	}
 	for i, grammar := range []string{"javascript", "typescript"} {
-		if !strings.Contains(lines[2*i], "seed_parity_repos.sh") || !strings.HasSuffix(lines[2*i], "--langs "+grammar) {
-			t.Fatalf("%s requires its own seeded grammar: %s", grammar, lines[2*i])
+		base := 7 * i
+		if !strings.Contains(lines[base], "seed_parity_repos.sh") || !strings.HasSuffix(lines[base], "--langs "+grammar) {
+			t.Fatalf("%s requires its own seeded grammar: %s", grammar, lines[base])
 		}
-		line := lines[2*i+1]
+		line := lines[base+1]
 		// TypeScript's locked oracle applies its grammar patch in this
 		// temporary clone, so the reference mount must remain writable.
 		if !strings.Contains(line, "--mount "+dir+"/shared-skipped-gap-"+grammar+"-reference:/tmp/grammar_parity ") {
@@ -141,6 +155,22 @@ func TestSharedSkippedGapRequiredDockerSelectors(t *testing.T) {
 		for _, want := range []string{"docker/run_parity_in_docker.sh", "--memory 4g", "GOWORK=off", "-tags treesitter_c_parity", "-run '^(TestSharedSkippedGapLockedC|TestSharedSkippedGapInvalidPrefixLockedC|TestSharedSkippedGapEditSession(Profiled)?)/" + grammar + "$'"} {
 			if !strings.Contains(line, want) {
 				t.Errorf("%s Docker call omits %q: %s", grammar, want, line)
+			}
+		}
+		logPath := dir + "/shared-skipped-gap-" + grammar + ".log"
+		if !strings.Contains(teeLines[i], logPath) {
+			t.Errorf("%s tee call omits the log path: %s", grammar, teeLines[i])
+		}
+		pythonLine := lines[base+2]
+		for _, want := range []string{".github/scripts/require_test_passes.py --text " + logPath, "TestSharedSkippedGapLockedC", "TestSharedSkippedGapInvalidPrefixLockedC", "TestSharedSkippedGapEditSession TestSharedSkippedGapEditSessionProfiled"} {
+			if !strings.Contains(pythonLine, want) {
+				t.Errorf("%s witness call omits %q: %s", grammar, want, pythonLine)
+			}
+		}
+		for j, name := range []string{"TestSharedSkippedGapLockedC", "TestSharedSkippedGapInvalidPrefixLockedC", "TestSharedSkippedGapEditSession", "TestSharedSkippedGapEditSessionProfiled"} {
+			grepLine := lines[base+3+j]
+			if !strings.Contains(grepLine, "-q --") || !strings.Contains(grepLine, "--- PASS: "+name+"/"+grammar+" ") || !strings.Contains(grepLine, logPath) {
+				t.Errorf("%s subtest check for %s is out of order or omits the log: %s", grammar, name, grepLine)
 			}
 		}
 	}

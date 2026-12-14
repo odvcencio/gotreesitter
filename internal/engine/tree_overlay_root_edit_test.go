@@ -149,3 +149,94 @@ func TestOverlayRootEditMarksAtEndPlusLookahead(t *testing.T) {
 		})
 	}
 }
+
+// TestOverlayRootNoopPointsDifferWithZeroLookahead covers a byte no-op
+// whose points differ at the root end with lookahead 0. The root rule
+// at C/subtree.c:706,715-716 drops such an edit: it is a no-op in
+// bytes and its start is exactly end plus lookahead. The resize path
+// for a pure insertion at the end must still apply to a real
+// insertion at the same position.
+func TestOverlayRootNoopPointsDifferWithZeroLookahead(t *testing.T) {
+	lang := buildArithmeticLanguage()
+	src := []byte("1+2")
+	cases := []struct {
+		name       string
+		edit       func(endByte uint32, endPoint Point) InputEdit
+		wantDirty  bool
+		wantEndCol uint32
+	}{
+		{
+			name: "noop_points_differ",
+			edit: func(endByte uint32, endPoint Point) InputEdit {
+				return InputEdit{
+					StartByte:   endByte,
+					OldEndByte:  endByte,
+					NewEndByte:  endByte,
+					StartPoint:  endPoint,
+					OldEndPoint: endPoint,
+					NewEndPoint: Point{Row: endPoint.Row, Column: endPoint.Column + 1},
+				}
+			},
+			wantDirty:  false,
+			wantEndCol: 0,
+		},
+		{
+			name: "real_insertion_at_end",
+			edit: func(endByte uint32, endPoint Point) InputEdit {
+				return InputEdit{
+					StartByte:   endByte,
+					OldEndByte:  endByte,
+					NewEndByte:  endByte + 1,
+					StartPoint:  endPoint,
+					OldEndPoint: endPoint,
+					NewEndPoint: Point{Row: endPoint.Row, Column: endPoint.Column + 1},
+				}
+			},
+			wantDirty:  true,
+			wantEndCol: 1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tree, err := NewParser(lang).Parse(src)
+			if err != nil || tree == nil {
+				t.Fatalf("setup: parse %q: %v", src, err)
+			}
+			defer tree.Release()
+			root := tree.RootNode()
+			if root == nil || root.owner == nil || root.owner.root == nil {
+				t.Fatal("setup: parsed tree has no root owner")
+			}
+			owner := root.owner
+			st := owner.baseOverlayNodeState(owner.root.value, true)
+			if st == nil {
+				t.Fatal("setup: baseOverlayNodeState returned nil")
+			}
+			if st.dirty {
+				t.Fatal("setup: fresh root state is already dirty")
+			}
+			if !st.isRoot {
+				t.Fatal("setup: root state isRoot is false")
+			}
+			st.handle = 0
+			if got := st.lookaheadBytes(); got != 0 {
+				t.Fatalf("setup: lookahead = %d, want 0", got)
+			}
+			endByte := st.endByte
+			endPoint := st.endPoint
+			if endByte == 0 {
+				t.Fatal("setup: root endByte is 0, want a positive end")
+			}
+			edit := tc.edit(endByte, endPoint)
+			applyOverlayOpToRoot(st, overlayOp{edit: edit, includePadding: true}, true)
+			if st.dirty != tc.wantDirty {
+				t.Errorf("root dirty = %t, want %t", st.dirty, tc.wantDirty)
+			}
+			wantEndPoint := endPoint
+			wantEndPoint.Column += tc.wantEndCol
+			if st.endPoint != wantEndPoint {
+				t.Errorf("root endPoint = %+v, want %+v", st.endPoint, wantEndPoint)
+			}
+		})
+	}
+}

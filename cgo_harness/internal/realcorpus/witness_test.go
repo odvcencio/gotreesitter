@@ -46,6 +46,33 @@ func TestDecodeWitnessManifestByteBudget(t *testing.T) {
 	}
 }
 
+func TestDecodeWitnessManifestRejectsTrailingDataPastBudget(t *testing.T) {
+	oldBase, oldPerSnippet := witnessManifestBaseBytes, witnessManifestSnippetBytes
+	defer func() { witnessManifestBaseBytes, witnessManifestSnippetBytes = oldBase, oldPerSnippet }()
+	witnessManifestBaseBytes, witnessManifestSnippetBytes = 1<<10, 1<<10 // budget 2 KiB at limit=1
+
+	valid := `{"language":"comment","recipe":"comment","commit":"` + strings.Repeat("b", 40) +
+		`","repo_path":"` + strings.Repeat("a", 8) +
+		`","snippets":[{"source_path":"src.c","output_path":".gts-extracted/comment/0.comment","sha256":"` +
+		strings.Repeat("0", 64) + `","bytes":3}]}`
+
+	tests := []struct {
+		name string
+		in   string
+		want bool
+	}{
+		{"trailing garbage within budget", valid + " garbage", false},
+		{"trailing garbage past budget", valid + strings.Repeat(" ", 4096) + "garbage", false},
+		{"second value past budget", valid + strings.Repeat(" ", 4096) + "{}", false},
+		{"whitespace-only tail past budget is accepted", valid + strings.Repeat(" ", 4096), true},
+	}
+	for _, tc := range tests {
+		if _, ok := decodeWitnessManifest(strings.NewReader(tc.in), 1); ok != tc.want {
+			t.Errorf("%s: ok=%v, want %v", tc.name, ok, tc.want)
+		}
+	}
+}
+
 func TestLargeWitnessManifest(t *testing.T) {
 	root, _, _ := makeSourceRepo(t)
 	sourceWrite(t, filepath.Join(root, "src.c"), "/* hello extracted comment */\n")

@@ -257,6 +257,7 @@ type tsSig struct {
 	construct                   tsRange
 	nameCtx                     string
 	types, params, results      []tsParam
+	modifiers                   []string
 }
 
 func (s tsSig) parameters(t *testing.T, src string, from int, list []tsParam) []gts.ParameterFact {
@@ -294,6 +295,15 @@ func checkSignatures(t *testing.T, lang, source string, got []gts.SignatureFact,
 		}
 		t.Fatalf("signatures = %d; want %d", len(got), len(specs))
 	}
+	modifierNodeTypes := map[string]string{
+		"public":    "accessibility_modifier",
+		"protected": "accessibility_modifier",
+		"private":   "accessibility_modifier",
+		"static":    "static",
+		"abstract":  "abstract",
+		"override":  "override_modifier",
+		"async":     "async",
+	}
 	for i, s := range specs {
 		start, end := s.construct.at(t, source, 0)
 		ctx := s.nameCtx
@@ -305,9 +315,86 @@ func checkSignatures(t *testing.T, lang, source string, got []gts.SignatureFact,
 		want := gts.SignatureFact{Lang: lang, Kind: s.kind, Name: s.name, Container: s.container, NodeType: s.node,
 			StartByte: start, EndByte: end, NameStartByte: uint32(nameAt), NameEndByte: uint32(nameAt + len(s.name)),
 			TypeParameters: s.parameters(t, source, from, s.types), Parameters: s.parameters(t, source, from, s.params), Results: s.parameters(t, source, from, s.results)}
+		for _, text := range s.modifiers {
+			lo, hi := (tsRange{text, ""}).at(t, source, from)
+			want.Modifiers = append(want.Modifiers, gts.ModifierFact{Text: text, NodeType: modifierNodeTypes[text], StartByte: lo, EndByte: hi})
+			from = int(hi)
+		}
 		if !reflect.DeepEqual(got[i], want) {
 			t.Errorf("signature %d (%s) = %#v\nwant %#v", i, s.name, got[i], want)
 		}
+	}
+}
+
+func TestTypeScriptMethodModifiers(t *testing.T) {
+	const source = `abstract class Task extends Base {
+  protected abstract override run(): void;
+  public /* λ */ static override async create() {}
+  private load();
+  private load() {}
+  override() {}
+  constructor(private id: number) { super(); }
+}`
+	specs := []tsSig{
+		{kind: "method", name: "run", node: "abstract_method_signature", container: "Task", construct: tsRange{"protected abstract override run(): void", ""},
+			modifiers: []string{"protected", "abstract", "override"}, results: []tsParam{{decl: "void", typ: "void"}}},
+		{kind: "method", name: "create", node: "method_definition", container: "Task", construct: tsRange{"public /* λ */ static override async create() {}", ""},
+			modifiers: []string{"public", "static", "override", "async"}},
+		{kind: "method", name: "load", node: "method_signature", container: "Task", construct: tsRange{"private load()", ""}, modifiers: []string{"private"}},
+		{kind: "method", name: "load", node: "method_definition", container: "Task", construct: tsRange{"private load() {}", ""}, modifiers: []string{"private"}},
+		{kind: "method", name: "override", node: "method_definition", container: "Task", construct: tsRange{"override() {}", ""}},
+		{kind: "method", name: "constructor", node: "method_definition", container: "Task", construct: tsRange{"constructor(private id: number) { super(); }", ""},
+			params: []tsParam{{decl: "private id: number", name: "id", typ: "number"}}},
+	}
+	for _, file := range []string{"main.ts", "main.tsx"} {
+		t.Run(file, func(t *testing.T) {
+			facts, entry, src := tsFacts(t, file, source, gts.FactSignatures)
+			checkSignatures(t, entry.Name, src, facts.Signatures, specs)
+		})
+	}
+}
+
+func TestTypeScriptMethodModifiersOnErrorTree(t *testing.T) {
+	const source = "class A { public static foo() {}"
+	want := []gts.ModifierFact{
+		{Text: "public", NodeType: "accessibility_modifier", StartByte: 10, EndByte: 16},
+		{Text: "static", NodeType: "static", StartByte: 17, EndByte: 23},
+	}
+	for _, filename := range []string{"main.ts", "main.tsx"} {
+		t.Run(filename, func(t *testing.T) {
+			entry := DetectLanguage(filename)
+			if entry == nil {
+				t.Fatalf("no language for %s", filename)
+			}
+			lang := entry.Language()
+			prog, err := gts.NewFactProgramWithOptions(lang, gts.FactSignatures,
+				gts.WithSignatureRules(SignatureRules(*entry)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := gts.NewParser(lang)
+			var tree *gts.Tree
+			if entry.TokenSourceFactory != nil {
+				tree, err = p.ParseWithTokenSource([]byte(source), entry.TokenSourceFactory([]byte(source), lang))
+			} else {
+				tree, err = p.Parse([]byte(source))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tree.Release()
+			facts := prog.Extract(tree)
+			if len(facts.Signatures) != 1 {
+				t.Fatalf("signatures = %#v; want one signature named %q", facts.Signatures, "foo")
+			}
+			sig := facts.Signatures[0]
+			if sig.Name != "foo" {
+				t.Fatalf("signature name = %q; want %q", sig.Name, "foo")
+			}
+			if !reflect.DeepEqual(sig.Modifiers, want) {
+				t.Errorf("modifiers = %#v; want %#v", sig.Modifiers, want)
+			}
+		})
 	}
 }
 
@@ -325,7 +412,7 @@ func TestFactSignaturesTypeScriptGolden(t *testing.T) {
 		{kind: "method", name: "area", node: "method_signature", container: "Shape", construct: tsRange{"area(scale?: number, ...rest: T[]): number", ""},
 			params:  []tsParam{{decl: "scale?: number", name: "scale", typ: "number", optional: true}, {decl: "...rest: T[]", name: "rest", typ: "T[]", variadic: true}},
 			results: []tsParam{{anchor: "): number", decl: "number", typ: "number"}}},
-		{kind: "method", name: "speak", node: "abstract_method_signature", container: "Animal", construct: tsRange{"abstract speak(volume: number): void", ""}, nameCtx: "speak",
+		{kind: "method", name: "speak", node: "abstract_method_signature", container: "Animal", construct: tsRange{"abstract speak(volume: number): void", ""}, nameCtx: "speak", modifiers: []string{"abstract"},
 			params: []tsParam{{decl: "volume: number", name: "volume", typ: "number"}}, results: []tsParam{{anchor: "): void", decl: "void", typ: "void"}}},
 		{kind: "method", name: "constructor", node: "method_definition", container: "Animal", construct: tsRange{"constructor(public tag: string, size?: number) { super(); }", ""},
 			params: []tsParam{{decl: "public tag: string", name: "tag", typ: "string"}, {decl: "size?: number", name: "size", typ: "number", optional: true}}},

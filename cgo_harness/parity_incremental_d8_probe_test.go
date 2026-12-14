@@ -265,8 +265,13 @@ func TestParityIncrementalD8WiringSource(t *testing.T) {
 // checkParityD8InputsWiring pins the field-to-call binding in the
 // executeSite parityD8Inputs literal: a strings.Count check cannot tell
 // CIncremental: parityD8RecordC(cIncrTree) from the swapped binding. It
-// also rejects any later assignment to inputs.CIncremental or
-// inputs.CFresh, which would overwrite the literal binding.
+// also rejects any later assignment, including a range-clause assignment,
+// whose left-hand side chain contains
+// a `.CIncremental` or `.CFresh` selector at any depth, which would
+// overwrite the literal binding, any `&` expression rooted at inputs
+// other than the bare hook argument in executeSite, and any assignment
+// to the plain identifier inputs other than its parityD8Inputs literal
+// declaration, including a range clause that assigns to or redeclares inputs.
 func checkParityD8InputsWiring(src []byte) error {
 	file, err := parser.ParseFile(token.NewFileSet(), "parity_cgo_test.go", src, 0)
 	if err != nil {
@@ -274,22 +279,148 @@ func checkParityD8InputsWiring(src []byte) error {
 	}
 	var candidates []map[string]string
 	var reassignedField string
+	var inputsAddrCount, hookInputsAddrCount int
+	var inputsDeclCount int
+	var inputsAssign bool
+	lhsField := func(expr ast.Expr) string {
+		for expr != nil {
+			switch e := expr.(type) {
+			case *ast.SelectorExpr:
+				if e.Sel.Name == "CIncremental" || e.Sel.Name == "CFresh" {
+					return e.Sel.Name
+				}
+				expr = e.X
+			case *ast.IndexExpr:
+				expr = e.X
+			case *ast.IndexListExpr:
+				expr = e.X
+			case *ast.StarExpr:
+				expr = e.X
+			case *ast.ParenExpr:
+				expr = e.X
+			default:
+				return ""
+			}
+		}
+		return ""
+	}
+	rootName := func(expr ast.Expr) string {
+		for expr != nil {
+			switch e := expr.(type) {
+			case *ast.Ident:
+				return e.Name
+			case *ast.SelectorExpr:
+				expr = e.X
+			case *ast.IndexExpr:
+				expr = e.X
+			case *ast.IndexListExpr:
+				expr = e.X
+			case *ast.ParenExpr:
+				expr = e.X
+			default:
+				return ""
+			}
+		}
+		return ""
+	}
+	isInputsIdent := func(expr ast.Expr) bool {
+		for {
+			paren, ok := expr.(*ast.ParenExpr)
+			if !ok {
+				break
+			}
+			expr = paren.X
+		}
+		id, ok := expr.(*ast.Ident)
+		return ok && id.Name == "inputs"
+	}
+	isParityD8Lit := func(expr ast.Expr) bool {
+		for {
+			paren, ok := expr.(*ast.ParenExpr)
+			if !ok {
+				break
+			}
+			expr = paren.X
+		}
+		lit, ok := expr.(*ast.CompositeLit)
+		if !ok {
+			return false
+		}
+		ident, ok := lit.Type.(*ast.Ident)
+		return ok && ident.Name == "parityD8Inputs"
+	}
+	corresponding := func(values []ast.Expr, count, i int) ast.Expr {
+		if len(values) == count && i < len(values) {
+			return values[i]
+		}
+		if len(values) == 1 {
+			return values[0]
+		}
+		return nil
+	}
 	ast.Inspect(file, func(n ast.Node) bool {
+		if unary, ok := n.(*ast.UnaryExpr); ok && unary.Op == token.AND {
+			if rootName(unary.X) == "inputs" {
+				inputsAddrCount++
+			}
+		}
+		if call, ok := n.(*ast.CallExpr); ok && len(call.Args) > 2 {
+			if callee, ok := call.Fun.(*ast.Ident); ok && callee.Name == "parityIncrementalD8Hook" {
+				if unary, ok := call.Args[2].(*ast.UnaryExpr); ok && unary.Op == token.AND {
+					if id, ok := unary.X.(*ast.Ident); ok && id.Name == "inputs" {
+						hookInputsAddrCount++
+					}
+				}
+			}
+		}
 		if assign, ok := n.(*ast.AssignStmt); ok {
-			for _, lhs := range assign.Lhs {
-				sel, ok := lhs.(*ast.SelectorExpr)
-				if !ok {
+			for i, lhs := range assign.Lhs {
+				if field := lhsField(lhs); field != "" && reassignedField == "" {
+					reassignedField = field
+				}
+				if isInputsIdent(lhs) {
+					if assign.Tok == token.DEFINE && isParityD8Lit(corresponding(assign.Rhs, len(assign.Lhs), i)) {
+						inputsDeclCount++
+					} else {
+						inputsAssign = true
+					}
+				}
+			}
+		}
+		if rangeStmt, ok := n.(*ast.RangeStmt); ok {
+			for _, lhs := range []ast.Expr{rangeStmt.Key, rangeStmt.Value} {
+				if lhs == nil {
 					continue
 				}
-				if sel.Sel.Name != "CIncremental" && sel.Sel.Name != "CFresh" {
+				if rangeStmt.Tok == token.ASSIGN {
+					if field := lhsField(lhs); field != "" && reassignedField == "" {
+						reassignedField = field
+					}
+					if isInputsIdent(lhs) {
+						inputsAssign = true
+					}
+				} else if rangeStmt.Tok == token.DEFINE && isInputsIdent(lhs) {
+					inputsDeclCount++
+				}
+			}
+		}
+		if incDec, ok := n.(*ast.IncDecStmt); ok {
+			if field := lhsField(incDec.X); field != "" && reassignedField == "" {
+				reassignedField = field
+			}
+			if isInputsIdent(incDec.X) {
+				inputsAssign = true
+			}
+		}
+		if spec, ok := n.(*ast.ValueSpec); ok {
+			for i, name := range spec.Names {
+				if name.Name != "inputs" {
 					continue
 				}
-				ident, ok := sel.X.(*ast.Ident)
-				if !ok || ident.Name != "inputs" {
-					continue
-				}
-				if reassignedField == "" {
-					reassignedField = sel.Sel.Name
+				if len(spec.Values) == 0 || isParityD8Lit(corresponding(spec.Values, len(spec.Names), i)) {
+					inputsDeclCount++
+				} else {
+					inputsAssign = true
 				}
 			}
 		}
@@ -340,7 +471,16 @@ func checkParityD8InputsWiring(src []byte) error {
 		return true
 	})
 	if reassignedField != "" {
-		return fmt.Errorf("assignment to inputs.%s outside parityD8Inputs literal, want CIncremental/CFresh set only in the literal", reassignedField)
+		return fmt.Errorf("assignment to selector .%s outside parityD8Inputs literal, want CIncremental/CFresh set only in the literal", reassignedField)
+	}
+	if inputsAddrCount != hookInputsAddrCount {
+		return fmt.Errorf("found %d &inputs outside parityIncrementalD8Hook call, want &inputs only as the hook argument in executeSite", inputsAddrCount-hookInputsAddrCount)
+	}
+	if inputsAssign {
+		return fmt.Errorf("assignment to inputs outside its parityD8Inputs literal declaration, want inputs set only by the parityD8Inputs literal in executeSite")
+	}
+	if inputsDeclCount > 1 {
+		return fmt.Errorf("found %d inputs declarations, want at most 1 inputs declaration in executeSite", inputsDeclCount)
 	}
 	if len(candidates) != 1 {
 		return fmt.Errorf("found %d parityD8Inputs literals with CIncremental built by parityD8RecordC, want exactly 1", len(candidates))
@@ -363,7 +503,10 @@ func checkParityD8InputsWiring(src []byte) error {
 // TestParityIncrementalD8WiringSourceSelfTest proves
 // checkParityD8InputsWiring accepts the correct field binding and rejects
 // swapped C or Go record bindings, which a strings.Count check cannot see,
-// or a post-literal assignment to inputs.CIncremental/inputs.CFresh.
+// a post-literal assignment through a .CIncremental or .CFresh selector at
+// any depth on any expression, an address-of use rooted at inputs outside
+// the hook call, a plain assignment to inputs after its declaration, and
+// a range-clause assignment to or redeclaration of inputs.
 func TestParityIncrementalD8WiringSourceSelfTest(t *testing.T) {
 	correct := "package p\nvar _ = parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang), GoFresh: parityD8RecordGo(goFreshTree, goFreshLang)}\n"
 	if err := checkParityD8InputsWiring([]byte(correct)); err != nil {
@@ -388,5 +531,73 @@ func TestParityIncrementalD8WiringSourceSelfTest(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "CIncremental") {
 		t.Fatalf("inputs.CIncremental assignment error = %v, want it to mention CIncremental", err)
+	}
+	throughPointer := "package p\nfunc f() { inputs := parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang), GoFresh: parityD8RecordGo(goFreshTree, goFreshLang)}; p := &inputs; p.CIncremental = inputs.CFresh; _ = p }\n"
+	err = checkParityD8InputsWiring([]byte(throughPointer))
+	if err == nil {
+		t.Fatalf("p.CIncremental assignment through &inputs accepted, want error")
+	}
+	if !strings.Contains(err.Error(), "CIncremental") {
+		t.Fatalf("p.CIncremental assignment error = %v, want it to mention CIncremental", err)
+	}
+	addressOnly := "package p\nfunc f() { inputs := parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang), GoFresh: parityD8RecordGo(goFreshTree, goFreshLang)}; _ = &inputs }\n"
+	err = checkParityD8InputsWiring([]byte(addressOnly))
+	if err == nil {
+		t.Fatalf("&inputs outside hook call accepted, want error")
+	}
+	if !strings.Contains(err.Error(), "&inputs") {
+		t.Fatalf("&inputs outside hook call error = %v, want it to mention &inputs", err)
+	}
+	overwrittenDigest := "package p\nfunc f() { inputs := parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang), GoFresh: parityD8RecordGo(goFreshTree, goFreshLang)}; inputs.CIncremental.Digest = inputs.CFresh.Digest; _ = inputs }\n"
+	err = checkParityD8InputsWiring([]byte(overwrittenDigest))
+	if err == nil {
+		t.Fatalf("inputs.CIncremental.Digest assignment after literal accepted, want error")
+	}
+	if !strings.Contains(err.Error(), "CIncremental") {
+		t.Fatalf("inputs.CIncremental.Digest assignment error = %v, want it to mention CIncremental", err)
+	}
+	throughFieldPointer := "package p\nfunc f() { inputs := parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang), GoFresh: parityD8RecordGo(goFreshTree, goFreshLang)}; p := &inputs.CIncremental; *p = inputs.CFresh; _ = p }\n"
+	err = checkParityD8InputsWiring([]byte(throughFieldPointer))
+	if err == nil {
+		t.Fatalf("p := &inputs.CIncremental; *p assignment after literal accepted, want error")
+	}
+	if !strings.Contains(err.Error(), "&inputs") {
+		t.Fatalf("p := &inputs.CIncremental; *p assignment error = %v, want it to mention &inputs", err)
+	}
+	wholeInputsReassigned := "package p\nfunc f() { inputs := parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang), GoFresh: parityD8RecordGo(goFreshTree, goFreshLang)}; other := inputs; inputs = other; _ = other }\n"
+	err = checkParityD8InputsWiring([]byte(wholeInputsReassigned))
+	if err == nil {
+		t.Fatalf("inputs = other assignment after literal accepted, want error")
+	}
+	if !strings.Contains(err.Error(), "assignment to inputs outside its parityD8Inputs literal declaration") {
+		t.Fatalf("inputs = other assignment error = %v, want it to mention assignment to inputs outside its parityD8Inputs literal declaration", err)
+	}
+	rangeAssignField := "package p\nfunc f() { inputs := parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang), GoFresh: parityD8RecordGo(goFreshTree, goFreshLang)}; for _, inputs.CIncremental.Digest = range xs {} }\n"
+	err = checkParityD8InputsWiring([]byte(rangeAssignField))
+	if err == nil {
+		t.Fatalf("range assignment to inputs.CIncremental.Digest after literal accepted, want error")
+	}
+	if !strings.Contains(err.Error(), "assignment to selector .CIncremental outside parityD8Inputs literal") {
+		t.Fatalf("range assignment to inputs.CIncremental.Digest error = %v, want it to mention assignment to selector .CIncremental outside parityD8Inputs literal", err)
+	}
+	rangeAssignInputs := "package p\nfunc f() { inputs := parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang), GoFresh: parityD8RecordGo(goFreshTree, goFreshLang)}; for _, inputs = range xs {} }\n"
+	err = checkParityD8InputsWiring([]byte(rangeAssignInputs))
+	if err == nil {
+		t.Fatalf("range assignment to inputs after literal accepted, want error")
+	}
+	if !strings.Contains(err.Error(), "assignment to inputs outside its parityD8Inputs literal declaration") {
+		t.Fatalf("range assignment to inputs error = %v, want it to mention assignment to inputs outside its parityD8Inputs literal declaration", err)
+	}
+	rangeDefineInputs := "package p\nfunc f() { inputs := parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang), GoFresh: parityD8RecordGo(goFreshTree, goFreshLang)}; for _, inputs := range xs {} }\n"
+	err = checkParityD8InputsWiring([]byte(rangeDefineInputs))
+	if err == nil {
+		t.Fatalf("range declaration of inputs after literal accepted, want error")
+	}
+	if !strings.Contains(err.Error(), "inputs declarations, want at most 1") {
+		t.Fatalf("range declaration of inputs error = %v, want it to mention inputs declarations, want at most 1", err)
+	}
+	hookAllowed := "package p\nfunc f() { inputs := parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang), GoFresh: parityD8RecordGo(goFreshTree, goFreshLang)}; parityIncrementalD8Hook(lang, label, &inputs, cIncrTree, cFreshTree); _ = inputs }\n"
+	if err := checkParityD8InputsWiring([]byte(hookAllowed)); err != nil {
+		t.Fatalf("correct wiring with hook &inputs rejected: %v", err)
 	}
 }

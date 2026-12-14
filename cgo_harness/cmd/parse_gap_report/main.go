@@ -136,13 +136,15 @@ type paritySummary struct {
 	Incremental *bool  `json:"incremental,omitempty"`
 	Compared    bool   `json:"compared,omitempty"`
 	Error       string `json:"error,omitempty"`
-	// GoHasError, GoStoppedEarly, and Clean classify this corpus sample's Go
-	// parse independently of the C reference, for the corpus-policy split:
+	// GoHasError and GoStoppedEarly classify this corpus sample's Go parse
+	// independently of the C reference, for the corpus-policy split:
 	// a language's combined Go/C ratio conflates clean-parse throughput with
 	// error-recovery throughput unless clean and error-bearing files are
-	// scored separately. Clean uses cgoharness.IsAcceptedFullSpanCleanGoTree:
-	// the parse did not stop early, its root starts at the first non-padding byte and ends at len(source), and neither
-	// the root nor any descendant is an ERROR node.
+	// scored separately. Clean also uses the C root: it requires
+	// cgoharness.IsAcceptedFullSpanCleanGoTree (the parse did not stop early,
+	// its root starts at or before the first non-padding byte and ends at
+	// len(source), and neither the root nor any descendant is an ERROR node)
+	// and that the Go root starts at the same byte as the C root.
 	GoHasError     bool `json:"go_has_error,omitempty"`
 	GoStoppedEarly bool `json:"go_stopped_early,omitempty"`
 	Clean          bool `json:"clean"`
@@ -1318,6 +1320,20 @@ func (r *runner) close() {
 	}
 }
 
+// goCleanMatchesCRoot reports whether a Go tree is clean for the corpus
+// split in this report: it satisfies the shared full-span clean predicate
+// and its root starts at the same byte as the C root. Pinned C starts its
+// root after the padding its lexer skipped (C/tree.c:55-56: the root node
+// uses ts_subtree_padding), so equal starts require the Go and C roots to
+// skip the same leading padding.
+func goCleanMatchesCRoot(goTree *gotreesitter.Tree, source []byte, cRoot *sitter.Node) bool {
+	if goTree == nil || goTree.RootNode() == nil || cRoot == nil {
+		return false
+	}
+	return cgoharness.IsAcceptedFullSpanCleanGoTree(goTree, source) &&
+		goTree.RootNode().StartByte() == uint32(cRoot.StartByte())
+}
+
 func computeParity(r *runner, source []byte, queries []querySpec, parseOnlyGate bool) paritySummary {
 	cTree := r.c.Parse(source, nil)
 	if cTree == nil || cTree.RootNode() == nil {
@@ -1341,7 +1357,7 @@ func computeParity(r *runner, source []byte, queries []querySpec, parseOnlyGate 
 	deep := diff == nil
 	goHasError := goRoot.HasError()
 	goStoppedEarly := goTree.ParseStoppedEarly()
-	goClean := cgoharness.IsAcceptedFullSpanCleanGoTree(goTree, source)
+	goClean := goCleanMatchesCRoot(goTree, source, cRoot)
 	summary := paritySummary{
 		NoError:        noError,
 		SExpr:          deep,
@@ -2907,7 +2923,7 @@ func renderSummary(rows []reportRow, languageOrder []string) string {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Parse Gap Report\n\n")
-	fmt.Fprintf(&b, "Corpus-policy split: `clean_ratio`/`error_ratio` score the same go_full/cgo_full ratio as `go_full/cgo` but restricted to samples whose Go parse produced an accepted full-span tree (root starts at the first non-padding byte and ends at len(source), no ERROR nodes, no early stop) versus samples that did not; `clean_files`/`error_files`/`error_share` report the underlying per-language file counts so a language cannot look artificially slow (or fast) from an error-dense corpus without that being visible.\n\n")
+	fmt.Fprintf(&b, "Corpus-policy split: `clean_ratio`/`error_ratio` score the same go_full/cgo_full ratio as `go_full/cgo` but restricted to samples whose Go parse produced an accepted full-span tree (root starts at or before the first non-padding byte and at the same byte as the C root and ends at len(source), no ERROR nodes, no early stop) versus samples that did not; `clean_files`/`error_files`/`error_share` report the underlying per-language file counts so a language cannot look artificially slow (or fast) from an error-dense corpus without that being visible.\n\n")
 	fmt.Fprintf(&b, "| lang | samples | parse | highlight | query | go_full/cgo | go_no_tree/cgo | go_query/cgo | go_edit | noop | clean_ratio | error_ratio | clean_files | error_files | error_share | blocker |\n")
 	fmt.Fprintf(&b, "| --- | ---: | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |\n")
 	var pairedNotes []string

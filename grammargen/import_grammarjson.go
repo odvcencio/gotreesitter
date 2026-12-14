@@ -79,10 +79,14 @@ func applyImportGrammarShapeHints(g *Grammar) {
 	case "go":
 		// A strict precedence difference decides the inferred keyword/identifier conflict,
 		// and shifts are ordered last in each action list, as the tree-sitter generator does.
-		// Without it, an imported Go grammar parses the type arguments of the builtin
-		// calls `new(T)` and `make(T, n)` as `identifier` where the C parser gives
-		// `type_identifier`. The shipped Go blob is not affected, because it is built
-		// through the table builder path, which returns before this flag is read.
+		// Without it, an imported copy of the pinned Go grammar parses the type
+		// arguments of the builtin calls `new(T)` and `make(T, n)` as `identifier`
+		// where the C parser gives `type_identifier`. A grammar that carries the
+		// rule of tree-sitter/tree-sitter-go#202 (applyGoNewExpressionArguments)
+		// still gives `identifier`: grammargen's own table builder gives that
+		// rule's dynamic precedence to every special_argument_list production.
+		// The shipped Go blob is not affected, because it is built through the
+		// table builder path, which returns before this flag is read.
 		g.CCompatibleParseActions = true
 	case "gomod":
 		// Go module's bracketed retract intervals need the `retract_spec`

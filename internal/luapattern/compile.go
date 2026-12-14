@@ -158,6 +158,11 @@ func writeClassByte(out *strings.Builder, c byte) {
 // another class character, or a range ending in a non-ASCII character
 // followed by '-' and another class character, also returns an error,
 // because Lua reads those byte by byte (C/lstrlib.c matchbracketclass).
+// A range with a non-ASCII low end is a code-point range, and a
+// descending one matches nothing. Lua 5.1 works on bytes, so for
+// [é-z] Lua keeps byte 0xC3 in the class and an unanchored match
+// on "é" succeeds in Lua and never here; this follows the
+// package's code-point rule.
 func Compile(pattern string) (*regexp.Regexp, error) {
 	var out strings.Builder
 	// Lua's '.' matches every character, including newline.
@@ -226,6 +231,28 @@ func Compile(pattern string) (*regexp.Regexp, error) {
 					}
 					p += 1 + n
 					continue
+				}
+				// A multi-byte rune at the low end of a range
+				// must be consumed whole, so [-é-z] keeps the
+				// already-written literal '-', reads é-z as
+				// one code-point range, and a descending range
+				// emits nothing (like [z-a]).
+				if loRune, loSize := utf8.DecodeRuneInString(pattern[p:ec]); loSize > 1 && p+loSize+1 < ec && pattern[p+loSize] == '-' {
+					hiStart := p + loSize + 1
+					hiRune, hiSize := utf8.DecodeRuneInString(pattern[hiStart:ec])
+					if hiRune != utf8.RuneError || hiSize != 1 {
+						after := hiStart + hiSize
+						if terminated && hiSize > 1 && after+1 < ec && pattern[after] == '-' {
+							return nil, fmt.Errorf("luapattern: range ending in a non-ASCII character followed by another range is not supported in pattern %q", pattern)
+						}
+						if loRune <= hiRune {
+							body.WriteRune(loRune)
+							body.WriteByte('-')
+							body.WriteRune(hiRune)
+						}
+						p = after
+						continue
+					}
 				}
 				if p+2 < ec && pattern[p+1] == '-' {
 					// Lua 5.1 matchbracketclass in

@@ -5735,6 +5735,226 @@ func (c *QueryCursor) nextMatchCoreNode() (QueryMatch, bool) {
 	}
 }
 
+// nextCaptureCore returns the next capture from the direct core cursor, in
+// C ts_query_cursor_next_capture order (C/query.c:4736-4872), with the id of
+// its match. It is the capture-order counterpart of nextMatchCore: it drops a
+// disabled pattern's match and a match whose predicates fail with
+// RemoveMatch (C/query.c:4696-4734), as the C bindings do
+// (cgo_harness/internal/coracle/query.go:1034-1053), and applies directives.
+// Predicates see the captures the match holds when the capture is returned.
+// The third result reports a capture that a directive dropped after its
+// predicates passed, so the caller can count its match before skipping it.
+func (c *QueryCursor) nextCaptureCore() (QueryCapture, uint32, bool, bool) {
+	if c.coreNodeCursor != nil {
+		return c.nextCaptureCoreNode()
+	}
+	q := c.query
+	o := c.coreOwner
+	cq := c.coreQuery
+	cur := c.coreCursor
+	if o == nil || !o.canUseDirectCore() {
+		c.done = true
+		return QueryCapture{}, 0, false, false
+	}
+	for {
+		nm, idx, ok := cur.NextCapture()
+		if !ok {
+			if cur.DidExceedMatchLimit() {
+				c.didExceedMatchLim = true
+			}
+			c.done = true
+			return QueryCapture{}, 0, false, false
+		}
+		pi := int(nm.PatternIndex)
+		if q.isPatternDisabled(pi) {
+			cur.RemoveMatch(nm.ID)
+			continue
+		}
+		meta := &c.coreMeta[pi]
+		preds := q.patterns[pi].predicates
+		checked := c.predicatesPassedFor(nm.ID, nm.StateSerial, len(nm.Captures))
+		if meta.hasNonNodePredicates && !checked &&
+			!q.coreMatchesNonNodePredicatesList(preds, meta.predCaptureIDs, nm.Captures, o.rd, c.source) {
+			cur.RemoveMatch(nm.ID)
+			continue
+		}
+		if !meta.hasDirectives && (!meta.hasNodePredicates || checked) {
+			if meta.hasNonNodePredicates && !checked {
+				c.notePredicatesPassed(nm.ID, nm.StateSerial, len(nm.Captures))
+			}
+			src := nm.Captures[idx]
+			return QueryCapture{
+				CaptureName: cq.CaptureNameForID(uint32(src.Index)),
+				Node:        o.resolveNode(cur, c.coreStartNode, c.coreStartVal, src.Node, &c.coreCache),
+			}, nm.ID, false, true
+		}
+		if meta.hasDirectives && !directivesNeedWholeList(preds) && (!meta.hasNodePredicates || checked) {
+			if (meta.hasNonNodePredicates || meta.hasNodePredicates) && !checked {
+				c.notePredicatesPassed(nm.ID, nm.StateSerial, len(nm.Captures))
+			}
+			src := nm.Captures[idx]
+			single := QueryCapture{
+				CaptureName: cq.CaptureNameForID(uint32(src.Index)),
+				Node:        o.resolveNode(cur, c.coreStartNode, c.coreStartVal, src.Node, &c.coreCache),
+			}
+			var adjacent func(rightCapture string, left QueryCapture) bool
+			if hasSelectAdjacentFor(preds, single.CaptureName) {
+				adjacent = func(rightCapture string, left QueryCapture) bool {
+					if left.Node == nil {
+						return false
+					}
+					start, end := left.Node.StartByte(), left.Node.EndByte()
+					for _, anchorCap := range nm.Captures {
+						if cq.CaptureNameForID(uint32(anchorCap.Index)) != rightCapture {
+							continue
+						}
+						anchorNode := o.resolveNode(cur, c.coreStartNode, c.coreStartVal, anchorCap.Node, &c.coreCache)
+						if anchorNode == nil {
+							continue
+						}
+						if end == anchorNode.StartByte() || start == anchorNode.EndByte() {
+							return true
+						}
+					}
+					return false
+				}
+			}
+			capture, kept := q.directiveCaptureAtOne(preds, single, c.source, &c.directiveScratch, adjacent)
+			if !kept {
+				return QueryCapture{}, nm.ID, true, true
+			}
+			return capture, nm.ID, false, true
+		}
+		caps := o.materializeCaptures(cur, cq, c.coreStartNode, c.coreStartVal, nm.Captures, &c.coreCache, c.captureScratch[:0])
+		c.captureScratch = caps
+		if meta.hasNodePredicates && !checked && !q.matchesPredicates(preds, caps, c.lang, c.source) {
+			cur.RemoveMatch(nm.ID)
+			continue
+		}
+		if (meta.hasNonNodePredicates || meta.hasNodePredicates) && !checked {
+			c.notePredicatesPassed(nm.ID, nm.StateSerial, len(nm.Captures))
+		}
+		if !meta.hasDirectives {
+			return caps[idx], nm.ID, false, true
+		}
+		if !directivesNeedWholeList(preds) {
+			single := caps[idx]
+			var adjacent func(rightCapture string, left QueryCapture) bool
+			if hasSelectAdjacentFor(preds, single.CaptureName) {
+				adjacent = func(rightCapture string, left QueryCapture) bool {
+					return adjacentToCaptureNamed(left, rightCapture, caps)
+				}
+			}
+			capture, kept := q.directiveCaptureAtOne(preds, single, c.source, &c.directiveScratch, adjacent)
+			if !kept {
+				return QueryCapture{}, nm.ID, true, true
+			}
+			return capture, nm.ID, false, true
+		}
+		capture, kept := q.directiveCaptureAt(preds, caps, int(idx), c.source, &c.directiveScratch)
+		if !kept {
+			return QueryCapture{}, nm.ID, true, true
+		}
+		return capture, nm.ID, false, true
+	}
+}
+
+// nextCaptureCoreNode is nextCaptureCore for the *Node root cursor, the
+// capture-order counterpart of nextMatchCoreNode.
+func (c *QueryCursor) nextCaptureCoreNode() (QueryCapture, uint32, bool, bool) {
+	q := c.query
+	cq := c.coreQuery
+	nc := c.coreNodeCursor
+	for {
+		nm, idx, ok := nc.NextCapture()
+		if !ok {
+			if nc.DidExceedMatchLimit() {
+				c.didExceedMatchLim = true
+			}
+			c.done = true
+			return QueryCapture{}, 0, false, false
+		}
+		pi := int(nm.PatternIndex)
+		if q.isPatternDisabled(pi) {
+			nc.RemoveMatch(nm.ID)
+			continue
+		}
+		meta := &c.coreMeta[pi]
+		preds := q.patterns[pi].predicates
+		checked := c.predicatesPassedFor(nm.ID, nm.StateSerial, len(nm.Captures))
+		hasPredicates := meta.hasNonNodePredicates || meta.hasNodePredicates
+		if !meta.hasNonNodePredicates && !meta.hasNodePredicates && !meta.hasDirectives {
+			src := nm.Captures[idx]
+			return QueryCapture{CaptureName: cq.CaptureNameForID(uint32(src.Index)), Node: src.Node}, nm.ID, false, true
+		}
+		if !meta.hasDirectives && (!hasPredicates || checked) {
+			src := nm.Captures[idx]
+			return QueryCapture{CaptureName: cq.CaptureNameForID(uint32(src.Index)), Node: src.Node}, nm.ID, false, true
+		}
+		if meta.hasDirectives && !directivesNeedWholeList(preds) && (!hasPredicates || checked) {
+			src := nm.Captures[idx]
+			single := QueryCapture{CaptureName: cq.CaptureNameForID(uint32(src.Index)), Node: src.Node}
+			var adjacent func(rightCapture string, left QueryCapture) bool
+			if hasSelectAdjacentFor(preds, single.CaptureName) {
+				adjacent = func(rightCapture string, left QueryCapture) bool {
+					if left.Node == nil {
+						return false
+					}
+					start, end := left.Node.StartByte(), left.Node.EndByte()
+					for _, anchorCap := range nm.Captures {
+						if cq.CaptureNameForID(uint32(anchorCap.Index)) != rightCapture || anchorCap.Node == nil {
+							continue
+						}
+						if end == anchorCap.Node.StartByte() || start == anchorCap.Node.EndByte() {
+							return true
+						}
+					}
+					return false
+				}
+			}
+			capture, kept := q.directiveCaptureAtOne(preds, single, c.source, &c.directiveScratch, adjacent)
+			if !kept {
+				return QueryCapture{}, nm.ID, true, true
+			}
+			return capture, nm.ID, false, true
+		}
+		caps := c.captureScratch[:0]
+		for _, capItem := range nm.Captures {
+			caps = append(caps, QueryCapture{CaptureName: cq.CaptureNameForID(uint32(capItem.Index)), Node: capItem.Node})
+		}
+		c.captureScratch = caps
+		if hasPredicates && !checked {
+			if !q.matchesPredicates(preds, caps, c.lang, c.source) {
+				nc.RemoveMatch(nm.ID)
+				continue
+			}
+			c.notePredicatesPassed(nm.ID, nm.StateSerial, len(nm.Captures))
+		}
+		if !meta.hasDirectives {
+			return caps[idx], nm.ID, false, true
+		}
+		if !directivesNeedWholeList(preds) {
+			single := caps[idx]
+			var adjacent func(rightCapture string, left QueryCapture) bool
+			if hasSelectAdjacentFor(preds, single.CaptureName) {
+				adjacent = func(rightCapture string, left QueryCapture) bool {
+					return adjacentToCaptureNamed(left, rightCapture, caps)
+				}
+			}
+			capture, kept := q.directiveCaptureAtOne(preds, single, c.source, &c.directiveScratch, adjacent)
+			if !kept {
+				return QueryCapture{}, nm.ID, true, true
+			}
+			return capture, nm.ID, false, true
+		}
+		capture, kept := q.directiveCaptureAt(preds, caps, int(idx), c.source, &c.directiveScratch)
+		if !kept {
+			return QueryCapture{}, nm.ID, true, true
+		}
+		return capture, nm.ID, false, true
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Direct ccore.NodeReader consumer helpers (zero public *Node header creation)
 // ---------------------------------------------------------------------------
@@ -5990,9 +6210,9 @@ func (q *Query) coreMatchesNodePredicatesList(
 			if c.Index != leftID || c.Node.Null() {
 				continue
 			}
-			found = true
 			ancs, ok := coreAncestors(cur, rd, startVal, c.Node, ancBuf[:0])
 			if ok {
+				found = true
 				if parentOnly {
 					if len(ancs) > 0 {
 						if coreNodeMatchesAnyType(rd, ancs[len(ancs)-1], pred.values, lang) {

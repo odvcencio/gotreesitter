@@ -170,11 +170,26 @@ critical path:
   failed enumeration fails the step and an empty one is an explicit error;
   the step prints the number of tracked shell tests it checked.
 - **Runner self-tests** (`compile` guards): the Docker-free shell contracts
-  step and `run_grammargen_c_parity.sh --self-test` /
+  step, `run_grammargen_c_parity.sh --self-test`,
+  `cgo_harness/docker/scandiff.sh --self-test`, and
   `run_grammargen_focus_targets.sh --self-test`.
 - **`docker_parity` contracts**: the `parity-cgo` smoke shard, inside the
   harness container (`-tags docker_parity`, PASS witness per test), instead
-  of the guards leg.
+  of the guards leg. Includes `TestExecDockerCallCountCheckerSelfTest`.
+- **Scanner differential smoke**: the `parity-cgo` smoke shard, inside the
+  harness image, runs `cgo_harness/docker/scandiff.sh python 20000 1`
+  (`TestScannerDiff`, 20,000 calls, seed 1). The full 200,000-call gate
+  stays manual.
+- **Perf-scan full-span classification unit tests**: the `parity-cgo`
+  witnesses shard, inside the harness image, runs
+  `TestPerfScanFullParseClassificationUnit`,
+  `TestPerfScanFullSpanReasonStatesLeadingPaddingRule`, and
+  `TestPerfScanFullSpanReasonAllowsPaddingOnlyStart` with a PASS witness
+  per test and no sweep corpus.
+- **Scanner differential self-tests**: the `parity-cgo` witnesses shard,
+  inside the harness image, runs `-run '^TestScandiffSelf'` with tags
+  `cgo treesitter_c_parity` (`-count=1 -v -timeout=8m`) and a PASS witness
+  for each of its 29 tests.
 - **#2032 grammargen tests**: the `parity-cgo` smoke shard, in the harness
   container against the seeded `javascript` reference.
 - **Real-corpus tool tests**: the `parity-cgo` smoke shard. All eight
@@ -210,8 +225,12 @@ critical path:
   `/wasm/runtime$` because the grammargen files are `js && wasm` tagged and
   skipped on native builds.
 - The exhaustive selector step "CGo Structural Parity Exhaustive
-  (Incremental + GLR)" now PASS-witnesses
-  `TestParityGateRequiredModeRatchet`.
+  (Incremental + GLR)" now PASS-witnesses every name in its selector:
+  `TestParityIncrementalParse`, `TestParityGLRCanaryGo`,
+  `TestParityGLRCanarySet`, `TestParityGLRCapPressureTopLanguages`,
+  `TestParityGateCoverageRatchet`, `TestParityGateRequiredModeRatchet`,
+  `TestIssue454DiffIncrementalLockedC`, and
+  `TestGraduatedCHandlesIssue454Edits`.
 - **#2060 parity harness tests** (`parity-cgo` smoke shard, "CGo Parity
   Smoke Gate", label `ci-parity-cgo-smoke`): the following tests, added by
   #2060 (merged at `36d24ca30`), are now selected by that step's anchored
@@ -263,13 +282,51 @@ critical path:
   `--- PASS:` line in its log; the witnesses-shard step
   "Length-neutral scanner locked-C regressions" fails when
   `require_test_passes.py` finds no top-level PASS line for a named
-  length-neutral test.
+  length-neutral test. Both docker runs in the contextual step are
+  followed by a `require_test_passes.py --text "$log"` line naming the
+  selected tests: `"${names[@]}"` in the language loop and the two
+  JavaScript names after it.
 - **Overlay padding edits witness** (`parity-cgo`, light tier,
   witnesses shard, step "Witnesses of superseded issues against locked
   C"): runs `TestCcoreRouteOverlayPaddingEditsMatchC` (entry label
   `overlay-padding-edits`, tags `cgo treesitter_c_parity
   gts_ccore_test_certify`) and fails when the test exits non-zero or
   prints no `--- PASS: TestCcoreRouteOverlayPaddingEditsMatchC` line.
+  The docker output is also teed to
+  `$RUNNER_TEMP/superseded-<label>.log` on the host and checked with
+  `require_test_passes.py --text` for the entry's test, inside the loop.
+- **Named-run pass witnesses**: a step that names tests with a literal
+  `-run`/`--run` pattern captures that run's `-v` output in a
+  `$RUNNER_TEMP` log and then checks it with
+  `require_test_passes.py --text` naming the pattern's plain test names,
+  apart from two names that skip in their step's environment:
+  `TestParityGLRCapPressureTopLanguages` in the smoke gate (it requires
+  exhaustive parity mode, and that step runs in smoke mode) and
+  `TestHTTPSectionRetirementLockedCorpusCOracleParity` in
+  pinned-digest batch A (it requires the `GTS_HTTP_LOCKED_CORPUS`
+  environment variable, which that step does not set). A step that
+  selects one subtest per grammar must check the subtest's own
+  `--- PASS:` line, because Go prints the parent's PASS line even when
+  the filter matches no subtest: the
+  "Shared skipped-gap recovery and incremental parity" step witnesses
+  its four tests (`TestSharedSkippedGapLockedC`,
+  `TestSharedSkippedGapInvalidPrefixLockedC`,
+  `TestSharedSkippedGapEditSession`, and
+  `TestSharedSkippedGapEditSessionProfiled`) and also checks each
+  grammar's subtest line, and the
+  "Skipped EOF recovery and padding against locked C" step does the
+  same for its one test, `TestRecoverySkippedEOFMatchesLockedC`. Among
+  the steps that name a test in the workflow file, the one step that
+  still has no pass check is
+  "Root Package Isolated Race Gate (${{ matrix.target }})": it runs
+  `-run '^${{ matrix.target }}$' -json`, with the test name taken from
+  the matrix. The steps that take their test pattern from a variable
+  have no pass check either: "Root Package Race Tests, Examples, and
+  Fuzz Targets (shard ${{ matrix.shard }} of 5)" in `race_root_shards`
+  runs `-run "$pattern"`, and "Non-root Race Tests (${{ matrix.name }})"
+  in `race_packages` runs `-run "$test_filter"`. The two prefix
+  patterns (`^TestEmitC` and `^TestScandiffSelf`) keep their existing
+  witnesses, which name every current declaration with that prefix.
 
 ## Harness image: build once, cache, retry
 
@@ -311,8 +368,10 @@ that compare query results with pinned C:
 
 | Test | What it checks |
 |---|---|
-| `TestQueryCorpus` | Every record of `internal/query/testdata/cases.jsonl` (254 cases in 8 languages) against pinned C. It also checks that the corpus holds every guard case and every semantics case. |
+| `TestQueryCorpus` | Every record of `internal/query/testdata/cases.jsonl` (258 cases in 8 languages) against pinned C. It also checks that the corpus holds every guard case and every semantics case. |
 | `TestParityQueryMatchOrderGuard` | The ordered matches of the 31 guard cases equal pinned C. The 2 known differences skip. |
+| `TestParityQueryNextCaptureOrder` | The public `NextCapture` stream equals pinned C's `ts_query_cursor_next_capture` stream, unsorted, on 11 cases. |
+| `TestParityQueryPointRangeEmptyNodeBoundaries` | Capture streams and match sets at empty-node range boundaries equal pinned C. |
 | `TestParityQuerySemantics` | The 103 query-semantics cases. The 3 known differences skip. |
 
 These tests add four grammars to the smoke step: json, hare, luau and squirrel.
@@ -321,6 +380,5 @@ These tests add four grammars to the smoke step: json, hare, luau and squirrel.
 (`roottest/query`) run in the `query` race lane: in `packages_no_race`
 (light tier) and in `race_packages` (heavy tier).
 
-Still run by no job: the `TestParityQueryExact*` tests and
-`TestParityQueryPointRangeEmptyNodeBoundaries`
+Still run by no job: the `TestParityQueryExact*` tests
 (`cgo_harness/parity_query_exact_test.go`, `parity_query_top50_test.go`).

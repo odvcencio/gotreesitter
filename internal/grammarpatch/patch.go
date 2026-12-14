@@ -55,7 +55,7 @@ var byLanguage = map[string]Spec{
 	},
 	"go": {
 		File:             "tree-sitter-go-method-type-parameters.patch",
-		ExtraFile:        "tree-sitter-go-upstream-grammar-fixes.patch",
+		ExtraFile:        "tree-sitter-go-syntax.patch",
 		RegenerateParser: true,
 		GeneratorVersion: "0.27.1",
 	},

@@ -67,6 +67,10 @@ type GenericMatch[N comparable] struct {
 	ID           uint32
 	PatternIndex uint16
 	Captures     []GenericCapture[N]
+	// StateSerial has no C counterpart; it identifies the state the match
+	// was read from (copies of a state share the match id;
+	// C/query.c:3925-3948), 0 when the match holds no capture list.
+	StateSerial uint64
 }
 
 // NodeCapture is one captured ccore.Node value (C TSQueryCapture).
@@ -126,11 +130,20 @@ type queryState struct {
  * CaptureListPool (C/query.c:446-514)
  ******************/
 
+type captureListSlot struct {
+	active bool
+	serial uint64
+}
+
 type captureListPool[N comparable] struct {
 	lists               [][]GenericCapture[N]
-	active              []bool
+	slots               []captureListSlot
 	maxCaptureListCount uint32
 	freeIDStack         []uint32
+	// nextSerial has no C counterpart: a serial identifies
+	// one acquisition of a list, so it identifies the state that owns
+	// the list.
+	nextSerial uint64
 }
 
 func newCaptureListPool[N comparable]() captureListPool[N] {
@@ -145,7 +158,7 @@ func (p *captureListPool[N]) reset() {
 	for i := range p.lists {
 		clear(p.lists[i])
 		p.lists[i] = p.lists[i][:0]
-		p.active[i] = false
+		p.slots[i].active = false
 		p.freeIDStack = append(p.freeIDStack, uint32(i))
 	}
 }
@@ -160,9 +173,9 @@ func (p *captureListPool[N]) reset() {
 // slice remains readable until the next NextMatch, NextCapture, RemoveMatch, or
 // Exec call on the cursor.
 func (p *captureListPool[N]) trim(maxLists, maxListCap int, clearEntries bool) {
-	if cap(p.lists) > maxLists || cap(p.active) > maxLists || cap(p.freeIDStack) > maxLists {
+	if cap(p.lists) > maxLists || cap(p.slots) > maxLists || cap(p.freeIDStack) > maxLists {
 		p.lists = nil
-		p.active = nil
+		p.slots = nil
 		p.freeIDStack = nil
 		return
 	}
@@ -176,7 +189,7 @@ func (p *captureListPool[N]) trim(maxLists, maxListCap int, clearEntries bool) {
 			}
 			p.lists[i] = p.lists[i][:0]
 		}
-		p.active[i] = false
+		p.slots[i].active = false
 		p.freeIDStack = append(p.freeIDStack, uint32(i))
 	}
 }
@@ -187,6 +200,15 @@ func (p *captureListPool[N]) get(id uint32) []GenericCapture[N] {
 		return nil
 	}
 	return p.lists[id]
+}
+
+// serial has no C counterpart; it returns the serial stamped when the
+// list was acquired, or 0 for captureListNone or an out-of-range id.
+func (p *captureListPool[N]) serial(id uint32) uint64 {
+	if id == captureListNone || uint64(id) >= uint64(len(p.slots)) {
+		return 0
+	}
+	return p.slots[id].serial
 }
 
 // isEmpty is C capture_list_pool_is_empty (C/query.c:482-486).
@@ -200,7 +222,8 @@ func (p *captureListPool[N]) acquire(allocated *uint64) uint32 {
 		id := p.freeIDStack[n-1]
 		p.freeIDStack = p.freeIDStack[:n-1]
 		p.lists[id] = p.lists[id][:0]
-		p.active[id] = true
+		p.nextSerial++
+		p.slots[id] = captureListSlot{active: true, serial: p.nextSerial}
 		return id
 	}
 	i := uint32(len(p.lists))
@@ -208,7 +231,8 @@ func (p *captureListPool[N]) acquire(allocated *uint64) uint32 {
 		return captureListNone
 	}
 	p.lists = append(p.lists, make([]GenericCapture[N], 0, 4))
-	p.active = append(p.active, true)
+	p.nextSerial++
+	p.slots = append(p.slots, captureListSlot{active: true, serial: p.nextSerial})
 	*allocated++
 	return i
 }
@@ -221,10 +245,10 @@ func (p *captureListPool[N]) release(id uint32) {
 	if uint64(id) >= uint64(len(p.lists)) {
 		return
 	}
-	if !p.active[id] {
+	if !p.slots[id].active {
 		return
 	}
-	p.active[id] = false
+	p.slots[id].active = false
 	p.freeIDStack = append(p.freeIDStack, id)
 }
 
@@ -941,6 +965,8 @@ func (c *GenericCursor[N, TC]) prepareToCapture(state *queryState, stateIndexToP
 				other.captureListID = captureListNone
 				other.dead = true
 				c.counters.StatesDroppedLimit++
+				c.pool.nextSerial++
+				c.pool.slots[state.captureListID].serial = c.pool.nextSerial
 				c.pool.lists[state.captureListID] = c.pool.lists[state.captureListID][:0]
 				return state.captureListID, true
 			}
@@ -1574,6 +1600,7 @@ func (c *GenericCursor[N, TC]) NextMatch() (GenericMatch[N], bool) {
 		ID:           state.id,
 		PatternIndex: state.patternIndex,
 		Captures:     c.pool.get(state.captureListID),
+		StateSerial:  c.pool.serial(state.captureListID),
 	}
 	c.pool.release(state.captureListID)
 	if c.finishedStatesHeapSize > 0 {
@@ -1612,6 +1639,41 @@ func (c *GenericCursor[N, TC]) RemoveMatch(matchID uint32) {
 			c.eraseState(i)
 			return
 		}
+	}
+}
+
+// RemoveStartedMatches removes every match that NextCapture has returned a
+// capture from, finished or not, and releases its capture list, so that a
+// following NextMatch starts after them. It has no C counterpart: C's
+// ts_query_cursor_next_match returns such a match again with all of its
+// captures (C/query.c:4652-4694). A match has an id only after NextCapture or
+// NextMatch returned it (C/query.c:4677, 4832), and NextMatch removes the
+// match it returns, so an assigned id marks a match that NextCapture started.
+func (c *GenericCursor[N, TC]) RemoveStartedMatches() {
+	if c.finishedStatesHeapSize > 0 {
+		c.heapifyFinishedStates()
+	}
+	kept := c.finishedStates[:0]
+	for _, st := range c.finishedStates {
+		if st.id != math.MaxUint32 {
+			c.pool.release(st.captureListID)
+			continue
+		}
+		kept = append(kept, st)
+	}
+	removed := len(kept) != len(c.finishedStates)
+	c.finishedStates = kept
+	if removed && c.finishedStatesHeapSize > 0 {
+		c.finishedStatesHeapSize = 0
+		c.heapifyFinishedStates()
+	}
+	for i := 0; i < len(c.states); {
+		if c.states[i].id != math.MaxUint32 {
+			c.pool.release(c.states[i].captureListID)
+			c.eraseState(i)
+			continue
+		}
+		i++
 	}
 }
 
@@ -1673,6 +1735,7 @@ func (c *GenericCursor[N, TC]) NextCapture() (GenericMatch[N], uint32, bool) {
 				ID:           state.id,
 				PatternIndex: state.patternIndex,
 				Captures:     c.pool.get(state.captureListID),
+				StateSerial:  c.pool.serial(state.captureListID),
 			}
 			state.consumedCaptureCount++
 			if fromFinished {

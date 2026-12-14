@@ -1,5 +1,4 @@
 diff --git a/grammar.js b/grammar.js
-index 3648f02..6b2b253 100644
 --- a/grammar.js
 +++ b/grammar.js
 @@ -178,7 +178,8 @@ module.exports = grammar({
@@ -12,11 +11,7 @@ index 3648f02..6b2b253 100644
            ')',
          ),
        ),
-diff --git a/grammar.js b/grammar.js
-index 3648f02..425783d 100644
---- a/grammar.js
-+++ b/grammar.js
-@@ -556,7 +556,8 @@ module.exports = grammar({
+@@ -556,7 +557,8 @@ module.exports = grammar({
      if_statement: $ => seq(
        'if',
        optional(seq(
@@ -26,7 +21,7 @@ index 3648f02..425783d 100644
          ';',
        )),
        field('condition', $._expression),
-@@ -593,7 +594,7 @@ module.exports = grammar({
+@@ -593,7 +595,7 @@ module.exports = grammar({
      expression_switch_statement: $ => seq(
        'switch',
        optional(seq(
@@ -35,7 +30,7 @@ index 3648f02..425783d 100644
          ';',
        )),
        field('value', optional($._expression)),
-@@ -625,7 +626,7 @@ module.exports = grammar({
+@@ -625,7 +627,7 @@ module.exports = grammar({
 
      _type_switch_header: $ => seq(
        optional(seq(
@@ -44,3 +39,12 @@ index 3648f02..425783d 100644
          ';',
        )),
        optional(seq(field('alias', $.expression_list), ':=')),
+@@ -709,7 +712,7 @@ module.exports = grammar({
+     special_argument_list: $ => seq(
+       '(',
+       optional(seq(
+-        $._type,
++        choice(prec.dynamic(2, $._type), $._expression),
+         repeat(seq(',', $._expression)),
+         optional(','),
+       )),

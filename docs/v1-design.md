@@ -3,8 +3,6 @@
 This document states the engine rules and gates that bind contributors and reviewers.
 Where it differs from older text elsewhere in the repository, this document governs.
 New engine work goes in `internal/ccore`.
-Do not extend the compact scheduler.
-Change the legacy engine only to fix defects.
 A rule or gate below that names a candidate engine applies to `internal/ccore`.
 The functions of `internal/ccore` follow pinned C.
 Apply the rules D6 to D13 and all correctness, performance, graduation, and release gates to the core.
@@ -38,8 +36,7 @@ This membership defines the top 50 for D7, D13, and the v1.0 release gate.
 ### D9 supporting requirements
 
 - The root facade uses defined types and generated forwarding methods. `facadegen` generates them, and continuous integration (CI) checks its output. The facade preserves the public application programming interface (API).
-- `ExternalScanner`, `ExternalLexer`, and `Symbol` live in a leaf package below the root and the engine. The root aliases them.
-- Provide an internal helper for scanner tests that use `go:linkname` before moving `ExternalLexer`.
+- `Lexer` and `Symbol` live in the leaf package `internal/scanner`. The root defines `ExternalScanner` (an interface) and its own `Symbol` type, and `ExternalLexer` wraps `scanner.Lexer`.
 - Lazy `*Node` views preserve node identity within each tree and keep a reparse without edits allocation-free.
 - The root-file limits are in the [repository map](repository-map.md#root-file-limits).
 
@@ -49,12 +46,10 @@ This membership defines the top 50 for D7, D13, and the v1.0 release gate.
 - Do not split the repository into more modules before v1.0.
 - The automated review is a workflow rule, not a required check. No second reviewer is required.
 - No cap limits the number or cadence of prereleases before v1.0.
-- Do not build another legacy merge. Limit legacy work to Q fixes.
-- A legacy fix of item Q2 or Q6 needs a receipt for each language it affects.
 
 `internal/ccore` implements the C-faithful parser core and imports only the standard library.
-The root adapters build its tables and scanner bindings from a `*Language`.
-Certified grammars (those with a record in `testdata/ccore_certificates.json`) are served by the core through the public routes by default; how far each route reaches the core is being measured.
+The adapters in `internal/engine` (`ccore_bind.go`, `ccore_scanner.go`) build its tables and scanner bindings from a `*Language`.
+Every language that binds runs on `internal/ccore` through the public parser, certified or not. A language that does not bind returns an error from parsing. A certificate grants modes (`Fresh`, `Recover`, `Scan`, `Incr`, `Ranges`, `Forest`, `ErrReuse`); without a matching certificate a language gets `Fresh|Recover|Scan|Ranges` and incremental edits fall back to fresh core parses.
 
 The lanes and the rule of one active PR per lane are in [AGENTS.md](../AGENTS.md#lanes).
 

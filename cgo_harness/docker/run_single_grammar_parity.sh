@@ -760,7 +760,7 @@ fi"
 go_repo=/tmp/grammar_parity/go
 for go_patch in \
   /workspace/grammars/patches/tree-sitter-go-method-type-parameters.patch \
-  /workspace/grammars/patches/tree-sitter-go-upstream-grammar-fixes.patch; do
+  /workspace/grammars/patches/tree-sitter-go-syntax.patch; do
   if ! git -C \"\$go_repo\" apply --reverse --check \"\$go_patch\" >/dev/null 2>&1; then
     git -C \"\$go_repo\" apply --check \"\$go_patch\"
     git -C \"\$go_repo\" apply \"\$go_patch\"

@@ -32,6 +32,7 @@ func TestPublishWalkStackStaysBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	double0, bad0 := p.DoubleFree(), p.BadRetain()
 	base, stop := p.Parse(src)
 	if stop != "" || base == nil {
 		t.Fatalf("fresh parse failed: %q", stop)
@@ -99,8 +100,8 @@ func TestPublishWalkStackStaysBounded(t *testing.T) {
 	if fail := base.StoreFailure(); fail != "" {
 		t.Fatalf("post-publish refusal poisoned store: %s", fail)
 	}
-	if q.DoubleFree() != 0 || q.BadRetain() != 0 {
-		t.Fatalf("integrity counters after post-publish refusal: double=%d badRetain=%d", q.DoubleFree(), q.BadRetain())
+	if p.DoubleFree() != double0 || p.BadRetain() != bad0 {
+		t.Fatalf("integrity counters changed during the test up to the post-publish refusal: double=%d badRetain=%d", p.DoubleFree()-double0, p.BadRetain()-bad0)
 	}
 	q.Ledger().SetPoll(func(int64, bool) bool { return true })
 	okTree, stop := q.ParseWith(nextSrc, edited2)
@@ -108,6 +109,9 @@ func TestPublishWalkStackStaysBounded(t *testing.T) {
 		t.Fatalf("follow-up parse after post-publish refusal failed: %q", stop)
 	}
 	okTree.Release()
+	if p.DoubleFree() != double0 || p.BadRetain() != bad0 {
+		t.Fatalf("integrity counters changed during the test: double=%d badRetain=%d", p.DoubleFree()-double0, p.BadRetain()-bad0)
+	}
 }
 
 // TestFindMultiWalkIncrementalSkipsSeenSlice pins that incremental findMultiWalk

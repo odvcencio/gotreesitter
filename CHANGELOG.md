@@ -12,11 +12,46 @@ versioning.
 ### Added
 
 - `overlay` package: layered views of a set of parsed documents. `Fork` gives each worker its own view without copying trees; a changed file is re-parsed incrementally from the base tree; `ChangedRanges` reports where tokens or structure differ. `Parent`, `ChangedSince`, `ChangedRangesSince`, and `Flatten` expose a layer's lineage so a coordinator can compare a worker's view with an ancestor, merge its changes, and promote the result to a new root layer. See the API guide. `Options.FreshParse` (via `NewWithOptions`) parses changed files in full so a tree depends only on its bytes and language, and `Document(name)` returns the visible document (bytes, language and token source) without parsing for promotion.
+- TypeScript and TSX class method signatures expose their explicit modifiers:
+  `SignatureFact.Modifiers` lists `ModifierFact` entries (keyword text, node
+  type and byte range) in source order, selected by the new
+  `SignatureRule.ModifierNodeTypes`
+  ([#2084](https://github.com/odvcencio/gotreesitter/pull/2084)).
 
 ### Changed
 
 - Documentation: retired pages for removed code, fixed stale paths, and added
   doc comments for undocumented API ([#1991](https://github.com/odvcencio/gotreesitter/pull/1991)).
+- **Behaviour change:** `QueryCursor.NextCapture` now returns captures in
+  document order across matches, by start byte and then pattern index, as
+  C's `ts_query_cursor_next_capture` returns them. It checks predicates on
+  the captures a match holds when a capture is returned; a match that
+  fails is dropped, captures already returned from it stay returned, and
+  `NextCapture` can therefore return nothing for a match that `NextMatch`
+  returns (text predicates follow the C bindings here). It skips captures
+  outside the cursor's byte or point range, while `NextMatch` is
+  unchanged. One node can be returned more than once: each match that
+  captures it returns it, including matches that never finish. Matches
+  that split from one match after the node was returned share that
+  return, so a node can also come back fewer times than `NextMatch`
+  matches hold it. `NextMatch` after
+  `NextCapture` skips the matches `NextCapture` started, which differs
+  from C. With `SetMatchLimit`, each match counts once on its first
+  capture that passes the predicates, even when that capture is disabled
+  or removed by a directive, and the stream ends at the first capture of
+  the match after the limit, so later captures of matches already counted
+  are not returned and `NextCapture` and `NextMatch` can return different
+  sets. `NextCapture` no longer buffers a match's captures and, for a
+  pattern without directives, allocates nothing per capture. To keep the
+  old order, call `NextMatch` and loop over each match's captures; see
+  `docs/v1-migration.md`
+  ([#2098](https://github.com/odvcencio/gotreesitter/pull/2098)).
+- `grammars`: `DetectLanguage`, `DetectLanguageByName` and
+  `DetectLanguageByShebang` return a shared read-only entry; an entry
+  held across a later `Register` of the same name keeps the old
+  registration. To change a registration, copy the entry, replace (do
+  not write into) its `Extensions` or `Shebangs` slice, and call
+  `Register` ([#2091](https://github.com/odvcencio/gotreesitter/pull/2091)).
 - Documentation: correct ErrReuse and ownership counts, replace dead code
   references, and record the recent fixes
   ([#1995](https://github.com/odvcencio/gotreesitter/pull/1995)).
@@ -47,18 +82,34 @@ versioning.
 - Lua patterns in `#lua-match?`: a class range that ends in a non-ASCII character and is followed by `-` and another class character (for example `[a-ã-à]`) returns an error instead of matching a different set. Ranges such as `[a-ã]` and `[a-zà-ÿ]` are unchanged
   ([#2074](https://github.com/odvcencio/gotreesitter/pull/2074)).
 - `grammargen.ImportGrammarJSON` and `ImportGrammarJS` select C-compatible
-  parse actions for a grammar named `go`, so an imported Go grammar gives
-  `type_identifier` for the type argument of `new(T)` and `make(T, n)`, as
-  the C parser does; shipped blobs do not change
-  ([#2066](https://github.com/odvcencio/gotreesitter/pull/2066)).
+  parse actions for a grammar named `go`, so an imported copy of the pinned
+  tree-sitter-go grammar gives `type_identifier` for the type argument of
+  `new(T)` and `make(T, n)`, as the C parser does. A Go grammar that carries
+  the `new` rule of tree-sitter/tree-sitter-go#202, as the shipped grammar
+  does, still gives `identifier` there when imported. Shipped blobs do not
+  change ([#2066](https://github.com/odvcencio/gotreesitter/pull/2066)).
 
 ### Fixed
 
 - Go call references now resolve through explicit type arguments
   ([#1988](https://github.com/odvcencio/gotreesitter/pull/1988)).
+- `grammars`: a data race between language lookups and `Register`, the
+  lazy token-source fill and highlight-inheritance resolution
+  ([#2091](https://github.com/odvcencio/gotreesitter/pull/2091)).
+- Lua patterns in `#lua-match?` (`internal/luapattern`): a character
+  class with a leading `-` followed by a non-ASCII range compiles
+  instead of being rejected
+  ([#2091](https://github.com/odvcencio/gotreesitter/pull/2091)).
 - Test and harness gates that compared nothing now fail. CI and sweep scripts
   fail when grep, build, or xargs report no result, and parity phases must
   compare at least one language ([#1989](https://github.com/odvcencio/gotreesitter/pull/1989)).
+- Incremental parsing: an edit whose bytes are a no-op but whose points
+  differ no longer marks the root as changed when the root has no
+  lookahead, matching C's `ts_subtree_edit`
+  ([#2092](https://github.com/odvcencio/gotreesitter/pull/2092)).
+- Node predicates: `#not-has-parent?` and `#not-has-ancestor?` now fail
+  for a capture whose node cannot be resolved, as the public evaluator
+  does ([#2092](https://github.com/odvcencio/gotreesitter/pull/2092)).
 - `v1guard` follows language names into same-package method calls, and fails
   when the base has no registry instead of skipping the growth check
   ([#1990](https://github.com/odvcencio/gotreesitter/pull/1990)).
@@ -99,10 +150,16 @@ versioning.
 - Case-insensitive pattern flags are kept through grammar.json import and
   export; Java number literals split at underscores as the pinned grammar
   does ([#2004](https://github.com/odvcencio/gotreesitter/pull/2004)).
+- Go grammar accepts the Go 1.26 form `new(expression)`, such as
+  `new(42)` and `new(a.b.C)`, which used to produce an `ERROR` node. An
+  argument that can be read as a type or as an expression, such as
+  `new(T)`, `new(pkg.T)` and `new(*T)`, is still a type. The change
+  mirrors tree-sitter/tree-sitter-go#202, which upstream has not merged
+  yet ([#2097](https://github.com/odvcencio/gotreesitter/pull/2097)).
 - The Go grammar accepts an empty initializer in `if` and `switch` headers,
   such as `if ; x {}` and `switch ; v.(type) {}`, which Go allows and the
   pinned grammar rejected; the change mirrors the open upstream pull request
-  tree-sitter/tree-sitter-go#205 and the Go blob and its certificate are
+  tree-sitter/tree-sitter-go#205. The Go blob and its certificate are
   regenerated
   ([#2066](https://github.com/odvcencio/gotreesitter/pull/2066)).
 

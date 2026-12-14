@@ -11,6 +11,12 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 )
 
+// TestGraduatedCHandlesIssue454Edits checks that the certified C route
+// serves each single-byte edit incrementally and matches pinned C exactly.
+// Pinned C resets reuse from any old tree (C/parser.c:2165) and refuses
+// changed, error, missing, fragile, or included-range-different subtrees
+// (C/parser.c:790-806), so an edit whose result has an error still reuses
+// the old tree.
 func TestGraduatedCHandlesIssue454Edits(t *testing.T) {
 	lang, reference := ccoreLanguages(t, "c")
 	source := benchfixtures.Issue454CSource()
@@ -58,12 +64,9 @@ func TestGraduatedCHandlesIssue454Edits(t *testing.T) {
 			if f2-f1+i2-i1 != 1 {
 				t.Fatal("certified route did not serve the edit")
 			}
-			if edit.err {
-				if f2-f1 != 1 || i2-i1 != 0 || profile.ReuseUnsupportedReason != "ccore_fresh" {
-					t.Fatalf("malformed edit did not use certified fresh recovery: %+v", profile)
-				}
-			} else if i2-i1 != 1 || profile.ReusedSubtrees == 0 {
-				t.Fatalf("clean edit lost incremental reuse: %+v", profile)
+			// err describes the edited text's HasError on pinned C, not the route, because C is ErrReuse-certified.
+			if f2-f1 != 0 || i2-i1 != 1 || profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "" || profile.ReusedSubtrees == 0 {
+				t.Fatalf("edit did not use certified incremental reuse: %+v", profile)
 			}
 
 			fresh, err := p.Parse(text)
