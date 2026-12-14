@@ -58,6 +58,26 @@ func TestMakeCaseInsensitivePatternClassIntersection(t *testing.T) {
 			mustMatch:  []rune{'b', 'B', 'z'},
 			mustNotHas: []rune{'∙', '×', '0'},
 		},
+		{
+			// Members after a nested intersection still need their case
+			// partners: B-D after [b] must also contribute b-d.
+			pattern:    `[a-z&&[b]B-D]`,
+			wantFolded: `[a-zA-Z&&[bB]B-Db-d]`,
+			mustMatch:  []rune{'b', 'B', 'c', 'C', 'd', 'D'},
+			mustNotHas: []rune{'a', 'A', 'e', 'E', 'z'},
+		},
+		{
+			pattern:    `[a-z&&[b]b-d]`,
+			wantFolded: `[a-zA-Z&&[bB]b-dB-D]`,
+			mustMatch:  []rune{'b', 'B', 'c', 'C', 'd', 'D'},
+			mustNotHas: []rune{'a', 'A', 'e', 'E', 'z'},
+		},
+		{
+			pattern:    `[A-Z&&[B]b-d]`,
+			wantFolded: `[A-Za-z&&[bB]b-dB-D]`,
+			mustMatch:  []rune{'b', 'B', 'c', 'C', 'd', 'D'},
+			mustNotHas: []rune{'a', 'A', 'e', 'E', 'z', 'Z'},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.pattern, func(t *testing.T) {

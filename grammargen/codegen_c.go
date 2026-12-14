@@ -840,7 +840,7 @@ func validateCRuntimeTables(lang *gotreesitter.Language) error {
 	if len(lang.SymbolNames) > 65535 {
 		return fmt.Errorf("emit C: %d symbol names exceeds uint16 symbol range", len(lang.SymbolNames))
 	}
-	if len(lang.SymbolMetadata) > len(lang.SymbolNames) {
+	if len(lang.SymbolMetadata) != len(lang.SymbolNames) {
 		return fmt.Errorf("emit C: symbol metadata has %d entries for %d symbol names", len(lang.SymbolMetadata), len(lang.SymbolNames))
 	}
 	if len(lang.FieldNames) > 65535 {
@@ -860,7 +860,10 @@ func validateCRuntimeTables(lang *gotreesitter.Language) error {
 	for i, mode := range lang.LexModes {
 		if idx := mode.LexStateIndex(); idx != ^uint32(0) {
 			if idx >= 65535 {
-				return fmt.Errorf("emit C: lex mode %d lex state index %d is the C no-lex-state sentinel (uint16_t)-1, C/parser.c:485,511", i, idx)
+				if idx == 65535 {
+					return fmt.Errorf("emit C: lex mode %d lex state index %d is the C no-lex-state sentinel (uint16_t)-1, C/parser.c:485,511", i, idx)
+				}
+				return fmt.Errorf("emit C: lex mode %d lex state index %d does not fit in uint16_t", i, idx)
 			}
 			if int(idx) >= len(lang.LexStates) {
 				return fmt.Errorf("emit C: lex mode %d lex state index %d outside %d lex states", i, idx, len(lang.LexStates))

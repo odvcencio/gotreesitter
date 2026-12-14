@@ -1132,9 +1132,9 @@ func sameIntSlice(a, b []int) bool {
 }
 
 // convertDFAToLexStates converts internal DFA states to gotreesitter LexState format.
-// It keeps the original signature for existing callers; production paths use
-// the checked conversion so an unencodable priority ordering is an
-// error instead of a panic.
+// It keeps the original signature for existing callers; production paths
+// use convertDFAToLexStatesWithRanks directly, and this wrapper and
+// convertDFAToLexStatesChecked now have only test callers.
 func convertDFAToLexStates(dfa []dfaState, addSkipTransitions bool) []gotreesitter.LexState {
 	states, err := convertDFAToLexStatesChecked(dfa, addSkipTransitions)
 	if err != nil {

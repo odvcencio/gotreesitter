@@ -59,7 +59,7 @@ type jsImporter struct {
 	topLevelStringArrays map[string][]string           // top-level const string arrays: const NAME = ["a", "b"]
 	namedPrecs           map[string]int                // grammar precedences: "end" → numeric value
 
-	// Expansion guards (A7-02): active expansions keyed by source-node
+	// Expansion guards: active expansions keyed by source-node
 	// identity and kind, an ordered stack for diagnostics, and a work counter
 	// that is reset at the start of each top-level rule (so the visit budget
 	// applies per rule, not per import) so cyclic or exponentially-doubling
@@ -71,7 +71,7 @@ type jsImporter struct {
 	totalExpansionWork int // never reset: charged against the per-import cap
 }
 
-// Bounds on helper/local/mapped expansion (A7-02): at most 256 active
+// Bounds on helper/local/mapped expansion: at most 256 active
 // expansions at once, and at most 100000 charged visits within a single
 // top-level rule (the visit counter is reset per rule; see extractRules).
 // The per-import cap bounds the total across all rules: without it, many
@@ -96,7 +96,7 @@ type jsExpansionFrame struct {
 }
 
 // jsEnvFrame is one lexical environment frame: parameter substitutions plus
-// local initializer bindings (A7-28). Helper and mapped-helper calls save
+// local initializer bindings. Helper and mapped-helper calls save
 // the caller's frame, install their own, and restore on every return path.
 type jsEnvFrame struct {
 	paramSubst  map[string]*Rule
@@ -209,6 +209,7 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 	if err != nil {
 		return nil, err
 	}
+	imp.expansionWork = 0
 	precs, namedPrecs, err := imp.extractTypedPrecs(grammarObj)
 	if err != nil {
 		return nil, fmt.Errorf("precedences: %w", err)
@@ -236,6 +237,7 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 			}
 
 		case "extras":
+			imp.expansionWork = 0
 			extras, err := imp.extractRuleArray(value)
 			if err != nil {
 				return nil, fmt.Errorf("extract extras: %w", err)
@@ -243,6 +245,7 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 			g.Extras = extras
 
 		case "conflicts":
+			imp.expansionWork = 0
 			conflicts, err := imp.extractConflicts(value)
 			if err != nil {
 				return nil, fmt.Errorf("extract conflicts: %w", err)
@@ -250,6 +253,7 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 			g.Conflicts = conflicts
 
 		case "externals":
+			imp.expansionWork = 0
 			externals, err := imp.extractExternals(value)
 			if err != nil {
 				return nil, fmt.Errorf("extract externals: %w", err)
@@ -257,12 +261,15 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 			g.Externals = externals
 
 		case "inline":
+			imp.expansionWork = 0
 			g.Inline = imp.extractStringArray(value)
 
 		case "word":
+			imp.expansionWork = 0
 			g.Word = imp.extractWordRef(value)
 
 		case "supertypes":
+			imp.expansionWork = 0
 			g.Supertypes = imp.extractStringArray(value)
 		}
 	}
@@ -310,6 +317,9 @@ func (imp *jsImporter) extractTypedPrecs(grammarObj *gotreesitter.Node) ([][]Pre
 					name, err := imp.stringLiteralValue(entry)
 					if err != nil {
 						return nil, nil, fmt.Errorf("group %d entry %d: %w", groupIdx, entryIdx, err)
+					}
+					if name == "" {
+						return nil, nil, fmt.Errorf("group %d entry %d: empty precedence name is not supported by this importer", groupIdx, entryIdx)
 					}
 					level = append(level, PrecEntry{Name: name})
 				case "member_expression":
@@ -386,7 +396,7 @@ func (imp *jsImporter) getPairValue(pair *gotreesitter.Node) *gotreesitter.Node 
 }
 
 // extractStringValue extracts a string value from a string literal node,
-// decoding JavaScript escapes (A7-27).
+// decoding JavaScript escapes.
 func (imp *jsImporter) extractStringValue(n *gotreesitter.Node) string {
 	text := imp.nodeText(n)
 	if len(text) >= 2 {
@@ -432,7 +442,7 @@ func (imp *jsImporter) extractRules(rulesObj *gotreesitter.Node, g *Grammar) err
 				imp.localConsts = nil
 				continue
 			}
-			imp.expansionWork = 0 // per-rule visit budget (A7-02)
+			imp.expansionWork = 0 // per-rule visit budget
 			rule, err := imp.convertRuleExpr(body)
 			imp.localConsts = nil // clear per-rule local consts
 			if err != nil {
@@ -453,7 +463,7 @@ func (imp *jsImporter) extractRules(rulesObj *gotreesitter.Node, g *Grammar) err
 			ruleExpr = value
 		}
 
-		imp.expansionWork = 0 // per-rule visit budget (A7-02)
+		imp.expansionWork = 0 // per-rule visit budget
 		rule, err := imp.convertRuleExpr(ruleExpr)
 		imp.localConsts = nil // clear per-rule local consts
 		if err != nil {
@@ -519,7 +529,7 @@ func (imp *jsImporter) convertRuleExpr(n *gotreesitter.Node) (*Rule, error) {
 	}
 	// Charge expression visits made while an expansion is active so
 	// repeated substitution work (e.g. doubling local consts) is bounded,
-	// not just recursion depth (A7-02).
+	// not just recursion depth.
 	if len(imp.expansionStack) > 0 {
 		if err := imp.chargeExpansionWork("expression"); err != nil {
 			return nil, err
@@ -888,6 +898,9 @@ func (imp *jsImporter) convertPrecCall(args []*gotreesitter.Node, make_ func(int
 			if err != nil {
 				return nil, err
 			}
+			if name == "" {
+				return nil, fmt.Errorf("prec: empty precedence name is not supported by this importer")
+			}
 			r.Value = name
 		}
 		return r, nil
@@ -1086,6 +1099,9 @@ func (imp *jsImporter) extractIntValue(n *gotreesitter.Node) (int, error) {
 		if err != nil {
 			return 0, err
 		}
+		if name == "" {
+			return 0, fmt.Errorf("empty precedence name is not supported by this importer")
+		}
 		if imp.namedPrecs != nil {
 			if v, ok := imp.namedPrecs[name]; ok {
 				return v, nil
@@ -1102,7 +1118,7 @@ func (imp *jsImporter) extractIntValue(n *gotreesitter.Node) (int, error) {
 // aware of escaping and character classes. Flags are passed through as
 // written, matching the JSON importer (PatFlags(val, node.Flags) in
 // import_grammarjson.go), so a grammar that imports from grammar.json does
-// not fail from grammar.js (A7-27b). An i flag remains in the returned flags
+// not fail from grammar.js. An i flag remains in the returned flags
 // (it is not folded into the pattern here), exactly as before.
 func (imp *jsImporter) extractRegexLiteral(n *gotreesitter.Node) (string, string, error) {
 	text := imp.nodeText(n)
@@ -1345,7 +1361,7 @@ func (imp *jsImporter) resolveMapSymbol(n *gotreesitter.Node, subst map[string]s
 			}
 		}
 		// Arguments were resolved in the caller's subst above; enter the
-		// mapped helper (A7-02) in its own environment frame (A7-28) before
+		// mapped helper in its own environment frame before
 		// extracting its body, which may collect local consts.
 		exit, err := imp.enterExpansion("mapped helper", imp.nodeText(fn), helper)
 		if err != nil {
@@ -1371,7 +1387,7 @@ func (imp *jsImporter) resolveMapSymbol(n *gotreesitter.Node, subst map[string]s
 // into the list of Rules its map produces, one per ARRAY element.
 func (imp *jsImporter) resolveSpreadMapSymbols(spread *gotreesitter.Node) ([]*Rule, error) {
 	// Extracting the callback body may collect local consts; restore the
-	// caller's environment when the spread is done (A7-28).
+	// caller's environment when the spread is done.
 	saved := imp.envFrame()
 	defer imp.restoreEnvFrame(saved)
 	call := imp.firstNamedChildWithoutComments(spread)
@@ -1460,7 +1476,7 @@ func (imp *jsImporter) inlineHelperCall(funcName string, argNodes []*gotreesitte
 	defer exit()
 
 	// Install the callee frame (parameters plus its own locals) and restore
-	// the caller's frame on every return path (A7-28). The frame is installed
+	// the caller's frame on every return path. The frame is installed
 	// before getHelperBody because extracting a block body collects the
 	// helper's local consts. A top-level helper does not capture the
 	// caller's locals or parameter substitutions.

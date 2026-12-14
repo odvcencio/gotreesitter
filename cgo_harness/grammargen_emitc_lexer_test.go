@@ -163,6 +163,27 @@ func TestEmitCLexicalPrecedencePinned(t *testing.T) {
 	if !strings.Contains(gotSkip["a b"], "result=1 sym=2 end=3 start=2") {
 		t.Errorf("skip-reset: got %q, want sym=2 end=3 start=2 (token after skip replaces pre-skip accept)", gotSkip["a b"])
 	}
+	// Skip-then-empty: 'a' accepts tok1 at priority 0, a space is
+	// skipped, then the post-skip state accepts tok2 at priority 1 with
+	// no further input. The empty post-skip acceptance must not replace
+	// the pre-skip token. Pin only sym/end: the harness prints the token
+	// start before the C runtime clamps it (C/lexer.c:447-457 sets start
+	// to end when end < start). Dropping the + 1 in
+	// emitc_token_start_pos = emitc_pos + 1 would give sym=2 end=2.
+	skipThenEmpty := emitcOracleLang(names, 3, []gotreesitter.LexState{
+		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+		{AcceptToken: 1, AcceptPriority: 0, Default: -1, EOF: -1,
+			Transitions: []gotreesitter.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
+		{AcceptToken: 2, AcceptPriority: 1, Default: -1, EOF: -1},
+	})
+	code, err = grammargen.EmitC("prio_test", skipThenEmpty)
+	if err != nil {
+		t.Fatalf("EmitC skip-then-empty: %v", err)
+	}
+	gotSkipEmpty := emitcDirectLex(t, code, 0, "a ")
+	if !strings.Contains(gotSkipEmpty["a "], "result=1 sym=1 end=1") {
+		t.Errorf("skip-then-empty: got %q, want sym=1 end=1 (pre-skip accept survives empty post-skip accept)", gotSkipEmpty["a "])
+	}
 }
 
 func TestEmitCImmediateAndSkipPrefixesPinned(t *testing.T) {

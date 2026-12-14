@@ -44,8 +44,23 @@ func TestEmitCRejectsLexStateSentinel(t *testing.T) {
 	if err == nil {
 		t.Fatalf("EmitC accepted real lex state 65535 (the no-lex-state sentinel), emitted %d bytes", len(code))
 	}
-	if !strings.Contains(err.Error(), "lex mode 0 lex state index 65535") {
-		t.Errorf("error should name lex state 65535, got: %v", err)
+	if !strings.Contains(err.Error(), "lex mode 0 lex state index 65535") || !strings.Contains(err.Error(), "is the C no-lex-state sentinel") {
+		t.Errorf("error should name lex state 65535 as the sentinel, got: %v", err)
+	}
+	if code != "" {
+		t.Errorf("EmitC returned %d bytes of source on rejection", len(code))
+	}
+
+	// Only 65535 itself is the sentinel; larger indices do not fit the
+	// 16-bit TSStateId field and must be reported as such, not as the sentinel.
+	lang = emitcValidateBase()
+	lang.LexModes[0].SetLexStateIndex(70000)
+	code, err = EmitC("lex_sentinel_test", lang)
+	if err == nil {
+		t.Fatalf("EmitC accepted real lex state 70000, emitted %d bytes", len(code))
+	}
+	if !strings.Contains(err.Error(), "lex mode 0 lex state index 70000") || !strings.Contains(err.Error(), "does not fit in uint16_t") || strings.Contains(err.Error(), "is the C no-lex-state sentinel") {
+		t.Errorf("error should say lex state 70000 does not fit in uint16_t (not the sentinel), got: %v", err)
 	}
 	if code != "" {
 		t.Errorf("EmitC returned %d bytes of source on rejection", len(code))
@@ -91,6 +106,9 @@ func TestEmitCRejectsInvalidRuntimeTables(t *testing.T) {
 		}, "parse table"},
 		{"symbol metadata longer than names", func(l *gotreesitter.Language) {
 			l.SymbolMetadata = append(l.SymbolMetadata, gotreesitter.SymbolMetadata{})
+		}, "symbol metadata"},
+		{"symbol metadata shorter than names", func(l *gotreesitter.Language) {
+			l.SymbolMetadata = l.SymbolMetadata[:len(l.SymbolMetadata)-1]
 		}, "symbol metadata"},
 	}
 	for _, tc := range cases {

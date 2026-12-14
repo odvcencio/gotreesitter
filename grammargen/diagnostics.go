@@ -1047,9 +1047,11 @@ func checkEmptyChoice(r *Rule, ruleName string, warnings *[]string) {
 		}
 		// A single blank alongside other alternatives is the encoding of
 		// optional(x) (CHOICE[x, BLANK] in grammar.json), not a mistake.
-		// Warn only when there is no non-blank alternative at all, or when
-		// two or more blank alternatives are present.
-		if nonBlankCount == 0 || blankCount >= 2 {
+		// Warn only when there is at least one blank and no non-blank
+		// alternative at all, or when two or more blank alternatives are
+		// present. An empty Choice() has no blanks, so it is not warned on:
+		// the Blank() advice does not apply to a childless choice.
+		if (blankCount > 0 && nonBlankCount == 0) || blankCount >= 2 {
 			*warnings = append(*warnings, fmt.Sprintf("rule %q has a blank choice with no non-blank alternative or multiple blank alternatives; use Optional instead of Choice(..., Blank())", ruleName))
 		}
 	}

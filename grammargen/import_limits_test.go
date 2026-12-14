@@ -119,7 +119,18 @@ func TestImportGrammarJSPerImportExpansionWorkCap(t *testing.T) {
 			b.WriteString("      return a14;\n    },\n")
 		}
 		b.WriteString("  },\n});\n")
-		_, err := importJSWithDeadline(t, []byte(b.String()), 10*time.Second)
+		// This import charges ~5M expansion visits before the per-import
+		// cap stops it: about 1.1 s without the race detector (1.14 s
+		// measured) but more than 10 s with it (13.2 s in the reviewer's
+		// -race probe, where the old 10 s deadline failed). Allow 120 s
+		// under -race; the deadline only separates "stopped by the cap"
+		// from "ran away", and the assertions below still require the
+		// per-import cap error.
+		deadline := 10 * time.Second
+		if raceEnabled {
+			deadline = 120 * time.Second
+		}
+		_, err := importJSWithDeadline(t, []byte(b.String()), deadline)
 		if err == nil {
 			t.Fatal("ImportGrammarJS with 60 under-budget rules = nil error, want per-import cap error")
 		}

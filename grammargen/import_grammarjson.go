@@ -252,10 +252,15 @@ func importPrecedenceLevels(rawLevels []json.RawMessage) ([][]PrecEntry, error) 
 			}
 			switch e.Type {
 			case "STRING":
-				// A present empty value is a valid (empty) precedence name;
-				// only a missing value field is an error.
+				// A missing value field is an error, and a present empty
+				// value is rejected too: empty precedence names are not
+				// supported by this importer, because the precedence order
+				// pass cannot represent "".
 				if e.Value == nil {
 					return nil, fmt.Errorf("precedences level %d entry %d: STRING entry missing value", levelIdx, entryIdx)
+				}
+				if *e.Value == "" {
+					return nil, fmt.Errorf("precedences level %d entry %d: empty precedence name is not supported by this importer", levelIdx, entryIdx)
 				}
 				level = append(level, PrecEntry{Name: *e.Value})
 			case "SYMBOL":
@@ -538,6 +543,9 @@ func (c *jsonConverter) convertPrecRule(node jsonRuleNode, make_ func(int, *Rule
 	case int:
 		prec = v
 	case string:
+		if v == "" {
+			return nil, fmt.Errorf("empty precedence name is not supported by this importer")
+		}
 		precName = v
 		if val, ok := c.namedPrecs[v]; ok {
 			prec = val
@@ -643,6 +651,10 @@ func foldCIClass(runes []rune, b *strings.Builder, i int) int {
 		if ch == '&' && i+2 < n && runes[i+1] == '&' && runes[i+2] == '[' {
 			b.WriteString("&&")
 			i = foldCIClass(runes, b, i+2)
+			// Members after the nested class are independent of the
+			// intervals before it, so their case partners must not be
+			// suppressed as already covered.
+			emitted = emitted[:0]
 			classFirst = false
 			continue
 		}

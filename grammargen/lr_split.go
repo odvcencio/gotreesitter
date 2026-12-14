@@ -444,20 +444,6 @@ func localLR1RebuildDetailed(
 			continue
 		}
 
-		// Re-validate every non-first partition's incoming transition
-		// against the live tables immediately before committing, so a
-		// prior candidate's rewrites cannot leave a dangling partition.
-		rewritable := true
-		for i := 1; i < len(partitions); i++ {
-			if !predTransitionPointsToCandidate(partitions[i].pred) {
-				rewritable = false
-				break
-			}
-		}
-		if !rewritable {
-			continue
-		}
-
 		// Snapshot original state for rollback.
 		origActions := tables.ActionTable[stateIdx]
 		origGoto := tables.GotoTable[stateIdx]

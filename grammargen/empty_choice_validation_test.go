@@ -32,6 +32,7 @@ func TestValidateExplicitBlankChoice(t *testing.T) {
 		{"normal choice", Choice(Str("x"), Str("y")), 0},
 		{"optional wrapping a choice with blank", Optional(Choice(Str("x"), Blank())), 0},
 		{"blank outside any choice", Seq(Str("x"), Blank()), 0},
+		{"empty choice", Choice(), 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,5 +48,14 @@ func TestValidateExplicitBlankChoice(t *testing.T) {
 				}
 			}
 		})
+	}
+	var markdownBlank []string
+	for _, w := range Validate(MarkdownGrammar()) {
+		if strings.Contains(w, "blank choice") {
+			markdownBlank = append(markdownBlank, w)
+		}
+	}
+	if len(markdownBlank) != 0 {
+		t.Fatalf("markdown blank-choice warnings = %v (%d), want 0", markdownBlank, len(markdownBlank))
 	}
 }
