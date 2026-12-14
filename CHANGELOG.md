@@ -84,10 +84,16 @@ versioning.
 - `grammargen.ImportGrammarJSON` and `ImportGrammarJS` select C-compatible
   parse actions for a grammar named `go`, so an imported copy of the pinned
   tree-sitter-go grammar gives `type_identifier` for the type argument of
-  `new(T)` and `make(T, n)`, as the C parser does. A Go grammar that carries
-  the `new` rule of tree-sitter/tree-sitter-go#202, as the shipped grammar
-  does, still gives `identifier` there when imported. Shipped blobs do not
+  `new(T)` and `make(T, n)`, as the C parser does. Shipped blobs do not
   change ([#2066](https://github.com/odvcencio/gotreesitter/pull/2066)).
+- `grammargen`: a `prec.dynamic` inside one arm of a `choice` applies only
+  to the productions of that arm. grammargen's own table builder used to give
+  it to the rule's other arms as well, so the two readings of an ambiguous
+  input could tie. An imported Go grammar that carries the `new` rule of
+  tree-sitter/tree-sitter-go#202 now gives `type_identifier` for `new(T)`,
+  and `GoGrammar()` carries that rule too. Blobs built by the tree-sitter
+  table builder port never had the defect, and no shipped blob changes
+  ([#2099](https://github.com/odvcencio/gotreesitter/pull/2099)).
 
 ### Fixed
 

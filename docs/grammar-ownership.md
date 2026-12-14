@@ -143,11 +143,7 @@ mirrored in the C oracle:
 - [Go 1.26 new arguments](../grammars/patches/tree-sitter-go-syntax.patch)
   allow an expression in the first position of the argument list shared by
   `new` and `make`. Ambiguous arguments retain the type interpretation
-  (`tree-sitter/tree-sitter-go#202`). The older `GoGrammar()` recipe does
-  not carry this rule: grammargen's own table builder, which compiles that
-  recipe, gives the dynamic precedence to every production of
-  `special_argument_list`, so `new(T)` would give `identifier`. That recipe
-  still reports an error for `new(42)`.
+  (`tree-sitter/tree-sitter-go#202`).
 
 The shipped blob is built from that text by `internal/tablebuild`, the port of
 the tree-sitter generator's table builder (release v0.27.1), through the recipe

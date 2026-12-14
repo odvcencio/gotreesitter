@@ -81,10 +81,9 @@ func applyImportGrammarShapeHints(g *Grammar) {
 		// and shifts are ordered last in each action list, as the tree-sitter generator does.
 		// Without it, an imported copy of the pinned Go grammar parses the type
 		// arguments of the builtin calls `new(T)` and `make(T, n)` as `identifier`
-		// where the C parser gives `type_identifier`. A grammar that carries the
-		// rule of tree-sitter/tree-sitter-go#202 (applyGoNewExpressionArguments)
-		// still gives `identifier`: grammargen's own table builder gives that
-		// rule's dynamic precedence to every special_argument_list production.
+		// where the C parser gives `type_identifier`. With it, a grammar that
+		// carries the rule of tree-sitter/tree-sitter-go#202
+		// (applyGoNewExpressionArguments) gives `type_identifier` as well.
 		// The shipped Go blob is not affected, because it is built through the
 		// table builder path, which returns before this flag is read.
 		g.CCompatibleParseActions = true

@@ -4426,6 +4426,12 @@ func flattenRule2Under(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int, 
 			for _, elem := range alt {
 				if elem.blank {
 					altIncludesBlankChoice = true
+					// A prec.dynamic wrapper around a choice also covers
+					// the arm that expands to nothing.
+					if elem.dynPrec != 0 && dynPrec == 0 {
+						altDyn = elem.dynPrec
+						altHasInnerPrec = true
+					}
 					continue
 				}
 				if elem.hasPrec || elem.assoc != AssocNone {
@@ -4461,7 +4467,12 @@ func flattenRule2Under(r *Rule, lhsID int, st *symbolTable, prodIDCounter *int, 
 				altAssoc = AssocNone
 			}
 			if !altHasPrec && altPrec == 0 && altAssoc == AssocNone && altDyn == 0 {
-				altPrec, altAssoc, altDyn, altHasPrec, altPrecIsNamed = scanInnerPrec(inner)
+				// The whole-rule scan supplies static precedence and
+				// associativity only. A dynamic precedence belongs to the
+				// alternatives that pass through its wrapper, and the loop
+				// above has read those. Taking it from the whole rule gave
+				// one choice arm's prec.dynamic to its sibling arms.
+				altPrec, altAssoc, _, altHasPrec, altPrecIsNamed = scanInnerPrec(inner)
 				if altHasPrec || altAssoc != AssocNone {
 					altPrecInline = true
 				}
