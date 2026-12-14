@@ -53,8 +53,8 @@ This membership defines the top 50 for D7, D13, and the v1.0 release gate.
 - A legacy fix of item Q2 or Q6 needs a receipt for each language it affects.
 
 `internal/ccore` implements the C-faithful parser core and imports only the standard library.
-The root adapters build its tables and scanner bindings from a `*Language`.
-Certified grammars (those with a record in `testdata/ccore_certificates.json`) are served by the core through the public routes by default; how far each route reaches the core is being measured.
+The adapters in `internal/engine` (`ccore_bind.go`, `ccore_scanner.go`) build its tables and scanner bindings from a `*Language`.
+Every language that binds runs on `internal/ccore` through the public parser, certified or not. A language that does not bind returns an error from parsing. A certificate grants modes (`Fresh`, `Recover`, `Scan`, `Incr`, `Ranges`, `Forest`, `ErrReuse`); without a matching certificate a language gets `Fresh|Recover|Scan|Ranges` and incremental edits fall back to fresh core parses.
 
 The lanes and the rule of one active PR per lane are in [AGENTS.md](../AGENTS.md#lanes).
 
