@@ -103,8 +103,27 @@ func localLR1Rebuild(
 	candidates []splitCandidate,
 	maxNewStates int,
 ) (int, error) {
+	n, _, err := localLR1RebuildDetailed(tables, ng, ctx, candidates, maxNewStates)
+	return n, err
+}
+
+// localLR1RebuildDetailed is localLR1Rebuild plus the list of candidates
+// that were successfully split and kept (not rolled back inside the
+// rebuild), so callers can tell which candidate reasons actually rebuilt.
+// The error result is always nil: every path in this function either
+// commits a split, skips the candidate, or rolls it back in place, and
+// returns a nil error. Callers therefore cannot observe a failure here;
+// the kept/skipped outcome is reported only through the counts and the
+// succeeded list.
+func localLR1RebuildDetailed(
+	tables *LRTables,
+	ng *NormalizedGrammar,
+	ctx *lrContext,
+	candidates []splitCandidate,
+	maxNewStates int,
+) (int, []splitCandidate, error) {
 	if len(candidates) == 0 {
-		return 0, nil
+		return 0, nil, nil
 	}
 
 	tokenCount := ng.TokenCount()
@@ -113,6 +132,7 @@ func localLR1Rebuild(
 	// absent from ctx.transitions (which this pass never updates), so the
 	// predecessor list built from ctx.transitions below cannot see them.
 	passStartStateCount := tables.StateCount
+	var succeeded []splitCandidate
 
 	for _, cand := range candidates {
 		if totalSplit >= maxNewStates {
@@ -206,8 +226,7 @@ func localLR1Rebuild(
 		var preds []predInfo
 		// Collect predecessors in deterministic order. Map iteration order
 		// in Go is non-deterministic, so without sorting, the set of
-		// predecessors (and particularly which ones survive the
-		// maxPredsPerCandidate cap) varies across runs.
+		// predecessors varies across runs.
 		for srcState, syms := range trans {
 			for _, edge := range syms {
 				if int(edge.target) == stateIdx {
@@ -252,7 +271,25 @@ func localLR1Rebuild(
 		// would keep pointing at it and lose their lookaheads.
 		const maxPredsPerCandidate = 10
 		if len(preds) > maxPredsPerCandidate {
+			// Reject the whole candidate rather than splitting only some
+			// predecessors: uncovered predecessors would keep targeting the
+			// rewritten first-partition row and lose valid reductions.
 			continue
+		}
+
+		// predTransitionPointsToCandidate reports whether the predecessor's
+		// current terminal shift or nonterminal goto still points to the
+		// candidate state, accounting for rewrites by earlier candidates.
+		predTransitionPointsToCandidate := func(pred predInfo) bool {
+			if pred.transSym < tokenCount {
+				for _, act := range tables.ActionTable[pred.predState][pred.transSym] {
+					if act.kind == lrShift && act.state == stateIdx {
+						return true
+					}
+				}
+				return false
+			}
+			return tables.GotoTable[pred.predState][pred.transSym] == stateIdx
 		}
 
 		// For each predecessor, extract the kernel items that would form
@@ -266,10 +303,22 @@ func localLR1Rebuild(
 		}
 
 		var partitions []predPartition
+		incompleteCandidate := false
+		seenPreds := make(map[predInfo]bool, len(preds))
 
 		for _, pred := range preds {
-			if pred.predState >= len(ctx.itemSets) {
-				continue
+			if seenPreds[pred] {
+				incompleteCandidate = true
+				break
+			}
+			seenPreds[pred] = true
+			if pred.predState < 0 || pred.predState >= len(ctx.itemSets) {
+				incompleteCandidate = true
+				break
+			}
+			if !predTransitionPointsToCandidate(pred) {
+				incompleteCandidate = true
+				break
 			}
 			predItemSet := &ctx.itemSets[pred.predState]
 
@@ -289,7 +338,8 @@ func localLR1Rebuild(
 			}
 
 			if len(kernel) == 0 {
-				continue
+				incompleteCandidate = true
+				break
 			}
 
 			// Close the kernel with full LR(1) closure.
@@ -360,7 +410,7 @@ func localLR1Rebuild(
 		// likewise keep pointing at this state and lose its lookaheads
 		// when the first partition overwrites it, so skip the candidate
 		// before mutating any table unless every predecessor has one.
-		if len(partitions) != len(preds) {
+		if incompleteCandidate || len(partitions) != len(preds) {
 			continue
 		}
 
@@ -412,6 +462,7 @@ func localLR1Rebuild(
 			predState int
 			transSym  int
 			oldTarget int
+			newTarget int
 		}
 
 		for i := 1; i < len(partitions); i++ {
@@ -442,7 +493,8 @@ func localLR1Rebuild(
 							predState int
 							transSym  int
 							oldTarget int
-						}{p.pred.predState, p.pred.transSym, stateIdx})
+							newTarget int
+						}{p.pred.predState, p.pred.transSym, stateIdx, newStateIdx})
 						predActs[j].state = newStateIdx
 						break
 					}
@@ -454,7 +506,8 @@ func localLR1Rebuild(
 						predState int
 						transSym  int
 						oldTarget int
-					}{p.pred.predState, p.pred.transSym, stateIdx})
+						newTarget int
+					}{p.pred.predState, p.pred.transSym, stateIdx, newStateIdx})
 					tables.GotoTable[p.pred.predState][p.pred.transSym] = newStateIdx
 				}
 			}
@@ -495,7 +548,7 @@ func localLR1Rebuild(
 				if rw.transSym < tokenCount {
 					predActs := tables.ActionTable[rw.predState][rw.transSym]
 					for j := range predActs {
-						if predActs[j].kind == lrShift && predActs[j].state != rw.oldTarget {
+						if predActs[j].kind == lrShift && predActs[j].state == rw.newTarget {
 							predActs[j].state = rw.oldTarget
 							break
 						}
@@ -509,9 +562,10 @@ func localLR1Rebuild(
 		}
 
 		totalSplit += len(splitStates) - 1
+		succeeded = append(succeeded, cand)
 	}
 
-	return totalSplit, nil
+	return totalSplit, succeeded, nil
 }
 
 // splitReport describes the result of a local LR(1) rebuild pass.
@@ -537,4 +591,92 @@ func (r *splitReport) String() string {
 		s += fmt.Sprintf(" error=%v", r.Error)
 	}
 	return s
+}
+
+// splitImprovementKeepsSplit reports whether a split attempt earns keeping
+// the rebuilt tables. Both GLR counts use the same resolved-row metric:
+// the count of conflicts still held as GLR after deterministic resolution.
+// A split that rebuilt nothing, or that only appeared to improve the raw
+// total because the first resolver pass consumed deterministic rows, does
+// not keep. The external-token exception applies only when a candidate
+// carrying that reason was itself successfully rebuilt.
+func splitImprovementKeepsSplit(splitCount, glrBefore, glrAfter int, extTokenSplitSucceeded bool) bool {
+	if splitCount <= 0 {
+		return false
+	}
+	return glrAfter < glrBefore || extTokenSplitSucceeded
+}
+
+type conflictDiagKey struct {
+	state int
+	sym   int
+}
+
+// conflictRowSignatures snapshots the signature of every state row that
+// carries a diagnostic, for comparing rows before and after a split.
+func conflictRowSignatures(tables *LRTables, diags []ConflictDiag) map[int]string {
+	if tables == nil {
+		return nil
+	}
+	out := make(map[int]string)
+	for _, d := range diags {
+		if _, ok := out[d.State]; ok {
+			continue
+		}
+		out[d.State] = splitRowSignature(tables.ActionTable[d.State])
+	}
+	return out
+}
+
+func splitRowSignature(row map[int][]lrAction) string {
+	if len(row) == 0 {
+		return ""
+	}
+	syms := make([]int, 0, len(row))
+	for sym := range row {
+		syms = append(syms, sym)
+	}
+	sort.Ints(syms)
+	var b strings.Builder
+	for _, sym := range syms {
+		fmt.Fprintf(&b, "%d=%s;", sym, splitActionSignature(row[sym]))
+	}
+	return b.String()
+}
+
+// mergeSplitDiagnostics merges post-split diagnostics with pre-split
+// deterministic diagnostics whose row is unchanged by the split. The
+// second resolver pass never re-diagnoses rows the first pass already
+// resolved to a single action, so without this preservation those
+// unchanged deterministic conflicts would silently vanish from the report
+// whenever a split is kept.
+func mergeSplitDiagnostics(before, after []ConflictDiag, beforeRowSigs map[int]string, tables *LRTables) []ConflictDiag {
+	afterByKey := make(map[conflictDiagKey]ConflictDiag, len(after))
+	for _, d := range after {
+		afterByKey[conflictDiagKey{d.State, d.LookaheadSym}] = d
+	}
+	beforeKeys := make(map[conflictDiagKey]bool, len(before))
+	for _, d := range before {
+		beforeKeys[conflictDiagKey{d.State, d.LookaheadSym}] = true
+	}
+	result := make([]ConflictDiag, 0, len(before)+len(after))
+	for _, d := range before {
+		key := conflictDiagKey{d.State, d.LookaheadSym}
+		if ad, ok := afterByKey[key]; ok {
+			result = append(result, ad)
+			continue
+		}
+		if d.Resolution == "GLR (multiple actions kept)" {
+			continue
+		}
+		if tables != nil && splitRowSignature(tables.ActionTable[d.State]) == beforeRowSigs[d.State] {
+			result = append(result, d)
+		}
+	}
+	for _, d := range after {
+		if !beforeKeys[conflictDiagKey{d.State, d.LookaheadSym}] {
+			result = append(result, d)
+		}
+	}
+	return result
 }
