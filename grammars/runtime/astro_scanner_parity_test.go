@@ -257,36 +257,67 @@ func TestAstroNestedTemplateBoundedStack(t *testing.T) {
 }
 
 // TestAstroTemplateLiteralScanDoesNotAllocatePerLevel pins the fixed inline
-// frame buffer in runJSFrames: shallow nesting must not allocate more per
-// level. It compares relative allocations only, because portScan (and the
-// lexer it builds) allocates per call regardless of nesting depth.
+// frame buffer in runJSFrames: template scans must not allocate more per
+// level, nor more than a scan that never enters the template code. It
+// compares relative allocations only, because portScan (and the lexer it
+// builds) allocates per call regardless of nesting depth.
 func TestAstroTemplateLiteralScanDoesNotAllocatePerLevel(t *testing.T) {
 	sc := AstroExternalScanner{}
 	valid := astroValidMask(astroTokAttributeJSExpr)
+	attrSym := astroSymOf(astroTokAttributeJSExpr)
 
-	// One template literal inside braces.
-	shallow := "{`${a}`}"
+	// One template literal, followed by the "}" that ends the attribute
+	// expression.
+	shallow := "`${a}`}"
 	// Four nested levels of interpolation, built by wrapping "`${a}`"
-	// in "`${...}`" three more times.
+	// in "`${...}`" three more times, likewise followed by "}".
 	deep := "`${a}`"
 	for i := 0; i < 3; i++ {
 		deep = "`${" + deep + "}`"
 	}
+	deep += "}"
 
-	for _, src := range []string{shallow, deep} {
-		if got := portScan(sc, sc.Create(), src, valid); !got.ok {
-			t.Fatalf("scan(%q) = ok=%v, want true", src, got.ok)
+	// scanJSExprWithDelimiter (runJSFrames) marks the token end at the
+	// current byte before examining it. At the final "}", with
+	// curlyCount == 0, it marks and pops without advancing, so for both
+	// sources end == pos == index of that final "}": the token ends
+	// before the closing brace, and the cursor reaches it only after
+	// the outermost closing backtick (at len(src)-2) has been consumed.
+	// The expected offsets are therefore len(src)-1: 6 for the
+	// one-level source (len 7) and 21 for the four-level source (len 22).
+	for _, tc := range []struct {
+		name    string
+		src     string
+		wantEnd uint32
+		wantPos int
+	}{
+		{"one-level", shallow, 6, 6},
+		{"four-level", deep, 21, 21},
+	} {
+		got := portScan(sc, sc.Create(), tc.src, valid)
+		if !got.ok || !got.hasTok || got.sym != attrSym || got.start != 0 || got.end != tc.wantEnd || got.pos != tc.wantPos {
+			t.Fatalf("%s: scan(%q) = ok=%v hasTok=%v sym=%d [%d,%d) pos=%d, want ok=true sym=%d [0,%d) pos=%d", tc.name, tc.src, got.ok, got.hasTok, got.sym, got.start, got.end, got.pos, attrSym, tc.wantEnd, tc.wantPos)
 		}
 	}
 
 	payload := sc.Create()
-	allocs := func(src string) float64 {
+	allocs := func(src string, valid []bool) float64 {
 		return testing.AllocsPerRun(100, func() {
 			_ = portScan(sc, payload, src, valid)
 		})
 	}
-	shallowAllocs := allocs(shallow)
-	deepAllocs := allocs(deep)
+	// Baseline: "x" with no valid symbol never enters the template
+	// code, so a heap frame buffer would show up here as one extra
+	// allocation per template scan even at the shallow depth.
+	baselineAllocs := allocs("x", astroValidMask())
+	shallowAllocs := allocs(shallow, valid)
+	deepAllocs := allocs(deep, valid)
+	if shallowAllocs > baselineAllocs {
+		t.Fatalf("one-level template allocated %g per run, baseline scan allocated %g per run; want shallow <= baseline", shallowAllocs, baselineAllocs)
+	}
+	if deepAllocs > baselineAllocs {
+		t.Fatalf("four-level template allocated %g per run, baseline scan allocated %g per run; want deep <= baseline", deepAllocs, baselineAllocs)
+	}
 	if deepAllocs > shallowAllocs {
 		t.Fatalf("four-level template allocated %g per run, shallow template allocated %g per run; want deep <= shallow", deepAllocs, shallowAllocs)
 	}
