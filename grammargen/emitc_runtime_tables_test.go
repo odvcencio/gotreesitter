@@ -354,7 +354,7 @@ func TestEmitCRejectsAliasMapSymbolsOutsideTable(t *testing.T) {
 	}
 }
 
-// A7-22: widths that the pinned C ABI cannot represent must be rejected
+// Widths that the pinned C ABI cannot represent must be rejected
 // before any source is produced.
 func TestEmitCRejectsWideRuntimeTables(t *testing.T) {
 	names := []string{"", "a_tok", "root"}
@@ -426,6 +426,7 @@ func TestEmitCRejectsWideRuntimeTables(t *testing.T) {
 	// primary-state lines is not required to prove the boundary).
 	lang := base()
 	lang.StateCount = 65535
+	lang.LargeStateCount = 65535
 	if err := validateCRuntimeTables(lang); err != nil {
 		t.Errorf("StateCount 65535 rejected: %v", err)
 	}
@@ -441,7 +442,7 @@ func TestEmitCRejectsWideRuntimeTables(t *testing.T) {
 	}
 }
 
-// A7-35: alias-sequence symbols are validated before indexing cNames.
+// Alias-sequence symbols are validated before indexing cNames.
 func TestEmitCRejectsInvalidAliasSequence(t *testing.T) {
 	names := []string{"", "tok"}
 	mk := func(rows [][]gotreesitter.Symbol, prodCount uint32) *gotreesitter.Language {
@@ -478,7 +479,7 @@ func TestEmitCRejectsInvalidAliasSequence(t *testing.T) {
 	}
 }
 
-// A7-19: reductions are emitted before the terminating shift, input is not
+// Reductions are emitted before the terminating shift, input is not
 // mutated, and two distinct terminating shifts are rejected.
 func TestEmitCOrdersConflictActions(t *testing.T) {
 	names := []string{"", "a_tok", "b_tok", "root"}
@@ -515,7 +516,7 @@ func TestEmitCOrdersConflictActions(t *testing.T) {
 	}
 }
 
-// A7-34: shared field-map runs are interned; genuine overflow is an error.
+// Shared field-map runs are interned; genuine overflow is an error.
 func TestEmitCFieldMapOffsetOverflow(t *testing.T) {
 	names := []string{"", "a_tok", "root"}
 	lang := emitcMinimalLang(names, 2, []gotreesitter.LexState{{Default: -1, EOF: -1}})
@@ -574,7 +575,7 @@ func TestEmitCFieldMapOffsetOverflow(t *testing.T) {
 	}
 }
 
-// A7-23: two hidden nonterminals sharing one named alias target, with no
+// Two hidden nonterminals sharing one named alias target, with no
 // dynamic alias-map rows, must still map to the alias target in the emitted
 // C public symbol map so pinned query analysis can find the parent.
 func TestEmitCSingletonAliasPublicMapping(t *testing.T) {

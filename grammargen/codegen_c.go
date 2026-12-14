@@ -102,7 +102,7 @@ func validateCExportName(name string) error {
 // SKIP-restart mapping and the ordinary-start -> after-whitespace-start
 // mapping. An ordinary start with a distinct after-whitespace start maps to
 // the after-whitespace start (consuming trivia must not re-enable immediate
-// tokens, A7-21); an after-whitespace start maps to itself.
+// tokens); an after-whitespace start maps to itself.
 func cSkipStartMappings(lang *gotreesitter.Language) (map[int]int, map[int]int) {
 	byEntry := make(map[int]int)
 	afterWS := make(map[int]int)
@@ -691,7 +691,7 @@ func emitAliasSequences(b *strings.Builder, lang *gotreesitter.Language, cNames 
 // query analysis. A symbol maps to the first symbol with the same name and
 // namedness, which is the mapping gotreesitter's own query engine uses.
 //
-// Exception (A7-23): a hidden symbol whose every production occurrence is
+// Exception: a hidden symbol whose every production occurrence is
 // aliased to one same target (and which has no dynamic alias-map row to
 // override this) maps to that target. Two hidden nonterminals sharing the
 // single alias "box" otherwise keep their hidden names in this fallback
@@ -804,7 +804,10 @@ func emitPrimaryStateIDs(b *strings.Builder, lang *gotreesitter.Language) {
 // external_lex_state are uint16, the parse-action entry count is uint8) or
 // that would index outside an emitted C array. C/query.c:1771 loops states
 // through a uint16_t cast of state_count, so 65536 states would become 0.
-// Legitimate "^0" sentinel lex indices are preserved, not rejected.
+// Legitimate "^0" sentinel lex indices are preserved, not rejected. A real
+// main lex state 65535 is not preserved: C/parser.c:485 and :511 read
+// (uint16_t)-1 in a lex mode as "no lex state", so 65535 and more are
+// rejected, as is a main lex table with more than 65535 states.
 func validateCRuntimeTables(lang *gotreesitter.Language) error {
 	if len(lang.NonTerminalAliasMap) > len(lang.SymbolNames) {
 		return fmt.Errorf("emit C: non-terminal alias map has %d rows for %d symbols", len(lang.NonTerminalAliasMap), len(lang.SymbolNames))
@@ -837,6 +840,9 @@ func validateCRuntimeTables(lang *gotreesitter.Language) error {
 	if len(lang.SymbolNames) > 65535 {
 		return fmt.Errorf("emit C: %d symbol names exceeds uint16 symbol range", len(lang.SymbolNames))
 	}
+	if len(lang.SymbolMetadata) > len(lang.SymbolNames) {
+		return fmt.Errorf("emit C: symbol metadata has %d entries for %d symbol names", len(lang.SymbolMetadata), len(lang.SymbolNames))
+	}
 	if len(lang.FieldNames) > 65535 {
 		return fmt.Errorf("emit C: %d field names exceeds uint16 field range", len(lang.FieldNames))
 	}
@@ -853,31 +859,35 @@ func validateCRuntimeTables(lang *gotreesitter.Language) error {
 	afterWSByOrdinary := make(map[int]int)
 	for i, mode := range lang.LexModes {
 		if idx := mode.LexStateIndex(); idx != ^uint32(0) {
-			if idx > 65535 {
-				return fmt.Errorf("emit C: lex mode %d lex state index %d exceeds uint16 range", i, idx)
+			if idx >= 65535 {
+				return fmt.Errorf("emit C: lex mode %d lex state index %d is the C no-lex-state sentinel (uint16_t)-1, C/parser.c:485,511", i, idx)
 			}
 			if int(idx) >= len(lang.LexStates) {
 				return fmt.Errorf("emit C: lex mode %d lex state index %d outside %d lex states", i, idx, len(lang.LexStates))
 			}
 		}
+		aws := 0
 		if idx := mode.AfterWhitespaceLexStateIndex(); idx != 0 && idx != ^uint32(0) {
-			if idx > 65535 {
-				return fmt.Errorf("emit C: lex mode %d after-whitespace lex state index %d exceeds uint16 range", i, idx)
+			if idx >= 65535 {
+				return fmt.Errorf("emit C: lex mode %d after-whitespace lex state index %d is not a real main lex state index (65535 is the C no-lex-state sentinel, C/parser.c:485,511)", i, idx)
 			}
 			if int(idx) >= len(lang.LexStates) {
 				return fmt.Errorf("emit C: lex mode %d after-whitespace lex state index %d outside %d lex states", i, idx, len(lang.LexStates))
 			}
-			o := mode.LexStateIndex()
-			if o != ^uint32(0) {
-				if prev, ok := afterWSByOrdinary[int(o)]; ok && prev != int(idx) {
-					return fmt.Errorf("emit C: lex modes sharing ordinary start %d disagree on after-whitespace start (%d vs %d)", o, prev, idx)
-				}
-				afterWSByOrdinary[int(o)] = int(idx)
+			aws = int(idx)
+		}
+		if o := mode.LexStateIndex(); o != ^uint32(0) {
+			if prev, ok := afterWSByOrdinary[int(o)]; ok && prev != aws {
+				return fmt.Errorf("emit C: lex modes sharing ordinary start %d disagree on after-whitespace start (%d vs %d)", o, prev, aws)
 			}
+			afterWSByOrdinary[int(o)] = aws
 		}
 		if mode.ExternalLexState > 0 && int(mode.ExternalLexState) >= len(lang.ExternalLexStates) {
 			return fmt.Errorf("emit C: lex mode %d external lex state %d outside %d external lex states", i, mode.ExternalLexState, len(lang.ExternalLexStates))
 		}
+	}
+	if len(lang.LexStates) > 65535 {
+		return fmt.Errorf("emit C: lex has %d states, exceeding 65535 main lex states (lex state 65535 is the C no-lex-state sentinel, C/parser.c:485,511)", len(lang.LexStates))
 	}
 	if err := validateCLexStates(lang.LexStates, "lex", len(lang.SymbolNames)); err != nil {
 		return err
@@ -929,6 +939,9 @@ func validateCRuntimeTables(lang *gotreesitter.Language) error {
 	if len(lang.ParseTable) > int(lang.LargeStateCount) {
 		return fmt.Errorf("emit C: %d parse table rows for %d large states", len(lang.ParseTable), lang.LargeStateCount)
 	}
+	if lang.LargeStateCount > 0 && len(lang.ParseTable) == 0 {
+		return fmt.Errorf("emit C: parse table has 0 rows for %d large states", lang.LargeStateCount)
+	}
 	for row, cells := range lang.ParseTable {
 		if len(cells) > len(lang.SymbolNames) {
 			return fmt.Errorf("emit C: parse table row %d has %d cells for %d symbols", row, len(cells), len(lang.SymbolNames))
@@ -965,7 +978,7 @@ func validateCRuntimeTables(lang *gotreesitter.Language) error {
 			}
 		}
 	}
-	// Alias sequences (A7-35): every nonzero entry names a real symbol,
+	// Alias sequences: every nonzero entry names a real symbol,
 	// every row fits ProductionIDCount, and the stride (derived from row
 	// lengths and reduce child counts) fits the uint16 C field.
 	if stride := maxAliasSequenceLength(lang); stride > 65535 {
@@ -984,6 +997,9 @@ func validateCRuntimeTables(lang *gotreesitter.Language) error {
 				return fmt.Errorf("emit C: alias sequence production %d child %d names symbol %d outside symbol table", prod, child, sym)
 			}
 		}
+	}
+	if len(lang.FieldMapSlices) > int(lang.ProductionIDCount) {
+		return fmt.Errorf("emit C: field map slices has %d rows for %d production ids", len(lang.FieldMapSlices), lang.ProductionIDCount)
 	}
 	// Field maps: intern/validate through the same builder the emitter uses.
 	if len(lang.FieldMapSlices) > 0 || len(lang.FieldMapEntries) > 0 {
@@ -1022,7 +1038,7 @@ func validateCLexStates(states []gotreesitter.LexState, label string, symbolCoun
 // committing the trivia prefix with SKIP would lose the prefix of that
 // token, and whether it was trivia or a token start cannot be decided
 // without rewinding past consumed input, which the C lexer API
-// (C/parser.h:182-195,212-217) does not expose (A7-21 case 3). EOF edges
+// (C/parser.h:182-195,212-217) does not expose. EOF edges
 // only accept the end token and are not real-token continuations.
 func validateCLexSkipPrefixes(states []gotreesitter.LexState, label string) error {
 	for src, st := range states {
@@ -1060,6 +1076,9 @@ func validateCLexSkipPrefixes(states []gotreesitter.LexState, label string) erro
 }
 
 func validateCSmallParseTable(lang *gotreesitter.Language) error {
+	if smallCount := int(lang.StateCount) - int(lang.LargeStateCount); len(lang.SmallParseTableMap) < smallCount {
+		return fmt.Errorf("emit C: small parse table map has %d entries for %d small states", len(lang.SmallParseTableMap), smallCount)
+	}
 	for state, sourceOffset := range lang.SmallParseTableMap {
 		pos := int(sourceOffset)
 		if pos < 0 || pos >= len(lang.SmallParseTable) {
@@ -1328,7 +1347,7 @@ func emitSupertypes(b *strings.Builder, lang *gotreesitter.Language, cNames []st
 }
 
 // lexEmitOptions carries the after-whitespace SKIP routing for the main
-// lexer (A7-21). Empty for the keyword lexer and direct callers.
+// lexer. Empty for the keyword lexer and direct callers.
 type lexEmitOptions struct {
 	skipStartByEntry map[int]int
 	afterWSByStart   map[int]int
@@ -1348,7 +1367,7 @@ func emitLexFunctionEx(b *strings.Builder, funcName string, states []gotreesitte
 	}
 	fmt.Fprintf(b, "static bool %s(TSLexer *lexer, TSStateId state) {\n", funcName)
 	if needTracking {
-		// Best-acceptance tracking (A7-20), mirroring
+		// Best-acceptance tracking, mirroring
 		// internal/ccore/lexdfa.go's priority comparison: a later
 		// acceptance wins only with no earlier acceptance, a strictly
 		// better (lower) priority, a tie at a position at least as far,
@@ -1364,8 +1383,8 @@ func emitLexFunctionEx(b *strings.Builder, funcName string, states []gotreesitte
 		fmt.Fprintf(b, "  bool emitc_have_accept = false;\n")
 	}
 	if len(opts.skipStartByEntry) > 0 {
-		// Runtime SKIP restart target derived from the TRUE entry state
-		// (A7-21), not from sorted numeric start boundaries, so shared /
+		// Runtime SKIP restart target derived from the TRUE entry state,
+		// not from sorted numeric start boundaries, so shared /
 		// minimized DFA states route to their own mode's after-whitespace
 		// start. SKIP(emitc_skip_start) assigns it to `state` and jumps.
 		fmt.Fprintf(b, "  int emitc_skip_start = state;\n")
@@ -1432,7 +1451,7 @@ func emitLexFunctionEx(b *strings.Builder, funcName string, states []gotreesitte
 		if st.AcceptToken > 0 {
 			if needTracking {
 				// C/parser.h:219-224 ACCEPT_TOKEN performs no priority
-				// comparison; the generated lexer must provide it (A7-20).
+				// comparison; the generated lexer must provide it.
 				fmt.Fprintf(b, "      if (!emitc_have_accept || (emitc_best_pos == emitc_best_start_pos && emitc_pos > emitc_token_start_pos) || %d < emitc_best_priority || (%d == emitc_best_priority && emitc_pos >= emitc_best_pos)) {\n", st.AcceptPriority, st.AcceptPriority)
 				fmt.Fprintf(b, "        ACCEPT_TOKEN(%s);\n", cNames[st.AcceptToken])
 				fmt.Fprintf(b, "        emitc_have_accept = true;\n")
@@ -1446,7 +1465,7 @@ func emitLexFunctionEx(b *strings.Builder, funcName string, states []gotreesitte
 		} else if acceptEnd {
 			fmt.Fprintln(b, "      ACCEPT_TOKEN(ts_builtin_sym_end);")
 		} else if st.AcceptEOF {
-			// Braced (A7-36): ACCEPT_TOKEN is a multi-statement macro
+			// Braced: ACCEPT_TOKEN is a multi-statement macro
 			// (C/parser.h:219-224); unbraced, only the first statement
 			// would be conditional on eof.
 			fmt.Fprintln(b, "      if (eof) {")
@@ -1476,7 +1495,7 @@ func emitLexFunctionEx(b *strings.Builder, funcName string, states []gotreesitte
 		//     adds these on a mode's own start state and always targets that
 		//     same start state (tr.NextState), so its destination semantics
 		//     are preserved, routed to the mode's after-whitespace start
-		//     where the mode has one (A7-21 case 1).
+		//     where the mode has one.
 		//   - An edge into a terminal skip-accept state: this fires on
 		//     whichever state currently owns the transition, which for a
 		//     multi-character extra (CRLF, backslash-newline continuations)
@@ -1485,7 +1504,7 @@ func emitLexFunctionEx(b *strings.Builder, funcName string, states []gotreesitte
 		//     true entry state (emitc_skip_start), so re-lexing resumes
 		//     from a fresh token state (and the correct after-whitespace
 		//     mode). A skip-accept state with a viable real-token
-		//     continuation is rejected earlier (A7-21 case 3).
+		//     continuation is rejected earlier.
 		for _, tr := range st.Transitions {
 			cond := charCondition(tr.Lo, tr.Hi)
 			switch {
@@ -1541,7 +1560,7 @@ func emitLexFunctionEx(b *strings.Builder, funcName string, states []gotreesitte
 // symbols: the pinned runtime calls deserialize/scan and create/destroy
 // through these pointers (C/parser.h:134-142, C/parser.c:435,462,536-545)
 // with no native null check on scan/deserialize, so omitting them
-// dispatches through null pointers (A7-01).
+// dispatches through null pointers.
 func emitExternalScanner(b *strings.Builder, name string, lang *gotreesitter.Language, cNames []string) {
 	prefix := "tree_sitter_" + name + "_external_scanner_"
 	fmt.Fprintf(b, "void *%screate(void);\n", prefix)
@@ -1589,7 +1608,13 @@ func emitLanguageExport(b *strings.Builder, name string, lang *gotreesitter.Lang
 	fmt.Fprintf(b, "    .production_id_count = PRODUCTION_ID_COUNT,\n")
 	fmt.Fprintf(b, "    .field_count = FIELD_COUNT,\n")
 	fmt.Fprintf(b, "    .max_alias_sequence_length = MAX_ALIAS_SEQUENCE_LENGTH,\n")
-	fmt.Fprintf(b, "    .parse_table = &ts_parse_table[0][0],\n")
+	// With no large states every state is small (C/language.h:86-100 takes
+	// the parse_table branch only for state < large_state_count), so the
+	// pointer stays NULL and no undefined ts_parse_table is referenced;
+	// emitParseTable likewise emits no table in that case.
+	if lang.LargeStateCount > 0 && len(lang.ParseTable) > 0 {
+		fmt.Fprintf(b, "    .parse_table = &ts_parse_table[0][0],\n")
+	}
 
 	if len(lang.SmallParseTable) > 0 {
 		fmt.Fprintf(b, "    .small_parse_table = ts_small_parse_table,\n")

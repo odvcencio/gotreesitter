@@ -40,8 +40,13 @@ func buildLexDFA(ctx context.Context, patterns []TerminalPattern, extraSymbols [
 	var allStates []gotreesitter.LexState
 	modeOffsets := make([]int, len(lexModes))
 
+	// Build every mode's DFA first so accept priorities can be ranked
+	// once, across all modes (see lexAcceptPriorityRanks), instead of
+	// once per mode.
+	modeDFAs := make([][]dfaState, 0, len(lexModes))
+	modeNulSymbols := make([][]gotreesitter.Symbol, 0, len(lexModes))
+
 	for mi, mode := range lexModes {
-		modeOffsets[mi] = len(allStates)
 		// Filter patterns to only those valid in this mode.
 		var modePatterns []TerminalPattern
 		var nulSymbols []gotreesitter.Symbol
@@ -119,11 +124,23 @@ func buildLexDFA(ctx context.Context, patterns []TerminalPattern, extraSymbols [
 		}
 		protectStringOperatorsFromLineComments(dfa, modePatterns)
 
+		modeDFAs = append(modeDFAs, dfa)
+		modeNulSymbols = append(modeNulSymbols, nulSymbols)
+	}
+
+	// One rank map for all modes: a token accepted in several modes must
+	// carry the same int16 accept priority in each of them, or
+	// minimizeLexStates below cannot merge its states across modes.
+	ranks, err := lexAcceptPriorityRanks(modeDFAs...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("convert lex DFA: %w", err)
+	}
+
+	for mi, mode := range lexModes {
+		modeOffsets[mi] = len(allStates)
+		nulSymbols := modeNulSymbols[mi]
 		// Convert to LexState format.
-		lexStates, err := convertDFAToLexStatesChecked(dfa, mode.skipWhitespace)
-		if err != nil {
-			return nil, nil, fmt.Errorf("convert lex DFA mode %d: %w", mi, err)
-		}
+		lexStates := convertDFAToLexStatesWithRanks(modeDFAs[mi], mode.skipWhitespace, ranks)
 		if mode.acceptEnd {
 			lexStates[0].EOF = len(lexStates)
 			lexStates = append(lexStates, gotreesitter.LexState{AcceptEOF: true, Default: -1, EOF: -1})
@@ -1116,7 +1133,7 @@ func sameIntSlice(a, b []int) bool {
 
 // convertDFAToLexStates converts internal DFA states to gotreesitter LexState format.
 // It keeps the original signature for existing callers; production paths use
-// convertDFAToLexStatesChecked so an unencodable priority ordering is an
+// the checked conversion so an unencodable priority ordering is an
 // error instead of a panic.
 func convertDFAToLexStates(dfa []dfaState, addSkipTransitions bool) []gotreesitter.LexState {
 	states, err := convertDFAToLexStatesChecked(dfa, addSkipTransitions)
@@ -1127,18 +1144,27 @@ func convertDFAToLexStates(dfa []dfaState, addSkipTransitions bool) []gotreesitt
 }
 
 // lexAcceptPriorityRanks maps effective DFA accept priorities to int16
-// values. Values that already fit in int16 are preserved exactly. When any
-// value falls outside that range, distinct priorities (including skip
+// values, considering every DFA passed in together. buildLexDFA passes all
+// lex modes' DFAs so one shared map gives a given priority the same rank in
+// every mode; a single DFA may be passed on its own. Values that already
+// fit in int16 are preserved exactly: when every priority in every DFA
+// fits, the ranks are the identity and emitted priorities are unchanged.
+// Ranks are assigned only when at least one priority anywhere falls
+// outside int16 — in practice grammars with a token precedence of 33 or
+// more in magnitude (priority is -prec*1000, outside int16 once
+// |prec| >= 33). In that case distinct priorities (including skip
 // acceptances and the zero used by EOF/non-accepting states) are sorted and
 // assigned strictly increasing ranks anchored at zero, so ordering and
 // equality survive narrowing and zero keeps its meaning. An error is
 // returned when the ordering cannot be encoded that way.
-func lexAcceptPriorityRanks(dfa []dfaState) (map[int]int16, error) {
+func lexAcceptPriorityRanks(dfas ...[]dfaState) (map[int]int16, error) {
 	seen := map[int]bool{0: true}
-	for i := range dfa {
-		ds := &dfa[i]
-		if ds.accept > 0 && ds.acceptPriority < int(^uint(0)>>1) {
-			seen[ds.acceptPriority] = true
+	for _, dfa := range dfas {
+		for i := range dfa {
+			ds := &dfa[i]
+			if ds.accept > 0 && ds.acceptPriority < int(^uint(0)>>1) {
+				seen[ds.acceptPriority] = true
+			}
 		}
 	}
 	distinct := make([]int, 0, len(seen))
@@ -1184,6 +1210,14 @@ func convertDFAToLexStatesChecked(dfa []dfaState, addSkipTransitions bool) ([]go
 	if err != nil {
 		return nil, err
 	}
+	return convertDFAToLexStatesWithRanks(dfa, addSkipTransitions, ranks), nil
+}
+
+// convertDFAToLexStatesWithRanks converts internal DFA states to
+// gotreesitter LexState format using an accept-priority rank map built by
+// lexAcceptPriorityRanks (possibly over several DFAs at once, so every
+// mode shares one map).
+func convertDFAToLexStatesWithRanks(dfa []dfaState, addSkipTransitions bool, ranks map[int]int16) []gotreesitter.LexState {
 	states := make([]gotreesitter.LexState, len(dfa))
 	totalTransitions := 0
 	for i := range dfa {
@@ -1242,7 +1276,7 @@ func convertDFAToLexStatesChecked(dfa []dfaState, addSkipTransitions bool) ([]go
 		addWhitespaceSkip(&states[0])
 	}
 
-	return states, nil
+	return states
 }
 
 // addWhitespaceSkip modifies the start state to have skip transitions for

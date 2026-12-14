@@ -32,6 +32,8 @@ func emitcOracleLang(names []string, tokenCount uint32, states []gotreesitter.Le
 		SymbolMetadata:     meta,
 		FieldNames:         []string{""},
 		ParseTable:         [][]uint16{make([]uint16, len(names))},
+		SmallParseTable:    []uint16{0},
+		SmallParseTableMap: []uint32{0},
 		ParseActions:       []gotreesitter.ParseActionEntry{{}},
 		LexStates:          states,
 		ProductionIDCount:  0,

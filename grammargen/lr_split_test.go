@@ -609,3 +609,292 @@ func TestSplitImprovementKeepsSplitComparableCounts(t *testing.T) {
 		})
 	}
 }
+
+// splitHandLookaheads builds a one-word lookahead bitset for the
+// hand-built split fixtures below (all their terminals are below 8).
+func splitHandLookaheads(syms ...int) bitset {
+	b := newBitset(8)
+	for _, sym := range syms {
+		b.add(sym)
+	}
+	return b
+}
+
+// splitHandContext builds the smallest lrContext that
+// localLR1RebuildDetailed and closureToSet need for a hand-built fixture:
+// every kernel item in these fixtures is completed (or ends before a
+// terminal), so closure never expands a nonterminal and never reads
+// FIRST sets, but the indexes are still filled in faithfully.
+func splitHandContext(ng *NormalizedGrammar, itemSets []lrItemSet, transitions []lrTransitionRow) *lrContext {
+	tokenCount := ng.TokenCount()
+	prodsByLHS := make(map[int][]int)
+	for i := range ng.Productions {
+		prodsByLHS[ng.Productions[i].LHS] = append(prodsByLHS[ng.Productions[i].LHS], i)
+	}
+	dot0Index := make([]int, len(ng.Productions))
+	for i := range dot0Index {
+		dot0Index[i] = -1
+	}
+	words := (tokenCount + 63) / 64
+	if words == 0 {
+		words = 1
+	}
+	return &lrContext{
+		ng:                 ng,
+		tokenCount:         tokenCount,
+		itemSets:           itemSets,
+		transitions:        transitions,
+		prodsByLHS:         prodsByLHS,
+		betaCache:          make(map[uint32]*betaResult),
+		dot0Index:          dot0Index,
+		lookaheadWordCount: words,
+	}
+}
+
+func splitHandGotoSnapshot(tables *LRTables) map[int]map[int]int {
+	out := make(map[int]map[int]int, len(tables.GotoTable))
+	for state, row := range tables.GotoTable {
+		cp := make(map[int]int, len(row))
+		for sym, target := range row {
+			cp[sym] = target
+		}
+		out[state] = cp
+	}
+	return out
+}
+
+func assertSplitHandGotoEqual(t *testing.T, before map[int]map[int]int, tables *LRTables) {
+	t.Helper()
+	if len(tables.GotoTable) != len(before) {
+		t.Fatalf("GotoTable states = %d, want unchanged %d", len(tables.GotoTable), len(before))
+	}
+	for state, wantRow := range before {
+		gotRow := tables.GotoTable[state]
+		if len(gotRow) != len(wantRow) {
+			t.Fatalf("GotoTable[%d] = %v, want unchanged %v", state, gotRow, wantRow)
+		}
+		for sym, want := range wantRow {
+			if gotRow[sym] != want {
+				t.Fatalf("GotoTable[%d][%d] = %d, want unchanged %d", state, sym, gotRow[sym], want)
+			}
+		}
+	}
+}
+
+// TestLocalLR1RebuildSkipsCandidateWhosePredecessorWasRewired covers the
+// live-predecessor check (predTransitionPointsToCandidate in
+// lr_split.go). Candidate 1 splits state 4 and, because the shared
+// predecessor state 2 is its second predecessor, rewires state 2's "a"
+// shift from state 4 to the new state 6. The stale ctx.transitions row
+// for state 2 still lists the same "a" edge into candidate 2 (state 5),
+// so candidate 2's predecessor list still names state 2 -- but its live
+// transition no longer points at state 5. Without the live check,
+// candidate 2 would commit anyway: it would overwrite state 5 with the
+// first partition and leave state 2 on candidate 1's new state.
+func TestLocalLR1RebuildSkipsCandidateWhosePredecessorWasRewired(t *testing.T) {
+	const (
+		tokA = 1
+		tokB = 2
+		tokD = 3
+		tokE = 4
+	)
+	ng := &NormalizedGrammar{
+		GrammarName: "split_live_pred_fixture",
+		Symbols: []SymbolInfo{
+			{Name: "end", Kind: SymbolTerminal},
+			{Name: "a", Kind: SymbolTerminal},
+			{Name: "b", Kind: SymbolTerminal},
+			{Name: "d", Kind: SymbolTerminal},
+			{Name: "e", Kind: SymbolTerminal},
+			{Name: "A", Kind: SymbolNonterminal},
+			{Name: "B", Kind: SymbolNonterminal},
+			{Name: "C", Kind: SymbolNonterminal},
+		},
+		Productions: []Production{
+			{LHS: 5, RHS: []int{tokB}}, // 0: kernel of state 1 via "b", lookahead "d"
+			{LHS: 6, RHS: []int{tokA}}, // 1: kernel of shared state 2 via "a", lookahead "e"
+			{LHS: 7, RHS: []int{tokB}}, // 2: kernel of state 3 via "b", lookahead "d"
+		},
+		AugmentProdID: -1,
+	}
+	itemSets := []lrItemSet{
+		{},
+		{cores: []coreEntry{{prodIdx: 0, dot: 0, lookaheads: splitHandLookaheads(tokD)}}},
+		{cores: []coreEntry{{prodIdx: 1, dot: 0, lookaheads: splitHandLookaheads(tokE)}}},
+		{cores: []coreEntry{{prodIdx: 2, dot: 0, lookaheads: splitHandLookaheads(tokD)}}},
+		{},
+		{},
+	}
+	transitions := []lrTransitionRow{
+		nil,
+		{{sym: tokB, target: 4}},
+		// Stale duplicate edge: state 2's "a" transition is listed into
+		// both candidate states. ctx.transitions is never updated during
+		// a rebuild pass, so only the live tables say where it points now.
+		{{sym: tokA, target: 4}, {sym: tokA, target: 5}},
+		{{sym: tokB, target: 5}},
+		nil,
+		nil,
+	}
+	ctx := splitHandContext(ng, itemSets, transitions)
+	tables := &LRTables{
+		ActionTable: map[int]map[int][]lrAction{
+			0: {},
+			1: {tokB: {{kind: lrShift, state: 4}}},
+			2: {tokA: {{kind: lrShift, state: 4}}},
+			3: {tokB: {{kind: lrShift, state: 5}}},
+			4: {tokD: {{kind: lrReduce, prodIdx: 0, lhsSym: 5}, {kind: lrReduce, prodIdx: 1, lhsSym: 6}}},
+			5: {tokE: {{kind: lrReduce, prodIdx: 1, lhsSym: 6}, {kind: lrReduce, prodIdx: 2, lhsSym: 7}}},
+		},
+		GotoTable:  map[int]map[int]int{0: {}, 1: {}, 2: {}, 3: {}, 4: {}, 5: {}},
+		StateCount: 6,
+	}
+
+	// Fixture preconditions: the stale edge makes state 2 a listed
+	// predecessor of candidate 2, while its live shift points at
+	// candidate 1.
+	if got := splitTestIncomingEdges(ctx, 5); got != 2 {
+		t.Fatalf("candidate 2 incoming edges in ctx.transitions = %d, want 2 (states 2 and 3)", got)
+	}
+	if got := tables.ActionTable[2][tokA][0].state; got != 4 {
+		t.Fatalf("shared predecessor shift before rebuild = %d, want 4", got)
+	}
+	s2Before := splitRowSignature(tables.ActionTable[5])
+
+	candidates := []splitCandidate{
+		{stateIdx: 4, lookaheadSym: tokD},
+		{stateIdx: 5, lookaheadSym: tokE},
+	}
+	splitCount, succeeded, err := localLR1RebuildDetailed(tables, ng, ctx, candidates, 100)
+	if err != nil {
+		t.Fatalf("localLR1RebuildDetailed: %v", err)
+	}
+	if splitCount != 1 {
+		t.Fatalf("splitCount = %d, want 1: candidate 2 must be skipped once candidate 1 rewires its predecessor", splitCount)
+	}
+	if len(succeeded) != 1 || succeeded[0].stateIdx != 4 {
+		t.Fatalf("succeeded = %v, want only candidate for state 4", succeeded)
+	}
+	if tables.StateCount != 7 {
+		t.Fatalf("StateCount = %d, want 7 (only candidate 1 added a state)", tables.StateCount)
+	}
+	if got := tables.ActionTable[2][tokA][0].state; got != 6 {
+		t.Fatalf("shared predecessor shift after rebuild = %d, want 6 (candidate 1's new partition state)", got)
+	}
+	if got := splitRowSignature(tables.ActionTable[5]); got != s2Before {
+		t.Fatalf("candidate 2 row changed after it should have been skipped: before %q after %q", s2Before, got)
+	}
+	if _, ok := tables.ActionTable[7]; ok {
+		t.Fatal("state 7 exists, want no state created for skipped candidate 2")
+	}
+	if acts := tables.ActionTable[4][tokD]; len(acts) != 1 || acts[0].kind != lrReduce || acts[0].prodIdx != 0 {
+		t.Fatalf("candidate 1 row after split = %v, want single reduce of production 0 on %d", acts, tokD)
+	}
+}
+
+// TestLocalLR1RebuildRollbackRestoresTables covers the in-rebuild
+// rollback in localLR1RebuildDetailed. Both partitions of candidate
+// state 3 carry the same GLR cell holding two shifts on "s"; keeping
+// the split would duplicate that cell across states 3 and the new
+// state 4 (2 GLR cells) versus 1 before, so the rebuild must roll
+// back: the candidate row, the predecessor transition rewired to the
+// new state, the new state's entries, and StateCount all return to
+// their pre-attempt values.
+func TestLocalLR1RebuildRollbackRestoresTables(t *testing.T) {
+	const (
+		tokA = 1
+		tokS = 2
+		tokD = 3
+	)
+	ng := &NormalizedGrammar{
+		GrammarName: "split_rollback_fixture",
+		Symbols: []SymbolInfo{
+			{Name: "end", Kind: SymbolTerminal},
+			{Name: "a", Kind: SymbolTerminal},
+			{Name: "s", Kind: SymbolTerminal},
+			{Name: "d", Kind: SymbolTerminal},
+			{Name: "A", Kind: SymbolNonterminal},
+			{Name: "B", Kind: SymbolNonterminal},
+			{Name: "X", Kind: SymbolNonterminal},
+			{Name: "Y", Kind: SymbolNonterminal},
+		},
+		Productions: []Production{
+			{LHS: 4, RHS: []int{tokA}},       // 0: reduce kernel of predecessor 1
+			{LHS: 5, RHS: []int{tokA}},       // 1: reduce kernel of predecessor 2
+			{LHS: 6, RHS: []int{tokA, tokS}}, // 2: shift kernel, first of the two-shift cell
+			{LHS: 7, RHS: []int{tokA, tokS}}, // 3: shift kernel, second of the two-shift cell
+		},
+		AugmentProdID: -1,
+	}
+	itemSets := []lrItemSet{
+		{},
+		{cores: []coreEntry{
+			{prodIdx: 0, dot: 0, lookaheads: splitHandLookaheads(tokD)},
+			{prodIdx: 2, dot: 0, lookaheads: splitHandLookaheads(tokD)},
+			{prodIdx: 3, dot: 0, lookaheads: splitHandLookaheads(tokD)},
+		}},
+		{cores: []coreEntry{
+			{prodIdx: 1, dot: 0, lookaheads: splitHandLookaheads(tokD)},
+			{prodIdx: 2, dot: 0, lookaheads: splitHandLookaheads(tokD)},
+			{prodIdx: 3, dot: 0, lookaheads: splitHandLookaheads(tokD)},
+		}},
+		{},
+	}
+	transitions := []lrTransitionRow{
+		nil,
+		{{sym: tokA, target: 3}},
+		{{sym: tokA, target: 3}},
+		{{sym: tokS, target: 0}}, // transitionTarget(3, "s") for the shift kernels
+	}
+	ctx := splitHandContext(ng, itemSets, transitions)
+	tables := &LRTables{
+		ActionTable: map[int]map[int][]lrAction{
+			0: {},
+			1: {tokA: {{kind: lrShift, state: 3}}},
+			2: {tokA: {{kind: lrShift, state: 3}}},
+			3: {
+				tokD: {{kind: lrReduce, prodIdx: 0, lhsSym: 4}},
+				tokS: {{kind: lrShift, state: 0, lhsSym: 6}, {kind: lrShift, state: 0, lhsSym: 7}},
+			},
+		},
+		GotoTable:  map[int]map[int]int{0: {}, 1: {}, 2: {}, 3: {}},
+		StateCount: 4,
+	}
+
+	if got := len(tables.ActionTable[3][tokS]); got != 2 {
+		t.Fatalf("candidate %d cell holds %d actions, want the two-shift GLR cell", tokS, got)
+	}
+	beforeActions := splitTestTableSignature(tables)
+	beforeGoto := splitHandGotoSnapshot(tables)
+
+	candidates := []splitCandidate{{stateIdx: 3, lookaheadSym: tokD}}
+	splitCount, succeeded, err := localLR1RebuildDetailed(tables, ng, ctx, candidates, 100)
+	if err != nil {
+		t.Fatalf("localLR1RebuildDetailed: %v", err)
+	}
+	if splitCount != 0 || len(succeeded) != 0 {
+		t.Fatalf("splitCount=%d succeeded=%v, want a rolled-back attempt (0, none): the tentative split duplicates the two-shift GLR cell", splitCount, succeeded)
+	}
+	if tables.StateCount != 4 {
+		t.Fatalf("StateCount = %d, want restored 4", tables.StateCount)
+	}
+	if _, ok := tables.ActionTable[4]; ok {
+		t.Fatal("ActionTable[4] exists after rollback, want the tentative state deleted")
+	}
+	if _, ok := tables.GotoTable[4]; ok {
+		t.Fatal("GotoTable[4] exists after rollback, want the tentative state deleted")
+	}
+	afterActions := splitTestTableSignature(tables)
+	if len(afterActions) != len(beforeActions) {
+		t.Fatalf("action states after rollback = %d, want unchanged %d", len(afterActions), len(beforeActions))
+	}
+	for state, want := range beforeActions {
+		if afterActions[state] != want {
+			t.Fatalf("state %d row after rollback = %q, want unchanged %q", state, afterActions[state], want)
+		}
+	}
+	assertSplitHandGotoEqual(t, beforeGoto, tables)
+	if got := tables.ActionTable[2][tokA][0].state; got != 3 {
+		t.Fatalf("predecessor shift after rollback = %d, want restored 3 (not the deleted tentative state)", got)
+	}
+}

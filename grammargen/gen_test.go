@@ -1451,7 +1451,7 @@ func TestGenerateCExt(t *testing.T) {
 	if !strings.Contains(code, "ts_external_scanner_states") {
 		t.Error("missing external scanner states")
 	}
-	// A7-01: all five native callbacks declared and bound, flat states ptr.
+	// All five native callbacks declared and bound, flat states ptr.
 	for _, want := range []string{
 		"void *tree_sitter_ext_test_external_scanner_create(void);",
 		"void tree_sitter_ext_test_external_scanner_destroy(void *);",

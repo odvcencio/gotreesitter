@@ -151,4 +151,47 @@ module.exports = grammar({
 			}
 		})
 	}
+
+	// An empty precedence name '' is accepted by the tree-sitter CLI, in
+	// both the precedences table and prec('', ...), so both importers
+	// accept it too. (A grammar.json STRING entry with no value field at
+	// all remains an error; see "string missing value" above.)
+	t.Run("empty string name js", func(t *testing.T) {
+		src := []byte(`
+module.exports = grammar({
+  name: 'prec_empty_js_test',
+  precedences: $ => [['', 'a']],
+  rules: {
+    source_file: $ => prec('', $.x),
+    x: $ => 'x',
+  },
+});
+`)
+		g, err := ImportGrammarJS(src)
+		if err != nil {
+			t.Fatalf("ImportGrammarJS: %v", err)
+		}
+		want := [][]PrecEntry{{{Name: ""}, {Name: "a"}}}
+		if !reflect.DeepEqual(g.Precedences, want) {
+			t.Fatalf("Precedences = %#v, want %#v", g.Precedences, want)
+		}
+		if rule := g.Rules["source_file"]; rule == nil || rule.Kind != RulePrec || rule.Value != "" {
+			t.Fatalf("source_file = %#v, want Prec named %q", rule, "")
+		}
+	})
+
+	t.Run("empty string name json", func(t *testing.T) {
+		src := []byte(`{"name":"prec_empty_json_test","precedences":[[{"type":"STRING","value":""},{"type":"STRING","value":"a"}]],"rules":{"source_file":{"type":"PREC","value":"","content":{"type":"SYMBOL","name":"x"}},"x":{"type":"STRING","value":"x"}}}`)
+		g, err := ImportGrammarJSON(src)
+		if err != nil {
+			t.Fatalf("ImportGrammarJSON: %v", err)
+		}
+		want := [][]PrecEntry{{{Name: ""}, {Name: "a"}}}
+		if !reflect.DeepEqual(g.Precedences, want) {
+			t.Fatalf("Precedences = %#v, want %#v", g.Precedences, want)
+		}
+		if rule := g.Rules["source_file"]; rule == nil || rule.Kind != RulePrec {
+			t.Fatalf("source_file = %#v, want a Prec rule", rule)
+		}
+	})
 }

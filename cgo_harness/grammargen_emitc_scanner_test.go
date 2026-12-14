@@ -97,7 +97,7 @@ bool tree_sitter_ext_test_external_scanner_scan(void *payload, TSLexer *lexer, c
   return false;
 }
 `, indent, dedent, newline)
-	main := strings.ReplaceAll(`
+	main := `
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -127,7 +127,7 @@ int main(int argc, char **argv) {
          emitc_scanner_scan_calls, emitc_scanner_serialize_calls, emitc_scanner_deserialize_calls);
   ts_tree_delete(t); ts_parser_delete(p); free(buf); return 0;
 }
-`, "PLACEHOLDER", "")
+`
 	artifact := emitcOracleCompile(t, code, main, map[string]string{"scanner.c": stub}, false)
 	cases := []struct {
 		input   string

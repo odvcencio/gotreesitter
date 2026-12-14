@@ -252,10 +252,12 @@ func importPrecedenceLevels(rawLevels []json.RawMessage) ([][]PrecEntry, error) 
 			}
 			switch e.Type {
 			case "STRING":
-				if e.Value == "" {
+				// A present empty value is a valid (empty) precedence name;
+				// only a missing value field is an error.
+				if e.Value == nil {
 					return nil, fmt.Errorf("precedences level %d entry %d: STRING entry missing value", levelIdx, entryIdx)
 				}
-				level = append(level, PrecEntry{Name: e.Value})
+				level = append(level, PrecEntry{Name: *e.Value})
 			case "SYMBOL":
 				if e.Name == "" {
 					return nil, fmt.Errorf("precedences level %d entry %d: SYMBOL entry missing name", levelIdx, entryIdx)
@@ -304,9 +306,9 @@ type jsonGrammar struct {
 
 // jsonPrecEntry is an entry in the precedences array.
 type jsonPrecEntry struct {
-	Type  string `json:"type"`
-	Value string `json:"value"` // for STRING entries
-	Name  string `json:"name"`  // for SYMBOL entries
+	Type  string  `json:"type"`
+	Value *string `json:"value"` // for STRING entries (nil when the field is absent)
+	Name  string  `json:"name"`  // for SYMBOL entries
 }
 
 // UnmarshalJSON implements custom unmarshaling to preserve rule order.
@@ -578,7 +580,8 @@ func (c *jsonConverter) convertRuleList(members []json.RawMessage) ([]*Rule, err
 // [a-~A-Z] — never [aA-~], which would widen the range to include the
 // punctuation between 'A' and '~' — and [0-Z] becomes [0-Za-z]. A negated
 // class keeps its '^', so negation applies after this positive-member
-// closure. Property escapes and non-ASCII intervals pass through with their
+// closure. A nested `&&[...]` intersection is folded recursively on its
+// own, keeping its leading '^'. Property escapes and non-ASCII intervals pass through with their
 // original endpoints. A lone ASCII letter inside a class expands in place
 // to both cases, as before; outside a class a letter keeps the original
 // single-letter [xX] wrapping.
@@ -587,64 +590,76 @@ func makeCaseInsensitivePattern(pattern string) string {
 	n := len(runes)
 	var b strings.Builder
 	b.Grow(len(pattern) * 4)
-	inClass := false
-	classFirst := false
-	var emitted [][2]rune
 	for i := 0; i < n; {
 		ch := runes[i]
-		if ch == '\\' && !inClass {
+		if ch == '\\' {
 			escLen := caseInsensitiveEscapeLength(runes[i:])
 			b.WriteString(string(runes[i : i+escLen]))
 			i += escLen
 			continue
 		}
-		if ch == '[' && !inClass {
-			inClass = true
-			classFirst = true
-			emitted = emitted[:0]
-			b.WriteRune(ch)
-			i++
-			if i < n && runes[i] == '^' {
-				b.WriteRune('^')
-				i++
-			}
+		if ch == '[' {
+			i = foldCIClass(runes, &b, i)
 			continue
 		}
-		if inClass && ch == ']' && !classFirst {
-			inClass = false
-			b.WriteRune(ch)
+		if isASCIILetter(ch) {
+			lo := rune(ch | 0x20)
+			up := rune(ch &^ 0x20)
+			b.WriteRune('[')
+			b.WriteRune(lo)
+			b.WriteRune(up)
+			b.WriteRune(']')
 			i++
 			continue
 		}
-		if !inClass {
-			if isASCIILetter(ch) {
-				lo := rune(ch | 0x20)
-				up := rune(ch &^ 0x20)
-				b.WriteRune('[')
-				b.WriteRune(lo)
-				b.WriteRune(up)
-				b.WriteRune(']')
-				i++
-				continue
-			}
-			b.WriteRune(ch)
-			i++
+		b.WriteRune(ch)
+		i++
+	}
+	return b.String()
+}
+
+// foldCIClass writes the case-folded form of the character class starting
+// at runes[i] == '[' and returns the index just past its closing ']'. A
+// nested `&&[...]` intersection is folded recursively on its own, keeping
+// any leading '^', so `[a-z&&[^aeiou]]` folds to
+// `[a-zA-Z&&[^aAeEiIoOuU]]` rather than escaping the nested '^' as `\^`
+// (which inverted the intersection into a literal vowel set).
+func foldCIClass(runes []rune, b *strings.Builder, i int) int {
+	n := len(runes)
+	classFirst := true
+	var emitted [][2]rune
+	b.WriteRune('[')
+	i++
+	if i < n && runes[i] == '^' {
+		b.WriteRune('^')
+		i++
+	}
+	for i < n {
+		ch := runes[i]
+		if ch == ']' && !classFirst {
+			b.WriteRune(']')
+			return i + 1
+		}
+		if ch == '&' && i+2 < n && runes[i+1] == '&' && runes[i+2] == '[' {
+			b.WriteString("&&")
+			i = foldCIClass(runes, b, i+2)
+			classFirst = false
 			continue
 		}
-		atom, next, _ := parseCIClassAtom(runes, i)
+		atom, next := parseCIClassAtom(runes, i)
 		if atom.decodable && !atom.opaque && next < n && runes[next] == '-' && next+1 < n && runes[next+1] != ']' {
 			if hi, hiNext, hiOK := parseCIClassRangeEnd(runes, next+1); hiOK {
-				b.WriteString(atom.text)
+				writeCIClassRangeLow(b, atom)
 				b.WriteRune('-')
 				b.WriteString(hi.text)
 				if atom.r <= hi.r {
 					emitted = append(emitted, [2]rune{atom.r, hi.r})
 					if s, ok := ciShiftedIntersection(atom.r, hi.r, 'A', 'Z'); ok && !ciIntervalCovered(s, emitted) {
-						writeCIInterval(&b, s)
+						writeCIInterval(b, s)
 						emitted = append(emitted, s)
 					}
 					if s, ok := ciShiftedIntersection(atom.r, hi.r, 'a', 'z'); ok && !ciIntervalCovered(s, emitted) {
-						writeCIInterval(&b, s)
+						writeCIInterval(b, s)
 						emitted = append(emitted, s)
 					}
 				}
@@ -653,7 +668,7 @@ func makeCaseInsensitivePattern(pattern string) string {
 				continue
 			}
 		}
-		writeCIClassSingle(&b, atom)
+		writeCIClassSingle(b, atom)
 		if atom.decodable && !atom.opaque {
 			emitted = append(emitted, [2]rune{atom.r, atom.r})
 			if isASCIILetter(atom.r) {
@@ -663,7 +678,18 @@ func makeCaseInsensitivePattern(pattern string) string {
 		i = next
 		classFirst = false
 	}
-	return b.String()
+	return i
+}
+
+// writeCIClassRangeLow writes a range low endpoint, escaping a raw '-'
+// (as writeCIClassSingle does for a single '-') so the following range
+// '-' cannot be misread: `[Z-a--/]` folds with `\-` as this endpoint.
+func writeCIClassRangeLow(b *strings.Builder, atom ciClassAtom) {
+	if atom.text == "-" {
+		b.WriteString(`\-`)
+		return
+	}
+	b.WriteString(atom.text)
 }
 
 // ciClassAtom is one character-class member atom: a literal rune or an
@@ -677,7 +703,7 @@ type ciClassAtom struct {
 	opaque    bool
 }
 
-func parseCIClassAtom(runes []rune, i int) (ciClassAtom, int, bool) {
+func parseCIClassAtom(runes []rune, i int) (ciClassAtom, int) {
 	if runes[i] == '\\' {
 		escLen := caseInsensitiveEscapeLength(runes[i:])
 		if escLen <= 0 {
@@ -687,13 +713,13 @@ func parseCIClassAtom(runes []rune, i int) (ciClassAtom, int, bool) {
 		if escLen >= 2 {
 			switch runes[i+1] {
 			case 'd', 'D', 's', 'S', 'w', 'W', 'p', 'P':
-				return ciClassAtom{text: text, opaque: true}, i + escLen, true
+				return ciClassAtom{text: text, opaque: true}, i + escLen
 			}
 		}
 		r, ok := decodeCIClassEscape(runes[i : i+escLen])
-		return ciClassAtom{text: text, r: r, decodable: ok}, i + escLen, true
+		return ciClassAtom{text: text, r: r, decodable: ok}, i + escLen
 	}
-	return ciClassAtom{text: string(runes[i]), r: runes[i], decodable: true}, i + 1, true
+	return ciClassAtom{text: string(runes[i]), r: runes[i], decodable: true}, i + 1
 }
 
 // parseCIClassRangeEnd parses a range high endpoint. Unlike a member-start

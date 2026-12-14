@@ -74,63 +74,49 @@ func inlinePatternAliasTextForType(res inlinePatternAliasParseResult, typ string
 	return texts
 }
 
-func TestInlinePatternAliasDoesNotLeak(t *testing.T) {
-	t.Run("mixed aliased and bare", func(t *testing.T) {
-		g := NewGrammar("inline_pattern_alias_mixed")
-		g.Define("root", Seq(
-			Alias(Pat("[0-9]"), "left", true),
-			Str(":"),
-			Pat("[0-9]"),
-		))
+// TestInlinePatternAliasFromInlineRuleBashShape covers bash's _c_word
+// shape. Tree-sitter extracts tokens and default aliases before it expands
+// inline rules, so the pattern inside _c_word is extracted once, under
+// word, before the bare and aliased uses are spliced into their parents.
+// The extracted token must therefore be named word, visible and named, as
+// in the pinned C bash parser.
+func TestInlinePatternAliasFromInlineRuleBashShape(t *testing.T) {
+	const pattern = "[a-zA-Z_][a-zA-Z0-9_]*"
+	g := NewGrammar("inline_pattern_alias_bash_shape")
+	g.Define("root", Seq(
+		Sym("_c_word"),
+		Str(":"),
+		Alias(Sym("_c_word"), "variable_name", true),
+	))
+	g.Define("_c_word", Alias(Pat(pattern), "word", true))
+	g.SetInline("_c_word")
 
-		ng, err := Normalize(g)
-		if err != nil {
-			t.Fatalf("Normalize: %v", err)
-		}
-		// Base pattern symbol must stay invisible/anonymous; the alias
-		// lives only at child position 0.
-		var rootProd *Production
-		for i := range ng.Productions {
-			if ng.Symbols[ng.Productions[i].LHS].Name == "root" && len(ng.Productions[i].RHS) == 3 {
-				rootProd = &ng.Productions[i]
-				break
+	ng, err := Normalize(g)
+	if err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	wordID, ok := inlineRegressionSymbolID(ng, "word")
+	if !ok {
+		t.Fatalf("no symbol named %q after Normalize; symbols=%v", "word", ng.Symbols)
+	}
+	sym := ng.Symbols[wordID]
+	if !sym.Visible || !sym.Named {
+		t.Fatalf("word symbol = %+v, want visible and named", sym)
+	}
+	used := false
+	for _, prod := range ng.Productions {
+		for _, rhs := range prod.RHS {
+			if rhs == wordID {
+				used = true
 			}
 		}
-		if rootProd == nil {
-			t.Fatalf("root production with 3 RHS symbols not found: %+v", ng.Productions)
-		}
-		base := ng.Symbols[rootProd.RHS[0]]
-		if base.Visible || base.Named {
-			t.Fatalf("pattern base symbol = %+v, want invisible anonymous", base)
-		}
-		if len(rootProd.Aliases) != 1 || rootProd.Aliases[0].ChildIndex != 0 || rootProd.Aliases[0].Name != "left" || !rootProd.Aliases[0].Named {
-			t.Fatalf("root production aliases = %+v, want single left alias at child 0", rootProd.Aliases)
-		}
-		if ng.Symbols[rootProd.RHS[2]] != base {
-			t.Fatalf("second pattern occurrence should share invisible base symbol, got %+v vs %+v", ng.Symbols[rootProd.RHS[2]], base)
-		}
+	}
+	if !used {
+		t.Fatalf("word symbol %d is not used in any production: %+v", wordID, ng.Productions)
+	}
+}
 
-		res := inlinePatternAliasParse(t, g, "1:2")
-		if res.root.HasError() {
-			t.Fatalf("parse 1:2 produced ERROR: %s", res.root.SExpr(res.lang))
-		}
-		counts := inlinePatternAliasNodeCounts(res)
-		if counts["left"] != 1 {
-			t.Fatalf("left count = %d, want 1; sexpr=%s counts=%v", counts["left"], res.root.SExpr(res.lang), counts)
-		}
-		if texts := inlinePatternAliasTextForType(res, "left"); len(texts) != 1 || texts[0] != "1" {
-			t.Fatalf("left texts = %v, want [1]", texts)
-		}
-		if counts[":"] != 1 {
-			t.Fatalf("delimiter : count = %d, want 1; sexpr=%s", counts[":"], res.root.SExpr(res.lang))
-		}
-
-		empty := inlinePatternAliasParse(t, g, "")
-		if !empty.root.HasError() {
-			t.Fatalf("empty input should produce ERROR, got %s", empty.root.SExpr(empty.lang))
-		}
-	})
-
+func TestInlinePatternAliasDoesNotLeak(t *testing.T) {
 	t.Run("two different aliases", func(t *testing.T) {
 		g := NewGrammar("inline_pattern_alias_two")
 		g.Define("root", Seq(

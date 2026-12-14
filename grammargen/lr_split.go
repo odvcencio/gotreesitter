@@ -110,6 +110,11 @@ func localLR1Rebuild(
 // localLR1RebuildDetailed is localLR1Rebuild plus the list of candidates
 // that were successfully split and kept (not rolled back inside the
 // rebuild), so callers can tell which candidate reasons actually rebuilt.
+// The error result is always nil: every path in this function either
+// commits a split, skips the candidate, or rolls it back in place, and
+// returns a nil error. Callers therefore cannot observe a failure here;
+// the kept/skipped outcome is reported only through the counts and the
+// succeeded list.
 func localLR1RebuildDetailed(
 	tables *LRTables,
 	ng *NormalizedGrammar,

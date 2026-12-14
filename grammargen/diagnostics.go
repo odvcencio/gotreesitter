@@ -7,7 +7,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/odvcencio/gotreesitter"
 )
@@ -128,10 +127,7 @@ func buildLexModeMissingRecoveryTokensFunc(ctx context.Context, tables *LRTables
 	}
 	allowed := lexModeFollowTokenSet(ng, tokenCount, keywordSymbols, additional...)
 	if len(allowed) == 0 {
-		// No permitted recovery candidates: widen nothing, consistent
-		// with buildLexModeFollowTokensFunc. Returning the raw function
-		// here would admit every recovery lookahead unchecked.
-		return nil
+		return raw
 	}
 	cache := make(map[int][]int)
 	return func(state int) []int {
@@ -154,55 +150,29 @@ func buildLexModeMissingRecoveryTokensFunc(ctx context.Context, tables *LRTables
 	}
 }
 
+// The follow index built below is empty for tables built by this package
+// because the LR builder writes nonterminal transitions to GotoTable only
+// (lr.go), so the widening does not run; turning it on changes the lex
+// tables of most grammars and is proposed separately.
 func buildFollowTokensFunc(tables *LRTables, tokenCount int) func(int) []int {
 	if tables == nil {
 		return nil
 	}
-	// Pre-build reverse GOTO index: lhsSym -> list of GOTO target states.
-	// Real tables store nonterminal transitions in GotoTable, not as
-	// nonterminal shifts in ActionTable, so the index is built from
-	// GotoTable. Legacy synthetic tables that encode a goto as an
-	// ActionTable nonterminal shift are honored only for (state, sym)
-	// pairs with no actual goto entry. This avoids the O(stateCount)
-	// scan per reduce action that made computeLexModes unusable for
-	// large grammars (C# 121K states, TS 42K).
+	// Pre-build reverse GOTO index: lhsSym → list of GOTO target states.
+	// This avoids the O(stateCount) scan per reduce action that made
+	// computeLexModes unusable for large grammars (C# 121K states, TS 42K).
 	type gotoTarget struct{ targetState int }
-	type gotoPair struct {
-		lhs    int
-		target int
-	}
-	gotoIndex := make(map[int][]gotoTarget) // lhsSym -> targets
-	seenPairs := make(map[gotoPair]bool)
-	addGoto := func(lhs, target int) {
-		if lhs < tokenCount || target < 0 || target >= tables.StateCount {
-			return
-		}
-		pair := gotoPair{lhs, target}
-		if seenPairs[pair] {
-			return
-		}
-		seenPairs[pair] = true
-		gotoIndex[lhs] = append(gotoIndex[lhs], gotoTarget{target})
-	}
-	hasActualGoto := make(map[[2]int]bool)
-	for state := 0; state < tables.StateCount; state++ {
-		for sym, target := range tables.GotoTable[state] {
-			hasActualGoto[[2]int{state, sym}] = true
-			addGoto(sym, target)
-		}
-	}
+	gotoIndex := make(map[int][]gotoTarget) // lhsSym → targets
 	for state := 0; state < tables.StateCount; state++ {
 		acts, ok := tables.ActionTable[state]
 		if !ok {
 			continue
 		}
 		for sym, actions := range acts {
-			if sym < tokenCount || hasActualGoto[[2]int{state, sym}] {
-				continue
-			}
 			for _, act := range actions {
-				if act.kind == lrShift {
-					addGoto(sym, act.state)
+				if act.kind == lrShift && sym >= tokenCount {
+					// This is a GOTO entry (nonterminal shift)
+					gotoIndex[sym] = append(gotoIndex[sym], gotoTarget{act.state})
 				}
 			}
 		}
@@ -227,27 +197,11 @@ func buildFollowTokensFunc(tables *LRTables, tokenCount int) func(int) []int {
 	}
 
 	cache := make(map[int][]int)
-	// processedLHS and seen are scratch buffers reused across calls (and
-	// cleared at the start of each call) so the per-state closure allocates
-	// no scratch after warm-up; mu guards cache and the scratch buffers.
-	// Current callers invoke the returned func sequentially (the state loops
-	// in buildExternalLexStates and computeLexModesWithContext), but the
-	// lock keeps reuse safe if a caller ever invokes it concurrently.
-	// A state may reduce the same LHS on many lookaheads; without the
-	// processedLHS check the goto walk for that LHS repeats once per
-	// lookahead, which dominated generation time on large grammars
-	// (A7-31) even though it contributes the same terminals every time.
-	var mu sync.Mutex
-	var processedLHS []int
-	seen := make(map[int]bool)
 	return func(state int) []int {
-		mu.Lock()
-		defer mu.Unlock()
-		processedLHS = processedLHS[:0]
-		clear(seen)
 		if cached, ok := cache[state]; ok {
 			return cached
 		}
+		seen := make(map[int]bool)
 		acts, ok := tables.ActionTable[state]
 		if !ok {
 			cache[state] = nil
@@ -262,10 +216,6 @@ func buildFollowTokensFunc(tables *LRTables, tokenCount int) func(int) []int {
 				if lhsSym <= 0 {
 					continue
 				}
-				if slices.Contains(processedLHS, lhsSym) {
-					continue
-				}
-				processedLHS = append(processedLHS, lhsSym)
 				// Use pre-built GOTO index instead of scanning all states
 				for _, gt := range gotoIndex[lhsSym] {
 					for _, sym := range stateTerminals[gt.targetState] {
@@ -278,7 +228,6 @@ func buildFollowTokensFunc(tables *LRTables, tokenCount int) func(int) []int {
 		for sym := range seen {
 			result = append(result, sym)
 		}
-		sort.Ints(result)
 		cache[state] = result
 		return result
 	}
@@ -524,78 +473,33 @@ func recoveryLookaheadPreemptsDirectTerminal(ctx context.Context, directPatterns
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if len(directPatterns) == 0 || len(lookaheadPatterns) == 0 {
-		return false
-	}
 	witnesses := directTerminalLexingWitnesses(directPatterns, direct)
-	candidateWitnesses := directTerminalLexingWitnesses(lookaheadPatterns, lookahead)
-	if len(witnesses) == 0 || len(candidateWitnesses) == 0 {
-		// Fail closed: without a bounded witness for either side, safe
-		// widening cannot be established, so treat the candidate as
-		// preempting rather than admitting it unchecked.
-		return true
+	if len(witnesses) == 0 {
+		return false
 	}
 
 	patterns := make([]TerminalPattern, 0, len(directPatterns)+len(lookaheadPatterns))
 	patterns = append(patterns, directPatterns...)
 	patterns = append(patterns, lookaheadPatterns...)
+	valid := map[int]bool{direct: true, lookahead: true}
 	lexStates, offsets, err := buildLexDFA(ctx, patterns, nil, nil, []lexModeSpec{{
-		validSymbols: map[int]bool{direct: true, lookahead: true},
+		validSymbols: valid,
 	}})
 	if err != nil || len(offsets) == 0 {
-		// A failed DFA construction is not proof of safety.
-		return true
-	}
-	directLexStates, directOffsets, err := buildLexDFA(ctx, directPatterns, nil, nil, []lexModeSpec{{
-		validSymbols: map[int]bool{direct: true},
-	}})
-	if err != nil || len(directOffsets) == 0 {
-		return true
+		return false
 	}
 
-	// Bounded probe set: every direct witness, each witness plus a small
-	// continuation alphabet, every candidate witness (the complete
-	// competing string when the candidate is a literal), and every
-	// candidate prefix that extends a direct witness. The complete-string
-	// probes are what catch a longer literal candidate (e.g. "aaa")
-	// stealing a shorter direct literal ("a"), which single-rune
-	// continuations of the direct witness cannot reach.
-	probeSeen := make(map[string]bool)
-	var probes []string
-	addProbe := func(probe string) {
-		if probe == "" || len([]rune(probe)) > 128 || probeSeen[probe] {
-			return
-		}
-		probeSeen[probe] = true
-		probes = append(probes, probe)
-	}
+	// Bounded generalized preemption check: for each short string that a
+	// direct terminal can lex, try the exact string plus a small continuation
+	// alphabet. This catches broad recovery tokens like /.+/ stealing "#!..."
+	// while allowing same-first-rune non-preempting pairs like "ab" vs "ac".
 	for _, witness := range witnesses {
-		addProbe(witness)
 		for _, suffix := range missingRecoveryPreemptionSuffixes() {
-			addProbe(witness + suffix)
-		}
-		witnessRunes := []rune(witness)
-		for _, cand := range candidateWitnesses {
-			addProbe(cand)
-			candRunes := []rune(cand)
-			for k := len(witnessRunes) + 1; k <= len(candRunes); k++ {
-				addProbe(string(candRunes[:k]))
+			lexer := gotreesitter.NewLexer(lexStates, []byte(witness+suffix))
+			tok := lexer.Next(uint32(offsets[0]))
+			if int(tok.Symbol) == lookahead && tok.StartByte == 0 {
+				return true
 			}
-		}
-	}
-	sort.Strings(probes)
-
-	for _, probe := range probes {
-		directLexer := gotreesitter.NewLexer(directLexStates, []byte(probe))
-		directTok := directLexer.Next(uint32(directOffsets[0]))
-		if int(directTok.Symbol) != direct || directTok.StartByte != 0 || directTok.EndByte == 0 {
-			continue // the direct lexer does not recognize a token at the start
-		}
-		lexer := gotreesitter.NewLexer(lexStates, []byte(probe))
-		tok := lexer.Next(uint32(offsets[0]))
-		if int(tok.Symbol) == lookahead && tok.StartByte == 0 &&
-			(tok.EndByte != directTok.EndByte || int(tok.Symbol) != int(directTok.Symbol)) {
-			return true
 		}
 	}
 	return false
@@ -1129,11 +1033,24 @@ func checkEmptyChoice(r *Rule, ruleName string, warnings *[]string) {
 		return
 	}
 	if r.Kind == RuleChoice {
+		blankCount := 0
+		nonBlankCount := 0
 		for _, child := range r.Children {
-			if child != nil && child.Kind == RuleBlank {
-				*warnings = append(*warnings, fmt.Sprintf("rule %q has an explicit blank choice alternative; use Optional instead of Choice(..., Blank())", ruleName))
-				break
+			if child == nil {
+				continue
 			}
+			if child.Kind == RuleBlank {
+				blankCount++
+			} else {
+				nonBlankCount++
+			}
+		}
+		// A single blank alongside other alternatives is the encoding of
+		// optional(x) (CHOICE[x, BLANK] in grammar.json), not a mistake.
+		// Warn only when there is no non-blank alternative at all, or when
+		// two or more blank alternatives are present.
+		if nonBlankCount == 0 || blankCount >= 2 {
+			*warnings = append(*warnings, fmt.Sprintf("rule %q has a blank choice with no non-blank alternative or multiple blank alternatives; use Optional instead of Choice(..., Blank())", ruleName))
 		}
 	}
 	for _, child := range r.Children {
@@ -1459,7 +1376,7 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 			sr.GLRBefore = glrBefore
 			sr.GLRAfter = glrAfter
 
-			keepSplit := splitErr == nil && splitImprovementKeepsSplit(splitCount, glrBefore, glrAfter, extTokenSplitSucceeded)
+			keepSplit := splitImprovementKeepsSplit(splitCount, glrBefore, glrAfter, extTokenSplitSucceeded)
 
 			if !keepSplit {
 				tables, _, err = buildLRTablesInternal(bgCtx, ng, false)

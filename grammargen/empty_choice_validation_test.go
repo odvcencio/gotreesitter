@@ -21,12 +21,16 @@ func TestValidateExplicitBlankChoice(t *testing.T) {
 		rule *Rule
 		want int
 	}{
-		{"explicit blank", Choice(Str("x"), Blank()), 1},
+		{"optional shape Choice(x, Blank)", Choice(Str("x"), Blank()), 0},
 		{"ordinary optional", Seq(Str("x"), Optional(Str("y"))), 0},
-		{"nested choice", Choice(Seq(Str("x"), Choice(Str("y"), Blank())), Str("z")), 1},
+		{"optional alone", Optional(Str("x")), 0},
+		{"all blank choice", Choice(Blank()), 1},
+		{"choice with two blanks and x", Choice(Str("x"), Blank(), Blank()), 1},
+		{"nested optional shape", Choice(Seq(Str("x"), Choice(Str("y"), Blank())), Str("z")), 0},
 		{"two blank children", Choice(Blank(), Blank(), Str("x")), 1},
+		{"all blank multiple children", Choice(Blank(), Blank()), 1},
 		{"normal choice", Choice(Str("x"), Str("y")), 0},
-		{"optional wrapping a choice with blank", Optional(Choice(Str("x"), Blank())), 1},
+		{"optional wrapping a choice with blank", Optional(Choice(Str("x"), Blank())), 0},
 		{"blank outside any choice", Seq(Str("x"), Blank()), 0},
 	}
 	for _, tc := range cases {

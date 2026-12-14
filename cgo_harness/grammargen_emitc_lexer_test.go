@@ -80,7 +80,7 @@ func TestEmitCConditionalAcceptTokenPinned(t *testing.T) {
 		"":    "result=0",
 		"a":   "result=1 sym=1 end=1",
 		"ab":  "result=1 sym=0 end=2",
-		"abx": "result=1 sym=1 end=1", // A7-36: original a acceptance, not EOF overwrite
+		"abx": "result=1 sym=1 end=1", // original a acceptance, not EOF overwrite
 	}
 	for in, w := range want {
 		if !strings.Contains(got[in], w) {
@@ -126,6 +126,42 @@ func TestEmitCLexicalPrecedencePinned(t *testing.T) {
 				t.Errorf("got %q want %q", got[tc.input], tc.wantSubstr)
 			}
 		})
+	}
+	// Empty-span clause (internal/ccore/lexdfa.go:420): the start state
+	// accepts a zero-width token at priority 0, then 'a' reaches a token
+	// at the worse priority 1. The consumed token replaces the empty
+	// acceptance, exactly as Go's scanDFA resolves it.
+	emptySpan := emitcOracleLang(names, 3, []gotreesitter.LexState{
+		{AcceptToken: 1, AcceptPriority: 0, Default: -1, EOF: -1,
+			Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+		{AcceptToken: 2, AcceptPriority: 1, Default: -1, EOF: -1},
+	})
+	code, err := grammargen.EmitC("prio_test", emptySpan)
+	if err != nil {
+		t.Fatalf("EmitC empty-span: %v", err)
+	}
+	gotEmpty := emitcDirectLex(t, code, 0, "a")
+	if !strings.Contains(gotEmpty["a"], "result=1 sym=2 end=1") {
+		t.Errorf("empty-span: got %q, want sym=2 (consumed token replaces zero-width prio-0 accept)", gotEmpty["a"])
+	}
+	// Skip reset (internal/ccore/lexdfa.go:571-580): 'a' accepts at
+	// priority 0, a space is skipped, then 'b' accepts at the worse
+	// priority 1. After the skip reset the earlier acceptance is empty,
+	// so the token after the skip wins, with its start after the space.
+	afterSkip := emitcOracleLang(names, 3, []gotreesitter.LexState{
+		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+		{AcceptToken: 1, AcceptPriority: 0, Default: -1, EOF: -1,
+			Transitions: []gotreesitter.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
+		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'b', Hi: 'b', NextState: 3}}},
+		{AcceptToken: 2, AcceptPriority: 1, Default: -1, EOF: -1},
+	})
+	code, err = grammargen.EmitC("prio_test", afterSkip)
+	if err != nil {
+		t.Fatalf("EmitC skip-reset: %v", err)
+	}
+	gotSkip := emitcDirectLex(t, code, 0, "a b")
+	if !strings.Contains(gotSkip["a b"], "result=1 sym=2 end=3 start=2") {
+		t.Errorf("skip-reset: got %q, want sym=2 end=3 start=2 (token after skip replaces pre-skip accept)", gotSkip["a b"])
 	}
 }
 

@@ -1,6 +1,7 @@
 package grammargen
 
 import (
+	"context"
 	"math"
 	"testing"
 	"time"
@@ -178,4 +179,70 @@ func TestLexPriorityPreservesOutOfRangeOrdering(t *testing.T) {
 			t.Fatalf("Normalize accepted overflowing -prec*1000 precedence")
 		}
 	})
+}
+
+// lexAcceptPriorityForSymbol returns the accept priority of the first state
+// accepting sym reachable from the lex state at start.
+func lexAcceptPriorityForSymbol(t *testing.T, states []gotreesitter.LexState, start int, sym gotreesitter.Symbol) int16 {
+	t.Helper()
+	seen := map[int]bool{}
+	stack := []int{start}
+	for len(stack) > 0 {
+		idx := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if idx < 0 || idx >= len(states) || seen[idx] {
+			continue
+		}
+		seen[idx] = true
+		if states[idx].AcceptToken == sym {
+			return states[idx].AcceptPriority
+		}
+		for _, tr := range states[idx].Transitions {
+			stack = append(stack, tr.NextState)
+		}
+		if states[idx].Default >= 0 {
+			stack = append(stack, states[idx].Default)
+		}
+		if states[idx].EOF >= 0 {
+			stack = append(stack, states[idx].EOF)
+		}
+	}
+	t.Fatalf("symbol %d not reachable from lex state %d", sym, start)
+	return 0
+}
+
+// TestLexPriorityRanksSharedAcrossModes: symbol 1 has the out-of-int16-range
+// priority -34000 and is valid in both lex modes, but the modes hold
+// different other priorities (-33000 in mode 0, -100000 in mode 1). Ranking
+// per mode would give symbol 1 rank -2 in mode 0 and -1 in mode 1; one
+// shared rank map must give it the same priority in both modes. (With
+// per-mode ranks the ordering assertions below still hold, but the two
+// priorities for symbol 1 differ.)
+func TestLexPriorityRanksSharedAcrossModes(t *testing.T) {
+	patterns := []TerminalPattern{
+		{SymbolID: 1, Rule: Str("a"), Priority: -34000},
+		{SymbolID: 2, Rule: Str("b"), Priority: -33000},
+		{SymbolID: 3, Rule: Str("c"), Priority: -100000},
+	}
+	modes := []lexModeSpec{
+		{validSymbols: map[int]bool{1: true, 2: true}},
+		{validSymbols: map[int]bool{1: true, 3: true}},
+	}
+	states, offsets, err := buildLexDFA(context.Background(), patterns, nil, nil, modes)
+	if err != nil {
+		t.Fatalf("buildLexDFA: %v", err)
+	}
+	if len(offsets) != 2 {
+		t.Fatalf("len(modeOffsets) = %d, want 2", len(offsets))
+	}
+	shared0 := lexAcceptPriorityForSymbol(t, states, offsets[0], 1)
+	shared1 := lexAcceptPriorityForSymbol(t, states, offsets[1], 1)
+	if shared0 != shared1 {
+		t.Fatalf("shared token priority differs across modes: mode 0 = %d, mode 1 = %d", shared0, shared1)
+	}
+	other0 := lexAcceptPriorityForSymbol(t, states, offsets[0], 2)
+	other1 := lexAcceptPriorityForSymbol(t, states, offsets[1], 3)
+	if !(other1 < shared0 && shared0 < other0) {
+		t.Fatalf("priority ordering not preserved across modes: -100000:%d -34000:%d -33000:%d", other1, shared0, other0)
+	}
 }

@@ -25,6 +25,8 @@ func emitcMinimalLang(names []string, tokenCount uint32, states []gotreesitter.L
 		SymbolMetadata:     meta,
 		FieldNames:         []string{""},
 		ParseTable:         [][]uint16{make([]uint16, len(names))},
+		SmallParseTable:    []uint16{0},
+		SmallParseTableMap: []uint32{0},
 		ParseActions:       []gotreesitter.ParseActionEntry{{}},
 		LexStates:          states,
 		ProductionIDCount:  0,
@@ -37,7 +39,7 @@ func emitcMinimalLang(names []string, tokenCount uint32, states []gotreesitter.L
 	return lang
 }
 
-// A7-36: a conditional ACCEPT_TOKEN must be braced; the pinned macro's
+// A conditional ACCEPT_TOKEN must be braced; the pinned macro's
 // statements after the first run unconditionally otherwise.
 func TestEmitCConditionalAcceptTokenIsScoped(t *testing.T) {
 	names := []string{"", "a_tok", "root"}
@@ -73,7 +75,7 @@ func TestEmitCConditionalAcceptTokenIsScoped(t *testing.T) {
 	}
 }
 
-// A7-20: a later worse-priority acceptance must not overwrite an earlier
+// A later worse-priority acceptance must not overwrite an earlier
 // better one in emitted C.
 func TestEmitCLexicalPrecedence(t *testing.T) {
 	names := []string{"", "a_tok", "ab_tok", "root"}
@@ -132,9 +134,52 @@ func TestEmitCLexicalPrecedence(t *testing.T) {
 			}
 		})
 	}
+	// Empty-span clause: a zero-width acceptance at the start state must
+	// yield to a later, worse-priority acceptance that consumed input
+	// (mirrors internal/ccore/lexdfa.go:420). The behavioural proof is
+	// the pinned C test in cgo_harness; this checks the emitted guard
+	// carries the clause.
+	t.Run("empty span yields to consumed token", func(t *testing.T) {
+		lang := emitcMinimalLang(names, 3, []gotreesitter.LexState{
+			{AcceptToken: 1, AcceptPriority: 0, Default: -1, EOF: -1,
+				Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+			{AcceptToken: 2, AcceptPriority: 1, Default: -1, EOF: -1},
+		})
+		code, err := EmitC("prio_test", lang)
+		if err != nil {
+			t.Fatalf("EmitC: %v", err)
+		}
+		if !strings.Contains(code, "(emitc_best_pos == emitc_best_start_pos && emitc_pos > emitc_token_start_pos)") {
+			t.Errorf("emitted guard lacks the empty-span clause")
+		}
+	})
+	// Skip reset: after a SKIP the earlier acceptance is treated as empty
+	// (mirrors internal/ccore/lexdfa.go:571-580), so a worse-priority
+	// token after the skip wins.
+	t.Run("skip reset yields to token after skip", func(t *testing.T) {
+		lang := emitcMinimalLang(names, 3, []gotreesitter.LexState{
+			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+			{AcceptToken: 1, AcceptPriority: 0, Default: -1, EOF: -1,
+				Transitions: []gotreesitter.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
+			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'b', Hi: 'b', NextState: 3}}},
+			{AcceptToken: 2, AcceptPriority: 1, Default: -1, EOF: -1},
+		})
+		code, err := EmitC("prio_test", lang)
+		if err != nil {
+			t.Fatalf("EmitC: %v", err)
+		}
+		for _, want := range []string{
+			"emitc_token_start_pos = emitc_pos + 1;",
+			"if (emitc_have_accept) emitc_best_start_pos = emitc_best_pos;",
+		} {
+			if !strings.Contains(code, want) {
+				t.Errorf("emitted lexer lacks skip-reset %q", want)
+			}
+		}
+	})
 }
 
-// A7-21 host checks: after-whitespace routing for SKIP targets and rejection
+// Host checks: after-whitespace routing for SKIP targets and rejection
 // of a skip acceptance with a viable real-token continuation.
 func TestEmitCImmediateAndSkipPrefixes(t *testing.T) {
 	names := []string{"", "x_tok", "y_tok", "root"}

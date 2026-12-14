@@ -65,17 +65,23 @@ type jsImporter struct {
 	// applies per rule, not per import) so cyclic or exponentially-doubling
 	// helper/local/mapped expansions fail with an ordinary error instead of
 	// exhausting the stack.
-	expansionStack   []jsExpansionFrame
-	activeExpansions map[jsExpansionKey]bool
-	expansionWork    int
+	expansionStack     []jsExpansionFrame
+	activeExpansions   map[jsExpansionKey]bool
+	expansionWork      int
+	totalExpansionWork int // never reset: charged against the per-import cap
 }
 
 // Bounds on helper/local/mapped expansion (A7-02): at most 256 active
 // expansions at once, and at most 100000 charged visits within a single
 // top-level rule (the visit counter is reset per rule; see extractRules).
+// The per-import cap bounds the total across all rules: without it, many
+// rules each just under the per-rule budget could take tens of seconds.
+// 5,000,000 is far above real grammars (the heaviest of 271 measured real
+// grammar.js files used 292 visits in its largest rule).
 const (
-	maxActiveJSExpansions = 256
-	maxJSExpansionWork    = 100000
+	maxActiveJSExpansions   = 256
+	maxJSExpansionWork      = 100000
+	maxJSExpansionTotalWork = 5000000
 )
 
 type jsExpansionKey struct {
@@ -87,7 +93,6 @@ type jsExpansionKey struct {
 type jsExpansionFrame struct {
 	kind string
 	name string
-	key  jsExpansionKey
 }
 
 // jsEnvFrame is one lexical environment frame: parameter substitutions plus
@@ -120,8 +125,12 @@ func (imp *jsImporter) expansionChain(extra string) string {
 
 func (imp *jsImporter) chargeExpansionWork(what string) error {
 	imp.expansionWork++
+	imp.totalExpansionWork++
 	if imp.expansionWork > maxJSExpansionWork {
 		return fmt.Errorf("expansion work budget exceeded (limit %d visits) at %s: %s", maxJSExpansionWork, what, imp.expansionChain(""))
+	}
+	if imp.totalExpansionWork > maxJSExpansionTotalWork {
+		return fmt.Errorf("per-import expansion work budget exceeded (limit %d visits) at %s: %s", maxJSExpansionTotalWork, what, imp.expansionChain(""))
 	}
 	return nil
 }
@@ -146,7 +155,7 @@ func (imp *jsImporter) enterExpansion(kind, name string, n *gotreesitter.Node) (
 		return nil, err
 	}
 	imp.activeExpansions[key] = true
-	imp.expansionStack = append(imp.expansionStack, jsExpansionFrame{kind: kind, name: name, key: key})
+	imp.expansionStack = append(imp.expansionStack, jsExpansionFrame{kind: kind, name: name})
 	return func() {
 		delete(imp.activeExpansions, key)
 		imp.expansionStack = imp.expansionStack[:len(imp.expansionStack)-1]
@@ -194,9 +203,7 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 	// Collect top-level arrow-const helpers (const opLeft = ($, key) => ...).
 	imp.collectArrowConstHelpers(root)
 	// Collect top-level const objects (PREC = {...}) for member expression resolution.
-	if err := imp.collectTopLevelConsts(root); err != nil {
-		return nil, fmt.Errorf("top-level consts: %w", err)
-	}
+	imp.collectTopLevelConsts(root)
 
 	grammarObj, err := imp.findGrammarCall(root)
 	if err != nil {
@@ -221,11 +228,7 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 
 		switch key {
 		case "name":
-			name, err := imp.extractStringValue(value)
-			if err != nil {
-				return nil, fmt.Errorf("grammar name: %w", err)
-			}
-			g.Name = name
+			g.Name = imp.extractStringValue(value)
 
 		case "rules":
 			if err := imp.extractRules(value, g); err != nil {
@@ -254,25 +257,13 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 			g.Externals = externals
 
 		case "inline":
-			inline, err := imp.extractStringArray(value)
-			if err != nil {
-				return nil, fmt.Errorf("extract inline: %w", err)
-			}
-			g.Inline = inline
+			g.Inline = imp.extractStringArray(value)
 
 		case "word":
-			word, err := imp.extractWordRef(value)
-			if err != nil {
-				return nil, fmt.Errorf("extract word: %w", err)
-			}
-			g.Word = word
+			g.Word = imp.extractWordRef(value)
 
 		case "supertypes":
-			supertypes, err := imp.extractStringArray(value)
-			if err != nil {
-				return nil, fmt.Errorf("extract supertypes: %w", err)
-			}
-			g.Supertypes = supertypes
+			g.Supertypes = imp.extractStringArray(value)
 		}
 	}
 
@@ -319,9 +310,6 @@ func (imp *jsImporter) extractTypedPrecs(grammarObj *gotreesitter.Node) ([][]Pre
 					name, err := imp.stringLiteralValue(entry)
 					if err != nil {
 						return nil, nil, fmt.Errorf("group %d entry %d: %w", groupIdx, entryIdx, err)
-					}
-					if name == "" {
-						return nil, nil, fmt.Errorf("group %d entry %d has an empty precedence name", groupIdx, entryIdx)
 					}
 					level = append(level, PrecEntry{Name: name})
 				case "member_expression":
@@ -389,11 +377,7 @@ func (imp *jsImporter) getPairKey(pair *gotreesitter.Node) string {
 	if key == nil {
 		return ""
 	}
-	text := imp.nodeText(key)
-	if v, err := imp.extractStringValue(key); err == nil {
-		return v
-	}
-	return strings.Trim(text, `"'`)
+	return imp.extractStringValue(key)
 }
 
 // getPairValue returns the value node of an object pair.
@@ -403,15 +387,15 @@ func (imp *jsImporter) getPairValue(pair *gotreesitter.Node) *gotreesitter.Node 
 
 // extractStringValue extracts a string value from a string literal node,
 // decoding JavaScript escapes (A7-27).
-func (imp *jsImporter) extractStringValue(n *gotreesitter.Node) (string, error) {
+func (imp *jsImporter) extractStringValue(n *gotreesitter.Node) string {
 	text := imp.nodeText(n)
 	if len(text) >= 2 {
 		if (text[0] == '"' && text[len(text)-1] == '"') ||
 			(text[0] == '\'' && text[len(text)-1] == '\'') {
-			return decodeJSStringEscapes(text[1 : len(text)-1]), nil
+			return decodeJSStringEscapes(text[1 : len(text)-1])
 		}
 	}
-	return text, nil
+	return text
 }
 
 // stringLiteralValue decodes a string or plain template literal node.
@@ -427,9 +411,9 @@ func (imp *jsImporter) stringLiteralValue(n *gotreesitter.Node) (string, error) 
 		if len(inner) >= 2 {
 			inner = inner[1 : len(inner)-1]
 		}
-		return decodeJSStringEscapesErr(inner)
+		return decodeJSStringEscapes(inner), nil
 	}
-	return imp.extractStringValue(n)
+	return imp.extractStringValue(n), nil
 }
 
 // extractRules extracts the rules object: { rule_name: $ => rule_expr, ... }
@@ -550,11 +534,7 @@ func (imp *jsImporter) convertRuleExpr(n *gotreesitter.Node) (*Rule, error) {
 		return imp.convertCallExpr(n)
 
 	case "string":
-		val, err := imp.extractStringValue(n)
-		if err != nil {
-			return nil, err
-		}
-		return Str(val), nil
+		return Str(imp.extractStringValue(n)), nil
 
 	case "regex":
 		pattern, flags, err := imp.extractRegexLiteral(n)
@@ -601,11 +581,7 @@ func (imp *jsImporter) convertRuleExpr(n *gotreesitter.Node) (*Rule, error) {
 		if len(inner) >= 2 {
 			inner = inner[1 : len(inner)-1]
 		}
-		decoded, err := decodeJSStringEscapesErr(inner)
-		if err != nil {
-			return nil, err
-		}
-		return Str(decoded), nil
+		return Str(decodeJSStringEscapes(inner)), nil
 
 	case "parenthesized_expression":
 		if child := imp.firstNamedChildWithoutComments(n); child != nil {
@@ -710,10 +686,7 @@ func (imp *jsImporter) convertCallExpr(n *gotreesitter.Node) (*Rule, error) {
 		if len(argNodes) != 2 {
 			return nil, fmt.Errorf("field expects 2 args, got %d", len(argNodes))
 		}
-		name, err := imp.extractStringValue(argNodes[0])
-		if err != nil {
-			return nil, err
-		}
+		name := imp.extractStringValue(argNodes[0])
 		child, err := imp.convertRuleExpr(argNodes[1])
 		if err != nil {
 			return nil, err
@@ -752,10 +725,7 @@ func (imp *jsImporter) convertCallExpr(n *gotreesitter.Node) (*Rule, error) {
 		var aliasName string
 		named := false
 		if imp.nodeType(aliasTarget) == "string" {
-			aliasName, err = imp.extractStringValue(aliasTarget)
-			if err != nil {
-				return nil, err
-			}
+			aliasName = imp.extractStringValue(aliasTarget)
 		} else if imp.nodeType(aliasTarget) == "member_expression" {
 			aliasName = imp.extractMemberProp(aliasTarget)
 			named = true
@@ -959,6 +929,11 @@ func (imp *jsImporter) convertRuleArgs(nodes []*gotreesitter.Node) ([]*Rule, err
 
 // extractRuleArray extracts an array of rule expressions (e.g. extras: $ => [...]).
 func (imp *jsImporter) extractRuleArray(n *gotreesitter.Node) ([]*Rule, error) {
+	// A block-bodied extras/externals arrow's locals must not leak into
+	// later rules; restore the caller's frame when done.
+	saved := imp.envFrame()
+	defer imp.restoreEnvFrame(saved)
+
 	body := imp.extractArrowBody(n)
 	if body == nil {
 		body = n
@@ -993,6 +968,11 @@ func (imp *jsImporter) extractRuleArray(n *gotreesitter.Node) ([]*Rule, error) {
 
 // extractConflicts extracts conflict declarations: $ => [[$.a, $.b], ...]
 func (imp *jsImporter) extractConflicts(n *gotreesitter.Node) ([][]string, error) {
+	// A block-bodied conflicts arrow's locals must not leak into later
+	// rules; restore the caller's frame when done.
+	saved := imp.envFrame()
+	defer imp.restoreEnvFrame(saved)
+
 	body := imp.extractArrowBody(n)
 	if body == nil {
 		body = n
@@ -1026,45 +1006,51 @@ func (imp *jsImporter) extractExternals(n *gotreesitter.Node) ([]*Rule, error) {
 }
 
 // extractStringArray extracts an array of strings (for inline, supertypes).
-func (imp *jsImporter) extractStringArray(n *gotreesitter.Node) ([]string, error) {
+func (imp *jsImporter) extractStringArray(n *gotreesitter.Node) []string {
+	// A block-bodied arrow's locals must not leak into later rules;
+	// restore the caller's frame when done.
+	saved := imp.envFrame()
+	defer imp.restoreEnvFrame(saved)
+
 	body := imp.extractArrowBody(n)
 	if body == nil {
 		body = n
 	}
 
 	if imp.nodeType(body) != "array" {
-		return nil, nil
+		return nil
 	}
 
 	var result []string
 	for _, child := range imp.namedChildrenWithoutComments(body) {
 		if imp.nodeType(child) == "string" {
-			v, err := imp.extractStringValue(child)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, v)
+			result = append(result, imp.extractStringValue(child))
 		} else if imp.nodeType(child) == "member_expression" {
 			result = append(result, imp.extractMemberProp(child))
 		}
 	}
-	return result, nil
+	return result
 }
 
 // extractWordRef extracts the word token reference: $ => $.identifier
-func (imp *jsImporter) extractWordRef(n *gotreesitter.Node) (string, error) {
+func (imp *jsImporter) extractWordRef(n *gotreesitter.Node) string {
+	// A block-bodied word arrow's locals must not leak into later rules;
+	// restore the caller's frame when done.
+	saved := imp.envFrame()
+	defer imp.restoreEnvFrame(saved)
+
 	body := imp.extractArrowBody(n)
 	if body == nil {
 		body = n
 	}
 
 	if imp.nodeType(body) == "member_expression" {
-		return imp.extractMemberProp(body), nil
+		return imp.extractMemberProp(body)
 	}
 	if imp.nodeType(body) == "string" {
 		return imp.extractStringValue(body)
 	}
-	return imp.nodeText(body), nil
+	return imp.nodeText(body)
 }
 
 // extractIntValue extracts an integer from a number, unary expression, or
@@ -1157,7 +1143,7 @@ func truncate(s string, n int) string {
 // collectTopLevelConsts scans the root for top-level const declarations
 // that are objects mapping string keys to integers (like PREC = {control: 1, ...})
 // or arrays of string literals (like OP_LEFT = ["or", "xor", ...]).
-func (imp *jsImporter) collectTopLevelConsts(root *gotreesitter.Node) error {
+func (imp *jsImporter) collectTopLevelConsts(root *gotreesitter.Node) {
 	imp.topLevelConsts = make(map[string]map[string]int)
 	imp.topLevelStringArrays = make(map[string][]string)
 	for _, child := range imp.namedChildrenWithoutComments(root) {
@@ -1185,11 +1171,7 @@ func (imp *jsImporter) collectTopLevelConsts(root *gotreesitter.Node) error {
 						allStrings = false
 						break
 					}
-					v, err := imp.extractStringValue(item)
-					if err != nil {
-						return err
-					}
-					strs = append(strs, v)
+					strs = append(strs, imp.extractStringValue(item))
 				}
 				if allStrings {
 					imp.topLevelStringArrays[constName] = strs
@@ -1223,7 +1205,6 @@ func (imp *jsImporter) collectTopLevelConsts(root *gotreesitter.Node) error {
 			}
 		}
 	}
-	return nil
 }
 
 // collectArrowConstHelpers scans the root for top-level `const NAME = (...)
@@ -1292,11 +1273,7 @@ func (imp *jsImporter) resolveTemplateString(n *gotreesitter.Node, subst map[str
 		v, ok := subst[imp.nodeText(n)]
 		return v, ok
 	case "string":
-		v, err := imp.extractStringValue(n)
-		if err != nil {
-			return "", false
-		}
-		return v, true
+		return imp.extractStringValue(n), true
 	case "template_string":
 		var b strings.Builder
 		for i := 0; i < int(n.NamedChildCount()); i++ {
@@ -1790,10 +1767,4 @@ func decodeJSStringEscapes(s string) string {
 		}
 	}
 	return b.String()
-}
-
-// decodeJSStringEscapesErr is decodeJSStringEscapes for callers that
-// propagate errors; the decoder itself never fails (see its comment).
-func decodeJSStringEscapesErr(s string) (string, error) {
-	return decodeJSStringEscapes(s), nil
 }

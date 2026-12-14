@@ -335,6 +335,56 @@ module.exports = grammar({
 		}
 	})
 
+	t.Run("block-bodied grammar keys do not leak locals", func(t *testing.T) {
+		// Each grammar key below is a block-bodied arrow that binds a local
+		// named ws. The first rule references ws as a rule symbol; if the
+		// key's locals leak into the rule environment, ws resolves to the
+		// local pattern/string instead of Sym("ws").
+		keySnippets := []struct {
+			name    string
+			snippet string
+		}{
+			{"extras", `extras: $ => { const ws = /\s/; return [ws]; },`},
+			{"externals", `externals: $ => { const ws = /\s/; return [ws]; },`},
+			{"conflicts", `conflicts: $ => { const ws = 'polluted'; return [[$.a, $.b]]; },`},
+			{"inline", `inline: $ => { const ws = 'polluted'; return ['_ws_inline']; },`},
+			{"word", `word: $ => { const ws = 'polluted'; return $.identifier; },`},
+			{"supertypes", `supertypes: $ => { const ws = 'polluted'; return ['_ws_super']; },`},
+			{"precedences", `precedences: $ => { const ws = 'polluted'; return [['high']]; },`},
+		}
+		for _, ks := range keySnippets {
+			t.Run(ks.name, func(t *testing.T) {
+				source := []byte(`
+module.exports = grammar({
+  name: 'key_scope_test',
+  ` + ks.snippet + `
+  rules: {
+    source_file: $ => ws,
+  },
+});
+`)
+				g, err := ImportGrammarJS(source)
+				if err != nil {
+					t.Fatalf("ImportGrammarJS: %v", err)
+				}
+				if got := g.Rules["source_file"]; !reflect.DeepEqual(got, Sym("ws")) {
+					t.Fatalf("source_file = %#v, want Sym(%q), not the %s arrow's local", got, "ws", ks.name)
+				}
+				if ks.name == "extras" {
+					if len(g.Extras) != 1 || !reflect.DeepEqual(g.Extras[0], Pat(`\s`)) {
+						t.Fatalf("extras = %#v, want [Pat(%q)] (the arrow's own local must still resolve inside it)", g.Extras, `\s`)
+					}
+				}
+				if ks.name == "precedences" {
+					want := [][]PrecEntry{{{Name: "high"}}}
+					if !reflect.DeepEqual(g.Precedences, want) {
+						t.Fatalf("Precedences = %#v, want %#v", g.Precedences, want)
+					}
+				}
+			})
+		}
+	})
+
 	t.Run("helper error is contextual", func(t *testing.T) {
 		source := []byte(`
 const h = () => { const x = 'b'; return nosuchfn(x); };
@@ -353,6 +403,67 @@ module.exports = grammar({
 			t.Fatalf("error = %q, want it to name rule source_file", err.Error())
 		}
 	})
+}
+
+// TestResolveMapSymbolRestoresEnvFrame pins the frame restore inside
+// resolveMapSymbol directly: through ImportGrammarJS the only caller is
+// resolveSpreadMapSymbols, whose own restore masks a missing restore in
+// resolveMapSymbol, so a black-box import cannot tell the two apart.
+func TestResolveMapSymbolRestoresEnvFrame(t *testing.T) {
+	if jsGrammarProvider == nil {
+		t.Fatal("jsGrammarProvider is nil; test binary must register the JavaScript grammar")
+	}
+	lang := jsGrammarProvider()
+	source := []byte("const probe = 'mine';\n" +
+		"const h = ($, key) => { const marker = 'polluted'; return $[`_ext_${key}`]; };\n" +
+		"const call = h($, 'one');\n" +
+		"module.exports = grammar({ name: 'map_frame_test', rules: { source_file: $ => 'x' } });\n")
+	parser := gotreesitter.NewParser(lang)
+	tree, err := parser.Parse(source)
+	if err != nil {
+		t.Fatalf("parse source: %v", err)
+	}
+	root := tree.RootNode()
+	imp := &jsImporter{source: source, lang: lang}
+	imp.collectArrowConstHelpers(root)
+
+	var mineNode, callNode *gotreesitter.Node
+	var walk func(n *gotreesitter.Node)
+	walk = func(n *gotreesitter.Node) {
+		if n == nil {
+			return
+		}
+		text := imp.nodeText(n)
+		if imp.nodeType(n) == "string" && text == "'mine'" {
+			mineNode = n
+		}
+		if imp.nodeType(n) == "call_expression" && text == "h($, 'one')" {
+			callNode = n
+		}
+		for i := 0; i < int(n.ChildCount()); i++ {
+			walk(n.Child(i))
+		}
+	}
+	walk(root)
+	if mineNode == nil || callNode == nil {
+		t.Fatalf("test source nodes not found: mineNode=%v callNode=%v", mineNode, callNode)
+	}
+
+	imp.localConsts = map[string]*gotreesitter.Node{"marker": mineNode}
+	rule, err := imp.resolveMapSymbol(callNode, map[string]string{})
+	if err != nil {
+		t.Fatalf("resolveMapSymbol: %v", err)
+	}
+	if !reflect.DeepEqual(rule, Sym("_ext_one")) {
+		t.Fatalf("resolveMapSymbol = %#v, want Sym(%q)", rule, "_ext_one")
+	}
+	if got := imp.localConsts["marker"]; got != mineNode {
+		gotText := "<nil>"
+		if got != nil {
+			gotText = imp.nodeText(got)
+		}
+		t.Fatalf("localConsts[marker] after resolveMapSymbol = %s, want the caller's 'mine' node restored", gotText)
+	}
 }
 
 // --- A7-02: bounded JavaScript helper expansion ---
@@ -423,7 +534,13 @@ func TestImportGrammarJSRejectsRecursiveExpansion(t *testing.T) {
 			os.Exit(2)
 		}
 		msg := err.Error()
-		if !strings.Contains(msg, "expansion") && !strings.Contains(msg, "budget") && !strings.Contains(msg, "limit") {
+		// Pin the exact guard each case must hit, so the cycle check, the
+		// depth limit and the work budget cannot cover for one another.
+		wantSub := "recursive expansion"
+		if caseName == "budget" {
+			wantSub = "expansion work budget exceeded (limit 100000 visits)"
+		}
+		if !strings.Contains(msg, wantSub) {
 			fmt.Printf("A7-02 WRONG_ERROR case=%s err=%s\n", caseName, msg)
 			os.Exit(3)
 		}

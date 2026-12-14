@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// A7-37: field constants must be valid C identifiers for arbitrary field
+// Field constants must be valid C identifiers for arbitrary field
 // names, distinct fields must stay distinct, original names preserved, and
 // invalid export names must be rejected explicitly.
 func TestEmitCIdentifierValidation(t *testing.T) {
