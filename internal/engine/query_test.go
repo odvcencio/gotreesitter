@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -741,6 +742,13 @@ func TestParsePredicateUnsupportedErrors(t *testing.T) {
 	if _, err := NewQuery(`(identifier) @name (#does-not-exist? @name)`, lang); err == nil {
 		t.Fatal("expected error for unsupported predicate")
 	}
+	// A group that starts with a predicate may hold only predicates in
+	// this engine, even though C accepts a following node pattern; the
+	// message must say so rather than ask for a predicate.
+	_, err := NewQuery(`((#is? local) (number) @a)`, lang)
+	if err == nil || !strings.Contains(err.Error(), "a group that starts with a predicate may hold only predicates") {
+		t.Fatalf("((#is? local) (number) @a): err = %v, want group-starts-with-predicate message", err)
+	}
 }
 
 // TestNewQueryAcceptsBarePredicateOnlyPattern covers Finding 12: pinned C
@@ -767,6 +775,95 @@ func TestNewQueryAcceptsBarePredicateOnlyPattern(t *testing.T) {
 			t.Fatalf("NewQuery(%q) predicates: got %+v, want one predicateIs", source, q.patterns[0].predicates)
 		}
 	}
+	// Consecutive bare predicates each start their own zero-step
+	// pattern, as in C's ts_query_new loop (C/query.c:3061-3075);
+	// the grouped form does the same.
+	for _, source := range []string{
+		`(#is? local) (#is? local)`,
+		`(#is? local) (#is-not? local)`,
+		`((#is? local)) ((#is? local))`,
+	} {
+		q, err := NewQuery(source, lang)
+		if err != nil {
+			t.Fatalf("NewQuery(%q): %v", source, err)
+		}
+		if q.PatternCount() != 2 {
+			t.Fatalf("NewQuery(%q) PatternCount: got %d, want 2", source, q.PatternCount())
+		}
+		for i := range q.patterns {
+			if len(q.patterns[i].steps) != 0 || len(q.patterns[i].predicates) != 1 {
+				t.Fatalf("NewQuery(%q) patterns[%d]: steps=%d predicates=%d, want 0 steps and 1 predicate",
+					source, i, len(q.patterns[i].steps), len(q.patterns[i].predicates))
+			}
+		}
+	}
+
+	// Executing two predicate-only patterns on a small JSON tree gives
+	// twice the matches of the single-predicate query (the review
+	// measured 42 against 21 on this source).
+	blob, err := os.ReadFile("../../grammars/grammar_blobs/json.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonLang, err := LoadLanguage(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := NewParser(jsonLang).Parse([]byte(`[1, "x", {"a": 2}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	countMatches := func(source string) int {
+		q, err := NewQuery(source, jsonLang)
+		if err != nil {
+			t.Fatalf("NewQuery(%q): %v", source, err)
+		}
+		cursor := q.Exec(tree.RootNode(), tree.Language(), tree.Source())
+		count := 0
+		for {
+			if _, ok := cursor.NextMatch(); !ok {
+				break
+			}
+			count++
+		}
+		return count
+	}
+	single := countMatches(`(#is? local)`)
+	if single == 0 {
+		t.Fatal("single predicate-only query produced no matches")
+	}
+	for _, source := range []string{`(#is? local) (#is? local)`, `(#is? local) (#is-not? local)`, `((#is? local)) ((#is? local))`} {
+		if got := countMatches(source); got != 2*single {
+			t.Errorf("matches for %q: got %d, want %d (2x single %d)", source, got, 2*single, single)
+		}
+	}
+
+	// Regression guard: an ungrouped (or grouped) predicate after a
+	// pattern WITH steps still attaches to that pattern.
+	for _, source := range []string{`(identifier) @a (#eq? @a "x")`, `((identifier) @a (#eq? @a "x"))`} {
+		q, err := NewQuery(source, lang)
+		if err != nil {
+			t.Fatalf("NewQuery(%q): %v", source, err)
+		}
+		if q.PatternCount() != 1 || len(q.patterns[0].predicates) != 1 || q.patterns[0].predicates[0].kind != predicateEq {
+			t.Fatalf("NewQuery(%q): patterns=%d predicates=%+v, want 1 pattern with the predicate attached",
+				source, q.PatternCount(), q.patterns[0].predicates)
+		}
+	}
+
+	// Pinned divergence from C: C gives 3 patterns for this query
+	// (every top-level item is its own pattern), but here the older
+	// attach rule gives 2, because the ungrouped trailing predicate
+	// attaches to the preceding pattern when that pattern has steps.
+	q, err := NewQuery(`(#is? local) (number) @a (#eq? @a "1")`, lang)
+	if err != nil {
+		t.Fatalf("NewQuery pin: %v", err)
+	}
+	if q.PatternCount() != 2 {
+		t.Fatalf("pin: PatternCount: got %d, want 2 (C gives 3; trailing predicate attaches to the (number) pattern)", q.PatternCount())
+	}
+
 	// A quantifier or capture suffix would have no step to attach to.
 	for _, source := range []string{`((#is? local)) @c`, `((#is? local))+`, `(#is? local)?`} {
 		if _, err := NewQuery(source, lang); err == nil {

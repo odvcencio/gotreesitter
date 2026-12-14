@@ -26,7 +26,7 @@ func (p *queryParser) parse() error {
 		ch := p.input[p.pos]
 
 		if ch == '(' && p.pos+1 < len(p.input) && p.input[p.pos+1] == '#' {
-			if len(p.q.patterns) == 0 {
+			if len(p.q.patterns) == 0 || len(p.q.patterns[len(p.q.patterns)-1].steps) == 0 {
 				// Bare predicate-only pattern: C accepts it, emitting no
 				// step (C/query.c:2537-2540); ts_query_new then appends
 				// the pattern's DONE step.
@@ -72,14 +72,14 @@ func (p *queryParser) parse() error {
 				for {
 					p.skipWhitespaceAndComments()
 					if p.pos >= len(p.input) {
-						return fmt.Errorf("query: expected predicate in grouped predicate-only pattern at position %d", p.pos)
+						return fmt.Errorf("query: a group that starts with a predicate may hold only predicates in this engine at position %d", p.pos)
 					}
 					if p.input[p.pos] == ')' {
 						p.pos++ // consume ')'
 						break
 					}
 					if p.input[p.pos] != '(' || p.pos+1 >= len(p.input) || p.input[p.pos+1] != '#' {
-						return fmt.Errorf("query: expected predicate in grouped predicate-only pattern at position %d", p.pos)
+						return fmt.Errorf("query: a group that starts with a predicate may hold only predicates in this engine at position %d", p.pos)
 					}
 					pred, err := p.parsePredicate()
 					if err != nil {
@@ -644,6 +644,14 @@ func (p *queryParser) nameIsSupertype(name string) bool {
 // to; mirrors internal/query's zero-step suffix check
 // (internal/query/compile.go:1331-1334) for the DONE-only pattern C
 // builds (C/query.c:2537-2540).
+//
+// Rejecting a capture or quantifier after a predicate-only pattern
+// differs from C on purpose: for `((#is? local)) @c` the pinned C
+// runtime stops on an assertion when array_get indexes the first step
+// (C/query.c:2959), `((#is? local))?` stops the same way at
+// C/query.c:3007, and `((#is? local))+` does not terminate (measured
+// by the review against the pinned runtime). A clean error is
+// preferable to an abort or a hang.
 func (p *queryParser) rejectZeroStepSuffix(startByte uint32) error {
 	p.skipWhitespaceAndComments()
 	if p.pos < len(p.input) {

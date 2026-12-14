@@ -584,15 +584,22 @@ func TestCcoreKnownDifferenceDiffChangedRangesMissesBytesThatCReports(t *testing
 // HasChanges flag and byte range with C after the edit, before any
 // reparse, and fails per differing node.
 //
-// A separate root_end_sweep block below sweeps no-op and one-byte
-// replacement edits starting at or after the end of two small JSON
-// documents (one with trailing whitespace) and compares every node's
-// HasChanges flag and byte range with C, before any reparse, reusing
-// the same comparison as the padding shapes. Because the sweep spans
-// offsets inside, exactly at, and past the root's end plus lookahead,
-// it covers the C/subtree.c:715-716 boundary against the pinned C
-// runtime: a real edit at exactly that end still marks the root, a
-// no-op there does not, and any edit past it is dropped.
+// A separate root_end_sweep block below sweeps no-op, one-byte
+// replacement, insertion and deletion edits starting at or after the
+// end of three small JSON documents (one with trailing whitespace,
+// and "[1, 2] [3]   " parsed with the included range [0,6) on both
+// sides, whose root ends well before the document does, so its
+// interesting starts lie inside the document) and compares every
+// node's HasChanges flag and byte range with C, before any reparse,
+// reusing the same comparison as the padding shapes. Because the
+// sweep spans offsets inside, exactly at, and past the root's end
+// plus lookahead, it covers the C/subtree.c:715-716 boundary against
+// the pinned C runtime: a real edit at exactly that end still marks
+// the root, a no-op there does not, and any edit past it is dropped.
+// The block also records C's root HasChanges per comparison and
+// fails unless, for every input, some start has C marking the root
+// for a real edit while not marking it for the no-op at the same
+// start, so the sweep is proven to reach that boundary.
 func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 	defer ccoreRouteCertify(t)()
 
@@ -857,13 +864,47 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 	t.Run("root_end_sweep", func(t *testing.T) {
 		const langName = "json"
 		sweepInputs := []struct {
-			name string
-			src  []byte
+			name     string
+			src      []byte
+			included []g.Range
+			starts   []int
 		}{
-			{name: "json", src: []byte("[1, 2]")},
-			{name: "json_trailing_whitespace", src: []byte("[1, 2]  \n")},
+			{name: "json", src: []byte("[1, 2]"), starts: []int{5, 6, 7, 8, 9, 10}},
+			{name: "json_trailing_whitespace", src: []byte("[1, 2]  \n"), starts: []int{8, 9, 10, 11, 12, 13}},
+			{
+				name: "json_included",
+				src:  []byte("[1, 2] [3]   "),
+				// Included range [0,6) on both parsers below, as
+				// in the reviewer's json_included probe: the C
+				// root is [0,6) with lookahead 1, so start 7
+				// (inside the 13-byte document) is the
+				// end-plus-lookahead boundary.
+				included: []g.Range{{StartByte: 0, EndByte: 6, StartPoint: g.Point{}, EndPoint: g.Point{Row: 0, Column: 6}}},
+				starts:   []int{5, 6, 7, 8, 9, 10},
+			},
+		}
+		// Four shapes at every start, relative to the start: a
+		// no-op, a one-byte replacement, a one-byte insertion
+		// (old end == start, new end == start+1) and a one-byte
+		// deletion (old end == start+1, new end == start). The
+		// insertion and deletion shapes go through the general
+		// applyOverlayEditOverlap branch, not the single-byte
+		// replacement branch.
+		sweepShapes := []struct {
+			name     string
+			oldDelta int
+			newDelta int
+		}{
+			{name: "noop", oldDelta: 0, newDelta: 0},
+			{name: "one_byte_replacement", oldDelta: 1, newDelta: 1},
+			{name: "insertion", oldDelta: 0, newDelta: 1},
+			{name: "deletion", oldDelta: 1, newDelta: 0},
 		}
 		compared := 0
+		// cRootChanged[input][start][shape] is C's root HasChanges
+		// for that comparison, recorded while the sweep runs and
+		// asserted after it (see the boundary witness below).
+		cRootChanged := map[string]map[int]map[string]bool{}
 		for _, in := range sweepInputs {
 			src := in.src
 			entry := grammars.DetectLanguageByName(langName)
@@ -884,6 +925,21 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 				t.Fatal(err)
 			}
 			gp := g.NewParser(lang)
+			if len(in.included) > 0 {
+				gp.SetIncludedRanges(in.included)
+				var cRanges []sitter.Range
+				for _, r := range in.included {
+					cRanges = append(cRanges, sitter.Range{
+						StartByte:  uint(r.StartByte),
+						EndByte:    uint(r.EndByte),
+						StartPoint: sitter.Point{Row: uint(r.StartPoint.Row), Column: uint(r.StartPoint.Column)},
+						EndPoint:   sitter.Point{Row: uint(r.EndPoint.Row), Column: uint(r.EndPoint.Column)},
+					})
+				}
+				if err := cp.SetIncludedRanges(cRanges); err != nil {
+					t.Fatal(err)
+				}
+			}
 			// pointAt maps a byte offset to a point: row 0, column =
 			// offset, up to the first newline; past the end of src
 			// the column is extended on the last row by the
@@ -904,15 +960,13 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 				}
 				return row, col
 			}
-			for start := len(src) - 1; start <= len(src)+4; start++ {
-				for _, ed := range []struct {
-					name   string
-					oldEnd int
-					newEnd int
-				}{
-					{name: "noop", oldEnd: start, newEnd: start},
-					{name: "one_byte_replacement", oldEnd: start + 1, newEnd: start + 1},
-				} {
+			for _, start := range in.starts {
+				for _, shape := range sweepShapes {
+					ed := struct {
+						name   string
+						oldEnd int
+						newEnd int
+					}{name: shape.name, oldEnd: start + shape.oldDelta, newEnd: start + shape.newDelta}
 					t.Run(fmt.Sprintf("%s/start_%d_%s", in.name, start, ed.name), func(t *testing.T) {
 						sr, sc := pointAt(start)
 						er, ec := pointAt(ed.oldEnd)
@@ -953,6 +1007,19 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 						defer overlayTree.Release()
 						ct.Edit(ccoreSitterEdit(e))
 						overlayTree.Edit(gedit)
+						// Record C's root HasChanges for the boundary
+						// witness asserted after the sweep.
+						byStart := cRootChanged[in.name]
+						if byStart == nil {
+							byStart = map[int]map[string]bool{}
+							cRootChanged[in.name] = byStart
+						}
+						byShape := byStart[start]
+						if byShape == nil {
+							byShape = map[string]bool{}
+							byStart[start] = byShape
+						}
+						byShape[ed.name] = ct.RootNode().HasChanges()
 						caseName := fmt.Sprintf("%s/start_%d_%s", in.name, start, ed.name)
 						countName := fmt.Sprintf("%s-root-end-sweep/start_%d_%s", in.name, start, ed.name)
 						compareOverlayEdit(t, caseName, countName, lang, e, src, overlayTree, ct)
@@ -962,8 +1029,39 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 			}
 		}
 		ccoreRequirePositive(t, "root_end_sweep compared edits", compared)
-		if want := len(sweepInputs) * 6 * 2; compared != want {
+		want := 0
+		for _, in := range sweepInputs {
+			want += len(in.starts) * len(sweepShapes)
+		}
+		if compared != want {
 			t.Fatalf("root_end_sweep: compared %d edits, want %d", compared, want)
+		}
+		// Boundary witness: for every input, some start must have C
+		// marking the root for a real edit while not marking it for
+		// the no-op at the same start (C/subtree.c:715-716). Without
+		// such a start the sweep never reached the root's end plus
+		// lookahead, so it would pass while missing the boundary.
+		for _, in := range sweepInputs {
+			witnessed := false
+			for _, start := range in.starts {
+				byShape := cRootChanged[in.name][start]
+				noopChanged, ok := byShape["noop"]
+				if !ok || noopChanged {
+					continue
+				}
+				for _, shape := range sweepShapes {
+					if shape.name != "noop" && byShape[shape.name] {
+						witnessed = true
+						break
+					}
+				}
+				if witnessed {
+					break
+				}
+			}
+			if !witnessed {
+				t.Fatalf("root_end_sweep: %s: no start where C marks the root for a real edit but not for the no-op at the same start; the sweep did not reach the root end plus lookahead", in.name)
+			}
 		}
 	})
 }

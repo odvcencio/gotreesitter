@@ -137,7 +137,10 @@ func TestOverlayRootEditMarksAtEndPlusLookahead(t *testing.T) {
 				t.Fatal("setup: root end+lookahead is 0, want a positive bound")
 			}
 			edit := tc.edit(begin)
-			applyOverlayOpToRoot(st, overlayOp{edit: edit, includePadding: true}, false)
+			// Production always passes extendAtEndBoundary=true for the
+			// root: ensureOverlay sets it and applyOverlayOp forwards
+			// ov.extendAtEndBoundary (see tree.go).
+			applyOverlayOpToRoot(st, overlayOp{edit: edit, includePadding: true}, true)
 			if st.dirty != tc.wantDirty {
 				t.Errorf("edit start=%d oldEnd=%d newEnd=%d (endByte=%d lookahead=%d): root dirty=%t, want %t",
 					edit.StartByte, edit.OldEndByte, edit.NewEndByte,
