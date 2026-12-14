@@ -332,7 +332,9 @@ critical path:
   the heavy tier, so `TestRaceStepsRequirePasses` and
   `TestRacePackagesStepRequiresAPass` in `cmd/citestplan` pin these
   checks on every pull request; the second runs the `race_packages`
-  step with a stub `go` command in passing and failing cases.
+  step with a stub `go` command in passing and failing cases, and
+  `TestPackagesNoRaceFailsAnEmptyLane` runs the `packages_no_race`
+  step with a lane that has no packages.
   The two prefix
   patterns (`^TestEmitC` and `^TestScandiffSelf`) keep their existing
   witnesses, which name every current declaration with that prefix.

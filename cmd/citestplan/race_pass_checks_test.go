@@ -58,8 +58,8 @@ func TestRaceStepsRequirePasses(t *testing.T) {
 	} {
 		run := raceStepRun(t, wf, tc.job, tc.step)
 		for _, want := range tc.want {
-			if !strings.Contains(run, want) {
-				t.Errorf("job %s, step %q: script omits %q", tc.job, tc.step, want)
+			if !hasActiveLine(run, want) {
+				t.Errorf("job %s, step %q: no line outside a comment, and without ||, holds %q", tc.job, tc.step, want)
 			}
 		}
 	}
@@ -168,5 +168,61 @@ exit "${GTS_TEST_GO_EXIT:-0}"
 				}
 			}
 		})
+	}
+}
+
+// hasActiveLine reports whether a line of the script holds want before any
+// comment and has no ||, so a check that is commented out or followed by
+// || true does not count.
+func hasActiveLine(run, want string) bool {
+	for _, line := range strings.Split(run, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		if i := strings.Index(line, " #"); i >= 0 {
+			line = line[:i]
+		}
+		if strings.Contains(line, want) && !strings.Contains(line, "||") {
+			return true
+		}
+	}
+	return false
+}
+
+// TestPackagesNoRaceFailsAnEmptyLane runs the packages_no_race step with a
+// stub go command that lists no package for one lane. The step must still
+// run the lanes after it, then fail and name the empty lane.
+func TestPackagesNoRaceFailsAnEmptyLane(t *testing.T) {
+	wf := readGateWorkflow(t)
+	script := raceStepRun(t, wf, "packages_no_race", "Package tests without the race detector")
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	stub := "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\n" +
+		"if [ \"$1\" = run ]; then [ \"$4\" = empty ] || echo \"example.org/p/$4\"; exit 0; fi\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"), "CALLS=" + calls,
+		"LANES=a empty c", "GRAMMARGEN_SKIP=x"}
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("a lane without packages must fail the step:\n%s", out)
+	}
+	for _, want := range []string{"::error::lane empty has no packages", "::error::lanes failed: empty (no packages)"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output omits %q:\n%s", want, out)
+		}
+	}
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(log), "test example.org/p/c -count=1") {
+		t.Errorf("the lane after the empty one must still run:\n%s", log)
+	}
+	if strings.Contains(string(log), "test -count=1") {
+		t.Errorf("the empty lane must not run go test:\n%s", log)
 	}
 }
