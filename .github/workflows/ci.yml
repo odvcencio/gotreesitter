@@ -216,6 +216,7 @@ jobs:
         if: matrix.part == 'guards'
         run: |
           bash cgo_harness/docker/run_grammargen_c_parity.sh --self-test
+          bash cgo_harness/docker/scandiff.sh --self-test
           bash cgo_harness/docker/run_grammargen_focus_targets.sh --self-test
 
       - name: 32-bit unsigned bounds (GOARCH=386)
@@ -2430,6 +2431,15 @@ jobs:
         run: |
           bash cgo_harness/docker/run_parity_in_docker.sh --build-only
 
+      - name: Scanner differential smoke (TestScannerDiff)
+        if: matrix.shard == 'smoke'
+        run: |
+          set -euo pipefail
+          bash cgo_harness/docker/run_parity_in_docker.sh \
+            --no-build --label ci-scandiff-smoke \
+            --memory 4g --gomemlimit 3GiB --cpus 1 --wall-timeout 20m \
+            -- "bash /workspace/cgo_harness/docker/scandiff.sh python 20000 1"
+
       - name: Verify report Lua predicates
         if: matrix.shard == 'misc'
         run: |
@@ -2444,6 +2454,36 @@ jobs:
             --wall-timeout 10m \
             -- "cd /workspace/cgo_harness && GOWORK=off go test ./cmd/parse_gap_report ./internal/parsegap ./cmd/gts_mismatch -tags treesitter_c_parity -race -count=1 -v -timeout=9m" 2>&1 | tee "$log"
           python3 .github/scripts/require_test_passes.py --text "$log" TestLuaHighlightPredicatesMatchProduction TestLuaMatchAbsentAndQuantifiedCapturesMatchProduction TestValidateResolvedEditD8ErrorSplit TestValidateResolvedEditD8ErrorStepLeadingNewline TestRenderSummaryUsesRequestedLanguageOrder TestRenderSummaryReportsCleanAndErrorRatiosSeparately TestPairedModeRatios TestNoopEditRowsExcludeSetupHotShapes TestIncMinFinalReportErrReuseKnownCleanErrorDigestDoesNotForceErrReuse
+
+      - name: Perf-scan full-span classification unit tests
+        if: matrix.shard == 'witnesses'
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/perf-scan-classification-unit.log"
+          bash cgo_harness/docker/run_parity_in_docker.sh \
+            --no-build \
+            --label ci-perf-scan-classification-unit \
+            --memory 4g \
+            --gomemlimit 3GiB \
+            --cpus 1 \
+            --wall-timeout 10m \
+            -- "cd /workspace/cgo_harness && GOWORK=off go test . -tags 'treesitter_c_parity treesitter_c_perfscan' -run '^(TestPerfScanFullParseClassificationUnit|TestPerfScanFullSpanReasonStatesLeadingPaddingRule|TestPerfScanFullSpanReasonAllowsPaddingOnlyStart)$' -count=1 -v -timeout=8m" 2>&1 | tee "$log"
+          python3 .github/scripts/require_test_passes.py --text "$log" TestPerfScanFullParseClassificationUnit TestPerfScanFullSpanReasonStatesLeadingPaddingRule TestPerfScanFullSpanReasonAllowsPaddingOnlyStart
+
+      - name: Scanner differential self-tests
+        if: matrix.shard == 'witnesses'
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/scandiff-self-tests.log"
+          bash cgo_harness/docker/run_parity_in_docker.sh \
+            --no-build \
+            --label ci-scandiff-self-tests \
+            --memory 4g \
+            --gomemlimit 3GiB \
+            --cpus 1 \
+            --wall-timeout 10m \
+            -- "cd /workspace/cgo_harness && GOWORK=off go test . -tags 'cgo treesitter_c_parity' -run '^TestScandiffSelf' -count=1 -v -timeout=8m" 2>&1 | tee "$log"
+          python3 .github/scripts/require_test_passes.py --text "$log" TestScandiffSelfLength TestScandiffSelfBufferKept TestScandiffSelfReplayHistory TestScandiffSelfEmptyRunFails TestScandiffSelfCrashGate TestScandiffSelfCrashKeepsHistoriesEqual TestScandiffSelfCrashBuffers TestScandiffSelfDamagedCallsHaveTheirOwnPayload TestScandiffSelfSameRunWithAndWithoutOutput TestScandiffSelfReproducerVerified TestScandiffSelfReproducerHistory TestScandiffSelfRowsDerived TestScandiffSelfRangeCalls TestScandiffSelfCategories TestScandiffSelfSignature TestScandiffSelfGcov TestScandiffSelfEvidenceWriteFails TestScandiffSelfWatchdogWrite TestScandiffSelfMutantsGated TestScandiffSelfResetFails TestScandiffSelfNativeRejection TestScandiffSelfReplayMask TestScandiffSelfRangeCategories TestScandiffSelfDiagnostics TestScandiffSelfBufferAcrossParses TestScandiffSelfZeroBranches TestScandiffSelfPinnedCmakeInitializesPayload TestScandiffSelfForgedDeserializeCrash TestScandiffSelfReachableDeserializeCrash
 
       - name: CGo Parity Smoke Gate
         if: matrix.shard == 'smoke'
@@ -2490,8 +2530,8 @@ jobs:
           bash cgo_harness/docker/run_parity_in_docker.sh \
             --no-build --label ci-docker-parity-contracts \
             --memory 4g --gomemlimit 3GiB --cpus 1 --wall-timeout 10m \
-            -- "cd /workspace/cgo_harness && GOWORK=off go test . -tags docker_parity -run '^(TestParityRunRegexForChildAnchorsEachComponent|TestDockerParityRequiredLeafEvidence|TestDockerParityUsesHostIdentity|TestDockerParityNoRepositoryWideOwnershipRepair|TestDockerParityCacheHomeRejectsUntrustedRoot|TestDockerParityRunTestSingleContainerNoOwnershipRepair|TestPrepareDockerCacheHomeNoFollowCreation|TestDockerParityCacheHomeCreatesOnlyUsedSubdirs|TestDockerParityOrchestratorSourceContracts)$' -count=1 -v -timeout=8m" 2>&1 | tee "$log"
-          python3 .github/scripts/require_test_passes.py --text "$log" TestParityRunRegexForChildAnchorsEachComponent TestDockerParityRequiredLeafEvidence TestDockerParityUsesHostIdentity TestDockerParityNoRepositoryWideOwnershipRepair TestDockerParityCacheHomeRejectsUntrustedRoot TestDockerParityRunTestSingleContainerNoOwnershipRepair TestPrepareDockerCacheHomeNoFollowCreation TestDockerParityCacheHomeCreatesOnlyUsedSubdirs TestDockerParityOrchestratorSourceContracts
+            -- "cd /workspace/cgo_harness && GOWORK=off go test . -tags docker_parity -run '^(TestParityRunRegexForChildAnchorsEachComponent|TestDockerParityRequiredLeafEvidence|TestDockerParityUsesHostIdentity|TestDockerParityNoRepositoryWideOwnershipRepair|TestDockerParityCacheHomeRejectsUntrustedRoot|TestDockerParityRunTestSingleContainerNoOwnershipRepair|TestPrepareDockerCacheHomeNoFollowCreation|TestDockerParityCacheHomeCreatesOnlyUsedSubdirs|TestDockerParityOrchestratorSourceContracts|TestExecDockerCallCountCheckerSelfTest)$' -count=1 -v -timeout=8m" 2>&1 | tee "$log"
+          python3 .github/scripts/require_test_passes.py --text "$log" TestParityRunRegexForChildAnchorsEachComponent TestDockerParityRequiredLeafEvidence TestDockerParityUsesHostIdentity TestDockerParityNoRepositoryWideOwnershipRepair TestDockerParityCacheHomeRejectsUntrustedRoot TestDockerParityRunTestSingleContainerNoOwnershipRepair TestPrepareDockerCacheHomeNoFollowCreation TestDockerParityCacheHomeCreatesOnlyUsedSubdirs TestDockerParityOrchestratorSourceContracts TestExecDockerCallCountCheckerSelfTest
 
       - name: JavaScript and TypeScript contextual lookahead against locked C
         if: matrix.shard == 'smoke'
@@ -2884,8 +2924,8 @@ jobs:
             --goflags -p=1 \
             --test-parallel 1 \
             --timeout 30m \
-            --run '^TestParityIncrementalParse$|^TestParityGLRCanaryGo$|^TestParityGLRCanarySet$|^TestParityGLRCapPressureTopLanguages$|^TestParityGateCoverageRatchet$|^TestParityGateRequiredModeRatchet$|^TestIssue454DiffIncrementalLockedC$' 2>&1 | tee "$RUNNER_TEMP/parity-cgo-exhaustive-incremental.log"
-          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/parity-cgo-exhaustive-incremental.log" TestParityGateRequiredModeRatchet
+            --run '^TestParityIncrementalParse$|^TestParityGLRCanaryGo$|^TestParityGLRCanarySet$|^TestParityGLRCapPressureTopLanguages$|^TestParityGateCoverageRatchet$|^TestParityGateRequiredModeRatchet$|^TestIssue454DiffIncrementalLockedC$|^TestGraduatedCHandlesIssue454Edits$' 2>&1 | tee "$RUNNER_TEMP/parity-cgo-exhaustive-incremental.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/parity-cgo-exhaustive-incremental.log" TestParityGateRequiredModeRatchet TestGraduatedCHandlesIssue454Edits
 
       - name: CGo Structural Parity Exhaustive (Corpus)
         if: ${{ !cancelled() }}

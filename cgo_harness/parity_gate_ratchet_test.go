@@ -44,6 +44,7 @@ var javascriptParityRegressionCITests = []string{
 func TestParityGateCoverageRatchet(t *testing.T) {
 	assertJavaScriptRegressionWorkflowCoverage(t)
 	assertRequiredBuildFreshness(t)
+	assertScannerDiffWiring(t)
 
 	if got := len(curatedStructuralLanguages); got < minCuratedStructuralLanguages {
 		t.Fatalf("curatedStructuralLanguages shrank: got=%d min=%d", got, minCuratedStructuralLanguages)
@@ -99,6 +100,29 @@ func assertRequiredBuildFreshness(t *testing.T) {
 	} {
 		if !strings.Contains(build, required) {
 			t.Errorf("CI build aggregate is missing required gate contract %q", required)
+		}
+	}
+}
+
+func assertScannerDiffWiring(t *testing.T) {
+	t.Helper()
+
+	workflow, err := os.ReadFile("../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatalf("read CI workflow: %v", err)
+	}
+	block := workflowJobBlock(string(workflow), "parity-cgo")
+	if block == "" {
+		t.Fatal("CI workflow is missing the parity-cgo job")
+	}
+
+	for _, required := range []string{
+		"cgo_harness/docker/scandiff.sh python 20000 1",
+		"-run '^TestScandiffSelf'",
+		"require_test_passes.py --text \"$log\" TestScandiffSelfLength",
+	} {
+		if !strings.Contains(block, required) {
+			t.Errorf("CI parity-cgo job is missing required scanner gate contract %q", required)
 		}
 	}
 }

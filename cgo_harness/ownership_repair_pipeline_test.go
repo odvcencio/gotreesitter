@@ -4,8 +4,12 @@ package cgoharness
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -304,10 +308,12 @@ func TestDockerParityOrchestratorSourceContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	dockerCallSites := strings.Count(src, `exec.Command("docker"`) +
-		strings.Count(src, `exec.CommandContext(ctx, "docker"`)
+	dockerCallSites, err := countExecDockerCalls("docker_orchestrator_test.go", raw)
+	if err != nil {
+		t.Fatalf("count exec docker calls in docker_orchestrator_test.go: %v", err)
+	}
 	if dockerCallSites != 1 {
-		t.Errorf("docker_orchestrator_test.go contains %d exec.Command(\"docker\"...)/exec.CommandContext(ctx, \"docker\"...) call sites, want exactly 1 (inside runDockerCmd)", dockerCallSites)
+		t.Errorf("docker_orchestrator_test.go contains %d exec.Command(\"docker\"...)/exec.CommandContext(..., \"docker\"...) call sites, want exactly 1 (inside runDockerCmd)", dockerCallSites)
 	}
 	start := strings.Index(src, "func prepareDockerCacheHome")
 	end := strings.Index(src, "func checkDockerCacheDir")
@@ -325,6 +331,13 @@ func TestDockerParityOrchestratorSourceContracts(t *testing.T) {
 	linuxRaw, err := os.ReadFile("docker_cache_home_nofollow_linux_test.go")
 	if err != nil {
 		t.Fatal(err)
+	}
+	linuxDockerCallSites, err := countExecDockerCalls("docker_cache_home_nofollow_linux_test.go", linuxRaw)
+	if err != nil {
+		t.Fatalf("count exec docker calls in docker_cache_home_nofollow_linux_test.go: %v", err)
+	}
+	if linuxDockerCallSites != 0 {
+		t.Errorf("docker_cache_home_nofollow_linux_test.go contains %d exec.Command(\"docker\"...)/exec.CommandContext(..., \"docker\"...) call sites, want 0", linuxDockerCallSites)
 	}
 	linuxSrc := string(linuxRaw)
 	if !strings.Contains(linuxSrc, "docker_parity && linux") {
@@ -345,6 +358,13 @@ func TestDockerParityOrchestratorSourceContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	otherDockerCallSites, err := countExecDockerCalls("docker_cache_home_nofollow_other_test.go", otherRaw)
+	if err != nil {
+		t.Fatalf("count exec docker calls in docker_cache_home_nofollow_other_test.go: %v", err)
+	}
+	if otherDockerCallSites != 0 {
+		t.Errorf("docker_cache_home_nofollow_other_test.go contains %d exec.Command(\"docker\"...)/exec.CommandContext(..., \"docker\"...) call sites, want 0", otherDockerCallSites)
+	}
 	otherSrc := string(otherRaw)
 	if !strings.Contains(otherSrc, "docker_parity && !linux") {
 		t.Errorf("docker_cache_home_nofollow_other_test.go lacks build constraint docker_parity && !linux")
@@ -359,5 +379,95 @@ func TestDockerParityOrchestratorSourceContracts(t *testing.T) {
 	}
 	if strings.Contains(otherSection, "os.MkdirAll(") {
 		t.Errorf("portable mkdirAllDockerCacheHomeNoFollow still uses os.MkdirAll( which follows symlinks:\n%s", otherSection)
+	}
+}
+
+// countExecDockerCalls counts calls to exec.Command and
+// exec.CommandContext whose program argument is the string literal
+// "docker". The context argument of CommandContext is not inspected,
+// so any context expression counts. Aliased imports, dot imports, a
+// stored exec.Command value, and a non-literal program name are not
+// counted.
+func countExecDockerCalls(filename string, src []byte) (int, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), filename, src, 0)
+	if err != nil {
+		return 0, fmt.Errorf("parse %s: %w", filename, err)
+	}
+	count := 0
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		ident, ok := sel.X.(*ast.Ident)
+		if !ok || ident.Name != "exec" {
+			return true
+		}
+		var argIndex int
+		switch sel.Sel.Name {
+		case "Command":
+			argIndex = 0
+		case "CommandContext":
+			argIndex = 1
+		default:
+			return true
+		}
+		if len(call.Args) <= argIndex {
+			return true
+		}
+		lit, ok := call.Args[argIndex].(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		program, unquoteErr := strconv.Unquote(lit.Value)
+		if unquoteErr != nil || program != "docker" {
+			return true
+		}
+		count++
+		return true
+	})
+	return count, nil
+}
+
+// TestExecDockerCallCountCheckerSelfTest proves countExecDockerCalls
+// counts a call whose program is the literal "docker" for both exec
+// builders, whatever context expression or formatting is used, and
+// ignores other programs, non-literal program names, calls with too
+// few arguments, and text that appears only in a comment.
+func TestExecDockerCallCountCheckerSelfTest(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+		want int
+	}{
+		{"Command docker", "package p\nfunc f() { _ = exec.Command(\"docker\", args...) }\n", 1},
+		{"CommandContext plain context", "package p\nfunc f() { _ = exec.CommandContext(ctx, \"docker\") }\n", 1},
+		{"CommandContext Background call", "package p\nfunc f() { _ = exec.CommandContext(context.Background(), \"docker\") }\n", 1},
+		{"CommandContext selector context", "package p\nfunc f() { _ = exec.CommandContext(r.ctx, \"docker\") }\n", 1},
+		{"CommandContext renamed context odd spacing", "package p\nfunc f() { _ = exec.CommandContext(\n\t\tmyCtx,\n\t\t\"docker\",\n\t) }\n", 1},
+		{"Command other program", "package p\nfunc f() { _ = exec.Command(\"git\", \"status\") }\n", 0},
+		{"CommandContext other program", "package p\nfunc f() { _ = exec.CommandContext(ctx, \"podman\") }\n", 0},
+		{"CommandContext non-literal program", "package p\nfunc f() { _ = exec.CommandContext(ctx, prog) }\n", 0},
+		{"Command concatenated program", "package p\nfunc f() { _ = exec.Command(\"doc\"+\"ker\") }\n", 0},
+		{"Command no program argument", "package p\nfunc f() { _ = exec.Command(); _ = exec.CommandContext(ctx) }\n", 0},
+		{"pattern only in comment", "package p\n// exec.Command(\"docker\")\nfunc f() {}\n", 0},
+		{"combined docker calls", "package p\nfunc f() { _ = exec.Command(\"docker\", args...); _ = exec.CommandContext(ctx, \"docker\"); _ = exec.CommandContext(context.Background(), \"docker\"); _ = exec.CommandContext(r.ctx, \"docker\"); _ = exec.Command(\"git\", \"status\") }\n", 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := countExecDockerCalls(tc.name+".go", []byte(tc.src))
+			if err != nil {
+				t.Fatalf("countExecDockerCalls(%q) error: %v", tc.name, err)
+			}
+			if got != tc.want {
+				t.Errorf("countExecDockerCalls(%q) = %d, want %d", tc.name, got, tc.want)
+			}
+		})
+	}
+	if _, err := countExecDockerCalls("bad.go", []byte("package p\nfunc f( {\n")); err == nil {
+		t.Fatal("countExecDockerCalls(malformed source) succeeded, want parse error")
 	}
 }

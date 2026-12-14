@@ -853,3 +853,62 @@ func TestComputeParityParseFailureIsNotCompared(t *testing.T) {
 		t.Fatalf("validate(true) err = %v, want zero completed comparisons (snapshot %+v)", err, cov.snapshot())
 	}
 }
+
+// TestGoCleanMatchesCRootRequiresEqualRootStart checks that a clean Go tree
+// whose root starts after leading padding is only clean when the C root
+// starts at the same byte. Pinned C starts its root after the padding its
+// lexer skipped (C/tree.c:55-56), so a padded JavaScript input has both
+// roots at byte 1, while a bare input has its C root at byte 0.
+func TestGoCleanMatchesCRootRequiresEqualRootStart(t *testing.T) {
+	t.Chdir("../..")
+	r, err := runnerForLanguage("javascript", registryEntries(), map[string]*runner{}, 0)
+	if err != nil {
+		t.Fatalf("runnerForLanguage(javascript): %v", err)
+	}
+	defer r.close()
+
+	padded := []byte("\nvar x = 1;\n")
+	bare := []byte("var x = 1;\n")
+
+	goTree, err := parseGo(r, padded)
+	if err != nil || goTree == nil || goTree.RootNode() == nil {
+		t.Fatalf("precondition: Go parse of %q failed: %v", padded, err)
+	}
+	defer goTree.Release()
+
+	cPaddedTree := r.c.Parse(padded, nil)
+	if cPaddedTree == nil || cPaddedTree.RootNode() == nil {
+		t.Fatal("precondition: C parse of padded input returned nil")
+	}
+	defer cPaddedTree.Close()
+	cBareTree := r.c.Parse(bare, nil)
+	if cBareTree == nil || cBareTree.RootNode() == nil {
+		t.Fatal("precondition: C parse of bare input returned nil")
+	}
+	defer cBareTree.Close()
+
+	cPadded := cPaddedTree.RootNode()
+	cBare := cBareTree.RootNode()
+	if got := goTree.RootNode().StartByte(); got != 1 {
+		t.Fatalf("precondition: Go root starts at %d, want 1", got)
+	}
+	if got := uint32(cPadded.StartByte()); got != 1 {
+		t.Fatalf("precondition: C padded root starts at %d, want 1", got)
+	}
+	if got := uint32(cBare.StartByte()); got != 0 {
+		t.Fatalf("precondition: C bare root starts at %d, want 0", got)
+	}
+	if !goCleanMatchesCRoot(goTree, padded, cPadded) {
+		t.Fatal("goCleanMatchesCRoot with matching C root = false, want true")
+	}
+	if goCleanMatchesCRoot(goTree, padded, cBare) {
+		t.Fatal("goCleanMatchesCRoot with C root at a different start = true, want false")
+	}
+
+	// Through computeParity the same padded input is clean: it parses the
+	// C tree from the padded source, so both roots start at byte 1.
+	summary := computeParity(r, padded, nil, true)
+	if !summary.Clean {
+		t.Fatalf("computeParity(padded) Clean = false, want true (summary %+v)", summary)
+	}
+}
