@@ -6,6 +6,7 @@ package grammargen
 func GoGrammar() *Grammar {
 	g := goUpstreamGrammar(false)
 	applyGoMethodTypeParameters(g)
+	applyGoNewExpressionArguments(g)
 	applyGoConstGroupTerminators(g, goTerminator(false))
 	return g
 }
@@ -2727,13 +2728,26 @@ func goUpstreamCoreGrammar() *Grammar {
 }
 
 // GoCoreGrammar builds Go's canonical owned grammar: the pinned upstream grammar
-// text plus method type parameter and const group overlays, with no external
+// text plus the source overlays in docs/grammar-ownership.md, with no external
 // token and internal/tablebuild enabled.
 func GoCoreGrammar() *Grammar {
 	g := goUpstreamCoreGrammar()
 	applyGoMethodTypeParameters(g)
+	applyGoNewExpressionArguments(g)
 	applyGoConstGroupTerminators(g, goTerminator(true))
 	return g
+}
+
+// Go 1.26 allows new to point at the value of an expression. Prefer the
+// type reading of ambiguous arguments such as T and pkg.T, as in
+// tree-sitter/tree-sitter-go#202. The grammar shares this list with make.
+func applyGoNewExpressionArguments(g *Grammar) {
+	first := Choice(PrecDynamic(2, Sym("_type")), Sym("_expression"))
+	g.Define("special_argument_list", Seq(
+		Str("("),
+		Optional(Seq(first, Repeat(Seq(Str(","), Sym("_expression"))), Optional(Str(",")))),
+		Str(")"),
+	))
 }
 
 func applyGoConstGroupTerminators(g *Grammar, terminator *Rule) {

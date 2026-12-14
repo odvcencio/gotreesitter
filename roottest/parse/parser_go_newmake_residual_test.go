@@ -33,11 +33,7 @@ type newMakeCorpusEntry struct {
 //   - base: bare-identifier forms fixed by PR #384 (`new(T)`).
 //   - composite: unambiguous composite types already correct pre-#384; kept as
 //     regression controls (the retag must never disturb them).
-//   - invalid-error: invalid Go (`new(a.b.C)`, `new(&T)`) where the C oracle
-//     drives strict type-context ERROR recovery. The shipped blob is built from
-//     upstream's grammar text and recovers the same way; the tree must carry an
-//     error (cgo_harness TestGoNewMakeResidualParity compares it with C). The
-//     earlier blob kept a clean expression parse here.
+//   - expression: Go 1.26 permits values that cannot be parsed as types.
 var goNewMakeDiffCorpus = []newMakeCorpusEntry{
 	// fixed-residual (this change)
 	{"new(pkg.Type)", "(qualified_type (package_identifier) (type_identifier))", true, "fixed-residual"},
@@ -70,9 +66,12 @@ var goNewMakeDiffCorpus = []newMakeCorpusEntry{
 	{"new([3]T)", "(array_type (int_literal) (type_identifier))", true, "composite"},
 	{"new(pkg.Type[int])", "(generic_type (qualified_type (package_identifier) (type_identifier)) (type_arguments (type_elem (type_identifier))))", true, "composite"},
 	{"make([]pkg.Type, 0)", "(slice_type (qualified_type (package_identifier) (type_identifier)))", true, "composite"},
-	// invalid-error (the tree has an error, as in the C oracle)
-	{"new(a.b.C)", "", true, "invalid-error"},
-	{"new(&T)", "", true, "invalid-error"},
+	// Go 1.26 expressions
+	{"new(a.b.C)", "(selector_expression (selector_expression (identifier) (field_identifier)) (field_identifier))", true, "expression"},
+	{"new(&T)", "(unary_expression (identifier))", true, "expression"},
+	{"new(42)", "(int_literal)", true, "expression"},
+	// A missing operand must still produce an error.
+	{"new(x +)", "", true, "invalid-error"},
 }
 
 // TestParseGoNewMakeTypeArgumentDiffCorpus is the durable scorecard for the Go

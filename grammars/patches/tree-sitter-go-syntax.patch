@@ -1,5 +1,4 @@
 diff --git a/grammar.js b/grammar.js
-index 3648f02..6b2b253 100644
 --- a/grammar.js
 +++ b/grammar.js
 @@ -178,7 +178,8 @@ module.exports = grammar({
@@ -12,3 +11,12 @@ index 3648f02..6b2b253 100644
            ')',
          ),
        ),
+@@ -709,7 +710,7 @@ module.exports = grammar({
+     special_argument_list: $ => seq(
+       '(',
+       optional(seq(
+-        $._type,
++        choice(prec.dynamic(2, $._type), $._expression),
+         repeat(seq(',', $._expression)),
+         optional(','),
+       )),

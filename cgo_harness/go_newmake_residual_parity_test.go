@@ -60,8 +60,6 @@ func TestGoNewMakeResidualParity(t *testing.T) {
 	cLang := loadCanonicalGoCLanguage(t)
 	goLang := grammars.GoLanguage()
 
-	// Every form here is VALID Go whose leading new()/make() argument the C
-	// oracle parses as a type. The invalid forms follow in invalidForms.
 	forms := []string{
 		// Newly fixed residual forms.
 		"new(pkg.Type)",
@@ -86,52 +84,46 @@ func TestGoNewMakeResidualParity(t *testing.T) {
 		"new(*chan T)",
 		"new(struct{})",
 		"new(pkg.Type[int])",
+		// Go 1.26 expressions and a missing operand for error recovery.
+		"new(a.b.C)",
+		"new(&T)",
+		"new(42)",
+		"new(x + 1)",
+		"new(f())",
+		"new(S{X: 1})",
+		"new(x +)",
 		// Composite-literal disambiguation guards.
 		"Pattern{}",
 		"&Pattern{}",
 		"[]T{{X: 1}}",
 		"map[K]V{k: v}",
 	}
-	// Invalid Go: strict type-context ERROR recovery. The default route equals
-	// the C oracle. The older engine, which parses without the candidate route,
-	// differs from it on new(a.b.C) with the shipped tables.
-	invalidForms := []string{"new(a.b.C)", "new(&T)"}
 
 	cParser := sitter.NewParser()
 	defer cParser.Close()
 	if err := cParser.SetLanguage(cLang); err != nil {
 		t.Fatalf("set C language: %v", err)
 	}
-	for _, candidate := range []bool{false, true} {
-		t.Run(fmt.Sprintf("candidate=%t", candidate), func(t *testing.T) {
-			goParser := gts.NewParser(goLang)
+	goParser := gts.NewParser(goLang)
+	for _, form := range forms {
+		t.Run(form, func(t *testing.T) {
+			src := []byte("package p\n\nfunc f() {\n\t_ = " + form + "\n}\n")
 
-			routeForms := forms
-			if candidate {
-				routeForms = append(append([]string(nil), forms...), invalidForms...)
+			cTree := cParser.Parse(src, nil)
+			defer cTree.Close()
+			var cb strings.Builder
+			nmCSExpr(cTree.RootNode(), src, &cb, 0, "")
+
+			goTree, err := goParser.Parse(src)
+			if err != nil {
+				t.Fatalf("go parse: %v", err)
 			}
-			for _, form := range routeForms {
-				t.Run(form, func(t *testing.T) {
-					src := []byte("package p\n\nfunc f() {\n\t_ = " + form + "\n}\n")
+			defer goTree.Release()
+			var gb strings.Builder
+			nmGoSExpr(goTree.RootNode(), goLang, src, &gb, 0, "")
 
-					cTree := cParser.Parse(src, nil)
-					defer cTree.Close()
-					var cb strings.Builder
-					nmCSExpr(cTree.RootNode(), src, &cb, 0, "")
-
-					goTree, err := goParser.Parse(src)
-					if err != nil {
-						t.Fatalf("go parse: %v", err)
-					}
-					defer goTree.Release()
-					_ = candidate
-					var gb strings.Builder
-					nmGoSExpr(goTree.RootNode(), goLang, src, &gb, 0, "")
-
-					if cb.String() != gb.String() {
-						t.Fatalf("PARITY MISMATCH for %q\n=== C ORACLE ===\n%s\n=== GOTREESITTER ===\n%s", form, cb.String(), gb.String())
-					}
-				})
+			if cb.String() != gb.String() {
+				t.Fatalf("PARITY MISMATCH for %q\n=== C ORACLE ===\n%s\n=== GOTREESITTER ===\n%s", form, cb.String(), gb.String())
 			}
 		})
 	}
