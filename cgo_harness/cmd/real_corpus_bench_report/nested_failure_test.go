@@ -34,6 +34,15 @@ func TestNestedBenchmarkFailureNamesOnlyLanguage(t *testing.T) {
 	if got := r.Languages[0].Readiness; got != readinessBenchmarkRunAborted {
 		t.Fatalf("cpp readiness=%q, want %q (languages=%#v failures=%#v)", got, readinessBenchmarkRunAborted, r.Languages, r.Failures)
 	}
+	aborted := 0
+	for _, failure := range r.Failures {
+		if failure.Language == "cpp" && failure.Kind == readinessBenchmarkRunAborted {
+			aborted++
+		}
+	}
+	if aborted != 1 {
+		t.Fatalf("cpp run-aborted failures=%d, want exactly 1 (failures=%#v)", aborted, r.Failures)
+	}
 }
 
 // RF-2063a item 2: exit code 1 with no FAIL line naming a language

@@ -30,3 +30,24 @@ func TestBuildSummaryRendersIncidentAndDelayAsCodeSpans(t *testing.T) {
 		t.Fatalf("markdown link/image rendered outside a code span:\n%s", out)
 	}
 }
+
+func TestBuildSummaryRendersEmptyIncidentAsMissing(t *testing.T) {
+	input := validationInput{
+		Version:           "v1.0.0",
+		CandidateSHA:      strings.Repeat("a", 40),
+		ReleaseKind:       "urgent-patch",
+		ReceiptURI:        "hypha-receipt:2026-08-01:release-1",
+		Incident:          "",
+		WhyWaitingIsWorse: "",
+	}
+	out := buildSummary(input, time.Unix(0, 0).UTC(), time.Time{}, false, 0, policyFacts{}, receiptEvidence{Reason: receiptReasonMalformedID})
+	if !strings.Contains(out, "- Incident: `missing`\n") {
+		t.Fatalf("empty incident line does not render as `missing`:\n%s", out)
+	}
+	if !strings.Contains(out, "- Delay rationale: `missing`\n") {
+		t.Fatalf("empty delay rationale line does not render as `missing`:\n%s", out)
+	}
+	if strings.Contains(out, "- Incident: ``") {
+		t.Fatalf("empty incident rendered as two backticks:\n%s", out)
+	}
+}

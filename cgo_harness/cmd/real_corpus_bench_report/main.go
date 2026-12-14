@@ -18,7 +18,7 @@ import (
 var (
 	benchmarkSuffixRE          = regexp.MustCompile(`-\d+$`)
 	benchmarkRunRE             = regexp.MustCompile(`^BenchmarkParityRealCorpusParse(Full|IncrementalSingleByteEdit|IncrementalNoEdit)/([^/\s]+)(?:/|\s|$)`)
-	benchmarkFailureRE         = regexp.MustCompile(`^--- FAIL: BenchmarkParityRealCorpusParse(?:Full|IncrementalSingleByteEdit|IncrementalNoEdit)/([^/\s]+)`)
+	benchmarkFailureRE         = regexp.MustCompile(`^--- FAIL: BenchmarkParityRealCorpusParse(Full|IncrementalSingleByteEdit|IncrementalNoEdit)/([^/\s]+)`)
 	structuralParityMismatchRE = regexp.MustCompile(`structural parity mismatch before benchmark for ([^/\s:]+)/([^:\s]+):\s*(.*)$`)
 	knownMismatchRE            = regexp.MustCompile(`known mismatch:\s*(.*)$`)
 	gotreesitterTruncatedRE    = regexp.MustCompile(`gotreesitter full ([^/\s:]+)/([^:\s]+) truncated:\s*(.*)$`)
@@ -708,6 +708,7 @@ func parseFailureFileAndRunLanguages(path string) ([]failureSummary, []string, e
 	lineNo := 0
 	currentSuite := ""
 	currentLanguage := ""
+	reportedAborted := map[string]bool{}
 	siblingExitCode := siblingMetadataExitCode(path)
 	runLanguages := map[string]bool{}
 	for _, language := range siblingMetadataLanguages(path) {
@@ -724,11 +725,13 @@ func parseFailureFileAndRunLanguages(path string) ([]failureSummary, []string, e
 		}
 		if m := benchmarkFailureRE.FindStringSubmatch(line); m != nil {
 			currentSuite = ""
-			currentLanguage = m[1]
-			runLanguages[m[1]] = true
-			if siblingExitCode == 1 {
+			currentLanguage = m[2]
+			runLanguages[m[2]] = true
+			abortKey := m[1] + "\x00" + m[2]
+			if siblingExitCode == 1 && !reportedAborted[abortKey] {
+				reportedAborted[abortKey] = true
 				failures = append(failures, failureSummary{
-					Language: m[1],
+					Language: m[2],
 					Kind:     readinessBenchmarkRunAborted,
 					Detail:   "exit code 1: " + line,
 					Source:   fmt.Sprintf("%s:%d", path, lineNo),

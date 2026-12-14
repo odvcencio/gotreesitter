@@ -72,3 +72,87 @@ func TestValidateExtractedWitnessesRequiresCommittedSource(t *testing.T) {
 		}
 	})
 }
+
+func TestValidateExtractedWitnessesRejectsGitRebaseSourceOutsideT(t *testing.T) {
+	source := "cat >todo <<-EOF &&\n\tpick $(git log -1 --format=%h J) # J\n\tfixup $(git log -1 --format=%h update-refs) # fixup! J # empty\n\tupdate-ref refs/heads/topic\n\tEOF\n"
+	snips := FileSnippets("git_rebase", "t/t3404-rebase-interactive.sh", []byte(source))
+	if len(snips) != 1 {
+		t.Fatalf("expected 1 git_rebase snippet, got %d (%+v)", len(snips), snips)
+	}
+	content := string(NormalizeSnippetBytes(snips[0].Content))
+	sum := sha256.Sum256([]byte(content))
+	matches := func(rel string) bool { return true }
+
+	setup := func(t *testing.T, sourcePath string) (string, string) {
+		t.Helper()
+		root, _, _ := makeSourceRepo(t)
+		sourceWrite(t, filepath.Join(root, "t", "t3404-rebase-interactive.sh"), source)
+		sourceWrite(t, filepath.Join(root, "scripts", "t9999-rebase-outside.sh"), source)
+		commit := sourceCommitAll(t, root, "add rebase sources")
+		dir := filepath.Join(root, ".gts-extracted", "git_rebase")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		outPath := ".gts-extracted/git_rebase/00001-abc.git-rebase-todo"
+		sourceWrite(t, filepath.Join(root, filepath.FromSlash(outPath)), content)
+		manifest := ExtractedManifest{
+			Language: "git_rebase",
+			Recipe:   "git_rebase",
+			Commit:   commit,
+			Snippets: []ExtractedSnippet{{
+				SourcePath: sourcePath,
+				OutputPath: outPath,
+				SHA256:     hex.EncodeToString(sum[:]),
+				Bytes:      len(content),
+			}},
+		}
+		data, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sourceWrite(t, filepath.Join(dir, "manifest.json"), string(data))
+		return root, commit
+	}
+
+	t.Run("outside t rejected", func(t *testing.T) {
+		root, commit := setup(t, "scripts/t9999-rebase-outside.sh")
+		count, _, invalid := ValidateExtractedWitnesses(root, "git_rebase", commit, commit, matches)
+		if count != 0 || !invalid {
+			t.Fatalf("outside t witness count=%d invalid=%v, want 0/true", count, invalid)
+		}
+	})
+
+	t.Run("inside t counts", func(t *testing.T) {
+		root, commit := setup(t, "t/t3404-rebase-interactive.sh")
+		count, _, invalid := ValidateExtractedWitnesses(root, "git_rebase", commit, commit, matches)
+		if count != 1 || invalid {
+			t.Fatalf("inside t witness count=%d invalid=%v, want 1/false", count, invalid)
+		}
+	})
+}
+
+func TestValidateExtractedWitnessesUsesOneCatFileBatch(t *testing.T) {
+	root, _, _ := makeSourceRepo(t)
+	sourceWrite(t, filepath.Join(root, "a.c"), "/* alpha comment */\n")
+	sourceWrite(t, filepath.Join(root, "b.c"), "/* beta comment */\n")
+	sourceWrite(t, filepath.Join(root, "c.c"), "/* gamma comment */\n")
+	commit := sourceCommitAll(t, root, "add comment sources")
+	writeWitnesses(t, root, "comment", commit, map[string]string{
+		"a.c": "alpha comment\n",
+		"b.c": "beta comment\n",
+		"c.c": "gamma comment\n",
+	}, 0)
+
+	original := startCommittedBlobBatch
+	defer func() { startCommittedBlobBatch = original }()
+	starts := 0
+	startCommittedBlobBatch = func(root string) (*committedBlobBatch, error) {
+		starts++
+		return original(root)
+	}
+
+	count, _, invalid := ValidateExtractedWitnesses(root, "comment", commit, commit, nil)
+	if starts != 1 || count != 3 || invalid {
+		t.Fatalf("batch starts=%d count=%d invalid=%v, want 1/3/false", starts, count, invalid)
+	}
+}

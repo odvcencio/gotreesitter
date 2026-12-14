@@ -1,6 +1,7 @@
 package realcorpus
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -352,6 +354,154 @@ func readCommittedBlob(root string, target CommittedFile, maxBytes int64) ([]byt
 	return data, nil
 }
 
+// committedBlobBatch reads many blobs through one `git cat-file --batch`
+// process. A refused blob (oversized, wrong object, or header mismatch)
+// has its payload discarded so the stream stays in sync for later files; a
+// protocol desync marks the batch broken and kills the process.
+type committedBlobBatch struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout *bufio.Reader
+	stderr *bytes.Buffer
+	broken bool
+	done   bool
+}
+
+var startCommittedBlobBatch = func(root string) (*committedBlobBatch, error) {
+	cmd := exec.Command("git", "-C", root, "cat-file", "--batch")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, err
+	}
+	stderr := &bytes.Buffer{}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		return nil, err
+	}
+	return &committedBlobBatch{cmd: cmd, stdin: stdin, stdout: bufio.NewReader(stdout), stderr: stderr}, nil
+}
+
+func (b *committedBlobBatch) killAndWait() {
+	b.broken = true
+	if b.done {
+		return
+	}
+	b.done = true
+	if b.cmd != nil && b.cmd.Process != nil {
+		_ = b.cmd.Process.Kill()
+	}
+	if b.cmd != nil {
+		_ = b.cmd.Wait()
+	}
+}
+
+func (b *committedBlobBatch) Close() error {
+	if b.done {
+		return nil
+	}
+	b.done = true
+	if b.stdin != nil {
+		_ = b.stdin.Close()
+	}
+	if b.cmd == nil {
+		return nil
+	}
+	if err := b.cmd.Wait(); err != nil {
+		if msg := strings.TrimSpace(b.stderr.String()); msg != "" {
+			return fmt.Errorf("git cat-file --batch: %s: %w", msg, err)
+		}
+		return fmt.Errorf("git cat-file --batch: %w", err)
+	}
+	return nil
+}
+
+func (b *committedBlobBatch) readBlob(cf CommittedFile, maxBytes int64) ([]byte, error) {
+	if b.broken || b.done {
+		return nil, fmt.Errorf("committed blob batch is broken")
+	}
+	if maxBytes < 0 {
+		return nil, fmt.Errorf("negative byte limit %d", maxBytes)
+	}
+	if cf.Size >= 0 && cf.Size > maxBytes {
+		return nil, fmt.Errorf("committed file %q exceeds %d byte limit", cf.Path, maxBytes)
+	}
+	if !isHexCommit(cf.SHA) {
+		return nil, fmt.Errorf("committed file %q has invalid blob id %q", cf.Path, cf.SHA)
+	}
+	if _, err := io.WriteString(b.stdin, cf.SHA+"\n"); err != nil {
+		b.killAndWait()
+		return nil, fmt.Errorf("git cat-file --batch: %w", err)
+	}
+	header, err := b.stdout.ReadString('\n')
+	if err != nil {
+		b.killAndWait()
+		return nil, fmt.Errorf("git cat-file --batch: %w", err)
+	}
+	fields := strings.Fields(strings.TrimRight(header, "\n"))
+	if len(fields) == 2 && fields[1] == "missing" {
+		if !strings.EqualFold(fields[0], cf.SHA) {
+			b.killAndWait()
+			return nil, fmt.Errorf("git cat-file --batch: missing report for %s, want %s", fields[0], cf.SHA)
+		}
+		return nil, fmt.Errorf("committed file %q missing at %s", cf.Path, cf.SHA)
+	}
+	if len(fields) != 3 {
+		b.killAndWait()
+		return nil, fmt.Errorf("git cat-file --batch: invalid header %q", strings.TrimSpace(header))
+	}
+	size, err := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil || size < 0 {
+		b.killAndWait()
+		return nil, fmt.Errorf("git cat-file --batch: invalid size in header %q", strings.TrimSpace(header))
+	}
+	if size > maxBytes || !strings.EqualFold(fields[0], cf.SHA) || fields[1] != "blob" {
+		if _, err := io.CopyN(io.Discard, b.stdout, size); err != nil {
+			b.killAndWait()
+			return nil, fmt.Errorf("git cat-file --batch: discarding payload: %w", err)
+		}
+		lf, err := b.stdout.ReadByte()
+		if err != nil {
+			b.killAndWait()
+			return nil, fmt.Errorf("git cat-file --batch: discarding payload terminator: %w", err)
+		}
+		if lf != '\n' {
+			b.killAndWait()
+			return nil, fmt.Errorf("git cat-file --batch: payload terminator %q, want newline", lf)
+		}
+		if !strings.EqualFold(fields[0], cf.SHA) {
+			return nil, fmt.Errorf("git cat-file --batch: object %s does not match requested blob %s for %q", fields[0], cf.SHA, cf.Path)
+		}
+		if fields[1] != "blob" {
+			return nil, fmt.Errorf("committed file %q is a %s, not a blob", cf.Path, fields[1])
+		}
+		return nil, fmt.Errorf("committed file %q exceeds %d byte limit", cf.Path, maxBytes)
+	}
+	data := make([]byte, size)
+	if _, err := io.ReadFull(b.stdout, data); err != nil {
+		b.killAndWait()
+		return nil, fmt.Errorf("git cat-file --batch: reading blob: %w", err)
+	}
+	lf, err := b.stdout.ReadByte()
+	if err != nil {
+		b.killAndWait()
+		return nil, fmt.Errorf("git cat-file --batch: reading payload terminator: %w", err)
+	}
+	if lf != '\n' {
+		b.killAndWait()
+		return nil, fmt.Errorf("git cat-file --batch: payload terminator %q, want newline", lf)
+	}
+	if cf.Size >= 0 && size != cf.Size {
+		return nil, fmt.Errorf("committed file %q truncated: read %d of %d bytes", cf.Path, size, cf.Size)
+	}
+	return data, nil
+}
+
 // verifyCommittedWorktreeFile checks that the worktree file for cf holds the
 // bytes of a pristine checkout of cf.Commit. Two byte sequences qualify:
 // the committed blob itself (the raw bytes hash to cf.SHA), or exactly the
@@ -615,11 +765,31 @@ type ExtractedManifest struct {
 	Snippets       []ExtractedSnippet `json:"snippets"`
 }
 
+// Byte budget for decodeWitnessManifest: a fixed base for the top-level
+// fields (including unknown fields such as repo_path and output_dir that
+// real_corpus_extract writes) plus a per-snippet allowance for each of the
+// `limit` snippets the caller permits.
+var (
+	witnessManifestBaseBytes    int64 = 64 << 10
+	witnessManifestSnippetBytes int64 = 16 << 10
+)
+
 // Decode the snippets one at a time so a manifest cannot allocate an
 // arbitrarily long slice for a directory with only a few output files.
 func decodeWitnessManifest(r io.Reader, limit int) (ExtractedManifest, bool) {
 	var m ExtractedManifest
-	dec := json.NewDecoder(r)
+	budget := witnessManifestBaseBytes
+	if budget < 0 {
+		budget = 0
+	}
+	if limit > 0 && witnessManifestSnippetBytes > 0 {
+		if int64(limit) > (math.MaxInt64-budget)/witnessManifestSnippetBytes {
+			budget = math.MaxInt64
+		} else {
+			budget += int64(limit) * witnessManifestSnippetBytes
+		}
+	}
+	dec := json.NewDecoder(io.LimitReader(r, budget))
 	take := func(want json.Delim) bool { tok, err := dec.Token(); return err == nil && tok == want }
 	if !take('{') {
 		return m, false
@@ -743,12 +913,28 @@ func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit str
 	}
 	committed := map[string]CommittedFile{}
 	if language == "gitcommit" {
-		history, err := GitCommitSnippets(root, manifest.Commit)
+		wanted := map[string]map[[32]byte]bool{}
+		for _, snip := range manifest.Snippets {
+			raw, err := hex.DecodeString(snip.SHA256)
+			if err != nil || len(raw) != 32 {
+				continue
+			}
+			var sum [32]byte
+			copy(sum[:], raw)
+			if wanted[snip.SourcePath] == nil {
+				wanted[snip.SourcePath] = map[[32]byte]bool{}
+			}
+			wanted[snip.SourcePath][sum] = true
+		}
+		err := forEachGitCommitSnippet(root, manifest.Commit, func(snip Snippet) error {
+			sum := sha256.Sum256(NormalizeSnippetBytes(snip.Content))
+			if wanted[snip.SourcePath][sum] {
+				remember(snip)
+			}
+			return nil
+		})
 		if err != nil {
 			return 0, 0, true
-		}
-		for _, snip := range history {
-			remember(snip)
 		}
 	} else {
 		files, err := CommittedRegularFiles(root, manifest.Commit)
@@ -758,7 +944,30 @@ func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit str
 		for _, cf := range files {
 			committed[cf.Path] = cf
 		}
+		if sourceRoot := RecipeSourceRoot(language); sourceRoot != "" {
+			hasSourceRoot := false
+			for p := range committed {
+				if strings.HasPrefix(p, sourceRoot+"/") {
+					hasSourceRoot = true
+					break
+				}
+			}
+			if hasSourceRoot {
+				for p := range committed {
+					if !strings.HasPrefix(p, sourceRoot+"/") {
+						delete(committed, p)
+					}
+				}
+			}
+		}
 	}
+	var blobs *committedBlobBatch
+	var blobsErr error
+	defer func() {
+		if blobs != nil {
+			_ = blobs.Close()
+		}
+	}()
 	sourceProvenanceOK := func(path string, sum [32]byte) bool {
 		if known, ok := outputs[path]; ok {
 			return known[sum]
@@ -768,7 +977,13 @@ func ValidateExtractedWitnesses(root, language, expectedCommit, actualCommit str
 		if !ok || cf.Size < 0 || verifyCommittedWorktreeFile(root, cf) != nil {
 			return false
 		}
-		data, err := readCommittedBlob(root, cf, cf.Size)
+		if blobs == nil && blobsErr == nil {
+			blobs, blobsErr = startCommittedBlobBatch(root)
+		}
+		if blobsErr != nil {
+			return false
+		}
+		data, err := blobs.readBlob(cf, cf.Size)
 		if err != nil {
 			return false
 		}
@@ -824,26 +1039,111 @@ type Snippet struct {
 
 // GitCommitSnippets lists reachable commits and their messages in one traversal.
 // NUL separators keep ordinary message punctuation distinct from record boundaries.
-func GitCommitSnippets(repo, commit string) ([]Snippet, error) {
-	if !isHexCommit(commit) {
-		return nil, fmt.Errorf("invalid commit %q", commit)
+type gitLogStream interface {
+	io.Reader
+	Wait() error
+	Kill()
+}
+
+type gitLogProcess struct {
+	cmd    *exec.Cmd
+	stdout io.ReadCloser
+	stderr *bytes.Buffer
+	args   []string
+}
+
+func (p *gitLogProcess) Read(b []byte) (int, error) { return p.stdout.Read(b) }
+
+func (p *gitLogProcess) Wait() error {
+	err := p.cmd.Wait()
+	if err != nil {
+		if msg := strings.TrimSpace(p.stderr.String()); msg != "" {
+			return fmt.Errorf("git %s: %s", strings.Join(p.args, " "), msg)
+		}
+		return fmt.Errorf("git %s: %w", strings.Join(p.args, " "), err)
 	}
-	log, err := gitOutput(repo, "log", "-z", "--format=%H%x00%B", commit, "--")
+	return nil
+}
+
+func (p *gitLogProcess) Kill() {
+	if p.cmd != nil && p.cmd.Process != nil {
+		_ = p.cmd.Process.Kill()
+	}
+}
+
+var openGitLogStream = func(repo, commit string) (gitLogStream, error) {
+	args := []string{"log", "-z", "--format=%H%x00%B", commit, "--"}
+	cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
-	var out []Snippet
-	for log != "" {
-		hash, rest, ok := strings.Cut(log, "\x00")
-		if !ok || !isHexCommit(hash) {
-			return nil, fmt.Errorf("invalid git log record")
+	stderr := &bytes.Buffer{}
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &gitLogProcess{cmd: cmd, stdout: stdout, stderr: stderr, args: args}, nil
+}
+
+func forEachGitCommitSnippet(repo, commit string, emit func(Snippet) error) error {
+	if !isHexCommit(commit) {
+		return fmt.Errorf("invalid commit %q", commit)
+	}
+	stream, err := openGitLogStream(repo, commit)
+	if err != nil {
+		return err
+	}
+	abort := func(err error) error {
+		stream.Kill()
+		_ = stream.Wait()
+		return err
+	}
+	reader := bufio.NewReader(stream)
+	for {
+		hashField, err := reader.ReadBytes(0)
+		if err == io.EOF {
+			if len(hashField) == 0 {
+				break
+			}
+			return abort(fmt.Errorf("invalid git log record"))
 		}
-		body, next, _ := strings.Cut(rest, "\x00")
-		log = next
-		content := bytes.TrimSpace([]byte(body))
+		if err != nil {
+			return abort(err)
+		}
+		hash := string(bytes.TrimSuffix(hashField, []byte{0}))
+		if !isHexCommit(hash) {
+			return abort(fmt.Errorf("invalid git log record"))
+		}
+		bodyField, bodyErr := reader.ReadBytes(0)
+		final := false
+		if bodyErr == io.EOF {
+			final = true
+		} else if bodyErr != nil {
+			return abort(bodyErr)
+		}
+		body := bytes.TrimSuffix(bodyField, []byte{0})
+		content := bytes.TrimSpace(body)
 		if len(content) >= 3 {
-			out = append(out, Snippet{SourcePath: "git-log:" + hash, SourceID: hash, Content: content})
+			if err := emit(Snippet{SourcePath: "git-log:" + hash, SourceID: hash, Content: content}); err != nil {
+				return abort(err)
+			}
 		}
+		if final {
+			break
+		}
+	}
+	return stream.Wait()
+}
+
+func GitCommitSnippets(repo, commit string) ([]Snippet, error) {
+	var out []Snippet
+	err := forEachGitCommitSnippet(repo, commit, func(snip Snippet) error {
+		out = append(out, snip)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -862,6 +1162,18 @@ func RecipeExtensions(lang string) []string {
 		return []string{".sh"}
 	}
 	return nil
+}
+
+// RecipeSourceRoot returns the repo-relative slash directory a recipe's
+// sources are extracted from, or "" for the repository root. git_rebase
+// sources live under t/ when the checkout has one.
+func RecipeSourceRoot(lang string) string {
+	switch lang {
+	case "git_rebase":
+		return "t"
+	default:
+		return ""
+	}
 }
 
 func FileSnippets(lang, rel string, data []byte) []Snippet {

@@ -364,8 +364,8 @@ func extractSnippets(repo, lang, commit string) (int, []realcorpus.Snippet, erro
 		return 0, nil, fmt.Errorf("no extraction recipe")
 	}
 	root := repo
-	if lang == "git_rebase" {
-		dir := filepath.Join(repo, "t")
+	if sub := realcorpus.RecipeSourceRoot(lang); sub != "" {
+		dir := filepath.Join(repo, filepath.FromSlash(sub))
 		if st, err := os.Lstat(dir); err == nil && st.IsDir() {
 			root = dir
 		}
@@ -374,17 +374,30 @@ func extractSnippets(repo, lang, commit string) (int, []realcorpus.Snippet, erro
 	if err != nil {
 		return 0, nil, err
 	}
+	committed, err := realcorpus.CommittedRegularFiles(repo, commit)
+	if err != nil {
+		return 0, nil, err
+	}
+	byPath := make(map[string]realcorpus.CommittedFile, len(committed))
+	for _, cf := range committed {
+		byPath[cf.Path] = cf
+	}
 	var out []realcorpus.Snippet
 	for _, path := range files {
 		rel, err := filepath.Rel(repo, path)
 		if err != nil {
 			return 0, nil, err
 		}
-		data, err := os.ReadFile(path)
+		relSlash := filepath.ToSlash(rel)
+		cf, ok := byPath[relSlash]
+		if !ok || cf.Size < 0 {
+			return 0, nil, fmt.Errorf("%q is not a committed regular file at %s", relSlash, commit)
+		}
+		data, err := realcorpus.ReadCommittedFile(repo, commit, relSlash, cf.Size)
 		if err != nil {
 			return 0, nil, err
 		}
-		out = append(out, realcorpus.FileSnippets(lang, filepath.ToSlash(rel), data)...)
+		out = append(out, realcorpus.FileSnippets(lang, relSlash, data)...)
 	}
 	return len(files), out, nil
 }

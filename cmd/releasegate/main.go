@@ -463,8 +463,16 @@ func buildSummary(
 	fmt.Fprintf(&summary, "- Soak duration: `%s`\n", actualSoak.Round(time.Second))
 	fmt.Fprintln(&summary, "- Policy facts: `policy-facts.json`")
 	if input.ReleaseKind == "urgent-patch" {
-		fmt.Fprintf(&summary, "- Incident: `%s`\n", summaryField(input.Incident))
-		fmt.Fprintf(&summary, "- Delay rationale: `%s`\n", summaryField(input.WhyWaitingIsWorse))
+		incident := summaryField(input.Incident)
+		if incident == "" {
+			incident = "missing"
+		}
+		fmt.Fprintf(&summary, "- Incident: `%s`\n", incident)
+		delayRationale := summaryField(input.WhyWaitingIsWorse)
+		if delayRationale == "" {
+			delayRationale = "missing"
+		}
+		fmt.Fprintf(&summary, "- Delay rationale: `%s`\n", delayRationale)
 	}
 	return summary.String()
 }

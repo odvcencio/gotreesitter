@@ -231,3 +231,54 @@ func TestExtractedSourceIdentity(t *testing.T) {
 		}
 	})
 }
+
+func TestCommittedBlobBatchResyncsAfterOversized(t *testing.T) {
+	root, _, commit := makeSourceRepo(t)
+	files, err := CommittedRegularFiles(root, commit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first, second CommittedFile
+	for _, cf := range files {
+		switch cf.Path {
+		case "a.go":
+			first = cf
+		case "sub/b.go":
+			second = cf
+		}
+	}
+	if first.SHA == "" || second.SHA == "" {
+		t.Fatalf("missing committed files: %+v", files)
+	}
+	batch, err := startCommittedBlobBatch(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = batch.Close() }()
+
+	// Force the discard path: unknown size, so the batch writes the
+	// request and must skip the whole payload before the next read.
+	oversized := first
+	oversized.Size = -1
+	if _, err := batch.readBlob(oversized, 1); err == nil {
+		t.Fatal("readBlob with 1-byte limit accepted oversized blob")
+	}
+	// A known-size oversized request is refused before writing.
+	if _, err := batch.readBlob(second, 1); err == nil {
+		t.Fatal("readBlob with 1-byte limit accepted oversized second blob")
+	}
+	data, err := batch.readBlob(second, second.Size)
+	if err != nil {
+		t.Fatalf("readBlob after oversized: %v", err)
+	}
+	if string(data) != "package b\n" {
+		t.Fatalf("second blob = %q, want committed bytes", data)
+	}
+	data, err = batch.readBlob(first, first.Size)
+	if err != nil {
+		t.Fatalf("readBlob first after resync: %v", err)
+	}
+	if string(data) != "package a\n" {
+		t.Fatalf("first blob = %q, want committed bytes", data)
+	}
+}
