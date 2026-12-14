@@ -20,7 +20,7 @@ func TestCaptureListNoneOn32Bit(t *testing.T) {
 			validID = p.acquire(&alloc)
 			p.lists[validID] = append(p.lists[validID], GenericCapture[*synthNode]{Index: 0})
 		}
-		activeBefore := append([]bool(nil), p.active...)
+		slotsBefore := append([]captureListSlot(nil), p.slots...)
 		freeBefore := append([]uint32(nil), p.freeIDStack...)
 
 		for _, id := range []uint32{captureListNone, uint32(1) << 31} {
@@ -30,12 +30,12 @@ func TestCaptureListNoneOn32Bit(t *testing.T) {
 			p.release(id)
 			// Repeated release of the sentinel must stay a no-op.
 			p.release(id)
-			if len(p.active) != len(activeBefore) {
-				t.Fatalf("populated=%v release(%#x) changed active %v, want %v", populated, id, p.active, activeBefore)
+			if len(p.slots) != len(slotsBefore) {
+				t.Fatalf("populated=%v release(%#x) changed slots %v, want %v", populated, id, p.slots, slotsBefore)
 			}
-			for i := range activeBefore {
-				if p.active[i] != activeBefore[i] {
-					t.Fatalf("populated=%v release(%#x) active[%d] = %v, want %v", populated, id, i, p.active[i], activeBefore[i])
+			for i := range slotsBefore {
+				if p.slots[i] != slotsBefore[i] {
+					t.Fatalf("populated=%v release(%#x) slots[%d] = %v, want %v", populated, id, i, p.slots[i], slotsBefore[i])
 				}
 			}
 			if len(p.freeIDStack) != len(freeBefore) {
@@ -56,7 +56,7 @@ func TestCaptureListNoneOn32Bit(t *testing.T) {
 			}
 			p.release(validID)
 			p.release(validID)
-			if p.active[validID] {
+			if p.slots[validID].active {
 				t.Fatal("release(valid) left list active")
 			}
 			count := 0
@@ -183,9 +183,9 @@ func TestCaptureConsumptionDoesNotWrap(t *testing.T) {
 			t.Fatalf("n=%d: after exhaustion finishedStates=%d heapSize=%d, want 0/0",
 				n, len(cur.finishedStates), cur.finishedStatesHeapSize)
 		}
-		if cur.pool.active[id] || countFreeID(cur, id) != 1 {
+		if cur.pool.slots[id].active || countFreeID(cur, id) != 1 {
 			t.Fatalf("n=%d: pool list %d not released exactly once (active=%v free=%v)",
-				n, id, cur.pool.active[id], cur.pool.freeIDStack)
+				n, id, cur.pool.slots[id].active, cur.pool.freeIDStack)
 		}
 	}
 
@@ -211,7 +211,7 @@ func TestCaptureConsumptionDoesNotWrap(t *testing.T) {
 			t.Fatalf("range-excluded finished: finishedStates=%d heapSize=%d, want 0/0",
 				len(cur.finishedStates), cur.finishedStatesHeapSize)
 		}
-		if cur.pool.active[id] || countFreeID(cur, id) != 1 {
+		if cur.pool.slots[id].active || countFreeID(cur, id) != 1 {
 			t.Fatalf("range-excluded finished: pool list %d not released exactly once", id)
 		}
 	}
@@ -242,7 +242,7 @@ func TestCaptureConsumptionDoesNotWrap(t *testing.T) {
 		if len(cur.states) != 0 {
 			t.Fatalf("range-excluded unfinished: states=%d, want 0", len(cur.states))
 		}
-		if cur.pool.active[id] || countFreeID(cur, id) != 1 {
+		if cur.pool.slots[id].active || countFreeID(cur, id) != 1 {
 			t.Fatalf("range-excluded unfinished: pool list %d not released exactly once", id)
 		}
 	}
@@ -299,8 +299,8 @@ func TestCaptureNodeOverflowReleasesPoolSlot(t *testing.T) {
 		if cur.states[0].dead || cur.didExceedMatchLimit {
 			t.Fatalf("at-bound: dead=%v didExceedMatchLimit=%v, want false/false", cur.states[0].dead, cur.didExceedMatchLimit)
 		}
-		if cur.states[0].captureListID != id || !cur.pool.active[id] {
-			t.Fatalf("at-bound: captureListID=%d active=%v, want %d/true", cur.states[0].captureListID, cur.pool.active[id], id)
+		if cur.states[0].captureListID != id || !cur.pool.slots[id].active {
+			t.Fatalf("at-bound: captureListID=%d active=%v, want %d/true", cur.states[0].captureListID, cur.pool.slots[id].active, id)
 		}
 		if got := cur.pool.lists[id]; len(got) != 3 || got[2].Node != node || got[2].Index != 7 {
 			t.Fatalf("at-bound: list=%v, want 3 captures ending with index 7 on node %p", got, node)
@@ -320,8 +320,8 @@ func TestCaptureNodeOverflowReleasesPoolSlot(t *testing.T) {
 		if cur.states[0].captureListID != captureListNone {
 			t.Fatalf("overflow: captureListID = %d, want captureListNone (%d); pool slot %d leaked", cur.states[0].captureListID, captureListNone, id)
 		}
-		if cur.pool.active[id] || countFreeID(cur, id) != 1 {
-			t.Fatalf("overflow: pool slot %d not released exactly once (active=%v free=%v)", id, cur.pool.active[id], cur.pool.freeIDStack)
+		if cur.pool.slots[id].active || countFreeID(cur, id) != 1 {
+			t.Fatalf("overflow: pool slot %d not released exactly once (active=%v free=%v)", id, cur.pool.slots[id].active, cur.pool.freeIDStack)
 		}
 		if got := len(cur.pool.lists[id]); got != 3 {
 			t.Fatalf("overflow: rejected capture appended anyway, len=%d, want 3", got)
@@ -334,8 +334,8 @@ func TestCaptureNodeOverflowReleasesPoolSlot(t *testing.T) {
 		if cur.states[1].dead || cur.states[1].captureListID != id {
 			t.Fatalf("reuse: new state dead=%v captureListID=%d, want false/%d", cur.states[1].dead, cur.states[1].captureListID, id)
 		}
-		if !cur.pool.active[id] || countFreeID(cur, id) != 0 {
-			t.Fatalf("reuse: pool slot %d active=%v free=%v, want active with empty free stack for it", id, cur.pool.active[id], cur.pool.freeIDStack)
+		if !cur.pool.slots[id].active || countFreeID(cur, id) != 0 {
+			t.Fatalf("reuse: pool slot %d active=%v free=%v, want active with empty free stack for it", id, cur.pool.slots[id].active, cur.pool.freeIDStack)
 		}
 		if got := cur.pool.lists[id]; len(got) != 1 || got[0].Node != node || got[0].Index != 7 {
 			t.Fatalf("reuse: list=%v, want single capture index 7 on node %p", got, node)

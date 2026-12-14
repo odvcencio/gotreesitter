@@ -414,7 +414,7 @@ func TestUnifiedQueryLimitsMixedCaptureAndDisablePattern(t *testing.T) {
 		t.Fatal("limit=3: DidExceedMatchLimit = true, want false")
 	}
 
-	// Mixed NextCapture / NextMatch discards remaining captures of the current match.
+	// NextMatch skips the match NextCapture started.
 	qPair, err := gotreesitter.NewQuery(`(identifier) @a @b`, lang)
 	if err != nil {
 		t.Fatalf("NewQuery: %v", err)

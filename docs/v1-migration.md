@@ -52,6 +52,50 @@ For the binary grammar blob contract, see [grammar-format-v1.md](grammar-format-
   transparently to the `*Node` path.
 - **Preserved public lexer APIs**: `Lexer`, `NewLexer`, `Token`, `TokenSource`,
   and `TokenSourceFactory` remain exported and supported.
+- **Query capture order (`QueryCursor.NextCapture`)**: On JavaScript `f(x)`
+  with the two-pattern query
+  `(call_expression function: (identifier) @fn arguments: (arguments (identifier) @arg))`
+  and `(identifier) @id`, the old sequence was `id:f fn:f arg:x id:x` and
+  the new sequence is `fn:f id:f arg:x id:x`.
+  - Captures come in document order across matches, by start byte and
+    then pattern index, as C's `ts_query_cursor_next_capture` returns
+    them.
+  - Predicates are checked on the captures a match holds at the moment
+    a capture is returned. A match that fails is dropped, and captures
+    of that match already returned stay returned, so `NextCapture` can
+    return nothing for a match that `NextMatch` returns. For example, on
+    Python input:
+
+    ```python
+    def f(a, b):
+        pass
+    ```
+
+    with query
+    `((function_definition name: (identifier) @n parameters: (parameters (identifier)? @p)) (#has-parent? @p parameters))`,
+    `NextMatch` returns two matches and `NextCapture` returns no
+    capture, because `@n` is returned first, before `@p` exists, and the
+    predicate fails on the missing capture. Text predicates follow the
+    C bindings here.
+  - Captures outside the cursor's byte or point range are skipped;
+    `NextMatch` is unchanged.
+  - One node can be returned more than once: each match that captures
+    it returns it, including matches that never finish. Matches that
+    split from one match after the node was returned share that return,
+    so a node can also come back fewer times than `NextMatch` matches
+    hold it.
+  - `NextMatch` after `NextCapture` skips the matches that
+    `NextCapture` started; this differs from C.
+  - With `SetMatchLimit`, each match counts once, on its first capture
+    that passes the predicates, even when that capture is disabled or
+    removed by a directive. The stream ends at the first capture of the
+    match after the limit, so later captures of matches already counted
+    are not returned. Under a limit, `NextCapture` and `NextMatch` can
+    therefore return different sets.
+  - `NextCapture` no longer buffers a match's captures. For a pattern
+    without directives, it allocates nothing per capture.
+  - To keep the old order, call `NextMatch` and loop over each match's
+    captures.
 
 ## Breaking API removals (v0.59.0 → v1.0.0-rc.1)
 

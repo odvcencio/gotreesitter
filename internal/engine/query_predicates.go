@@ -166,6 +166,149 @@ func applySelectAdjacentWithReader[N comparable, C any, R queryNodeReader[N, C]]
 	return out
 }
 
+// directiveCaptureScratch holds the working copy that directiveCaptureAt
+// reuses between calls.
+type directiveCaptureScratch struct {
+	caps []QueryCapture
+	pos  []int
+}
+
+// directivesNeedWholeList reports whether preds need the whole capture
+// list for directives. That is the case when one #select-adjacent!'s left
+// capture is another one's right capture, because then the order of
+// filtering decides which anchors remain.
+func directivesNeedWholeList(preds []QueryPredicate) bool {
+	for i, a := range preds {
+		if a.kind != predicateSelectAdjacent {
+			continue
+		}
+		for j, b := range preds {
+			if i == j || b.kind != predicateSelectAdjacent {
+				continue
+			}
+			if a.leftCapture == b.rightCapture {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasSelectAdjacentFor(preds []QueryPredicate, captureName string) bool {
+	for _, pred := range preds {
+		if pred.kind == predicateSelectAdjacent && pred.leftCapture == captureName {
+			return true
+		}
+	}
+	return false
+}
+
+// adjacentToCaptureNamed reports whether left is next to a capture named
+// rightCapture in caps, with the same rule as applySelectAdjacentWithReader:
+// the end of one is the start of the other.
+func adjacentToCaptureNamed(left QueryCapture, rightCapture string, caps []QueryCapture) bool {
+	if left.Node == nil {
+		return false
+	}
+	start, end := left.Node.StartByte(), left.Node.EndByte()
+	for _, capture := range caps {
+		if capture.CaptureName != rightCapture || capture.Node == nil {
+			continue
+		}
+		if end == capture.Node.StartByte() || start == capture.Node.EndByte() {
+			return true
+		}
+	}
+	return false
+}
+
+// directiveCaptureAtOne applies preds' directives to one capture and
+// returns the result, or ok=false when #select-adjacent! drops it.
+// #strip! and #offset! run on a one-element slice holding the capture, so
+// their work is per capture, not per match. #select-adjacent! drops the
+// capture only when its name is the directive's left capture and
+// adjacentToAnchor, which scans for captures named by the directive's
+// right capture, finds none next to it. The caller uses the whole-list
+// directiveCaptureAt instead when directivesNeedWholeList reports true.
+func (q *Query) directiveCaptureAtOne(preds []QueryPredicate, capture QueryCapture, source []byte, scratch *directiveCaptureScratch, adjacentToAnchor func(rightCapture string, left QueryCapture) bool) (QueryCapture, bool) {
+	work := append(scratch.caps[:0], capture)
+	for _, pred := range preds {
+		switch pred.kind {
+		case predicateSelectAdjacent:
+			if work[0].CaptureName == pred.leftCapture && (adjacentToAnchor == nil || !adjacentToAnchor(pred.rightCapture, work[0])) {
+				scratch.caps = work
+				return QueryCapture{}, false
+			}
+		case predicateStrip:
+			work = applyStrip(pred, work, source)
+		case predicateOffset:
+			work = applyOffsetWithReader(pred, work, source, publicQueryReader{})
+		}
+	}
+	scratch.caps = work
+	return work[0], true
+}
+
+// directiveCaptureAt applies preds' directives to caps exactly as
+// applyDirectives does and returns the result for the capture that was at
+// position idx of caps, or ok=false when #select-adjacent! drops it. caps is
+// not modified.
+func (q *Query) directiveCaptureAt(preds []QueryPredicate, caps []QueryCapture, idx int, source []byte, scratch *directiveCaptureScratch) (QueryCapture, bool) {
+	work := append(scratch.caps[:0], caps...)
+	pos := scratch.pos[:0]
+	for i := range caps {
+		pos = append(pos, i)
+	}
+	for _, pred := range preds {
+		switch pred.kind {
+		case predicateSelectAdjacent:
+			work, pos = applySelectAdjacentIndexed(pred, work, pos)
+		case predicateStrip:
+			work = applyStrip(pred, work, source)
+		case predicateOffset:
+			work = applyOffsetWithReader(pred, work, source, publicQueryReader{})
+		}
+	}
+	scratch.caps, scratch.pos = work, pos
+	for j, p := range pos {
+		if p == idx {
+			return work[j], true
+		}
+	}
+	return QueryCapture{}, false
+}
+
+// applySelectAdjacentIndexed is applySelectAdjacent that also filters pos,
+// the original position of each capture, in step with captures.
+func applySelectAdjacentIndexed(pred QueryPredicate, captures []QueryCapture, pos []int) ([]QueryCapture, []int) {
+	var inline [8]captureBoundary
+	anchors := inline[:0]
+	for _, capture := range captures {
+		if capture.CaptureName == pred.rightCapture && capture.Node != nil {
+			anchors = append(anchors, captureBoundary{capture.Node.StartByte(), capture.Node.EndByte()})
+		}
+	}
+	out := captures[:0]
+	outPos := pos[:0]
+	for i, capture := range captures {
+		keep := capture.CaptureName != pred.leftCapture
+		if !keep && capture.Node != nil {
+			start, end := capture.Node.StartByte(), capture.Node.EndByte()
+			for _, anchor := range anchors {
+				if end == anchor.start || start == anchor.end {
+					keep = true
+					break
+				}
+			}
+		}
+		if keep {
+			out = append(out, capture)
+			outPos = append(outPos, pos[i])
+		}
+	}
+	return out, outPos
+}
+
 func applyStrip(pred QueryPredicate, captures []QueryCapture, source []byte) []QueryCapture {
 	return applyStripWithReader(pred, captures, source, publicQueryReader{})
 }
