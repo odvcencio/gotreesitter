@@ -35,9 +35,11 @@ assert_contains 'go test -c -o "$GO_BIN" "$GO_PACKAGE"' "$driver"
 assert_not_contains 'go test -c -o "$GO_BIN" .' "$driver"
 assert_contains 'go test $GO_PACKAGE -run' "$driver"
 # Docker preflight must target the same package variable, not the root.
-grep -F 'go test' "$driver" | grep -F './roottest/bench' >/dev/null \
-  || grep -F '$GO_PACKAGE' "$driver" >/dev/null \
-  || fail "Docker preflight does not use ./roottest/bench"
+# Check the Docker invocation line itself (not any $GO_PACKAGE mention in
+# the file, which made the previous OR-fallback check unable to fail):
+# the line after run_parity_in_docker.sh must run `go test $GO_PACKAGE`.
+awk '/run_parity_in_docker\.sh/ { getline; print }' "$driver" | grep -F 'go test $GO_PACKAGE' >/dev/null \
+  || fail "Docker preflight does not use \$GO_PACKAGE"
 # The driver must be sourcable without running its main body.
 assert_contains 'BASH_SOURCE[0]' "$driver"
 pass 'production package is ./roottest/bench for build and Docker preflight'
@@ -76,6 +78,30 @@ fi
 assert_contains "retired" "$retired_err"
 [[ ! -e "$retired_out" ]] || fail "driver created output dir before rejecting retired backend"
 pass 'driver rejects retired backend before starting work'
+
+# --- Empty --go-backend is rejected -----------------------------------------
+err="$test_root/empty-backend.err"
+if (GO_BACKEND=""; validate_go_backend) 2>"$err"; then
+  fail "empty go backend was accepted by validate_go_backend"
+fi
+assert_contains "empty" "$err"
+assert_contains "go backend" "$err"
+(unset GO_BACKEND; validate_go_backend) \
+  || fail "unset go backend (production default) rejected by validate_go_backend"
+pass 'empty go backend rejected; production default admitted'
+
+# Integration: --go-backend '' dies with exit 2 before creating output.
+empty_out="$test_root/empty-backend-out"
+empty_err="$test_root/empty-backend-driver.err"
+if bash "$driver" --go-backend '' --out "$empty_out" >"$test_root/empty-backend-driver.out" 2>"$empty_err"; then
+  fail "driver accepted --go-backend ''"
+else
+  empty_code=$?
+  [[ "$empty_code" == "2" ]] || fail "driver --go-backend '' exited $empty_code, want 2: $(cat "$empty_err")"
+fi
+assert_contains "empty" "$empty_err"
+[[ ! -e "$empty_out" ]] || fail "driver created output dir before rejecting empty backend"
+pass 'driver rejects empty --go-backend value with exit 2 before starting work'
 
 # --- Exact benchmark / preflight presence in the test binary -----------------
 fake_bin="$test_root/fake.test"
@@ -200,5 +226,125 @@ if (verify_go_workload_floor "rewrite") 2>"$err"; then
   fail "synthetic row with insufficient multi_iters_op (499) was admitted"
 fi
 pass 'synthetic row with insufficient multi_iters_op rejected'
+
+# --- Scripted-stub runs of the driver's main ----------------------------------
+# Stub git/go/docker (plus lscpu/taskset existence stubs) and a fake test
+# binary on a temporary PATH inside the test temp folder. The real fixture
+# assets and tools (gzip, sha256sum, stat, realpath, awk) are used unchanged
+# so main reaches the real preflight checks.
+main_bin="$test_root/main-bin"
+mkdir -p "$main_bin"
+main_fake_bin="$test_root/main-fake.test"
+cat >"$main_fake_bin" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" == *"-test.list"* ]]; then
+  if [[ "$*" == *"BenchmarkGoParseWarmRealDFA"* ]]; then
+    [[ "${FAKE_BENCH_PRESENT:-1}" == "1" ]] && echo "BenchmarkGoParseWarmRealDFA"
+    exit 0
+  fi
+  if [[ "$*" == *"TestGoFullParseBenchmarkFixturesParseClean"* ]]; then
+    [[ "${FAKE_PREFLIGHT_PRESENT:-1}" == "1" ]] && echo "TestGoFullParseBenchmarkFixturesParseClean"
+    exit 0
+  fi
+fi
+if [[ "$*" == *"-test.bench"* ]]; then
+  printf 'BenchmarkGoParseWarmRealDFA/rewrite-1\t12345\tns/op\t100\tB/op\t2\tallocs/op\t8\tmax_stacks\t400\tmulti_tokens/op\n'
+  exit 0
+fi
+echo "preflight ran"
+exit "${FAKE_PREFLIGHT_EXIT:-0}"
+EOF
+chmod +x "$main_fake_bin"
+
+cat >"$main_bin/go" <<'EOF'
+#!/usr/bin/env bash
+printf 'go args=%s cwd=%s\n' "$*" "$PWD" >>"${STUB_LOG:-/dev/null}"
+if [[ "${1:-}" == "version" ]]; then
+  echo "go version stub"
+  exit 0
+fi
+out=""
+prev=""
+for arg in "$@"; do
+  if [[ "$prev" == "-o" ]]; then
+    out="$arg"
+  fi
+  prev="$arg"
+done
+if [[ -n "$out" ]]; then
+  cp -- "$FAKE_TEST_BINARY" "$out"
+  chmod +x "$out"
+  exit 0
+fi
+printf 'stub go: unexpected args: %s\n' "$*" >&2
+exit 1
+EOF
+chmod +x "$main_bin/go"
+
+cat >"$main_bin/git" <<'EOF'
+#!/usr/bin/env bash
+printf 'git args=%s\n' "$*" >>"${STUB_LOG:-/dev/null}"
+case "$*" in
+  *status*) exit 0 ;;
+  *rev-parse*) echo "0000000000000000000000000000000000000000"; exit 0 ;;
+esac
+printf 'stub git: unexpected args: %s\n' "$*" >&2
+exit 1
+EOF
+chmod +x "$main_bin/git"
+
+cat >"$main_bin/docker" <<'EOF'
+#!/usr/bin/env bash
+printf 'docker args=%s\n' "$*" >>"${STUB_LOG:-/dev/null}"
+echo "stub docker must not be reached in these early-stop cases" >&2
+exit 1
+EOF
+chmod +x "$main_bin/docker"
+
+for stub_tool in lscpu taskset; do
+  cat >"$main_bin/$stub_tool" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+  chmod +x "$main_bin/$stub_tool"
+done
+
+# Main with a complete benchmark/preflight listing and a probe row without
+# multi_iters/op must exit 2 at the probe, before cgo/static admission.
+main_out="$test_root/main-out"
+main_err="$test_root/main.err"
+main_stub_log="$test_root/main-stub.log"
+: >"$main_stub_log"
+if env -i PATH="$main_bin:$PATH" HOME="$test_root" TMPDIR="$test_root" STUB_LOG="$main_stub_log" FAKE_TEST_BINARY="$main_fake_bin" FAKE_BENCH_PRESENT=1 FAKE_PREFLIGHT_PRESENT=1 FAKE_PREFLIGHT_EXIT=0 bash "$driver" --out "$main_out" >"$test_root/main.out" 2>"$main_err"; then
+  fail "scripted-stub main run succeeded, want exit 2 (publication blocked)"
+else
+  main_code=$?
+  [[ "$main_code" == "2" ]] || fail "scripted-stub main run exited $main_code, want 2: $(cat "$main_err")"
+fi
+assert_contains "publication blocked" "$main_err"
+assert_contains "multi_iters/op" "$main_err"
+assert_contains "test -c -o" "$main_stub_log"
+[[ -f "$main_out/preflight/go_multi_iters_probe.txt" ]] || fail "main run did not reach the multi_iters probe"
+[[ ! -e "$main_out/preflight/cgo_static_deep_admission.txt" ]] || fail "main run created cgo_static_deep_admission.txt before stopping at the probe"
+for early_file in "$main_out"/preflight/static_*.txt; do
+  [[ ! -e "$early_file" ]] || fail "main run created $early_file before stopping at the probe"
+done
+pass 'scripted-stub main stops at the multi_iters probe with exit 2 before cgo/static admission'
+
+# Main whose fake test binary does not list the preflight test must fail at
+# that listing check, before the probe.
+main2_out="$test_root/main-missing-preflight-out"
+main2_err="$test_root/main-missing-preflight.err"
+if env -i PATH="$main_bin:$PATH" HOME="$test_root" TMPDIR="$test_root" STUB_LOG="$main_stub_log" FAKE_TEST_BINARY="$main_fake_bin" FAKE_BENCH_PRESENT=1 FAKE_PREFLIGHT_PRESENT=0 FAKE_PREFLIGHT_EXIT=0 bash "$driver" --out "$main2_out" >"$test_root/main-missing-preflight.out" 2>"$main2_err"; then
+  fail "scripted-stub main run without preflight listing succeeded"
+else
+  main2_code=$?
+  [[ "$main2_code" == "2" ]] || fail "scripted-stub main run (missing preflight) exited $main2_code, want 2: $(cat "$main2_err")"
+fi
+assert_contains "TestGoFullParseBenchmarkFixturesParseClean" "$main2_err"
+assert_contains "does not contain" "$main2_err"
+[[ ! -e "$main2_out/preflight/go_multi_iters_probe.txt" ]] || fail "main run reached the probe despite the missing preflight listing"
+[[ ! -e "$main2_out/preflight/cgo_static_deep_admission.txt" ]] || fail "main run created cgo_static_deep_admission.txt despite the missing preflight listing"
+pass 'scripted-stub main fails when the fake test binary does not list the preflight test'
 
 echo "PASS: run_canonical_go_full_parse_test.sh"

@@ -135,10 +135,13 @@ result.
 
 The publication driver `cgo_harness/pure_c/run_canonical_go_full_parse.sh`
 builds `./roottest/bench` and runs `BenchmarkGoParseWarmRealDFA` on the four
-fixtures above, with `GOMAXPROCS=1`. It cannot yet produce a receipt:
-`BenchmarkGoParseWarmRealDFA` does not report `multi_iters/op`, so the
-driver stops early in preflight, before C-oracle, calibration, and sampling
-work, with a `publication blocked` message naming the missing metric.
+fixtures above, with `GOMAXPROCS=1`. It cannot yet produce a receipt: the
+missing `multi_iters/op` metric is one known blocker, not necessarily the
+only one (the driver's floors for `max_stacks` and `multi_tokens` are
+stricter than the Go fixture floors and were not measured). Today the
+driver runs a one-iteration probe of the `rewrite` fixture and stops
+there, in preflight, before C-oracle, calibration, and sampling work,
+with a `publication blocked` message naming the missing metric.
 
 ### Go-vs-C result on the four real-Go fixtures
 

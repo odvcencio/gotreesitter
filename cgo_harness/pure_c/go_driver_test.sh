@@ -37,9 +37,20 @@ cp "$script_dir/run_claim_suite.sh" "$script_dir/run_go_head_to_head.sh" "$stub_
 chmod +x "$stub_pure_c/run_claim_suite.sh" "$stub_pure_c/run_go_head_to_head.sh"
 
 # Fake pure-C driver: records its arguments, emits parseable ns/op rows.
+# FAKE_C_SCENARIO=zero makes only the pure-C arm emit a zero full-parse row.
 cat >"$stub_pure_c/run_go_benchmark.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'args=%s\n' "$*" >>"${FAKE_C_LOG:-/dev/null}"
+if [[ "${FAKE_C_SCENARIO:-}" == "zero" ]]; then
+  printf 'pure_c_full_ns_op=0\n'
+  printf 'pure_c_inc_edit_ns_op=200\n'
+  printf 'pure_c_inc_edit_random_ns_op=300\n'
+  printf 'pure_c_inc_noedit_ns_op=400\n'
+  exit 0
+fi
+if [[ "${FAKE_C_SCENARIO:-}" == "empty" ]]; then
+  exit 0
+fi
 printf 'pure_c_full_ns_op=100\n'
 printf 'pure_c_inc_edit_ns_op=200\n'
 printf 'pure_c_inc_edit_random_ns_op=300\n'
@@ -55,17 +66,30 @@ if [[ "${1:-}" == "version" ]]; then
   echo "go version stub"
   exit 0
 fi
+is_cgo_arm=0
+if [[ "$*" == *"treesitter_c_bench"* ]]; then
+  is_cgo_arm=1
+fi
+# GO_STUB_SCENARIO_CGO overrides the scenario for the cgo arm only, so a
+# test can make only that arm emit a zero row while the Go arm stays complete.
 scenario="${GO_STUB_SCENARIO:-complete}"
+if [[ "$is_cgo_arm" == "1" && -n "${GO_STUB_SCENARIO_CGO:-}" ]]; then
+  scenario="$GO_STUB_SCENARIO_CGO"
+fi
 case "$scenario" in
   fail)
     echo "stub go failure" >&2
+    exit 1
+    ;;
+  fail_output)
+    printf '%s\n' '--- FAIL: BenchmarkGoParseFull'
     exit 1
     ;;
   empty)
     exit 0
     ;;
 esac
-if [[ "$*" == *"treesitter_c_bench"* ]]; then
+if [[ "$is_cgo_arm" == "1" ]]; then
   names=(
     "BenchmarkCTreeSitterGoParseFull"
     "BenchmarkCTreeSitterGoParseIncrementalSingleByteEdit"
@@ -115,10 +139,11 @@ GO_STUB_SCENARIO=complete bash "$head_driver" 2000 >"$test_root/head2000.out" 2>
   || fail "head-to-head complete/2000 exited non-zero: $(cat "$test_root/head2000.err")"
 assert_contains "args=test ./roottest/bench" "$GO_STUB_LOG"
 assert_contains "func_count=2000" "$GO_STUB_LOG"
+assert_contains "cwd=$stub_repo func_count=2000 args=test ./roottest/bench" "$GO_STUB_LOG"
 assert_contains "args=2000 " "$FAKE_C_LOG"
 assert_contains "BenchmarkGoParseFull-8" "$test_root/head2000.out"
 assert_contains "BenchmarkGoParseIncrementalNoEdit-8" "$test_root/head2000.out"
-pass 'head-to-head runs ./roottest/bench and propagates 2000 functions to Go and C arms'
+pass 'head-to-head runs ./roottest/bench from the repo root and propagates 2000 functions to Go and C arms'
 
 reset_logs
 GO_STUB_SCENARIO=complete bash "$head_driver" >"$test_root/head500.out" 2>"$test_root/head500.err" \
@@ -141,6 +166,25 @@ for scenario in empty missing zero fail; do
   pass "head-to-head rejects $scenario Go output before the C arm"
 done
 
+# A Go command failure must surface the captured go test output on stderr
+# (the exit trap deletes the temp file, so without printing it the user
+# would only see the driver's own one-line message).
+reset_logs
+if GO_STUB_SCENARIO=fail_output bash "$head_driver" 500 >"$test_root/head-fail-output.out" 2>"$test_root/head-fail-output.err"; then
+  fail "head-to-head accepted scenario=fail_output"
+fi
+assert_contains "--- FAIL: BenchmarkGoParseFull" "$test_root/head-fail-output.err"
+assert_missing_or_empty "$FAKE_C_LOG"
+pass 'head-to-head prints captured Go failure output to stderr before exiting'
+
+# A zero-ns pure-C row must fail the head-to-head driver and name the pure-C arm.
+reset_logs
+if GO_STUB_SCENARIO=complete FAKE_C_SCENARIO=zero bash "$head_driver" 500 >"$test_root/head-purec-zero.out" 2>"$test_root/head-purec-zero.err"; then
+  fail "head-to-head accepted a zero-ns pure-C row"
+fi
+assert_contains "non-positive benchmark measurement: pure-C pure_c_full_ns_op=0" "$test_root/head-purec-zero.err"
+pass 'head-to-head rejects a zero-ns pure-C row and names the pure-C arm'
+
 # --- run_claim_suite.sh --------------------------------------------------------
 claim_driver="$stub_pure_c/run_claim_suite.sh"
 
@@ -150,6 +194,7 @@ if ! RUNS=1 SIZES=2000 OUT_DIR="$claim_out" GO_STUB_SCENARIO=complete bash "$cla
   fail "claim suite complete/2000 exited non-zero: $(cat "$test_root/claim2000.err")"
 fi
 assert_contains "args=test ./roottest/bench" "$GO_STUB_LOG"
+assert_contains "func_count=2000 args=test ./roottest/bench" "$GO_STUB_LOG"
 assert_contains "func_count=2000" "$GO_STUB_LOG"
 assert_contains "treesitter_c_bench" "$GO_STUB_LOG"
 assert_contains "cwd=$stub_repo/cgo_harness" "$GO_STUB_LOG"
@@ -171,6 +216,32 @@ for scenario in empty missing zero fail; do
     || fail "claim suite scenario=$scenario ran $(bench_invocations) go test invocations, want 1 (rejected before other arms): $(cat "$GO_STUB_LOG")"
   pass "claim suite rejects $scenario Go output before the other arms"
 done
+
+# Only the cgo arm prints a zero-ns row (GO_STUB_SCENARIO_CGO=zero while the
+# Go arm stays complete): the suite must fail and name the cgo arm.
+reset_logs
+claim_out="$test_root/claim-cgo-zero"
+if RUNS=1 SIZES=500 OUT_DIR="$claim_out" GO_STUB_SCENARIO=complete GO_STUB_SCENARIO_CGO=zero bash "$claim_driver" >"$test_root/claim-cgo-zero.out" 2>"$test_root/claim-cgo-zero.err"; then
+  fail "claim suite accepted a zero-ns cgo row"
+fi
+assert_contains "non-positive benchmark measurement: cgo" "$test_root/claim-cgo-zero.err"
+assert_contains "BenchmarkCTreeSitterGoParseFull" "$test_root/claim-cgo-zero.err"
+assert_missing_or_empty "$FAKE_C_LOG"
+[[ "$(bench_invocations)" == "2" ]] \
+  || fail "claim suite cgo-zero ran $(bench_invocations) go test invocations, want 2 (Go arm then failing cgo arm): $(cat "$GO_STUB_LOG")"
+pass 'claim suite rejects a zero-ns cgo row and names the cgo arm'
+
+# Only the pure-C arm prints a zero-ns row (FAKE_C_SCENARIO=zero while both
+# go arms stay complete): the suite must fail and name the pure-C arm.
+reset_logs
+claim_out="$test_root/claim-purec-zero"
+if RUNS=1 SIZES=500 OUT_DIR="$claim_out" GO_STUB_SCENARIO=complete FAKE_C_SCENARIO=zero bash "$claim_driver" >"$test_root/claim-purec-zero.out" 2>"$test_root/claim-purec-zero.err"; then
+  fail "claim suite accepted a zero-ns pure-C row"
+fi
+assert_contains "non-positive benchmark measurement: pure_c pure_c_full_ns_op=0" "$test_root/claim-purec-zero.err"
+[[ "$(bench_invocations)" == "2" ]] \
+  || fail "claim suite pure-C-zero ran $(bench_invocations) go test invocations, want 2 (Go and cgo arms complete): $(cat "$GO_STUB_LOG")"
+pass 'claim suite rejects a zero-ns pure-C row and names the pure-C arm'
 
 # --- Synthetic generator identity ----------------------------------------------
 go_gen="$repo_root/roottest/bench/benchmark_test.go"

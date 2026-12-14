@@ -67,6 +67,9 @@ require_uint() {
 GO_PACKAGE="./roottest/bench"
 
 validate_go_backend() {
+  if [[ -v GO_BACKEND && -z "$GO_BACKEND" ]]; then
+    die "go backend must not be empty; only production is supported (got empty --go-backend value)"
+  fi
   case "${GO_BACKEND:-production}" in
     production) ;;
     candidate|selected-store)

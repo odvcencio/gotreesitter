@@ -52,12 +52,34 @@ validate_go_bench_output() {
   done
 }
 
+validate_pure_c_bench_output() {
+  local file="$1"
+  shift
+  if [[ ! -s "$file" ]]; then
+    echo "missing benchmark output: pure-C output $file is empty (expected: $*)" >&2
+    return 1
+  fi
+  local key value
+  for key in "$@"; do
+    value="$(awk -F= -v k="$key" '$1 == k { print $2; exit }' "$file")"
+    if [[ -z "$value" ]]; then
+      echo "missing benchmark row: pure-C $key in $file" >&2
+      return 1
+    fi
+    if ! awk -v v="$value" 'BEGIN { exit !(v + 0 > 0) }'; then
+      echo "non-positive benchmark measurement: pure-C $key=$value in $file" >&2
+      return 1
+    fi
+  done
+}
+
 main() {
   local func_count="${1:-500}"
   local full_iters="${2:-2000}"
   local inc_iters="${3:-20000}"
   go_out_file="$(mktemp "${TMPDIR:-/tmp}/gts-go-head-to-head.XXXXXX")"
-  trap 'rm -f -- "$go_out_file"' EXIT
+  pure_c_out_file="$(mktemp "${TMPDIR:-/tmp}/gts-pure-c-head-to-head.XXXXXX")"
+  trap 'rm -f -- "$go_out_file" "$pure_c_out_file"' EXIT
 
   echo "== gotreesitter (pure Go) =="
   if ! (
@@ -68,14 +90,31 @@ main() {
         -benchmem -count=1
   ) >"$go_out_file"; then
     echo "pure-Go benchmark command failed (package $GO_PACKAGE, func_count=$func_count)" >&2
+    cat -- "$go_out_file" >&2
     exit 1
   fi
-  validate_go_bench_output "$go_out_file" "${EXPECTED_GO_BENCHMARKS[@]}"
+  if ! validate_go_bench_output "$go_out_file" "${EXPECTED_GO_BENCHMARKS[@]}"; then
+    cat -- "$go_out_file" >&2
+    exit 1
+  fi
   cat "$go_out_file"
 
   echo
   echo "== tree-sitter C runtime (pure C, no cgo) =="
-  "$SCRIPT_DIR/run_go_benchmark.sh" "$func_count" "$full_iters" "$inc_iters"
+  if ! "$SCRIPT_DIR/run_go_benchmark.sh" "$func_count" "$full_iters" "$inc_iters" >"$pure_c_out_file"; then
+    echo "pure-C benchmark command failed (func_count=$func_count)" >&2
+    cat -- "$pure_c_out_file" >&2
+    exit 1
+  fi
+  if ! validate_pure_c_bench_output "$pure_c_out_file" \
+      "pure_c_full_ns_op" \
+      "pure_c_inc_edit_ns_op" \
+      "pure_c_inc_edit_random_ns_op" \
+      "pure_c_inc_noedit_ns_op"; then
+    cat -- "$pure_c_out_file" >&2
+    exit 1
+  fi
+  cat "$pure_c_out_file"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
