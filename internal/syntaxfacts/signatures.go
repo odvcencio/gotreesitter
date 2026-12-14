@@ -20,8 +20,11 @@ type ParameterFact struct {
 }
 
 // ModifierFact records the spelling and byte range of one explicit modifier.
+// NodeType is the grammar node type of the modifier, for example
+// "accessibility_modifier" for "public", "protected" and "private", so a
+// caller can classify a modifier without comparing text.
 type ModifierFact struct {
-	Text               string
+	Text, NodeType     string
 	StartByte, EndByte uint32
 }
 
@@ -324,16 +327,31 @@ func walkSignatures[N comparable, R declarationfacts.NodeReader[N]](p *Signature
 			}
 		}
 		if len(c.modifiers) != 0 {
-			for i, count := 0, r.NodeChildCount(n); i < count; i++ {
+			childCount := r.NodeChildCount(n)
+			modifierCount := 0
+			for i := 0; i < childCount; i++ {
 				child := r.NodeChild(n, i)
 				if child == name {
 					break
 				}
 				if c.modifiers[r.NodeSymbol(child)] && !r.NodeMissing(child) {
-					f.Modifiers = append(f.Modifiers, ModifierFact{
-						Text:      r.NodeText(child, source),
-						StartByte: r.NodeStartByte(child), EndByte: r.NodeEndByte(child),
-					})
+					modifierCount++
+				}
+			}
+			if modifierCount > 0 {
+				f.Modifiers = make([]ModifierFact, 0, modifierCount)
+				for i := 0; i < childCount; i++ {
+					child := r.NodeChild(n, i)
+					if child == name {
+						break
+					}
+					if c.modifiers[r.NodeSymbol(child)] && !r.NodeMissing(child) {
+						f.Modifiers = append(f.Modifiers, ModifierFact{
+							Text:      r.NodeText(child, source),
+							NodeType:  r.NodeTypeName(child),
+							StartByte: r.NodeStartByte(child), EndByte: r.NodeEndByte(child),
+						})
+					}
 				}
 			}
 		}

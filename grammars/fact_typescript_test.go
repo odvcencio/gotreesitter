@@ -295,6 +295,15 @@ func checkSignatures(t *testing.T, lang, source string, got []gts.SignatureFact,
 		}
 		t.Fatalf("signatures = %d; want %d", len(got), len(specs))
 	}
+	modifierNodeTypes := map[string]string{
+		"public":    "accessibility_modifier",
+		"protected": "accessibility_modifier",
+		"private":   "accessibility_modifier",
+		"static":    "static",
+		"abstract":  "abstract",
+		"override":  "override_modifier",
+		"async":     "async",
+	}
 	for i, s := range specs {
 		start, end := s.construct.at(t, source, 0)
 		ctx := s.nameCtx
@@ -308,7 +317,7 @@ func checkSignatures(t *testing.T, lang, source string, got []gts.SignatureFact,
 			TypeParameters: s.parameters(t, source, from, s.types), Parameters: s.parameters(t, source, from, s.params), Results: s.parameters(t, source, from, s.results)}
 		for _, text := range s.modifiers {
 			lo, hi := (tsRange{text, ""}).at(t, source, from)
-			want.Modifiers = append(want.Modifiers, gts.ModifierFact{Text: text, StartByte: lo, EndByte: hi})
+			want.Modifiers = append(want.Modifiers, gts.ModifierFact{Text: text, NodeType: modifierNodeTypes[text], StartByte: lo, EndByte: hi})
 			from = int(hi)
 		}
 		if !reflect.DeepEqual(got[i], want) {
@@ -341,6 +350,50 @@ func TestTypeScriptMethodModifiers(t *testing.T) {
 		t.Run(file, func(t *testing.T) {
 			facts, entry, src := tsFacts(t, file, source, gts.FactSignatures)
 			checkSignatures(t, entry.Name, src, facts.Signatures, specs)
+		})
+	}
+}
+
+func TestTypeScriptMethodModifiersOnErrorTree(t *testing.T) {
+	const source = "class A { public static foo() {}"
+	want := []gts.ModifierFact{
+		{Text: "public", NodeType: "accessibility_modifier", StartByte: 10, EndByte: 16},
+		{Text: "static", NodeType: "static", StartByte: 17, EndByte: 23},
+	}
+	for _, filename := range []string{"main.ts", "main.tsx"} {
+		t.Run(filename, func(t *testing.T) {
+			entry := DetectLanguage(filename)
+			if entry == nil {
+				t.Fatalf("no language for %s", filename)
+			}
+			lang := entry.Language()
+			prog, err := gts.NewFactProgramWithOptions(lang, gts.FactSignatures,
+				gts.WithSignatureRules(SignatureRules(*entry)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := gts.NewParser(lang)
+			var tree *gts.Tree
+			if entry.TokenSourceFactory != nil {
+				tree, err = p.ParseWithTokenSource([]byte(source), entry.TokenSourceFactory([]byte(source), lang))
+			} else {
+				tree, err = p.Parse([]byte(source))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tree.Release()
+			facts := prog.Extract(tree)
+			if len(facts.Signatures) != 1 {
+				t.Fatalf("signatures = %#v; want one signature named %q", facts.Signatures, "foo")
+			}
+			sig := facts.Signatures[0]
+			if sig.Name != "foo" {
+				t.Fatalf("signature name = %q; want %q", sig.Name, "foo")
+			}
+			if !reflect.DeepEqual(sig.Modifiers, want) {
+				t.Errorf("modifiers = %#v; want %#v", sig.Modifiers, want)
+			}
 		})
 	}
 }

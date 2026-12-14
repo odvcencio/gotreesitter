@@ -226,8 +226,9 @@ func (p *FactProgram) Extract(tree *Tree) FactSet {
 //
 // Results share storage with dst. Clone the result slices before the next extraction to retain them.
 // Use a separate destination for each concurrent extraction.
-// Signature parameter slices are freshly allocated; only the outer Signatures
-// slice is reused. Clearing a signature releases its nested slices and strings.
+// Signature parameter and modifier slices are freshly allocated; only the
+// outer Signatures slice is reused. Clearing a signature releases its nested
+// slices and strings.
 // Assign FactSet{} to *dst when its retained storage is no longer needed.
 func (p *FactProgram) ExtractInto(tree *Tree, dst *FactSet) {
 	if dst == nil {
