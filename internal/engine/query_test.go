@@ -93,10 +93,10 @@ func queryTestLanguageWithSupertypes() *Language {
 	lang := queryTestLanguage()
 	lang.StandaloneFields().SymbolNames = append(lang.symbolNames(), "declaration")
 	lang.StandaloneFields().SymbolMetadata = append(lang.symbolMetadata(), SymbolMetadata{
-		SymbolName:      "declaration",
-		Visible:   true,
-		Named:     true,
-		Supertype: true,
+		SymbolName: "declaration",
+		Visible:    true,
+		Named:      true,
+		Supertype:  true,
 	})
 	lang.StandaloneFields().SupertypeSymbols = []Symbol{16}
 	lang.StandaloneFields().SupertypeMapSlices = make([][2]uint16, 17)
@@ -740,6 +740,38 @@ func TestParsePredicateUnsupportedErrors(t *testing.T) {
 	lang := queryTestLanguage()
 	if _, err := NewQuery(`(identifier) @name (#does-not-exist? @name)`, lang); err == nil {
 		t.Fatal("expected error for unsupported predicate")
+	}
+}
+
+// TestNewQueryAcceptsBarePredicateOnlyPattern covers Finding 12: pinned C
+// accepts a top-level pattern holding only a predicate (the predicate
+// branch returns from ts_query__parse_pattern with no step emitted,
+// C/query.c:2537-2540; the grouped form recurses the same way,
+// C/query.c:2491-2529), as does internal/query. #is? is used because it
+// is a supported no-capture engine predicate; unknown predicate names
+// stay rejected everywhere (TestParsePredicateUnsupportedErrors).
+func TestNewQueryAcceptsBarePredicateOnlyPattern(t *testing.T) {
+	lang := queryTestLanguage()
+	for _, source := range []string{`(#is? local)`, `((#is? local))`} {
+		q, err := NewQuery(source, lang)
+		if err != nil {
+			t.Fatalf("NewQuery(%q): %v", source, err)
+		}
+		if q.PatternCount() != 1 {
+			t.Fatalf("NewQuery(%q) PatternCount: got %d, want 1", source, q.PatternCount())
+		}
+		if len(q.patterns[0].steps) != 0 {
+			t.Fatalf("NewQuery(%q) steps: got %d, want 0", source, len(q.patterns[0].steps))
+		}
+		if len(q.patterns[0].predicates) != 1 || q.patterns[0].predicates[0].kind != predicateIs {
+			t.Fatalf("NewQuery(%q) predicates: got %+v, want one predicateIs", source, q.patterns[0].predicates)
+		}
+	}
+	// A quantifier or capture suffix would have no step to attach to.
+	for _, source := range []string{`((#is? local)) @c`, `((#is? local))+`, `(#is? local)?`} {
+		if _, err := NewQuery(source, lang); err == nil {
+			t.Errorf("NewQuery(%q): expected error for suffix on predicate-only pattern", source)
+		}
 	}
 }
 
@@ -2173,8 +2205,8 @@ func TestMatchRootStarEmitsEmptyMatchesBeforeRunEnd(t *testing.T) {
 
 func TestMatchNamedNodeDoesNotMatchAnonymousTokenWithSameName(t *testing.T) {
 	lang := NewLanguage(&LanguageFields{
-		LanguageName:       "test_query_name_collision",
-		TokenCount: 2,
+		LanguageName: "test_query_name_collision",
+		TokenCount:   2,
 		SymbolNames: []string{
 			"",
 			"module",
@@ -4877,10 +4909,10 @@ func TestQueryNestedAlternativesQuantifiedAndNegatedFieldArms(t *testing.T) {
 	// 2. Quantified single-step arm [(identifier)+ (string)] @x inside a parent.
 	srcQuant := []byte("a b \"s\" true")
 	blkQuant := parent(14, true, []*Node{
-		leaf(1, true, 0, 1),   // a
-		leaf(1, true, 2, 3),   // b
-		leaf(15, true, 4, 7),  // "s"
-		leaf(3, true, 8, 12),  // true
+		leaf(1, true, 0, 1),  // a
+		leaf(1, true, 2, 3),  // b
+		leaf(15, true, 4, 7), // "s"
+		leaf(3, true, 8, 12), // true
 	}, []FieldID{0, 0, 0, 0})
 	treeQuant := NewTree(blkQuant, srcQuant, lang)
 
@@ -5034,10 +5066,10 @@ func TestQueryDefaultWorkBudgetAndLimitProbePreservesExhaustion(t *testing.T) {
 func TestQueryNineSupertypesAndMismatchedLanguageNamedness(t *testing.T) {
 	// 1. Subnode Exec with >=9 active supertype bits must not truncate the 9th/10th bit.
 	superLang := NewLanguage(&LanguageFields{
-		LanguageName:               "many_supers",
-		SymbolNames:        make([]string, 13),
-		SymbolMetadata:     make([]SymbolMetadata, 13),
-		SupertypeMapSlices: make([][2]uint16, 13),
+		LanguageName:        "many_supers",
+		SymbolNames:         make([]string, 13),
+		SymbolMetadata:      make([]SymbolMetadata, 13),
+		SupertypeMapSlices:  make([][2]uint16, 13),
 		SupertypeMapEntries: []Symbol{2},
 	})
 	superLang.symbolNames()[1] = "program"
@@ -5070,8 +5102,8 @@ func TestQueryNineSupertypesAndMismatchedLanguageNamedness(t *testing.T) {
 	// 2. Mismatched *Language: named identifier at ID 1 in langA must NOT match
 	// anonymous "+" at ID 1 in langB, and must remap to langB's named identifier at ID 3.
 	langA := NewLanguage(&LanguageFields{
-		LanguageName:        "lang_a",
-		SymbolNames: []string{"", "identifier", "program"},
+		LanguageName: "lang_a",
+		SymbolNames:  []string{"", "identifier", "program"},
 		SymbolMetadata: []SymbolMetadata{
 			{},
 			{SymbolName: "identifier", Visible: true, Named: true},
@@ -5079,8 +5111,8 @@ func TestQueryNineSupertypesAndMismatchedLanguageNamedness(t *testing.T) {
 		},
 	})
 	langB := NewLanguage(&LanguageFields{
-		LanguageName:        "lang_b",
-		SymbolNames: []string{"", "+", "program", "identifier"},
+		LanguageName: "lang_b",
+		SymbolNames:  []string{"", "+", "program", "identifier"},
 		SymbolMetadata: []SymbolMetadata{
 			{},
 			{SymbolName: "+", Visible: true, Named: false},
@@ -5089,8 +5121,8 @@ func TestQueryNineSupertypesAndMismatchedLanguageNamedness(t *testing.T) {
 		},
 	})
 	langC := NewLanguage(&LanguageFields{
-		LanguageName:        "lang_c",
-		SymbolNames: []string{"", "+", "program"},
+		LanguageName: "lang_c",
+		SymbolNames:  []string{"", "+", "program"},
 		SymbolMetadata: []SymbolMetadata{
 			{},
 			{SymbolName: "+", Visible: true, Named: false},

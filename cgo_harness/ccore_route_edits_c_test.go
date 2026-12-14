@@ -583,6 +583,16 @@ func TestCcoreKnownDifferenceDiffChangedRangesMissesBytesThatCReports(t *testing
 // two zero-size hidden _token1 children). Each case compares every node's
 // HasChanges flag and byte range with C after the edit, before any
 // reparse, and fails per differing node.
+//
+// A separate root_end_sweep block below sweeps no-op and one-byte
+// replacement edits starting at or after the end of two small JSON
+// documents (one with trailing whitespace) and compares every node's
+// HasChanges flag and byte range with C, before any reparse, reusing
+// the same comparison as the padding shapes. Because the sweep spans
+// offsets inside, exactly at, and past the root's end plus lookahead,
+// it covers the C/subtree.c:715-716 boundary against the pinned C
+// runtime: a real edit at exactly that end still marks the root, a
+// no-op there does not, and any edit past it is dropped.
 func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 	defer ccoreRouteCertify(t)()
 
@@ -636,6 +646,48 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 		{name: "haskell", langName: "haskell", src: []byte("module Main where\nimport Data.List\nmain :: IO ()\nmain = putStrLn \"hello\""), custom: true, shapes: []padShape{
 			{name: "k_ins_0_0", start: 0, oldEnd: 0, repl: " "},
 		}},
+	}
+	// compareOverlayEdit walks goTree and cTree in lockstep after an
+	// edit, failing per node whose HasChanges flag or byte range
+	// differs, and cross-checks the walk against ccoreFlagsGoC. It
+	// returns the number of nodes compared.
+	compareOverlayEdit := func(t *testing.T, name, countName string, lang *g.Language, e *bindtest.Edit, src []byte, goTree *g.Tree, cTree *sitter.Tree) int {
+		t.Helper()
+		nodes, flagDiffs, shapeDiffs := 0, 0, 0
+		var walk func(gn *g.Node, cn *sitter.Node, path string)
+		walk = func(gn *g.Node, cn *sitter.Node, path string) {
+			if gn == nil || cn == nil {
+				shapeDiffs++
+				t.Errorf("%s %s: nil node go=%v c=%v (edit [%d,%d)->%d)", name, path, gn, cn, e.StartByte, e.OldEndByte, e.NewEndByte)
+				return
+			}
+			nodes++
+			if gn.HasChanges() != cn.HasChanges() {
+				flagDiffs++
+				t.Errorf("%s %s node go %q [%d,%d) c %q [%d,%d): HasChanges go=%t c=%t (edit [%d,%d)->%d src=%q)", name, path, gn.Type(lang), gn.StartByte(), gn.EndByte(), cn.Kind(), cn.StartByte(), cn.EndByte(), gn.HasChanges(), cn.HasChanges(), e.StartByte, e.OldEndByte, e.NewEndByte, src)
+			}
+			if uint(gn.StartByte()) != cn.StartByte() || uint(gn.EndByte()) != cn.EndByte() {
+				t.Errorf("%s %s node go %q [%d,%d) c %q [%d,%d): byte range differs, HasChanges go=%t c=%t (edit [%d,%d)->%d src=%q)", name, path, gn.Type(lang), gn.StartByte(), gn.EndByte(), cn.Kind(), cn.StartByte(), cn.EndByte(), gn.HasChanges(), cn.HasChanges(), e.StartByte, e.OldEndByte, e.NewEndByte, src)
+			}
+			n := gn.ChildCount()
+			if n != int(cn.ChildCount()) {
+				shapeDiffs++
+				t.Errorf("%s %s node go %q [%d,%d) c %q [%d,%d): child count go=%d c=%d HasChanges go=%t c=%t (edit [%d,%d)->%d src=%q)", name, path, gn.Type(lang), gn.StartByte(), gn.EndByte(), cn.Kind(), cn.StartByte(), cn.EndByte(), n, cn.ChildCount(), gn.HasChanges(), cn.HasChanges(), e.StartByte, e.OldEndByte, e.NewEndByte, src)
+			} else {
+				for i := 0; i < n; i++ {
+					walk(gn.Child(i), cn.Child(uint(i)), fmt.Sprintf("%s/%d", path, i))
+				}
+			}
+		}
+		walk(goTree.RootNode(), cTree.RootNode(), "root")
+		ccoreRequirePositive(t, name+" compared nodes", nodes)
+		facts := newCcoreFlagFacts()
+		ccoreFlagsGoC(facts, goTree.RootNode(), cTree.RootNode(), e)
+		if facts.nodes != nodes || facts.aOnly+facts.bOnly != flagDiffs || facts.shapeMismatch != shapeDiffs {
+			t.Errorf("%s: ccoreFlagsGoC counted nodes=%d flagDiffs=%d shapeMismatch=%d, walk counted nodes=%d flagDiffs=%d shapeDiffs=%d", name, facts.nodes, facts.aOnly+facts.bOnly, facts.shapeMismatch, nodes, flagDiffs, shapeDiffs)
+		}
+		ccoreCount("TestCcoreRouteOverlayPaddingEditsMatchC", countName, nodes)
+		return nodes
 	}
 	for _, in := range inputs {
 		t.Run(in.name, func(t *testing.T) {
@@ -778,45 +830,140 @@ func TestCcoreRouteOverlayPaddingEditsMatchC(t *testing.T) {
 					ct.Edit(ccoreSitterEdit(e))
 					overlayTree.Edit(gedit)
 
-					nodes, flagDiffs, shapeDiffs := 0, 0, 0
-					var walk func(gn *g.Node, cn *sitter.Node, path string)
-					walk = func(gn *g.Node, cn *sitter.Node, path string) {
-						if gn == nil || cn == nil {
-							shapeDiffs++
-							t.Errorf("%s/%s %s: nil node go=%v c=%v (edit [%d,%d)->%d)", in.name, sh.name, path, gn, cn, e.StartByte, e.OldEndByte, e.NewEndByte)
-							return
-						}
-						nodes++
-						if gn.HasChanges() != cn.HasChanges() {
-							flagDiffs++
-							t.Errorf("%s/%s %s node go %q [%d,%d) c %q [%d,%d): HasChanges go=%t c=%t (edit [%d,%d)->%d newSrc=%q)", in.name, sh.name, path, gn.Type(lang), gn.StartByte(), gn.EndByte(), cn.Kind(), cn.StartByte(), cn.EndByte(), gn.HasChanges(), cn.HasChanges(), e.StartByte, e.OldEndByte, e.NewEndByte, newSrc)
-						}
-						if uint(gn.StartByte()) != cn.StartByte() || uint(gn.EndByte()) != cn.EndByte() {
-							t.Errorf("%s/%s %s node go %q [%d,%d) c %q [%d,%d): byte range differs, HasChanges go=%t c=%t (edit [%d,%d)->%d newSrc=%q)", in.name, sh.name, path, gn.Type(lang), gn.StartByte(), gn.EndByte(), cn.Kind(), cn.StartByte(), cn.EndByte(), gn.HasChanges(), cn.HasChanges(), e.StartByte, e.OldEndByte, e.NewEndByte, newSrc)
-						}
-						n := gn.ChildCount()
-						if n != int(cn.ChildCount()) {
-							shapeDiffs++
-							t.Errorf("%s/%s %s node go %q [%d,%d) c %q [%d,%d): child count go=%d c=%d HasChanges go=%t c=%t (edit [%d,%d)->%d newSrc=%q)", in.name, sh.name, path, gn.Type(lang), gn.StartByte(), gn.EndByte(), cn.Kind(), cn.StartByte(), cn.EndByte(), n, cn.ChildCount(), gn.HasChanges(), cn.HasChanges(), e.StartByte, e.OldEndByte, e.NewEndByte, newSrc)
-						} else {
-							for i := 0; i < n; i++ {
-								walk(gn.Child(i), cn.Child(uint(i)), fmt.Sprintf("%s/%d", path, i))
-							}
-						}
-					}
-					walk(overlayTree.RootNode(), ct.RootNode(), "root")
-					ccoreRequirePositive(t, in.name+"/"+sh.name+" compared nodes", nodes)
-					checked += nodes
-
-					facts := newCcoreFlagFacts()
-					ccoreFlagsGoC(facts, overlayTree.RootNode(), ct.RootNode(), e)
-					if facts.nodes != nodes || facts.aOnly+facts.bOnly != flagDiffs || facts.shapeMismatch != shapeDiffs {
-						t.Errorf("%s/%s: ccoreFlagsGoC counted nodes=%d flagDiffs=%d shapeMismatch=%d, walk counted nodes=%d flagDiffs=%d shapeDiffs=%d", in.name, sh.name, facts.nodes, facts.aOnly+facts.bOnly, facts.shapeMismatch, nodes, flagDiffs, shapeDiffs)
-					}
-					ccoreCount("TestCcoreRouteOverlayPaddingEditsMatchC", in.name+"-overlay-padding/"+sh.name, nodes)
+					checked += compareOverlayEdit(t, in.name+"/"+sh.name, in.name+"-overlay-padding/"+sh.name, lang, e, newSrc, overlayTree, ct)
 				})
 			}
 			ccoreRequirePositive(t, in.name+" overlay padding compared nodes", checked)
 		})
 	}
+
+	// Root-end sweep: edits that start at or after the end of the
+	// document, against the same overlay route and comparison as the
+	// padding shapes above. The root's lookahead is not visible here,
+	// so the sweep covers every start from len(src)-1 (inside the
+	// root) to len(src)+4 (past any plausible end+lookahead): one of
+	// those starts is exactly end = root size + lookahead
+	// (C/subtree.c:715-716), where C still marks the root for a real
+	// edit but drops a no-op, and past which C drops either edit. The
+	// trees are compared before any reparse and neither edit changes
+	// the source length, so no edited text is built -- the shape
+	// loop's src[:start]/src[oldEnd:] slicing would go out of range
+	// past the end. Go's public Tree.Edit reaches this route through
+	// its borrowed-root branch (internal/engine/tree.go:3693-3701:
+	// broken owner, applyOverlayEdit), which applies the edit
+	// arithmetically to overlay spans with no bounds clamp,
+	// rejection, or source slicing, so past-the-end edits are
+	// accepted as-is.
+	t.Run("root_end_sweep", func(t *testing.T) {
+		const langName = "json"
+		sweepInputs := []struct {
+			name string
+			src  []byte
+		}{
+			{name: "json", src: []byte("[1, 2]")},
+			{name: "json_trailing_whitespace", src: []byte("[1, 2]  \n")},
+		}
+		compared := 0
+		for _, in := range sweepInputs {
+			src := in.src
+			entry := grammars.DetectLanguageByName(langName)
+			if entry == nil {
+				t.Fatalf("%s: no language by that name", langName)
+			}
+			lang := entry.Language()
+			if lang == nil {
+				t.Fatalf("%s: language entry has no language", langName)
+			}
+			cLang, err := ParityCLanguage(langName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cp := sitter.NewParser()
+			defer cp.Close()
+			if err := cp.SetLanguage(cLang); err != nil {
+				t.Fatal(err)
+			}
+			gp := g.NewParser(lang)
+			// pointAt maps a byte offset to a point: row 0, column =
+			// offset, up to the first newline; past the end of src
+			// the column is extended on the last row by the
+			// overshoot. Points past the end are synthetic; C and
+			// Go receive identical edit structs.
+			pointAt := func(off int) (uint32, uint32) {
+				var row, col uint32
+				for i := 0; i < off && i < len(src); i++ {
+					if src[i] == '\n' {
+						row++
+						col = 0
+					} else {
+						col++
+					}
+				}
+				if off > len(src) {
+					col += uint32(off - len(src))
+				}
+				return row, col
+			}
+			for start := len(src) - 1; start <= len(src)+4; start++ {
+				for _, ed := range []struct {
+					name   string
+					oldEnd int
+					newEnd int
+				}{
+					{name: "noop", oldEnd: start, newEnd: start},
+					{name: "one_byte_replacement", oldEnd: start + 1, newEnd: start + 1},
+				} {
+					t.Run(fmt.Sprintf("%s/start_%d_%s", in.name, start, ed.name), func(t *testing.T) {
+						sr, sc := pointAt(start)
+						er, ec := pointAt(ed.oldEnd)
+						nr, nc := pointAt(ed.newEnd)
+						e := &bindtest.Edit{
+							StartByte: uint32(start), OldEndByte: uint32(ed.oldEnd), NewEndByte: uint32(ed.newEnd),
+							StartRow: sr, StartCol: sc, OldEndRow: er, OldEndCol: ec, NewEndRow: nr, NewEndCol: nc,
+						}
+						gedit := g.InputEdit{
+							StartByte: e.StartByte, OldEndByte: e.OldEndByte, NewEndByte: e.NewEndByte,
+							StartPoint: g.Point{Row: sr, Column: sc}, OldEndPoint: g.Point{Row: er, Column: ec}, NewEndPoint: g.Point{Row: nr, Column: nc},
+						}
+						_, fresh0, incr0 := bind.RouteCounters()
+						gt, err := gp.Parse(src)
+						if err != nil || gt == nil {
+							t.Fatalf("%s/start_%d/%s: Go parse: %v", in.name, start, ed.name, err)
+						}
+						defer gt.Release()
+						_, fresh1, incr1 := bind.RouteCounters()
+						if fresh1+incr1 <= fresh0+incr0 {
+							t.Fatalf("%s/start_%d/%s: parse not served by the core route (fresh %d->%d incr %d->%d); overlay route not exercised", in.name, start, ed.name, fresh0, fresh1, incr0, incr1)
+						}
+						if gt.RootNode() == nil || gt.RootNode().HasError() {
+							t.Fatalf("%s/start_%d/%s: setup: Go tree has an error root for %q", in.name, start, ed.name, src)
+						}
+						ct := cp.Parse(src, nil)
+						if ct == nil {
+							t.Fatalf("%s/start_%d/%s: C parse returned nil", in.name, start, ed.name)
+						}
+						defer ct.Close()
+						if ct.RootNode() == nil || ct.RootNode().HasError() {
+							t.Fatalf("%s/start_%d/%s: setup: C tree has an error root for %q", in.name, start, ed.name, src)
+						}
+						// Same borrowed-root overlay route as the
+						// padding shapes (see the route note on
+						// the test above); Node.Edit is not used.
+						overlayTree := g.NewTree(gt.RootNode(), src, lang)
+						defer overlayTree.Release()
+						ct.Edit(ccoreSitterEdit(e))
+						overlayTree.Edit(gedit)
+						caseName := fmt.Sprintf("%s/start_%d_%s", in.name, start, ed.name)
+						countName := fmt.Sprintf("%s-root-end-sweep/start_%d_%s", in.name, start, ed.name)
+						compareOverlayEdit(t, caseName, countName, lang, e, src, overlayTree, ct)
+						compared++
+					})
+				}
+			}
+		}
+		ccoreRequirePositive(t, "root_end_sweep compared edits", compared)
+		if want := len(sweepInputs) * 6 * 2; compared != want {
+			t.Fatalf("root_end_sweep: compared %d edits, want %d", compared, want)
+		}
+	})
 }

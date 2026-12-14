@@ -8,6 +8,30 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
+// siblingVisitsWithinBudget reports whether the 5000-element visit count
+// is within both the absolute ceiling (16 per element) and 4.5x the
+// 1250-element count: fail if large > 16*5000 || 2*large > 9*small.
+func siblingVisitsWithinBudget(small, large uint64) bool {
+	return large <= 16*5000 && 2*large <= 9*small
+}
+
+func TestSiblingVisitsWithinBudget(t *testing.T) {
+	cases := []struct {
+		small, large uint64
+		want         bool
+	}{
+		{10000, 40000, true},
+		{25000, 100000, false},
+		{10000, 50000, false},
+		{20000, 80000, true},
+	}
+	for _, tc := range cases {
+		if got := siblingVisitsWithinBudget(tc.small, tc.large); got != tc.want {
+			t.Fatalf("siblingVisitsWithinBudget(%d, %d) = %t, want %t", tc.small, tc.large, got, tc.want)
+		}
+	}
+}
+
 func TestCoreDiffSiblingVisits(t *testing.T) {
 	blob, err := os.ReadFile("../../grammars/grammar_blobs/json.bin")
 	if err != nil {
@@ -63,8 +87,8 @@ func TestCoreDiffSiblingVisits(t *testing.T) {
 	}
 	small, large := visits(1250), visits(5000)
 	t.Logf("core diff child visits: 1250 elements %d, 5000 elements %d", small, large)
-	if 2*large > 9*small {
-		t.Fatalf("sibling visits grew super-linearly for 1250 and 5000 elements: %d and %d", small, large)
+	if !siblingVisitsWithinBudget(small, large) {
+		t.Fatalf("sibling visits exceeded budget for 1250 and 5000 elements: %d and %d (limits: large <= %d and 2*large <= 9*small)", small, large, 16*5000)
 	}
 }
 

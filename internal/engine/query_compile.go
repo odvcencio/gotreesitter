@@ -27,7 +27,23 @@ func (p *queryParser) parse() error {
 
 		if ch == '(' && p.pos+1 < len(p.input) && p.input[p.pos+1] == '#' {
 			if len(p.q.patterns) == 0 {
-				return fmt.Errorf("query: predicate must follow a pattern at position %d", p.pos)
+				// Bare predicate-only pattern: C accepts it, emitting no
+				// step (C/query.c:2537-2540); ts_query_new then appends
+				// the pattern's DONE step.
+				startByte := uint32(p.pos)
+				pred, err := p.parsePredicate()
+				if err != nil {
+					return err
+				}
+				if err := p.rejectZeroStepSuffix(startByte); err != nil {
+					return err
+				}
+				pat := Pattern{startByte: startByte, endByte: uint32(p.pos), predicates: []QueryPredicate{pred}}
+				if err := p.validatePatternPredicates(&pat); err != nil {
+					return err
+				}
+				p.q.patterns = append(p.q.patterns, pat)
+				continue
 			}
 			pred, err := p.parsePredicate()
 			if err != nil {
@@ -40,6 +56,48 @@ func (p *queryParser) parse() error {
 				return err
 			}
 			continue
+		}
+
+		// Grouped predicate-only pattern ((#...)): C's grouped-sequence
+		// recursion reaches the same predicate branch and emits no step
+		// (C/query.c:2491-2529, C/query.c:2537-2540). Peek without
+		// consuming on mismatch so ordinary grouped patterns keep their
+		// existing path through parsePattern.
+		if ch == '(' {
+			save := p.pos
+			p.pos++ // consume '('
+			p.skipWhitespaceAndComments()
+			if p.pos+1 < len(p.input) && p.input[p.pos] == '(' && p.input[p.pos+1] == '#' {
+				pat := &Pattern{startByte: uint32(save)}
+				for {
+					p.skipWhitespaceAndComments()
+					if p.pos >= len(p.input) {
+						return fmt.Errorf("query: expected predicate in grouped predicate-only pattern at position %d", p.pos)
+					}
+					if p.input[p.pos] == ')' {
+						p.pos++ // consume ')'
+						break
+					}
+					if p.input[p.pos] != '(' || p.pos+1 >= len(p.input) || p.input[p.pos+1] != '#' {
+						return fmt.Errorf("query: expected predicate in grouped predicate-only pattern at position %d", p.pos)
+					}
+					pred, err := p.parsePredicate()
+					if err != nil {
+						return err
+					}
+					pat.predicates = append(pat.predicates, pred)
+				}
+				if err := p.rejectZeroStepSuffix(pat.startByte); err != nil {
+					return err
+				}
+				pat.endByte = uint32(p.pos)
+				if err := p.validatePatternPredicates(pat); err != nil {
+					return err
+				}
+				p.q.patterns = append(p.q.patterns, *pat)
+				continue
+			}
+			p.pos = save
 		}
 
 		switch {
@@ -579,6 +637,22 @@ func (p *queryParser) checkPatternTermination(pat *Pattern) error {
 func (p *queryParser) nameIsSupertype(name string) bool {
 	sym, ok := p.lang.querySymbolByName(name)
 	return ok && p.lang.symbolIsSupertype(sym)
+}
+
+// rejectZeroStepSuffix rejects a quantifier or capture suffix on a
+// predicate-only (zero-step) pattern, which would have no step to attach
+// to; mirrors internal/query's zero-step suffix check
+// (internal/query/compile.go:1331-1334) for the DONE-only pattern C
+// builds (C/query.c:2537-2540).
+func (p *queryParser) rejectZeroStepSuffix(startByte uint32) error {
+	p.skipWhitespaceAndComments()
+	if p.pos < len(p.input) {
+		switch p.input[p.pos] {
+		case '+', '*', '?', '@':
+			return fmt.Errorf("query: predicate-only pattern cannot take a quantifier or capture at position %d", startByte)
+		}
+	}
+	return nil
 }
 
 func (p *queryParser) parseStepSuffix(pat *Pattern, rootIdx int) error {
