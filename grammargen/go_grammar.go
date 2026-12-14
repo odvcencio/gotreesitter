@@ -2746,7 +2746,7 @@ func GoCoreGrammar() *Grammar {
 // and *T, as in tree-sitter/tree-sitter-go#202. It mirrors the last
 // hunk of grammars/patches/tree-sitter-go-syntax.patch, and the grammar
 // shares this list with make. Both recipes apply it. The dynamic
-// precedence must stay on the productions that start with _type: if the
+// precedence must stay on the productions whose first argument is _type: if the
 // _expression productions carried it too, both readings would tie and
 // new(T) would give identifier.
 func applyGoNewExpressionArguments(g *Grammar) {

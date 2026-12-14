@@ -26,7 +26,7 @@ func TestImportGoBuiltinArgumentTypes(t *testing.T) {
 
 // TestImportedGoNewRuleKeepsBuiltinArgumentTypes imports the Go grammar that
 // carries the rule of tree-sitter/tree-sitter-go#202. The rule's dynamic
-// precedence must stay on the productions that start with _type; when the
+// precedence must stay on the productions whose first argument is _type; when the
 // _expression productions carried it too, new(T) gave identifier.
 func TestImportedGoNewRuleKeepsBuiltinArgumentTypes(t *testing.T) {
 	text, err := ExportGrammarJSON(GoCoreGrammar())

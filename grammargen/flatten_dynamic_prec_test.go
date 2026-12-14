@@ -67,3 +67,67 @@ func TestFlattenRuleDynamicPrecedenceCoversItsBlankArm(t *testing.T) {
 		t.Fatalf("dynamic precedence by arm = %v, want a=1 and the blank arm )=1", got)
 	}
 }
+
+// A negative dynamic precedence stays on its arm as well.
+func TestFlattenRuleNegativeDynamicPrecedenceStaysOnItsChoiceArm(t *testing.T) {
+	got := flattenDynPrecByFirstSymbol(t, Seq(
+		Str("("),
+		Choice(PrecDynamic(-2, Sym("a")), Sym("b")),
+		Str(")"),
+	))
+	if len(got) != 2 || got["a"] != -2 || got["b"] != 0 {
+		t.Fatalf("dynamic precedence by arm = %v, want a=-2 b=0", got)
+	}
+}
+
+// flattenByRHSLen flattens rule as the body of "list" and returns each
+// production keyed by the length of its right-hand side.
+func flattenByRHSLen(t *testing.T, rule *Rule) map[int]Production {
+	t.Helper()
+	st := newSymbolTable()
+	lhs := st.addSymbol("list", SymbolInfo{Name: "list", Kind: SymbolNonterminal})
+	for _, name := range []string{"a", "b"} {
+		st.addSymbol(name, SymbolInfo{Name: name, Kind: SymbolNonterminal})
+	}
+	prodID := 0
+	got := map[int]Production{}
+	for _, prod := range flattenRule2(rule, lhs, st, &prodID) {
+		if _, dup := got[len(prod.RHS)]; dup {
+			t.Fatalf("two productions have %d symbols", len(prod.RHS))
+		}
+		got[len(prod.RHS)] = prod
+	}
+	return got
+}
+
+// A wrapper on one arm does not reach the empty sibling arm.
+func TestFlattenRuleDynamicPrecedenceDoesNotReachEmptySiblingArm(t *testing.T) {
+	got := flattenByRHSLen(t, Seq(Sym("a"), Choice(PrecDynamic(2, Sym("b")), Blank())))
+	short, okShort := got[1]
+	long, okLong := got[2]
+	if !okShort || !okLong || short.DynPrec != 0 || long.DynPrec != 2 {
+		t.Fatalf("DynPrec: [a]=%d (present %t), [a b]=%d (present %t), want 0 and 2", short.DynPrec, okShort, long.DynPrec, okLong)
+	}
+}
+
+// The empty arm's wrapper does not replace a wrapper of larger magnitude on
+// the same path: tree-sitter keeps the larger one (flatten_grammar.rs: fn apply).
+func TestFlattenRuleBlankArmKeepsLargerDynamicPrecedence(t *testing.T) {
+	got := flattenByRHSLen(t, Seq(PrecDynamic(3, Sym("a")), PrecDynamic(1, Choice(Sym("b"), Blank()))))
+	if p, ok := got[1]; !ok || p.DynPrec != 3 {
+		t.Fatalf("production [a]: DynPrec = %d (present %t), want 3", p.DynPrec, ok)
+	}
+}
+
+// Reading the empty arm's dynamic precedence must not switch off the
+// blank-arm reset of an outer zero-precedence wrapper.
+func TestFlattenRuleBlankArmDynamicPrecedenceKeepsZeroWrapperReset(t *testing.T) {
+	got := flattenByRHSLen(t, PrecLeft(0, Seq(Sym("a"), PrecDynamic(1, Choice(Sym("b"), Blank())))))
+	p, ok := got[1]
+	if !ok {
+		t.Fatalf("no production [a]: %v", got)
+	}
+	if p.DynPrec != 1 || p.HasExplicitPrec || p.Assoc != AssocNone {
+		t.Fatalf("production [a]: DynPrec=%d HasExplicitPrec=%t Assoc=%v, want 1 false none", p.DynPrec, p.HasExplicitPrec, p.Assoc)
+	}
+}
