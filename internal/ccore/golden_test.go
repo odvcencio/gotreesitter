@@ -1,7 +1,12 @@
 package ccore_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -9,24 +14,146 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore/ccoretest"
 )
 
-func loadGoldens(t *testing.T) []*ccoretest.Golden {
-	t.Helper()
-	files, err := filepath.Glob(filepath.Join("testdata", "golden", "*.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(files) == 0 {
-		t.Fatal("no golden files under testdata/golden")
-	}
-	var out []*ccoretest.Golden
-	for _, f := range files {
-		g, err := ccoretest.Read(filepath.Join("testdata", "golden"), filepath.Join("testdata", "tables"), filepath.Base(f))
+// loadGoldensFromDir loads the complete required golden inventory from dir
+// (tables from tablesDir): every canonical fixture must exist, its encoded
+// Name and source must match the canonical list, and it must carry a
+// positive record count. Fixtures are read back in lexical filename order,
+// the order the previous Glob loader returned, so loadGoldens(t)[0] is the
+// same fixture callers saw before.
+func loadGoldensFromDir(dir, tablesDir string) ([]*ccoretest.Golden, error) {
+	inputs := ccoretest.GoldenInputs()
+	sort.Slice(inputs, func(i, j int) bool { return inputs[i].Name+".json" < inputs[j].Name+".json" })
+	out := make([]*ccoretest.Golden, 0, len(inputs))
+	for _, in := range inputs {
+		file := in.Name + ".json"
+		g, err := ccoretest.Read(dir, tablesDir, file)
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
+		}
+		if g.Name != in.Name {
+			return nil, fmt.Errorf("%s: encoded Name %q, want %q", file, g.Name, in.Name)
+		}
+		if !bytes.Equal(g.Src, in.Src) {
+			return nil, fmt.Errorf("%s: source %q, want %q", file, g.Src, in.Src)
+		}
+		if g.RecordCount == 0 {
+			return nil, fmt.Errorf("%s: no record count", file)
 		}
 		out = append(out, g)
 	}
+	return out, nil
+}
+
+func loadGoldens(t *testing.T) []*ccoretest.Golden {
+	t.Helper()
+	out, err := loadGoldensFromDir(filepath.Join("testdata", "golden"), filepath.Join("testdata", "tables"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	return out
+}
+
+// TestRequiredGoldenInventory proves the standalone loader requires the
+// complete canonical fixture inventory: removing any one required file (or
+// corrupting its encoded name, source or JSON) must fail, where the old
+// wildcard loader only failed when no file at all remained.
+func TestRequiredGoldenInventory(t *testing.T) {
+	tablesDir := filepath.Join("testdata", "tables")
+	copyFixtures := func(t *testing.T) string {
+		t.Helper()
+		dir := t.TempDir()
+		for _, in := range ccoretest.GoldenInputs() {
+			raw, err := os.ReadFile(filepath.Join("testdata", "golden", in.Name+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, in.Name+".json"), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	rewrite := func(t *testing.T, dir, file string, mutate func(*ccoretest.Golden)) {
+		t.Helper()
+		path := filepath.Join(dir, file)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := &ccoretest.Golden{}
+		if err := json.Unmarshal(raw, g); err != nil {
+			t.Fatal(err)
+		}
+		mutate(g)
+		raw, err = json.Marshal(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("complete", func(t *testing.T) {
+		got, err := loadGoldensFromDir(copyFixtures(t), tablesDir)
+		if err != nil {
+			t.Fatalf("complete inventory: %v", err)
+		}
+		if len(got) != 9 {
+			t.Fatalf("complete inventory loaded %d fixtures, want 9", len(got))
+		}
+		// The loader preserves the lexical filename order the old Glob
+		// loader gave, so callers using loadGoldens(t)[0] see the same
+		// first fixture as before.
+		if got[0].Name != "json-at-sign" {
+			t.Fatalf("first fixture %q, want json-at-sign (preserved Glob order)", got[0].Name)
+		}
+		for _, g := range got {
+			if g.RecordCount == 0 {
+				t.Errorf("%s: zero record count in complete inventory", g.Name)
+			}
+		}
+	})
+	for _, tc := range []struct {
+		name   string
+		mutate func(t *testing.T, dir string)
+	}{
+		{"missing_invalid_byte_end", func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, "json-invalid-byte-end.json")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"missing_object", func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, "json-object.json")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"invalid_json", func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, "json-object.json"), []byte("{"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"name_points_elsewhere", func(t *testing.T, dir string) {
+			rewrite(t, dir, "json-broken.json", func(g *ccoretest.Golden) { g.Name = "json-object" })
+		}},
+		{"source_mismatch", func(t *testing.T, dir string) {
+			rewrite(t, dir, "json-object.json", func(g *ccoretest.Golden) {
+				g.Src = append(append([]byte(nil), g.Src...), ' ')
+			})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := copyFixtures(t)
+			tc.mutate(t, dir)
+			if _, err := loadGoldensFromDir(dir, tablesDir); err == nil {
+				t.Fatalf("perturbed inventory loaded without error, want failure")
+			}
+		})
+	}
+	t.Run("empty_directory", func(t *testing.T) {
+		if _, err := loadGoldensFromDir(t.TempDir(), tablesDir); err == nil {
+			t.Fatalf("empty directory loaded without error, want failure")
+		}
+	})
 }
 
 // TestGoldenTrace replays each golden and compares the trace with the one
@@ -40,7 +167,9 @@ func TestGoldenTrace(t *testing.T) {
 		if g.RecordCount == 0 {
 			t.Errorf("%s: the golden has no record count", g.Name)
 		}
-		if tr != nil {
+		if tr == nil {
+			t.Errorf("%s: replay returned no tree", g.Name)
+		} else {
 			if hash, lines := p.Records(tr, nil); hash != g.RecordHash || lines != g.RecordCount {
 				t.Errorf("%s: records hash %016x over %d lines, want %016x over %d", g.Name, hash, lines, g.RecordHash, g.RecordCount)
 			}

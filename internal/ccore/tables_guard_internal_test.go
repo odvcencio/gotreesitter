@@ -56,3 +56,80 @@ func TestPrepareSmallBaseHugeSkipsRowCache(t *testing.T) {
 		}
 	}
 }
+
+// TestTableLookupRejectsUnrepresentableState: on 32-bit targets, a state
+// that does not fit in int must not narrow to a negative index.
+func TestTableLookupRejectsUnrepresentableState(t *testing.T) {
+	hugeStates := []uint32{0x80000000, 0xffffffff}
+	check := func(name string, tbl *Tables, wantHugeGoto map[uint32]uint32) {
+		for _, state := range hugeStates {
+			if got := tbl.ActionIndex(state, 1); got != 0 {
+				t.Fatalf("%s: ActionIndex(%#x, 1) = %d, want 0", name, state, got)
+			}
+			if got, want := tbl.Goto(state, 16), wantHugeGoto[state]; got != want {
+				t.Fatalf("%s: Goto(%#x, 16) = %d, want %d", name, state, got, want)
+			}
+		}
+	}
+
+	check("zero value", &Tables{}, nil)
+
+	dense := &Tables{
+		TokenCount:   2,
+		StateCount:   2,
+		InitialState: 1,
+		DenseLimit:   2,
+		Dense:        [][]uint16{{0, 1, 2}, {0, 2, 3}},
+	}
+	check("small dense", dense, nil)
+	if got := dense.ActionIndex(1, 1); got != 2 {
+		t.Fatalf("dense ActionIndex(1, 1) = %d, want 2", got)
+	}
+	if got := dense.Goto(1, 2); got != 3 {
+		t.Fatalf("dense Goto(1, 2) = %d, want 3", got)
+	}
+
+	prepared := linTables(t)
+	prepared.Prepare()
+	if len(prepared.flatTable) == 0 {
+		t.Fatal("setup: prepared table has no flat storage")
+	}
+	check("prepared flat", prepared, nil)
+	if got := prepared.ActionIndex(10, 1); got != 7 {
+		t.Fatalf("prepared ActionIndex(10, 1) = %d, want 7", got)
+	}
+	if got := prepared.Goto(10, 16); got != 29 {
+		t.Fatalf("prepared Goto(10, 16) = %d, want 29", got)
+	}
+
+	sparse := linTables(t)
+	sparse.Prepare()
+	sparse.flatTable = nil
+	sparse.flatStates = 0
+	sparse.flatCols = 0
+	check("sparse flat disabled", sparse, nil)
+	if got := sparse.ActionIndex(10, 1); got != 7 {
+		t.Fatalf("sparse ActionIndex(10, 1) = %d, want 7", got)
+	}
+	if got := sparse.Goto(10, 16); got != 29 {
+		t.Fatalf("sparse Goto(10, 16) = %d, want 29", got)
+	}
+
+	// A valid large-state goto stays reachable: LargeStateGotos is keyed
+	// by the original uint32 state and is consulted before any guard.
+	large := &Tables{
+		TokenCount:   16,
+		StateCount:   2,
+		InitialState: 1,
+		DenseLimit:   1,
+		Dense:        [][]uint16{{0, 1}},
+		LargeStateGotos: map[uint64]uint32{
+			uint64(0x80000000)<<32 | 16: 77,
+			uint64(0xffffffff)<<32 | 16: 88,
+		},
+	}
+	check("large-state goto", large, map[uint32]uint32{0x80000000: 77, 0xffffffff: 88})
+	if got := large.ActionIndex(0, 1); got != 1 {
+		t.Fatalf("large ActionIndex(0, 1) = %d, want 1", got)
+	}
+}

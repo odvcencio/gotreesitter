@@ -380,6 +380,40 @@ func TestStopAndPanicAtEveryStepCount(t *testing.T) {
 		g      *ccoretest.Golden
 		stride int
 	}
+	// Negative control: a configure function that does nothing must be
+	// rejected by the sweep helper in every mode, because the first
+	// threshold then succeeds with no observed injection. The old sweep
+	// accepted that first success as the end of the sweep.
+	t.Run("ineffective_hook_rejected", func(t *testing.T) {
+		g := goldenNamed(t, "json-object")
+		src := []byte(`{"a":1}`)
+		noOp := func(*ccore.Parser, int, bool) {}
+		for _, incremental := range []bool{false, true} {
+			for _, panicking := range []bool{false, true} {
+				p := mustParser(t, ccore.Config{Tables: g.Tables})
+				base, stop := p.Parse(src)
+				if stop != "" || base == nil {
+					t.Fatalf("control parse: tree=%v stop=%q", base, stop)
+				}
+				fresh := p.Digest(base)
+				var old *ccore.Tree
+				if incremental {
+					old = base.Copy()
+					old.Edit(selfEdit(src, len(src)/2))
+				}
+				_, err := runStopSweep(p, src, old, fresh, p.StoreBytes(), stopSweepConfig{
+					source: "negative-control", stride: 1, incremental: incremental, panicking: panicking, configure: noOp,
+				})
+				if old != nil {
+					old.Release()
+				}
+				base.Release()
+				if err == nil {
+					t.Fatalf("incremental=%v panicking=%v: ineffective hook accepted, want rejection", incremental, panicking)
+				}
+			}
+		}
+	})
 	var sources []source
 	for _, g := range loadGoldens(t) {
 		sources = append(sources, source{g.Name, g.Src, g, 1})
@@ -400,32 +434,6 @@ func TestStopAndPanicAtEveryStepCount(t *testing.T) {
 			fresh := p.Digest(base)
 			ed := base.Copy()
 			ed.Edit(selfEdit(s.src, len(s.src)/2))
-			step := func(what string, n int, panicking bool, bytes0 int) (completed bool) {
-				p.SetStopAfter(n, panicking)
-				nt, stop, pan := parseCatch(p, s.src, ed)
-				p.SetStopAfter(0, false)
-				if nt != nil {
-					handles = append(handles, nt.Root())
-					nt.Release()
-					return true
-				}
-				if panicking && pan == nil || !panicking && (pan != nil || stop == "") {
-					t.Fatalf("%s %s n=%d: panic %v stop %q", s.name, what, n, pan, stop)
-				}
-				if !p.LeaseFree() {
-					t.Fatalf("%s %s n=%d: the lease is held", s.name, what, n)
-				}
-				if got := p.StoreBytes(); got != bytes0 {
-					t.Fatalf("%s %s n=%d: store bytes %d, were %d", s.name, what, n, got, bytes0)
-				}
-				nt, stop = p.ParseWith(s.src, ed)
-				if stop != "" || p.Digest(nt) != fresh {
-					t.Fatalf("%s %s n=%d: the next parse differs from a fresh one (stop %q)", s.name, what, n, stop)
-				}
-				handles = append(handles, nt.Root())
-				nt.Release()
-				return false
-			}
 			for i := 0; i < 2; i++ { // warm up: the free lists reach their steady state
 				nt, stop := p.ParseWith(s.src, ed)
 				if stop != "" {
@@ -435,42 +443,24 @@ func TestStopAndPanicAtEveryStepCount(t *testing.T) {
 				nt.Release()
 			}
 			bytes0 := p.StoreBytes()
+			realConfigure := func(p *ccore.Parser, n int, panicking bool) { p.SetStopAfter(n, panicking) }
 			for _, panicking := range []bool{false, true} {
-				for n := 1; ; n += s.stride {
-					if step("incremental", n, panicking, bytes0) {
-						break
-					}
-					if n > 200000 {
-						t.Fatalf("%s: no end to the steps", s.name)
-					}
+				out, err := runStopSweep(p, s.src, ed, fresh, bytes0, stopSweepConfig{
+					source: s.name, stride: s.stride, incremental: true, panicking: panicking, configure: realConfigure,
+				})
+				if err != nil {
+					t.Fatal(err)
 				}
+				handles = append(handles, out.handles...)
 			}
 			ed.Release()
 			base.Release()
 			// A fresh parse stopped at every step count: no tree, lease free, next parse equal.
 			for _, panicking := range []bool{false, true} {
-				for n := 1; ; n += s.stride {
-					p.SetStopAfter(n, panicking)
-					nt, stop, pan := parseCatch(p, s.src, nil)
-					p.SetStopAfter(0, false)
-					if nt != nil {
-						nt.Release()
-						break
-					}
-					if panicking && pan == nil || !panicking && (pan != nil || stop == "") {
-						t.Fatalf("%s fresh n=%d: panic %v stop %q", s.name, n, pan, stop)
-					}
-					if !p.LeaseFree() {
-						t.Fatalf("%s fresh n=%d: the lease is held", s.name, n)
-					}
-					nt, stop = p.Parse(s.src)
-					if stop != "" || p.Digest(nt) != fresh {
-						t.Fatalf("%s fresh n=%d: the next parse differs (stop %q)", s.name, n, stop)
-					}
-					nt.Release()
-					if n > 200000 {
-						t.Fatalf("%s: no end to the steps", s.name)
-					}
+				if _, err := runStopSweep(p, s.src, nil, fresh, bytes0, stopSweepConfig{
+					source: s.name, stride: s.stride, incremental: false, panicking: panicking, configure: realConfigure,
+				}); err != nil {
+					t.Fatal(err)
 				}
 			}
 			return handles
@@ -485,6 +475,166 @@ func TestStopAndPanicAtEveryStepCount(t *testing.T) {
 			}
 		}
 	}
+}
+
+// stopSweepConfig describes one stop/panic sweep: one source, one mode
+// (fresh or incremental on the edited old tree) and one fault kind (ordinary
+// stop or panic), at the given threshold stride. configure installs the
+// fault for a single attempt; the production sweep passes SetStopAfter, and
+// the negative control passes a no-op.
+type stopSweepConfig struct {
+	source      string
+	stride      int
+	incremental bool
+	panicking   bool
+	configure   func(p *ccore.Parser, n int, panicking bool)
+}
+
+// stopSweepOutcome records what a sweep actually observed: how many injected
+// failures occurred before the terminal success and that success's operation
+// count, plus the root handles of its follow-up and terminal trees.
+type stopSweepOutcome struct {
+	source      string
+	stride      int
+	incremental bool
+	panicking   bool
+	injections  int
+	terminalOps int
+	handles     []ccore.Handle
+}
+
+// runStopSweep sweeps injection thresholds 1, 1+stride, ... for one mode and
+// fault kind. The normal operation count comes from a successful control
+// parse in the same mode and edit state (Parser.Operations), never from an
+// assumption that fresh and incremental counts agree. Every threshold the
+// control reaches must produce the exact injected failure (the exact stop
+// reason "stopped by hook" or the exact panic "ccore: stop hook") with no
+// returned tree, a free lease and, for incremental parses, unchanged store
+// bytes and a follow-up parse equal to the fresh digest; the first success
+// must come only past the control count and after at least one observed
+// injection (at n=1 in particular). An ineffective configure therefore
+// fails, for either mode and either fault kind.
+func runStopSweep(p *ccore.Parser, src []byte, old *ccore.Tree, fresh string, bytes0 int, cfg stopSweepConfig) (stopSweepOutcome, error) {
+	out := stopSweepOutcome{source: cfg.source, stride: cfg.stride, incremental: cfg.incremental, panicking: cfg.panicking}
+	what := "fresh"
+	if cfg.incremental {
+		what = "incremental"
+	}
+	fail := func(format string, args ...any) (stopSweepOutcome, error) {
+		return out, fmt.Errorf("%s %s panicking=%v: %s", cfg.source, what, cfg.panicking, fmt.Sprintf(format, args...))
+	}
+	if cfg.configure == nil {
+		return fail("nil configure function")
+	}
+	if cfg.stride < 1 {
+		return fail("stride %d, want at least 1", cfg.stride)
+	}
+	var control *ccore.Tree
+	var cstop string
+	if cfg.incremental {
+		control, cstop = p.ParseWith(src, old)
+	} else {
+		control, cstop = p.Parse(src)
+	}
+	if cstop != "" || control == nil {
+		if control != nil {
+			control.Release()
+		}
+		return fail("control parse: tree present=%v stop=%q", control != nil, cstop)
+	}
+	controlOps := p.Operations()
+	if p.Digest(control) != fresh {
+		control.Release()
+		return fail("control parse digest differs from the fresh parse")
+	}
+	control.Release()
+	if controlOps < 1 {
+		return fail("control parse ran %d operations, want at least 1 so n=1 can inject", controlOps)
+	}
+	for n := 1; ; n += cfg.stride {
+		if n > 200000 {
+			return fail("no end to the steps at n=%d after %d injections (control %d operations)", n, out.injections, controlOps)
+		}
+		cfg.configure(p, n, cfg.panicking)
+		nt, stop, pan := parseCatch(p, src, old)
+		p.SetStopAfter(0, false)
+		if nt != nil {
+			ops := p.Operations()
+			out.terminalOps = ops
+			if pan != nil || stop != "" {
+				nt.Release()
+				return fail("n=%d: success with panic %v stop %q", n, pan, stop)
+			}
+			if out.injections == 0 {
+				nt.Release()
+				return fail("n=%d: no injection observed before terminal success (control %d operations); the configure function is ineffective", n, controlOps)
+			}
+			if n <= controlOps {
+				nt.Release()
+				return fail("n=%d: success at a threshold the control parse reaches (%d operations)", n, controlOps)
+			}
+			if ops != controlOps {
+				nt.Release()
+				return fail("n=%d: terminal success ran %d operations, control %d", n, ops, controlOps)
+			}
+			if p.Digest(nt) != fresh {
+				nt.Release()
+				return fail("n=%d: terminal success differs from a fresh parse", n)
+			}
+			out.handles = append(out.handles, nt.Root())
+			nt.Release()
+			break
+		}
+		// An injected failure returns no tree (handled above); it must carry
+		// exactly the hook's stop reason or panic value, nothing generic.
+		if cfg.panicking {
+			if pan != "ccore: stop hook" {
+				return fail("n=%d: panic %v, want %q (stop %q)", n, pan, "ccore: stop hook", stop)
+			}
+		} else {
+			if pan != nil {
+				return fail("n=%d: unexpected panic %v, want stop %q", n, pan, "stopped by hook")
+			}
+			if stop != "stopped by hook" {
+				return fail("n=%d: stop %q, want %q", n, stop, "stopped by hook")
+			}
+		}
+		if n > controlOps {
+			return fail("n=%d: injected failure past the control parse's %d operations, want terminal success", n, controlOps)
+		}
+		out.injections++
+		if !p.LeaseFree() {
+			return fail("n=%d: the lease is held", n)
+		}
+		if cfg.incremental {
+			if got := p.StoreBytes(); got != bytes0 {
+				return fail("n=%d: store bytes %d, were %d", n, got, bytes0)
+			}
+		}
+		var ft *ccore.Tree
+		var fstop string
+		if cfg.incremental {
+			ft, fstop = p.ParseWith(src, old)
+		} else {
+			ft, fstop = p.Parse(src)
+		}
+		if fstop != "" || ft == nil {
+			if ft != nil {
+				ft.Release()
+			}
+			return fail("n=%d: the next parse failed (stop %q)", n, fstop)
+		}
+		if p.Digest(ft) != fresh {
+			ft.Release()
+			return fail("n=%d: the next parse differs from a fresh one", n)
+		}
+		out.handles = append(out.handles, ft.Root())
+		ft.Release()
+	}
+	if out.injections == 0 {
+		return fail("no injection observed before terminal success")
+	}
+	return out, nil
 }
 
 // mustParser is ccore.NewParser for tests that cannot go on without a parser

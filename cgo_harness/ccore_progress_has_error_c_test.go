@@ -420,14 +420,12 @@ func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
 		// Pinned C recomputes has_error in the same call that pushes
 		// the skipped token (C/parser.c:1473-1481), so the next poll
 		// reads false; the Go core must do the same. Old source is
-		// "[1nul\n}\n" + ",2" repeated 150 times + "]"; the edit
+		// "[1nul\n}\n" + ",2" repeated 300 times + "]"; the edit
 		// deletes bytes [3, 5) ("ul"), so the new source is
-		// "[1n\n}\n" + ",2" repeated 150 times + "]". The reviewer
-		// probe (GRAD_ERR_REUSE=1, set above before certifying, as the
-		// probe did) measured C at {100, 200, 300, 307} all false,
-		// head Go at {192, 307, 307, 307} all false, and base Go at
-		// the same offsets all true.
-		oldSrc := []byte("[1nul\n}\n" + strings.Repeat(",2", 150) + "]")
+		// "[1n\n}\n" + ",2" repeated 300 times + "]". With this
+		// change (300 repeats) the maintainer measured
+		// c_samples=9, go_samples=6, decided=6, reused_subtrees=306.
+		oldSrc := []byte("[1nul\n}\n" + strings.Repeat(",2", 300) + "]")
 		newSrc := append(append([]byte(nil), oldSrc[:3]...), oldSrc[5:]...)
 		pointRC := func(src []byte, off int) (uint32, uint32) {
 			var row, col uint32
@@ -548,7 +546,7 @@ func TestCcoreProgressHasErrorMatchesC(t *testing.T) {
 		// considered: at or before that offset the two sides may poll
 		// different stack versions. There is deliberately no tail
 		// exclusion here, unlike the fresh families: the EOF polls at
-		// offset 307 are decided (their bracketing C sample at 307
+		// offset 607 are decided (their bracketing C sample at 607
 		// agrees with itself) and are part of what catches the defect.
 		const dmgEnd = 5
 		var cKept []progressCall
