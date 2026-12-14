@@ -17,6 +17,12 @@ versioning.
 
 - Documentation: retired pages for removed code, fixed stale paths, and added
   doc comments for undocumented API ([#1991](https://github.com/odvcencio/gotreesitter/pull/1991)).
+- `grammars`: `DetectLanguage`, `DetectLanguageByName` and
+  `DetectLanguageByShebang` return a shared read-only entry; an entry
+  held across a later `Register` of the same name keeps the old
+  registration. To change a registration, copy the entry, replace (do
+  not write into) its `Extensions` or `Shebangs` slice, and call
+  `Register` ([#2091](https://github.com/odvcencio/gotreesitter/pull/2091)).
 - Documentation: correct ErrReuse and ownership counts, replace dead code
   references, and record the recent fixes
   ([#1995](https://github.com/odvcencio/gotreesitter/pull/1995)).
@@ -51,6 +57,13 @@ versioning.
 
 - Go call references now resolve through explicit type arguments
   ([#1988](https://github.com/odvcencio/gotreesitter/pull/1988)).
+- `grammars`: a data race between language lookups and `Register`, the
+  lazy token-source fill and highlight-inheritance resolution
+  ([#2091](https://github.com/odvcencio/gotreesitter/pull/2091)).
+- Lua patterns in `#lua-match?` (`internal/luapattern`): a character
+  class with a leading `-` followed by a non-ASCII range compiles
+  instead of being rejected
+  ([#2091](https://github.com/odvcencio/gotreesitter/pull/2091)).
 - Test and harness gates that compared nothing now fail. CI and sweep scripts
   fail when grep, build, or xargs report no result, and parity phases must
   compare at least one language ([#1989](https://github.com/odvcencio/gotreesitter/pull/1989)).
