@@ -408,7 +408,9 @@ func quantifierAdd(left, right rawQuantifier) rawQuantifier {
 type captureQuantifiers []rawQuantifier
 
 // growTo extends cq to n entries, each new entry rawQuantifierZero, as C's
-// array_grow_by does in capture_quantifiers_add_for_id (C/query.c:855-857). It
+// array_grow_by does in capture_quantifiers_add_for_id (C/query.c:855-857),
+// capture_quantifiers_add_all (C/query.c:867-868) and
+// capture_quantifiers_join_all (C/query.c:893-894), its other callers. It
 // avoids append(s, make(...)...): the compiler lowers that form without a
 // temporary only when it does not instrument the build, so under -race it
 // allocated id+1 entries per capture and made compilation allocate

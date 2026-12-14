@@ -538,8 +538,10 @@ func TestInjectionErrorPathReleasesTrees(t *testing.T) {
 			parseRuntimePool.Put(rt)
 		}
 		ip.RegisterLanguage("arithmetic", a2BadChildNoDFA())
-		// Flush the pooled drained runtimes, as a GC under -race
-		// may: direct hook observation must still record the
+		// Move the pooled drained runtimes from the pool's local
+		// storage to its victim cache, as one GC under -race may
+		// (a second collection would drop the victim cache):
+		// direct hook observation must still record the
 		// runtime(s) the failed Parse acquires.
 		runtime.GC()
 		var acquired []*ParseRuntime
