@@ -16,8 +16,9 @@ Two modes, standard library only:
       events with distinct Package and Test in JSON mode, distinct names on
       ^--- PASS: lines in text mode. Use it where the test names come from a
       pattern computed at run time, so no name can be listed: a pattern that
-      selects nothing, or only tests that skip, then fails. With
-      --min-passes the name list may be empty.
+      selects nothing, or only top-level tests that skip, then fails. A test
+      whose subtests all skip still counts as a pass. With --min-passes the
+      name list may be empty.
 
 On failure, prints one ::error:: line per missing name and exits 1. An
 unreadable file is a failure, and so is an empty name list without
@@ -73,7 +74,7 @@ def positive_int(text):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--json", metavar="FILE", help="file with go test -json output")
     mode.add_argument("--text", metavar="FILE", help="file with go test -v output")

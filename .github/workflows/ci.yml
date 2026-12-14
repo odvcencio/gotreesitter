@@ -545,9 +545,6 @@ jobs:
           - name: grammars-other
             package_filter: '/grammars($|/runtime$)'
             test_filter: '^(Test($|[^A-Z].*)|Example.*|Fuzz.*)$'
-          - name: grammargen-support
-            package_filter: '/grammargen/'
-            test_filter: ''
           - name: support
             package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|grammarpatch|declarationfacts|syntaxfacts|lexrun|lexexact|lexexact/recordscheck|diag|highlightquery)$|/corpuscheck$|/roottest/bench$|/overlay$'
             test_filter: ''
@@ -1677,7 +1674,7 @@ jobs:
       matrix:
         include:
           - shard: 1
-            lanes: support lexbuild tablebuild grammarreceipt grammargen-support
+            lanes: support lexbuild tablebuild grammarreceipt
             go_version_file: go.mod
           - shard: 2
             lanes: cmd scanner ccore ccore-bind ccore-bindtest ccore-bindall ccore-certgen
@@ -1712,7 +1709,8 @@ jobs:
               go test ./grammargen -count=1 -timeout 15m -skip "$GRAMMARGEN_SKIP" || failed+=("$lane")
             elif pkgs="$(go run ./cmd/citestplan -lane "$lane")"; then
               if [ -z "$pkgs" ]; then
-                echo "No packages for lane ${lane}"
+                echo "::error::lane ${lane} has no packages"
+                failed+=("${lane} (no packages)")
               else
                 # shellcheck disable=SC2086 # one word per package
                 go test $pkgs -count=1 -timeout 12m -p 1 || failed+=("$lane")

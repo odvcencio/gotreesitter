@@ -250,6 +250,41 @@ class RequireTestPassesTest(unittest.TestCase):
             "--text", content, ["--min-passes", "2", "TestBaz"], "TestBaz"
         )
 
+    def test_json_min_passes_package_pass_without_test_does_not_count(self):
+        # go test -json for a pattern that selects nothing: only
+        # package-level events, which have no Test field.
+        content = (
+            json.dumps({"Action": "start", "Package": PKG})
+            + "\n"
+            + json.dumps(
+                {
+                    "Action": "output",
+                    "Package": PKG,
+                    "Output": "testing: warning: no tests to run\n",
+                }
+            )
+            + "\n"
+            + json.dumps({"Action": "pass", "Package": PKG, "Elapsed": 0.01})
+            + "\n"
+        )
+        result = self.run_script("--json", content, ["--min-passes", "1"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("::error::0 top-level passes", result.stdout)
+
+    def test_text_min_passes_no_tests_to_run(self):
+        content = (
+            "testing: warning: no tests to run\n"
+            "PASS\n"
+            "ok  \texample.com/pkg\t0.01s [no tests to run]\n"
+        )
+        result = self.run_script("--text", content, ["--min-passes", "1"])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("::error::0 top-level passes", result.stdout)
+
+    def test_min_passes_flag_cannot_be_abbreviated(self):
+        result = self.run_script("--json", json_passes("TestFoo"), ["--min", "1"])
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

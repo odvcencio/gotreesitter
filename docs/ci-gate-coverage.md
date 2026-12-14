@@ -319,15 +319,20 @@ critical path:
   "Root Package Isolated Race Gate (${{ matrix.target }})" takes its
   test name from the matrix and checks that name with
   `require_test_passes.py --json`. The steps that take their test
-  pattern from a variable cannot name a test, so they check with
+  pattern from a variable do not name their tests, so they check with
   `--min-passes 1` that at least one top-level test passed: "Root
   Package Race Tests, Examples, and Fuzz Targets (shard
   ${{ matrix.shard }} of 5)" in `race_root_shards`, for the root
   package run and for the shard run, and "Non-root Race Tests
   (${{ matrix.name }})" in `race_packages`, for the five `grammars-*`
   lanes, which set a test filter. That step also fails when its lane
-  has no packages, and the `grammars-other` lane selects examples and
-  fuzz targets as well as the tests the other four ranges leave out.
+  has no packages, as the light tier's `packages_no_race` step does, and
+  the `grammars-other` lane selects examples and fuzz targets as well as
+  the tests the other four ranges leave out. The race jobs run only in
+  the heavy tier, so `TestRaceStepsRequirePasses` and
+  `TestRacePackagesStepRequiresAPass` in `cmd/citestplan` pin these
+  checks on every pull request; the second runs the `race_packages`
+  step with a stub `go` command in passing and failing cases.
   The two prefix
   patterns (`^TestEmitC` and `^TestScandiffSelf`) keep their existing
   witnesses, which name every current declaration with that prefix.
