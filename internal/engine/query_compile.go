@@ -651,7 +651,13 @@ func (p *queryParser) nameIsSupertype(name string) bool {
 // (C/query.c:2959), `((#is? local))?` stops the same way at
 // C/query.c:3007, and `((#is? local))+` does not terminate (measured
 // by the review against the pinned runtime). A clean error is
-// preferable to an abort or a hang.
+// preferable to an abort or a hang. For `((#is? local))*` the pinned
+// C runtime accepts the pattern and returns matches (measured by
+// the review against the pinned runtime: 42 matches on the test
+// input where the pattern without `*` gives 21), so this engine
+// rejects a query that C runs. The rejection is kept so that one
+// rule covers all four suffixes, so for `*` this engine still
+// differs from C.
 func (p *queryParser) rejectZeroStepSuffix(startByte uint32) error {
 	p.skipWhitespaceAndComments()
 	if p.pos < len(p.input) {
