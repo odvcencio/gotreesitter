@@ -2739,17 +2739,18 @@ jobs:
           # parity-cgo never installs Go on the runner (no setup-go step in
           # this job), so every package runs inside the harness container,
           # which carries the Go toolchain and mounts the shared Go build
-          # and module caches. The four untagged packages share one
+          # and module caches. The seven untagged packages share one
           # `go test` call; cmd/corpus_parity needs the cgo tags for a
           # second call in the same container. `-v` plus the PASS witness
-          # below (one named test per package) keep the step from passing
-          # on a "no test files" package.
+          # below (nine named tests for eight packages: one per package,
+          # plus a second for `cmd/build_real_corpus`) keep the step from
+          # passing on a "no test files" package.
           log="$RUNNER_TEMP/real-corpus-tools.log"
           bash cgo_harness/docker/run_parity_in_docker.sh \
             --no-build --label ci-real-corpus-tools \
             --memory 4g --gomemlimit 3GiB --cpus 1 --wall-timeout 10m \
-            -- "cd /workspace/cgo_harness && GOWORK=off go test ./cmd/build_real_corpus ./cmd/real_corpus_extract ./cmd/real_corpus_sources ./internal/realcorpus -count=1 -timeout=8m -v && GOWORK=off go test ./cmd/corpus_parity -tags 'cgo treesitter_c_parity' -count=1 -timeout=8m -v" 2>&1 | tee "$log"
-          python3 .github/scripts/require_test_passes.py --text "$log" TestSelectFilesByBucketFillsToTarget TestScanCStyleCommentsSkipsStrings TestSelectLanguagesFromLock TestFileMatcherAddsCanonicalNamesToRegistryFallback TestNormalizeArtifactMode
+            -- "cd /workspace/cgo_harness && GOWORK=off go test ./cmd/build_real_corpus ./cmd/real_corpus_extract ./cmd/real_corpus_sources ./internal/realcorpus ./cmd/go_c_timing_collect ./cmd/real_corpus_bench_report ./internal/scandiff -count=1 -timeout=8m -v && GOWORK=off go test ./cmd/corpus_parity -tags 'cgo treesitter_c_parity' -count=1 -timeout=8m -v" 2>&1 | tee "$log"
+          python3 .github/scripts/require_test_passes.py --text "$log" TestSelectFilesByBucketFillsToTarget TestScanCStyleCommentsSkipsStrings TestSelectLanguagesFromLock TestFileMatcherAddsCanonicalNamesToRegistryFallback TestNormalizeArtifactMode TestCollectorPacketProtocol TestNestedBenchmarkFailureNamesOnlyLanguage TestScannerSignalTableMatchesDriverSignals TestCorpusCommandDeadlineKillsHungProcess
 
       - name: COBOL EXEC CICS error-oracle parity against locked C
         if: matrix.shard == 'misc'

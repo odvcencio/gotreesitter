@@ -175,19 +175,28 @@ critical path:
   of the guards leg.
 - **#2032 grammargen tests**: the `parity-cgo` smoke shard, in the harness
   container against the seeded `javascript` reference.
-- **Real-corpus tool tests**: the `parity-cgo` smoke shard. All five
+- **Real-corpus tool tests**: the `parity-cgo` smoke shard. All eight
   packages (`cmd/build_real_corpus`, `cmd/real_corpus_extract`,
-  `cmd/real_corpus_sources`, `internal/realcorpus`, and the cgo-tagged
-  `cmd/corpus_parity`) run inside the harness container in a single
-  `run_parity_in_docker.sh --no-build` call: `parity-cgo` never installs Go
-  on the runner (no `setup-go` step in that job), so the untagged four no
-  longer run on the runner either. One container runs two `go test` calls
-  (the four untagged packages together, then `cmd/corpus_parity` with
+  `cmd/real_corpus_sources`, `internal/realcorpus`,
+  `cmd/go_c_timing_collect`, `cmd/real_corpus_bench_report`,
+  `internal/scandiff`, and the cgo-tagged `cmd/corpus_parity`) run inside
+  the harness container in a single `run_parity_in_docker.sh --no-build`
+  call: `parity-cgo` never installs Go on the runner (no `setup-go` step
+  in that job), so the first call's seven packages run inside the
+  harness container: four of them moved there from the runner,
+  and three (`cmd/go_c_timing_collect`, `cmd/real_corpus_bench_report`,
+  `internal/scandiff`) had no CI step before. One container runs two
+  `go test` calls (the seven
+  packages together, then `cmd/corpus_parity` with
   `-tags 'cgo treesitter_c_parity'`), both with `-v` tee'd to a log, and a
-  `require_test_passes.py` witness names one real test per package
-  (`TestSelectFilesByBucketFillsToTarget`, `TestScanCStyleCommentsSkipsStrings`,
-  `TestSelectLanguagesFromLock`,
+  `require_test_passes.py` witness names one real test per package, plus a
+  second (`TestCorpusCommandDeadlineKillsHungProcess`) for
+  `cmd/build_real_corpus` (`TestSelectFilesByBucketFillsToTarget`,
+  `TestScanCStyleCommentsSkipsStrings`, `TestSelectLanguagesFromLock`,
   `TestFileMatcherAddsCanonicalNamesToRegistryFallback`,
+  `TestCollectorPacketProtocol`,
+  `TestNestedBenchmarkFailureNamesOnlyLanguage`,
+  `TestScannerSignalTableMatchesDriverSignals`,
   `TestNormalizeArtifactMode`), so the step cannot pass as "no test files".
 - **FU-108 widening** (full `cmd/parse_gap_report` + `internal/parsegap`
   race run) stays on the `misc` shard ("Verify report Lua predicates").

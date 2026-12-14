@@ -138,8 +138,26 @@ func TestCollectorPacketHelperProcess(t *testing.T) {
 		grandchild.Env = append(os.Environ(), "GTS_COLLECT_TEST_BEHAVIOR=late-extra-writer")
 		grandchild.ExtraFiles = []*os.File{os.NewFile(3, "sample-child")}
 		if err := grandchild.Start(); err != nil {
-			os.Exit(1)
+			// 97 means grandchild Start failed, distinct from
+			// success (0) and the "nonzero" behavior (3), so a
+			// start failure cannot pass vacuously as a late packet.
+			os.Exit(97)
 		}
+		// Reap the grandchild after its +200ms write so the extra
+		// packet is queued and every peer descriptor is closed
+		// before this child exits, instead of orphaning it.
+		if err := grandchild.Wait(); err != nil {
+			os.Exit(98)
+		}
+	case "packet-empty-late-extra-start-failure":
+		writePacket([]byte("sample-packet"))
+		_, _ = syscall.Write(3, nil)
+		grandchild := exec.Command("/nonexistent/gts-grandchild")
+		grandchild.ExtraFiles = []*os.File{os.NewFile(3, "sample-child")}
+		if err := grandchild.Start(); err != nil {
+			os.Exit(97)
+		}
+		os.Exit(98)
 	case "late-extra-writer":
 		time.Sleep(200 * time.Millisecond)
 		writePacket([]byte("extra-packet"))
@@ -165,19 +183,23 @@ func TestCollectorPacketHelperProcess(t *testing.T) {
 
 func TestCollectorPacketProtocol(t *testing.T) {
 	tests := []struct {
-		name     string
-		behavior string
-		timeout  time.Duration
-		wantErr  bool
+		name            string
+		behavior        string
+		timeout         time.Duration
+		wantErr         bool
+		wantErrContains []string
+		holdPeer        bool
 	}{
 		{name: "one packet", behavior: "one", timeout: 2 * time.Second},
 		{name: "no output", behavior: "none", timeout: 2 * time.Second, wantErr: true},
 		{name: "two packets", behavior: "two", timeout: 2 * time.Second, wantErr: true},
-		{name: "packet, empty packet, then extra packet", behavior: "packet-empty-packet", timeout: 2 * time.Second, wantErr: true},
+		{name: "packet, empty packet, then extra packet", behavior: "packet-empty-packet", timeout: 2 * time.Second, wantErr: true, wantErrContains: []string{"sample stdout carried data after an empty packet"}},
 		// A trailing empty packet followed by EOF carries no queued data
 		// after the reap, so it is accepted like EOF (see packet-then-empty).
 		{name: "packet then empty packet", behavior: "packet-then-empty", timeout: 2 * time.Second},
-		{name: "packet, empty packet, then late extra packet from descendant", behavior: "packet-empty-late-extra", timeout: 2 * time.Second, wantErr: true},
+		{name: "packet then empty packet, peer descriptor held open after child exits", behavior: "packet-then-empty", timeout: 2 * time.Second, wantErr: true, wantErrContains: []string{"sample stdout still open after the child exited"}, holdPeer: true},
+		{name: "packet, empty packet, then late extra packet from descendant", behavior: "packet-empty-late-extra", timeout: 2 * time.Second, wantErr: true, wantErrContains: []string{"sample stdout carried data after an empty packet"}},
+		{name: "packet, empty packet, then descendant failed to start", behavior: "packet-empty-late-extra-start-failure", timeout: 2 * time.Second, wantErr: true, wantErrContains: []string{"sample child exited with code 97"}},
 		{name: "repeated packets exceeding socket capacity", behavior: "flood", timeout: 2 * time.Second, wantErr: true},
 		{name: "oversized packet", behavior: "oversized", timeout: 2 * time.Second, wantErr: true},
 		{name: "nonzero process exit", behavior: "nonzero", timeout: 2 * time.Second, wantErr: true},
@@ -189,6 +211,16 @@ func TestCollectorPacketProtocol(t *testing.T) {
 			pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_SEQPACKET|syscall.SOCK_CLOEXEC, 0)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if test.holdPeer {
+				// A dup in this process keeps the peer endpoint open
+				// after the helper exits, deterministically hitting
+				// the still-open check in collectChildPacket.
+				dupFd, err := syscall.Dup(pair[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer syscall.Close(dupFd)
 			}
 			parentPacket := os.NewFile(uintptr(pair[0]), "sample-parent")
 			childPacket := os.NewFile(uintptr(pair[1]), "sample-child")
@@ -221,6 +253,18 @@ func TestCollectorPacketProtocol(t *testing.T) {
 				}
 				if len(collected.packet.Frame) != 0 {
 					t.Fatalf("behavior %q published frame %q on protocol error", test.behavior, collected.packet.Frame)
+				}
+				if len(test.wantErrContains) > 0 {
+					matched := false
+					for _, want := range test.wantErrContains {
+						if strings.Contains(collected.err.Error(), want) {
+							matched = true
+							break
+						}
+					}
+					if !matched {
+						t.Fatalf("behavior %q error = %v, want containing one of %q", test.behavior, collected.err, test.wantErrContains)
+					}
 				}
 				return
 			}
