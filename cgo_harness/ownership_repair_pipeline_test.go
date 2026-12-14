@@ -291,18 +291,23 @@ func TestDockerParityCacheHomeCreatesOnlyUsedSubdirs(t *testing.T) {
 }
 
 // TestDockerParityOrchestratorSourceContracts guards the recorder and
-// cache-home creation contracts in docker_orchestrator_test.go: every
-// docker invocation except runDockerCmd itself must go through the
-// recording runner, and cache-home creation must be fd-relative with
-// O_NOFOLLOW rather than a whole-path MkdirAll that follows symlinks.
+// cache-home creation contracts: every docker invocation except
+// runDockerCmd itself must go through the recording runner, and
+// cache-home creation (prepareDockerCacheHome in
+// docker_orchestrator_test.go delegating to
+// mkdirAllDockerCacheHomeNoFollow) must be fd-relative with O_NOFOLLOW
+// on Linux (portable os.Lstat version elsewhere) rather than a
+// whole-path MkdirAll that follows symlinks.
 func TestDockerParityOrchestratorSourceContracts(t *testing.T) {
 	raw, err := os.ReadFile("docker_orchestrator_test.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(raw)
-	if got := strings.Count(src, `exec.Command("docker"`); got != 1 {
-		t.Errorf("docker_orchestrator_test.go contains %d exec.Command(\"docker\"...) call sites, want exactly 1 (inside runDockerCmd)", got)
+	dockerCallSites := strings.Count(src, `exec.Command("docker"`) +
+		strings.Count(src, `exec.CommandContext(ctx, "docker"`)
+	if dockerCallSites != 1 {
+		t.Errorf("docker_orchestrator_test.go contains %d exec.Command(\"docker\"...)/exec.CommandContext(ctx, \"docker\"...) call sites, want exactly 1 (inside runDockerCmd)", dockerCallSites)
 	}
 	start := strings.Index(src, "func prepareDockerCacheHome")
 	end := strings.Index(src, "func checkDockerCacheDir")
@@ -310,10 +315,49 @@ func TestDockerParityOrchestratorSourceContracts(t *testing.T) {
 		t.Fatalf("cannot locate prepareDockerCacheHome..checkDockerCacheDir section (start=%d end=%d)", start, end)
 	}
 	section := src[start:end]
-	if !strings.Contains(section, "Mkdirat") || !strings.Contains(section, "O_NOFOLLOW") {
-		t.Errorf("cache-home creation lacks fd-relative Mkdirat/O_NOFOLLOW:\n%s", section)
+	if !strings.Contains(section, "mkdirAllDockerCacheHomeNoFollow(") {
+		t.Errorf("prepareDockerCacheHome does not call mkdirAllDockerCacheHomeNoFollow:\n%s", section)
 	}
 	if strings.Contains(section, "os.MkdirAll(") {
 		t.Errorf("cache-home creation still uses os.MkdirAll( which follows symlinks:\n%s", section)
+	}
+
+	linuxRaw, err := os.ReadFile("docker_cache_home_nofollow_linux_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linuxSrc := string(linuxRaw)
+	if !strings.Contains(linuxSrc, "docker_parity && linux") {
+		t.Errorf("docker_cache_home_nofollow_linux_test.go lacks build constraint docker_parity && linux")
+	}
+	linuxStart := strings.Index(linuxSrc, "func mkdirAllDockerCacheHomeNoFollow")
+	if linuxStart < 0 {
+		t.Fatalf("cannot locate mkdirAllDockerCacheHomeNoFollow in docker_cache_home_nofollow_linux_test.go")
+	}
+	linuxSection := linuxSrc[linuxStart:]
+	for _, want := range []string{"syscall.Mkdirat", "syscall.Openat", "syscall.O_NOFOLLOW"} {
+		if !strings.Contains(linuxSection, want) {
+			t.Errorf("linux mkdirAllDockerCacheHomeNoFollow lacks %q:\n%s", want, linuxSection)
+		}
+	}
+
+	otherRaw, err := os.ReadFile("docker_cache_home_nofollow_other_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSrc := string(otherRaw)
+	if !strings.Contains(otherSrc, "docker_parity && !linux") {
+		t.Errorf("docker_cache_home_nofollow_other_test.go lacks build constraint docker_parity && !linux")
+	}
+	otherStart := strings.Index(otherSrc, "func mkdirAllDockerCacheHomeNoFollow")
+	if otherStart < 0 {
+		t.Fatalf("cannot locate mkdirAllDockerCacheHomeNoFollow in docker_cache_home_nofollow_other_test.go")
+	}
+	otherSection := otherSrc[otherStart:]
+	if !strings.Contains(otherSection, "os.Lstat") {
+		t.Errorf("portable mkdirAllDockerCacheHomeNoFollow lacks os.Lstat:\n%s", otherSection)
+	}
+	if strings.Contains(otherSection, "os.MkdirAll(") {
+		t.Errorf("portable mkdirAllDockerCacheHomeNoFollow still uses os.MkdirAll( which follows symlinks:\n%s", otherSection)
 	}
 }

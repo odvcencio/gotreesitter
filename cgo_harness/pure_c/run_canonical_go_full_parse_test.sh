@@ -264,6 +264,10 @@ cat >"$main_bin/go" <<'EOF'
 #!/usr/bin/env bash
 printf 'go args=%s cwd=%s\n' "$*" "$PWD" >>"${STUB_LOG:-/dev/null}"
 if [[ "${1:-}" == "version" ]]; then
+  if [[ "${2:-}" == "-m" && -n "${FAKE_GO_VERSION_M_EXIT:-}" ]]; then
+    echo "stub go version -m failure" >&2
+    exit "$FAKE_GO_VERSION_M_EXIT"
+  fi
   echo "go version stub"
   exit 0
 fi
@@ -360,22 +364,24 @@ pass 'scripted-stub main fails when the fake test binary does not list the prefl
 # past the probe. The first command after require_multi_iters_metric
 # in the driver is the stubbed `go version -m "$GO_BIN"` step, which
 # is only reached once the probe has passed, so its presence in the
-# stub log proves the driver got past the probe. The run stops
-# non-zero at that stubbed step, before the Docker step, so do not
-# assert `docker args=` here.
+# stub log proves the driver got past the probe. In this case only,
+# the go stub exits 7 for `version -m` (FAKE_GO_VERSION_M_EXIT=7), so
+# the run stops there with exit 7, before the Docker cgo/static
+# admission step, and cgo_static_deep_admission.txt is not created.
 main3_out="$test_root/main-passing-probe-out"
 main3_err="$test_root/main-passing-probe.err"
 main3_stub_log="$test_root/main-passing-probe-stub.log"
 : >"$main3_stub_log"
-if env -i PATH="$main_bin:$PATH" HOME="$test_root" TMPDIR="$test_root" STUB_LOG="$main3_stub_log" FAKE_TEST_BINARY="$main_fake_bin" FAKE_BENCH_PRESENT=1 FAKE_PREFLIGHT_PRESENT=1 FAKE_PREFLIGHT_EXIT=0 FAKE_PROBE_WITH_MULTI_ITERS=1 bash "$driver" --out "$main3_out" >"$test_root/main-passing-probe.out" 2>"$main3_err"; then
-  fail "scripted-stub passing-probe main run succeeded, want failure at the stubbed go version -m step: $(cat "$main3_err")"
+if env -i PATH="$main_bin:$PATH" HOME="$test_root" TMPDIR="$test_root" STUB_LOG="$main3_stub_log" FAKE_TEST_BINARY="$main_fake_bin" FAKE_BENCH_PRESENT=1 FAKE_PREFLIGHT_PRESENT=1 FAKE_PREFLIGHT_EXIT=0 FAKE_PROBE_WITH_MULTI_ITERS=1 FAKE_GO_VERSION_M_EXIT=7 bash "$driver" --out "$main3_out" >"$test_root/main-passing-probe.out" 2>"$main3_err"; then
+  fail "scripted-stub passing-probe main run succeeded, want exit 7 at the stubbed go version -m step: $(cat "$main3_err")"
 else
   main3_code=$?
-  [[ "$main3_code" != "0" ]] || fail "scripted-stub passing-probe main run exited $main3_code, want non-zero at the stubbed go version -m step: $(cat "$main3_err")"
+  [[ "$main3_code" == "7" ]] || fail "scripted-stub passing-probe main run exited $main3_code, want 7 at the stubbed go version -m step: $(cat "$main3_err")"
 fi
 assert_not_contains "does not emit multi_iters/op" "$main3_err"
 assert_not_contains "probe run failed" "$main3_err"
 assert_contains "go args=version -m" "$main3_stub_log"
-pass 'scripted-stub main passes the multi_iters probe with a sufficient multi_iters/op row and stops non-zero at the stubbed go version -m step before docker'
+[[ ! -e "$main3_out/preflight/cgo_static_deep_admission.txt" ]] || fail "passing-probe main run created cgo_static_deep_admission.txt despite stopping at the stubbed go version -m step: $(cat "$main3_err")"
+pass 'scripted-stub main passes the multi_iters probe with a sufficient multi_iters/op row and stops with exit 7 at the stubbed go version -m step before docker and cgo/static admission'
 
 echo "PASS: run_canonical_go_full_parse_test.sh"

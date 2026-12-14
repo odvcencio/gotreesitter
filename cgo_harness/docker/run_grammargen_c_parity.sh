@@ -33,8 +33,8 @@
 #
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null && pwd)"
+REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../.." >/dev/null && pwd)"
 # shellcheck source=./ownership_fixup.sh
 source "$SCRIPT_DIR/ownership_fixup.sh"
 
@@ -287,7 +287,7 @@ TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
 CPARITY_OUT_ROOT="${GTS_CPARITY_OUT_ROOT:-$REPO_ROOT/harness_out/grammargen_cparity}"
 CPARITY_OUT_ROOT="${CPARITY_OUT_ROOT/#\~/$HOME}"
 mkdir -p "$CPARITY_OUT_ROOT"
-CPARITY_OUT_ROOT="$(cd "$CPARITY_OUT_ROOT" && pwd)"
+CPARITY_OUT_ROOT="$(CDPATH= cd -- "$CPARITY_OUT_ROOT" >/dev/null && pwd)"
 OUT_DIR="$CPARITY_OUT_ROOT/${TIMESTAMP}"
 if [[ -n "$LABEL" ]]; then
     OUT_DIR="${OUT_DIR}-${LABEL}"
@@ -321,7 +321,7 @@ if [[ "$BUILD_IMAGE" == "1" ]]; then
 fi
 
 SRC_DIR="${SRC_DIR/#\~/$HOME}"
-SRC_DIR="$(cd "$SRC_DIR" && pwd)"
+SRC_DIR="$(CDPATH= cd -- "$SRC_DIR" >/dev/null && pwd)"
 
 SEED_MOUNT_ARGS=()
 if [[ -n "$SEED_DIR" ]]; then
@@ -330,7 +330,7 @@ if [[ -n "$SEED_DIR" ]]; then
         echo "seed dir does not exist: $SEED_DIR" >&2
         exit 1
     fi
-    SEED_DIR="$(cd "$SEED_DIR" && pwd)"
+    SEED_DIR="$(CDPATH= cd -- "$SEED_DIR" >/dev/null && pwd)"
     SEED_MOUNT_ARGS=(-v "$SEED_DIR:/seed:ro")
 fi
 

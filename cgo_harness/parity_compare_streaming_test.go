@@ -97,6 +97,57 @@ func TestCompareNodesStreamingStopsAtFirstChildMismatch(t *testing.T) {
 	}
 }
 
+// TestCompareGoNodesStreamingStopsAtFirstChildMismatch pins the streaming
+// compareGoNodesWithHasError walk the same way
+// TestCompareNodesStreamingStopsAtFirstChildMismatch pins compareNodes:
+// on a ChildCount mismatch at the root's first child it returns from that
+// child without walking the rest of the tree. The visit hook counts node
+// pairs the streaming walk actually reaches; a snapshot walk would visit
+// every node in both trees while building the snapshots, before comparing
+// anything (and, with the hook kept at the top, would count only the root).
+func TestCompareGoNodesStreamingStopsAtFirstChildMismatch(t *testing.T) {
+	// JSON document -> array is the root's first (only) child. The left
+	// array has many element children; the right array is empty, so the
+	// ChildCount mismatch is detected at that first child.
+	leftTree, lang, err := parseWithGo(parityCase{name: "json", source: "[1, 2, 3, 4, 5, 6, 7, 8]"}, []byte("[1, 2, 3, 4, 5, 6, 7, 8]"), nil)
+	if err != nil {
+		t.Fatalf("parseWithGo left: %v", err)
+	}
+	defer releaseGoTree(leftTree)
+	rightTree, _, err := parseWithGo(parityCase{name: "json", source: "[]"}, []byte("[]"), nil)
+	if err != nil {
+		t.Fatalf("parseWithGo right: %v", err)
+	}
+	defer releaseGoTree(rightTree)
+
+	total := countGoNodesForCompare(leftTree.RootNode())
+	if total < 8 {
+		t.Fatalf("test fixture too small: left tree has %d nodes, want at least 8", total)
+	}
+
+	visits := 0
+	parityCompareVisitHook = func() { visits++ }
+	defer func() { parityCompareVisitHook = nil }()
+
+	var errs []string
+	compareGoNodesWithHasError(leftTree.RootNode(), lang, rightTree.RootNode(), "root", true, &errs)
+	if len(errs) == 0 {
+		t.Fatalf("compareGoNodesWithHasError reported no divergence for mismatched JSON arrays")
+	}
+	foundChildCount := false
+	for _, e := range errs {
+		if strings.Contains(e, "ChildCount") {
+			foundChildCount = true
+		}
+	}
+	if !foundChildCount {
+		t.Fatalf("compareGoNodesWithHasError errs = %v, want a ChildCount mismatch", errs)
+	}
+	if visits != 2 {
+		t.Fatalf("compareGoNodesWithHasError visited %d node pairs (left tree has %d nodes); want exactly 2 (root + first child) before stopping at the ChildCount mismatch; fewer means the snapshot walk was restored", visits, total)
+	}
+}
+
 // TestCompareNodesStreamingMatchesSnapshotMessages pins that the streaming
 // walk produces exactly the snapshot walk's messages for the same pair.
 func TestCompareNodesStreamingMatchesSnapshotMessages(t *testing.T) {

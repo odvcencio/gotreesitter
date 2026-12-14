@@ -1506,14 +1506,22 @@ func runModesForSample(common commonFields, r *runner, s sample, parity paritySu
 		}
 		measurement := measureMode(r, mode, s.Source, count, queries, edits)
 		row := buildRow(common, s, mode, count, parity, measurement)
-		// A missing function body is benign (edit_not_applicable) only
-		// when the Go parse itself succeeded; ERROR / parity-blocked
-		// samples fall through to classify() + modeFailures below.
-		if mode == "go_edit" && errors.Is(measurement.err, errEditTargetAbsent) && !parity.GoHasError && !parity.GoStoppedEarly && parity.Error == "" {
-			row.Blocker = "edit_not_applicable"
-			result.editNotApplicable++
-			if tracker != nil {
-				tracker.notApplicable++
+		// A missing function body with no parity error is
+		// edit_not_applicable, even when the Go tree has errors or
+		// stopped early (e.g. an error tree matching C). With a
+		// parity error it is parity_blocked (the name classify()
+		// gives a parity.Error): that failure is already counted
+		// elsewhere and governed by --allow-parity-fail, so it adds
+		// neither to modeFailures nor to tracker.applicable.
+		if mode == "go_edit" && errors.Is(measurement.err, errEditTargetAbsent) {
+			if parity.Error != "" {
+				row.Blocker = "parity_blocked"
+			} else {
+				row.Blocker = "edit_not_applicable"
+				result.editNotApplicable++
+				if tracker != nil {
+					tracker.notApplicable++
+				}
 			}
 		} else {
 			row.Blocker = classify(row)

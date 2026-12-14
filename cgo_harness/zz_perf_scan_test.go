@@ -2266,7 +2266,7 @@ func perfScanClassifyGoFull(tree *gotreesitter.Tree, att perfScanAttempt, source
 	}
 	if tree != nil && tree.RootNode() != nil {
 		root := tree.RootNode()
-		classification.FullSpan = uint64(root.StartByte()) == uint64(leadingPaddingEnd(source)) && root.EndByte() == uint32(len(source))
+		classification.FullSpan = uint64(root.StartByte()) <= uint64(leadingPaddingEnd(source)) && root.EndByte() == uint32(len(source))
 		classification.RootHasError = root.HasError() || root.IsError()
 		classification.StoppedEarly = tree.ParseStoppedEarly()
 		classification.RecoveryNodeMemoPeakTier = "none"
@@ -2307,11 +2307,11 @@ func perfScanClassifyGoFull(tree *gotreesitter.Tree, att perfScanAttempt, source
 		return classification
 	}
 	if !classification.FullSpan {
-		// The rule is a root starting at the first non-padding byte
-		// and ending at len(source); see the FullSpan definition
+		// The rule is a root starting at or before the first non-padding
+		// byte and ending at len(source); see the FullSpan definition
 		// above and leadingPaddingEnd.
 		firstNonPad := leadingPaddingEnd(source)
-		classification.Reason = fmt.Sprintf("Go root spans bytes [%d,%d), want start at first non-padding byte %d (preceded only by Unicode whitespace or U+FEFF) and end %d", root.StartByte(), root.EndByte(), firstNonPad, len(source))
+		classification.Reason = fmt.Sprintf("Go root spans bytes [%d,%d), want start at or before first non-padding byte %d (preceded only by Unicode whitespace or U+FEFF) and end %d", root.StartByte(), root.EndByte(), firstNonPad, len(source))
 		return classification
 	}
 	if classification.RootHasError {
@@ -4091,7 +4091,7 @@ func TestPerfScanFullParseClassificationUnit(t *testing.T) {
 	prefix := perfScanClassifyGoFull(prefixTree, perfScanAttempt{}, src)
 	prefixTree.Release()
 	cleanTree.Release()
-	if prefix.Class != perfScanClassError || prefix.FullSpan || !strings.Contains(prefix.Reason, "first non-padding byte 0") || !strings.Contains(prefix.Reason, "end 7") {
+	if prefix.Class != perfScanClassError || prefix.FullSpan || !strings.Contains(prefix.Reason, "at or before first non-padding byte 0") || !strings.Contains(prefix.Reason, "end 7") {
 		t.Fatalf("prefix-only classification = %+v", prefix)
 	}
 
@@ -4120,8 +4120,10 @@ func TestPerfScanFullParseClassificationUnit(t *testing.T) {
 	}
 }
 
-// The full-span rule starts the root at the first non-padding byte, not
-// at byte 0, so the not-full-span reason must state that rule.
+// The full-span rule allows the root to start at or before the first
+// non-padding byte (grammar-dependent leading padding may be part of the
+// root), so a root starting after it is not full-span and the reason must
+// state that at-or-before rule.
 func TestPerfScanFullSpanReasonStatesLeadingPaddingRule(t *testing.T) {
 	lang := grammars.JsonLanguage()
 	parser := gotreesitter.NewParser(lang)
@@ -4138,8 +4140,8 @@ func TestPerfScanFullSpanReasonStatesLeadingPaddingRule(t *testing.T) {
 	if prefix.FullSpan {
 		t.Fatalf("prefix-only classification is full span: %+v", prefix)
 	}
-	if !strings.Contains(prefix.Reason, "first non-padding byte 1") || !strings.Contains(prefix.Reason, "end 8") {
-		t.Fatalf("prefix-only classification = %+v, want reason stating first non-padding byte 1 and end 8", prefix)
+	if !strings.Contains(prefix.Reason, "at or before first non-padding byte 1") || !strings.Contains(prefix.Reason, "end 8") {
+		t.Fatalf("prefix-only classification = %+v, want reason stating start at or before first non-padding byte 1 and end 8", prefix)
 	}
 }
 
@@ -4155,10 +4157,20 @@ func TestPerfScanFullSpanReasonAllowsPaddingOnlyStart(t *testing.T) {
 	if root := cleanTree.RootNode(); root.StartByte() != 0 || root.EndByte() != 7 {
 		t.Fatalf("clean root = [%d,%d), want [0,7)", root.StartByte(), root.EndByte())
 	}
+	// Root [0,7) against a 7-byte source whose first non-padding byte is
+	// 1 (leading newline): start 0 is at or before 1 and end 7 equals
+	// len(source), so the root is full-span clean. This is the
+	// grammar-dependent padding case: the leading padding byte lies
+	// inside the root span.
+	fullSpan := perfScanClassifyGoFull(cleanTree, perfScanAttempt{}, []byte("\n{\"a\":1"))
+	if !fullSpan.FullSpan || fullSpan.Class != perfScanClassClean {
+		t.Fatalf("leading-newline classification = %+v, want full-span clean", fullSpan)
+	}
+
 	// Root [0,7) against the 9-byte padded source: not full-span (end
-	// 7 != 9, and start 0 is before the first non-padding byte 2). The
-	// reason must state the first non-padding byte and wanted end
-	// separately rather than claiming a single want [2,9) span.
+	// 7 != 9, although start 0 is at or before the first non-padding
+	// byte 2). The reason must state the at-or-before rule and wanted
+	// end separately rather than claiming a single want [2,9) span.
 	classification := perfScanClassifyGoFull(cleanTree, perfScanAttempt{}, []byte("  {\"a\":1}"))
 	if classification.FullSpan {
 		t.Fatalf("padded-source classification is full span: %+v", classification)
@@ -4166,8 +4178,8 @@ func TestPerfScanFullSpanReasonAllowsPaddingOnlyStart(t *testing.T) {
 	if strings.Contains(classification.Reason, "want [2,9)") {
 		t.Fatalf("classification reason = %q, must not contain %q", classification.Reason, "want [2,9)")
 	}
-	if !strings.Contains(classification.Reason, "first non-padding byte 2") || !strings.Contains(classification.Reason, "end 9") {
-		t.Fatalf("classification reason = %q, want first non-padding byte 2 and end 9", classification.Reason)
+	if !strings.Contains(classification.Reason, "at or before first non-padding byte 2") || !strings.Contains(classification.Reason, "end 9") {
+		t.Fatalf("classification reason = %q, want start at or before first non-padding byte 2 and end 9", classification.Reason)
 	}
 }
 

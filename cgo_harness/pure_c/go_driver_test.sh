@@ -252,6 +252,35 @@ leftover_tmp_files="$(ls -A "$head_tmpdir")"
 [[ -z "$leftover_tmp_files" ]] || fail "failing head-to-head run left temp files in TMPDIR ($head_tmpdir): $leftover_tmp_files"
 pass 'head-to-head failing run leaves no temp files behind in TMPDIR'
 
+# The cleanup trap must be installed before the second mktemp: a stub
+# mktemp that fails on its second call must not leave the first temp
+# file behind. The call counter lives under $test_root, not in the
+# fresh TMPDIR being checked.
+real_mktemp="$(command -v mktemp)"
+[[ -n "$real_mktemp" ]] || fail "real mktemp not found via command -v mktemp"
+mktemp_stub_bin="$test_root/mktemp-stub-bin"
+mktemp_counter_file="$test_root/mktemp-counter.txt"
+mktemp_tmpdir="$test_root/head-mktemp-tmpdir"
+mkdir -p "$mktemp_stub_bin" "$mktemp_tmpdir"
+printf '0\n' >"$mktemp_counter_file"
+cat >"$mktemp_stub_bin/mktemp" <<'EOF'
+#!/usr/bin/env bash
+mktemp_count="$(cat "$MKTEMP_STUB_COUNTER_FILE")"
+mktemp_count=$((mktemp_count + 1))
+printf '%s\n' "$mktemp_count" >"$MKTEMP_STUB_COUNTER_FILE"
+if [[ "$mktemp_count" -ge 2 ]]; then
+  exit 1
+fi
+exec "$MKTEMP_STUB_REAL_MKTEMP" "$@"
+EOF
+chmod +x "$mktemp_stub_bin/mktemp"
+if MKTEMP_STUB_COUNTER_FILE="$mktemp_counter_file" MKTEMP_STUB_REAL_MKTEMP="$real_mktemp" TMPDIR="$mktemp_tmpdir" PATH="$mktemp_stub_bin:$PATH" GO_STUB_SCENARIO=complete bash "$head_driver" 500 >"$test_root/head-mktemp.out" 2>"$test_root/head-mktemp.err"; then
+  fail "head-to-head accepted a failing second mktemp: $(cat "$test_root/head-mktemp.err")"
+fi
+leftover_mktemp_files="$(ls -A "$mktemp_tmpdir")"
+[[ -z "$leftover_mktemp_files" ]] || fail "head-to-head left temp files in TMPDIR ($mktemp_tmpdir) when the second mktemp failed: $leftover_mktemp_files"
+pass 'head-to-head removes the first temp file when the second mktemp fails and leaves TMPDIR empty'
+
 # --- run_claim_suite.sh --------------------------------------------------------
 claim_driver="$stub_pure_c/run_claim_suite.sh"
 

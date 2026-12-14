@@ -9,13 +9,16 @@ import (
 
 // IsAcceptedFullSpanCleanGoTree reports whether a successful Go parse produced
 // the corpus-policy clean result shared by perf_scan and parse_gap_report: the
-// parse accepted without stopping early, its root starts exactly at the first
-// non-padding byte (the first rune that is neither Unicode whitespace nor
+// parse accepted without stopping early, its root starts at or before the
+// first non-padding byte (the first rune that is neither Unicode whitespace nor
 // U+FEFF) and ends at len(source), and neither the root nor any descendant is
-// an ERROR node. Pinned C starts the root after leading padding
-// (C/tree.c:55-56), so the root start must equal that first non-padding offset
-// rather than merely being preceded by padding. Parse-call errors are handled
-// by callers before this tree-only predicate.
+// an ERROR node. Pinned C starts the root after the bytes its grammar's lexer
+// skipped (C/tree.c:55-56: ts_tree_root_node uses ts_subtree_padding(root)),
+// and that padding is grammar-dependent: a grammar that lexes a leading
+// newline or indentation as a token starts its root at byte 0, before the
+// first non-padding byte. So the root start must be at or before that offset
+// (every byte before the root is padding), not exactly at it. Parse-call
+// errors are handled by callers before this tree-only predicate.
 func IsAcceptedFullSpanCleanGoTree(tree *gotreesitter.Tree, source []byte) bool {
 	if tree == nil || uint64(len(source)) > uint64(^uint32(0)) || tree.ParseStoppedEarly() {
 		return false
@@ -24,7 +27,7 @@ func IsAcceptedFullSpanCleanGoTree(tree *gotreesitter.Tree, source []byte) bool 
 	if root == nil {
 		return false
 	}
-	if uint64(root.StartByte()) != uint64(leadingPaddingEnd(source)) {
+	if uint64(root.StartByte()) > uint64(leadingPaddingEnd(source)) {
 		return false
 	}
 	return root.EndByte() == uint32(len(source)) &&

@@ -3,6 +3,10 @@
 package cgoharness
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,6 +185,93 @@ func TestGrammargenImportRelativeParityRepoRootNoDoubleJoin(t *testing.T) {
 	}
 	if grammar.Name != "seed_marker_css" {
 		t.Fatalf("grammar name = %q, want seed_marker_css", grammar.Name)
+	}
+}
+
+// TestLockedCParityTestsImportThroughVerifiedPath is the MINOR 3
+// regression: the three locked-C callers must import their grammar
+// through importLockedParityRepoGrammar, which verifies the pinned
+// repo, not through the configured-root importers. A caller that went
+// back to a configured-root importer could read the same seeded file
+// in CI while skipping verifyPinnedRepo.
+func TestLockedCParityTestsImportThroughVerifiedPath(t *testing.T) {
+	// Source-reading tests in this package (for example
+	// TestParityIncrementalD8WiringSource) read sibling files by name:
+	// go test runs with the package folder as the working directory.
+	for _, name := range []string{
+		"css_immediate_parity_test.go",
+		"hcl_splat_parity_test.go",
+		"parity_generated_go_supertype_test.go",
+	} {
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		if err := checkLockedCParityVerifiedImport(name, src); err != nil {
+			t.Errorf("%s does not import through the verified path: %v", name, err)
+		}
+	}
+}
+
+// checkLockedCParityVerifiedImport requires src to call
+// importLockedParityRepoGrammar at least once and to call neither
+// importGrammargenSource nor importGrammargenSourceFile.
+func checkLockedCParityVerifiedImport(filename string, src []byte) error {
+	file, err := parser.ParseFile(token.NewFileSet(), filename, src, 0)
+	if err != nil {
+		return fmt.Errorf("parse %s: %w", filename, err)
+	}
+	foundVerified := false
+	forbidden := ""
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		ident, ok := call.Fun.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		switch ident.Name {
+		case "importLockedParityRepoGrammar":
+			foundVerified = true
+		case "importGrammargenSource", "importGrammargenSourceFile":
+			if forbidden == "" {
+				forbidden = ident.Name
+			}
+		}
+		return true
+	})
+	if forbidden != "" {
+		return fmt.Errorf("calls %s, want importLockedParityRepoGrammar only", forbidden)
+	}
+	if !foundVerified {
+		return fmt.Errorf("does not call importLockedParityRepoGrammar")
+	}
+	return nil
+}
+
+// TestLockedCParityVerifiedImportCheckerSelfTest proves
+// checkLockedCParityVerifiedImport accepts a source that calls only
+// importLockedParityRepoGrammar and rejects one that calls the
+// configured-root importGrammargenSource (or the direct-file
+// importGrammargenSourceFile) instead.
+func TestLockedCParityVerifiedImportCheckerSelfTest(t *testing.T) {
+	accepted := "package p\nfunc f() { _, _, _ = importLockedParityRepoGrammar(entry) }\n"
+	if err := checkLockedCParityVerifiedImport("accepted.go", []byte(accepted)); err != nil {
+		t.Fatalf("verified-path source rejected: %v", err)
+	}
+	rejected := "package p\nfunc f() { _ = importGrammargenSource(\"css\") }\n"
+	err := checkLockedCParityVerifiedImport("rejected.go", []byte(rejected))
+	if err == nil {
+		t.Fatal("configured-root source accepted, want error")
+	}
+	if !strings.Contains(err.Error(), "importGrammargenSource") {
+		t.Fatalf("rejected source error = %v, want it to name importGrammargenSource", err)
+	}
+	rejectedFile := "package p\nfunc f() { _ = importGrammargenSourceFile(path) }\n"
+	if err := checkLockedCParityVerifiedImport("rejected_file.go", []byte(rejectedFile)); err == nil {
+		t.Fatal("direct-file source accepted, want error")
 	}
 }
 

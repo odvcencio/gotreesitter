@@ -194,9 +194,6 @@ critical path:
 - **FU-108 widening** (full `cmd/parse_gap_report` + `internal/parsegap` +
   `cmd/gts_mismatch` race run) stays on the `misc` shard ("Verify report
   Lua predicates").
-  On CI run 49190888570 (13 December 2026) that step took 55 seconds; the
-  `misc` job took 7 minutes 3 seconds in total and the `smoke` job
-  4 minutes 50 seconds.
 - **`wasm_cross_build`** (js leg): runs `./wasm/grammargen/...` and
   `./wasm/runtime/...` under Node with an inner 6m timeout (inside the job's
   10-minute budget) and the npm bundle smoke test. That js leg is the real

@@ -62,7 +62,7 @@ func TestIsAcceptedFullSpanCleanGoTreeAcceptsLeadingPadding(t *testing.T) {
 	}
 }
 
-func TestIsAcceptedFullSpanCleanGoTreeUnicodePaddingAndExactRootStart(t *testing.T) {
+func TestIsAcceptedFullSpanCleanGoTreeUnicodePaddingAndRootStartAtOrBefore(t *testing.T) {
 	lang := grammars.JsonLanguage()
 	parser := gotreesitter.NewParser(lang)
 	parsePadded := func(src []byte, wantStart, wantEnd uint32) *gotreesitter.Tree {
@@ -94,12 +94,48 @@ func TestIsAcceptedFullSpanCleanGoTreeUnicodePaddingAndExactRootStart(t *testing
 		t.Fatalf("expected space+BOM-padded source to be accepted")
 	}
 
-	// Exact start: a clean tree rooted at 0 must be rejected against a
-	// 7-byte source whose first non-padding byte is at 1 (newline),
-	// even though its end matches len(source).
-	cleanTree := parsePadded([]byte(`{"a":1}`), 0, 7)
-	defer cleanTree.Release()
-	if IsAcceptedFullSpanCleanGoTree(cleanTree, []byte("\n{\"a\":1")) {
-		t.Fatalf("expected root starting before first non-padding byte to be rejected")
+	// At-or-before start, real grammar: djot lexes a leading newline as
+	// part of its root, so a newline-prefixed smoke sample has root
+	// start 0, before the first non-padding byte at 1, and must be
+	// accepted even though the start is not exactly at that byte.
+	djotEntry := grammars.DetectLanguageByName("djot")
+	if djotEntry == nil {
+		t.Fatalf("DetectLanguageByName(%q) returned nil", "djot")
+	}
+	if djotEntry.Language == nil {
+		t.Fatal("djot language entry has no language loader")
+	}
+	djotLang := djotEntry.Language()
+	if djotLang == nil {
+		t.Fatal("djot language is nil")
+	}
+	djotSrc := []byte("\n" + grammars.ParseSmokeSample("djot"))
+	djotTree, err := gotreesitter.NewParser(djotLang).Parse(djotSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer djotTree.Release()
+	if got := leadingPaddingEnd(djotSrc); got != 1 {
+		t.Fatalf("leadingPaddingEnd(djot source %q) = %d, want 1", djotSrc, got)
+	}
+	djotRoot := djotTree.RootNode()
+	if djotRoot == nil {
+		t.Fatalf("djot parse of %q returned a nil root", djotSrc)
+	}
+	if djotRoot.StartByte() != 0 || djotRoot.EndByte() != uint32(len(djotSrc)) || djotRoot.HasError() || djotRoot.IsError() || djotTree.ParseStoppedEarly() {
+		t.Fatalf("djot root = [%d,%d) hasError=%v isError=%v stoppedEarly=%v, want clean [0,%d)", djotRoot.StartByte(), djotRoot.EndByte(), djotRoot.HasError(), djotRoot.IsError(), djotTree.ParseStoppedEarly(), len(djotSrc))
+	}
+	if !IsAcceptedFullSpanCleanGoTree(djotTree, djotSrc) {
+		t.Fatalf("expected djot root starting at 0 before first non-padding byte 1 to be accepted")
+	}
+
+	// After-start rejection: a tree parsed with two leading spaces
+	// (root [2,9)) checked against a same-length source with no
+	// leading padding (first non-padding byte 0, end 9 == len(source))
+	// starts after the first non-padding byte and must be rejected.
+	afterStartTree := parsePadded([]byte("  {\"a\":1}"), 2, 9)
+	defer afterStartTree.Release()
+	if IsAcceptedFullSpanCleanGoTree(afterStartTree, []byte(`{"a":1}  `)) {
+		t.Fatalf("expected root starting after first non-padding byte to be rejected")
 	}
 }

@@ -240,6 +240,8 @@ func TestParityIncrementalD8WiringSource(t *testing.T) {
 		name, want string
 		count      int
 	}{
+		{name: "CIncremental built from incremental C tree", want: "parityD8RecordC(cIncrTree)", count: 1},
+		{name: "CFresh built from fresh C tree", want: "parityD8RecordC(cFreshTree)", count: 1},
 		{name: "incremental D8 hook consulted in executeSite", want: "parityIncrementalD8Hook(tc.name, candidate.label, &inputs, cIncrTree, cFreshTree)", count: 1},
 		{name: "fresh completion Cleanup wired", want: "parityCompletionFailure(\"TestParityFreshParse\"", count: 1},
 		{name: "incremental completion Cleanup wired", want: "parityCompletionFailure(\"TestParityIncrementalParse\"", count: 1},
@@ -262,14 +264,35 @@ func TestParityIncrementalD8WiringSource(t *testing.T) {
 
 // checkParityD8InputsWiring pins the field-to-call binding in the
 // executeSite parityD8Inputs literal: a strings.Count check cannot tell
-// CIncremental: parityD8RecordC(cIncrTree) from the swapped binding.
+// CIncremental: parityD8RecordC(cIncrTree) from the swapped binding. It
+// also rejects any later assignment to inputs.CIncremental or
+// inputs.CFresh, which would overwrite the literal binding.
 func checkParityD8InputsWiring(src []byte) error {
 	file, err := parser.ParseFile(token.NewFileSet(), "parity_cgo_test.go", src, 0)
 	if err != nil {
 		return fmt.Errorf("parse parity_cgo_test.go: %w", err)
 	}
 	var candidates []map[string]string
+	var reassignedField string
 	ast.Inspect(file, func(n ast.Node) bool {
+		if assign, ok := n.(*ast.AssignStmt); ok {
+			for _, lhs := range assign.Lhs {
+				sel, ok := lhs.(*ast.SelectorExpr)
+				if !ok {
+					continue
+				}
+				if sel.Sel.Name != "CIncremental" && sel.Sel.Name != "CFresh" {
+					continue
+				}
+				ident, ok := sel.X.(*ast.Ident)
+				if !ok || ident.Name != "inputs" {
+					continue
+				}
+				if reassignedField == "" {
+					reassignedField = sel.Sel.Name
+				}
+			}
+		}
 		lit, ok := n.(*ast.CompositeLit)
 		if !ok {
 			return true
@@ -316,6 +339,9 @@ func checkParityD8InputsWiring(src []byte) error {
 		}
 		return true
 	})
+	if reassignedField != "" {
+		return fmt.Errorf("assignment to inputs.%s outside parityD8Inputs literal, want CIncremental/CFresh set only in the literal", reassignedField)
+	}
 	if len(candidates) != 1 {
 		return fmt.Errorf("found %d parityD8Inputs literals with CIncremental built by parityD8RecordC, want exactly 1", len(candidates))
 	}
@@ -336,7 +362,8 @@ func checkParityD8InputsWiring(src []byte) error {
 
 // TestParityIncrementalD8WiringSourceSelfTest proves
 // checkParityD8InputsWiring accepts the correct field binding and rejects
-// swapped C or Go record bindings, which a strings.Count check cannot see.
+// swapped C or Go record bindings, which a strings.Count check cannot see,
+// or a post-literal assignment to inputs.CIncremental/inputs.CFresh.
 func TestParityIncrementalD8WiringSourceSelfTest(t *testing.T) {
 	correct := "package p\nvar _ = parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang), GoFresh: parityD8RecordGo(goFreshTree, goFreshLang)}\n"
 	if err := checkParityD8InputsWiring([]byte(correct)); err != nil {
@@ -353,5 +380,13 @@ func TestParityIncrementalD8WiringSourceSelfTest(t *testing.T) {
 	swappedGo := "package p\nvar _ = parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goFreshTree, goFreshLang), GoFresh: parityD8RecordGo(goIncrTree, goIncrLang)}\n"
 	if err := checkParityD8InputsWiring([]byte(swappedGo)); err == nil {
 		t.Fatalf("swapped GoIncremental/GoFresh wiring accepted, want error")
+	}
+	overwritten := "package p\nfunc f() { inputs := parityD8Inputs{CIncremental: parityD8RecordC(cIncrTree), CFresh: parityD8RecordC(cFreshTree), GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang), GoFresh: parityD8RecordGo(goFreshTree, goFreshLang)}; inputs.CIncremental = parityD8RecordC(cFreshTree); _ = inputs }\n"
+	err = checkParityD8InputsWiring([]byte(overwritten))
+	if err == nil {
+		t.Fatalf("inputs.CIncremental assignment after literal accepted, want error")
+	}
+	if !strings.Contains(err.Error(), "CIncremental") {
+		t.Fatalf("inputs.CIncremental assignment error = %v, want it to mention CIncremental", err)
 	}
 }

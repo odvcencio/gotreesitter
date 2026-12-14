@@ -756,8 +756,47 @@ func TestGoEditErrorTreeIsNotEditNotApplicable(t *testing.T) {
 	if len(result.rows) != 1 || result.rows[0].Blocker != "parity_blocked" {
 		t.Fatalf("garbage go_edit rows = %+v, want one parity_blocked row", result.rows)
 	}
-	if result.modeFailures != 1 || result.editNotApplicable != 0 {
-		t.Fatalf("garbage go_edit result modeFailures=%d editNotApplicable=%d rows=%+v, want 1/0", result.modeFailures, result.editNotApplicable, result.rows)
+	if result.modeFailures != 0 || result.editNotApplicable != 0 {
+		t.Fatalf("garbage go_edit result modeFailures=%d editNotApplicable=%d rows=%+v, want 0/0", result.modeFailures, result.editNotApplicable, result.rows)
+	}
+	if got := tracker.applicable["c"]; got != 0 {
+		t.Fatalf("garbage go_edit tracker.applicable[c] = %d, want 0 (parity-blocked sample has no edit target)", got)
+	}
+}
+
+func TestGoEditMatchingErrorTreeIsEditNotApplicable(t *testing.T) {
+	t.Chdir("../..")
+	r, err := runnerForLanguage("c", registryEntries(), map[string]*runner{}, 0)
+	if err != nil {
+		t.Fatalf("runnerForLanguage(c): %v", err)
+	}
+	defer r.close()
+	edits := []editSpec{{Language: "c", Name: "c_function_body", Selector: "first_function_body", Edit: map[string]string{"kind": "replace_middle_byte", "text": "x"}}}
+	// Reviewer's probe: both C and Go return error trees and parity
+	// agrees (parity.Error == ""), but there is no function body.
+	src := []byte("int x = ;\n")
+	if m := measureMode(r, "go_edit", src, 1, nil, edits); m.err == nil || !errors.Is(m.err, errEditTargetAbsent) {
+		t.Fatalf("matching error tree go_edit err = %v, want errEditTargetAbsent precondition", m.err)
+	}
+	parity := computeParity(r, src, nil, false)
+	if parity.Error != "" || !parity.GoHasError {
+		t.Fatalf("matching error tree parity = %+v, want Error=\"\" and GoHasError=true", parity)
+	}
+	sum := sha256.Sum256(src)
+	s := sample{Language: "c", Set: "c_real", RelPath: "error.c", Bytes: len(src), Source: src, SHA256: hex.EncodeToString(sum[:])}
+	tracker := newEditModeTracker([]string{"c"}, []string{"go_edit"})
+	result := runModesForSample(commonFields{}, r, s, parity, []string{"go_edit"}, 1, nil, edits, tracker)
+	if len(result.rows) != 1 || result.rows[0].Blocker != "edit_not_applicable" {
+		t.Fatalf("matching error tree go_edit rows = %+v, want one edit_not_applicable row", result.rows)
+	}
+	if result.modeFailures != 0 || result.editNotApplicable != 1 {
+		t.Fatalf("matching error tree go_edit result modeFailures=%d editNotApplicable=%d rows=%+v, want 0/1", result.modeFailures, result.editNotApplicable, result.rows)
+	}
+	if got := tracker.applicable["c"]; got != 0 {
+		t.Fatalf("matching error tree go_edit tracker.applicable[c] = %d, want 0", got)
+	}
+	if tracker.notApplicable != 1 {
+		t.Fatalf("matching error tree go_edit tracker.notApplicable = %d, want 1", tracker.notApplicable)
 	}
 }
 
