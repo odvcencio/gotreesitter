@@ -297,6 +297,12 @@ class expressions, destructured bindings, computed member names and constructor
 parameter properties (`constructor(public x: T)`) have no declaration facts,
 though the constructor signature still includes the parameter.
 
+For class methods, `SignatureFact.Modifiers` lists explicit `public`, `protected`,
+`private`, `static`, `abstract`, `override` and `async` modifiers in source order.
+Each entry holds the keyword text and its half-open byte range. For example,
+`override run() {}` has one modifier, while `override() {}` has none.
+The keyword alone does not identify a base method.
+
 `Signatures` covers function and generator declarations, overload and `declare`
 function signatures, class methods and interface methods, and arrow or function
 expressions bound by a program-level `const` (the fact spans the declarator).

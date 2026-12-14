@@ -19,12 +19,19 @@ type ParameterFact struct {
 	Optional                   bool `json:",omitempty"`
 }
 
-// SignatureFact describes a declared function or method. Parameter slices are
+// ModifierFact records the spelling and byte range of one explicit modifier.
+type ModifierFact struct {
+	Text               string
+	StartByte, EndByte uint32
+}
+
+// SignatureFact describes a declared function or method. Its slices are
 // independently allocated for each extraction, including ExtractInto.
 type SignatureFact struct {
 	Lang, Kind, Name, Container, NodeType          string
 	StartByte, EndByte, NameStartByte, NameEndByte uint32
 	Receiver, TypeParameters, Parameters, Results  []ParameterFact
+	Modifiers                                      []ModifierFact `json:",omitempty"`
 }
 
 // ParameterRule describes one direct, possibly grouped parameter declaration.
@@ -60,6 +67,7 @@ type ParameterRule struct {
 // bare parameter name instead of a list. ParentChildField and
 // ParentChildNodeType, set together, require the direct parent to have a
 // direct child in that field with that node type.
+// ModifierNodeTypes selects direct children before the declaration name.
 // RequireContainer skips a match unless ContainerPath resolves an owner.
 // All referenced grammar data must resolve or the entire row is dropped.
 type SignatureRule struct {
@@ -76,6 +84,7 @@ type SignatureRule struct {
 	SingleParameterField                                              string
 	RequireContainer                                                  bool
 	ParentChildField, ParentChildNodeType                             string
+	ModifierNodeTypes                                                 []string
 }
 
 type compiledParameter struct {
@@ -87,6 +96,7 @@ type compiledSignature struct {
 	kind                                                   string
 	name, receiver, types, params, results, pointer        uint16
 	nameTypes, lists, wrappers, delegateTypes, parentTypes declarationfacts.SymbolSet
+	modifiers                                              declarationfacts.SymbolSet
 	parameters                                             map[uint16][]compiledParameter
 	ancestors                                              []declarationfacts.SymbolSet
 	names                                                  *declarationfacts.Names
@@ -136,6 +146,9 @@ func compileSignature(g declarationfacts.Grammar, rule SignatureRule) (compiledS
 		}
 	}
 	if c.lists, ok = declarationfacts.ResolveSymbolSet(g, rule.ListNodeTypes...); !ok {
+		return c, false
+	}
+	if c.modifiers, ok = declarationfacts.ResolveSymbolSet(g, rule.ModifierNodeTypes...); !ok {
 		return c, false
 	}
 	c.parameters = make(map[uint16][]compiledParameter)
@@ -308,6 +321,20 @@ func walkSignatures[N comparable, R declarationfacts.NodeReader[N]](p *Signature
 			}
 			if len(owners) > 0 {
 				f.Container = owners[0].Name
+			}
+		}
+		if len(c.modifiers) != 0 {
+			for i, count := 0, r.NodeChildCount(n); i < count; i++ {
+				child := r.NodeChild(n, i)
+				if child == name {
+					break
+				}
+				if c.modifiers[r.NodeSymbol(child)] && !r.NodeMissing(child) {
+					f.Modifiers = append(f.Modifiers, ModifierFact{
+						Text:      r.NodeText(child, source),
+						StartByte: r.NodeStartByte(child), EndByte: r.NodeEndByte(child),
+					})
+				}
 			}
 		}
 		f.TypeParameters = extractParameters(r, declarationfacts.ChildByField(r, src, c.types), source, c, false)
