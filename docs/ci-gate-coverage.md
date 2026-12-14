@@ -225,8 +225,11 @@ critical path:
   `/wasm/runtime$` because the grammargen files are `js && wasm` tagged and
   skipped on native builds.
 - The exhaustive selector step "CGo Structural Parity Exhaustive
-  (Incremental + GLR)" now PASS-witnesses
-  `TestParityGateRequiredModeRatchet` and
+  (Incremental + GLR)" now PASS-witnesses every name in its selector:
+  `TestParityIncrementalParse`, `TestParityGLRCanaryGo`,
+  `TestParityGLRCanarySet`, `TestParityGLRCapPressureTopLanguages`,
+  `TestParityGateCoverageRatchet`, `TestParityGateRequiredModeRatchet`,
+  `TestIssue454DiffIncrementalLockedC`, and
   `TestGraduatedCHandlesIssue454Edits`.
 - **#2060 parity harness tests** (`parity-cgo` smoke shard, "CGo Parity
   Smoke Gate", label `ci-parity-cgo-smoke`): the following tests, added by
@@ -279,13 +282,30 @@ critical path:
   `--- PASS:` line in its log; the witnesses-shard step
   "Length-neutral scanner locked-C regressions" fails when
   `require_test_passes.py` finds no top-level PASS line for a named
-  length-neutral test.
+  length-neutral test. Both docker runs in the contextual step are
+  followed by a `require_test_passes.py --text "$log"` line naming the
+  selected tests: `"${names[@]}"` in the language loop and the two
+  JavaScript names after it.
 - **Overlay padding edits witness** (`parity-cgo`, light tier,
   witnesses shard, step "Witnesses of superseded issues against locked
   C"): runs `TestCcoreRouteOverlayPaddingEditsMatchC` (entry label
   `overlay-padding-edits`, tags `cgo treesitter_c_parity
   gts_ccore_test_certify`) and fails when the test exits non-zero or
   prints no `--- PASS: TestCcoreRouteOverlayPaddingEditsMatchC` line.
+  The docker output is also teed to
+  `$RUNNER_TEMP/superseded-<label>.log` on the host and checked with
+  `require_test_passes.py --text` for the entry's test, inside the loop.
+- **Named-run pass witnesses**: each step that names tests with a literal
+  `-run`/`--run` pattern captures that run's `-v` output in a
+  `$RUNNER_TEMP` log and follows it with `require_test_passes.py --text`
+  naming the pattern's plain test names, apart from two names that skip
+  in their step's environment: `TestParityGLRCapPressureTopLanguages` in
+  the smoke gate (it requires exhaustive parity mode, and that step runs
+  in smoke mode) and `TestHTTPSectionRetirementLockedCorpusCOracleParity`
+  in pinned-digest batch A (it requires the `GTS_HTTP_LOCKED_CORPUS`
+  environment variable, which that step does not set). The two prefix
+  patterns (`^TestEmitC` and `^TestScandiffSelf`) keep their existing
+  witnesses, which name every current declaration with that prefix.
 
 ## Harness image: build once, cache, retry
 
