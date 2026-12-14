@@ -32,6 +32,12 @@ func TestLinearReductionCountsEveryArrayItMakes(t *testing.T) {
 			}
 		}
 	}
+	// A pooled page is charged when claimed but costs the heap nothing, and a
+	// finished store from an earlier test can refill the pool while this test
+	// builds its parser. Hold the pool off for the whole test so no pooled page
+	// can be claimed inside the measured window.
+	oldMax := SetPoolMaxBytes(0)
+	defer SetPoolMaxBytes(oldMax)
 	for _, check := range []bool{false, true} {
 		DropPooledPages() // a pooled page is charged when claimed but costs the heap nothing: start from an empty pool
 		p, nt := linLongParser(t)

@@ -209,7 +209,10 @@ func (s *overlayNodeState) recordStep(kind overlayEditKind) {
 // exactly the node's end plus its lookahead (C/subtree.c:716). The
 // caller handles insertions that resize the touching child separately.
 func (s *overlayNodeState) noopEditMarks(edit InputEdit) bool {
-	return uint64(edit.StartByte) < uint64(s.endByte)+uint64(s.lookaheadBytes())
+	cur := overlayRawEditOf(edit)
+	cur.oldEnd = cur.start
+	cur.newEnd = cur.start
+	return overlayRawEditReachesNode(s.endByte, s.lookaheadBytes(), cur)
 }
 
 // rootEditMarks reports whether C would mark the root changed for edit:
@@ -222,12 +225,7 @@ func (s *overlayNodeState) noopEditMarks(edit InputEdit) bool {
 // edit itself, so a real edit starting exactly at end+lookahead still
 // marks it.
 func (s *overlayNodeState) rootEditMarks(edit InputEdit) bool {
-	end := uint64(s.endByte) + uint64(s.lookaheadBytes())
-	if uint64(edit.StartByte) > end {
-		return false
-	}
-	isNoop := edit.OldEndByte == edit.StartByte && edit.NewEndByte == edit.StartByte
-	return !(isNoop && uint64(edit.StartByte) == end)
+	return overlayRawEditReachesNode(s.endByte, s.lookaheadBytes(), overlayRawEditOf(edit))
 }
 
 // lookaheadBytes reads the pinned subtree's lookahead (C/subtree.h:246).
@@ -912,20 +910,23 @@ func applyOverlayOpToRoot(st *overlayNodeState, op overlayOp, extendAtEndBoundar
 	byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
 	rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
 	hasTailShift := byteDelta != 0 || edit.NewEndPoint != edit.OldEndPoint
-	applyOverlayEditOverlap(st, edit, byteDelta, rowDelta, hasTailShift, extendAtEndBoundary, op.includePadding, true)
+	applyOverlayEditOverlap(st, edit, byteDelta, rowDelta, hasTailShift, extendAtEndBoundary, op.includePadding)
 }
 
-func applyOverlayEditOverlap(st *overlayNodeState, edit InputEdit, byteDelta, rowDelta int64, hasTailShift, extendAtEndBoundary, includePadding, root bool) {
+func applyOverlayEditOverlap(st *overlayNodeState, edit InputEdit, byteDelta, rowDelta int64, hasTailShift, extendAtEndBoundary, includePadding bool) {
 	// C/subtree.c:707,732-735,817-828: only a pure insertion may resize
 	// a node ending exactly at the edit start.
 	isPureInsertion := edit.OldEndByte == edit.StartByte
+	if st.isRoot && !st.rootEditMarks(edit) {
+		st.recordStep(overlayEditNone)
+		return
+	}
 	if st.endByte <= edit.StartByte && !(hasTailShift && extendAtEndBoundary && isPureInsertion && st.endByte == edit.StartByte) {
 		// C/subtree.c:716,788,826-827: a node before the edit can
 		// still be marked through lookahead without changing its span.
-		marks := st.noopEditMarks(edit)
-		if root {
-			marks = st.rootEditMarks(edit)
-		}
+		// The root reaches here only when rootEditMarks passed above,
+		// so it is always marked.
+		marks := st.isRoot || st.noopEditMarks(edit)
 		if marks {
 			st.dirty = true
 			st.recordStep(overlayEditNoopMark)
@@ -1167,7 +1168,7 @@ func applyOverlayOpToChildren(pState *overlayNodeState, kids []*overlayNodeState
 				}
 				continue
 			}
-			applyOverlayEditOverlap(c, edit, byteDelta, rowDelta, hasTailShift, extendAtEndBoundary, op.includePadding, false)
+			applyOverlayEditOverlap(c, edit, byteDelta, rowDelta, hasTailShift, extendAtEndBoundary, op.includePadding)
 		}
 	}
 }

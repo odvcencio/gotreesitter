@@ -628,6 +628,7 @@ func TestLengthChangingLeafShortcutSoundnessAndRefcounts(t *testing.T) {
 	// input without trailing newline, plus Copy() isolation and caller mutation.
 	t.Run("chained_edits_and_isolation", func(t *testing.T) {
 		p := newP()
+		double0, bad0 := p.DoubleFree(), p.BadRetain()
 		src := []byte("[" + strings.Repeat("123,", 256) + "123]")
 		cur, stop := p.Parse(src)
 		if cur == nil || stop != "" {
@@ -705,8 +706,8 @@ func TestLengthChangingLeafShortcutSoundnessAndRefcounts(t *testing.T) {
 		assertMatchesFresh(t, p, bn, branchNextSrc)
 		bn.Release()
 
-		if p.DoubleFree() != 0 || p.BadRetain() != 0 {
-			t.Fatalf("store integrity failed: doubleFree=%d badRetain=%d", p.DoubleFree(), p.BadRetain())
+		if p.DoubleFree() != double0 || p.BadRetain() != bad0 {
+			t.Fatalf("store integrity failed: doubleFree=%d badRetain=%d", p.DoubleFree()-double0, p.BadRetain()-bad0)
 		}
 	})
 
