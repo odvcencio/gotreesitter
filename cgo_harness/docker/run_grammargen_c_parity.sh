@@ -212,6 +212,31 @@ LOG
         echo "self-test FAIL: one-of-two completed fixture accepted" >&2
         failed=1
     fi
+    # Finding 39: a relative GTS_CPARITY_OUT_ROOT must be canonicalized
+    # to an absolute path before it reaches the Docker mounts. The stub
+    # docker records its argv and exits 42, so the nested run fails fast.
+    local rel_work="$tmp_dir/rel_work"
+    local rel_stub_bin="$tmp_dir/rel_bin"
+    local rel_capture="$tmp_dir/docker_capture.txt"
+    local rel_rc=0
+    mkdir -p "$rel_work" "$rel_stub_bin"
+    printf '#!/usr/bin/env bash\necho "$*" >> "%s"\nexit 42\n' "$rel_capture" > "$rel_stub_bin/docker"
+    chmod +x "$rel_stub_bin/docker"
+    set +e
+    (
+        cd "$rel_work" || exit 1
+        GTS_CPARITY_OUT_ROOT="rel_out" PATH="$rel_stub_bin:$PATH" bash "$SCRIPT_DIR/run_grammargen_c_parity.sh" --no-build --langs c >/dev/null 2>&1
+    )
+    rel_rc=$?
+    set -e
+    if [[ "$rel_rc" != "42" ]] || ! grep -Fq -- "-v $rel_work/rel_out/" "$rel_capture" 2>/dev/null; then
+        echo "self-test FAIL: relative GTS_CPARITY_OUT_ROOT was not canonicalized to $rel_work/rel_out (rc=$rel_rc): $(cat "$rel_capture" 2>/dev/null || true)" >&2
+        failed=1
+    fi
+    if grep -Fq -- "-v rel_out/" "$rel_capture" 2>/dev/null; then
+        echo "self-test FAIL: relative GTS_CPARITY_OUT_ROOT reached a Docker mount: $(cat "$rel_capture" 2>/dev/null || true)" >&2
+        failed=1
+    fi
     rm -rf "$tmp_dir"
     if [[ "$failed" == "0" ]]; then
         echo "grammargen-c-parity self-test: PASS"
@@ -260,6 +285,9 @@ TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
 # GTS_CPARITY_OUT_ROOT lets callers (e.g. the focus-targets self-test)
 # redirect output to a private root instead of the shared harness_out.
 CPARITY_OUT_ROOT="${GTS_CPARITY_OUT_ROOT:-$REPO_ROOT/harness_out/grammargen_cparity}"
+CPARITY_OUT_ROOT="${CPARITY_OUT_ROOT/#\~/$HOME}"
+mkdir -p "$CPARITY_OUT_ROOT"
+CPARITY_OUT_ROOT="$(cd "$CPARITY_OUT_ROOT" && pwd)"
 OUT_DIR="$CPARITY_OUT_ROOT/${TIMESTAMP}"
 if [[ -n "$LABEL" ]]; then
     OUT_DIR="${OUT_DIR}-${LABEL}"

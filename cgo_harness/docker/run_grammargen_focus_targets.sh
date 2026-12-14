@@ -682,11 +682,15 @@ run_focus_self_test() {
   # env_stub_dir, so cleanup deletes only that temp directory. The stub
   # docker also creates a sentinel in the shared harness_out root,
   # simulating a concurrent run, which must survive cleanup.
-  local env_stub_dir env_stub_runner env_stub_marker env_docker_bin env_docker_stub env_sentinel_dir
+  local env_stub_dir env_stub_runner env_stub_marker env_docker_bin env_docker_stub env_sentinel_dir env_shared_root_preexisted
   local env_cparity_out_root
   env_sentinel_dir="$REPO_ROOT/harness_out/grammargen_cparity/selftest-concurrent-sentinel.$$"
   env_stub_dir="$(mktemp -d "${TMPDIR:-/tmp}/gts-focus-selftest-env.XXXXXX")"
   env_cparity_out_root="$env_stub_dir/cparity_out"
+  env_shared_root_preexisted=0
+  if [[ -d "$REPO_ROOT/harness_out/grammargen_cparity" ]]; then
+    env_shared_root_preexisted=1
+  fi
   rm -rf "$env_sentinel_dir"
   env_stub_runner="$env_stub_dir/stub_cgo_runner.sh"
   env_stub_marker="$env_stub_dir/cgo_stub_invoked"
@@ -723,6 +727,12 @@ run_focus_self_test() {
     failed=1
   fi
   rm -rf "$env_sentinel_dir"
+  rmdir "$REPO_ROOT/harness_out/grammargen_cparity" 2>/dev/null || true
+  rmdir "$REPO_ROOT/harness_out" 2>/dev/null || true
+  if [[ "$env_shared_root_preexisted" == "0" && -d "$REPO_ROOT/harness_out/grammargen_cparity" && -z "$(find "$REPO_ROOT/harness_out/grammargen_cparity" -mindepth 1 -print -quit 2>/dev/null)" ]]; then
+    echo "self-test FAIL: cleanup leaves $REPO_ROOT/harness_out/grammargen_cparity" >&2
+    failed=1
+  fi
   if [[ "$failed" == "0" ]]; then
     echo "focus-targets self-test: PASS"
   fi

@@ -131,6 +131,14 @@ case "${1:-}" in
         printf '%s\tequal\t0\t0\t\n' "$name" >>"$out"
         exit 0
         ;;
+      equal-overflow-mismatch)
+        printf '%s\tequal\t1\t18446744073709551617\t\n' "$name" >>"$out"
+        exit 0
+        ;;
+      both-reject-overflow)
+        printf '%s\tboth-reject\t18446744073709551616\t0\tport | generator\n' "$name" >>"$out"
+        exit 0
+        ;;
       *) echo "stub go: unknown mode $mode" >&2; exit 2 ;;
     esac
     if [[ "$result" == "both-reject" ]]; then
@@ -472,6 +480,8 @@ check_row_case "lexer mismatch with nonzero test status" ok lex-differs-nonzero 
 check_row_case "port build error" ok build-error build-error
 expect_eq "port build error: detail kept" "build: size limit" "$(row_field "$TMP/row$CASE_N/out/census.tsv" 5)"
 check_row_case "equal with no records" ok equal-zero census-crashed
+check_row_case "equal with counts differing by 2^64" ok equal-overflow-mismatch census-crashed
+check_row_case "both-reject with a 2^64 count in portonly mode" reject both-reject-overflow census-crashed
 
 # Strict gate on the malformed empty-result row: must fail (published as
 # census-crashed), not pass as an equal JSON row.

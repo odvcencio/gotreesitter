@@ -736,6 +736,31 @@ func TestGoEditBodylessSampleIsNotModeFailure(t *testing.T) {
 	}
 }
 
+func TestGoEditErrorTreeIsNotEditNotApplicable(t *testing.T) {
+	t.Chdir("../..")
+	r, err := runnerForLanguage("c", registryEntries(), map[string]*runner{}, 0)
+	if err != nil {
+		t.Fatalf("runnerForLanguage(c): %v", err)
+	}
+	defer r.close()
+	edits := []editSpec{{Language: "c", Name: "c_function_body", Selector: "first_function_body", Edit: map[string]string{"kind": "replace_middle_byte", "text": "x"}}}
+	src := []byte("!!! not valid c !!!\n")
+	if m := measureMode(r, "go_edit", src, 1, nil, edits); m.err == nil || !errors.Is(m.err, errEditTargetAbsent) {
+		t.Fatalf("garbage go_edit err = %v, want errEditTargetAbsent precondition", m.err)
+	}
+	sum := sha256.Sum256(src)
+	s := sample{Language: "c", Set: "c_real", RelPath: "garbage.c", Bytes: len(src), Source: src, SHA256: hex.EncodeToString(sum[:])}
+	parity := paritySummary{Error: "root_error: go=true c=false", GoHasError: true, Clean: false, Compared: true}
+	tracker := newEditModeTracker([]string{"c"}, []string{"go_edit"})
+	result := runModesForSample(commonFields{}, r, s, parity, []string{"go_edit"}, 1, nil, edits, tracker)
+	if len(result.rows) != 1 || result.rows[0].Blocker != "parity_blocked" {
+		t.Fatalf("garbage go_edit rows = %+v, want one parity_blocked row", result.rows)
+	}
+	if result.modeFailures != 1 || result.editNotApplicable != 0 {
+		t.Fatalf("garbage go_edit result modeFailures=%d editNotApplicable=%d rows=%+v, want 1/0", result.modeFailures, result.editNotApplicable, result.rows)
+	}
+}
+
 func TestParityCoverageParseFailureIsNotAComparison(t *testing.T) {
 	cov := newParityCoverage(nil, []sample{{Language: "go", Set: "go_real", RelPath: "a.go"}})
 	cov.recordParity("go", paritySummary{Error: "go_parse: boom", Compared: false})

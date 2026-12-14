@@ -5,6 +5,7 @@ package cgoharness
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -55,7 +56,7 @@ var defaultRunner = &dockerParityRunner{}
 const defaultImageTag = "gotreesitter/cgo-harness:go1.25-local"
 
 // dockerContainerHome is the in-container HOME mounted from a host-owned
-// cache directory so the host-uid container can write Go caches and temp files.
+// cache directory so the host-uid container can write Go caches.
 const dockerContainerHome = "/tmp/gotreesitter-home"
 
 // dockerContainerTmpDir is a container-local temp dir for TMPDIR/GOTMPDIR.
@@ -568,11 +569,11 @@ func (r *dockerParityRunner) runTest(t *testing.T, opts containerOpts) *parityRe
 // prepareDockerCacheHome creates (or reuses) the host-owned directory mounted
 // at dockerContainerHome inside the parity container. Because the container
 // runs as the host uid/gid, files it writes there are host-owned and need no
-// ownership repair. The directory is exclusively scoped to the Go caches and
-// temp files of this harness; the repository checkout is never scanned.
+// ownership repair. The directory is exclusively scoped to the Go caches
+// of this harness; the repository checkout is never scanned.
 func prepareDockerCacheHome(uid int) (string, error) {
 	root := filepath.Join(os.TempDir(), fmt.Sprintf("gotreesitter-docker-home-%d", uid))
-	subs := []string{".cache/go-build", "go/pkg/mod", "tmp"}
+	subs := []string{".cache/go-build", "go/pkg/mod"}
 	paths := []string{root}
 	seenPath := map[string]bool{root: true}
 	for _, sub := range subs {
@@ -590,10 +591,8 @@ func prepareDockerCacheHome(uid int) (string, error) {
 			return "", err
 		}
 	}
-	for _, sub := range subs {
-		if err := os.MkdirAll(filepath.Join(root, sub), 0755); err != nil {
-			return "", fmt.Errorf("create docker cache home %s: %w", filepath.Join(root, sub), err)
-		}
+	if err := mkdirAllDockerCacheHomeNoFollow(root, uid, subs); err != nil {
+		return "", err
 	}
 	for _, path := range paths {
 		if err := checkDockerCacheDir(path, uid, true); err != nil {
@@ -601,6 +600,65 @@ func prepareDockerCacheHome(uid int) (string, error) {
 		}
 	}
 	return root, nil
+}
+
+// mkdirAllDockerCacheHomeNoFollow creates root and each sub directory
+// component by fd-relative Mkdirat/Openat with O_NOFOLLOW, so a symlink
+// swapped in after the pre-check is never traversed: Mkdirat on a symlink
+// returns EEXIST (tolerated) but the following Openat with O_NOFOLLOW
+// fails, so nothing is created under the symlink target. Each opened
+// component is Fstat-checked for uid ownership and group/world-writable
+// mode, the same policy as checkDockerCacheDir, but on the fd. The parent
+// of root (the TempDir ancestor) is opened without O_NOFOLLOW because it
+// may legitimately be a symlink on some systems.
+func mkdirAllDockerCacheHomeNoFollow(root string, uid int, subs []string) error {
+	parent := filepath.Dir(root)
+	base := filepath.Base(root)
+	for _, sub := range subs {
+		curFd, err := syscall.Open(parent, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+		if err != nil {
+			return fmt.Errorf("create docker cache home %s: %w", filepath.Join(root, sub), err)
+		}
+		components := append([]string{base}, strings.Split(sub, "/")...)
+		var failErr error
+		for _, comp := range components {
+			if comp == "" || comp == "." {
+				continue
+			}
+			if err := syscall.Mkdirat(curFd, comp, 0755); err != nil && !errors.Is(err, syscall.EEXIST) {
+				failErr = err
+				break
+			}
+			nextFd, err := syscall.Openat(curFd, comp, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW, 0)
+			if err != nil {
+				failErr = err
+				break
+			}
+			var st syscall.Stat_t
+			if err := syscall.Fstat(nextFd, &st); err != nil {
+				_ = syscall.Close(nextFd)
+				failErr = err
+				break
+			}
+			if int(st.Uid) != uid {
+				_ = syscall.Close(nextFd)
+				failErr = fmt.Errorf("component %q owned by uid %d, want %d", comp, st.Uid, uid)
+				break
+			}
+			if st.Mode&0o022 != 0 {
+				_ = syscall.Close(nextFd)
+				failErr = fmt.Errorf("component %q has group/world-writable mode %o, refusing to use it", comp, st.Mode&0o777)
+				break
+			}
+			_ = syscall.Close(curFd)
+			curFd = nextFd
+		}
+		_ = syscall.Close(curFd)
+		if failErr != nil {
+			return fmt.Errorf("create docker cache home %s: %w", filepath.Join(root, sub), failErr)
+		}
+	}
+	return nil
 }
 
 // checkDockerCacheDir verifies a cache-home directory (or, when
@@ -722,11 +780,31 @@ func TestDockerParityUsesHostIdentity(t *testing.T) {
 		"HOME=/tmp/gotreesitter-home",
 		"GOCACHE=/tmp/gotreesitter-home/.cache/go-build",
 		"GOMODCACHE=/tmp/gotreesitter-home/go/pkg/mod",
-		"TMPDIR=/tmp ",
-		"GOTMPDIR=/tmp ",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("docker run args lack %q: %s", want, joined)
+		}
+	}
+	// TMPDIR/GOTMPDIR must be checked as exact -e arguments: a substring
+	// check for "TMPDIR=/tmp " would also match inside "GOTMPDIR=/tmp ",
+	// letting a missing TMPDIR pass unnoticed.
+	seenTmp := make(map[string]bool)
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] != "-e" {
+			continue
+		}
+		key, value, ok := strings.Cut(args[i+1], "=")
+		if !ok || (key != "TMPDIR" && key != "GOTMPDIR") {
+			continue
+		}
+		if value != dockerContainerTmpDir {
+			t.Errorf("docker run arg %s=%s, want %s=%s", key, value, key, dockerContainerTmpDir)
+		}
+		seenTmp[key] = true
+	}
+	for _, key := range []string{"TMPDIR", "GOTMPDIR"} {
+		if !seenTmp[key] {
+			t.Errorf("docker run args lack exact -e %s=%s: %s", key, dockerContainerTmpDir, joined)
 		}
 	}
 	for _, notWant := range []string{"/root/.cache/go-build", "chown", "-user 0", "GTS_HOST_UID", "GTS_HOST_GID"} {
@@ -766,12 +844,12 @@ func TestDockerParityPreservesExistingOwnership(t *testing.T) {
 	}
 
 	image := defaultRunner.buildImage(t)
-	cmd := exec.Command("docker", "run", "--rm",
+	stdout, stderr, err := defaultRunner.runDockerCmd("run", "--rm",
 		"--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", dir+":/fixture",
 		image, "sh", "-c", "printf ready > /fixture/output.txt")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("fixture container failed: %v\n%s", err, out)
+	if err != nil {
+		t.Fatalf("fixture container failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout, stderr)
 	}
 
 	afterInfo, err := os.Stat(unrelated)
@@ -1342,10 +1420,7 @@ func TestDockerParityPerLanguage(t *testing.T) {
 // assertDockerAvailable skips the test if Docker is not reachable.
 func assertDockerAvailable(t *testing.T) {
 	t.Helper()
-	cmd := exec.Command("docker", "info")
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	if err := cmd.Run(); err != nil {
+	if _, _, err := defaultRunner.runDockerCmd("info"); err != nil {
 		t.Skipf("docker not available: %v", err)
 	}
 }

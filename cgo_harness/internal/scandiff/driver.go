@@ -89,6 +89,15 @@ static __thread volatile int sd_phase;
 static const int sd_signals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL, SIGTRAP};
 #define SD_NSIG ((int)(sizeof sd_signals / sizeof sd_signals[0]))
 
+// Test accessors read the real sd_signals table above (same translation
+// unit), so TestScannerSignalTableMatchesDriverSignals compares against
+// the table the guard installs, not a mirrored copy in another file.
+static int sd_driver_signal_count(void) { return SD_NSIG; }
+static int sd_driver_signal_at(int i) {
+  if (i < 0 || i >= SD_NSIG) return -1;
+  return sd_signals[i];
+}
+
 // Guarded calls are serialized across all drivers by the package-wide Go lock
 // in Call, so at most one guard exists at a time and this process-wide copy of
 // the dispositions it replaced can serve both as what sd_guard_off_count
@@ -601,3 +610,10 @@ func (x *Driver) Close() {
 		x.d = nil
 	}
 }
+
+// driverSignalCountForTest and driverSignalAtForTest expose the real C
+// sd_signals table (sd_driver_signal_count/sd_driver_signal_at) to the
+// driver tests in this package.
+func driverSignalCountForTest() int { return int(C.sd_driver_signal_count()) }
+
+func driverSignalAtForTest(i int) int { return int(C.sd_driver_signal_at(C.int(i))) }

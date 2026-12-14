@@ -57,12 +57,13 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 )
 
-// sdGeneratedYAML returns nil only when no generated fixture was requested.
-func sdGeneratedYAML(t *testing.T, lang string) *g.Language {
+// sdGeneratedYAML returns (nil, nil) only when no generated fixture was requested. Otherwise it also
+// returns the fixture bytes so callers can decode further fresh copies of the same generated grammar.
+func sdGeneratedYAML(t *testing.T, lang string) (*g.Language, []byte) {
 	t.Helper()
 	path, enabled := os.LookupEnv("SCANDIFF_GENERATED_YAML_BLOB")
 	if !enabled {
-		return nil
+		return nil, nil
 	}
 	if lang != "yaml" {
 		t.Fatalf("SCANDIFF_GENERATED_YAML_BLOB requires SCANDIFF_LANG=yaml, got %q", lang)
@@ -87,7 +88,7 @@ func sdGeneratedYAML(t *testing.T, lang string) *g.Language {
 		t.Fatal("could not bind YAML scanner to generated fixture")
 	}
 	fmt.Printf("SCANDIFF_GENERATED_YAML sha256=%x states=%d external_rows=%d\n", sum, gl.StateCount, len(gl.ExternalLexStates))
-	return gl
+	return gl, data
 }
 
 // sdZeroListed clears the C payload after create() for the scanners named in scandiff.UninitializedCreate,
@@ -1721,7 +1722,8 @@ func TestScannerDiff(t *testing.T) {
 	if budget <= 0 || batch <= 0 {
 		t.Fatalf("SCANDIFF_CALLS (%d) and SCANDIFF_BATCH (%d) must be above 0", budget, batch)
 	}
-	gl, cl := ccoreLanguagesWithFixture(t, lang, sdGeneratedYAML(t, lang))
+	fixtureGL, fixtureData := sdGeneratedYAML(t, lang)
+	gl, cl := ccoreLanguagesWithFixture(t, lang, fixtureGL)
 	oracle, err := COracleIdentity(lang)
 	if err != nil {
 		t.Fatal(err)
@@ -1730,19 +1732,38 @@ func TestScannerDiff(t *testing.T) {
 	goLang := gl
 	if n := sdEnvInt("SCANDIFF_ADAPT", 0); n > 0 {
 		// Reach the scanner through n nested order adapters (identity order), as a generated language does.
-		cp := *gl
+		// cp and each srcCopy are distinct fresh loads with identical tables, so setting
+		// ExternalScanner on them cannot mutate gl; a generated fixture is re-decoded
+		// from its own bytes, not the embedded yaml blob.
+		loadCopy := func() *g.Language {
+			if fixtureData != nil {
+				fresh, err := g.LoadLanguage(fixtureData)
+				if err != nil {
+					t.Fatalf("%s: load generated fixture copy: %v", lang, err)
+				}
+				if fresh == nil {
+					t.Fatalf("%s: load generated fixture copy returned nil", lang)
+				}
+				if !grammars.AdaptScannerForLanguage(lang, fresh) {
+					t.Fatalf("%s: cannot adapt scanner to generated fixture copy", lang)
+				}
+				return fresh
+			}
+			return freshLoadedLanguage(t, lang)
+		}
+		cp := loadCopy()
 		cur := gl.ExternalScanner
 		for i := 0; i < n; i++ {
-			srcCopy := cp
+			srcCopy := loadCopy()
 			srcCopy.ExternalScanner = cur
-			ad, ok := g.AdaptExternalScannerByExternalOrder(&srcCopy, &cp)
+			ad, ok := g.AdaptExternalScannerByExternalOrder(srcCopy, cp)
 			if !ok {
 				t.Fatalf("%s: cannot adapt the scanner", lang)
 			}
 			cur = ad
 		}
 		cp.ExternalScanner = cur
-		goLang = &cp
+		goLang = cp
 		scannerType = fmt.Sprintf("%d x order adapter over %s", n, scannerType)
 	}
 	mkGo := func() *goSide {

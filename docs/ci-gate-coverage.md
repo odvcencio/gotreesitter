@@ -53,8 +53,10 @@
   fresh on `main` and caches it for the Docker jobs in `ci.yml`; it runs daily
   and when the Dockerfile or the runner script changes, and never on a pull
   request. `repository-hygiene.yml` runs on every pull request.
-  `cross-platform-smoke.yml` and `perf-scan-gate.yml` never ran on pull
-  requests.
+  `cross-platform-smoke.yml` runs on pull requests that touch
+  `internal/grammarpatch/**` or the workflow file
+  `.github/workflows/cross-platform-smoke.yml`, besides nightly and manual
+  runs. `perf-scan-gate.yml` never ran on pull requests.
 
 In the table, PR means any pull request, push means a push to `main`,
 manual run means `workflow_dispatch` (heavy unless
@@ -189,8 +191,12 @@ critical path:
   `TestSelectLanguagesFromLock`,
   `TestFileMatcherAddsCanonicalNamesToRegistryFallback`,
   `TestNormalizeArtifactMode`), so the step cannot pass as "no test files".
-- **FU-108 widening** (full `cmd/parse_gap_report` + `internal/parsegap`
-  race run) stays on the `misc` shard ("Verify report Lua predicates").
+- **FU-108 widening** (full `cmd/parse_gap_report` + `internal/parsegap` +
+  `cmd/gts_mismatch` race run) stays on the `misc` shard ("Verify report
+  Lua predicates").
+  On CI run 49190888570 (13 December 2026) that step took 55 seconds; the
+  `misc` job took 7 minutes 3 seconds in total and the `smoke` job
+  4 minutes 50 seconds.
 - **`wasm_cross_build`** (js leg): runs `./wasm/grammargen/...` and
   `./wasm/runtime/...` under Node with an inner 6m timeout (inside the job's
   10-minute budget) and the npm bundle smoke test. That js leg is the real

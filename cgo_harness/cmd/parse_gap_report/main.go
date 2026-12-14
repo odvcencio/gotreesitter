@@ -1506,7 +1506,10 @@ func runModesForSample(common commonFields, r *runner, s sample, parity paritySu
 		}
 		measurement := measureMode(r, mode, s.Source, count, queries, edits)
 		row := buildRow(common, s, mode, count, parity, measurement)
-		if mode == "go_edit" && errors.Is(measurement.err, errEditTargetAbsent) {
+		// A missing function body is benign (edit_not_applicable) only
+		// when the Go parse itself succeeded; ERROR / parity-blocked
+		// samples fall through to classify() + modeFailures below.
+		if mode == "go_edit" && errors.Is(measurement.err, errEditTargetAbsent) && !parity.GoHasError && !parity.GoStoppedEarly && parity.Error == "" {
 			row.Blocker = "edit_not_applicable"
 			result.editNotApplicable++
 			if tracker != nil {

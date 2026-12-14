@@ -20,11 +20,11 @@ fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
 
 assert_contains() {
-  grep -F -- "$1" "$2" >/dev/null || fail "missing '$1' in $2"
+  grep -F -- "$1" "$2" >/dev/null || fail "missing '$1' in $2 (content: $(head -c 400 "$2" 2>/dev/null))"
 }
 assert_not_contains() {
   if grep -F -- "$1" "$2" >/dev/null; then
-    fail "unexpected '$1' in $2"
+    fail "unexpected '$1' in $2 (content: $(head -c 400 "$2" 2>/dev/null))"
   fi
 }
 
@@ -248,7 +248,11 @@ if [[ "$*" == *"-test.list"* ]]; then
   fi
 fi
 if [[ "$*" == *"-test.bench"* ]]; then
-  printf 'BenchmarkGoParseWarmRealDFA/rewrite-1\t12345\tns/op\t100\tB/op\t2\tallocs/op\t8\tmax_stacks\t400\tmulti_tokens/op\n'
+  if [[ "${FAKE_PROBE_WITH_MULTI_ITERS:-0}" == "1" ]]; then
+    printf 'BenchmarkGoParseWarmRealDFA/rewrite-1\t12345\tns/op\t100\tB/op\t2\tallocs/op\t8\tmax_stacks\t500\tmulti_iters/op\t400\tmulti_tokens/op\n'
+  else
+    printf 'BenchmarkGoParseWarmRealDFA/rewrite-1\t12345\tns/op\t100\tB/op\t2\tallocs/op\t8\tmax_stacks\t400\tmulti_tokens/op\n'
+  fi
   exit 0
 fi
 echo "preflight ran"
@@ -316,18 +320,22 @@ main_err="$test_root/main.err"
 main_stub_log="$test_root/main-stub.log"
 : >"$main_stub_log"
 if env -i PATH="$main_bin:$PATH" HOME="$test_root" TMPDIR="$test_root" STUB_LOG="$main_stub_log" FAKE_TEST_BINARY="$main_fake_bin" FAKE_BENCH_PRESENT=1 FAKE_PREFLIGHT_PRESENT=1 FAKE_PREFLIGHT_EXIT=0 bash "$driver" --out "$main_out" >"$test_root/main.out" 2>"$main_err"; then
-  fail "scripted-stub main run succeeded, want exit 2 (publication blocked)"
+  fail "scripted-stub main run succeeded, want exit 2 (publication blocked): $(cat "$main_err")"
 else
   main_code=$?
   [[ "$main_code" == "2" ]] || fail "scripted-stub main run exited $main_code, want 2: $(cat "$main_err")"
 fi
-assert_contains "publication blocked" "$main_err"
-assert_contains "multi_iters/op" "$main_err"
+# Assert the exact missing-metric text: the probe-run-failed message also
+# contains "publication blocked" and "multi_iters/op", so those needles
+# alone cannot tell the two stop points apart. On failure the helpers
+# above print the captured driver stderr (main.err), so e.g. a missing
+# host tool is visible in the log.
+assert_contains "does not emit multi_iters/op" "$main_err"
 assert_contains "test -c -o" "$main_stub_log"
-[[ -f "$main_out/preflight/go_multi_iters_probe.txt" ]] || fail "main run did not reach the multi_iters probe"
-[[ ! -e "$main_out/preflight/cgo_static_deep_admission.txt" ]] || fail "main run created cgo_static_deep_admission.txt before stopping at the probe"
+[[ -f "$main_out/preflight/go_multi_iters_probe.txt" ]] || fail "main run did not reach the multi_iters probe: $(cat "$main_err")"
+[[ ! -e "$main_out/preflight/cgo_static_deep_admission.txt" ]] || fail "main run created cgo_static_deep_admission.txt before stopping at the probe: $(cat "$main_err")"
 for early_file in "$main_out"/preflight/static_*.txt; do
-  [[ ! -e "$early_file" ]] || fail "main run created $early_file before stopping at the probe"
+  [[ ! -e "$early_file" ]] || fail "main run created $early_file before stopping at the probe: $(cat "$main_err")"
 done
 pass 'scripted-stub main stops at the multi_iters probe with exit 2 before cgo/static admission'
 
@@ -346,5 +354,28 @@ assert_contains "does not contain" "$main2_err"
 [[ ! -e "$main2_out/preflight/go_multi_iters_probe.txt" ]] || fail "main run reached the probe despite the missing preflight listing"
 [[ ! -e "$main2_out/preflight/cgo_static_deep_admission.txt" ]] || fail "main run created cgo_static_deep_admission.txt despite the missing preflight listing"
 pass 'scripted-stub main fails when the fake test binary does not list the preflight test'
+
+# Passing probe: with a fake probe row carrying a sufficient
+# multi_iters/op (500, exactly the rewrite floor), the driver must get
+# past the probe. The first command after require_multi_iters_metric
+# in the driver is the stubbed `go version -m "$GO_BIN"` step, which
+# is only reached once the probe has passed, so its presence in the
+# stub log proves the driver got past the probe. The run stops
+# non-zero at that stubbed step, before the Docker step, so do not
+# assert `docker args=` here.
+main3_out="$test_root/main-passing-probe-out"
+main3_err="$test_root/main-passing-probe.err"
+main3_stub_log="$test_root/main-passing-probe-stub.log"
+: >"$main3_stub_log"
+if env -i PATH="$main_bin:$PATH" HOME="$test_root" TMPDIR="$test_root" STUB_LOG="$main3_stub_log" FAKE_TEST_BINARY="$main_fake_bin" FAKE_BENCH_PRESENT=1 FAKE_PREFLIGHT_PRESENT=1 FAKE_PREFLIGHT_EXIT=0 FAKE_PROBE_WITH_MULTI_ITERS=1 bash "$driver" --out "$main3_out" >"$test_root/main-passing-probe.out" 2>"$main3_err"; then
+  fail "scripted-stub passing-probe main run succeeded, want failure at the stubbed go version -m step: $(cat "$main3_err")"
+else
+  main3_code=$?
+  [[ "$main3_code" != "0" ]] || fail "scripted-stub passing-probe main run exited $main3_code, want non-zero at the stubbed go version -m step: $(cat "$main3_err")"
+fi
+assert_not_contains "does not emit multi_iters/op" "$main3_err"
+assert_not_contains "probe run failed" "$main3_err"
+assert_contains "go args=version -m" "$main3_stub_log"
+pass 'scripted-stub main passes the multi_iters probe with a sufficient multi_iters/op row and stops non-zero at the stubbed go version -m step before docker'
 
 echo "PASS: run_canonical_go_full_parse_test.sh"

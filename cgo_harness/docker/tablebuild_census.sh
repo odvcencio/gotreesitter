@@ -112,6 +112,15 @@ valid_census_result() {
   esac
 }
 
+# normalize_count <digits>: print digits without leading zeros ("0" if
+# all zero). Call only after a ^[0-9]+$ check; never arithmetic on the
+# value, which would wrap counts >= 2^64.
+normalize_count() {
+  local s="$1"
+  while [[ "$s" == 0?* ]]; do s="${s#0}"; done
+  printf '%s' "$s"
+}
+
 # parse_census_row <line>: split one census TSV line on single tabs,
 # preserving empty fields. (Bash read with IFS tab collapses adjacent,
 # leading and trailing IFS whitespace, so it would read the malformed
@@ -185,13 +194,13 @@ strict_check() {
       bad_rows+="row for '${census_row_name}': ${census_row_result:-<no result>}"$'\n'
     fi
     if [[ "$census_row_result" == "equal" ]]; then
-      if [[ $((10#$census_row_port)) -eq 0 || $((10#$census_row_port)) -ne $((10#$census_row_ref)) ]]; then
+      if [[ "$(normalize_count "$census_row_port")" == "0" || "$(normalize_count "$census_row_port")" != "$(normalize_count "$census_row_ref")" ]]; then
         bad=1
         bad_rows+="row for '${census_row_name}': equal with no or mismatched records (${census_row_port}, ${census_row_ref})"$'\n'
       fi
     fi
     if [[ "$census_row_result" == "both-reject" ]]; then
-      if [[ $((10#$census_row_port)) -ne 0 || $((10#$census_row_ref)) -ne 0 ]]; then
+      if [[ "$(normalize_count "$census_row_port")" != "0" || "$(normalize_count "$census_row_ref")" != "0" ]]; then
         bad=1
         bad_rows+="row for '${census_row_name}': both-reject with record counts (${census_row_port}, ${census_row_ref}), want 0 0"$'\n'
       fi
@@ -262,13 +271,13 @@ row_file_is_valid() {
   [[ "$census_row_ref" =~ ^[0-9]+$ ]] || return 1
   valid_census_result "$census_row_result" || return 1
   if [[ "$census_row_result" == "equal" ]]; then
-    [[ $((10#$census_row_port)) -ne 0 ]] || return 1
-    [[ $((10#$census_row_port)) -eq $((10#$census_row_ref)) ]] || return 1
+    [[ "$(normalize_count "$census_row_port")" != "0" ]] || return 1
+    [[ "$(normalize_count "$census_row_port")" == "$(normalize_count "$census_row_ref")" ]] || return 1
   fi
   if [[ "$census_row_result" == "both-reject" ]]; then
     [[ "$mode" == "portonly" ]] || return 1
-    [[ $((10#$census_row_port)) -eq 0 ]] || return 1
-    [[ $((10#$census_row_ref)) -eq 0 ]] || return 1
+    [[ "$(normalize_count "$census_row_port")" == "0" ]] || return 1
+    [[ "$(normalize_count "$census_row_ref")" == "0" ]] || return 1
   fi
 }
 
@@ -377,6 +386,10 @@ run_self_test() {
   printf 'json\tequal\t3\t4\t\n' >"$d/equal-mismatch.tsv"
   printf 'json\tequal\t0\t0\t\n' >"$d/equal-zero.row"
   printf 'json\tequal\t3\t4\t\n' >"$d/equal-mismatch.row"
+  printf 'json\tequal\t1\t18446744073709551617\t\n' >"$d/equal-overflow-mismatch.tsv"
+  printf 'json\tboth-reject\t18446744073709551616\t0\t\n' >"$d/both-reject-overflow.tsv"
+  printf 'json\tequal\t1\t18446744073709551617\t\n' >"$d/equal-overflow-mismatch.row"
+  printf 'json\tboth-reject\t18446744073709551616\t0\tport | generator\n' >"$d/bothreject-overflow.row"
   printf 'json\tbuild-error\t0\t0\tbuild: size limit\n' >"$d/build-error.row"
   expect "all equal passes" 0 "$d/all-equal.tsv" json go
   expect "one differs fails" 1 "$d/differs.tsv" json go
@@ -395,6 +408,8 @@ run_self_test() {
   expect "a non-numeric record count fails" 1 "$d/nonnumeric.tsv" json
   expect "an equal row with no records fails" 1 "$d/equal-zero.tsv" json
   expect "an equal row with mismatched counts fails" 1 "$d/equal-mismatch.tsv" json
+  expect "an equal row with counts differing by 2^64 fails" 1 "$d/equal-overflow-mismatch.tsv" json
+  expect "a both-reject row with a 2^64 count fails" 1 "$d/both-reject-overflow.tsv" json
   expect_mode "stale marker with fetch failure is reference-error" reference-error 1 yes
   expect_mode "signal termination is reference-error" reference-error 139 yes
   expect_mode "timeout is reference-error" reference-error 124 no
@@ -420,6 +435,8 @@ run_self_test() {
   expect_row "build-error row is published" build-error json "$d/build-error.row" 0
   expect_row "an equal row with no records is not published" census-crashed json "$d/equal-zero.row" 0
   expect_row "an equal row with mismatched counts is not published" census-crashed json "$d/equal-mismatch.row" 0
+  expect_row "an equal row with counts differing by 2^64 is not published" census-crashed json "$d/equal-overflow-mismatch.row" 0
+  expect_row "a both-reject row with a 2^64 count is not published" census-crashed json "$d/bothreject-overflow.row" 0 portonly
   rm -rf "$d"
   [[ "$fails" -eq 0 ]]
 }

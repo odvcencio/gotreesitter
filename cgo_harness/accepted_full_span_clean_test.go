@@ -61,3 +61,45 @@ func TestIsAcceptedFullSpanCleanGoTreeAcceptsLeadingPadding(t *testing.T) {
 		tree.Release()
 	}
 }
+
+func TestIsAcceptedFullSpanCleanGoTreeUnicodePaddingAndExactRootStart(t *testing.T) {
+	lang := grammars.JsonLanguage()
+	parser := gotreesitter.NewParser(lang)
+	parsePadded := func(src []byte, wantStart, wantEnd uint32) *gotreesitter.Tree {
+		tree, err := parser.Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := tree.RootNode()
+		if root == nil || root.StartByte() != wantStart || root.EndByte() != wantEnd || root.HasError() || root.IsError() || tree.ParseStoppedEarly() {
+			tree.Release()
+			t.Fatalf("parsed root for %q = [%d,%d) hasError=%v isError=%v stoppedEarly=%v, want clean [%d,%d)", src, root.StartByte(), root.EndByte(), root.HasError(), root.IsError(), tree.ParseStoppedEarly(), wantStart, wantEnd)
+		}
+		return tree
+	}
+
+	// NBSP (U+00A0, 2 bytes) padding: tree parsed with two ASCII spaces
+	// (root [2,9)) must be accepted against the NBSP-padded source.
+	nbspTree := parsePadded([]byte("  {\"a\":1}"), 2, 9)
+	defer nbspTree.Release()
+	if !IsAcceptedFullSpanCleanGoTree(nbspTree, []byte("\u00a0{\"a\":1}")) {
+		t.Fatalf("expected NBSP-padded source to be accepted")
+	}
+
+	// BOM after a space: tree parsed with four ASCII spaces (root [4,11))
+	// must be accepted against space+BOM padding (1+3 bytes).
+	bomTree := parsePadded([]byte("    {\"a\":1}"), 4, 11)
+	defer bomTree.Release()
+	if !IsAcceptedFullSpanCleanGoTree(bomTree, []byte(" \uFEFF{\"a\":1}")) {
+		t.Fatalf("expected space+BOM-padded source to be accepted")
+	}
+
+	// Exact start: a clean tree rooted at 0 must be rejected against a
+	// 7-byte source whose first non-padding byte is at 1 (newline),
+	// even though its end matches len(source).
+	cleanTree := parsePadded([]byte(`{"a":1}`), 0, 7)
+	defer cleanTree.Release()
+	if IsAcceptedFullSpanCleanGoTree(cleanTree, []byte("\n{\"a\":1")) {
+		t.Fatalf("expected root starting before first non-padding byte to be rejected")
+	}
+}

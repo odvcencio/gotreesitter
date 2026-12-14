@@ -92,8 +92,8 @@ func TestCompareNodesStreamingStopsAtFirstChildMismatch(t *testing.T) {
 	if !foundChildCount {
 		t.Fatalf("compareNodes errs = %v, want a ChildCount mismatch", errs)
 	}
-	if visits > 2 || visits >= total {
-		t.Fatalf("compareNodes visited %d node pairs (Go tree has %d nodes); want at most the root and its first child before stopping at the ChildCount mismatch", visits, total)
+	if visits != 2 {
+		t.Fatalf("compareNodes visited %d node pairs (Go tree has %d nodes); want exactly 2 (root + first child) before stopping at the ChildCount mismatch; 0 means the snapshot walk was restored", visits, total)
 	}
 }
 
@@ -114,6 +114,68 @@ func TestCompareNodesStreamingMatchesSnapshotMessages(t *testing.T) {
 	for i := range streamingErrs {
 		if streamingErrs[i] != snapshotErrs[i] {
 			t.Fatalf("streaming errs = %v, snapshot errs = %v, want identical", streamingErrs, snapshotErrs)
+		}
+	}
+
+	// Type pair: array vs object at the root's first child, so the walk
+	// reaches the Type branch that the ChildCount-only pair above never
+	// exercises (both roots and array children share their types there).
+	{
+		typeGoTree, typeGoLang, typeCTree := parseParityPairForCompare(t, "json", []byte("[1, 2, 3]"), []byte("{}"))
+
+		var streamingErrs []string
+		compareNodesWithHasError(typeGoTree.RootNode(), typeGoLang, typeCTree.RootNode(), "root", false, &streamingErrs)
+
+		var snapshotErrs []string
+		compareSnapshotTrees(paritySnapshotTreeGo(typeGoTree.RootNode(), typeGoLang), paritySnapshotTreeC(typeCTree.RootNode()), "root", false, "go", "c", &snapshotErrs)
+
+		if len(streamingErrs) != len(snapshotErrs) {
+			t.Fatalf("Type pair: streaming errs = %v, snapshot errs = %v, want identical", streamingErrs, snapshotErrs)
+		}
+		for i := range streamingErrs {
+			if streamingErrs[i] != snapshotErrs[i] {
+				t.Fatalf("Type pair: streaming errs = %v, snapshot errs = %v, want identical", streamingErrs, snapshotErrs)
+			}
+		}
+		foundType := false
+		for _, e := range streamingErrs {
+			if strings.Contains(e, `root[0]: Type go="array" c="object"`) {
+				foundType = true
+			}
+		}
+		if !foundType {
+			t.Fatalf("Type pair: streaming errs = %v, want a %q mismatch", streamingErrs, `root[0]: Type go="array" c="object"`)
+		}
+	}
+
+	// HasError pair: the C tree has an error node for x where the Go tree
+	// has a number, so the walk reaches the HasError branch (with
+	// compareHasError=true) that the clean pairs above never exercise.
+	{
+		errGoTree, errGoLang, errCTree := parseParityPairForCompare(t, "json", []byte("[1, 2, 3]"), []byte("[1, 2, x]"))
+
+		var streamingErrs []string
+		compareNodesWithHasError(errGoTree.RootNode(), errGoLang, errCTree.RootNode(), "root", true, &streamingErrs)
+
+		var snapshotErrs []string
+		compareSnapshotTrees(paritySnapshotTreeGo(errGoTree.RootNode(), errGoLang), paritySnapshotTreeC(errCTree.RootNode()), "root", true, "go", "c", &snapshotErrs)
+
+		if len(streamingErrs) != len(snapshotErrs) {
+			t.Fatalf("HasError pair: streaming errs = %v, snapshot errs = %v, want identical", streamingErrs, snapshotErrs)
+		}
+		for i := range streamingErrs {
+			if streamingErrs[i] != snapshotErrs[i] {
+				t.Fatalf("HasError pair: streaming errs = %v, snapshot errs = %v, want identical", streamingErrs, snapshotErrs)
+			}
+		}
+		foundHasError := false
+		for _, e := range streamingErrs {
+			if strings.Contains(e, "root: HasError go=false c=true") {
+				foundHasError = true
+			}
+		}
+		if !foundHasError {
+			t.Fatalf("HasError pair: streaming errs = %v, want a %q mismatch", streamingErrs, "root: HasError go=false c=true")
 		}
 	}
 }
@@ -144,6 +206,86 @@ func TestCompareGoNodesStreamingMatchesSnapshotMessages(t *testing.T) {
 	for i := range streamingErrs {
 		if streamingErrs[i] != snapshotErrs[i] {
 			t.Fatalf("streaming errs = %v, snapshot errs = %v, want identical", streamingErrs, snapshotErrs)
+		}
+	}
+
+	// Type pair: array vs object at the root's first child, so the walk
+	// reaches the Type branch that the ChildCount-only pair above never
+	// exercises (both roots and array children share their types there).
+	{
+		typeLeftTree, typeLang, err := parseWithGo(parityCase{name: "json", source: "[1, 2, 3]"}, []byte("[1, 2, 3]"), nil)
+		if err != nil {
+			t.Fatalf("parseWithGo Type left: %v", err)
+		}
+		defer releaseGoTree(typeLeftTree)
+		typeRightTree, _, err := parseWithGo(parityCase{name: "json", source: "{}"}, []byte("{}"), nil)
+		if err != nil {
+			t.Fatalf("parseWithGo Type right: %v", err)
+		}
+		defer releaseGoTree(typeRightTree)
+
+		var streamingErrs []string
+		compareGoNodesWithHasError(typeLeftTree.RootNode(), typeLang, typeRightTree.RootNode(), "root", true, &streamingErrs)
+
+		var snapshotErrs []string
+		compareSnapshotTrees(paritySnapshotTreeGo(typeLeftTree.RootNode(), typeLang), paritySnapshotTreeGo(typeRightTree.RootNode(), typeLang), "root", true, "left", "right", &snapshotErrs)
+
+		if len(streamingErrs) != len(snapshotErrs) {
+			t.Fatalf("Type pair: streaming errs = %v, snapshot errs = %v, want identical", streamingErrs, snapshotErrs)
+		}
+		for i := range streamingErrs {
+			if streamingErrs[i] != snapshotErrs[i] {
+				t.Fatalf("Type pair: streaming errs = %v, snapshot errs = %v, want identical", streamingErrs, snapshotErrs)
+			}
+		}
+		foundType := false
+		for _, e := range streamingErrs {
+			if strings.Contains(e, `root[0]: Type left="array" right="object"`) {
+				foundType = true
+			}
+		}
+		if !foundType {
+			t.Fatalf("Type pair: streaming errs = %v, want a %q mismatch", streamingErrs, `root[0]: Type left="array" right="object"`)
+		}
+	}
+
+	// HasError pair: the right tree has an error node for x where the left
+	// tree has a number, so the walk reaches the HasError branch (with
+	// compareHasError=true) that the clean pairs above never exercise.
+	{
+		errLeftTree, errLang, err := parseWithGo(parityCase{name: "json", source: "[1, 2, 3]"}, []byte("[1, 2, 3]"), nil)
+		if err != nil {
+			t.Fatalf("parseWithGo HasError left: %v", err)
+		}
+		defer releaseGoTree(errLeftTree)
+		errRightTree, _, err := parseWithGo(parityCase{name: "json", source: "[1, 2, x]"}, []byte("[1, 2, x]"), nil)
+		if err != nil {
+			t.Fatalf("parseWithGo HasError right: %v", err)
+		}
+		defer releaseGoTree(errRightTree)
+
+		var streamingErrs []string
+		compareGoNodesWithHasError(errLeftTree.RootNode(), errLang, errRightTree.RootNode(), "root", true, &streamingErrs)
+
+		var snapshotErrs []string
+		compareSnapshotTrees(paritySnapshotTreeGo(errLeftTree.RootNode(), errLang), paritySnapshotTreeGo(errRightTree.RootNode(), errLang), "root", true, "left", "right", &snapshotErrs)
+
+		if len(streamingErrs) != len(snapshotErrs) {
+			t.Fatalf("HasError pair: streaming errs = %v, snapshot errs = %v, want identical", streamingErrs, snapshotErrs)
+		}
+		for i := range streamingErrs {
+			if streamingErrs[i] != snapshotErrs[i] {
+				t.Fatalf("HasError pair: streaming errs = %v, snapshot errs = %v, want identical", streamingErrs, snapshotErrs)
+			}
+		}
+		foundHasError := false
+		for _, e := range streamingErrs {
+			if strings.Contains(e, "root: HasError left=false right=true") {
+				foundHasError = true
+			}
+		}
+		if !foundHasError {
+			t.Fatalf("HasError pair: streaming errs = %v, want a %q mismatch", streamingErrs, "root: HasError left=false right=true")
 		}
 	}
 }

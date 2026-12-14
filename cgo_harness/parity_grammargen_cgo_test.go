@@ -1032,6 +1032,24 @@ func importGrammargenSourceFile(path string) (*grammargen.Grammar, error) {
 	}
 }
 
+// importLockedParityRepoGrammar is the FU-040 path shared by locked-C
+// callers: a verified concrete repo dir is read directly and the
+// configured root is deliberately not consulted or joined again.
+func importLockedParityRepoGrammar(entry parityLockEntry) (*grammargen.Grammar, bool, error) {
+	repoDir, ok := parityLocalRepoDir(entry)
+	if !ok {
+		return nil, false, nil
+	}
+	if err := verifyPinnedRepo(repoDir, entry.Commit); err != nil {
+		return nil, true, err
+	}
+	grammar, err := importGrammargenSourceFile(filepath.Join(repoDir, "src", "grammar.json"))
+	if err != nil {
+		return nil, true, err
+	}
+	return grammar, true, nil
+}
+
 // importGrammargenSource imports a root-relative table entry under the
 // configured root. Callers holding an already-resolved concrete path
 // (for example a locked-C test that verified its repo dir, possibly under
