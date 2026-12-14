@@ -355,6 +355,14 @@ func terminationWitnessChild(t *testing.T) bool {
 	if os.Getenv(terminationChildEnv) == "1" {
 		return true
 	}
+	// WASI (wasip1) and js cannot create a process, so the child-process
+	// re-exec below would always fail there. The child exists only to
+	// contain a hang, so on those platforms run the body in-process
+	// instead and let the assertions still run; native platforms keep
+	// the child-process protection.
+	if runtime.GOOS == "wasip1" || runtime.GOOS == "js" {
+		return true
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v", "-test.timeout=40s")

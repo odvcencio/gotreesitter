@@ -43,10 +43,13 @@ func Replace(lang *gotreesitter.Language, pattern string, replacement string, so
 	if err != nil {
 		return nil, fmt.Errorf("replace: %w", err)
 	}
+	return replaceCompiled(cp, replacement, source)
+}
 
+func replaceCompiled(cp *CompiledPattern, replacement string, source []byte) (*ReplaceResult, error) {
 	// Parse the source once: count its ERROR nodes for validation after
 	// rewriting, then execute the match against the same tree.
-	tree, err := parseSnippet(lang, source)
+	tree, err := parseSnippet(cp.Lang, source)
 	if err != nil {
 		return nil, fmt.Errorf("replace: parse source: %w", err)
 	}
@@ -144,7 +147,7 @@ func Replace(lang *gotreesitter.Language, pattern string, replacement string, so
 
 	// Validate output: apply edits and re-parse to check for new ERROR nodes.
 	newSource := ApplyEdits(source, rr.Edits)
-	newErrors, err := countSourceErrors(lang, newSource)
+	newErrors, err := countSourceErrors(cp.Lang, newSource)
 	if err != nil {
 		return nil, fmt.Errorf("replace: validate rewrite: %w", err)
 	}
