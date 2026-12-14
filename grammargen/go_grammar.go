@@ -2,7 +2,9 @@
 
 package grammargen
 
-// GoGrammar returns the go grammar.
+// GoGrammar returns the older Go recipe, compiled by grammargen's
+// own table builder. It does not carry the Go 1.26 new(expression)
+// rule; see applyGoNewExpressionArguments.
 func GoGrammar() *Grammar {
 	g := goUpstreamGrammar(false)
 	applyGoMethodTypeParameters(g)
@@ -2727,13 +2729,31 @@ func goUpstreamCoreGrammar() *Grammar {
 }
 
 // GoCoreGrammar builds Go's canonical owned grammar: the pinned upstream grammar
-// text plus method type parameter and const group overlays, with no external
+// text plus the source overlays in docs/grammar-ownership.md, with no external
 // token and internal/tablebuild enabled.
 func GoCoreGrammar() *Grammar {
 	g := goUpstreamCoreGrammar()
 	applyGoMethodTypeParameters(g)
+	applyGoNewExpressionArguments(g)
 	applyGoConstGroupTerminators(g, goTerminator(true))
 	return g
+}
+
+// Go 1.26 allows new to take an expression. The rule prefers the type
+// reading of an argument that can be read both ways, such as T, pkg.T
+// and *T, as in tree-sitter/tree-sitter-go#202. It mirrors the second
+// hunk of grammars/patches/tree-sitter-go-syntax.patch, and the grammar
+// shares this list with make. Only GoCoreGrammar applies it. grammargen's
+// own table builder, which GoGrammar uses, gives the dynamic precedence to
+// every production of special_argument_list instead of only to those that
+// start with _type, so both readings tie and new(T) would give identifier.
+func applyGoNewExpressionArguments(g *Grammar) {
+	first := Choice(PrecDynamic(2, Sym("_type")), Sym("_expression"))
+	g.Define("special_argument_list", Seq(
+		Str("("),
+		Optional(Seq(first, Repeat(Seq(Str(","), Sym("_expression"))), Optional(Str(",")))),
+		Str(")"),
+	))
 }
 
 func applyGoConstGroupTerminators(g *Grammar, terminator *Rule) {

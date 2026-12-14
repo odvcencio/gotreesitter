@@ -23,7 +23,7 @@ const (
 	GoGrammarCommit = "2346a3ab1bb3857b48b29d779a1ef9799a248cd7"
 	// GoGrammarBlobSHA256 identifies the exact gotreesitter Go grammar blob.
 	// See docs/grammar-ownership.md for the Go overlays and regeneration recipe.
-	GoGrammarBlobSHA256 = "86b8d1fc912407c8acdac3e9d53df206542c51a1b6c810d869e283ed31a0d62c"
+	GoGrammarBlobSHA256 = "966a6d072c1dd1b3171a00c38a3aaae23dd45543ce9cc62a458e558171e4439b"
 )
 
 var goFixtureRequiredNodeKinds = [...]string{

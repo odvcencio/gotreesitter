@@ -77,12 +77,20 @@ overlay, and the C oracle regenerates `src/parser.c` with `tree-sitter 0.27.1`
 so both sides match `TableBuilderTreeSitter`. Keep the C oracle patch until the
 pinned upstream Go commit includes `type_parameters` on `method_declaration`.
 
-`tree-sitter-go-const-group.patch` applies after the Go method patch. It
+`tree-sitter-go-syntax.patch` applies after the Go method patch. It
 allows the last `const_spec` to end directly before `)` while still requiring
 a separator between specs, as in `tree-sitter/tree-sitter-go#206`. The Go DSL
-uses `applyGoConstGroupTerminators` for the same rule. Remove this patch when
+uses `applyGoConstGroupTerminators` for the same rule. Remove this hunk when
 the pinned Go grammar accepts `const ( F = 1 )` and `const ( G = 1; H = 2 )`
 without accepting `const ( G = 1 H = 2 )`.
+
+The second hunk mirrors `tree-sitter/tree-sitter-go#202` and
+`applyGoNewExpressionArguments`. It accepts Go 1.26 expressions such as
+`new(42)` while preferring a type when both readings are possible. That
+upstream pull request was still open when checked on 14 December 2026, so
+this hunk carries a grammar change ahead of upstream. `GoGrammar()`, the
+older recipe, does not carry the rule (see `applyGoNewExpressionArguments`).
+Remove that hunk when the pinned grammar handles these expressions itself.
 
 `tree-sitter-make-function-variables.patch` accepts bare variable references
 whose names also name builtin functions, such as `$(file)`, `${dir}` and

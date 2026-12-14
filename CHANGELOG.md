@@ -143,6 +143,12 @@ versioning.
 - Case-insensitive pattern flags are kept through grammar.json import and
   export; Java number literals split at underscores as the pinned grammar
   does ([#2004](https://github.com/odvcencio/gotreesitter/pull/2004)).
+- Go grammar accepts the Go 1.26 form `new(expression)`, such as
+  `new(42)` and `new(a.b.C)`, which used to produce an `ERROR` node. An
+  argument that can be read as a type or as an expression, such as
+  `new(T)`, `new(pkg.T)` and `new(*T)`, is still a type. The change
+  mirrors tree-sitter/tree-sitter-go#202, which upstream has not merged
+  yet ([#2097](https://github.com/odvcencio/gotreesitter/pull/2097)).
 
 ## [1.0.0-rc.3] - 2026-12-06
 

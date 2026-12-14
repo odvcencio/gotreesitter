@@ -109,7 +109,7 @@ func TestUpstreamGrammarPatchPaths(t *testing.T) {
 	}
 	if goPatches := upstreamGrammarPatchPaths("go", dir); len(goPatches) != 2 ||
 		goPatches[0] != filepath.Join(dir, "patches", "tree-sitter-go-method-type-parameters.patch") ||
-		goPatches[1] != filepath.Join(dir, "patches", "tree-sitter-go-const-group.patch") {
+		goPatches[1] != filepath.Join(dir, "patches", "tree-sitter-go-syntax.patch") {
 		t.Fatalf("go patch paths = %q", goPatches)
 	}
 	if got := upstreamGrammarPatchPaths("json", dir); len(got) != 0 {
