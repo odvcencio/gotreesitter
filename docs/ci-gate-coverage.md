@@ -53,8 +53,10 @@
   fresh on `main` and caches it for the Docker jobs in `ci.yml`; it runs daily
   and when the Dockerfile or the runner script changes, and never on a pull
   request. `repository-hygiene.yml` runs on every pull request.
-  `cross-platform-smoke.yml` and `perf-scan-gate.yml` never ran on pull
-  requests.
+  `cross-platform-smoke.yml` runs on pull requests that touch
+  `internal/grammarpatch/**` or the workflow file
+  `.github/workflows/cross-platform-smoke.yml`, besides nightly and manual
+  runs. `perf-scan-gate.yml` never ran on pull requests.
 
 In the table, PR means any pull request, push means a push to `main`,
 manual run means `workflow_dispatch` (heavy unless
@@ -198,8 +200,9 @@ critical path:
   `TestNestedBenchmarkFailureNamesOnlyLanguage`,
   `TestScannerSignalTableMatchesDriverSignals`,
   `TestNormalizeArtifactMode`), so the step cannot pass as "no test files".
-- **FU-108 widening** (full `cmd/parse_gap_report` + `internal/parsegap`
-  race run) stays on the `misc` shard ("Verify report Lua predicates").
+- **FU-108 widening** (full `cmd/parse_gap_report` + `internal/parsegap` +
+  `cmd/gts_mismatch` race run) stays on the `misc` shard ("Verify report
+  Lua predicates").
 - **`wasm_cross_build`** (js leg): runs `./wasm/grammargen/...` and
   `./wasm/runtime/...` under Node with an inner 6m timeout (inside the job's
   10-minute budget) and the npm bundle smoke test. That js leg is the real
@@ -226,8 +229,20 @@ critical path:
   `TestCompareNodesStreamingMatchesSnapshotMessages`,
   `TestCompareGoNodesStreamingMatchesSnapshotMessages`,
   `TestParityD8DigestsMatchSnapshotDigests`,
-  `TestParityGateRequiredModeRatchetTransitiveSelfTest`, and
-  `TestParityGateRequiredModeRatchet`. The subprocess helpers
+  `TestParityGateRequiredModeRatchetTransitiveSelfTest`,
+  `TestParityGateRequiredModeRatchet`,
+  `TestParityIncrementalD8FaultProbeForcesSerialChild`,
+  `TestParityIncrementalD8WiringSourceSelfTest`,
+  `TestGraduationTimePassesGradLaunchCandidateTimeChild`,
+  `TestIsAcceptedFullSpanCleanGoTreeAcceptsLeadingPadding`,
+  `TestIsAcceptedFullSpanCleanGoTreeUnicodePaddingAndRootStartAtOrBefore`,
+  `TestCompareGoNodesStreamingStopsAtFirstChildMismatch`,
+  `TestLockedCParityTestsImportThroughVerifiedPath`,
+  `TestLockedCParityVerifiedImportCheckerSelfTest`,
+  `TestGradRecordMatcherChainStartKeepsBijection`,
+  `TestCompareDumpsWithNushellErrorOOBLookaheadLeafEnds`,
+  `TestJavaEOFCommentLexerWitnessMatchesLockedC`, and
+  `TestParityPythonIncrementalRepetitionFoldDelete`. The subprocess helpers
   `TestParityIncrementalD8ProbeChild` and
   `TestParityCSetupFaultProbeChild` are deliberately not selected; their
   parents invoke them in child test binaries.

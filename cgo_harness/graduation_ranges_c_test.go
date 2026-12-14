@@ -1804,6 +1804,32 @@ func TestCompareDumpsWithNushellErrorOOBLookaheadLeafEnds(t *testing.T) {
 			t.Fatalf("detail %q does not report want 1 for leaf end 5", detail)
 		}
 	})
+	t.Run("passing_witness_leaf_as_later_sibling_after_padded_earlier_sibling", func(t *testing.T) {
+		// The witness leaf is the internal node's second child: its pos is
+		// the earlier sibling's pad+size (3+2=5), so its leaf end is
+		// 5+1+2=8, the first range's end. Allowed C la is then 13-8+1=6
+		// and the 2-space run at bytes 13-14 bounds the delta 8-6=2.
+		// Dropping parent.nextChild (leaf end 3) or the earlier sibling's
+		// pad (leaf end 5) would both give allowed la 1 and reject this
+		// witness; no earlier fixture checks a later sibling (finding 35).
+		goDump := strings.Join([]string{
+			"d=0 sym=300 st=65535 pad=0,0,0 size=8,0,0 la=8 n=1",
+			"d=1 sym=300 st=3546 pad=0,0,0 size=8,0,0 la=8 n=2",
+			"d=2 sym=10 st=12 pad=3,0,0 size=2,0,0 la=1 n=0",
+			"d=2 sym=73 st=0 pad=1,0,0 size=2,0,0 la=8 n=0",
+		}, "\n") + "\n"
+		cDump := strings.Join([]string{
+			"d=0 sym=300 st=65535 pad=0,0,0 size=8,0,0 la=6 n=1",
+			"d=1 sym=300 st=3546 pad=0,0,0 size=8,0,0 la=6 n=2",
+			"d=2 sym=10 st=12 pad=3,0,0 size=2,0,0 la=1 n=0",
+			"d=2 sym=73 st=0 pad=1,0,0 size=2,0,0 la=6 n=0",
+		}, "\n") + "\n"
+		src := append(append(bytes.Repeat([]byte{'x'}, 8), bytes.Repeat([]byte{' '}, 7)...), bytes.Repeat([]byte{'x'}, 6)...)
+		spans := [][2]int{{0, 8}, {13, 21}}
+		if detail := compareDumpsWithNushellErrorOOBLookahead(m, goDump, cDump, src, spans); detail != "" {
+			t.Fatalf("later-sibling witness rejected: %s", detail)
+		}
+	})
 }
 
 func TestGraduationRanges(t *testing.T) {

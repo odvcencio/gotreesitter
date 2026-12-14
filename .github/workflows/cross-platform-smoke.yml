@@ -3,16 +3,21 @@ name: cross-platform-smoke
 # Nightly focused checks for all six v1 platforms. Native jobs run vet and
 # short tests for the root package, grammars, internal, and grep. WASI builds
 # every package and runs focused tests for the root facade, core, query,
-# scanner, and helper packages.
+# scanner, and helper packages. The workflow also runs on pull requests that
+# touch `internal/grammarpatch/**` or this workflow file.
 
 on:
   schedule:
     - cron: '23 5 * * *'
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'internal/grammarpatch/**'
+      - '.github/workflows/cross-platform-smoke.yml'
 
 concurrency:
-  group: cross-platform-smoke
-  cancel-in-progress: false
+  group: cross-platform-smoke-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

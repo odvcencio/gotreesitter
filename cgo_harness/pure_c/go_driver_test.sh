@@ -26,6 +26,11 @@ pass() { printf 'ok - %s\n' "$1"; }
 assert_contains() {
   grep -F -- "$1" "$2" >/dev/null || fail "expected '$1' in $2 (content: $(head -c 400 "$2" 2>/dev/null))"
 }
+assert_not_contains() {
+  if grep -F -- "$1" "$2" >/dev/null; then
+    fail "unexpected '$1' in $2 (content: $(head -c 400 "$2" 2>/dev/null))"
+  fi
+}
 assert_missing_or_empty() {
   [[ ! -s "$1" ]] || fail "expected $1 to be absent/empty, content: $(cat "$1")"
 }
@@ -38,6 +43,8 @@ chmod +x "$stub_pure_c/run_claim_suite.sh" "$stub_pure_c/run_go_head_to_head.sh"
 
 # Fake pure-C driver: records its arguments, emits parseable ns/op rows.
 # FAKE_C_SCENARIO=zero makes only the pure-C arm emit a zero full-parse row.
+# FAKE_C_SCENARIO=fail makes the pure-C arm print a captured marker to stdout
+# and exit 2, like a failing pure-C benchmark command.
 cat >"$stub_pure_c/run_go_benchmark.sh" <<'EOF'
 #!/usr/bin/env bash
 printf 'args=%s\n' "$*" >>"${FAKE_C_LOG:-/dev/null}"
@@ -50,6 +57,10 @@ if [[ "${FAKE_C_SCENARIO:-}" == "zero" ]]; then
 fi
 if [[ "${FAKE_C_SCENARIO:-}" == "empty" ]]; then
   exit 0
+fi
+if [[ "${FAKE_C_SCENARIO:-}" == "fail" ]]; then
+  printf 'stub pure-C failure output\n'
+  exit 2
 fi
 printf 'pure_c_full_ns_op=100\n'
 printf 'pure_c_inc_edit_ns_op=200\n'
@@ -145,6 +156,14 @@ assert_contains "BenchmarkGoParseFull-8" "$test_root/head2000.out"
 assert_contains "BenchmarkGoParseIncrementalNoEdit-8" "$test_root/head2000.out"
 pass 'head-to-head runs ./roottest/bench from the repo root and propagates 2000 functions to Go and C arms'
 
+# On success the pure-C rows must reach stdout after the Go rows: dropping
+# the final cat of the pure-C output file must fail this check.
+assert_contains "pure_c_full_ns_op=100" "$test_root/head2000.out"
+assert_contains "pure_c_inc_noedit_ns_op=400" "$test_root/head2000.out"
+awk '/^BenchmarkGoParseIncrementalNoEdit-8/ { go_row = NR } /^pure_c_full_ns_op=/ && pure_c_row == 0 { pure_c_row = NR } END { exit !(go_row > 0 && pure_c_row > go_row) }' "$test_root/head2000.out" \
+  || fail "head-to-head did not print pure-C rows to stdout after the Go rows: $(cat "$test_root/head2000.out")"
+pass 'head-to-head prints the pure-C rows to stdout after the Go rows on success'
+
 reset_logs
 GO_STUB_SCENARIO=complete bash "$head_driver" >"$test_root/head500.out" 2>"$test_root/head500.err" \
   || fail "head-to-head complete/default exited non-zero: $(cat "$test_root/head500.err")"
@@ -158,9 +177,21 @@ for scenario in empty missing zero fail; do
     fail "head-to-head accepted scenario=$scenario"
   fi
   assert_missing_or_empty "$FAKE_C_LOG"
+  # For missing/zero the captured Go rows (with their -8 suffix, which the
+  # validator's own message lacks) must be printed to stderr, not stdout:
+  # dropping the cat of the captured Go output after validation fails
+  # must fail these checks.
   case "$scenario" in
-    empty|zero) assert_contains "BenchmarkGoParseFull" "$test_root/head-$scenario.err" ;;
-    missing) assert_contains "BenchmarkGoParseIncrementalNoEdit" "$test_root/head-$scenario.err" ;;
+    empty) assert_contains "BenchmarkGoParseFull" "$test_root/head-$scenario.err" ;;
+    missing)
+      assert_contains "BenchmarkGoParseIncrementalNoEdit" "$test_root/head-$scenario.err"
+      assert_contains "BenchmarkGoParseFull-8" "$test_root/head-$scenario.err"
+      assert_not_contains "BenchmarkGoParseFull-8" "$test_root/head-$scenario.out"
+      ;;
+    zero)
+      assert_contains "BenchmarkGoParseFull-8" "$test_root/head-$scenario.err"
+      assert_not_contains "BenchmarkGoParseFull-8" "$test_root/head-$scenario.out"
+      ;;
     fail) assert_contains "failed" "$test_root/head-$scenario.err" ;;
   esac
   pass "head-to-head rejects $scenario Go output before the C arm"
@@ -184,6 +215,71 @@ if GO_STUB_SCENARIO=complete FAKE_C_SCENARIO=zero bash "$head_driver" 500 >"$tes
 fi
 assert_contains "non-positive benchmark measurement: pure-C pure_c_full_ns_op=0" "$test_root/head-purec-zero.err"
 pass 'head-to-head rejects a zero-ns pure-C row and names the pure-C arm'
+
+# A pure-C arm that prints no rows must be rejected as missing pure-C output.
+reset_logs
+if GO_STUB_SCENARIO=complete FAKE_C_SCENARIO=empty bash "$head_driver" 500 >"$test_root/head-purec-empty.out" 2>"$test_root/head-purec-empty.err"; then
+  fail "head-to-head accepted a pure-C arm that prints no rows"
+fi
+assert_contains "missing benchmark output: pure-C output" "$test_root/head-purec-empty.err"
+assert_contains "pure_c_full_ns_op" "$test_root/head-purec-empty.err"
+assert_not_contains "pure_c_full_ns_op=" "$test_root/head-purec-empty.out"
+pass 'head-to-head rejects a pure-C arm that prints no rows'
+
+# A failing pure-C command must surface its captured output on stderr (the
+# exit trap deletes the temp file) and the driver must exit with the
+# command's own exit code (2), not 1.
+reset_logs
+if GO_STUB_SCENARIO=complete FAKE_C_SCENARIO=fail bash "$head_driver" 500 >"$test_root/head-purec-fail.out" 2>"$test_root/head-purec-fail.err"; then
+  fail "head-to-head accepted a failing pure-C command"
+else
+  pure_c_fail_code=$?
+  [[ "$pure_c_fail_code" == "2" ]] || fail "head-to-head exited $pure_c_fail_code for a failing pure-C command, want 2: $(cat "$test_root/head-purec-fail.err")"
+fi
+assert_contains "pure-C benchmark command failed" "$test_root/head-purec-fail.err"
+assert_contains "stub pure-C failure output" "$test_root/head-purec-fail.err"
+assert_not_contains "stub pure-C failure output" "$test_root/head-purec-fail.out"
+pass 'head-to-head prints captured pure-C failure output to stderr and exits with the pure-C exit code'
+
+# A failing run must not leave its temp files behind in TMPDIR.
+reset_logs
+head_tmpdir="$test_root/head-tmpdir"
+mkdir -p "$head_tmpdir"
+if TMPDIR="$head_tmpdir" GO_STUB_SCENARIO=fail bash "$head_driver" 500 >"$test_root/head-tmpdir.out" 2>"$test_root/head-tmpdir.err"; then
+  fail "head-to-head accepted scenario=fail for the TMPDIR cleanup check"
+fi
+leftover_tmp_files="$(ls -A "$head_tmpdir")"
+[[ -z "$leftover_tmp_files" ]] || fail "failing head-to-head run left temp files in TMPDIR ($head_tmpdir): $leftover_tmp_files"
+pass 'head-to-head failing run leaves no temp files behind in TMPDIR'
+
+# The cleanup trap must be installed before the second mktemp: a stub
+# mktemp that fails on its second call must not leave the first temp
+# file behind. The call counter lives under $test_root, not in the
+# fresh TMPDIR being checked.
+real_mktemp="$(command -v mktemp)"
+[[ -n "$real_mktemp" ]] || fail "real mktemp not found via command -v mktemp"
+mktemp_stub_bin="$test_root/mktemp-stub-bin"
+mktemp_counter_file="$test_root/mktemp-counter.txt"
+mktemp_tmpdir="$test_root/head-mktemp-tmpdir"
+mkdir -p "$mktemp_stub_bin" "$mktemp_tmpdir"
+printf '0\n' >"$mktemp_counter_file"
+cat >"$mktemp_stub_bin/mktemp" <<'EOF'
+#!/usr/bin/env bash
+mktemp_count="$(cat "$MKTEMP_STUB_COUNTER_FILE")"
+mktemp_count=$((mktemp_count + 1))
+printf '%s\n' "$mktemp_count" >"$MKTEMP_STUB_COUNTER_FILE"
+if [[ "$mktemp_count" -ge 2 ]]; then
+  exit 1
+fi
+exec "$MKTEMP_STUB_REAL_MKTEMP" "$@"
+EOF
+chmod +x "$mktemp_stub_bin/mktemp"
+if MKTEMP_STUB_COUNTER_FILE="$mktemp_counter_file" MKTEMP_STUB_REAL_MKTEMP="$real_mktemp" TMPDIR="$mktemp_tmpdir" PATH="$mktemp_stub_bin:$PATH" GO_STUB_SCENARIO=complete bash "$head_driver" 500 >"$test_root/head-mktemp.out" 2>"$test_root/head-mktemp.err"; then
+  fail "head-to-head accepted a failing second mktemp: $(cat "$test_root/head-mktemp.err")"
+fi
+leftover_mktemp_files="$(ls -A "$mktemp_tmpdir")"
+[[ -z "$leftover_mktemp_files" ]] || fail "head-to-head left temp files in TMPDIR ($mktemp_tmpdir) when the second mktemp failed: $leftover_mktemp_files"
+pass 'head-to-head removes the first temp file when the second mktemp fails and leaves TMPDIR empty'
 
 # --- run_claim_suite.sh --------------------------------------------------------
 claim_driver="$stub_pure_c/run_claim_suite.sh"

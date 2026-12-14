@@ -133,12 +133,12 @@ var sdTestSignals = []struct {
 // order, on this platform. A hardcoded table from another platform (for
 // example Linux SIGBUS=7 on darwin, where SIGBUS is 10) fails here.
 func TestScannerSignalTableMatchesDriverSignals(t *testing.T) {
-	want := fakeSignalCountForTest()
+	want := driverSignalCountForTest()
 	if len(sdTestSignals) != want {
 		t.Fatalf("sdTestSignals has %d entries, driver sd_signals has %d", len(sdTestSignals), want)
 	}
 	for i, s := range sdTestSignals {
-		if got := fakeSignalForTest(i); got != s.sig {
+		if got := driverSignalAtForTest(i); got != s.sig {
 			t.Fatalf("sdTestSignals[%d] %s = %d, driver sd_signals[%d] = %d", i, s.name, s.sig, i, got)
 		}
 	}
