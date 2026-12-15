@@ -171,18 +171,29 @@ func validatedBlobLength(value js.Value) (int, error) {
 	return int(f), nil
 }
 
+func stringArg(value js.Value) (string, bool) {
+	if value.Type() != js.TypeString {
+		return "", false
+	}
+	return value.String(), true
+}
+
 func loadBlob(this js.Value, args []js.Value) interface{} {
 	if len(args) < 3 {
 		return err("usage: loadBlob(name, blobUint8Array, highlightQuery, [tagsQuery])")
 	}
-	if args[0].Type() != js.TypeString || args[2].Type() != js.TypeString {
+	name, nameOK := stringArg(args[0])
+	queryText, queryOK := stringArg(args[2])
+	if !nameOK || !queryOK {
 		return err("usage: loadBlob(name, blobUint8Array, highlightQuery, [tagsQuery])")
 	}
-	name := args[0].String()
-	queryText := args[2].String()
 	tagsText := ""
-	if len(args) >= 4 && args[3].Type() == js.TypeString {
-		tagsText = args[3].String()
+	if len(args) >= 4 && !args[3].IsUndefined() && !args[3].IsNull() {
+		var tagsOK bool
+		tagsText, tagsOK = stringArg(args[3])
+		if !tagsOK {
+			return err("usage: loadBlob(name, blobUint8Array, highlightQuery, [tagsQuery])")
+		}
 	}
 
 	blob, blobErr := rawBlobBytes(args[1])
@@ -235,11 +246,16 @@ func parse(this js.Value, args []js.Value) interface{} {
 	if len(args) < 2 {
 		return err("usage: parse(name, source)")
 	}
-	loaded, has := languages[args[0].String()]
-	if !has {
-		return err("language not loaded: " + args[0].String())
+	name, nameOK := stringArg(args[0])
+	source, sourceOK := stringArg(args[1])
+	if !nameOK || !sourceOK {
+		return err("usage: parse(name, source)")
 	}
-	tree, parseErr := loaded.parseUTF16(args[1].String())
+	loaded, has := languages[name]
+	if !has {
+		return err("language not loaded: " + name)
+	}
+	tree, parseErr := loaded.parseUTF16(source)
 	if parseErr != nil {
 		return err(parseErr.Error())
 	}
@@ -270,12 +286,18 @@ func query(this js.Value, args []js.Value) interface{} {
 	if len(args) < 3 {
 		return err("usage: query(name, source, queryText)")
 	}
-	loaded, has := languages[args[0].String()]
+	name, nameOK := stringArg(args[0])
+	source, sourceOK := stringArg(args[1])
+	queryText, queryOK := stringArg(args[2])
+	if !nameOK || !sourceOK || !queryOK {
+		return err("usage: query(name, source, queryText)")
+	}
+	loaded, has := languages[name]
 	if !has {
-		return err("language not loaded: " + args[0].String())
+		return err("language not loaded: " + name)
 	}
 
-	q, qErr := gotreesitter.NewQuery(args[2].String(), loaded.language)
+	q, qErr := gotreesitter.NewQuery(queryText, loaded.language)
 	if qErr != nil {
 		res := map[string]interface{}{"ok": false, "error": qErr.Error()}
 		if m := queryErrorPos.FindStringSubmatch(qErr.Error()); m != nil {
@@ -286,7 +308,7 @@ func query(this js.Value, args []js.Value) interface{} {
 		return jsObject(res)
 	}
 
-	tree, parseErr := loaded.parseUTF16(args[1].String())
+	tree, parseErr := loaded.parseUTF16(source)
 	if parseErr != nil {
 		return err(parseErr.Error())
 	}
@@ -307,11 +329,16 @@ func highlight(this js.Value, args []js.Value) interface{} {
 	if len(args) < 2 {
 		return err("usage: highlight(name, source)")
 	}
-	hl, has := highlighters[args[0].String()]
-	if !has {
-		return err("no highlighter for: " + args[0].String())
+	name, nameOK := stringArg(args[0])
+	source, sourceOK := stringArg(args[1])
+	if !nameOK || !sourceOK {
+		return err("usage: highlight(name, source)")
 	}
-	ranges, tree, hlErr := highlightStrictWithAcceptedPrefixFallback(hl, []byte(args[1].String()))
+	hl, has := highlighters[name]
+	if !has {
+		return err("no highlighter for: " + name)
+	}
+	ranges, tree, hlErr := highlightStrictWithAcceptedPrefixFallback(hl, []byte(source))
 	if tree != nil {
 		defer tree.Release()
 	}
@@ -333,7 +360,12 @@ func openDocument(this js.Value, args []js.Value) interface{} {
 	if len(args) < 3 {
 		return err("usage: open(name, documentID, source)")
 	}
-	name, documentID := args[0].String(), args[1].String()
+	name, nameOK := stringArg(args[0])
+	documentID, idOK := stringArg(args[1])
+	sourceText, sourceOK := stringArg(args[2])
+	if !nameOK || !idOK || !sourceOK {
+		return err("usage: open(name, documentID, source)")
+	}
 	if documentID == "" {
 		return err("document id is required")
 	}
@@ -342,7 +374,7 @@ func openDocument(this js.Value, args []js.Value) interface{} {
 		return err("language not loaded: " + name)
 	}
 
-	source := toUTF16(args[2].String())
+	source := toUTF16(sourceText)
 	document := &runtimeDocument{
 		runtime:  loaded,
 		source:   source,
@@ -371,12 +403,16 @@ func updateDocument(this js.Value, args []js.Value) interface{} {
 	if len(args) < 2 {
 		return err("usage: update(documentID, source)")
 	}
-	documentID := args[0].String()
+	documentID, idOK := stringArg(args[0])
+	sourceText, sourceOK := stringArg(args[1])
+	if !idOK || !sourceOK {
+		return err("usage: update(documentID, source)")
+	}
 	document, has := documents[documentID]
 	if !has {
 		return err("document not open: " + documentID)
 	}
-	newSource := toUTF16(args[1].String())
+	newSource := toUTF16(sourceText)
 	edit, _, closed, updateErr := document.updateSource(newSource)
 	if updateErr != nil {
 		if closed {
@@ -395,7 +431,10 @@ func closeDocument(this js.Value, args []js.Value) interface{} {
 	if len(args) < 1 {
 		return err("usage: close(documentID)")
 	}
-	documentID := args[0].String()
+	documentID, idOK := stringArg(args[0])
+	if !idOK {
+		return err("usage: close(documentID)")
+	}
 	document, has := documents[documentID]
 	if has {
 		document.release()
@@ -408,11 +447,16 @@ func queryDocument(this js.Value, args []js.Value) interface{} {
 	if len(args) < 2 {
 		return err("usage: queryDocument(documentID, queryText)")
 	}
-	document, has := documents[args[0].String()]
-	if !has {
-		return err("document not open: " + args[0].String())
+	documentID, idOK := stringArg(args[0])
+	queryText, queryOK := stringArg(args[1])
+	if !idOK || !queryOK {
+		return err("usage: queryDocument(documentID, queryText)")
 	}
-	q, queryErr := gotreesitter.NewQuery(args[1].String(), document.runtime.language)
+	document, has := documents[documentID]
+	if !has {
+		return err("document not open: " + documentID)
+	}
+	q, queryErr := gotreesitter.NewQuery(queryText, document.runtime.language)
 	if queryErr != nil {
 		return err(queryErr.Error())
 	}

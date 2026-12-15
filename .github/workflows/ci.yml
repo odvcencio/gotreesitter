@@ -2,7 +2,7 @@ name: ci
 
 # Two tiers keep pull request CI short: a green ready pull request started 92
 # jobs (469 job-minutes) before the split. The light tier runs for every pull
-# request, draft or ready, and every push (main and fix/top50-parity-burndown).
+# request, draft or ready, and every push (main).
 # The heavy tier adds the race, cgo, timing and wasm gates; it runs nightly, for
 # a manual run (input tier, default heavy), and for a pull request labeled
 # ci:full. The run name
@@ -301,6 +301,29 @@ jobs:
         if: matrix.part == 'build'
         run: bash scripts/subset_build_sweep.sh
 
+      - name: Subprocess binding contract tests
+        if: matrix.part == 'build'
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          GOWORK=off go build -o "$RUNNER_TEMP/gotreesitter-ci-bin" ./cmd/gotreesitter
+          GOTREESITTER_BIN="$RUNNER_TEMP/gotreesitter-ci-bin" python3 -m unittest discover -s python -p 'test_*.py' -v
+          if command -v node >/dev/null 2>&1; then
+            node npm/client-unit.mjs
+            GOTREESITTER_BIN="$RUNNER_TEMP/gotreesitter-ci-bin" node npm/serve-smoke.mjs
+          elif [ "$RUNNER_ENVIRONMENT" != "self-hosted" ]; then
+            echo "node is required for npm binding contract tests" >&2
+            exit 1
+          fi
+          if command -v cargo >/dev/null 2>&1; then
+            cargo test --manifest-path rust/Cargo.toml
+            GOTREESITTER_TEST_BIN="$RUNNER_TEMP/gotreesitter-ci-bin" cargo test --manifest-path rust/Cargo.toml --test serve -- --ignored
+          elif [ "$RUNNER_ENVIRONMENT" != "self-hosted" ]; then
+            echo "cargo is required for rust binding contract tests" >&2
+            exit 1
+          fi
+
       - name: Vet
         if: matrix.part == 'vet'
         env:
@@ -571,7 +594,7 @@ jobs:
             test_filter: ''
           # wasm/grammargen is covered by the js wasm leg in wasm_cross_build, not here: its files are js&&wasm tagged and skipped natively.
           - name: wasm
-            package_filter: '/wasm/runtime$'
+            package_filter: '/wasm/(runtime|internal/highlightfallback)$'
             test_filter: ''
           - name: scanner
             package_filter: '/internal/(scanner|scanmode)$'
@@ -2004,7 +2027,7 @@ jobs:
           set -euo pipefail
           wasm_exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
           [ -x "$wasm_exec" ] || wasm_exec="$(go env GOROOT)/misc/wasm/go_js_wasm_exec"
-          go test -exec "$wasm_exec" ./wasm/grammargen/... ./wasm/runtime/... -count=1 -v -timeout=6m 2>&1 | tee "$RUNNER_TEMP/wasm-tests.log"
+          go test -exec "$wasm_exec" ./wasm/grammargen/... ./wasm/runtime/... ./wasm/internal/highlightfallback/... -count=1 -v -timeout=6m 2>&1 | tee "$RUNNER_TEMP/wasm-tests.log"
           python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/wasm-tests.log" TestGeneratedParseAcceptsYAMLAcceptedPrefix TestGeneratedParseRejectsStoppedTree
 
       - name: npm bundle smoke test

@@ -91,9 +91,11 @@ BUNDLE_DIR="$TMPDIR/gotreesitter_${VER}_${OS}_${ARCH}"
 
 mkdir -p "$INSTALL_DIR"
 for bin in gotreesitter grammargen tsquery; do
-  if [ -f "$BUNDLE_DIR/$bin" ]; then
-    install -m 0755 "$BUNDLE_DIR/$bin" "$INSTALL_DIR/$bin"
+  if [ ! -f "$BUNDLE_DIR/$bin" ]; then
+    echo "gotreesitter install: expected binary missing from archive: $bin" >&2
+    exit 1
   fi
+  install -m 0755 "$BUNDLE_DIR/$bin" "$INSTALL_DIR/$bin"
 done
 
 echo "Installed gotreesitter ($TAG) to $INSTALL_DIR"

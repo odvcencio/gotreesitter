@@ -169,6 +169,11 @@ def main() -> int:
     repo_root = py_dir.parent
     out_dir = Path(args.output).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+    for stale in out_dir.glob("gotreesitter-*.whl"):
+        stale.unlink()
+    stale_sums = out_dir / "SHA256SUMS"
+    if stale_sums.exists():
+        stale_sums.unlink()
     version = pep440_version(args.version)
 
     selected = TARGETS
@@ -203,7 +208,7 @@ def main() -> int:
             wheels.append(whl)
 
     sums = []
-    for whl in sorted(out_dir.glob("*.whl")):
+    for whl in sorted(wheels, key=lambda p: p.name):
         digest = hashlib.sha256(whl.read_bytes()).hexdigest()
         sums.append(f"{digest}  {whl.name}")
     (out_dir / "SHA256SUMS").write_text("\n".join(sums) + "\n", encoding="utf-8")
