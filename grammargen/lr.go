@@ -1241,6 +1241,9 @@ type conflictResolutionCache struct {
 	auxParents     [][]int
 	auxComputed    []bool
 	auxVisiting    []bool
+	// declaredConflictParents memoizes resolveDeclaredConflictParents for
+	// inline rules kept as wrappers.
+	declaredConflictParents map[int][]int
 
 	firstSets                    [][]uint64
 	repeatStartLookaheadSets     [][]uint64
@@ -8505,18 +8508,82 @@ func reduceLHSInAnyConflictGroup(reduces []lrAction, ng *NormalizedGrammar, cach
 	return result
 }
 
+// resolveDeclaredConflictParents is resolveAuxToParents for matching a
+// reduce/reduce conflict with the declared conflicts. It also maps an inline
+// rule that expandInlineRules kept as a wrapper (SymbolInfo.inlineWrapper) to
+// the rules that reference it: tree-sitter inlines that rule, so the
+// conflicting item carries the symbol of the rule it was inlined into
+// (item.rs ParseItem::substitute_production; build_parse_table.rs
+// handle_conflict). Tree-sitter
+// takes only the rules whose items are in the conflicting state; this takes
+// every rule of the grammar that references the wrapper.
+func resolveDeclaredConflictParents(sym int, ng *NormalizedGrammar, cache *conflictResolutionCache, visiting map[int]bool) []int {
+	if sym < 0 || sym >= len(ng.Symbols) || !ng.Symbols[sym].inlineWrapper || cache == nil || sym >= len(cache.rhsParents) {
+		return resolveAuxToParents(sym, ng, cache)
+	}
+	// Only a top-level call is memoized: a nested call returns nothing for a
+	// wrapper that this call already visited, so its result can be partial.
+	topLevel := visiting == nil
+	if topLevel {
+		if parents, ok := cache.declaredConflictParents[sym]; ok {
+			return parents
+		}
+		visiting = make(map[int]bool)
+	}
+	if visiting[sym] {
+		return nil
+	}
+	visiting[sym] = true
+	seen := make(map[int]bool)
+	var parents []int
+	for _, parentSym := range cache.rhsParents[sym] {
+		for _, p := range resolveDeclaredConflictParents(parentSym, ng, cache, visiting) {
+			if !seen[p] {
+				seen[p] = true
+				parents = append(parents, p)
+			}
+		}
+	}
+	if len(parents) == 0 {
+		if !topLevel {
+			// Every rule that uses sym was already visited in this call.
+			return nil
+		}
+		parents = []int{sym}
+	} else {
+		sort.Ints(parents)
+	}
+	if topLevel {
+		if cache.declaredConflictParents == nil {
+			cache.declaredConflictParents = make(map[int][]int)
+		}
+		cache.declaredConflictParents[sym] = parents
+	}
+	return parents
+}
+
 func allInDeclaredConflict(reduces []lrAction, ng *NormalizedGrammar, cache *conflictResolutionCache) bool {
 	if len(reduces) < 2 || cache == nil {
 		return false
 	}
+	// Tree-sitter keeps only the reductions of the highest precedence before
+	// it compares a conflict with the declared conflicts (build_parse_table.rs
+	// add_actions), so a kept inline rule stands for the rules that use it
+	// only when the reductions tie on precedence.
+	mapInlineWrappers := reducesTieOnStaticPrecedence(reduces, ng)
 	for _, cgroup := range cache.groups {
 		allFound := true
 		for _, r := range reduces {
 			lhs := ng.Productions[r.prodIdx].LHS
-			// Resolve auxiliary symbols (repeat helpers, alias wrappers) to their
-			// parent symbols for conflict group matching, mirroring the logic in
-			// shiftReduceInConflictGroup.
-			parentLHSs := resolveAuxToParents(lhs, ng, cache)
+			// Resolve auxiliary symbols (repeat helpers, alias wrappers) and
+			// inline rules kept as wrappers to their parent symbols for
+			// conflict group matching.
+			var parentLHSs []int
+			if mapInlineWrappers {
+				parentLHSs = resolveDeclaredConflictParents(lhs, ng, cache, nil)
+			} else {
+				parentLHSs = resolveAuxToParents(lhs, ng, cache)
+			}
 			found := false
 			for _, parent := range parentLHSs {
 				for _, sym := range cgroup {
@@ -8539,4 +8606,15 @@ func allInDeclaredConflict(reduces []lrAction, ng *NormalizedGrammar, cache *con
 		}
 	}
 	return false
+}
+
+// reducesTieOnStaticPrecedence reports whether every reduce has the static
+// precedence of the first one.
+func reducesTieOnStaticPrecedence(reduces []lrAction, ng *NormalizedGrammar) bool {
+	for _, r := range reduces[1:] {
+		if compareReduceStaticPrecedence(reduces[0], r, ng) != 0 {
+			return false
+		}
+	}
+	return true
 }
