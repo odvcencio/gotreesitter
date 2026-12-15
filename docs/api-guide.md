@@ -297,6 +297,12 @@ class expressions, destructured bindings, computed member names and constructor
 parameter properties (`constructor(public x: T)`) have no declaration facts,
 though the constructor signature still includes the parameter.
 
+For a binding, class field or interface property with an explicit annotation,
+`DeclarationFact.Type` preserves the written type and `[TypeStartByte, TypeEndByte)`
+selects it in the source. For example, `items?: Item[]` yields `Item[]`.
+An unannotated declaration keeps an empty type and zero offsets, even when
+its initializer contains a type assertion or a function signature.
+
 `Signatures` covers function and generator declarations, overload and `declare`
 function signatures, class methods and interface methods, and arrow or function
 expressions bound by a program-level `const` (the fact spans the declarator).
