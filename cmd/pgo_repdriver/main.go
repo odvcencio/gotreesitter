@@ -112,10 +112,15 @@ func parseOnce(parsers map[string]*gotreesitter.Parser, files []corpusFile) (int
 		p := parsers[f.lang]
 		tree, err := p.Parse(f.src)
 		if err != nil {
+			if tree != nil {
+				tree.Release()
+			}
 			return total, fmt.Errorf("parse %s (%s): %w", f.path, f.lang, err)
 		}
 		total += int64(len(f.src))
-		tree.Release()
+		if tree != nil {
+			tree.Release()
+		}
 	}
 	return total, nil
 }
@@ -129,6 +134,9 @@ func buildParsers() map[string]*gotreesitter.Parser {
 }
 
 func runProfile(corpusRoot, cpuProfilePath string, iterations int) error {
+	if iterations <= 0 {
+		return fmt.Errorf("iterations must be positive, got %d", iterations)
+	}
 	files, err := loadCorpus(corpusRoot)
 	if err != nil {
 		return err
@@ -181,6 +189,9 @@ func runDigest(corpusRoot string) error {
 		p := parsers[f.lang]
 		tree, err := p.Parse(f.src)
 		if err != nil {
+			if tree != nil {
+				tree.Release()
+			}
 			return fmt.Errorf("parse %s (%s): %w", f.path, f.lang, err)
 		}
 		root := tree.RootNode()
@@ -189,7 +200,9 @@ func runDigest(corpusRoot string) error {
 			rel = filepath.ToSlash(r)
 		}
 		fmt.Printf("%s\t%s\t%d\t%v\t%s\n", rel, f.lang, len(f.src), root.HasError(), root.SExpr(lang))
-		tree.Release()
+		if tree != nil {
+			tree.Release()
+		}
 	}
 	return nil
 }

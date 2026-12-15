@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"regexp"
 	"sort"
@@ -15,6 +16,9 @@ type benchSample struct {
 	NsPerOp     float64
 	BytesPerOp  float64
 	AllocsPerOp float64
+	HasNs       bool
+	HasBytes    bool
+	HasAllocs   bool
 }
 
 type benchStats struct {
@@ -82,6 +86,39 @@ func main() {
 	flag.Float64Var(&definitiveWinBytes, "definitive-win-bytes-regression", 0.0, "max allowed B/op regression ratio for definitive win (0.0 = no regression)")
 	flag.Float64Var(&definitiveWinAllocs, "definitive-win-allocs-regression", 0.0, "max allowed allocs/op regression ratio for definitive win (0.0 = no regression)")
 	flag.Parse()
+
+	if err := validateThresholds(
+		struct {
+			name  string
+			value float64
+		}{name: "max-ns-regression", value: maxNsRegression},
+		struct {
+			name  string
+			value float64
+		}{name: "max-bytes-regression", value: maxBytesRegression},
+		struct {
+			name  string
+			value float64
+		}{name: "max-allocs-regression", value: maxAllocsRegression},
+		struct {
+			name  string
+			value float64
+		}{name: "max-rss-regression", value: maxRSSRegression},
+		struct {
+			name  string
+			value float64
+		}{name: "definitive-win-ns", value: definitiveWinNs},
+		struct {
+			name  string
+			value float64
+		}{name: "definitive-win-bytes-regression", value: definitiveWinBytes},
+		struct {
+			name  string
+			value float64
+		}{name: "definitive-win-allocs-regression", value: definitiveWinAllocs},
+	); err != nil {
+		fatalf("%v", err)
+	}
 
 	if strings.TrimSpace(basePath) == "" || strings.TrimSpace(headPath) == "" {
 		fatalf("both -base and -head are required")
@@ -195,6 +232,18 @@ func main() {
 	}
 }
 
+func validateThresholds(values ...struct {
+	name  string
+	value float64
+}) error {
+	for _, v := range values {
+		if math.IsNaN(v.value) || math.IsInf(v.value, 0) || v.value < 0 {
+			return fmt.Errorf("invalid threshold %s: %v (must be a finite non-negative number)", v.name, v.value)
+		}
+	}
+	return nil
+}
+
 func parseBenchmarks(raw string) []string {
 	parts := strings.Split(raw, ",")
 	out := make([]string, 0, len(parts))
@@ -236,10 +285,13 @@ func parseBenchFile(path string) (map[string][]benchSample, error) {
 			switch fields[i+1] {
 			case "ns/op":
 				sample.NsPerOp = v
+				sample.HasNs = true
 			case "B/op":
 				sample.BytesPerOp = v
+				sample.HasBytes = true
 			case "allocs/op":
 				sample.AllocsPerOp = v
+				sample.HasAllocs = true
 			}
 		}
 		out[name] = append(out[name], sample)
@@ -257,13 +309,13 @@ func aggregate(raw map[string][]benchSample) map[string]benchStats {
 		bytes := make([]float64, 0, len(runs))
 		allocs := make([]float64, 0, len(runs))
 		for _, s := range runs {
-			if s.NsPerOp > 0 {
+			if s.NsPerOp > 0 || s.HasNs {
 				ns = append(ns, s.NsPerOp)
 			}
-			if s.BytesPerOp > 0 {
+			if s.BytesPerOp > 0 || s.HasBytes {
 				bytes = append(bytes, s.BytesPerOp)
 			}
-			if s.AllocsPerOp > 0 {
+			if s.AllocsPerOp > 0 || s.HasAllocs {
 				allocs = append(allocs, s.AllocsPerOp)
 			}
 		}

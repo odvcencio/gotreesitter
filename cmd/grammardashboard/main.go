@@ -226,12 +226,40 @@ func run(cfg config, stdout io.Writer) error {
 }
 
 func writeFileAtomically(path string, data []byte) error {
-	if dir := filepath.Dir(path); dir != "" && dir != "." {
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 	}
-	return os.WriteFile(path, data, 0o644)
+	tmp, err := os.CreateTemp(dir, ".grammardashboard-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 func firstDiffLine(got, want []byte) string {
@@ -488,6 +516,22 @@ func decodeModes(mask uint8) []string {
 	return out
 }
 
+func hashBlobFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		_ = f.Close()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 func loadBlobs(dir string) (map[string]string, map[string]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -500,12 +544,10 @@ func loadBlobs(dir string) (map[string]string, map[string]string, error) {
 			continue
 		}
 		name := strings.TrimSuffix(entry.Name(), ".bin")
-		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		hexSum, err := hashBlobFile(filepath.Join(dir, entry.Name()))
 		if err != nil {
-			return nil, nil, fmt.Errorf("read blob %s: %w", entry.Name(), err)
+			return nil, nil, fmt.Errorf("hash blob %s: %w", entry.Name(), err)
 		}
-		sum := sha256.Sum256(raw)
-		hexSum := hex.EncodeToString(sum[:])
 		if prev, dup := shaToName[hexSum]; dup {
 			return nil, nil, fmt.Errorf("duplicate blob sha256 %s for %q and %q", hexSum, prev, name)
 		}

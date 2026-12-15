@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -233,6 +235,96 @@ func TestParsersRejectMalformedInputs(t *testing.T) {
 	}
 	if _, err := loadOwnership(badOwn); err == nil {
 		t.Fatal("expected loadOwnership error on missing grammarOwnershipManifest")
+	}
+}
+
+func TestWriteFileAtomically(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested", "out.md")
+	if err := writeFileAtomically(path, []byte("hello\n")); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != "hello\n" {
+		t.Fatalf("content=%q, want %q", raw, "hello\\n")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o644 {
+		t.Fatalf("perm=%o, want 0644", info.Mode().Perm())
+	}
+	// Overwrite via rename and ensure no temp files are left behind.
+	if err := writeFileAtomically(path, []byte("second\n")); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != "second\n" {
+		t.Fatalf("overwrite content=%q, want %q", raw, "second\\n")
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "out.md" {
+		t.Fatalf("unexpected leftover files: %v", entries)
+	}
+}
+
+func TestLoadBlobsStreamsAndRejectsDuplicates(t *testing.T) {
+	dir := t.TempDir()
+	contents := map[string]string{"go": "go-blob", "json": "json-blob"}
+	for name, body := range contents {
+		if err := os.WriteFile(filepath.Join(dir, name+".bin"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ignored.txt"), []byte("nope"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	blobs, shaToName, err := loadBlobs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blobs) != 2 {
+		t.Fatalf("blobs=%v, want 2 entries", blobs)
+	}
+	for name, body := range contents {
+		sum := sha256.Sum256([]byte(body))
+		want := hex.EncodeToString(sum[:])
+		if blobs[name] != want {
+			t.Errorf("%s sha=%s, want %s", name, blobs[name], want)
+		}
+		if shaToName[want] != name {
+			t.Errorf("shaToName[%s]=%q, want %q", want, shaToName[want], name)
+		}
+		got, err := hashBlobFile(filepath.Join(dir, name+".bin"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("hashBlobFile(%s)=%s, want %s", name, got, want)
+		}
+	}
+	if _, err := hashBlobFile(filepath.Join(dir, "missing.bin")); err == nil {
+		t.Fatal("hashBlobFile on missing file: want error")
+	}
+
+	dupDir := t.TempDir()
+	for _, name := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(dupDir, name+".bin"), []byte("same"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := loadBlobs(dupDir); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("duplicate SHA blobs: want duplicate error, got %v", err)
 	}
 }
 

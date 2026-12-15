@@ -199,7 +199,7 @@ func (c *cli) grep(args []string) int {
 		} else if len(res.Edits) == 0 {
 			// Nothing to rewrite: leave the file untouched.
 			continue
-		} else if err := os.WriteFile(file, out, 0o644); err != nil {
+		} else if err := writeFileAtomic(file, out); err != nil {
 			fmt.Fprintf(c.stderr, "gotreesitter grep: write %s: %v\n", file, err)
 			writeFailed = true
 		} else {
@@ -210,12 +210,62 @@ func (c *cli) grep(args []string) int {
 		if jsonMatches == nil {
 			jsonMatches = []grepJSONMatch{}
 		}
-		c.emitJSON(jsonMatches)
+		if code := c.emitJSON(jsonMatches); code != 0 && !writeFailed {
+			return code
+		}
 	}
 	if writeFailed {
 		return 1
 	}
 	return 0
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	mode := fs.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		// Verify existing file writability without truncating before creating a temp file.
+		f, openErr := os.OpenFile(path, os.O_WRONLY, 0)
+		if openErr != nil {
+			return openErr
+		}
+		_ = f.Close()
+		mode = info.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".gotreesitter-grep-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, mode); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // lineCol converts a byte offset to a 1-based line and column.

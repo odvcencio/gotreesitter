@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"strings"
 	"testing"
 )
@@ -152,5 +153,64 @@ func TestStaleStructureChangeIsAnError(t *testing.T) {
 	got := ledger{Schema: schema}
 	if _, err := staleCells(want, got); err == nil {
 		t.Fatal("row count change passed")
+	}
+}
+
+func TestRoseAboveTwoPercent(t *testing.T) {
+	const nearMax = math.MaxUint64 - math.MaxUint64/10
+	for _, tc := range []struct {
+		name              string
+		current, baseline uint64
+		want              bool
+	}{
+		{"zero", 0, 0, false},
+		{"equal", 100, 100, false},
+		{"exactly_two_percent", 102, 100, false},
+		{"above_two_percent", 103, 100, true},
+		{"fall", 99, 100, false},
+		{"new_work_from_zero", 1, 0, true},
+		{"max_equal", math.MaxUint64, math.MaxUint64, false},
+		{"max_nearly_equal_baseline", math.MaxUint64, math.MaxUint64 - 1, false},
+		{"max_from_zero", math.MaxUint64, 0, true},
+		{"max_vs_ninety_percent", math.MaxUint64, nearMax, true},
+		{"large_equal", 1 << 62, 1 << 62, false},
+		{"large_ten_percent_rise", (1 << 62) + (1<<62)/10, 1 << 62, true},
+		{"large_ten_percent_fall", (1 << 62) - (1<<62)/10, 1 << 62, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := roseAboveTwoPercent(tc.current, tc.baseline); got != tc.want {
+				t.Fatalf("roseAboveTwoPercent(%d, %d) = %v, want %v", tc.current, tc.baseline, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFellBelowTwoPercent(t *testing.T) {
+	const nearMax = math.MaxUint64 - math.MaxUint64/10
+	for _, tc := range []struct {
+		name              string
+		current, baseline uint64
+		want              bool
+	}{
+		{"zero", 0, 0, false},
+		{"equal", 100, 100, false},
+		{"exactly_two_percent_fall", 98, 100, false},
+		{"below_two_percent", 97, 100, true},
+		{"rise", 101, 100, false},
+		{"zero_current", 0, 100, true},
+		{"zero_baseline", 1, 0, false},
+		{"max_equal", math.MaxUint64, math.MaxUint64, false},
+		{"max_nearly_equal_baseline", math.MaxUint64, math.MaxUint64 - 1, false},
+		{"zero_vs_max", 0, math.MaxUint64, true},
+		{"ninety_percent_vs_max", nearMax, math.MaxUint64, true},
+		{"large_equal", 1 << 62, 1 << 62, false},
+		{"large_ten_percent_fall", (1 << 62) - (1<<62)/10, 1 << 62, true},
+		{"large_ten_percent_rise", (1 << 62) + (1<<62)/10, 1 << 62, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := fellBelowTwoPercent(tc.current, tc.baseline); got != tc.want {
+				t.Fatalf("fellBelowTwoPercent(%d, %d) = %v, want %v", tc.current, tc.baseline, got, tc.want)
+			}
+		})
 	}
 }

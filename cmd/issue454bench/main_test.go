@@ -229,3 +229,29 @@ func TestIssue454EditModes(t *testing.T) {
 		})
 	}
 }
+
+func TestMedianEmpty(t *testing.T) {
+	if got := median(nil); got != 0 {
+		t.Fatalf("median(nil) = %v, want 0", got)
+	}
+}
+
+func TestRunRejectsInvalidSize(t *testing.T) {
+	for _, size := range []string{"not-a-number", "NaN", "Inf", "+Inf", "-Inf", "0", "-1", "0.0001"} {
+		t.Run(size, func(t *testing.T) {
+			if code := run([]string{"go", size, "full", "1"}); code != 2 {
+				t.Fatalf("run(size=%q) exit code = %d, want 2", size, code)
+			}
+		})
+	}
+}
+
+func TestRunRejectsInvalidReps(t *testing.T) {
+	for _, reps := range []string{"not-a-number", "1.5", "0", "-1"} {
+		t.Run(reps, func(t *testing.T) {
+			if code := run([]string{"go", "1", "full", reps}); code != 2 {
+				t.Fatalf("run(reps=%q) exit code = %d, want 2", reps, code)
+			}
+		})
+	}
+}

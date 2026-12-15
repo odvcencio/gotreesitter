@@ -34,8 +34,7 @@ func (c *cli) highlight(args []string) int {
 		return c.parseFailure(in.name, err)
 	}
 	if *asJSON {
-		c.emitJSON(ranges)
-		return 0
+		return c.emitJSON(ranges)
 	}
 	for _, r := range ranges {
 		fmt.Fprintf(c.stdout, "%d-%d\t@%s\t%s\n", r.StartByte, r.EndByte, r.Capture, snippet(string(in.text[r.StartByte:r.EndByte])))
@@ -72,8 +71,7 @@ func (c *cli) tags(args []string) int {
 		return c.parseFailure(in.name, err)
 	}
 	if *asJSON {
-		c.emitJSON(tags)
-		return 0
+		return c.emitJSON(tags)
 	}
 	for _, t := range tags {
 		fmt.Fprintf(c.stdout, "%s\t%s\t%s\n", pos(t.NameRange.StartPoint), t.Kind, t.Name)
@@ -111,8 +109,7 @@ func (c *cli) outline(args []string) int {
 	}
 	symbols, report := o.OutlineBound(bt)
 	if *asJSON {
-		c.emitJSON(map[string]any{"symbols": symbols, "report": report})
-		return 0
+		return c.emitJSON(map[string]any{"symbols": symbols, "report": report})
 	}
 	var walk func([]gotreesitter.OutlineSymbol, int)
 	walk = func(syms []gotreesitter.OutlineSymbol, depth int) {

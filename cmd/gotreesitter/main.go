@@ -6,6 +6,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -100,10 +101,13 @@ func (c *cli) parseFailure(name string, err error) int {
 	return c.fail("%s: %v", name, err)
 }
 
-func (c *cli) emitJSON(v any) {
+func (c *cli) emitJSON(v any) int {
 	enc := json.NewEncoder(c.stdout)
 	enc.SetIndent("", "  ")
-	enc.Encode(v)
+	if err := enc.Encode(v); err != nil {
+		return c.fail("encode json: %v", err)
+	}
+	return 0
 }
 
 // input is one source file with its resolved language.
@@ -170,8 +174,11 @@ func (c *cli) loadWithBlob(file, langName, blobPath string) (*input, error) {
 		in.entry = grammars.DetectLanguage(file)
 	}
 	if in.entry == nil {
-		first, _, _ := strings.Cut(string(text), "\n")
-		in.entry = grammars.DetectLanguageByShebang(first)
+		first := text
+		if idx := bytes.IndexByte(text, '\n'); idx >= 0 {
+			first = text[:idx]
+		}
+		in.entry = grammars.DetectLanguageByShebang(string(first))
 	}
 	if in.entry == nil {
 		return nil, fmt.Errorf("cannot detect the language of %s; pass -l <language> or -blob <file.bin>", file)
@@ -241,13 +248,20 @@ func (in *input) parseWith(parser *gotreesitter.Parser, lang *gotreesitter.Langu
 
 func pos(p gotreesitter.Point) string { return fmt.Sprintf("%d:%d", p.Row+1, p.Column+1) }
 
-// snippet returns the first line of s, cut to 80 bytes.
+// snippet returns the first line of s, cut to at most 80 bytes at a UTF-8 rune boundary.
 func snippet(s string) string {
 	s, _, _ = strings.Cut(s, "\n")
-	if len(s) > 80 {
-		s = s[:80] + "..."
+	if len(s) <= 80 {
+		return s
 	}
-	return s
+	cut := 0
+	for i := range s {
+		if i > 80 {
+			break
+		}
+		cut = i
+	}
+	return s[:cut] + "..."
 }
 
 func (c *cli) languages(args []string) int {
