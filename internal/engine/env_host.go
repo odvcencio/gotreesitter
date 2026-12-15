@@ -245,7 +245,7 @@ func WalkCoreTree(rd ccore.NodeReader, root ccore.Node, fn func(ccore.Node) bool
 	walkCoreTree(rd, root, fn)
 }
 
-// UnescapePunctuationSymbolName unescapes punctuation symbol names for fact compilation.
+// UnescapePunctuationSymbolName unescapes punctuation symbol names for query-language symbol matching.
 func UnescapePunctuationSymbolName(name string) string {
 	return unescapePunctuationSymbolName(name)
 }

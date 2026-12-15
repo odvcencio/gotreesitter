@@ -110,6 +110,9 @@ func (c ScannerCursor) Position() Length { return c.pos }
 // AtSelectedEnd reports whether a positioned byte has reached the final
 // range's end. It can be queried even after the scanner restores its cursor.
 func (c ScannerCursor) AtSelectedEnd(position uint32) bool {
+	if len(c.ranges) == 0 {
+		return true
+	}
 	return position >= c.ranges[len(c.ranges)-1].EndByte
 }
 

@@ -677,3 +677,143 @@ func TestLexerEmptyAndNoFinalNewlineTerminate(t *testing.T) {
 		t.Fatal("lexer operations did not terminate within 5 seconds")
 	}
 }
+
+// zeroWidthRangeCursor is a RangeCursor that reports non-EOF (so the lexer
+// loops under test are entered) but returns width 0 from AdvanceFrom once its
+// progress budget is exhausted. progress is the number of successful
+// one-byte advances before zero-width returns; 0 means always zero-width.
+// It is only used with ASCII sources, so one byte is one rune.
+type zeroWidthRangeCursor struct {
+	src      []byte
+	progress int
+	calls    int
+}
+
+func (c *zeroWidthRangeCursor) AtSelectedEnd(uint32) bool { return false }
+func (c *zeroWidthRangeCursor) AtRangeStart(uint32, Point) bool {
+	return false
+}
+func (c *zeroWidthRangeCursor) MarkEndFrom(pos uint32, pt Point) (uint32, Point) {
+	return pos, pt
+}
+func (c *zeroWidthRangeCursor) AdvanceFrom(pos uint32, pt Point) (rune, uint32, uint32, Point) {
+	if c.calls < c.progress && int(pos) < len(c.src) {
+		c.calls++
+		return rune(c.src[pos]), 1, pos + 1, Point{Row: pt.Row, Column: pt.Column + 1}
+	}
+	return 0, 0, pos, pt
+}
+func (c *zeroWidthRangeCursor) Seek(pos uint32, pt Point) (uint32, Point, bool) {
+	return pos, pt, false
+}
+func (c *zeroWidthRangeCursor) Advance() (rune, uint32, uint32, Point, bool) {
+	return 0, 0, 0, Point{}, false
+}
+
+func runZeroWidthOp(t *testing.T, name string, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s did not terminate within 5 seconds on a zero-width RangeCursor", name)
+	}
+}
+
+func TestLexerAdvanceSpacesZeroWidthRangeCursorTerminates(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		progress int
+		wantN    int
+		wantPos  int
+	}{
+		{name: "always zero width", progress: 0, wantN: 0, wantPos: 0},
+		{name: "zero width after one space", progress: 1, wantN: 1, wantPos: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := []byte("   x")
+			cursor := &zeroWidthRangeCursor{src: src, progress: tc.progress}
+			l := &Lexer{}
+			l.ResetIncluded(src, 0, 0, 0, cursor)
+			if l.AtEOF() {
+				t.Fatal("zero-width cursor must report non-EOF at a space for this test")
+			}
+			var got int
+			runZeroWidthOp(t, "AdvanceSpaces", func() { got = l.AdvanceSpaces(true) })
+			if got != tc.wantN {
+				t.Fatalf("AdvanceSpaces = %d, want %d", got, tc.wantN)
+			}
+			if l.pos != tc.wantPos {
+				t.Fatalf("pos after AdvanceSpaces = %d, want %d", l.pos, tc.wantPos)
+			}
+		})
+	}
+}
+
+func TestLexerAdvanceUntilNewlineZeroWidthRangeCursorTerminates(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		progress int
+		wantN    int
+		wantPos  int
+	}{
+		{name: "always zero width", progress: 0, wantN: 0, wantPos: 0},
+		{name: "zero width after one byte", progress: 1, wantN: 1, wantPos: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := []byte("abc\nx")
+			cursor := &zeroWidthRangeCursor{src: src, progress: tc.progress}
+			l := &Lexer{}
+			l.ResetIncluded(src, 0, 0, 0, cursor)
+			if l.AtEOF() {
+				t.Fatal("zero-width cursor must report non-EOF before newline for this test")
+			}
+			var got int
+			runZeroWidthOp(t, "AdvanceUntilNewline", func() { got = l.AdvanceUntilNewline(true) })
+			if got != tc.wantN {
+				t.Fatalf("AdvanceUntilNewline = %d, want %d", got, tc.wantN)
+			}
+			if l.pos != tc.wantPos {
+				t.Fatalf("pos after AdvanceUntilNewline = %d, want %d", l.pos, tc.wantPos)
+			}
+		})
+	}
+}
+
+func TestLexerAdvanceLineContentZeroWidthRangeCursorTerminates(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		progress  int
+		wantN     int
+		wantCount int
+		wantLast  rune
+		wantPos   int
+	}{
+		{name: "always zero width", progress: 0, wantN: 0, wantCount: 0, wantLast: 0, wantPos: 0},
+		{name: "zero width after one rune", progress: 1, wantN: 1, wantCount: 1, wantLast: 'a', wantPos: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := []byte("abc\r\n")
+			cursor := &zeroWidthRangeCursor{src: src, progress: tc.progress}
+			l := &Lexer{}
+			l.ResetIncluded(src, 0, 0, 0, cursor)
+			if l.AtEOF() {
+				t.Fatal("zero-width cursor must report non-EOF at line content for this test")
+			}
+			var n, count int
+			var last rune
+			runZeroWidthOp(t, "AdvanceLineContent", func() { n, count, last = l.AdvanceLineContent(true) })
+			if n != tc.wantN || count != tc.wantCount || last != tc.wantLast {
+				t.Fatalf("AdvanceLineContent = (%d, %d, %q), want (%d, %d, %q)",
+					n, count, last, tc.wantN, tc.wantCount, tc.wantLast)
+			}
+			if l.pos != tc.wantPos {
+				t.Fatalf("pos after AdvanceLineContent = %d, want %d", l.pos, tc.wantPos)
+			}
+		})
+	}
+}

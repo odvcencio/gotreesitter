@@ -319,7 +319,11 @@ func (l *Lexer) AdvanceSpaces(skip bool) int {
 	if cursor := l.rangeCursor; cursor != nil {
 		var n int
 		for l.Lookahead() == ' ' {
-			n += l.advanceIncluded(cursor, skip)
+			w := l.advanceIncluded(cursor, skip)
+			if w == 0 {
+				break
+			}
+			n += w
 		}
 		return n
 	}
@@ -355,7 +359,11 @@ func (l *Lexer) AdvanceUntilNewline(skip bool) int {
 	if cursor := l.rangeCursor; cursor != nil {
 		var n int
 		for !l.atEOF() && l.Lookahead() != '\n' {
-			n += l.advanceIncluded(cursor, skip)
+			w := l.advanceIncluded(cursor, skip)
+			if w == 0 {
+				break
+			}
+			n += w
 		}
 		return n
 	}
@@ -399,10 +407,15 @@ func (l *Lexer) AdvanceLineContent(skip bool) (int, int, rune) {
 			if ch <= 0 || ch == '\r' || ch == '\n' {
 				return n, count, last
 			}
-			n += l.advanceIncluded(cursor, skip)
+			w := l.advanceIncluded(cursor, skip)
+			if w == 0 {
+				break
+			}
+			n += w
 			count++
 			last = rune(ch)
 		}
+		return n, count, last
 	}
 	if l.pos >= len(l.source) {
 		return 0, 0, 0

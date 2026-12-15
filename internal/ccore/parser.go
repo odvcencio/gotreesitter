@@ -10,6 +10,12 @@ type Config struct {
 }
 
 // Parser is one parsing context (C TSParser).
+//
+// A *Parser is NOT safe for concurrent use: it carries mutable parse state
+// (scratch buffers, scanner/provider bindings and counters shared across
+// calls). Use one *Parser per goroutine, or serialize all calls on a single
+// *Parser with an external lock; do not call methods on the same *Parser
+// concurrently.
 type Parser struct {
 	testLimits *storeLimits // lowered store limits for stores this parser creates (tests only)
 
@@ -25,22 +31,22 @@ type Parser struct {
 	reachBits                                 []uint64 // scratch of findMultiBits: one mark bit per record slot
 	preBalance                                func()   // tests only: runs before the balance step
 	Store
-	nodeTables     *NodeTables
-	t              *Tables
-	scanner        ExtScanner
-	src            []byte
-	scanProv       ScanProvider // bound for the length of one parse (api.go ParseWithScan); nil walks the automaton
-	nodes          []stackNode
-	free           []int32
-	linkPool       []linkOverflow
-	linkFree       []int32
-	heads          []stackHead
-	slices         []stackSlice
-	iters          []stackIter
-	bufs           [][]Handle
-	trailing       []Handle
-	trail2         []Handle
-	scratch        []Handle
+	nodeTables *NodeTables
+	t          *Tables
+	scanner    ExtScanner
+	src        []byte
+	scanProv   ScanProvider // bound for the length of one parse (api.go ParseWithScan); nil walks the automaton
+	nodes      []stackNode
+	free       []int32
+	linkPool   []linkOverflow
+	linkFree   []int32
+	heads      []stackHead
+	slices     []stackSlice
+	iters      []stackIter
+	bufs       [][]Handle
+	trailing   []Handle
+	trail2     []Handle
+	scratch    []Handle
 
 	// recovery scratch (recover.go)
 	recSlices []stackSlice

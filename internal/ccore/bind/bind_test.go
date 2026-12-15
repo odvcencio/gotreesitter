@@ -89,6 +89,39 @@ func TestNewRefusesBadTables(t *testing.T) {
 	}
 }
 
+func TestNewFuncScannerRejectsNilCallbacks(t *testing.T) {
+	scan := func([]byte, int, uint32, uint32, []byte, []bool, []byte, *ccore.ExtScan) bool { return true }
+	scanIncluded := func([]byte, ccore.ScannerCursor, []byte, []bool, []byte, *ccore.ExtScan) bool { return true }
+	closeFn := func() {}
+
+	cases := []struct {
+		name string
+		fn   func()
+	}{
+		{"NewFuncScanner nil scan", func() { NewFuncScanner(nil, closeFn) }},
+		{"NewFuncScanner nil close", func() { NewFuncScanner(scan, nil) }},
+		{"NewFuncScanner nil both", func() { NewFuncScanner(nil, nil) }},
+		{"NewRangedFuncScanner nil scan", func() { NewRangedFuncScanner(nil, scanIncluded, closeFn) }},
+		{"NewRangedFuncScanner nil scanIncluded", func() { NewRangedFuncScanner(scan, nil, closeFn) }},
+		{"NewRangedFuncScanner nil close", func() { NewRangedFuncScanner(scan, scanIncluded, nil) }},
+		{"NewRangedFuncScanner nil all", func() { NewRangedFuncScanner(nil, nil, nil) }},
+	}
+	for _, tc := range cases {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("%s: did not panic on nil callback", tc.name)
+				}
+			}()
+			tc.fn()
+		}()
+	}
+
+	// Non-nil callbacks are accepted.
+	_ = NewFuncScanner(scan, closeFn)
+	_ = NewRangedFuncScanner(scan, scanIncluded, closeFn)
+}
+
 func TestFuncScanner(t *testing.T) {
 	closed := false
 	var s ccore.ExtScanner = NewFuncScanner(

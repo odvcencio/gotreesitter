@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"math"
 	"runtime"
 	"slices"
 )
@@ -110,6 +111,9 @@ func (p *Parser) ParseWith(src []byte, old *Tree) (rt *Tree, rstop string) {
 // and must read the bytes of src. A nil provider is ParseWith. The binding is
 // cleared when the call returns.
 func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tree, rstop string) {
+	if uint64(len(src)) > math.MaxUint32 {
+		return nil, "source too large"
+	}
 	p.scanProv = prov
 	p.scannedBuiltinEnd = false
 	p.acceptedNonEOF = false

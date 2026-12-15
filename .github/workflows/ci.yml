@@ -574,7 +574,7 @@ jobs:
             package_filter: '/wasm/runtime$'
             test_filter: ''
           - name: scanner
-            package_filter: '/internal/scanner$'
+            package_filter: '/internal/(scanner|scanmode)$'
             test_filter: ''
           - name: ccore
             package_filter: '/internal/ccore$'
@@ -589,7 +589,7 @@ jobs:
             package_filter: '/internal/ccore/bind/bindall$'
             test_filter: ''
           - name: ccore-certgen
-            package_filter: '/internal/ccore/certgen$'
+            package_filter: '/internal/ccore/(certgen|certified)$'
             test_filter: ''
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -521,3 +521,40 @@ func TestHostExternalScannerBridgeZeroAllocsAndIdentity(t *testing.T) {
 		t.Fatalf("CcoreTestInnermostScanner(Python adapted) mismatch: got %T, want %T", innermostPy, py.ExternalScanner)
 	}
 }
+
+// TestTokenFullFieldLayoutParity compares the full field layout (including
+// unexported fields such as lexerLookaheadEndByte, missingStackRef,
+// lexerSkippedPrefixStart and lexFlags) of the public gts.Token facade type
+// against engine.Token, since the two types are aliased via unsafe.Pointer.
+func TestTokenFullFieldLayoutParity(t *testing.T) {
+	pub := reflect.TypeOf(gts.Token{})
+	eng := reflect.TypeOf(engine.Token{})
+
+	if pub.Size() != eng.Size() {
+		t.Errorf("Token Size: gts=%d engine=%d", pub.Size(), eng.Size())
+	}
+	if pub.Align() != eng.Align() {
+		t.Errorf("Token Align: gts=%d engine=%d", pub.Align(), eng.Align())
+	}
+	if pub.NumField() != eng.NumField() {
+		t.Errorf("Token NumField: gts=%d engine=%d", pub.NumField(), eng.NumField())
+	}
+
+	n := pub.NumField()
+	if eng.NumField() < n {
+		n = eng.NumField()
+	}
+	for i := 0; i < n; i++ {
+		pf := pub.Field(i)
+		ef := eng.Field(i)
+		if pf.Offset != ef.Offset {
+			t.Errorf("Token field %d (%q vs %q): Offset gts=%d engine=%d", i, pf.Name, ef.Name, pf.Offset, ef.Offset)
+		}
+		if pf.Type.Size() != ef.Type.Size() {
+			t.Errorf("Token field %d (%q vs %q): Type.Size gts=%d engine=%d", i, pf.Name, ef.Name, pf.Type.Size(), ef.Type.Size())
+		}
+		if pf.Type.Align() != ef.Type.Align() {
+			t.Errorf("Token field %d (%q vs %q): Type.Align gts=%d engine=%d", i, pf.Name, ef.Name, pf.Type.Align(), ef.Type.Align())
+		}
+	}
+}
