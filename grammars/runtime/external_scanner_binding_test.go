@@ -4,6 +4,7 @@ package grammarruntime
 
 import (
 	"slices"
+	"sync"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -260,6 +261,56 @@ func TestExternalBindingLengthMismatchBindsMin(t *testing.T) {
 	ett2 := bindExternalScannerSymbolNames(lang2, []string{"a", "b"}, func(int, gotreesitter.Symbol) {})
 	if got, want := ett2, []int{0, 1, -1, -1}; !slices.Equal(got, want) {
 		t.Fatalf("externals-longer externalToToken = %v, want %v", got, want)
+	}
+}
+
+// TestExternalBindingLengthMismatchTotalAndCaptureRace verifies the dedicated
+// length-mismatch counter (kept separate from the name-drift counter) and that
+// concurrent drift recording / capture toggling is race-free under -race.
+func TestExternalBindingLengthMismatchTotalAndCaptureRace(t *testing.T) {
+	lang := externalBindingTestLanguage("a")
+	lenBefore := externalBindingLengthMismatchTotal()
+	driftBefore := externalBindingDriftTotal()
+	bindExternalScannerSymbolNames(lang, []string{"a", "b", "c"}, func(int, gotreesitter.Symbol) {})
+	bindExternalScannerSymbolNames(lang, []string{"a"}, func(int, gotreesitter.Symbol) {})
+	if got := externalBindingLengthMismatchTotal() - lenBefore; got != 1 {
+		t.Fatalf("length-mismatch delta = %d, want 1", got)
+	}
+	if got := externalBindingDriftTotal() - driftBefore; got != 0 {
+		t.Fatalf("drift delta from length mismatch = %d, want 0 (length mismatches must not mix into drift total)", got)
+	}
+	const workers = 8
+	const perWorker = 100
+	driftBeforeConcurrent := externalBindingDriftTotal()
+	lenBeforeConcurrent := externalBindingLengthMismatchTotal()
+	externalBindingDriftBeginCapture()
+	t.Cleanup(func() { externalBindingDriftEndCapture() })
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < perWorker; i++ {
+				noteExternalBindingDrift(i, "got", "want")
+				noteExternalBindingLengthMismatch(2, 1, 1)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			externalBindingDriftBeginCapture()
+			_ = externalBindingDriftEndCapture()
+		}
+	}()
+	wg.Wait()
+	_ = externalBindingDriftEndCapture()
+	if got, want := externalBindingDriftTotal()-driftBeforeConcurrent, workers*perWorker; got != want {
+		t.Fatalf("concurrent drift delta = %d, want %d", got, want)
+	}
+	if got, want := externalBindingLengthMismatchTotal()-lenBeforeConcurrent, int64(workers*perWorker); got != want {
+		t.Fatalf("concurrent length-mismatch delta = %d, want %d", got, want)
 	}
 }
 

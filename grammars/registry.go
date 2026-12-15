@@ -542,8 +542,16 @@ func detectLanguageLocked(filename string) *LangEntry {
 	}
 
 	// 3. Linguist extended extensions (e.g., ".mk" for make, ".rake" for ruby).
-	ext := strings.ToLower(path.Ext(filename))
-	if ext != "" {
+	// Check the collected suffixes longest-first so multi-dot entries
+	// (e.g. ".blade.php", ".app.src", ".erb.deface") are reachable, not
+	// just the final component.
+	if nsuf > 0 {
+		for i := nsuf - 1; i >= 0; i-- {
+			if grammarName, ok := linguistExtensions[strings.ToLower(suffixes[i])]; ok {
+				return lookupByName(grammarName)
+			}
+		}
+	} else if ext := strings.ToLower(path.Ext(filename)); ext != "" {
 		if grammarName, ok := linguistExtensions[ext]; ok {
 			return lookupByName(grammarName)
 		}
@@ -565,10 +573,10 @@ func DetectLanguageByShebang(firstLine string) *LangEntry {
 	registryMu.RLock()
 	defer registryMu.RUnlock()
 
-	// 1. Registry shebangs (exact prefix match).
+	// 1. Registry shebangs (boundary-checked prefix match).
 	for i := range registry {
 		for _, shebang := range registry[i].Shebangs {
-			if strings.HasPrefix(firstLine, shebang) {
+			if shebangPrefixMatches(firstLine, shebang) {
 				return registry[i]
 			}
 		}
@@ -583,6 +591,30 @@ func DetectLanguageByShebang(firstLine string) *LangEntry {
 	}
 
 	return nil
+}
+
+// shebangPrefixMatches reports whether firstLine matches the registry
+// shebang at a token boundary: a plain prefix match that either consumes
+// the whole line, ends with a space, tab or slash in the shebang itself,
+// or is followed by whitespace in firstLine. This prevents
+// "#!/usr/bin/env python" from prefix-matching "#!/usr/bin/env python3"
+// when a more specific entry or interpreter exists.
+func shebangPrefixMatches(firstLine, shebang string) bool {
+	if shebang == "" || !strings.HasPrefix(firstLine, shebang) {
+		return false
+	}
+	if len(firstLine) == len(shebang) {
+		return true
+	}
+	switch shebang[len(shebang)-1] {
+	case ' ', '\t', '/':
+		return true
+	}
+	switch firstLine[len(shebang)] {
+	case ' ', '\t', '\r', '\n':
+		return true
+	}
+	return false
 }
 
 // extractInterpreter parses a shebang line and returns the interpreter name.
