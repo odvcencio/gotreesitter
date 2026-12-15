@@ -1,19 +1,5 @@
 const BlobRuntimeVersion uint32 = 2
 const DefaultBlobGeneratorVersion = "gotreesitter"
-const FactAll = FactDefinitions | FactCalls | FactHeritage | FactImports
-const FactCallArguments
-const FactCalls
-const FactConstructorCalls
-const FactDeclarations
-const FactDefinitions FactKind = 1 << iota
-const FactHeritage
-const FactImports
-const FactSignatures
-const ImportExtractAmbiguous ImportExtractStatus = "ambiguous"
-const ImportExtractFallbackToTree ImportExtractStatus = "fallback_to_tree"
-const ImportExtractOK ImportExtractStatus = "ok"
-const ImportExtractScannerError ImportExtractStatus = "scanner_error"
-const ImportExtractUnsupportedConstruct ImportExtractStatus = "unsupported_construct"
 const InputEncodingUTF16 InputEncoding = 1
 const InputEncodingUTF8 InputEncoding = 0
 const MinCompatibleLanguageVersion uint32 = 13
@@ -74,10 +60,6 @@ func *ExternalLexer.SetResultSymbol(sym Symbol)
 func *ExternalSymbolResolver.ByIndex(idx int) (Symbol, bool)
 func *ExternalSymbolResolver.ByName(name string) (Symbol, bool)
 func *ExternalSymbolResolver.Count() int
-func *FactProgram.Extract(tree *Tree) FactSet
-func *FactProgram.ExtractBound(tree *BoundTree) FactSet
-func *FactProgram.ExtractInto(tree *Tree, dst *FactSet)
-func *FactProgram.Kinds() FactKind
 func *Highlighter.Highlight(source []byte) []HighlightRange
 func *Highlighter.HighlightIncremental(source []byte, oldTree *Tree) ([]HighlightRange, *Tree)
 func *Highlighter.HighlightIncrementalStrict(source []byte, oldTree *Tree) ([]HighlightRange, *Tree, error)
@@ -276,7 +258,6 @@ func *Tree.DescendantForUTF16Range(startCodeUnit uint32, endCodeUnit uint32) *No
 func *Tree.Edit(edit InputEdit)
 func *Tree.EditUTF16(edit UTF16Edit, newSource []uint16) bool
 func *Tree.Edits() []InputEdit
-func *Tree.EnclosingDefinition(byteOffset uint32) (DefinitionSpan, bool)
 func *Tree.InputEditForUTF16(edit UTF16Edit, newSource []uint16) (InputEdit, bool)
 func *Tree.Language() *Language
 func *Tree.NamedDescendantForUTF16Range(startCodeUnit uint32, endCodeUnit uint32) *Node
@@ -323,20 +304,6 @@ func *TreeCursor.GotoPrevNamedSibling() bool
 func *TreeCursor.GotoPrevSibling() bool
 func *TreeCursor.Reset(node *Node)
 func *TreeCursor.ResetTree(tree *Tree)
-func *coreFactWalk.EnterNode(id coreFactID)
-func *coreFactWalk.Lang() string
-func *coreFactWalk.LeaveNode()
-func *coreFactWalk.NodeChild(id coreFactID, i int) coreFactID
-func *coreFactWalk.NodeChildCount(id coreFactID) int
-func *coreFactWalk.NodeEndByte(id coreFactID) uint32
-func *coreFactWalk.NodeField(id coreFactID, i int) uint16
-func *coreFactWalk.NodeMissing(id coreFactID) bool
-func *coreFactWalk.NodeNamed(id coreFactID) bool
-func *coreFactWalk.NodeParent(id coreFactID) coreFactID
-func *coreFactWalk.NodeStartByte(id coreFactID) uint32
-func *coreFactWalk.NodeSymbol(id coreFactID) uint16
-func *coreFactWalk.NodeText(id coreFactID, source []byte) string
-func *coreFactWalk.NodeTypeName(id coreFactID) string
 func *coreScanTokenSourceAdapter.Close()
 func *coreScanTokenSourceAdapter.Next() Token
 func *coreScanTokenSourceAdapter.RebuildTokenSource(source []byte, lang *Language) (TokenSource, error)
@@ -350,16 +317,9 @@ func Bind(tree *Tree) *BoundTree
 func DecodeLargeStateGotosTrailer(r *bytes.Reader) (map[uint64]StateID, error)
 func DecodeUTF16Bytes(source []byte, order UTF16ByteOrder) ([]uint16, error)
 func DiffChangedRanges(oldTree *Tree, newTree *Tree) []Range
-func EnclosingDefinition(tree *Tree, byteOffset uint32) (DefinitionSpan, bool)
 func EncodeLanguageBlob(lang *Language) ([]byte, error)
 func EncodeLanguageBlobWithGenerator(lang *Language, generatorVersion string) ([]byte, error)
 func EncodeLargeStateGotosTrailer(m map[uint64]StateID) ([]byte, error)
-func ExtractCalls(tree *Tree) []CallRef
-func ExtractDefinitionSpans(tree *Tree) []DefinitionSpan
-func ExtractHeritage(tree *Tree) []HeritageRef
-func ExtractImports(tree *Tree) []ImportRef
-func ExtractImportsFromSource(lang *Language, source []byte) []ImportRef
-func ExtractImportsFromSourceWithReport(lang *Language, source []byte) ImportExtractResult
 func IncludedRangesForUTF16(source []uint16, ranges []UTF16Range) ([]Range, bool)
 func IncludedRangesForUTF16Bytes(source []byte, order UTF16ByteOrder, ranges []UTF16Range) ([]Range, error)
 func InferGeneratedRepeatAuxMetadata(lang *Language)
@@ -368,8 +328,6 @@ func LexMode.AfterWhitespaceLexStateIndex() uint32
 func LexMode.LexStateIndex() uint32
 func LoadLanguage(data []byte) (*Language, error)
 func NewExternalSymbolResolver(lang *Language) *ExternalSymbolResolver
-func NewFactProgram(lang *Language, kinds FactKind) (*FactProgram, error)
-func NewFactProgramWithOptions(lang *Language, kinds FactKind, opts ...FactProgramOption) (*FactProgram, error)
 func NewHighlighter(lang *Language, highlightQuery string, opts ...HighlighterOption) (*Highlighter, error)
 func NewInjectionParser() *InjectionParser
 func NewLexer(states []LexState, source []byte) *Lexer
@@ -405,8 +363,6 @@ func UnwrapLanguageBlobEnvelope(data []byte) (compressed []byte, expectsTrailer 
 func UnwrapLanguageBlobVersionHeader(data []byte) (payload []byte, info LanguageBlobInfo, err error)
 func ValidateQueryPatterns(lang *Language, q *Query) []PatternIssue
 func Walk(node *Node, fn func(node *Node, depth int) WalkAction)
-func WithCallArgumentRules(rules []CallArgumentRule) FactProgramOption
-func WithDeclarationRules(rules []DeclarationRule) FactProgramOption
 func WithHighlighterTimeoutMicros(timeoutMicros uint64) HighlighterOption
 func WithOldTree(oldTree *Tree) ParseOption
 func WithOutlineMatchLimit(limit uint32) OutlinerOption
@@ -418,7 +374,6 @@ func WithParserPoolMemoryBudgetBytes(bytes int64) ParserPoolOption
 func WithParserPoolParseWorkLimits(limits ParseWorkLimits) ParserPoolOption
 func WithParserPoolTimeoutMicros(timeoutMicros uint64) ParserPoolOption
 func WithProfiling() ParseOption
-func WithSignatureRules(rules []SignatureRule) FactProgramOption
 func WithStrictPatternValidation() QueryOption
 func WithTaggerTimeoutMicros(timeoutMicros uint64) TaggerOption
 func WithTaggerTokenSourceFactory(factory func(source []byte) TokenSource) TaggerOption
@@ -433,7 +388,6 @@ func engineExternalScanner.Scan(payload any, lexer *ExternalLexer, validSymbols 
 func engineExternalScanner.Serialize(payload any, b []byte) int
 func engineExternalScanner.UnwrapEngineScanner() engine.ExternalScanner
 func engineTokenSourceAdapter.Next() Token
-func factDefinitionKind.String() string
 func hostExternalScanner.Create() any
 func hostExternalScanner.Deserialize(payload any, b []byte)
 func hostExternalScanner.Destroy(payload any)
@@ -457,49 +411,19 @@ func hostTokenSource.SetParserState(state engine.StateID)
 func hostTokenSource.SkipToByte(offset uint32) engine.Token
 func hostTokenSource.SkipToByteWithPoint(offset uint32, pt engine.Point) engine.Token
 func hostTokenSource.SupportsIncrementalReuse() bool
-func publicFactReader.EnterNode(*Node)
-func publicFactReader.Lang() string
-func publicFactReader.LeaveNode()
-func publicFactReader.NodeChild(n *Node, i int) *Node
-func publicFactReader.NodeChildCount(n *Node) int
-func publicFactReader.NodeEndByte(n *Node) uint32
-func publicFactReader.NodeField(n *Node, i int) uint16
-func publicFactReader.NodeMissing(n *Node) bool
-func publicFactReader.NodeNamed(n *Node) bool
-func publicFactReader.NodeParent(n *Node) *Node
-func publicFactReader.NodeStartByte(n *Node) uint32
-func publicFactReader.NodeSymbol(n *Node) uint16
-func publicFactReader.NodeText(n *Node, s []byte) string
-func publicFactReader.NodeTypeName(n *Node) string
 type BoundTree struct { raw engine.BoundTree }
 type ByteSkippableTokenSource interface { TokenSource SkipToByte(offset uint32) Token }
-type CallArgumentFact = syntaxfacts.CallArgumentFact
-type CallArgumentRule = syntaxfacts.CallArgumentRule
-type CallRef struct { Lang string Kind string Name string Receiver string NodeType string StartByte uint32 EndByte uint32 NameStartByte uint32 NameEndByte uint32 }
-type ContainerRule = declarationfacts.ContainerRule
-type DeclarationFact = declarationfacts.Fact
-type DeclarationRule = declarationfacts.Rule
-type DefinitionSpan struct { Lang string Kind string Name string NodeType string StartByte uint32 EndByte uint32 NameStartByte uint32 NameEndByte uint32 }
-type ExpressionKindRule = syntaxfacts.ExpressionKindRule
 type ExternalLexer struct { raw scanner.Lexer }
 type ExternalScanner interface { Create() any Deserialize(payload any, buf []byte) Destroy(payload any) Scan(payload any, lexer *ExternalLexer, validSymbols []bool) bool Serialize(payload any, buf []byte) int }
 type ExternalScannerState struct { Data []byte }
 type ExternalSymbolResolver struct { raw engine.ExternalSymbolResolver }
-type FactKind uint8
-type FactProgram struct { language *Language kinds FactKind code []factInstruction fields factProgramFields importer factImporter hasOperations bool declarations *declarationfacts.Program signatures *syntaxfacts.Signatures arguments *syntaxfacts.Arguments }
-type FactProgramOption func(*FactProgram)
-type FactSet struct { Definitions []DefinitionSpan Calls []CallRef Heritage []HeritageRef Imports []ImportRef Declarations []DeclarationFact `json:",omitempty"` Signatures []SignatureFact `json:",omitempty"` CallArguments []CallArgumentFact `json:",omitempty"` }
 type FieldID uint16
 type FieldMapEntry struct { FieldID FieldID ChildIndex uint8 Inherited bool }
-type HeritageRef struct { Lang string Kind string Name string Parent string NodeType string StartByte uint32 EndByte uint32 ParentStartByte uint32 ParentEndByte uint32 ParentNodeType string `json:",omitempty"` }
 type HighlightRange struct { StartByte uint32 EndByte uint32 Capture string PatternIndex int }
 type Highlighter struct { raw engine.Highlighter }
 type HighlighterInjectionResolver func(languageHint string) (lang *Language, highlightQuery string, tokenSourceFactory func(source []byte) TokenSource, ok bool)
 type HighlighterInjectionSpec struct { Query string ResolveLanguage HighlighterInjectionResolver }
 type HighlighterOption func(*Highlighter)
-type ImportExtractResult struct { Imports []ImportRef Status ImportExtractStatus Reason string FallbackRecommended bool }
-type ImportExtractStatus string
-type ImportRef struct { Lang string Kind string Path string From string Name string Alias string Static bool Wildcard bool Relative int StartByte uint32 EndByte uint32 }
 type IncrementalParseProfile struct { ReuseCursorNanos int64 ReparseNanos int64 ReusedSubtrees uint64 ReusedBytes uint64 NewNodesAllocated uint64 ReuseUnsupported bool ReuseUnsupportedReason string OldTreeReuseRoute bool MaxStacksSeen int StopReason ParseStopReason TokensConsumed uint64 LastTokenEndByte uint32 ExpectedEOFByte uint32 ArenaBytesAllocated int64 SingleStackTokens uint64 MultiStackTokens uint64 }
 type IncrementalReuseTokenSource interface { TokenSource SupportsIncrementalReuse() bool }
 type Injection struct { Language string Tree *Tree Ranges []Range Node *Node }
@@ -515,15 +439,12 @@ type LexState struct { AcceptToken Symbol AcceptPriority int16 Skip bool AcceptE
 type LexTransition struct { Lo rune Hi rune NextState int Skip bool }
 type Lexer struct { raw engine.Lexer }
 type LookaheadIterator struct { raw engine.LookaheadIterator }
-type ModifierFact = syntaxfacts.ModifierFact
 type Node struct { raw engine.Node }
 type OutlineOwnerRule struct { NodeType string OwnerField string Unwrap []string NameTypes []string }
 type OutlineReport struct { Symbols int OmittedNoName int OmittedDuplicate int OmittedNameConflict int OmittedConflict int OmittedOverlap int OmittedInvalidNameRange int OmittedMultipleDefinitions int OwnerRuleMisses int DeclineReason string Truncated bool TreeHasError bool }
 type OutlineSymbol struct { Kind string Name string NodeType string Range Range NameRange Range Owner string Children []OutlineSymbol }
 type Outliner struct { raw engine.Outliner }
 type OutlinerOption func(*Outliner)
-type ParameterFact = syntaxfacts.ParameterFact
-type ParameterRule = syntaxfacts.ParameterRule
 type ParseAction struct { Type ParseActionType State StateID Symbol Symbol ChildCount uint8 DynamicPrecedence int16 ProductionID uint16 Extra bool ExtraChain bool Repetition bool }
 type ParseActionEntry struct { Reusable bool Actions []ParseAction }
 type ParseActionType uint8
@@ -555,8 +476,6 @@ type QueryPropertyPredicate struct { Property string Capture string Positive boo
 type QueryStep struct { raw engine.QueryStep }
 type Range struct { StartByte uint32 EndByte uint32 StartPoint Point EndPoint Point }
 type Rewriter struct { raw engine.Rewriter }
-type SignatureFact = syntaxfacts.SignatureFact
-type SignatureRule = syntaxfacts.SignatureRule
 type StateID uint32
 type Symbol uint16
 type SymbolMetadata struct { Name string Visible bool Named bool Supertype bool GeneratedRepeatAux bool }
@@ -569,7 +488,6 @@ type TokenSourceFactory func(source []byte) (TokenSource, error)
 type TokenSourceRebuilder interface { RebuildTokenSource(source []byte, lang *Language) (TokenSource, error) }
 type Tree struct { raw engine.Tree }
 type TreeCursor struct { raw engine.TreeCursor }
-type TypeNameRule = declarationfacts.TypeNameRule
 type UTF16ByteOrder uint8
 type UTF16Edit struct { StartCodeUnit uint32 OldEndCodeUnit uint32 NewEndCodeUnit uint32 }
 type UTF16HighlightRange struct { StartCodeUnit uint32 EndCodeUnit uint32 StartPoint Point EndPoint Point Capture string PatternIndex int }

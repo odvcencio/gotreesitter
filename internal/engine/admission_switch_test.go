@@ -9273,104 +9273,6 @@ func helper(a, b int) int { return a + b }
 		}
 		defer eager.Release()
 
-		allKinds := gts.FactAll | gts.FactDeclarations | gts.FactSignatures | gts.FactCallArguments
-		prog, err := gts.NewFactProgramWithOptions(lang, allKinds,
-			gts.WithDeclarationRules(grammars.DeclarationRules(*entry)),
-			gts.WithSignatureRules(grammars.SignatureRules(*entry)),
-			gts.WithCallArgumentRules(grammars.CallArgumentRules(*entry)),
-		)
-		if err != nil {
-			t.Fatalf("NewFactProgramWithOptions: %v", err)
-		}
-		importsOnlyProg, err := gts.NewFactProgram(lang, gts.FactImports)
-		if err != nil {
-			t.Fatalf("NewFactProgram imports: %v", err)
-		}
-
-		// Cold + repeated FactProgram checks.
-		wantFacts := prog.Extract(eager)
-		if len(wantFacts.Definitions) == 0 || len(wantFacts.Calls) == 0 || len(wantFacts.Imports) == 0 ||
-			len(wantFacts.Declarations) == 0 || len(wantFacts.Signatures) == 0 || len(wantFacts.CallArguments) == 0 {
-			t.Fatalf("expected non-empty rich Go facts: %+v", wantFacts)
-		}
-		for pass := 0; pass < 2; pass++ {
-			var got gts.FactSet
-			assertZeroNewHeaders(t, fmt.Sprintf("go FactProgram.Extract pass %d", pass), tree, func() {
-				got = prog.Extract(tree)
-			})
-			if !reflect.DeepEqual(got, wantFacts) {
-				t.Fatalf("FactProgram.Extract pass %d diff:\ngot:  %+v\nwant: %+v", pass, got, wantFacts)
-			}
-			var into gts.FactSet
-			assertZeroNewHeaders(t, fmt.Sprintf("go FactProgram.ExtractInto pass %d", pass), tree, func() {
-				prog.ExtractInto(tree, &into)
-			})
-			if !reflect.DeepEqual(into, wantFacts) {
-				t.Fatalf("FactProgram.ExtractInto pass %d diff:\ngot:  %+v\nwant: %+v", pass, into, wantFacts)
-			}
-			var bound gts.FactSet
-			assertZeroNewHeaders(t, fmt.Sprintf("go FactProgram.ExtractBound pass %d", pass), tree, func() {
-				bound = prog.ExtractBound(gts.Bind(tree))
-			})
-			if !reflect.DeepEqual(bound, wantFacts) {
-				t.Fatalf("FactProgram.ExtractBound pass %d diff", pass)
-			}
-			var impOnly gts.FactSet
-			assertZeroNewHeaders(t, fmt.Sprintf("go FactProgram(FactImports) pass %d", pass), tree, func() {
-				impOnly = importsOnlyProg.Extract(tree)
-			})
-			if !reflect.DeepEqual(impOnly, importsOnlyProg.Extract(eager)) {
-				t.Fatalf("FactProgram(FactImports) pass %d diff", pass)
-			}
-		}
-
-		// Understanding helpers (cold + repeated).
-		wantDefs := gts.ExtractDefinitionSpans(eager)
-		wantCalls := gts.ExtractCalls(eager)
-		wantHeritage := gts.ExtractHeritage(eager)
-		wantImports := gts.ExtractImports(eager)
-		for pass := 0; pass < 2; pass++ {
-			var defs []gts.DefinitionSpan
-			assertZeroNewHeaders(t, fmt.Sprintf("go ExtractDefinitionSpans pass %d", pass), tree, func() {
-				defs = gts.ExtractDefinitionSpans(tree)
-			})
-			if !reflect.DeepEqual(defs, wantDefs) {
-				t.Fatalf("ExtractDefinitionSpans diff:\ngot:  %+v\nwant: %+v", defs, wantDefs)
-			}
-			var calls []gts.CallRef
-			assertZeroNewHeaders(t, fmt.Sprintf("go ExtractCalls pass %d", pass), tree, func() {
-				calls = gts.ExtractCalls(tree)
-			})
-			if !reflect.DeepEqual(calls, wantCalls) {
-				t.Fatalf("ExtractCalls diff:\ngot:  %+v\nwant: %+v", calls, wantCalls)
-			}
-			var heritage []gts.HeritageRef
-			assertZeroNewHeaders(t, fmt.Sprintf("go ExtractHeritage pass %d", pass), tree, func() {
-				heritage = gts.ExtractHeritage(tree)
-			})
-			if !reflect.DeepEqual(heritage, wantHeritage) {
-				t.Fatalf("ExtractHeritage diff:\ngot:  %+v\nwant: %+v", heritage, wantHeritage)
-			}
-			var imports []gts.ImportRef
-			assertZeroNewHeaders(t, fmt.Sprintf("go ExtractImports pass %d", pass), tree, func() {
-				imports = gts.ExtractImports(tree)
-			})
-			if !reflect.DeepEqual(imports, wantImports) {
-				t.Fatalf("ExtractImports diff:\ngot:  %+v\nwant: %+v", imports, wantImports)
-			}
-			for _, off := range []uint32{0, uint32(bytes.Index(src, []byte("fmt.Println"))), uint32(bytes.Index(src, []byte("return a + b"))), uint32(len(src)), uint32(len(src) + 5)} {
-				wantEnc, wantOK := gts.EnclosingDefinition(eager, off)
-				var gotEnc gts.DefinitionSpan
-				var gotOK bool
-				assertZeroNewHeaders(t, fmt.Sprintf("go EnclosingDefinition(%d) pass %d", off, pass), tree, func() {
-					gotEnc, gotOK = gts.EnclosingDefinition(tree, off)
-				})
-				if gotOK != wantOK || gotEnc != wantEnc {
-					t.Fatalf("EnclosingDefinition(%d) diff: got=(%+v,%v) want=(%+v,%v)", off, gotEnc, gotOK, wantEnc, wantOK)
-				}
-			}
-		}
-
 		// Tagger: standard tags query, ancestor predicates, directives, nil vs empty slice, empty name fallback.
 		tagsQuery := grammars.ResolveTagsQuery(*entry)
 		tagger, err := gts.NewTagger(lang, tagsQuery)
@@ -9585,39 +9487,6 @@ class Child extends Base<string> implements Root, Sub {
 		eager := CcoreTestEager(tree)
 		defer eager.Release()
 
-		kinds := gts.FactAll | gts.FactDeclarations | gts.FactSignatures | gts.FactCallArguments | gts.FactConstructorCalls
-		prog, err := gts.NewFactProgramWithOptions(lang, kinds,
-			gts.WithDeclarationRules(grammars.DeclarationRules(*entry)),
-			gts.WithSignatureRules(grammars.SignatureRules(*entry)),
-			gts.WithCallArgumentRules(grammars.CallArgumentRules(*entry)),
-		)
-		if err != nil {
-			t.Fatalf("NewFactProgramWithOptions ts: %v", err)
-		}
-		wantFacts := prog.Extract(eager)
-		var gotFacts gts.FactSet
-		assertZeroNewHeaders(t, "ts FactProgram.Extract", tree, func() {
-			gotFacts = prog.Extract(tree)
-		})
-		if !reflect.DeepEqual(gotFacts, wantFacts) {
-			t.Fatalf("ts FactProgram diff:\ngot:  %+v\nwant: %+v", gotFacts, wantFacts)
-		}
-
-		wantDefs := gts.ExtractDefinitionSpans(eager)
-		wantCalls := gts.ExtractCalls(eager)
-		wantHer := gts.ExtractHeritage(eager)
-		var gotDefs []gts.DefinitionSpan
-		var gotCalls []gts.CallRef
-		var gotHer []gts.HeritageRef
-		assertZeroNewHeaders(t, "ts Understanding", tree, func() {
-			gotDefs = gts.ExtractDefinitionSpans(tree)
-			gotCalls = gts.ExtractCalls(tree)
-			gotHer = gts.ExtractHeritage(tree)
-		})
-		if !reflect.DeepEqual(gotDefs, wantDefs) || !reflect.DeepEqual(gotCalls, wantCalls) || !reflect.DeepEqual(gotHer, wantHer) {
-			t.Fatalf("ts Understanding diff:\ndefs=%v calls=%v her=%v", reflect.DeepEqual(gotDefs, wantDefs), reflect.DeepEqual(gotCalls, wantCalls), reflect.DeepEqual(gotHer, wantHer))
-		}
-
 		if tq := grammars.ResolveTagsQuery(*entry); tq != "" {
 			tagger, err := gts.NewTagger(lang, tq)
 			if err != nil {
@@ -9651,103 +9520,6 @@ class Child extends Base<string> implements Root, Sub {
 		}
 	})
 
-	t.Run("python_java_starlark", func(t *testing.T) {
-		cases := []struct {
-			lang string
-			src  []byte
-		}{
-			{
-				lang: "python",
-				src: []byte(`import os, sys as s
-from .pkg.mod import (
-    alpha as a,
-    beta,
-)
-
-class Child(Base1, pkg.Base2, metaclass=Meta):
-    def run(self, x):
-        return helper(x)
-`),
-			},
-			{
-				lang: "java",
-				src: []byte(`package com.example.app;
-
-import java.util.List;
-import static java.lang.Math.max;
-import java.io.*;
-
-public class Service extends /* base */ BaseService implements /* api */ AutoCloseable, Runnable {
-    public Service() {}
-    public void run() {
-        max(1, 2);
-    }
-}
-interface Api extends BaseApi {}
-record Pair(int a, int b) implements Comparable {}
-enum Mode implements Runnable { FAST, SAFE; public void run() {} }
-`),
-			},
-			{
-				lang: "starlark",
-				src: []byte(`  load("//rules:defs.bzl", "my_rule", alias_fn = "other_fn")
-
-def build(name):
-    my_rule(name = name)
-`),
-			},
-		}
-		for _, tc := range cases {
-			t.Run(tc.lang, func(t *testing.T) {
-				entry, lang, tree := parseEntryForDirectCoreTest(t, tc.lang, tc.src)
-				defer tree.Release()
-				eager := CcoreTestEager(tree)
-				defer eager.Release()
-
-				prog, err := gts.NewFactProgramWithOptions(lang, gts.FactAll|gts.FactDeclarations|gts.FactSignatures|gts.FactCallArguments,
-					gts.WithDeclarationRules(grammars.DeclarationRules(*entry)),
-					gts.WithSignatureRules(grammars.SignatureRules(*entry)),
-					gts.WithCallArgumentRules(grammars.CallArgumentRules(*entry)),
-				)
-				if err != nil {
-					t.Fatalf("NewFactProgramWithOptions %s: %v", tc.lang, err)
-				}
-				wantFacts := prog.Extract(eager)
-				var gotFacts gts.FactSet
-				assertZeroNewHeaders(t, tc.lang+" FactProgram", tree, func() {
-					gotFacts = prog.Extract(tree)
-				})
-				if !reflect.DeepEqual(gotFacts, wantFacts) {
-					t.Fatalf("%s FactProgram diff:\ngot:  %+v\nwant: %+v", tc.lang, gotFacts, wantFacts)
-				}
-
-				wantImp := gts.ExtractImports(eager)
-				wantDefs := gts.ExtractDefinitionSpans(eager)
-				wantCalls := gts.ExtractCalls(eager)
-				wantHer := gts.ExtractHeritage(eager)
-				var gotImp []gts.ImportRef
-				var gotDefs []gts.DefinitionSpan
-				var gotCalls []gts.CallRef
-				var gotHer []gts.HeritageRef
-				assertZeroNewHeaders(t, tc.lang+" Imports+Understanding", tree, func() {
-					gotImp = gts.ExtractImports(tree)
-					gotDefs = gts.ExtractDefinitionSpans(tree)
-					gotCalls = gts.ExtractCalls(tree)
-					gotHer = gts.ExtractHeritage(tree)
-				})
-				if len(wantImp) == 0 {
-					t.Fatalf("%s expected non-empty imports", tc.lang)
-				}
-				if !reflect.DeepEqual(gotImp, wantImp) {
-					t.Fatalf("%s Imports diff:\ngot:  %+v\nwant: %+v", tc.lang, gotImp, wantImp)
-				}
-				if !reflect.DeepEqual(gotDefs, wantDefs) || !reflect.DeepEqual(gotCalls, wantCalls) || !reflect.DeepEqual(gotHer, wantHer) {
-					t.Fatalf("%s Understanding diff", tc.lang)
-				}
-			})
-		}
-	})
-
 	t.Run("stopped_and_edited_trees", func(t *testing.T) {
 		entry := grammars.DetectLanguageByName("go")
 		lang := entry.Language()
@@ -9762,10 +9534,6 @@ def build(name):
 		eagerStopped := CcoreTestEager(stopped)
 		defer eagerStopped.Release()
 
-		prog, err := gts.NewFactProgram(lang, gts.FactAll)
-		if err != nil {
-			t.Fatal(err)
-		}
 		outliner, err := gts.NewOutliner(lang, grammars.ResolveTagsQuery(*entry))
 		if err != nil {
 			t.Fatal(err)
@@ -9775,24 +9543,16 @@ def build(name):
 			t.Fatal(err)
 		}
 
-		wantStoppedFacts := prog.Extract(eagerStopped)
 		wantStoppedSyms, wantStoppedRep := outliner.OutlineTree(eagerStopped)
 		wantStoppedTags := tagger.TagTree(eagerStopped)
-		var gotStoppedFacts gts.FactSet
 		var gotStoppedSyms []gts.OutlineSymbol
 		var gotStoppedRep gts.OutlineReport
 		var gotStoppedTags []gts.Tag
 		assertZeroNewHeaders(t, "go stopped tree", stopped, func() {
-			gotStoppedFacts = prog.Extract(stopped)
 			gotStoppedSyms, gotStoppedRep = outliner.OutlineTree(stopped)
 			gotStoppedTags = tagger.TagTree(stopped)
-			_ = gts.ExtractDefinitionSpans(stopped)
-			_ = gts.ExtractCalls(stopped)
-			_ = gts.ExtractImports(stopped)
-			_, _ = gts.EnclosingDefinition(stopped, 0)
 		})
-		if !reflect.DeepEqual(gotStoppedFacts, wantStoppedFacts) ||
-			!reflect.DeepEqual(gotStoppedSyms, wantStoppedSyms) ||
+		if !reflect.DeepEqual(gotStoppedSyms, wantStoppedSyms) ||
 			gotStoppedRep != wantStoppedRep ||
 			!reflect.DeepEqual(gotStoppedTags, wantStoppedTags) {
 			t.Fatalf("stopped tree diff: rep got=%+v want=%+v", gotStoppedRep, wantStoppedRep)
@@ -9818,16 +9578,13 @@ def build(name):
 		eagerNext := CcoreTestEager(next)
 		defer eagerNext.Release()
 
-		wantNextFacts := prog.Extract(eagerNext)
 		wantNextSyms, wantNextRep := outliner.OutlineTree(eagerNext)
-		var gotNextFacts gts.FactSet
 		var gotNextSyms []gts.OutlineSymbol
 		var gotNextRep gts.OutlineReport
 		assertZeroNewHeaders(t, "go edited+reparsed tree", next, func() {
-			gotNextFacts = prog.Extract(next)
 			gotNextSyms, gotNextRep = outliner.OutlineTree(next)
 		})
-		if !reflect.DeepEqual(gotNextFacts, wantNextFacts) || !reflect.DeepEqual(gotNextSyms, wantNextSyms) || gotNextRep != wantNextRep {
+		if !reflect.DeepEqual(gotNextSyms, wantNextSyms) || gotNextRep != wantNextRep {
 			t.Fatalf("edited+reparsed tree diff")
 		}
 	})
@@ -9861,22 +9618,6 @@ def build(name):
 		overlayTree := gts.NewTree(tree.RootNode(), shiftedSrc, lang)
 		defer overlayTree.Release()
 
-		prog, err := gts.NewFactProgram(lang, gts.FactAll)
-		if err != nil {
-			t.Fatal(err)
-		}
-		facts := prog.Extract(overlayTree)
-		if len(facts.Definitions) != 1 || facts.Definitions[0].StartByte != origStart+3 {
-			t.Fatalf("overlay FactProgram got stale/wrong start: %+v (want %d)", facts.Definitions, origStart+3)
-		}
-		defs := gts.ExtractDefinitionSpans(overlayTree)
-		if len(defs) != 1 || defs[0].StartByte != origStart+3 {
-			t.Fatalf("overlay ExtractDefinitionSpans got %+v, want start %d", defs, origStart+3)
-		}
-		imps := gts.ExtractImports(overlayTree)
-		if len(imps) != 1 || imps[0].StartByte != 3 {
-			t.Fatalf("overlay ExtractImports got %+v, want start 3", imps)
-		}
 		tagger, err := gts.NewTagger(lang, grammars.ResolveTagsQuery(*entry))
 		if err != nil {
 			t.Fatal(err)
@@ -9904,10 +9645,6 @@ def build(name):
 		offsetTree := gts.NewTree(offsetRoot, paddedSrc, lang)
 		defer offsetTree.Release()
 
-		offFacts := prog.Extract(offsetTree)
-		if len(offFacts.Definitions) != 1 || offFacts.Definitions[0].StartByte != baseStart+byteOff {
-			t.Fatalf("offset FactProgram got %+v, want start %d", offFacts.Definitions, baseStart+byteOff)
-		}
 		offSyms, _ := outliner.OutlineTree(offsetTree)
 		if len(offSyms) != 1 || offSyms[0].Range.StartByte != baseStart+byteOff || offSyms[0].Range.StartPoint.Row < 2 {
 			t.Fatalf("offset Outliner got %+v", offSyms)
@@ -9920,7 +9657,7 @@ def build(name):
 
 	t.Run("wrapped_subtree", func(t *testing.T) {
 		src := []byte("package p\n\ntype Box struct {\n\tField int\n}\n\nfunc Work(x int) { _ = x }\n")
-		entry, lang, donor := parseEntryForDirectCoreTest(t, "go", src)
+		_, lang, donor := parseEntryForDirectCoreTest(t, "go", src)
 		defer donor.Release()
 		eagerDonor := CcoreTestEager(donor)
 		defer eagerDonor.Release()
@@ -9943,13 +9680,6 @@ def build(name):
 		eagerWrapped := gts.NewTree(eagerSub, src, lang)
 		defer eagerWrapped.Release()
 
-		prog, err := gts.NewFactProgramWithOptions(lang, gts.FactAll|gts.FactDeclarations|gts.FactSignatures,
-			gts.WithDeclarationRules(grammars.DeclarationRules(*entry)),
-			gts.WithSignatureRules(grammars.SignatureRules(*entry)),
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
 		ancQuery := `((type_spec name: (type_identifier) @name) @definition.type (#has-ancestor? @name "source_file") (#has-parent? @definition.type "type_declaration"))`
 		tagger, err := gts.NewTagger(lang, ancQuery)
 		if err != nil {
@@ -9960,35 +9690,21 @@ def build(name):
 			t.Fatal(err)
 		}
 
-		wantFacts := prog.Extract(eagerWrapped)
 		wantTags := tagger.TagTree(eagerWrapped)
 		wantSyms, wantRep := outliner.OutlineTree(eagerWrapped)
-		fieldOff := uint32(bytes.Index(src, []byte("Field")))
-		wantEnc, wantEncOK := gts.EnclosingDefinition(eagerWrapped, fieldOff)
 
-		var gotFacts gts.FactSet
 		var gotTags []gts.Tag
 		var gotSyms []gts.OutlineSymbol
 		var gotRep gts.OutlineReport
-		var gotEnc gts.DefinitionSpan
-		var gotEncOK bool
 		assertZeroNewHeaders(t, "wrapped subtree consumers", donor, func() {
-			gotFacts = prog.Extract(wrapped)
 			gotTags = tagger.TagTree(wrapped)
 			gotSyms, gotRep = outliner.OutlineTree(wrapped)
-			gotEnc, gotEncOK = gts.EnclosingDefinition(wrapped, fieldOff)
 		})
-		if !reflect.DeepEqual(gotFacts, wantFacts) {
-			t.Fatalf("wrapped FactProgram diff:\ngot:  %+v\nwant: %+v", gotFacts, wantFacts)
-		}
 		if !reflect.DeepEqual(gotTags, wantTags) || len(gotTags) != 1 {
 			t.Fatalf("wrapped Tagger diff: got=%+v want=%+v", gotTags, wantTags)
 		}
 		if !reflect.DeepEqual(gotSyms, wantSyms) || gotRep != wantRep || gotRep.Symbols != 1 {
 			t.Fatalf("wrapped Outliner diff: got=(%+v,%+v) want=(%+v,%+v)", gotSyms, gotRep, wantSyms, wantRep)
-		}
-		if gotEncOK != wantEncOK || gotEnc != wantEnc {
-			t.Fatalf("wrapped EnclosingDefinition diff: got=(%+v,%v) want=(%+v,%v)", gotEnc, gotEncOK, wantEnc, wantEncOK)
 		}
 	})
 
@@ -10077,219 +9793,6 @@ def build(name):
 		}
 	})
 
-	t.Run("fact_program_extract_into_clears_all_seven", func(t *testing.T) {
-		entry, lang, tree := parseEntryForDirectCoreTest(t, "go", []byte("package p\nfunc F() {}\n"))
-		defer tree.Release()
-		otherEntry := grammars.DetectLanguageByName("json")
-		otherLang := otherEntry.Language()
-		otherTree, err := gts.NewParser(otherLang).Parse([]byte(`{"a":1}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer otherTree.Release()
-
-		prog, err := gts.NewFactProgramWithOptions(lang, gts.FactAll|gts.FactDeclarations|gts.FactSignatures|gts.FactCallArguments,
-			gts.WithDeclarationRules(grammars.DeclarationRules(*entry)),
-			gts.WithSignatureRules(grammars.SignatureRules(*entry)),
-			gts.WithCallArgumentRules(grammars.CallArgumentRules(*entry)),
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-		seed := func() gts.FactSet {
-			return gts.FactSet{
-				Definitions:   []gts.DefinitionSpan{{Name: "d"}},
-				Calls:         []gts.CallRef{{Name: "c"}},
-				Heritage:      []gts.HeritageRef{{Name: "h"}},
-				Imports:       []gts.ImportRef{{Name: "i"}},
-				Declarations:  []gts.DeclarationFact{{Name: "dec"}},
-				Signatures:    []gts.SignatureFact{{Name: "sig"}},
-				CallArguments: []gts.CallArgumentFact{{Kind: "other"}},
-			}
-		}
-		for name, badTree := range map[string]*gts.Tree{
-			"nil":           nil,
-			"nil_root":      gts.NewTree(nil, nil, lang),
-			"lang_mismatch": otherTree,
-		} {
-			dst := seed()
-			prog.ExtractInto(badTree, &dst)
-			if len(dst.Definitions) != 0 || len(dst.Calls) != 0 || len(dst.Heritage) != 0 ||
-				len(dst.Imports) != 0 || len(dst.Declarations) != 0 || len(dst.Signatures) != 0 ||
-				len(dst.CallArguments) != 0 {
-				t.Fatalf("%s: ExtractInto did not clear all 7 slices: %+v", name, dst)
-			}
-		}
-	})
-
-	t.Run("wide_signature_linear_arena", func(t *testing.T) {
-		const paramCount = 250
-		var b strings.Builder
-		b.WriteString("package p\n\nfunc Wide(")
-		for i := 0; i < paramCount; i++ {
-			if i > 0 {
-				b.WriteString(", ")
-			}
-			fmt.Fprintf(&b, "p%d int", i)
-		}
-		b.WriteString(") int {\n\treturn Wide(")
-		for i := 0; i < paramCount; i++ {
-			if i > 0 {
-				b.WriteString(", ")
-			}
-			fmt.Fprintf(&b, "p%d", i)
-		}
-		b.WriteString(")\n}\n")
-		src := []byte(b.String())
-
-		entry, lang, tree := parseEntryForDirectCoreTest(t, "go", src)
-		defer tree.Release()
-		eager := CcoreTestEager(tree)
-		defer eager.Release()
-
-		prog, err := gts.NewFactProgramWithOptions(lang, gts.FactAll|gts.FactDeclarations|gts.FactSignatures|gts.FactCallArguments,
-			gts.WithDeclarationRules(grammars.DeclarationRules(*entry)),
-			gts.WithSignatureRules(grammars.SignatureRules(*entry)),
-			gts.WithCallArgumentRules(grammars.CallArgumentRules(*entry)),
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		want := prog.Extract(eager)
-		var got gts.FactSet
-		assertZeroNewHeaders(t, "wide signature FactProgram", tree, func() {
-			got = prog.Extract(tree)
-		})
-		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("wide signature FactProgram mismatch vs eager")
-		}
-		if len(got.Signatures) != 1 || len(got.Signatures[0].Parameters) != paramCount {
-			t.Fatalf("got signatures=%d params=%d, want 1/%d", len(got.Signatures), len(got.Signatures[0].Parameters), paramCount)
-		}
-		if len(got.CallArguments) != paramCount {
-			t.Fatalf("got call args=%d, want %d", len(got.CallArguments), paramCount)
-		}
-	})
-
-	t.Run("heritage_partial_source", func(t *testing.T) {
-		for _, tc := range []struct {
-			name string
-			src  string
-			cut  string
-		}{
-			{
-				name: "python",
-				src:  "class Child(Base, Mixin):\n    pass\n",
-				cut:  "class Child(",
-			},
-			{
-				name: "typescript",
-				src:  "class Child extends Base<T> implements Runnable {}\n",
-				cut:  "class Child extends ",
-			},
-			{
-				name: "java",
-				src:  "class Child extends /* c */ Base implements I, J {}\n",
-				cut:  "class Child extends /* c */ ",
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				full := []byte(tc.src)
-				cutIdx := len(tc.cut)
-				_, lang, donor := parseEntryForDirectCoreTest(t, tc.name, full)
-				defer donor.Release()
-				eagerDonor := CcoreTestEager(donor)
-				defer eagerDonor.Release()
-
-				prog, err := gts.NewFactProgram(lang, gts.FactDefinitions|gts.FactHeritage)
-				if err != nil {
-					t.Fatal(err)
-				}
-
-				for _, mode := range []struct {
-					label   string
-					partial []byte
-				}{
-					{"cap_clamped", full[:cutIdx:cutIdx]},
-					{"len_truncated", full[:cutIdx]},
-				} {
-					wrapped := gts.NewTree(donor.RootNode(), mode.partial, lang)
-					eagerWrapped := gts.NewTree(eagerDonor.RootNode(), mode.partial, lang)
-
-					wantHer := gts.ExtractHeritage(eagerWrapped)
-					wantFacts := prog.Extract(eagerWrapped)
-
-					var gotHer []gts.HeritageRef
-					var gotFacts gts.FactSet
-					assertZeroNewHeaders(t, tc.name+"/"+mode.label+" partial-source heritage", donor, func() {
-						gotHer = gts.ExtractHeritage(wrapped)
-						gotFacts = prog.Extract(wrapped)
-					})
-					wrapped.Release()
-					eagerWrapped.Release()
-
-					if len(wantHer) != 0 || len(gotHer) != 0 || len(wantFacts.Heritage) != 0 || len(gotFacts.Heritage) != 0 {
-						t.Fatalf("%s: expected 0 heritage refs on partial source, got direct=%+v eager=%+v progDirect=%+v progEager=%+v",
-							mode.label, gotHer, wantHer, gotFacts.Heritage, wantFacts.Heritage)
-					}
-					if !reflect.DeepEqual(gotFacts, wantFacts) {
-						t.Fatalf("%s: FactProgram diff on partial source:\ngot:  %+v\nwant: %+v", mode.label, gotFacts, wantFacts)
-					}
-					if len(gotFacts.Definitions) != 1 || gotFacts.Definitions[0].Name != "Child" {
-						t.Fatalf("%s: expected Child definition from partial source prefix, got %+v", mode.label, gotFacts.Definitions)
-					}
-				}
-			})
-		}
-	})
-
-	t.Run("wrapped_function_body_enclosing_definition", func(t *testing.T) {
-		src := []byte("package p\n\nfunc Work(x int) int {\n\treturn x + 1\n}\n")
-		_, lang, donor := parseEntryForDirectCoreTest(t, "go", src)
-		defer donor.Release()
-		eagerDonor := CcoreTestEager(donor)
-		defer eagerDonor.Release()
-
-		var funcDecl, eagerFuncDecl *gts.Node
-		for i := 0; i < donor.RootNode().ChildCount(); i++ {
-			c := donor.RootNode().Child(i)
-			if c.Type(lang) == "function_declaration" {
-				funcDecl = c
-				eagerFuncDecl = eagerDonor.RootNode().Child(i)
-				break
-			}
-		}
-		if funcDecl == nil || eagerFuncDecl == nil {
-			t.Fatal("function_declaration not found")
-		}
-		body := funcDecl.ChildByFieldName("body", lang)
-		eagerBody := eagerFuncDecl.ChildByFieldName("body", lang)
-		if body == nil || eagerBody == nil {
-			t.Fatal("function body not found")
-		}
-
-		wrapped := gts.NewTree(body, src, lang)
-		defer wrapped.Release()
-		eagerWrapped := gts.NewTree(eagerBody, src, lang)
-		defer eagerWrapped.Release()
-
-		off := uint32(bytes.Index(src, []byte("x + 1")))
-		wantEnc, wantOK := gts.EnclosingDefinition(eagerWrapped, off)
-		if !wantOK || wantEnc.Name != "Work" || wantEnc.Kind != "function" {
-			t.Fatalf("eager EnclosingDefinition = (%+v, %v), want function Work", wantEnc, wantOK)
-		}
-
-		var gotEnc gts.DefinitionSpan
-		var gotOK bool
-		assertZeroNewHeaders(t, "wrapped function body EnclosingDefinition", donor, func() {
-			gotEnc, gotOK = gts.EnclosingDefinition(wrapped, off)
-		})
-		if gotOK != wantOK || gotEnc != wantEnc {
-			t.Fatalf("wrapped EnclosingDefinition = (%+v, %v), want (%+v, %v)", gotEnc, gotOK, wantEnc, wantOK)
-		}
-	})
-
 	t.Run("tagger_core_caps_buf_clears_high_water", func(t *testing.T) {
 		src := []byte("package p\n\nfunc PrefixBig(a int) int { return a }\nfunc Small() {}\n")
 		_, lang, tree := parseEntryForDirectCoreTest(t, "go", src)
@@ -10367,14 +9870,6 @@ func Third() string { return "three" }
 		}
 	}()
 
-	prog, err := gts.NewFactProgramWithOptions(lang, gts.FactAll|gts.FactDeclarations|gts.FactSignatures|gts.FactCallArguments,
-		gts.WithDeclarationRules(grammars.DeclarationRules(*entry)),
-		gts.WithSignatureRules(grammars.SignatureRules(*entry)),
-		gts.WithCallArgumentRules(grammars.CallArgumentRules(*entry)),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
 	outlineQuery := grammars.ResolveTagsQuery(*entry) + `
 ((function_declaration name: (identifier) @name) @definition.function
   (#has-ancestor? @name "source_file")
@@ -10385,8 +9880,6 @@ func Third() string { return "three" }
 		t.Fatal(err)
 	}
 
-	wantFactsA := prog.Extract(treeA)
-	wantFactsB := prog.Extract(treeB)
 	wantSymsA, wantRepA := outliner.OutlineTree(treeA)
 	wantSymsB, wantRepB := outliner.OutlineTree(treeB)
 
@@ -10401,25 +9894,14 @@ func Third() string { return "three" }
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			var dst gts.FactSet
 			for i := 0; i < 40; i++ {
 				if (id+i)%2 == 0 {
-					prog.ExtractInto(treeA, &dst)
-					if !reflect.DeepEqual(dst, wantFactsA) {
-						t.Errorf("worker %d treeA FactProgram mismatch", id)
-						return
-					}
 					syms, rep := outliner.OutlineTree(treeA)
 					if !reflect.DeepEqual(syms, wantSymsA) || rep != wantRepA {
 						t.Errorf("worker %d treeA Outliner mismatch", id)
 						return
 					}
 				} else {
-					prog.ExtractInto(treeB, &dst)
-					if !reflect.DeepEqual(dst, wantFactsB) {
-						t.Errorf("worker %d treeB FactProgram mismatch", id)
-						return
-					}
 					syms, rep := outliner.OutlineTree(treeB)
 					if !reflect.DeepEqual(syms, wantSymsB) || rep != wantRepB {
 						t.Errorf("worker %d treeB Outliner mismatch", id)
@@ -10437,7 +9919,7 @@ func Third() string { return "three" }
 		t.Fatalf("concurrent run allocated headers: A %d->%d, B %d->%d", hA0, hA1, hB0, hB1)
 	}
 
-	// Edit + reparse treeA and release treeB; verify shared prog and outliner stay accurate.
+	// Edit + reparse treeA and release treeB; verify shared outliner stays accurate.
 	treeB.Release()
 	releasedB = true
 	p := gts.NewParser(lang)
@@ -10451,16 +9933,13 @@ func Third() string { return "three" }
 	eagerNextA := CcoreTestEager(nextA)
 	defer eagerNextA.Release()
 
-	wantEditedFacts := prog.Extract(eagerNextA)
 	wantEditedSyms, wantEditedRep := outliner.OutlineTree(eagerNextA)
-	var gotEditedFacts gts.FactSet
 	var gotEditedSyms []gts.OutlineSymbol
 	var gotEditedRep gts.OutlineReport
-	assertZeroNewHeaders(t, "post-edit+release shared prog/outliner", nextA, func() {
-		gotEditedFacts = prog.Extract(nextA)
+	assertZeroNewHeaders(t, "post-edit+release shared outliner", nextA, func() {
 		gotEditedSyms, gotEditedRep = outliner.OutlineTree(nextA)
 	})
-	if !reflect.DeepEqual(gotEditedFacts, wantEditedFacts) || !reflect.DeepEqual(gotEditedSyms, wantEditedSyms) || gotEditedRep != wantEditedRep {
+	if !reflect.DeepEqual(gotEditedSyms, wantEditedSyms) || gotEditedRep != wantEditedRep {
 		t.Fatalf("post-edit+release mismatch")
 	}
 }

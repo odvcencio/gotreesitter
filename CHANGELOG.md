@@ -21,6 +21,20 @@ versioning.
   `SignatureRule.ModifierNodeTypes`
   ([#2084](https://github.com/odvcencio/gotreesitter/pull/2084)).
 
+### Removed
+
+- Moved syntax-fact and code-understanding extraction (`FactProgram`,
+  `FactSet`, `FactKind`, `DeclarationRule`/`DeclarationFact`,
+  `SignatureRule`/`SignatureFact`, `CallArgumentRule`/`CallArgumentFact`,
+  `ExtractDefinitionSpans`, `ExtractCalls`, `ExtractHeritage`,
+  `EnclosingDefinition`, `Tree.EnclosingDefinition`, `ExtractImports*`,
+  `internal/declarationfacts`, `internal/syntaxfacts`, and
+  `grammars.{DeclarationRules,SignatureRules,CallArgumentRules}`) out of
+  `gotreesitter` to
+  [`m31labs.dev/canopy/pkg/facts`](https://github.com/odvcencio/canopy/tree/main/pkg/facts)
+  ([canopy#40](https://github.com/odvcencio/canopy/pull/40),
+  [#2109](https://github.com/odvcencio/gotreesitter/pull/2109)).
+
 ### Changed
 
 - Documentation: retired pages for removed code, fixed stale paths, and added

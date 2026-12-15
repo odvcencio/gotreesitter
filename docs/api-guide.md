@@ -143,198 +143,17 @@ node := tree.NamedNodeAtByte(offset)
 The helpers return the smallest matching descendant and handle exact end-byte
 boundaries, so callers do not need to hand-roll a tree walk.
 
-## Code-understanding helpers
+## Code-understanding helpers (moved to canopy)
 
-For hot indexing paths that need common symbols but not arbitrary tags-query
-semantics, compile one `FactProgram` and reuse it across trees:
-
-```go
-program, err := gotreesitter.NewFactProgram(lang, gotreesitter.FactAll)
-if err != nil {
-	return err
-}
-facts := program.Extract(tree)
-
-enclosing, ok := tree.EnclosingDefinition(offset)
-```
-
-Declaration, signature and call-argument facts for Go, Python, JavaScript,
-TypeScript and TSX are opt-in. Attach the grammar's rows with parallel options;
-`FactAll` still selects only the original four kinds:
-
-```go
-entry := grammars.DetectLanguage("main.go")
-lang := entry.Language()
-program, err := gotreesitter.NewFactProgramWithOptions(lang,
-    gotreesitter.FactDeclarations | gotreesitter.FactSignatures | gotreesitter.FactCallArguments,
-    gotreesitter.WithDeclarationRules(grammars.DeclarationRules(*entry)),
-    gotreesitter.WithSignatureRules(grammars.SignatureRules(*entry)),
-    gotreesitter.WithCallArgumentRules(grammars.CallArgumentRules(*entry)))
-if err != nil {
-    return err
-}
-facts := program.Extract(tree)
-```
-
-For Go, `Declarations` includes package variables and constants, type shapes and aliases,
-struct fields, interface methods, and embedded interface types (kind `embed`).
-Embedded struct fields set `Embedded` and use the base type identifier as their
-name: `io.Reader`, `*Base` and `pkg.Box[int]` name `Reader`, `Base` and `Box`.
-Interface unions, approximations and predeclared constraint terms such as
-`comparable` are omitted. These are syntax facts; they do not resolve a name's
-binding or decide whether a user-defined type implements an interface.
-
-Anonymous struct members use dotted containers. In
-`type Config struct { Server struct { Host string } }`, `Host` has container
-`Config.Server`; its container range covers the `Server` field declaration.
-Package-level `var cfg struct { Debug bool }` gives `Debug` container `cfg` and a
-container range covering the variable spec. Grouped names produce sibling
-containers. Local variables and fields without a named syntax owner are omitted.
-
-For Go, `Signatures` has one entry per function declaration, receiver method and interface
-method. It preserves declaration/name ranges and receiver, type parameter,
-parameter and result slices. A method's container is its receiver's base type;
-`func (l *List[T]) Push` has container `List`. An interface method uses its
-interface's container. Function literals and function types have no signatures.
-
-Each `ParameterFact` preserves the exact source type text and byte range. Grouped
-names (`a, b int`) share the declaration and type ranges; unnamed parameters and
-results have empty names and zero name ranges. A single result type uses its type
-range as the declaration range. `Variadic` records `...T`; `Type` and its range
-cover `T`, while the declaration range includes the ellipsis. `Pointer` is set
-only for pointer receivers. Type constraints are preserved as written.
-
-`CallArguments` reports direct arguments in source order, with a zero-based
-`Index`, a normalized `Kind`, the real `NodeType`, and the argument's range.
-`CallStartByte` and `CallEndByte` equal the corresponding `CallRef` range even
-when `FactCalls` is off. Ordinary call arguments join exactly one call. JavaScript,
-TypeScript and TSX constructor arguments use the `new_expression` range as
-their call range. They join a `CallRef` only when `FactConstructorCalls` is
-selected. A zero-argument call or
-constructor has no argument entries. Nested calls have their own ranges and
-argument lists.
-For `args...`, `Spread` is true, the range includes the ellipsis and `NodeType`
-is `variadic_argument`; `Kind` classifies the wrapped expression.
-
-Grammar rows own the normalized kinds: `identifier`, `selector`, `call`,
-`composite_literal`, `func_literal`, `literal`, `unary`, `binary`, `index`, `slice`,
-`type_assertion`, `parenthesized`, `type`, `keyword`, and `other`. Python uses
-`keyword` for `name=value`, without classifying the value separately. Type
-operands in Go `make`
-and `new` use `type`; numeric, string, raw string, rune, boolean and nil nodes
-use `literal`. Unsupported grammar symbols or fields drop the affected rule.
-No types, bindings or cross-file relationships are inferred.
-
-Each option replaces earlier rows for the same kind. Without the corresponding
-bit, no rules are retained, instructions compiled, or extraction pass added.
-`ExtractInto` clears and reuses the outer result slices. Signature parameter
-slices are freshly allocated on each extraction; clearing old signatures releases
-their nested slices. Results share the destination's outer storage, so copy them
-before extracting again if they need to survive. Go, Python, JavaScript,
-TypeScript and TSX supply rows. Unsupported languages return no rows.
-`Shape` is set only on type declarations; member modifiers are not recorded.
-
-
-### Python
-
-`grammars.DetectLanguage("main.py")` supplies all three row sets.
-
-- `Declarations` covers module and class-body assignments, annotations, tuple/list
-  unpacking, starred targets and assignment chains of up to three targets.
-  Module names are `variable`; class-body names are `field`; classes are `type`
-  with shape `class`; class-body functions are `method`. Nested class containers
-  use dotted names. Python has no constant facts. `_`, attribute/subscript
-  targets, augmented assignments, locals, conditional bindings and classes
-  nested in functions have no declaration facts.
-- `Signatures` covers every `def`, including async and decorated declarations.
-  Methods in supported module/class scopes name their class container; other
-  functions have no container. `self` and `cls` remain parameters. `*args` and
-  `**kw` set `Variadic` and keep their stars in `Name`; annotations fill `Type`.
-  Defaults and decorators are omitted. `/` and bare `*` separators are skipped;
-  a return annotation is the single result.
-- `CallArguments` includes `keyword` for `name=value`. `*x` and `**x` set
-  `Spread`, retain the wrapper node/range and classify the operand. A bare
-  generator expression without an argument-list node has no argument entries.
-
-### JavaScript
-
-`grammars.DetectLanguage("main.js")` supplies all three row sets.
-
-- `Declarations` covers program-level and exported `const`, `let` and `var`
-  names, named classes, and public/private class fields and methods.
-  `const` uses `constant`; `let` and `var` use `variable`; classes use `type`
-  with shape `class`. Members name their class container. Static methods,
-  getters and setters remain `method` with empty `Shape`.
-- `Signatures` covers program-level function/generator declarations, named class
-  methods and program-level `const` bindings of arrow/function/generator values.
-  Single arrow parameters, defaults and rest are supported. Destructured
-  parameters use the pattern text as `Name`; all types remain empty.
-- `CallArguments` covers ordinary and optional calls and standalone constructor
-  arguments. Select `FactConstructorCalls` to join constructor arguments to
-  entries in `Calls` by their full site range. Spread keeps its full wrapper range. Unmapped expressions use
-  `other`, including a constructor used as an argument.
-
-Local and conditional bindings, destructured declarations, class expressions,
-computed members, object-literal methods, unbound function expressions and
-nested function declarations have no matching declaration/signature rows.
-Static/getter/setter modifiers, defaults and decorators are not recorded.
-
-### TypeScript and TSX
-
-`grammars.DetectLanguage("main.ts")` and `"main.tsx"` supply rows for all three
-kinds, with the same shapes in both grammars.
-
-`Declarations` covers program-level bindings (including `export` and `declare`).
-`const` bindings have kind `constant`; `let` and `var` bindings have kind
-`variable`. Classes and abstract classes have kind `type` and shape `class`,
-interfaces `interface`, `type X = ...` aliases `alias`, and enums `enum`.
-Members carry the owner as `Container`: class fields (`field`), methods, getters,
-setters, overload signatures and abstract methods (`method`), interface
-properties (`field`) and methods (`method`), and enum members (`constant`).
-`interface A extends B, ns.C<T>` emits kind `embed` facts named `B` and `C`
-with container `A`; they share the `extends` clause range. Locals, namespaces,
-class expressions, destructured bindings, computed member names and constructor
-parameter properties (`constructor(public x: T)`) have no declaration facts,
-though the constructor signature still includes the parameter.
-
-For a binding, class field or interface property with an explicit annotation,
-`DeclarationFact.Type` preserves the written type and `[TypeStartByte, TypeEndByte)`
-selects it in the source. For example, `items?: Item[]` yields `Item[]`.
-An unannotated declaration keeps an empty type and zero offsets, even when
-its initializer contains a type assertion or a function signature.
-
-`Signatures` covers function and generator declarations, overload and `declare`
-function signatures, class methods and interface methods, and arrow or function
-expressions bound by a program-level `const` (the fact spans the declarator).
-`Type` is the annotation without the colon; an unannotated parameter has an
-empty `Type` and zero type ranges. `Optional` is set only for TypeScript `?`.
-A parameter written `x?: T` sets `Optional`;
-a default value (`x = 1`) does not. `...rest: T[]` sets `Variadic`. A
-destructured or `this` parameter is kept with an empty `Name`. Type parameters
-use their `extends` constraint as `Type`. Call and construct signatures, function
-types and object-literal methods have no signatures. Named nested functions and
-local class methods do have signatures; class-expression methods carry no
-container. TSX uses the same rows but excludes angle-bracket assertions, which
-conflict with JSX. JSX arguments keep their real node types and use `other`.
-
-For TypeScript and TSX class methods, `SignatureFact.Modifiers` lists the explicit
-`public`, `protected`, `private`, `static`, `abstract`, `override` and `async`
-modifiers in source order. Each entry holds the keyword text, the grammar node
-type (`accessibility_modifier` for the three access keywords) and a half-open byte
-range. For example, `override run() {}` has one modifier, while `override() {}`
-has none. `get`, `set`, the generator `*` and `readonly` are not recorded.
-Interface methods, object-literal methods and functions have no modifiers.
-Modifiers are syntax only: `override` does not identify the base method.
-
-`CallArguments` covers `call_expression` arguments. Type arguments (`f<T>(x)`)
-and tagged templates are not value arguments. Select `FactConstructorCalls`
-to emit `new` expressions as `CallRef`s with kind `constructor`. A static
-dotted target supplies the final name and receiver. A computed target supplies
-only the site. Constructor arguments use that same range with either selection.
-`spread_element` sets `Spread`.
-Besides the Go kinds, `object` and `array` literals use `composite_literal`,
-`as`, `satisfies` and `<T>x` use `type_assertion`, and `new X()` uses `call`.
-
+The compiled syntax-fact and code-understanding extractors (`FactProgram`,
+`DeclarationRule`, `SignatureRule`, `CallArgumentRule`, `ExtractDefinitionSpans`,
+`ExtractCalls`, `ExtractHeritage`, `EnclosingDefinition`, `ExtractImports*`,
+and `grammars.{DeclarationRules,SignatureRules,CallArgumentRules}`) moved out of
+`gotreesitter` to [`m31labs.dev/canopy/pkg/facts`](https://github.com/odvcencio/canopy/tree/main/pkg/facts)
+([canopy#40](https://github.com/odvcencio/canopy/pull/40)). `gotreesitter` now
+focuses strictly on parsing, queries, highlighting, tagging, outlines, and
+grammars; direct fact-extraction feature requests and PRs belong in
+`odvcencio/canopy`.
 
 ### Declaration headers
 
@@ -347,26 +166,6 @@ operator. A Go struct or interface header ends before its opening brace.
 
 The helper uses the grammar's direct body field for other languages. It returns
 `ok == false` when it cannot identify a header boundary.
-
-Call `ExtractInto` to reuse fact storage across trees:
-
-```go
-var reusable gotreesitter.FactSet
-program.ExtractInto(tree, &reusable)
-```
-
-Consume or clone the results before the next extraction replaces them.
-Use a separate destination for each concurrent extraction.
-Assign `gotreesitter.FactSet{}` to release retained storage.
-
-The compiled program extracts definitions, calls, heritage edges, and imports
-during one tree traversal. The individual `ExtractDefinitionSpans`,
-`ExtractCalls`, `ExtractHeritage`, and `ExtractImports` APIs remain available.
-
-Definitions and calls cover Go, Java, Python, Starlark, JavaScript,
-TypeScript and TSX. Heritage covers Java, Python, JavaScript, TypeScript and
-TSX. `ExtractImports` covers Go, Java, Python and Starlark only. Unsupported
-languages return no facts.
 
 ## Taproot DSL harness
 

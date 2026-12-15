@@ -1,8 +1,5 @@
-export_test.go
 external.go
-fact_program.go
 highlight.go
-imports.go
 language.go
 lexer.go
 load_language.go
@@ -13,4 +10,3 @@ query.go
 race_disabled_test.go
 race_enabled_test.go
 tree.go
-understanding.go

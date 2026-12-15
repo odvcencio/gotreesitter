@@ -21,7 +21,14 @@ import (
 	"strings"
 )
 
-const rootBudget = 16
+const rootBudget = 12
+
+// retiredRootTests lists root-level test functions that were intentionally
+// retired because the subsystem they tested was removed or moved out of this
+// repository. Keys are "<file>:<TestFunc>" and values record the reason / PR.
+var retiredRootTests = map[string]string{
+	"parser_test.go:TestFactWalkLinearArenaPeakCap": "syntax-fact extraction moved to m31labs.dev/canopy/pkg/facts (#2109)",
+}
 
 // adapterFiles is the named exception to "root files may only shrink" (owner
 // decision 6 of the ccore route design). Exactly these root file names may be
@@ -443,6 +450,9 @@ func checkMoveInventory(root, base string) (int, error) {
 		}
 		var missing []string
 		for _, name := range dropped {
+			if _, retired := retiredRootTests[srcPath+":"+name]; retired {
+				continue
+			}
 			remaining := addedDests[name]
 			var eligible []int
 			for idx, d := range remaining {

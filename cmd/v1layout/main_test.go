@@ -137,7 +137,7 @@ func TestRootAllowlistGrowthAllowsOnlyNamedAdapters(t *testing.T) {
 	}
 }
 
-// TestAdapterFilesBudgetAndTags: the budget is 16 plus the number of files of
+// TestAdapterFilesBudgetAndTags: the budget is 12 plus the number of files of
 // the named list that exist in the root, and none of them has a //go:build
 // line (the tag-atom check only rejects atoms it does not know).
 func TestAdapterFilesBudgetAndTags(t *testing.T) {
@@ -159,8 +159,8 @@ func TestAdapterFilesBudgetAndTags(t *testing.T) {
 			}
 		}
 	}
-	if rootBudget != 16+exist {
-		t.Errorf("budget %d, want 16 plus %d existing adapter files = %d", rootBudget, exist, 16+exist)
+	if rootBudget != 12+exist {
+		t.Errorf("budget %d, want 12 plus %d existing adapter files = %d", rootBudget, exist, 12+exist)
 	}
 }
 
@@ -375,4 +375,55 @@ func TestMoveInventoryHandlesRenameToNonTestAndRenamePlusSplit(t *testing.T) {
 			t.Fatalf("both relocated copies failed checkMoveInventory: %v", err)
 		}
 	})
+}
+
+func TestMoveInventoryAllowsRetiredRootTestAndRejectsOthers(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("config", "user.name", "Layout Test")
+	git("config", "user.email", "layout@example.invalid")
+	src := "package p\nimport \"testing\"\nfunc TestKeep(t *testing.T) {}\nfunc TestRetiredSample(t *testing.T) {}\nfunc TestUnlistedDrop(t *testing.T) {}\n"
+	testPath := filepath.Join(root, "sample_test.go")
+	if err := os.WriteFile(testPath, []byte(src), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "sample_test.go")
+	git("commit", "-qm", "baseline")
+	base := git("rev-parse", "HEAD")
+
+	const key = "sample_test.go:TestRetiredSample"
+	retiredRootTests[key] = "retired in unit test"
+	t.Cleanup(func() { delete(retiredRootTests, key) })
+
+	// Dropping only the allowlisted test passes without relocation.
+	afterRetired := "package p\nimport \"testing\"\nfunc TestKeep(t *testing.T) {}\nfunc TestUnlistedDrop(t *testing.T) {}\n"
+	if err := os.WriteFile(testPath, []byte(afterRetired), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "sample_test.go")
+	git("commit", "-qm", "drop allowlisted retired test")
+	if _, err := checkMoveInventory(root, base); err != nil {
+		t.Fatalf("retired root test rejected by checkMoveInventory: %v", err)
+	}
+
+	// Dropping an unlisted test still fails closed naming that test.
+	afterUnlisted := "package p\nimport \"testing\"\nfunc TestKeep(t *testing.T) {}\n"
+	if err := os.WriteFile(testPath, []byte(afterUnlisted), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "sample_test.go")
+	git("commit", "-qm", "drop unlisted test")
+	if _, err := checkMoveInventory(root, base); err == nil || !strings.Contains(err.Error(), "TestUnlistedDrop") {
+		t.Fatalf("unlisted dropped test escaped checkMoveInventory: %v", err)
+	}
 }

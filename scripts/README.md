@@ -26,16 +26,15 @@ to report drift without an edit; CI runs that mode.
 `issue454_scan_comparable.sh` builds `cmd/issue454bench` and times full
 parses at 32 and 64 KiB for the 48 languages compared in issue 454.
 
-`run_randomized_benchmarks.sh` runs the full-parse, incremental, tagging and
-fact-extraction benchmarks of `./roottest/bench` once per explicit shuffle
+`run_randomized_benchmarks.sh` runs the full-parse, incremental and tagging
+benchmarks of `./roottest/bench` once per explicit shuffle
 seed. Pass each output file to `benchstat` for a before-and-after comparison.
 
 The default set includes:
 
 - the primary full-parse and incremental benchmarks;
 - the random single-byte edit control;
-- the tagger, code-understanding, all-facts and compiled `FactProgram`
-  extraction benchmarks.
+- the tagger benchmarks.
 
 Run a paired comparison from the candidate checkout. Supply the baseline
 checkout and a separate output path.

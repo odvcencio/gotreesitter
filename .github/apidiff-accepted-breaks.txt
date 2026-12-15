@@ -613,3 +613,53 @@
 - StatelessExternalScanner: removed	PR-RC-6	legacy external-scanner hint interface removed in v1.0.0-rc.1 (Q2); implement gotreesitter.ExternalScanner directly
 - UnaryWrapperFlatteningRule: removed	PR-RC-6	legacy parser engine diagnostic/hook removed in v1.0.0-rc.1 (Q1/Q2); no replacement
 - WithHighlighterAdmissionCandidateRoute: removed	PR-RC-6	legacy dual-engine routing switch removed in v1.0.0-rc.1 (Q1/Q2); all grammars parse through internal/ccore by default
+
+# Syntax-fact and code-understanding extraction moved to m31labs.dev/canopy/pkg/facts (canopy#40).
+- (*Tree).EnclosingDefinition: removed	#2109	moved to m31labs.dev/canopy/pkg/facts (EnclosingDefinition)
+- CallArgumentFact: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- CallArgumentRule: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- CallRef: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ContainerRule: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- DeclarationFact: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- DeclarationRule: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- DefinitionSpan: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- EnclosingDefinition: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ExpressionKindRule: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ExtractCalls: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ExtractDefinitionSpans: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ExtractHeritage: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ExtractImports: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ExtractImportsFromSource: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ExtractImportsFromSourceWithReport: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactAll: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactCallArguments: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactCalls: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactConstructorCalls: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactDeclarations: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactDefinitions: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactHeritage: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactImports: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactKind: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactProgram: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactProgramOption: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactSet: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- FactSignatures: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- HeritageRef: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ImportExtractAmbiguous: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ImportExtractFallbackToTree: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ImportExtractOK: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ImportExtractResult: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ImportExtractScannerError: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ImportExtractStatus: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ImportExtractUnsupportedConstruct: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ImportRef: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- NewFactProgram: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- NewFactProgramWithOptions: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ParameterFact: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- ParameterRule: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- SignatureFact: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- SignatureRule: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- TypeNameRule: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- WithCallArgumentRules: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- WithDeclarationRules: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- WithSignatureRules: removed	#2109	moved to m31labs.dev/canopy/pkg/facts

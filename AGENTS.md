@@ -12,7 +12,7 @@ Contributors use `rg` and direct source reads, sign their commits, and put their
 - For parser performance changes, pass focused correctness and pinned-C parity checks before collecting performance evidence, both before and after the change. When you change GLR/incremental logic, validate parity first, then validate performance.
 - Keep correctness gating separate from performance gating.
 - Add no language-name comparisons in engine files (D6). `cmd/v1guard` checks this; run it as "Before you push" shows.
-- Do not add root Go files. The root holds the generated facade (`go run ./cmd/facadegen -write` regenerates it; `go run ./cmd/facadegen -check` verifies it), three handwritten fact helpers, and four test files. `cmd/v1layout` fails when the root holds more than `rootBudget` (16) Go files. Run `go run ./cmd/v1layout -base <base>` with the PR base. A structural move must refresh the snapshots with `go run ./cmd/v1layout -write` in the same PR.
+- Do not add root Go files. The root holds the generated facade (`go run ./cmd/facadegen -write` regenerates it; `go run ./cmd/facadegen -check` verifies it) and three test files. `cmd/v1layout` fails when the root holds more than `rootBudget` (12) Go files. Run `go run ./cmd/v1layout -base <base>` with the PR base. A structural move must refresh the snapshots with `go run ./cmd/v1layout -write` in the same PR.
 - Follow [D8](docs/v1-design.md#rules) for incremental and fresh comparisons. Use a fresh parse wherever the applicable incremental invariant remains unproven.
 - Check deterministic counters before randomized timing (D10). Work counters must not rise; reuse counters must not fall.
 - Put before-and-after counters in every engine PR body. Apply the design's 2% ledger threshold.

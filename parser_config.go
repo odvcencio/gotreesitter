@@ -12,6 +12,7 @@ import (
 
 func init() {
 	engine.RegisterMemoryEnvProviders(parseMemoryBudgetEnv, parseMemoryHardCeilingEnv)
+	engine.RegisterHighlightFragmentWrapper("go", "package main\nfunc __gts_markdown_fence__() {\n", "\n}\n")
 }
 
 func parseMemoryBudgetEnv() (int, bool) {
