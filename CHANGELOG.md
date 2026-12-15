@@ -146,6 +146,16 @@ versioning.
   unchanged files ([#1994](https://github.com/odvcencio/gotreesitter/pull/1994)).
 - Java heritage spans, compact import forms, and registry glue defects
   are fixed ([#1996](https://github.com/odvcencio/gotreesitter/pull/1996)).
+- Java heritage facts (`FactHeritage`, `ExtractHeritage`) now come from the
+  parse tree's `superclass`, `super_interfaces` and `extends_interfaces`
+  nodes instead of a scan of the declaration text. A comment in or beside a
+  heritage list no longer becomes a parent or hides one, an annotation
+  argument that holds `{` or `:` no longer drops a class's parents, and
+  `pkg . Base` keeps its whole name. Java enums now report their
+  `implements` list
+  ([#2102](https://github.com/odvcencio/gotreesitter/issues/2102),
+  [#2103](https://github.com/odvcencio/gotreesitter/issues/2103),
+  [#2105](https://github.com/odvcencio/gotreesitter/pull/2105)).
 - `grammargen` and Java: range checks, a rune-safe prefix test, DSL arity,
   accurate conflict messages, and Java number literals
   ([#1997](https://github.com/odvcencio/gotreesitter/pull/1997)).

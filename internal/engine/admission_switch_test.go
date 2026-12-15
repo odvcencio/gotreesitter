@@ -9685,7 +9685,7 @@ public class Service extends BaseService implements AutoCloseable, Runnable {
 }
 interface Api extends BaseApi {}
 record Pair(int a, int b) implements Comparable {}
-enum Mode { FAST, SAFE }
+enum Mode implements Runnable { FAST, SAFE; public void run() {} }
 `),
 			},
 			{
