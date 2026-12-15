@@ -25,6 +25,7 @@ package scanmode
 import (
 	"reflect"
 	"sync"
+	"sync/atomic"
 
 	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
@@ -73,6 +74,9 @@ func RegisterScanner(scanner any, payload any, snapshot func(any) (any, []byte, 
 	mu.Lock()
 	defer mu.Unlock()
 	t := reflect.TypeOf(scanner)
+	if t == nil {
+		panic("scanmode: nil scanner")
+	}
 	if _, dup := registry[t]; dup {
 		panic("scanmode: RegisterScanner(" + t.String() + ") twice")
 	}
@@ -113,24 +117,35 @@ func Bind(scanner any) (Registered, bool) {
 
 // Lookup returns the registration of scanner's concrete type.
 func Lookup(scanner any) (Registered, bool) {
+	t := reflect.TypeOf(scanner)
+	if t == nil {
+		return Registered{}, false
+	}
 	mu.RLock()
 	defer mu.RUnlock()
-	r, ok := registry[reflect.TypeOf(scanner)]
+	r, ok := registry[t]
 	return r, ok
 }
 
 // Optional probe overrides installed via SetProbes. By default, AtEOF,
 // CLookahead, and AtRangeStart dispatch directly to internal/scanner on
-// *scanner.ExternalLexer values without requiring init-time wiring from root.
-var (
-	eofProbe        func(lexer any) bool
-	lookaheadProbe  func(lexer any) int32
-	rangeStartProbe func(lexer any) bool
-)
+// *scanner.Lexer values without requiring init-time wiring from root.
+type probeSet struct {
+	eof        func(lexer any) bool
+	lookahead  func(lexer any) int32
+	rangeStart func(lexer any) bool
+}
+
+var probes atomic.Pointer[probeSet]
 
 // SetProbes installs optional probe overrides for custom lexer types.
+// Passing nil for all three probes clears any installed overrides.
 func SetProbes(eof func(lexer any) bool, lookahead func(lexer any) int32, rangeStart func(lexer any) bool) {
-	eofProbe, lookaheadProbe, rangeStartProbe = eof, lookahead, rangeStart
+	if eof == nil && lookahead == nil && rangeStart == nil {
+		probes.Store(nil)
+		return
+	}
+	probes.Store(&probeSet{eof: eof, lookahead: lookahead, rangeStart: rangeStart})
 }
 
 // AtEOF reports whether the cursor is at the end of the input, as C's
@@ -138,8 +153,8 @@ func SetProbes(eof func(lexer any) bool, lookahead func(lexer any) int32, rangeS
 // NUL byte; this tells them apart. For custom lexer implementations without an
 // override probe it falls back to the lookahead being 0.
 func AtEOF(lexer interface{ Lookahead() rune }) bool {
-	if eofProbe != nil {
-		return eofProbe(lexer)
+	if ps := probes.Load(); ps != nil && ps.eof != nil {
+		return ps.eof(lexer)
 	}
 	if l := scanner.UnwrapHostLexer(lexer); l != nil {
 		return l.AtEOF()
@@ -151,8 +166,8 @@ func AtEOF(lexer interface{ Lookahead() rune }) bool {
 // or for a NUL byte, and -1 (TS_DECODE_ERROR) for a byte that is not valid
 // UTF-8. The public lexer returns U+FFFD for an invalid byte.
 func CLookahead(lexer interface{ Lookahead() rune }) int32 {
-	if lookaheadProbe != nil {
-		return lookaheadProbe(lexer)
+	if ps := probes.Load(); ps != nil && ps.lookahead != nil {
+		return ps.lookahead(lexer)
 	}
 	if l := scanner.UnwrapHostLexer(lexer); l != nil {
 		return l.CLookahead()
@@ -167,8 +182,8 @@ func CLookahead(lexer interface{ Lookahead() rune }) int32 {
 // ranges consumed, for an empty source: lexer.c:97, :356). For custom lexer
 // implementations without an override probe it reports false.
 func AtRangeStart(lexer any) bool {
-	if rangeStartProbe != nil {
-		return rangeStartProbe(lexer)
+	if ps := probes.Load(); ps != nil && ps.rangeStart != nil {
+		return ps.rangeStart(lexer)
 	}
 	if l := scanner.UnwrapHostLexer(lexer); l != nil {
 		return l.AtRangeStart()

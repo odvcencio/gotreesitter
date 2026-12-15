@@ -58,7 +58,7 @@ func run(root string, write bool) error {
 		want := files[name]
 		dst := filepath.Join(root, name)
 		if write {
-			if err := os.WriteFile(dst, want, 0o644); err != nil {
+			if err := writeFileAtomic(dst, want); err != nil {
 				return fmt.Errorf("write %s: %w", name, err)
 			}
 			continue
@@ -79,6 +79,39 @@ func run(root string, write bool) error {
 		fmt.Printf("facadegen: wrote %d root facade files\n", len(names))
 	} else {
 		fmt.Printf("facadegen: %d root facade files up to date\n", len(names))
+	}
+	return nil
+}
+
+// writeFileAtomic writes data to dst atomically via a temporary file in the
+// same directory, so a crash or error cannot leave a partially written dst.
+func writeFileAtomic(dst string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".facadegen-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		_ = os.Remove(tmpName)
+		return err
 	}
 	return nil
 }

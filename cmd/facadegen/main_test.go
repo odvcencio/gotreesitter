@@ -280,3 +280,32 @@ func TestFacadegenRejectsNestedHostAdaptedTypes(t *testing.T) {
 		t.Errorf("toEngineExprWithUnsafe(alias progress) = (%q, %v), want (wrapProgressCallback(cb), nil)", got, err)
 	}
 }
+
+func TestWriteFileAtomicReplacesExistingAndLeavesNoTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "tree.go")
+	if err := os.WriteFile(dst, []byte("old contents\n"), 0o644); err != nil {
+		t.Fatalf("seed existing file: %v", err)
+	}
+
+	want := []byte("new contents\n")
+	if err := writeFileAtomic(dst, want); err != nil {
+		t.Fatalf("writeFileAtomic: %v", err)
+	}
+
+	got, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatalf("read replaced file: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("replaced contents = %q, want %q", got, want)
+	}
+
+	temps, err := filepath.Glob(filepath.Join(dir, ".facadegen-*"))
+	if err != nil {
+		t.Fatalf("glob temp files: %v", err)
+	}
+	if len(temps) != 0 {
+		t.Errorf("leftover temp files after writeFileAtomic: %v", temps)
+	}
+}

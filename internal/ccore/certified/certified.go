@@ -64,6 +64,9 @@ type blobEntry struct {
 func makeBlobMap(entries []blobEntry) map[[32]byte]Cert {
 	blobs := make(map[[32]byte]Cert, len(entries))
 	for _, entry := range entries {
+		if _, dup := blobs[entry.blob]; dup {
+			panic("certified: duplicate blob certificate")
+		}
 		blobs[entry.blob] = entry.cert
 	}
 	return blobs

@@ -125,6 +125,7 @@ func (pp *ParserPool) applyDefaults(p *Parser) {
 	p.SetHostLogger(pp.hostLogger, pp.logger)
 	p.SetTimeoutMicros(pp.timeoutMicros)
 	p.SetCancellationFlag(nil)
+	p.SetProgressCallback(nil)
 	p.SetIncludedRanges(pp.included)
 	p.ambiguityProfile = nil
 	p.SetParseWorkLimits(pp.parseWorkLimits)

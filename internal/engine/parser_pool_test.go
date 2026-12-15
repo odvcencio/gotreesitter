@@ -197,3 +197,35 @@ func TestParserPoolAppliesLoggerOption(t *testing.T) {
 		t.Fatal("expected parser logger to receive at least one log")
 	}
 }
+
+func TestParserPoolResetsProgressCallback(t *testing.T) {
+	lang := buildArithmeticLanguage()
+	pool := NewParserPool(lang)
+
+	var calls atomic.Int64
+	parser := pool.checkout()
+	parser.SetProgressCallback(func(ParseState) bool {
+		calls.Add(1)
+		return false
+	})
+	if parser.progressCallback() == nil {
+		t.Fatal("expected progress callback to be installed on checked-out parser")
+	}
+	pool.release(parser)
+	if parser.progressCallback() != nil {
+		t.Fatal("progress callback was not scrubbed when parser was released to the pool")
+	}
+
+	if _, err := pool.Parse([]byte("1+2+3")); err != nil {
+		t.Fatalf("Parse after releasing parser with progress callback failed: %v", err)
+	}
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("stale progress callback invoked %d times via pooled Parse, want 0", got)
+	}
+
+	parser = pool.checkout()
+	if parser.progressCallback() != nil {
+		t.Fatal("progress callback leaked into a subsequent pooled checkout")
+	}
+	pool.release(parser)
+}

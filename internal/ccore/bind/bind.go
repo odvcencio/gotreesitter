@@ -231,6 +231,9 @@ func CheckTables(lang any) (checked, differ int, err error) {
 // NewFuncScanner constructs a scanner whose callbacks cannot be replaced by its
 // holders. Both callbacks must be non-nil.
 func NewFuncScanner(scan func(src []byte, pos int, row, col uint32, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool, close func()) ccore.ExtScanner {
+	if scan == nil || close == nil {
+		panic("bind: nil scanner callback")
+	}
 	return funcScanner{state: &funcScannerState{scan: scan, close: close}}
 }
 
@@ -255,6 +258,9 @@ func NewRangedFuncScanner(
 	scanIncluded func(src []byte, cursor ccore.ScannerCursor, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool,
 	close func(),
 ) ccore.RangedExtScanner {
+	if scan == nil || scanIncluded == nil || close == nil {
+		panic("bind: nil scanner callback")
+	}
 	// Keep function fields behind the state pointer so each hook has a
 	// comparable identity, including when it is held as an ExtScanner.
 	state := &funcScannerState{scan: scan, scanIncluded: scanIncluded, close: close}
