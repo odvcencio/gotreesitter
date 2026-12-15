@@ -1,6 +1,7 @@
 package query_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -88,6 +89,9 @@ func TestJavaHeritageReadsClauseNodes(t *testing.T) {
 		{src: ""},
 		{src: "class C extends Base implements , I {}", hasError: true, want: R{java(class, "C", 0, 38, "extends", "Base", 16), java(class, "C", 0, 38, "implements", "I", 34)}},
 		{src: "class C extends Base<A, implements I {}", hasError: true},
+		// A tree with a syntax error: the rows follow the recovered tree, where
+		// the grammar reads the keyword as a type name.
+		{src: "class C extends implements I {}", hasError: true, want: R{java(class, "C", 0, 31, "extends", "implements", 16)}},
 	})
 }
 
@@ -134,4 +138,21 @@ func TestJavaEnumHeritage(t *testing.T) {
 		{src: "enum Plain { A }"},
 		{src: "enum E implements /* c */ I { A; class Inner extends Base {} }", want: []gotreesitter.HeritageRef{enum("E", 0, 62, "I", 26), heritageRef("java", "class_declaration", "Inner", 33, 60, "extends", "Base", "", 53)}},
 	})
+}
+
+// TestJavaHeritageManyInterfaces pins a list longer than the 16-node child
+// buffers of the direct-core route.
+func TestJavaHeritageManyInterfaces(t *testing.T) {
+	var names []string
+	for i := 1; i <= 17; i++ {
+		names = append(names, fmt.Sprintf("I%d", i))
+	}
+	src := "class C implements " + strings.Join(names, ", ") + " {}"
+	var want []gotreesitter.HeritageRef
+	at := uint32(len("class C implements "))
+	for _, n := range names {
+		want = append(want, heritageRef("java", "class_declaration", "C", 0, uint32(len(src)), "implements", n, "", at))
+		at += uint32(len(n) + len(", "))
+	}
+	checkHeritageCases(t, grammars.JavaLanguage(), []heritageCase{{src: src, want: want}})
 }

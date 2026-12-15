@@ -154,7 +154,9 @@ type CallRef struct {
 
 // HeritageRef is a language-neutral inheritance/base-class reference.
 // Parent is the written source text of the parent type or expression,
-// including any type arguments and, in Java, type annotations such as @B.
+// including any type arguments, any comments inside it and, in Java, type
+// annotations such as @B. Java reports the extends and implements lists of
+// classes, interfaces, records and enums; it does not report permits.
 // ParentNodeType identifies its syntax (e.g. a call); it does not identify
 // a resolved symbol. Java leaves ParentNodeType empty.
 type HeritageRef struct {

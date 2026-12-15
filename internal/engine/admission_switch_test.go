@@ -9677,7 +9677,7 @@ import java.util.List;
 import static java.lang.Math.max;
 import java.io.*;
 
-public class Service extends BaseService implements AutoCloseable, Runnable {
+public class Service extends /* base */ BaseService implements /* api */ AutoCloseable, Runnable {
     public Service() {}
     public void run() {
         max(1, 2);
@@ -10187,6 +10187,11 @@ def build(name):
 				name: "typescript",
 				src:  "class Child extends Base<T> implements Runnable {}\n",
 				cut:  "class Child extends ",
+			},
+			{
+				name: "java",
+				src:  "class Child extends /* c */ Base implements I, J {}\n",
+				cut:  "class Child extends /* c */ ",
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
