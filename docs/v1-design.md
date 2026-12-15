@@ -12,7 +12,7 @@ Apply the rules D6 to D13 and all correctness, performance, graduation, and rele
 | ID | Rule |
 | --- | --- |
 | D6 | Add no language-name comparisons in engine files. Use grammar-owned hooks, conflict policies, and compatibility passes keyed by artifact identity. |
-| D7 | Graduate each language through the allowlist. Flip the global default only after all top-50 languages graduate, and only in `v1.0.0-rc.1`. |
+| D7 | Graduate each language through the allowlist. Flip the global default only after all top-50 languages graduate, and only in `v1.0.0-rc.3`. |
 | D8 | For a tree without an error, require the incremental result to equal the fresh Go result; use a fresh parse wherever this invariant remains unproven. For a tree with an error (the old tree or the result has one), require the incremental result to equal pinned C's incremental result and the fresh result to equal pinned C's fresh result; C's two results can differ, and then the core's do too. A certificate turns this on with the ErrReuse mode. |
 | D9 | Move the engine into `internal/`. Keep a generated facade of defined types at the root. Put scanner-facing types in a leaf package. |
 | D10 | Gate performance with deterministic counters first, then randomized timing. Work counters must not rise; reuse counters must not fall. |
@@ -105,7 +105,7 @@ Graduation prerequisites:
 
 - A grammar with an external scanner graduates only after scanner certification covers its scanner class. A stateless scanner needs scanner certification. A stateful or unconfirmed scanner needs scanner certification of its class (capability `scanner_state_reuse`, E-E1, in [v1-capability-flags.md](v1-capability-flags.md)).
 - A language whose factory uses a custom token source graduates only after the candidate engine supports a caller-supplied `TokenSource` or `TokenSourceFactory` (`token_source`, E-D1).
-- A language that defaults to the GSS-forest route graduates only after the candidate engine serves the forest route and `ParseForestExperimental` (`forest_route`, E-D6).
+- A language that defaults to the GSS-forest route graduates only after the candidate engine serves the forest route and `ParseForestExperimental` (`forest_route`, E-D6). **Status: complete.** The candidate engine now serves the forest route inside `internal/ccore`; the public `ParseForestExperimental` entry point was removed ([#1928](https://github.com/odvcencio/gotreesitter/pull/1928)) and forest parsing lives inside `internal/ccore` (see [roadmap.md](roadmap.md)). The graduation requirement itself is unchanged.
 - Included-range parses move to the candidate engine only after it applies included ranges (`included_ranges`, E-D2).
 
 Prerequisites by grammar group. A grammar graduates only after the item in its row is complete:
@@ -115,12 +115,12 @@ Prerequisites by grammar group. A grammar graduates only after the item in its r
 | Go | The E-A exit gate |
 | C#, Elixir, HTML, Markdown, PHP, Python | E-A3; E-B1 (HTML); E-E1 (Python, HTML) |
 | The rest of the top 50 | E-D1, E-D6, E-E1, E-A3, or E-B6, depending on the grammar |
-| Grammars that the compact route accepts and that have no scanner | The graduation gate only |
+| Grammars that the compact route accepts and that have no scanner | The graduation gate only (historical compact-route prerequisite: the compact scheduler was removed in [#1858](https://github.com/odvcencio/gotreesitter/pull/1858); the graduation gate itself is unchanged) |
 | Grammars with a stateless scanner | Scanner certification |
 | Grammars with a stateful or unconfirmed scanner | E-E1 |
-| Grammars where the compact route declines on a table shape | E-B6, and E-A3 for proof-gate declines |
+| Grammars where the compact route declines on a table shape | E-B6, and E-A3 for proof-gate declines (historical compact-route prerequisite: the compact scheduler was removed in [#1858](https://github.com/odvcencio/gotreesitter/pull/1858)) |
 | Ada, Apex, JSDoc, Meson | E-B1 and E-B4 (they depend on certified grants) |
-| Grammars on the forest route | E-D6 |
+| Grammars on the forest route | E-D6 (complete: forest parsing lives inside `internal/ccore`; public `ParseForestExperimental` removed in [#1928](https://github.com/odvcencio/gotreesitter/pull/1928)) |
 | Lean 4 (opt-in) | An admission census run |
 
 ### Performance gate: one language
