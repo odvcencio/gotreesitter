@@ -25,36 +25,36 @@ func loadBlobForRepairTest(t *testing.T, name string) []byte {
 }
 
 func TestLoadLanguageAppliesReservedWordRepair(t *testing.T) {
-	RegisterPythonSupport()
+	RegisterPhpSupport()
 	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
 
-	cached := PythonLanguage()
+	cached := Language("php")
 	if len(cached.ReservedWords) == 0 || cached.MaxReservedWordSetSize == 0 {
-		t.Fatalf("cached python has no reserved words (len=%d, max=%d); fixture does not exercise the repair",
+		t.Fatalf("cached php has no reserved words (len=%d, max=%d); fixture does not exercise the repair",
 			len(cached.ReservedWords), cached.MaxReservedWordSetSize)
 	}
 
-	lang, err := LoadLanguage("python", loadBlobForRepairTest(t, "python"))
+	lang, err := LoadLanguage("php", loadBlobForRepairTest(t, "php"))
 	if err != nil {
-		t.Fatalf("LoadLanguage(python): %v", err)
+		t.Fatalf("LoadLanguage(php): %v", err)
 	}
 	if lang.MaxReservedWordSetSize != cached.MaxReservedWordSetSize {
-		t.Fatalf("MaxReservedWordSetSize = %d, want %d (cached python)",
+		t.Fatalf("MaxReservedWordSetSize = %d, want %d (cached php)",
 			lang.MaxReservedWordSetSize, cached.MaxReservedWordSetSize)
 	}
 	if !slices.Equal(lang.ReservedWords, cached.ReservedWords) {
-		t.Fatalf("ReservedWords differ from cached python: got len=%d, want len=%d",
+		t.Fatalf("ReservedWords differ from cached php: got len=%d, want len=%d",
 			len(lang.ReservedWords), len(cached.ReservedWords))
 	}
 
-	// The shipped python blob now carries its own reserved words, so the
+	// The shipped php blob now carries its own reserved words, so the
 	// comparison above would also pass against a plain decode. A blob that
 	// predates reserved-word extraction (no ReservedWords in the blob, as
-	// the sidecar in python_reserved_words_gen.go exists for) must gain
+	// the sidecar in php_reserved_words_gen.go exists for) must gain
 	// the registered table through LoadLanguage: decodeLanguageBlobData
 	// attaches it, a plain gotreesitter.LoadLanguage would leave it empty.
 	stripped := &gotreesitter.Language{
-		Name:           "python",
+		Name:           "php",
 		SymbolCount:    cached.SymbolCount,
 		TokenCount:     cached.TokenCount,
 		SymbolNames:    append([]string(nil), cached.SymbolNames...),
@@ -62,16 +62,16 @@ func TestLoadLanguageAppliesReservedWordRepair(t *testing.T) {
 		LexModes:       append([]gotreesitter.LexMode(nil), cached.LexModes...),
 		// ReservedWords and MaxReservedWordSetSize intentionally left empty.
 	}
-	strippedLang, err := LoadLanguage("python", encodeLanguageBlobForTest(t, stripped))
+	strippedLang, err := LoadLanguage("php", encodeLanguageBlobForTest(t, stripped))
 	if err != nil {
-		t.Fatalf("LoadLanguage(python stripped blob): %v", err)
+		t.Fatalf("LoadLanguage(php stripped blob): %v", err)
 	}
 	if strippedLang.MaxReservedWordSetSize != cached.MaxReservedWordSetSize {
-		t.Fatalf("stripped blob: MaxReservedWordSetSize = %d, want %d (cached python)",
+		t.Fatalf("stripped blob: MaxReservedWordSetSize = %d, want %d (cached php)",
 			strippedLang.MaxReservedWordSetSize, cached.MaxReservedWordSetSize)
 	}
 	if !slices.Equal(strippedLang.ReservedWords, cached.ReservedWords) {
-		t.Fatalf("stripped blob: ReservedWords differ from cached python: got len=%d, want len=%d",
+		t.Fatalf("stripped blob: ReservedWords differ from cached php: got len=%d, want len=%d",
 			len(strippedLang.ReservedWords), len(cached.ReservedWords))
 	}
 }

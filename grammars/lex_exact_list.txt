@@ -131,7 +131,6 @@ proto
 pug
 puppet
 purescript
-python
 ql
 r
 racket

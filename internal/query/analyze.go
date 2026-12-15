@@ -127,25 +127,35 @@ func cloneOrReuseState(pool *analysisStateSet, borrowed *analysisState) *analysi
 	return item
 }
 
-// insertSorted is C analysis_state_set__insert_sorted (C/query.c:1137-1148).
+// insertSorted is C analysis_state_set__insert_sorted (C/query.c:1137-1148)
+// using C's _array__search_sorted probe order (C/array.h:303-320).
+// compareAnalysisStates is asymmetric across differing stack depths, so
+// matching C's binary-search probe order preserves identical deduplication.
 func (set *analysisStateSet) insertSorted(pool *analysisStateSet, borrowed *analysisState) {
 	s := *set
-	lo, hi := 0, len(s)
-	for lo < hi {
-		mid := int(uint(lo+hi) >> 1)
-		cmp := compareAnalysisStates(s[mid], borrowed)
-		if cmp < 0 {
-			lo = mid + 1
-		} else if cmp > 0 {
-			hi = mid
-		} else {
+	index := 0
+	size := len(s)
+	if size > 0 {
+		for size > 1 {
+			half := size / 2
+			mid := index + half
+			if compareAnalysisStates(s[mid], borrowed) <= 0 {
+				index = mid
+			}
+			size -= half
+		}
+		cmp := compareAnalysisStates(s[index], borrowed)
+		if cmp == 0 {
 			return
+		}
+		if cmp < 0 {
+			index++
 		}
 	}
 	item := cloneOrReuseState(pool, borrowed)
 	s = append(s, nil)
-	copy(s[lo+1:], s[lo:])
-	s[lo] = item
+	copy(s[index+1:], s[index:])
+	s[index] = item
 	*set = s
 }
 

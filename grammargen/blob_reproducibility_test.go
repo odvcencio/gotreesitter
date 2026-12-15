@@ -63,6 +63,11 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		lrSplit:  false,
 	},
 	{
+		name:     "python",
+		blobPath: "../grammars/grammar_blobs/python.bin",
+		lrSplit:  false,
+	},
+	{
 		// regex.bin imports tree-sitter-regex's own resolved grammar.json
 		// (ImportGrammarJSON), not a cmd/grammargen builtin grammar
 		// function; see TestRegexImportCharacterClassRangeParity for the
@@ -343,6 +348,8 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 		return GnGrammar, true
 	case "properties":
 		return PropertiesGrammar, true
+	case "python":
+		return PythonGrammar, true
 	case "requirements":
 		return RequirementsGrammar, true
 	case "squirrel":

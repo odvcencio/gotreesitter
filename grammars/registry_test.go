@@ -287,12 +287,19 @@ func TestAuditParseSupportIncludesRustDFA(t *testing.T) {
 }
 
 func TestBuiltinLanguagesAdvertiseTS2GoBlobSource(t *testing.T) {
-	entry := DetectLanguage("main.py")
-	if entry == nil {
+	rs := DetectLanguage("main.rs")
+	if rs == nil {
+		t.Fatal("expected Rust language for main.rs")
+	}
+	if rs.GrammarSource != GrammarSourceTS2GoBlob {
+		t.Fatalf("Rust GrammarSource = %q, want %q", rs.GrammarSource, GrammarSourceTS2GoBlob)
+	}
+	py := DetectLanguage("main.py")
+	if py == nil {
 		t.Fatal("expected Python language for main.py")
 	}
-	if entry.GrammarSource != GrammarSourceTS2GoBlob {
-		t.Fatalf("Python GrammarSource = %q, want %q", entry.GrammarSource, GrammarSourceTS2GoBlob)
+	if py.GrammarSource != GrammarSourceGrammargenBlob {
+		t.Fatalf("Python GrammarSource = %q, want %q", py.GrammarSource, GrammarSourceGrammargenBlob)
 	}
 }
 
