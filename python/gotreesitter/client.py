@@ -7,8 +7,11 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
+
+_MAX_STDERR_BYTES = 64 * 1024
 
 
 class ServeError(RuntimeError):
@@ -59,6 +62,32 @@ class Client:
         self._proc: Optional[subprocess.Popen[bytes]] = None
         self._next_id = 1
         self._closed = False
+        self._stderr_chunks: list[bytes] = []
+        self._stderr_bytes = 0
+        self._stderr_lock = threading.Lock()
+        self._stderr_thread: Optional[threading.Thread] = None
+
+    def _drain_stderr(self, proc: subprocess.Popen[bytes]) -> None:
+        pipe = proc.stderr
+        if pipe is None:
+            return
+        try:
+            while True:
+                chunk = pipe.read(4096)
+                if not chunk:
+                    break
+                with self._stderr_lock:
+                    if self._stderr_bytes < _MAX_STDERR_BYTES:
+                        remaining = _MAX_STDERR_BYTES - self._stderr_bytes
+                        piece = chunk[:remaining]
+                        self._stderr_chunks.append(piece)
+                        self._stderr_bytes += len(piece)
+        except (ValueError, OSError):
+            pass
+
+    def _collected_stderr(self) -> str:
+        with self._stderr_lock:
+            return b"".join(self._stderr_chunks).decode("utf-8", errors="replace").strip()
 
     def __enter__(self) -> "Client":
         self._ensure_started()
@@ -71,13 +100,22 @@ class Client:
         if self._closed:
             raise RuntimeError("gotreesitter Client is closed")
         if self._proc is None or self._proc.poll() is not None:
+            if self._stderr_thread is not None and self._stderr_thread.is_alive():
+                self._stderr_thread.join(timeout=0.5)
+            with self._stderr_lock:
+                self._stderr_chunks = []
+                self._stderr_bytes = 0
             bin_path = executable_path(self._executable)
-            self._proc = subprocess.Popen(
+            proc = subprocess.Popen(
                 [bin_path, "serve", "-protocol-version", "1"],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
             )
+            self._proc = proc
+            t = threading.Thread(target=self._drain_stderr, args=(proc,), daemon=True)
+            t.start()
+            self._stderr_thread = t
         return self._proc
 
     def request(self, method: str, params: Optional[dict[str, Any]] = None) -> Any:
@@ -93,10 +131,16 @@ class Client:
         proc.stdin.flush()
         raw = proc.stdout.readline()
         if not raw:
-            stderr = proc.stderr.read().decode("utf-8", errors="replace").strip() if proc.stderr else ""
             rc = proc.wait()
+            if self._stderr_thread is not None:
+                self._stderr_thread.join(timeout=1.0)
+            stderr = self._collected_stderr()
             raise RuntimeError(stderr or f"gotreesitter serve exited unexpectedly (code {rc})")
         msg = json.loads(raw)
+        if msg.get("id") != req_id:
+            raise RuntimeError(
+                f"gotreesitter serve protocol mismatch: expected id {req_id}, got {msg.get('id')!r}"
+            )
         if msg.get("ok"):
             return msg.get("result")
         err = msg.get("error") or {}
@@ -231,6 +275,8 @@ class Client:
         self._closed = True
         proc = self._proc
         self._proc = None
+        stderr_thread = self._stderr_thread
+        self._stderr_thread = None
         if proc is None:
             return
         try:
@@ -243,6 +289,13 @@ class Client:
             proc.kill()
             proc.wait()
         finally:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            if stderr_thread is not None and stderr_thread.is_alive():
+                stderr_thread.join(timeout=1.0)
             if proc.stdout is not None:
                 proc.stdout.close()
             if proc.stderr is not None:

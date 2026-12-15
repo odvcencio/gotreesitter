@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { Client, ServeError, parse } from './gotreesitter.mjs';
+import { Client, ServeError, parse, queryBatch } from './gotreesitter.mjs';
 
 const executable = process.env.GOTREESITTER_BIN;
 if (!executable) {
@@ -55,5 +55,14 @@ try {
 } finally {
   await client.close();
 }
+
+const batch = await queryBatch(['package p\nfunc x() {}\n', 'package p\nfunc y() {}\n'], {
+  executable,
+  language: 'go',
+  query: '(function_declaration name: (identifier) @name)',
+});
+assert.equal(batch.length, 2);
+assert.equal(batch[0][0].captures[0].text, 'x');
+assert.equal(batch[1][0].captures[0].text, 'y');
 
 console.log('npm serve-smoke: PASS');

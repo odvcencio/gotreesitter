@@ -5,10 +5,14 @@ use serde_json::{json, Value};
 use std::env;
 use std::error::Error;
 use std::fmt;
-use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
+
+const MAX_STDERR_BYTES: usize = 64 * 1024;
 
 /// A client for an installed gotreesitter executable.
 #[derive(Debug, Clone)]
@@ -82,9 +86,10 @@ impl Client {
                 stdin.flush()
             });
             let output = child.wait_with_output();
-            (output, writer.join().expect("batch input writer panicked"))
+            (output, writer.join())
         });
         let output = output.map_err(QueryError::Io)?;
+        let written = written.map_err(|_| io::Error::other("batch input writer panicked")).and_then(|r| r);
         if !output.status.success() {
             return Err(QueryError::Exit {
                 status: output.status,
@@ -101,6 +106,8 @@ pub struct Session {
     child: Child,
     stdin: Option<BufWriter<ChildStdin>>,
     stdout: BufReader<ChildStdout>,
+    stderr_buf: Arc<Mutex<Vec<u8>>>,
+    stderr_thread: Option<thread::JoinHandle<()>>,
     next_id: u64,
     closed: bool,
 }
@@ -115,6 +122,7 @@ struct ServeRequest<'a> {
 
 #[derive(Deserialize)]
 struct ServeResponse {
+    id: Option<u64>,
     ok: bool,
     result: Option<Value>,
     error: Option<ServeErrorBody>,
@@ -132,18 +140,48 @@ impl Session {
             .args(["serve", "-protocol-version", "1"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(QueryError::Io)?;
         let stdin = BufWriter::new(child.stdin.take().expect("piped serve stdin"));
         let stdout = BufReader::new(child.stdout.take().expect("piped serve stdout"));
+        let stderr_pipe = child.stderr.take().expect("piped serve stderr");
+        let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+        let stderr_target = Arc::clone(&stderr_buf);
+        let stderr_thread = thread::spawn(move || {
+            let mut pipe = stderr_pipe;
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = pipe.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                if let Ok(mut buf) = stderr_target.lock() {
+                    if buf.len() < MAX_STDERR_BYTES {
+                        let remaining = MAX_STDERR_BYTES - buf.len();
+                        buf.extend_from_slice(&chunk[..n.min(remaining)]);
+                    }
+                }
+            }
+        });
         Ok(Self {
             child,
             stdin: Some(stdin),
             stdout,
+            stderr_buf,
+            stderr_thread: Some(stderr_thread),
             next_id: 1,
             closed: false,
         })
+    }
+
+    fn collected_stderr(&mut self) -> String {
+        if let Some(handle) = self.stderr_thread.take() {
+            let _ = handle.join();
+        }
+        self.stderr_buf
+            .lock()
+            .map(|buf| String::from_utf8_lossy(&buf).into_owned())
+            .unwrap_or_default()
     }
 
     /// Send a raw serve protocol v1 request and decode its `result` payload.
@@ -166,13 +204,17 @@ impl Session {
         let n = self.stdout.read_line(&mut line).map_err(QueryError::Io)?;
         if n == 0 {
             let status = self.child.wait().map_err(QueryError::Io)?;
-            return Err(QueryError::Exit {
-                status,
-                stderr: String::new(),
-            });
+            let stderr = self.collected_stderr();
+            return Err(QueryError::Exit { status, stderr });
         }
         let resp: ServeResponse = serde_json::from_str(&line)
             .map_err(|err| QueryError::Protocol(format!("invalid JSON response: {err}")))?;
+        if resp.id != Some(id) {
+            return Err(QueryError::Protocol(format!(
+                "response id mismatch: expected {id}, got {:?}",
+                resp.id
+            )));
+        }
         if resp.ok {
             Ok(resp.result.unwrap_or(Value::Null))
         } else {
@@ -349,26 +391,52 @@ impl Session {
     }
 
     pub fn shutdown(mut self) -> Result<(), QueryError> {
-        if !self.closed {
-            let _ = self.request("shutdown", None);
-            self.closed = true;
-            self.stdin.take();
-            let _ = self.child.wait();
-        }
+        self.shutdown_with_timeout(Duration::from_secs(5));
         Ok(())
+    }
+
+    pub fn shutdown_with_timeout(&mut self, timeout: Duration) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        if let Some(mut stdin) = self.stdin.take() {
+            let _ = stdin.write_all(b"{\"id\":0,\"method\":\"shutdown\"}\n");
+            let _ = stdin.flush();
+        }
+        let mut killed = false;
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = self.child.kill();
+                        let _ = self.child.wait();
+                        killed = true;
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => {
+                    let _ = self.child.kill();
+                    let _ = self.child.wait();
+                    killed = true;
+                    break;
+                }
+            }
+        }
+        if let Some(handle) = self.stderr_thread.take() {
+            if !killed {
+                let _ = handle.join();
+            }
+        }
     }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
-        if !self.closed {
-            self.closed = true;
-            if let Some(mut stdin) = self.stdin.take() {
-                let _ = stdin.write_all(b"{\"id\":0,\"method\":\"shutdown\"}\n");
-                let _ = stdin.flush();
-            }
-            let _ = self.child.wait();
-        }
+        self.shutdown_with_timeout(Duration::from_secs(5));
     }
 }
 
@@ -529,5 +597,91 @@ mod tests {
             let error = decode_results(output, count).unwrap_err();
             assert!(error.to_string().contains(diagnostic), "{error}");
         }
+    }
+
+    #[cfg(unix)]
+    fn write_unix_stub(name: &str, script: &str) -> PathBuf {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = env::temp_dir().join(format!(
+            "gotreesitter-rust-test-{}-{}",
+            std::process::id(),
+            name
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let tmp = dir.join("stub.sh.tmp");
+        let path = dir.join("stub.sh");
+        {
+            let mut file = std::fs::File::create(&tmp).unwrap();
+            file.write_all(format!("#!/bin/sh\n{script}").as_bytes())
+                .unwrap();
+            file.sync_all().unwrap();
+        }
+        let mut perms = std::fs::metadata(&tmp).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&tmp, perms).unwrap();
+        std::fs::rename(&tmp, &path).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    fn serve_stub(stub: &Path) -> Session {
+        for attempt in 0..10 {
+            match Client::new(stub).serve() {
+                Ok(session) => return session,
+                Err(QueryError::Io(ref err))
+                    if err.raw_os_error() == Some(26) && attempt < 9 =>
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => panic!("failed to start stub session: {err}"),
+            }
+        }
+        unreachable!()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_mismatched_response_id() {
+        let stub = write_unix_stub(
+            "mismatch",
+            "read _line\nprintf '{\"id\":999,\"ok\":true,\"result\":{\"protocol_version\":1}}\\n'\n",
+        );
+        let mut session = serve_stub(&stub);
+        let err = session.ping().unwrap_err();
+        match err {
+            QueryError::Protocol(msg) => assert!(msg.contains("mismatch"), "{msg}"),
+            other => panic!("expected Protocol mismatch, got {other}"),
+        }
+        let _ = std::fs::remove_dir_all(stub.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn captures_stderr_on_unexpected_exit() {
+        let stub = write_unix_stub(
+            "stderr",
+            "printf 'rust serve stderr diag\\n' >&2\nexit 2\n",
+        );
+        let mut session = serve_stub(&stub);
+        let err = session.ping().unwrap_err();
+        match err {
+            QueryError::Exit { stderr, .. } => {
+                assert!(stderr.contains("rust serve stderr diag"), "{stderr}");
+            }
+            other => panic!("expected Exit with stderr, got {other}"),
+        }
+        let _ = std::fs::remove_dir_all(stub.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_shutdown_kills_unresponsive_child() {
+        let stub = write_unix_stub("hang", "trap '' TERM\nexec sleep 30\n");
+        let mut session = serve_stub(&stub);
+        let start = Instant::now();
+        session.shutdown_with_timeout(Duration::from_millis(150));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        let _ = std::fs::remove_dir_all(stub.parent().unwrap());
     }
 }

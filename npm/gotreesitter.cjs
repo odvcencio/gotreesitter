@@ -11,13 +11,15 @@ class ServeError extends Error {
 }
 
 class Client {
-  constructor({ executable } = {}) {
+  constructor({ executable, timeoutMs } = {}) {
     this._executable = executable || null;
+    this._timeoutMs = timeoutMs || 0;
     this._child = null;
     this._nextId = 1;
     this._pending = new Map();
     this._buffer = '';
     this._stderr = [];
+    this._stderrBytes = 0;
     this._closed = false;
   }
 
@@ -37,14 +39,23 @@ class Client {
 
     const failAll = (err) => {
       this._child = null;
-      for (const { reject } of this._pending.values()) {
-        reject(err);
+      for (const entry of this._pending.values()) {
+        if (entry.timer) clearTimeout(entry.timer);
+        entry.reject(err);
       }
       this._pending.clear();
     };
 
     child.once('error', failAll);
-    child.stderr.setEncoding('utf8').on('data', (chunk) => this._stderr.push(chunk));
+    child.stderr.setEncoding('utf8').on('data', (chunk) => {
+      const cap = 64 * 1024;
+      if (this._stderrBytes >= cap) return;
+      let buf = Buffer.from(chunk, 'utf8');
+      const remaining = cap - this._stderrBytes;
+      if (buf.length > remaining) buf = buf.subarray(0, remaining);
+      this._stderr.push(buf.toString('utf8'));
+      this._stderrBytes += buf.length;
+    });
     child.stdin.on('error', (err) => {
       if (err.code !== 'EPIPE') failAll(err);
     });
@@ -63,8 +74,15 @@ class Client {
           return;
         }
         const entry = this._pending.get(msg.id);
-        if (!entry) continue;
+        if (!entry) {
+          if (this._pending.size > 0 && !this._closed) {
+            try { child.kill(); } catch {}
+            failAll(new Error(`gotreesitter serve protocol mismatch: unexpected response id ${JSON.stringify(msg.id)}`));
+          }
+          continue;
+        }
         this._pending.delete(msg.id);
+        if (entry.timer) clearTimeout(entry.timer);
         if (msg.ok) {
           entry.resolve(msg.result);
         } else {
@@ -85,15 +103,26 @@ class Client {
     return child;
   }
 
-  request(method, params) {
+  request(method, params, options) {
     const child = this._ensureStarted();
     const id = this._nextId++;
     const payload = params === undefined ? { id, method } : { id, method, params };
+    const effectiveTimeout = options?.timeoutMs ?? this._timeoutMs;
     return new Promise((resolve, reject) => {
-      this._pending.set(id, { resolve, reject });
+      const entry = { resolve, reject, timer: null };
+      if (effectiveTimeout > 0) {
+        entry.timer = setTimeout(() => {
+          if (this._pending.delete(id)) {
+            reject(new Error(`gotreesitter serve request ${method} timed out after ${effectiveTimeout}ms`));
+          }
+        }, effectiveTimeout);
+        entry.timer.unref?.();
+      }
+      this._pending.set(id, entry);
       child.stdin.write(JSON.stringify(payload) + '\n', (err) => {
         if (err && this._pending.has(id)) {
           this._pending.delete(id);
+          if (entry.timer) clearTimeout(entry.timer);
           reject(err);
         }
       });
@@ -114,19 +143,56 @@ class Client {
   queryDocument(params) { return this.request('query_document', params); }
   closeDocument(id) { return this.request('close', { id }); }
 
-  async close() {
+  async close(timeoutMs = 5000) {
     if (this._closed) return;
     this._closed = true;
     const child = this._child;
     if (!child) return;
+    const id = this._nextId++;
+    let timer = null;
+    let onClose = null;
+    let timedOut = false;
     try {
-      const id = this._nextId++;
-      await new Promise((resolve) => {
-        this._pending.set(id, { resolve, reject: resolve });
-        child.stdin.end(JSON.stringify({ id, method: 'shutdown' }) + '\n');
+      const shutdownPromise = new Promise((resolve) => {
+        this._pending.set(id, { resolve, reject: resolve, timer: null });
+        try {
+          child.stdin.end(JSON.stringify({ id, method: 'shutdown' }) + '\n');
+        } catch {
+          resolve();
+        }
       });
+      const closePromise = new Promise((resolve) => {
+        if (child.exitCode !== null || child.signalCode !== null) {
+          resolve();
+          return;
+        }
+        onClose = () => resolve();
+        child.once('close', onClose);
+      });
+      const timeoutPromise = new Promise((resolve) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          try { child.kill(); } catch {}
+          resolve();
+        }, timeoutMs);
+        timer.unref?.();
+      });
+      await Promise.race([shutdownPromise, closePromise, timeoutPromise]);
     } catch {
-      child.kill();
+      try { child.kill(); } catch {}
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (onClose) {
+        try { child.removeListener('close', onClose); } catch {}
+      }
+      const entry = this._pending.get(id);
+      if (entry) {
+        this._pending.delete(id);
+        if (entry.timer) clearTimeout(entry.timer);
+      }
+      if (timedOut) {
+        try { child.kill(); } catch {}
+      }
     }
   }
 }
@@ -136,8 +202,8 @@ if (typeof Symbol.asyncDispose === 'symbol') {
 }
 
 async function withOneShot(options, fn) {
-  const { executable, ...rest } = options || {};
-  const client = new Client({ executable });
+  const { executable, timeoutMs, ...rest } = options || {};
+  const client = new Client({ executable, timeoutMs });
   try {
     return await fn(client, rest);
   } finally {

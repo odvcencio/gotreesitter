@@ -90,6 +90,11 @@ function releasedSource() {
 
 try {
   mkdirSync(output, { recursive: true });
+  for (const name of readdirSync(output)) {
+    if (name.endsWith('.tgz') || name === 'SHA256SUMS') {
+      rmSync(join(output, name), { force: true });
+    }
+  }
   const checkout = fileURLToPath(new URL('../', import.meta.url));
   const { source, build, target, mode } = local
     ? { source: checkout, build: checkout, target: './cmd/gotreesitter', mode: '-mod=readonly' }

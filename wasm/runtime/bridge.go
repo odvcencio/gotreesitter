@@ -7,6 +7,7 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/wasm/internal/highlightfallback"
 )
 
 type runtimeLanguage struct {
@@ -107,36 +108,17 @@ func treeAbortedEarly(tree *gotreesitter.Tree) bool {
 // isAcceptedPrefixStop reports whether err is a ParseStoppedEarlyError
 // with reason accepted_prefix.
 func isAcceptedPrefixStop(err error) bool {
-	var stopped *gotreesitter.ParseStoppedEarlyError
-	return errors.As(err, &stopped) && stopped.Reason == gotreesitter.ParseStopAcceptedPrefix
+	return highlightfallback.IsAcceptedPrefixStop(err)
 }
 
-// highlightWithFallback runs strict and, only when strict stops with
-// accepted_prefix, releases any partial tree and falls back. A real
-// safety stop (or any other error) is returned as-is with no fallback
-// call, so widening the accepted_prefix check would silently hide stops.
-// The identical function in wasm/grammargen/main.go must stay in sync;
-// wasm/runtime has no importable shared package with it in this lane.
+// highlightWithFallback delegates to wasm/internal/highlightfallback.WithFallback.
 func highlightWithFallback(strict func([]byte) ([]gotreesitter.HighlightRange, *gotreesitter.Tree, error), fallback func([]byte) []gotreesitter.HighlightRange, src []byte) ([]gotreesitter.HighlightRange, *gotreesitter.Tree, error) {
-	ranges, tree, err := strict(src)
-	if err == nil || !isAcceptedPrefixStop(err) {
-		return ranges, tree, err
-	}
-	if tree != nil {
-		tree.Release()
-	}
-	return fallback(src), nil, nil
+	return highlightfallback.WithFallback(strict, fallback, src)
 }
 
-// highlightStrictWithAcceptedPrefixFallback is a WASM-only stopgap until
-// the engine offers a strict mode exempting accepted_prefix for host and
-// injected parses: when the strict call stops only with accepted_prefix,
-// fall back to the non-strict Highlight. The fallback therefore misses an
-// injected abort that coincides with a host accepted_prefix.
+// highlightStrictWithAcceptedPrefixFallback delegates to wasm/internal/highlightfallback.
 func highlightStrictWithAcceptedPrefixFallback(hl *gotreesitter.Highlighter, source []byte) ([]gotreesitter.HighlightRange, *gotreesitter.Tree, error) {
-	return highlightWithFallback(func(src []byte) ([]gotreesitter.HighlightRange, *gotreesitter.Tree, error) {
-		return hl.HighlightIncrementalStrict(src, nil)
-	}, hl.Highlight, source)
+	return highlightfallback.StrictWithAcceptedPrefixFallback(hl, source)
 }
 
 func (l runtimeLanguage) newHighlighter(query string) (*gotreesitter.Highlighter, error) {

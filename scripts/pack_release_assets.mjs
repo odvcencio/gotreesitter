@@ -65,6 +65,18 @@ if (targets.length === 0) {
 
 const outDir = resolve(destination);
 mkdirSync(outDir, { recursive: true });
+for (const name of readdirSync(outDir)) {
+  if (/^gotreesitter_.*\.(tar\.gz|zip)$/.test(name) || name === 'SHA256SUMS' || name === 'gotreesitter.rb' || name === 'gotreesitter.json') {
+    rmSync(join(outDir, name), { force: true });
+  }
+}
+if (targets.some((t) => t.archive === 'zip')) {
+  try {
+    execFileSync('python3', ['--version'], { stdio: 'ignore' });
+  } catch (cause) {
+    throw new Error(`python3 is required to create Windows .zip release archives: ${cause.message}`);
+  }
+}
 const staging = mkdtempSync(join(tmpdir(), 'gotreesitter-release-'));
 
 function copyDir(src, dst) {
