@@ -9,6 +9,7 @@ import "fmt"
 func PythonGrammar() *Grammar {
 	g := pythonUpstreamCoreGrammar()
 	applyPythonPEP696TypeParameterDefaults(g)
+	g.PreservePrimaryStateIDs = true
 	return g
 }
 

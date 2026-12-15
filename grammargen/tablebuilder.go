@@ -55,7 +55,7 @@ func generateWithTableBuilder(bgCtx context.Context, g *Grammar, opts reportBuil
 	// (GenerateLanguageForC sets disableLexStateMinimize && !includeBlob), so
 	// ts_primary_state_ids carries the real canonical state map instead of
 	// falling back to identity.
-	keepPrimaryStateIDs := opts.disableLexStateMinimize && !opts.includeBlob
+	keepPrimaryStateIDs := (opts.disableLexStateMinimize && !opts.includeBlob) || g.PreservePrimaryStateIDs
 	finishBlobLanguage(lang, keepPrimaryStateIDs)
 	report := &GenerateReport{
 		Language:    lang,
