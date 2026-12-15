@@ -7,7 +7,10 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-func setupBench() ([]byte, *gotreesitter.InjectionParser, string) {
+var injectionBenchSink *gotreesitter.InjectionResult
+
+func setupBench(b testing.TB) ([]byte, *gotreesitter.InjectionParser, string) {
+	b.Helper()
 	source := []byte(`
 <html>
   <body>
@@ -29,13 +32,15 @@ func setupBench() ([]byte, *gotreesitter.InjectionParser, string) {
 	ip.RegisterLanguage("javascript", jsLang)
 
 	query := `(script_element (raw_text) @injection.content (#set! injection.language "javascript"))`
-	_ = ip.RegisterInjectionQuery("html", query)
+	if err := ip.RegisterInjectionQuery("html", query); err != nil {
+		b.Fatalf("RegisterInjectionQuery: %v", err)
+	}
 
 	return source, ip, "html"
 }
 
 func BenchmarkInjectionParser_Parse(b *testing.B) {
-	source, ip, langName := setupBench()
+	source, ip, langName := setupBench(b)
 	b.ResetTimer()
 	b.ReportAllocs()
 
@@ -44,12 +49,15 @@ func BenchmarkInjectionParser_Parse(b *testing.B) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		_ = res
+		if res == nil || res.Tree == nil {
+			b.Fatal("res or res.Tree is nil")
+		}
+		injectionBenchSink = res
 	}
 }
 
 func BenchmarkInjectionParser_ParseIncremental(b *testing.B) {
-	source, ip, langName := setupBench()
+	source, ip, langName := setupBench(b)
 
 	oldResult, err := ip.Parse(source, langName)
 	if err != nil {
@@ -75,13 +83,27 @@ func BenchmarkInjectionParser_ParseIncremental(b *testing.B) {
 }
 
 func BenchmarkInjectionParser_ParseReuse(b *testing.B) {
-	source, ip, langName := setupBench()
+	source, ip, langName := setupBench(b)
 
 	// Warmup - parse once before measuring.
-	ip.Parse(source, langName)
+	res, err := ip.Parse(source, langName)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if res == nil || res.Tree == nil {
+		b.Fatal("res or res.Tree is nil")
+	}
+	injectionBenchSink = res
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		ip.Parse(source, langName) // Same source, same parser
+		res, err := ip.Parse(source, langName) // Same source, same parser
+		if err != nil {
+			b.Fatal(err)
+		}
+		if res == nil || res.Tree == nil {
+			b.Fatal("res or res.Tree is nil")
+		}
+		injectionBenchSink = res
 	}
 }

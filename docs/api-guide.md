@@ -170,9 +170,10 @@ The helper uses the grammar's direct body field for other languages. It returns
 ## Taproot DSL harness
 
 The `taproot` package is a small front-end harness for grammargen-backed
-DSLs. It caches generated or blob-loaded languages, parses source, returns a
-`Walker` with common CST helpers, and reports syntax errors while still
-returning the partial root for diagnostics:
+DSLs. It caches generated or blob-loaded languages, parses source, and
+returns a `Walker` with common CST helpers. Syntax errors return the partial
+root alongside the error for diagnostics, whereas stopped-early parses
+return a `nil` root / `nil` `*Walker` and `ErrParseStoppedEarly`:
 
 ```go
 root, walker, err := taproot.ParseFromBlob("dsl", blob, buildGrammar, src)
