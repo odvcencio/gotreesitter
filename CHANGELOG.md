@@ -11,15 +11,20 @@ versioning.
 
 ### Added
 
-- TypeScript and TSX declaration facts expose the written type and its byte
-  range for annotated bindings, class fields and interface properties.
+- Canopy (`m31labs.dev/canopy/pkg/facts`): TypeScript and TSX declaration
+  facts expose the written type and its byte range for annotated bindings,
+  class fields and interface properties. These declaration facts were
+  removed from `gotreesitter` (see Removed below) and are no longer part
+  of `gotreesitter`.
 
 - `overlay` package: layered views of a set of parsed documents. `Fork` gives each worker its own view without copying trees; a changed file is re-parsed incrementally from the base tree; `ChangedRanges` reports where tokens or structure differ. `Parent`, `ChangedSince`, `ChangedRangesSince`, and `Flatten` expose a layer's lineage so a coordinator can compare a worker's view with an ancestor, merge its changes, and promote the result to a new root layer. See the API guide. `Options.FreshParse` (via `NewWithOptions`) parses changed files in full so a tree depends only on its bytes and language, and `Document(name)` returns the visible document (bytes, language and token source) without parsing for promotion.
-- TypeScript and TSX class method signatures expose their explicit modifiers:
-  `SignatureFact.Modifiers` lists `ModifierFact` entries (keyword text, node
-  type and byte range) in source order, selected by the new
-  `SignatureRule.ModifierNodeTypes`
-  ([#2084](https://github.com/odvcencio/gotreesitter/pull/2084)).
+- Canopy (`m31labs.dev/canopy/pkg/facts`): TypeScript and TSX class method
+  signatures expose their explicit modifiers: `SignatureFact.Modifiers`
+  lists `ModifierFact` entries (keyword text, node type and byte range) in
+  source order, selected by the new `SignatureRule.ModifierNodeTypes` in
+  Canopy ([#2084](https://github.com/odvcencio/gotreesitter/pull/2084)).
+  `SignatureRule`/`SignatureFact` were removed from `gotreesitter` (see
+  Removed below) and are not part of `gotreesitter`.
 
 ### Removed
 
@@ -182,10 +187,14 @@ versioning.
   fixed ([#1993](https://github.com/odvcencio/gotreesitter/pull/1993)).
 - `grep` and `corpuscheck` parse quoted text correctly and stop rewriting
   unchanged files ([#1994](https://github.com/odvcencio/gotreesitter/pull/1994)).
-- Java heritage spans, compact import forms, and registry glue defects
-  are fixed ([#1996](https://github.com/odvcencio/gotreesitter/pull/1996)).
-- Java heritage facts (`FactHeritage`, `ExtractHeritage`) now come from the
-  parse tree's `superclass`, `super_interfaces` and `extends_interfaces`
+- Java heritage spans and compact import forms (Canopy fact extraction,
+  `m31labs.dev/canopy/pkg/facts`; `FactHeritage`/`ExtractHeritage` and the
+  import extractors were removed from `gotreesitter` — see Removed above),
+  and registry glue defects in `gotreesitter`, are fixed
+  ([#1996](https://github.com/odvcencio/gotreesitter/pull/1996)).
+- Canopy (`m31labs.dev/canopy/pkg/facts`): Java heritage facts
+  (`FactHeritage`, `ExtractHeritage`) now come from the parse tree's
+  `superclass`, `super_interfaces` and `extends_interfaces`
   nodes instead of a scan of the declaration text. A comment in or beside a
   heritage list no longer becomes a parent or hides one, an annotation
   argument that holds `{` or `:` no longer drops a class's parents, and
@@ -193,7 +202,8 @@ versioning.
   the tree, Java returns the parents that lie inside the source; it returned
   none before. On a tree with syntax errors, the rows follow the recovered
   parse tree, as they do for Python and TypeScript. Java enums now report
-  their `implements` list
+  their `implements` list in Canopy. `FactHeritage`/`ExtractHeritage` were
+  removed from `gotreesitter` (see Removed above)
   ([#2102](https://github.com/odvcencio/gotreesitter/issues/2102),
   [#2103](https://github.com/odvcencio/gotreesitter/issues/2103),
   [#2105](https://github.com/odvcencio/gotreesitter/pull/2105)).

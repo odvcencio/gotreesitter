@@ -153,6 +153,10 @@ claims.
 
 Source of truth: [`cgo_harness/perf_scan/perf_ratio_budgets.json`](../cgo_harness/perf_scan/perf_ratio_budgets.json).
 It covers 204 of 206 languages. D and F# remain held out pending memory analysis.
+This 204/206 cohort is the Go-vs-C benchmark/budget cohort only, with D and F#
+held out; it is distinct from the 206/206 certified grammar set, which covers
+all 206 bundled grammars (see [roadmap.md](roadmap.md) and
+[README.md](../README.md)).
 The budget's `known_budget_class_gaps` field names each gap.
 
 The checked-in ratio budget was seeded on 2026-07-11 on the deleted engine.

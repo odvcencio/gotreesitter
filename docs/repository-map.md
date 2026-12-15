@@ -92,7 +92,8 @@ go run ./cmd/facadegen -check  # verify; also the default
 | `corpuscheck/` | Corpus census tests |
 | `licenses/` | Third-party grammar license audit (`grammars.json`) |
 | `cmd/` | User CLIs (`gotreesitter`, `ts2go`, `tsquery`, `grammargen`) and maintainer guard/generation tools (`facadegen`, `v1layout`, `v1guard`, `citestplan`, `ccorecert`, `grammardashboard`, `perfcounterledger`, `releasegate`, `benchgate`, `parity_report`, and others) |
-| `taproot/`, `grep/` | Higher-level consumers and DSL front-end harness |
+| `taproot/` | DSL front-end harness for grammargen-backed DSLs (`taproot`, `taproot/walk`, and `taproot/diag`): caches generated or blob-loaded languages, parses source, and returns a `Walker` with common CST helpers |
+| `grep/` | Structural grep engine (`github.com/odvcencio/gotreesitter/grep`, a covered public package listed separately from `taproot/` in [versioning.md](versioning.md)): structural code search, match, and rewrite using tree-sitter parse trees (AST-grep-inspired patterns compiled to S-expression queries) |
 | `npm/`, `python/`, `rust/` | Node, Python, and Rust CLI bindings |
 | `roottest/` | Root-package black-box test packages (`admission`, `bench`, `highlight`, `parse`, `query`) so CI lanes can target them independently; fuzz seed corpora move alongside moved fuzz tests (`cmd/v1layout` checks this) |
 | `overlay/` | Cheap per-worker views of a set of parsed files (shared base trees, incremental derivation) |

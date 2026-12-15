@@ -153,9 +153,15 @@ and `grammars.{DeclarationRules,SignatureRules,CallArgumentRules}`) moved out of
 ([canopy#40](https://github.com/odvcencio/canopy/pull/40)). `gotreesitter` now
 focuses strictly on parsing, queries, highlighting, tagging, outlines, and
 grammars; direct fact-extraction feature requests and PRs belong in
-`odvcencio/canopy`.
+`odvcencio/canopy`. `grammars.HeaderRange` was not moved: it remains a
+live `gotreesitter` helper in the `grammars` package and was NOT removed
+with `pkg/facts` (see Declaration headers below).
 
 ### Declaration headers
+
+`grammars.HeaderRange` remains a live `gotreesitter` helper and was NOT
+removed with `pkg/facts` (`m31labs.dev/canopy/pkg/facts`); it stayed in
+`gotreesitter` when the fact extractors above moved.
 
 Given a declaration node, use `grammars.HeaderRange(node, tree.Language())`
 to obtain its half-open byte range and points. Slice `tree.Source()` with the

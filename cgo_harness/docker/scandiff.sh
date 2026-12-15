@@ -23,6 +23,17 @@
 # missing grammar therefore fails the script.
 set -uo pipefail
 
+# Stacked cleanup: temp paths are appended to tmp_paths and removed once on
+# EXIT, instead of successive trap calls overwriting each other.
+tmp_paths=()
+cleanup() {
+  local p
+  for p in "${tmp_paths[@]:-}"; do
+    if [ -n "$p" ]; then rm -rf -- "$p" || true; fi
+  done
+}
+trap cleanup EXIT
+
 # check_output <language> <file>: succeeds when the output of one run is acceptable.
 check_output() {
   local lang=$1 file=$2
@@ -60,7 +71,7 @@ refuse_mutant() {
 }
 
 if [ "${1:-}" = "--self-test" ]; then
-  d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+  d=$(mktemp -d); tmp_paths+=("$d")
   fails=0
   expect() { # description, expected exit, language, file
     local desc=$1 want=$2; shift 2
@@ -119,7 +130,7 @@ esac
 cd "$(dirname "${BASH_SOURCE[0]}")/.."   # cgo_harness
 export GOWORK=off GOMAXPROCS=1 SCANDIFF_REQUIRE=1
 bin="${TMPDIR:-/tmp}/scandiff.$$.test"
-trap 'rm -f "$bin"' EXIT
+tmp_paths+=("$bin")
 go test -c -vet=off -tags 'cgo treesitter_c_parity' -o "$bin" . || exit 2
 skip=""
 for try in 1 2 3 4 5 6; do

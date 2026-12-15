@@ -97,6 +97,8 @@
 set -uo pipefail
 unset CCORE_REPORT_ONLY CCORE_UPDATE_GOLDEN GRAD_NEGATIVE GRAD_CENSUS GRAD_CANDIDATE GRAD_CANDIDATE_PROVIDERS GRAD_ERR_REUSE GTS_ADMISSION_CANDIDATE GRAD_LEGACY_BASELINE_BIN GRAD_RSS_SOURCE_FILE GRAD_RSS_SOURCE_NAME
 
+BASELINE_VERSION="v0.59.0"
+
 # result_line <log> <item>: the last GRADRESULT line of an item in a log.
 result_line() { grep -a "^GRADRESULT item=$2 " "$1" 2>/dev/null | tail -n 1; }
 
@@ -594,8 +596,8 @@ for item in 1 2 3 4 5 6 7 8 9 10 11; do
       ;;
     9)
       runs=${GRAD_RSS_RUNS:-3}
-      if [[ ! "$runs" =~ ^[1-9][0-9]*$ ]]; then emit "$lang" 9 fail "runs=$runs baseline=v0.59.0" "runs must be positive"; stop_if_needed 9; continue; fi
-      if [ "$(baseline_build_verdict "$baseline_ok")" != pass ]; then emit "$lang" 9 fail "runs=$runs source=unavailable bytes=0 baseline=v0.59.0 baseline_build=failed" "legacy baseline (gotreesitter v0.59.0) build failed: $(tail -n 2 "$out/build-legacybaseline.log" 2>/dev/null | tr '\n' ' ' | cut -c1-200)"; stop_if_needed 9; continue; fi
+      if [[ ! "$runs" =~ ^[1-9][0-9]*$ ]]; then emit "$lang" 9 fail "runs=$runs baseline=$BASELINE_VERSION" "runs must be positive"; stop_if_needed 9; continue; fi
+      if [ "$(baseline_build_verdict "$baseline_ok")" != pass ]; then emit "$lang" 9 fail "runs=$runs source=unavailable bytes=0 baseline=$BASELINE_VERSION baseline_build=failed" "legacy baseline (gotreesitter $BASELINE_VERSION) build failed: $(tail -n 2 "$out/build-legacybaseline.log" 2>/dev/null | tr '\n' ' ' | cut -c1-200)"; stop_if_needed 9; continue; fi
       fail9=""; na9=""; source9=""; bytes9=""
       # Prepare the 1,000 edits once, outside the timed runs: checking each edit
       # with pinned C on a 1 MiB source can take most of a run's time limit.
@@ -611,11 +613,11 @@ for item in 1 2 3 4 5 6 7 8 9 10 11; do
           unset GRAD_RSS_EDITS_FILE
           prep_line9=$(grep -a '^GRADRSS ' "$out/item9-prepare.log" | tail -n 1)
           source9=$(field "$prep_line9" source); bytes9=$(field "$prep_line9" bytes)
-          emit "$lang" 9 na "runs=$runs source=${source9:-unavailable} bytes=${bytes9:-0} baseline=v0.59.0" "$(printf '%s' "$prep9" | cut -f2-)"
+          emit "$lang" 9 na "runs=$runs source=${source9:-unavailable} bytes=${bytes9:-0} baseline=$BASELINE_VERSION" "$(printf '%s' "$prep9" | cut -f2-)"
           stop_if_needed 9; continue ;;
         *)
           unset GRAD_RSS_EDITS_FILE
-          emit "$lang" 9 fail "runs=$runs source=unavailable bytes=0 baseline=v0.59.0" "$(printf '%s' "$prep9" | cut -f2-)"
+          emit "$lang" 9 fail "runs=$runs source=unavailable bytes=0 baseline=$BASELINE_VERSION" "$(printf '%s' "$prep9" | cut -f2-)"
           stop_if_needed 9; continue ;;
       esac
       for r in $(seq 1 "$runs"); do
@@ -647,8 +649,8 @@ for item in 1 2 3 4 5 6 7 8 9 10 11; do
           done
         done
       done
-      if [ -n "$fail9" ]; then emit "$lang" 9 fail "runs=$runs source=$source9 bytes=$bytes9 baseline=v0.59.0" "$fail9"; elif [ -n "$na9" ]; then emit "$lang" 9 na "runs=$runs source=$source9 bytes=$bytes9 baseline=v0.59.0" "$na9"; else
-        status=pass; first=""; nums="runs=$runs source=$source9 bytes=$bytes9 baseline=v0.59.0"
+      if [ -n "$fail9" ]; then emit "$lang" 9 fail "runs=$runs source=$source9 bytes=$bytes9 baseline=$BASELINE_VERSION" "$fail9"; elif [ -n "$na9" ]; then emit "$lang" 9 na "runs=$runs source=$source9 bytes=$bytes9 baseline=$BASELINE_VERSION" "$na9"; else
+        status=pass; first=""; nums="runs=$runs source=$source9 bytes=$bytes9 baseline=$BASELINE_VERSION"
         for work in fresh edits1000; do
           rss_route=$(kv_get rss "$work.route"); rss_default=$(kv_get rss "$work.default")
           # The values are plain numbers: word splitting gives one argument each.
@@ -670,7 +672,7 @@ for item in 1 2 3 4 5 6 7 8 9 10 11; do
       unset GRAD_RSS_EDITS_FILE GRAD_RSS_SOURCE_NAME ;;
     10)
       if [ "$(baseline_build_verdict "$baseline_ok")" != pass ]; then
-        emit "$lang" 10 fail "rounds=0 baseline=v0.59.0 baseline_build=failed" "legacy baseline (gotreesitter v0.59.0) build failed: $(tail -n 2 "$out/build-legacybaseline.log" 2>/dev/null | tr '\n' ' ' | cut -c1-200)"
+        emit "$lang" 10 fail "rounds=0 baseline=$BASELINE_VERSION baseline_build=failed" "legacy baseline (gotreesitter $BASELINE_VERSION) build failed: $(tail -n 2 "$out/build-legacybaseline.log" 2>/dev/null | tr '\n' ' ' | cut -c1-200)"
       else
         run_harness 10 TestGraduationTime; emit_from_log "$lang" 10 "$LOG" $RC
       fi

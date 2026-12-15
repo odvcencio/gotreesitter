@@ -40,9 +40,11 @@ case "$ARCH" in
 esac
 
 if [ -z "$VERSION" ]; then
-  VERSION="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
-    | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' \
-    | head -n 1)"
+  if ! RELEASE_JSON="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest")"; then
+    echo "gotreesitter install: failed to fetch latest release metadata; set GOTREESITTER_VERSION=vX.Y.Z" >&2
+    exit 1
+  fi
+  VERSION="$(printf '%s\n' "$RELEASE_JSON" | sed -n 's/.*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
   if [ -z "$VERSION" ]; then
     echo "gotreesitter install: could not determine latest release tag; set GOTREESITTER_VERSION=vX.Y.Z" >&2
     exit 1
@@ -57,23 +59,23 @@ esac
 ARCHIVE="gotreesitter_${VER}_${OS}_${ARCH}.tar.gz"
 BASE_URL="https://github.com/$REPO/releases/download/$TAG"
 
-TMPDIR="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR"' EXIT
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
 
 echo "Downloading $ARCHIVE ($TAG)..."
-curl -fsSL "$BASE_URL/$ARCHIVE" -o "$TMPDIR/$ARCHIVE"
-curl -fsSL "$BASE_URL/SHA256SUMS" -o "$TMPDIR/SHA256SUMS"
+curl -fsSL "$BASE_URL/$ARCHIVE" -o "$WORK_DIR/$ARCHIVE"
+curl -fsSL "$BASE_URL/SHA256SUMS" -o "$WORK_DIR/SHA256SUMS"
 
-EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f { print $1 }' "$TMPDIR/SHA256SUMS")"
+EXPECTED="$(awk -v f="$ARCHIVE" '$2 == f { print $1 }' "$WORK_DIR/SHA256SUMS")"
 if [ -z "$EXPECTED" ]; then
   echo "gotreesitter install: $ARCHIVE not found in SHA256SUMS" >&2
   exit 1
 fi
 
 if command -v sha256sum >/dev/null 2>&1; then
-  ACTUAL="$(sha256sum "$TMPDIR/$ARCHIVE" | awk '{ print $1 }')"
+  ACTUAL="$(sha256sum "$WORK_DIR/$ARCHIVE" | awk '{ print $1 }')"
 elif command -v shasum >/dev/null 2>&1; then
-  ACTUAL="$(shasum -a 256 "$TMPDIR/$ARCHIVE" | awk '{ print $1 }')"
+  ACTUAL="$(shasum -a 256 "$WORK_DIR/$ARCHIVE" | awk '{ print $1 }')"
 else
   echo "gotreesitter install: neither sha256sum nor shasum found" >&2
   exit 1
@@ -86,8 +88,8 @@ if [ "$ACTUAL" != "$EXPECTED" ]; then
   exit 1
 fi
 
-tar -xzf "$TMPDIR/$ARCHIVE" -C "$TMPDIR"
-BUNDLE_DIR="$TMPDIR/gotreesitter_${VER}_${OS}_${ARCH}"
+tar -xzf "$WORK_DIR/$ARCHIVE" -C "$WORK_DIR"
+BUNDLE_DIR="$WORK_DIR/gotreesitter_${VER}_${OS}_${ARCH}"
 
 mkdir -p "$INSTALL_DIR"
 for bin in gotreesitter grammargen tsquery; do
