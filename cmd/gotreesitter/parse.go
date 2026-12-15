@@ -50,10 +50,12 @@ func (c *cli) parse(args []string) int {
 	bad := root.HasErrorOrMissing() || stopped
 	sexp := root.SExpr(tl)
 	if *asJSON {
-		c.emitJSON(map[string]any{
+		if code := c.emitJSON(map[string]any{
 			"file": in.name, "language": in.languageName(), "has_error": bad,
 			"stopped_early": stopped, "sexp": sexp,
-		})
+		}); code != 0 {
+			return code
+		}
 	} else {
 		fmt.Fprintln(c.stdout, sexp)
 	}
@@ -130,8 +132,7 @@ func (c *cli) query(args []string) int {
 	}
 	matches := queryMatches(q, bt, in.text)
 	if *asJSON {
-		c.emitJSON(matches)
-		return 0
+		return c.emitJSON(matches)
 	}
 	for _, m := range matches {
 		for _, cp := range m.Captures {

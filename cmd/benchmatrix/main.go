@@ -23,12 +23,21 @@ type benchSample struct {
 	BytesPerOp  float64 `json:"bytes_per_op,omitempty"`
 	AllocsPerOp float64 `json:"allocs_per_op,omitempty"`
 	MBPerSec    float64 `json:"mb_per_sec,omitempty"`
+	// Has* record that the metric was present in the parsed output,
+	// even when its value is zero (e.g. "0 B/op" / "0 allocs/op").
+	// They are set only by parseBenchOutput; hand-built samples leave
+	// them false so zero values remain uncounted there.
+	HasNs       bool `json:"-"`
+	HasBytes    bool `json:"-"`
+	HasAllocs   bool `json:"-"`
+	HasMBPerSec bool `json:"-"`
 }
 
 type benchStats struct {
 	// Samples counts every run. The per-metric counts below count only
-	// the runs whose (non-zero) value went into that metric's mean, so a
-	// metric's mean is never divided by runs that contributed nothing.
+	// the runs whose value went into that metric's mean (non-zero, or
+	// present-as-zero via Has*), so a metric's mean is never divided by
+	// runs that contributed nothing.
 	Samples            int     `json:"samples"`
 	NsPerOpSamples     int     `json:"ns_per_op_samples,omitempty"`
 	BytesPerOpSamples  int     `json:"bytes_per_op_samples,omitempty"`
@@ -294,12 +303,16 @@ func parseBenchOutput(out []byte) (map[string][]benchSample, error) {
 			switch unit {
 			case "ns/op":
 				sample.NsPerOp = value
+				sample.HasNs = true
 			case "B/op":
 				sample.BytesPerOp = value
+				sample.HasBytes = true
 			case "allocs/op":
 				sample.AllocsPerOp = value
+				sample.HasAllocs = true
 			case "MB/s":
 				sample.MBPerSec = value
+				sample.HasMBPerSec = true
 			}
 		}
 		samples[name] = append(samples[name], sample)
@@ -318,16 +331,16 @@ func aggregateBenchSamples(raw map[string][]benchSample) map[string]benchStats {
 		allocs := make([]float64, 0, len(runs))
 		mbs := make([]float64, 0, len(runs))
 		for _, s := range runs {
-			if s.NsPerOp > 0 {
+			if s.NsPerOp > 0 || s.HasNs {
 				ns = append(ns, s.NsPerOp)
 			}
-			if s.BytesPerOp > 0 {
+			if s.BytesPerOp > 0 || s.HasBytes {
 				bytesOp = append(bytesOp, s.BytesPerOp)
 			}
-			if s.AllocsPerOp > 0 {
+			if s.AllocsPerOp > 0 || s.HasAllocs {
 				allocs = append(allocs, s.AllocsPerOp)
 			}
-			if s.MBPerSec > 0 {
+			if s.MBPerSec > 0 || s.HasMBPerSec {
 				mbs = append(mbs, s.MBPerSec)
 			}
 		}
@@ -393,15 +406,40 @@ func parseTrailingInt64(line string) int64 {
 }
 
 func writeJSON(path string, v any) error {
-	f, err := os.Create(path)
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".benchmatrix-*")
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	enc := json.NewEncoder(f)
+	tmpName := tmp.Name()
+	removeTemp := func() {
+		_ = os.Remove(tmpName)
+	}
+	enc := json.NewEncoder(tmp)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	if err := enc.Encode(v); err != nil {
+		_ = tmp.Close()
+		removeTemp()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		removeTemp()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		removeTemp()
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		removeTemp()
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		removeTemp()
+		return err
+	}
+	return nil
 }
 
 func writeMarkdown(path string, matrix matrixResult) error {

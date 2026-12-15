@@ -10,13 +10,16 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"sort"
+	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -126,33 +129,32 @@ func main() {
 	manifestPath := flag.String("manifest", "grammars/languages.manifest", "path to languages.manifest")
 	langYMLPath := flag.String("languages-yml", "", "local path to languages.yml (fetches from GitHub if empty)")
 	outPath := flag.String("out", "grammars/linguist_gen.go", "output Go file path")
+	check := flag.Bool("check", false, "compare generated output with -out without writing; exit non-zero if different")
 	flag.Parse()
 
-	// 1. Parse manifest for grammar names.
-	grammarNames, err := parseManifestNames(*manifestPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "manifest: %v\n", err)
+	if err := run(*manifestPath, *langYMLPath, *outPath, *check); err != nil {
+		fmt.Fprintln(os.Stderr, "gen_linguist:", err)
 		os.Exit(1)
+	}
+}
+
+func run(manifestPath, langYMLPath, outPath string, check bool) error {
+	// 1. Parse manifest for grammar names.
+	grammarNames, err := parseManifestNames(manifestPath)
+	if err != nil {
+		return fmt.Errorf("manifest: %w", err)
 	}
 	fmt.Fprintf(os.Stderr, "manifest: %d grammars\n", len(grammarNames))
 
 	// 2. Load languages.yml.
-	langData, err := loadLanguagesYML(*langYMLPath)
+	langData, err := loadLanguagesYML(langYMLPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "languages.yml: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("languages.yml: %w", err)
 	}
 	fmt.Fprintf(os.Stderr, "linguist: %d languages\n", len(langData))
 
 	// 3. Build lookup index: normalized linguist name -> canonical name.
-	linguistByNormalized := make(map[string]string)
-	linguistByAlias := make(map[string]string)
-	for canonical, entry := range langData {
-		linguistByNormalized[strings.ToLower(canonical)] = canonical
-		for _, alias := range entry.Aliases {
-			linguistByAlias[strings.ToLower(alias)] = canonical
-		}
-	}
+	linguistByNormalized, linguistByAlias := buildLookupIndex(langData)
 
 	// 4. Match each grammar to its linguist entry.
 	type match struct {
@@ -248,9 +250,20 @@ func main() {
 
 	// 6. Generate Go source.
 	code := generateGoSource(aliasMap, displayMap, filenameMap, extensionMap, interpreterMap)
-	if err := os.WriteFile(*outPath, []byte(code), 0644); err != nil {
-		fmt.Fprintf(os.Stderr, "write %s: %v\n", *outPath, err)
-		os.Exit(1)
+	rendered := []byte(code)
+	if check {
+		existing, err := os.ReadFile(outPath)
+		if err != nil {
+			return fmt.Errorf("read %s: %w", outPath, err)
+		}
+		if !bytes.Equal(existing, rendered) {
+			return fmt.Errorf("%s is out of date; rerun without -check", outPath)
+		}
+		fmt.Fprintf(os.Stderr, "check passed: %s is up to date\n", outPath)
+		return nil
+	}
+	if err := writeFileAtomic(outPath, rendered); err != nil {
+		return fmt.Errorf("write %s: %w", outPath, err)
 	}
 
 	matched := 0
@@ -260,7 +273,56 @@ func main() {
 		}
 	}
 	fmt.Fprintf(os.Stderr, "generated %s: %d aliases, %d display names, %d filenames, %d extensions, %d interpreters (%d/%d grammars matched)\n",
-		*outPath, len(aliasMap), len(displayMap), len(filenameMap), len(extensionMap), len(interpreterMap), matched, len(grammarNames))
+		outPath, len(aliasMap), len(displayMap), len(filenameMap), len(extensionMap), len(interpreterMap), matched, len(grammarNames))
+	return nil
+}
+
+// buildLookupIndex builds normalized-name and alias lookups. Canonical
+// names are visited in sorted order so that when two canonical names
+// normalize to the same key, or claim the same alias, the winner is
+// deterministic (the last canonical in sorted order).
+func buildLookupIndex(langData map[string]linguistEntry) (map[string]string, map[string]string) {
+	canonicals := make([]string, 0, len(langData))
+	for canonical := range langData {
+		canonicals = append(canonicals, canonical)
+	}
+	slices.Sort(canonicals)
+
+	byNormalized := make(map[string]string)
+	byAlias := make(map[string]string)
+	for _, canonical := range canonicals {
+		entry := langData[canonical]
+		byNormalized[strings.ToLower(canonical)] = canonical
+		for _, alias := range entry.Aliases {
+			byAlias[strings.ToLower(alias)] = canonical
+		}
+	}
+	return byNormalized, byAlias
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }
 
 func parseManifestNames(path string) ([]string, error) {
@@ -293,15 +355,16 @@ func loadLanguagesYML(localPath string) (map[string]linguistEntry, error) {
 		data, err = os.ReadFile(localPath)
 	} else {
 		fmt.Fprintln(os.Stderr, "fetching languages.yml from GitHub...")
-		resp, herr := http.Get(linguistURL)
+		client := &http.Client{Timeout: 30 * time.Second}
+		resp, herr := client.Get(linguistURL)
 		if herr != nil {
 			return nil, herr
 		}
 		defer resp.Body.Close()
-		if resp.StatusCode != 200 {
+		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 		}
-		data, err = io.ReadAll(resp.Body)
+		data, err = io.ReadAll(io.LimitReader(resp.Body, 32<<20+1))
 	}
 	if err != nil {
 		return nil, err
@@ -353,6 +416,6 @@ func sortedKeys(m map[string]string) []string {
 	for k := range m {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	return keys
 }

@@ -586,7 +586,9 @@ func (s *serveSession) handle(req serveRequest) (any, *serveError, bool) {
 			return nil, serr, false
 		}
 		ranges, tree, err := h.HighlightIncrementalStrict([]byte(p.Source), nil)
-		defer tree.Release()
+		if tree != nil {
+			defer tree.Release()
+		}
 		if err != nil {
 			return nil, classifyParseError(err), false
 		}
@@ -754,14 +756,25 @@ func (s *serveSession) handle(req serveRequest) (any, *serveError, bool) {
 		}
 		newSrc := []byte(p.Source)
 		edit := computeByteEdit(doc.source, newSrc)
-		doc.tree.Edit(edit)
-		newTree, serr := sl.parseIncremental(newSrc, doc.tree)
-		if serr != nil {
+		var newTree *gotreesitter.Tree
+		if doc.tree != nil {
+			editedTree := doc.tree.Copy()
+			if editedTree == nil {
+				return nil, &serveError{Code: "internal_error", Message: "copy document tree failed"}, false
+			}
+			editedTree.Edit(edit)
+			newTree, serr = sl.parseIncremental(newSrc, editedTree)
+			editedTree.Release()
+			if serr != nil {
+				return nil, serr, false
+			}
 			doc.tree.Release()
-			delete(s.docs, p.ID)
-			return nil, serr, false
+		} else {
+			newTree, serr = sl.parseRaw(newSrc)
+			if serr != nil {
+				return nil, serr, false
+			}
 		}
-		doc.tree.Release()
 		doc.tree = newTree
 		doc.source = newSrc
 		doc.version++

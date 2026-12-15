@@ -28,16 +28,18 @@ type generatedManifest struct {
 	Entries []generatedRow `json:"entries"`
 }
 
+type realEntry struct {
+	Language      string `json:"language"`
+	Role          string `json:"role"`
+	SHA256        string `json:"sha256"`
+	SessionSHA256 string `json:"session_sha256,omitempty"`
+	CommittedPath string `json:"committed_path"`
+	SourceKey     string `json:"source_key"`
+	SourcePath    string `json:"path"`
+}
+
 type realManifest struct {
-	Entries []struct {
-		Language      string `json:"language"`
-		Role          string `json:"role"`
-		SHA256        string `json:"sha256"`
-		SessionSHA256 string `json:"session_sha256,omitempty"`
-		CommittedPath string `json:"committed_path"`
-		SourceKey     string `json:"source_key"`
-		SourcePath    string `json:"path"`
-	} `json:"entries"`
+	Entries []realEntry `json:"entries"`
 }
 
 func main() {
@@ -82,13 +84,15 @@ func run(write bool, externalRoot string) error {
 		return err
 	}
 	count := 0
-	seen := map[string]bool{}
+	seen, err := sampleLanguageSet(real.Entries)
+	if err != nil {
+		return err
+	}
 	for i := range real.Entries {
 		row := &real.Entries[i]
 		if row.Role != "sample" {
 			continue
 		}
-		seen[row.Language] = true
 		var sourcePath string
 		if row.CommittedPath != "" {
 			sourcePath = filepath.Join(path, row.CommittedPath)
@@ -120,11 +124,8 @@ func run(write bool, externalRoot string) error {
 		if err := json.Unmarshal(data, &raw); err != nil {
 			return err
 		}
-		entries := raw["entries"].([]any)
-		for i, row := range real.Entries {
-			if row.Role == "sample" {
-				entries[i].(map[string]any)["session_sha256"] = row.SessionSHA256
-			}
+		if err := applySessionHashes(raw, real.Entries); err != nil {
+			return err
 		}
 		return checkJSON(filepath.Join(path, "real_corpus.json"), raw, true)
 	}
@@ -132,14 +133,79 @@ func run(write bool, externalRoot string) error {
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return err
 	}
-	for _, item := range stored["entries"].([]any) {
-		row := item.(map[string]any)
-		if row["role"] != "sample" || (row["committed_path"] == "" && externalRoot == "") {
+	return verifySessionHashes(stored, real.Entries, externalRoot != "")
+}
+
+// sampleLanguageSet returns the set of sample languages, rejecting
+// duplicates so coverage counts cannot silently collapse two rows
+// for the same language into one.
+func sampleLanguageSet(entries []realEntry) (map[string]bool, error) {
+	seen := map[string]bool{}
+	for _, row := range entries {
+		if row.Role != "sample" {
 			continue
 		}
-		language := row["language"].(string)
-		for _, calculated := range real.Entries {
-			if calculated.Language == language && calculated.Role == "sample" && row["session_sha256"] != calculated.SessionSHA256 {
+		if seen[row.Language] {
+			return nil, fmt.Errorf("duplicate sample language %q", row.Language)
+		}
+		seen[row.Language] = true
+	}
+	return seen, nil
+}
+
+func entriesArray(raw map[string]any) ([]any, error) {
+	value, ok := raw["entries"]
+	if !ok {
+		return nil, fmt.Errorf("entries is missing")
+	}
+	entries, ok := value.([]any)
+	if !ok {
+		return nil, fmt.Errorf("entries is not an array")
+	}
+	return entries, nil
+}
+
+func applySessionHashes(raw map[string]any, entries []realEntry) error {
+	rawEntries, err := entriesArray(raw)
+	if err != nil {
+		return err
+	}
+	for i, row := range entries {
+		if row.Role != "sample" {
+			continue
+		}
+		if i >= len(rawEntries) {
+			return fmt.Errorf("entries[%d] is out of range", i)
+		}
+		entry, ok := rawEntries[i].(map[string]any)
+		if !ok {
+			return fmt.Errorf("entries[%d] is not an object", i)
+		}
+		entry["session_sha256"] = row.SessionSHA256
+	}
+	return nil
+}
+
+func verifySessionHashes(stored map[string]any, calculated []realEntry, hasExternalRoot bool) error {
+	rawEntries, err := entriesArray(stored)
+	if err != nil {
+		return err
+	}
+	for idx, item := range rawEntries {
+		row, ok := item.(map[string]any)
+		if !ok {
+			return fmt.Errorf("entries[%d] is not an object", idx)
+		}
+		committedPath, _ := row["committed_path"].(string)
+		if row["role"] != "sample" || (committedPath == "" && !hasExternalRoot) {
+			continue
+		}
+		language, ok := row["language"].(string)
+		if !ok {
+			return fmt.Errorf("entries[%d].language is missing or not a string", idx)
+		}
+		for _, entry := range calculated {
+			if entry.Language == language && entry.Role == "sample" && row["session_sha256"] != entry.SessionSHA256 {
 				return fmt.Errorf("%s editing session digest changed", language)
 			}
 		}
@@ -154,7 +220,37 @@ func checkJSON(path string, value any, write bool) error {
 	}
 	data = append(data, '\n')
 	if write {
-		return os.WriteFile(path, data, 0o644)
+		tmp, err := os.CreateTemp(filepath.Dir(path), ".benchfixturehash-*")
+		if err != nil {
+			return err
+		}
+		tmpName := tmp.Name()
+		removeTemp := func() {
+			_ = os.Remove(tmpName)
+		}
+		if _, err := tmp.Write(data); err != nil {
+			_ = tmp.Close()
+			removeTemp()
+			return err
+		}
+		if err := tmp.Sync(); err != nil {
+			_ = tmp.Close()
+			removeTemp()
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			removeTemp()
+			return err
+		}
+		if err := os.Chmod(tmpName, 0o644); err != nil {
+			removeTemp()
+			return err
+		}
+		if err := os.Rename(tmpName, path); err != nil {
+			removeTemp()
+			return err
+		}
+		return nil
 	}
 	old, err := os.ReadFile(path)
 	if err != nil {

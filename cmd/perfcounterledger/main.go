@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/bits"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -284,7 +285,11 @@ func collectOne(route, name, fixture string, source []byte, language *ts.Languag
 		MaxLiveVersions: maxVersions, MultiVersionTokenSharePPM: share(multiTokens, runtime.TokensConsumed),
 		StopReason: string(runtime.StopReason), RootEnd: old.RootNode().EndByte(), InputBytes: len(source), HasError: old.RootNode().HasError()}
 	// The pull-request gate samples the first edit from the pinned session.
-	step := benchfixtures.EditingSession(source)[0]
+	sessions := benchfixtures.EditingSession(source)
+	if len(sessions) == 0 {
+		return item, fmt.Errorf("%s %s: empty editing session", name, route)
+	}
+	step := sessions[0]
 	old.Edit(step.Edit)
 	inc, profile, err := parser.ParseIncrementalProfiled(step.Source, old)
 	if err != nil {
@@ -346,6 +351,22 @@ func compare(want, got ledger) error {
 	return nil
 }
 
+// roseAboveTwoPercent reports whether current*100 > baseline*102 without
+// overflowing uint64 arithmetic.
+func roseAboveTwoPercent(current, baseline uint64) bool {
+	hi1, lo1 := bits.Mul64(current, 100)
+	hi2, lo2 := bits.Mul64(baseline, 102)
+	return hi1 > hi2 || (hi1 == hi2 && lo1 > lo2)
+}
+
+// fellBelowTwoPercent reports whether current*100 < baseline*98 without
+// overflowing uint64 arithmetic.
+func fellBelowTwoPercent(current, baseline uint64) bool {
+	hi1, lo1 := bits.Mul64(current, 100)
+	hi2, lo2 := bits.Mul64(baseline, 98)
+	return hi1 < hi2 || (hi1 == hi2 && lo1 < lo2)
+}
+
 func compareCounters(old, now *counters) error {
 	for _, metric := range []struct {
 		name              string
@@ -354,7 +375,7 @@ func compareCounters(old, now *counters) error {
 		{"tokens", old.Tokens, now.Tokens}, {"new_nodes", old.NewNodes, now.NewNodes},
 		{"max_live_versions", old.MaxLiveVersions, now.MaxLiveVersions},
 	} {
-		if metric.current*100 > metric.baseline*102 {
+		if roseAboveTwoPercent(metric.current, metric.baseline) {
 			return fmt.Errorf("%s rose from %d to %d (>2%%)", metric.name, metric.baseline, metric.current)
 		}
 	}
@@ -364,7 +385,7 @@ func compareCounters(old, now *counters) error {
 	}{
 		{"reused_bytes", old.ReusedBytes, now.ReusedBytes}, {"block_splices", old.BlockSplices, now.BlockSplices},
 	} {
-		if metric.current*100 < metric.baseline*98 {
+		if fellBelowTwoPercent(metric.current, metric.baseline) {
 			return fmt.Errorf("%s fell from %d to %d (>2%%)", metric.name, metric.baseline, metric.current)
 		}
 	}

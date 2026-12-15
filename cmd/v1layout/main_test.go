@@ -137,6 +137,33 @@ func TestRootAllowlistGrowthAllowsOnlyNamedAdapters(t *testing.T) {
 	}
 }
 
+func TestCheckRootAllowlistGrowthRejectsInvalidBase(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	git("config", "user.name", "Layout Test")
+	git("config", "user.email", "layout@example.invalid")
+	if err := os.WriteFile(filepath.Join(root, "parser.go"), []byte("package x\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-qm", "baseline")
+	for _, base := range []string{"nonexistent-base-xyz", "", "does-not-exist^{commit}"} {
+		if err := checkRootAllowlistGrowth(root, base, []string{"parser.go"}); err == nil {
+			t.Fatalf("invalid base %q returned nil error (fail-open)", base)
+		}
+	}
+}
+
 // TestAdapterFilesBudgetAndTags: the budget is 12 plus the number of files of
 // the named list that exist in the root, and none of them has a //go:build
 // line (the tag-atom check only rejects atoms it does not know).

@@ -191,6 +191,9 @@ func runSmokeParse(
 		return false, false
 	}
 
+	if tree != nil {
+		defer tree.Release()
+	}
 	if tree == nil || tree.RootNode() == nil {
 		return false, false
 	}
@@ -204,6 +207,9 @@ func probeGeneric(src []byte, lang *gotreesitter.Language) string {
 	}
 	p := gotreesitter.NewParser(lang)
 	tree, parseErr := p.ParseWithTokenSource(src, ts)
+	if tree != nil {
+		defer tree.Release()
+	}
 	if parseErr != nil {
 		return "generic parse error: " + parseErr.Error()
 	}

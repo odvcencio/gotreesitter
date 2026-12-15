@@ -20,6 +20,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"os"
 	"runtime/pprof"
 	"sort"
@@ -105,6 +106,9 @@ func countNodes(n *ts.Node) int {
 }
 
 func median(d []time.Duration) time.Duration {
+	if len(d) == 0 {
+		return 0
+	}
 	sort.Slice(d, func(i, j int) bool { return d[i] < d[j] })
 	return d[len(d)/2]
 }
@@ -119,9 +123,21 @@ func run(args []string) int {
 		return 2
 	}
 	lang := args[0]
-	kbFloat, _ := strconv.ParseFloat(args[1], 64)
+	kbFloat, err := strconv.ParseFloat(args[1], 64)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid size %q: %v\n", args[1], err)
+		return 2
+	}
+	if math.IsNaN(kbFloat) || math.IsInf(kbFloat, 0) {
+		fmt.Fprintf(os.Stderr, "invalid size %q: must be finite\n", args[1])
+		return 2
+	}
 	kb := kbFloat
 	sizeBytes := int(kbFloat * 1024)
+	if sizeBytes <= 0 {
+		fmt.Fprintf(os.Stderr, "invalid size %q: must be positive\n", args[1])
+		return 2
+	}
 	mode := args[2]
 	if mode == "emit" {
 		src, _ := gen(lang, sizeBytes)
@@ -133,7 +149,16 @@ func run(args []string) int {
 	}
 	reps := 5
 	if len(args) > 3 {
-		reps, _ = strconv.Atoi(args[3])
+		parsedReps, err := strconv.Atoi(args[3])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "invalid reps %q: %v\n", args[3], err)
+			return 2
+		}
+		reps = parsedReps
+		if reps <= 0 {
+			fmt.Fprintf(os.Stderr, "invalid reps %d: must be positive\n", reps)
+			return 2
+		}
 	}
 	grammarName := strings.TrimSuffix(lang, "-comments")
 	switch lang {
