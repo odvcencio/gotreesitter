@@ -140,8 +140,8 @@ declarations stable nodes and preserves extension-specific lines as
 
 - Each shipped ts2go blob must equal a fresh conversion of its pinned,
   patched `parser.c` by the current `cmd/ts2go`, compared as decoded tables.
-  The heavy CI tier checks this (`ts2go_blob_freshness`); the blobs that are
-  stale today are listed in `cmd/ts2go/testdata/blob_freshness_allowlist.txt`,
+  The heavy CI tier checks this (`ts2go_blob_freshness`); any stale blobs are
+  listed in `cmd/ts2go/testdata/blob_freshness_allowlist.txt` (currently empty),
   and a PR that regenerates one removes its line. To run the check locally:
 
   ```sh

@@ -13,6 +13,8 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/diag"
 )
 
+var warmReuseBenchSink *gotreesitter.Tree
+
 func loadWarmReuseGoSources(tb testing.TB) ([][]byte, int) {
 	tb.Helper()
 	fixtures, err := benchfixtures.LoadGoFullParseFixtures()
@@ -59,8 +61,14 @@ func BenchmarkSelfParseWarmReuse(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			for _, src := range srcs {
 				parser := gotreesitter.NewParser(grammars.GoLanguage())
-				tree, _ := parser.Parse(src)
-				_ = tree
+				tree, err := parser.Parse(src)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if tree == nil || tree.RootNode() == nil {
+					b.Fatal("tree or tree.RootNode() is nil")
+				}
+				warmReuseBenchSink = tree
 			}
 		}
 		b.StopTimer()
@@ -80,8 +88,14 @@ func BenchmarkSelfParseWarmReuse(b *testing.B) {
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			for _, src := range srcs {
-				tree, _ := parser.Parse(src)
-				_ = tree
+				tree, err := parser.Parse(src)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if tree == nil || tree.RootNode() == nil {
+					b.Fatal("tree or tree.RootNode() is nil")
+				}
+				warmReuseBenchSink = tree
 			}
 		}
 		b.StopTimer()
@@ -100,8 +114,14 @@ func BenchmarkSelfParseWarmReuse(b *testing.B) {
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
 			for _, src := range srcs {
-				tree, _ := parser.Parse(src)
-				_ = tree
+				tree, err := parser.Parse(src)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if tree == nil || tree.RootNode() == nil {
+					b.Fatal("tree or tree.RootNode() is nil")
+				}
+				warmReuseBenchSink = tree
 			}
 			// calls something equivalent if we've merged it. Skip-check if not.
 			// For now we rely on automatic pool churn.
@@ -146,6 +166,9 @@ func TestArenaGCRetentionAfterRelease(t *testing.T) {
 	tree, parseErr := parser.Parse(src)
 	if parseErr != nil {
 		t.Fatalf("parse: %v", parseErr)
+	}
+	if tree == nil || tree.RootNode() == nil {
+		t.Fatal("tree or tree.RootNode() is nil")
 	}
 	tree.Release()
 	parser = nil
@@ -224,6 +247,9 @@ func TestGSSNodeCanReachPooledFallbackRealCSharpMergeHeavyAmbiguity(t *testing.T
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
+	if tree == nil || tree.RootNode() == nil {
+		t.Fatal("tree or tree.RootNode() is nil")
+	}
 	defer tree.Release()
 
 	var totalForks uint64
@@ -291,6 +317,9 @@ func TestGSSNodeHashPooledFallbackRealPHPTransientErrorChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
+	if tree == nil || tree.RootNode() == nil {
+		t.Fatal("tree or tree.RootNode() is nil")
+	}
 	defer tree.Release()
 
 	rt := tree.ParseRuntime()
@@ -324,17 +353,28 @@ func BenchmarkParserPoolConcurrentRSS(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		var wg sync.WaitGroup
+		trees := make([]*gotreesitter.Tree, workers)
+		errs := make([]error, workers)
 		wg.Add(workers)
 		for w := 0; w < workers; w++ {
-			go func() {
+			go func(w int) {
 				defer wg.Done()
 				tree, parseErr := pool.Parse(src)
-				if parseErr == nil {
-					tree.Release()
-				}
-			}()
+				trees[w] = tree
+				errs[w] = parseErr
+			}(w)
 		}
 		wg.Wait()
+		for w := 0; w < workers; w++ {
+			if errs[w] != nil {
+				b.Fatal(errs[w])
+			}
+			if trees[w] == nil || trees[w].RootNode() == nil {
+				b.Fatal("tree or tree.RootNode() is nil")
+			}
+			warmReuseBenchSink = trees[w]
+			trees[w].Release()
+		}
 	}
 	b.StopTimer()
 

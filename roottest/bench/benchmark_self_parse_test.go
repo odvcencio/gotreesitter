@@ -16,6 +16,7 @@ package bench_test
 
 import (
 	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -24,17 +25,19 @@ import (
 )
 
 var selfParseFiles = []string{
-	"parser.go",                       // 82 KB real source, deep switch/select
-	"parser_reduce.go",                // 67 KB real source
-	"parser_test.go",                  // 175 KB test file
-	"query_test.go",                   // 101 KB test file
-	"parser_result_csharp_query.go",   // 41 KB largest S-expr literal
-	"parser_result_scala_template.go", // 41 KB S-expr literal
+	"internal/ccore/parser.go",
+	"internal/engine/parser_api.go",
+	"internal/engine/ccore_bind.go",
+	"internal/query/compile.go",
+	"internal/query/cursor.go",
+	"parser_test.go",
 }
+
+var selfParseBenchSink *gotreesitter.Tree
 
 func loadSelfFile(tb testing.TB, name string) []byte {
 	tb.Helper()
-	data, err := os.ReadFile(name)
+	data, err := os.ReadFile(filepath.Join("..", "..", name))
 	if err != nil {
 		tb.Fatalf("read %s: %v", name, err)
 	}
@@ -66,12 +69,14 @@ func BenchmarkSelfParse(b *testing.B) {
 				if err != nil {
 					b.Fatalf("parse %s: %v", name, err)
 				}
+				if tree == nil || tree.RootNode() == nil {
+					b.Fatal("tree or tree.RootNode() is nil")
+				}
 				root := tree.RootNode()
 				rootHasError = root.HasError()
 				rootChildren = int(root.ChildCount())
-				// Let the parser/tree become unreachable before the next iter.
-				_ = tree
-				_ = parser
+				selfParseBenchSink = tree
+				tree.Release()
 			}
 			b.StopTimer()
 
@@ -104,8 +109,13 @@ func BenchmarkSelfParseSmoke(b *testing.B) {
 		if err != nil {
 			b.Fatalf("%s: parse error: %v", name, err)
 		}
+		if tree == nil || tree.RootNode() == nil {
+			b.Fatal("tree or tree.RootNode() is nil")
+		}
 		root := tree.RootNode()
+		selfParseBenchSink = tree
 		b.Logf("%-40s size=%7d children=%4d hasError=%v",
 			name, len(src), root.ChildCount(), root.HasError())
+		tree.Release()
 	}
 }
