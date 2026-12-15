@@ -89,6 +89,16 @@ versioning.
 
 ### Fixed
 
+- `grammargen`: grammargen's own table builder now settles two tokens that
+  match the same text the way tree-sitter does: by explicit precedence, then
+  by implicit precedence (an immediate string, a string, an immediate
+  pattern, any other pattern), then by the token's position in the grammar.
+  grammargen ranked an inline `token.immediate` pattern above every string,
+  and ordered the rest by where it emitted each token. With tree-sitter-c,
+  the newline that ends a preprocessor call line lexed as the immediate
+  `/\r?\n/` pattern where tree-sitter gives the `"\n"` string. Shipped
+  parsers do not change
+  ([#2108](https://github.com/odvcencio/gotreesitter/pull/2108)).
 - `grammargen`: grammargen's own table builder now keeps a declared
   reduce/reduce conflict when one side comes from an inline rule that the
   builder kept as a hidden rule: a choice with more than 16 alternatives, or

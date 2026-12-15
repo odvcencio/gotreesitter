@@ -264,6 +264,7 @@ func preferModePatterns(patterns []TerminalPattern, preferred map[int]bool) []Te
 	}
 	for _, pat := range patterns {
 		if !preferred[pat.SymbolID] {
+			pat.lexNotPreferred = true
 			out = append(out, pat)
 		}
 	}
@@ -836,10 +837,11 @@ func subsetConstruction(ctx context.Context, n *nfa, _ ...map[int]bool) ([]dfaSt
 		stateSets = append(stateSets, stored)
 
 		// Determine accept symbol (highest priority = lowest priority number).
-		// On same-priority ties in the same DFA state, prefer terminal
-		// extraction order. The runtime still performs longest-match across
-		// later DFA states with the same priority, so this only settles true
-		// same-length ambiguities.
+		// On same-priority ties in the same DFA state, prefer the lower
+		// tieOrder (lexTieOrder): preferred symbols first, then higher
+		// implicit precedence, then the tree-sitter token order. The runtime
+		// still performs longest-match across later DFA states with the same
+		// priority, so this only settles true same-length ambiguities.
 		accept := 0
 		bestPriority := int(^uint(0) >> 1) // max int
 		bestTieOrder := int(^uint(0) >> 1)
@@ -1428,7 +1430,7 @@ func pruneImmediateTransitions(dfa []dfaState, immediateSyms, preferredSyms map[
 				kept = append(kept, t)
 			} else if bestReachablePriority[t.nextState] < curPrio {
 				// Keep transition to non-immediate token with better priority.
-				// This preserves paths like '\' (character IMMTOKEN prio -500)
+				// This preserves paths like '\' (character IMMTOKEN prio 0)
 				// continuing to '\0' (escape_sequence TOKEN prio -1000).
 				kept = append(kept, t)
 			}
