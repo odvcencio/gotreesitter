@@ -290,7 +290,14 @@ type admissionCSplitWitness struct {
 // that test's line in the CI witness list (see cgoReplay). Each entry is also
 // a seed of the fuzz targets, and the seed fails when the entry stops
 // diverging.
-var admissionCSplitWitnesses = []admissionCSplitWitness{}
+var admissionCSplitWitnesses = []admissionCSplitWitness{
+	{
+		language:  "javascript",
+		source:    "fu%#X17c,,xX20270X()%{X0027710012}\nconst AA= () =>ZB2%0020",
+		fixtureID: "js-issue2079-error-split",
+		cgoReplay: "TestAdmissionSplitJS2079MatchesPinnedC",
+	},
+}
 
 // admissionCSplitFixturePath is the committed replay fixture path,
 // relative to the cgo_harness directory. Each split witness must be
