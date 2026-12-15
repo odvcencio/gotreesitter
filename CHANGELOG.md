@@ -11,6 +11,9 @@ versioning.
 
 ### Added
 
+- TypeScript and TSX declaration facts expose the written type and its byte
+  range for annotated bindings, class fields and interface properties.
+
 - `overlay` package: layered views of a set of parsed documents. `Fork` gives each worker its own view without copying trees; a changed file is re-parsed incrementally from the base tree; `ChangedRanges` reports where tokens or structure differ. `Parent`, `ChangedSince`, `ChangedRangesSince`, and `Flatten` expose a layer's lineage so a coordinator can compare a worker's view with an ancestor, merge its changes, and promote the result to a new root layer. See the API guide. `Options.FreshParse` (via `NewWithOptions`) parses changed files in full so a tree depends only on its bytes and language, and `Document(name)` returns the visible document (bytes, language and token source) without parsing for promotion.
 - TypeScript and TSX class method signatures expose their explicit modifiers:
   `SignatureFact.Modifiers` lists `ModifierFact` entries (keyword text, node

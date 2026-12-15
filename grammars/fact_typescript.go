@@ -104,6 +104,12 @@ func tsDeclarationRules() []gts.DeclarationRule {
 	}
 	rules = append(rules, gts.DeclarationRule{NodeType: "extends_type_clause", Kind: "embed", BaseName: true, BaseNameField: "type", TypeNames: tsTypeNameRules,
 		Ancestors: []string{"interface_declaration"}, ContainerPath: selfOwners})
+	for i := range rules {
+		switch rules[i].NodeType {
+		case "variable_declarator", "public_field_definition", "property_signature":
+			rules[i].AnnotationField, rules[i].AnnotationWrapper = "type", "type_annotation"
+		}
+	}
 	return rules
 }
 

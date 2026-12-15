@@ -31,6 +31,11 @@ type Rule struct {
 	NameSelf bool
 	// NameWrappers holds binding patterns; only names reached through these wrappers emit facts.
 	NameWrappers []string
+	// AnnotationField and AnnotationWrapper select an optional type annotation
+	// on a NameField declaration. Set both together. The wrapper's single
+	// named child supplies the type range.
+	// Unlike TypeField and TypeNodeType, this does not filter declarations.
+	AnnotationField, AnnotationWrapper string
 }
 
 // Fact describes one declared name. Equal construct ranges mean siblings;
@@ -43,6 +48,9 @@ type Fact struct {
 	ContainerStartByte                             uint32 `json:",omitempty"`
 	ContainerEndByte                               uint32 `json:",omitempty"`
 	Embedded                                       bool   `json:",omitempty"`
+	Type                                           string `json:",omitempty"`
+	TypeStartByte                                  uint32 `json:",omitempty"`
+	TypeEndByte                                    uint32 `json:",omitempty"`
 }
 
 // Grammar resolves the symbol and field data needed to compile rules.
@@ -109,6 +117,8 @@ type compiledRule struct {
 	ancestors                              []SymbolSet
 	typeField                              uint16
 	typeNode                               SymbolSet
+	annotationField                        uint16
+	annotationWrapper                      SymbolSet
 	containerNameField, containerTypeField uint16
 	containerNameType                      SymbolSet
 	baseName                               bool
@@ -205,6 +215,17 @@ func compileRule(grammar Grammar, rule Rule) (compiledRule, bool) {
 			return compiled, false
 		}
 		compiled.ancestors = append(compiled.ancestors, symbol)
+	}
+	if rule.AnnotationField != "" || rule.AnnotationWrapper != "" {
+		if rule.NameSelf || rule.BaseName || rule.AnnotationField == "" || rule.AnnotationWrapper == "" {
+			return compiled, false
+		}
+		if compiled.annotationField, ok = grammar.Field(rule.AnnotationField); !ok {
+			return compiled, false
+		}
+		if compiled.annotationWrapper, ok = ResolveSymbols(grammar, rule.AnnotationWrapper); !ok {
+			return compiled, false
+		}
 	}
 	if rule.TypeField != "" || rule.TypeNodeType != "" {
 		if compiled.typeField, ok = grammar.Field(rule.TypeField); !ok {
@@ -423,6 +444,13 @@ func appendName[N comparable, R NodeReader[N]](r R, rule *compiledRule, nameNode
 		StartByte: r.NodeStartByte(n), EndByte: r.NodeEndByte(n),
 		NameStartByte: r.NodeStartByte(nameNode), NameEndByte: r.NodeEndByte(nameNode),
 		Shape: rule.shape, Container: containerName,
+	}
+	if rule.annotationField != 0 {
+		wrapper := singleName(r, n, rule.annotationField, rule.annotationWrapper)
+		if typ := SingleChild(r, wrapper); typ != zero {
+			fact.Type = r.NodeText(typ, source)
+			fact.TypeStartByte, fact.TypeEndByte = r.NodeStartByte(typ), r.NodeEndByte(typ)
+		}
 	}
 	if containerName != "" {
 		fact.ContainerStartByte, fact.ContainerEndByte = r.NodeStartByte(ancestor), r.NodeEndByte(ancestor)

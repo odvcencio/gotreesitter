@@ -126,11 +126,11 @@ func tsFacts(t *testing.T, filename, source string, kinds gts.FactKind) (gts.Fac
 }
 
 type tsDecl struct {
-	kind, name, node, shape, container string
-	construct                          tsRange
-	nameCtx                            string // text holding the name; defaults to the construct start
-	cont                               tsRange
-	embedded                           bool
+	kind, name, node, shape, container, typ string
+	construct                               tsRange
+	nameCtx                                 string // text holding the name; defaults to the construct start
+	cont                                    tsRange
+	embedded                                bool
 }
 
 func checkDeclarations(t *testing.T, lang, source string, got []gts.DeclarationFact, specs []tsDecl) {
@@ -149,6 +149,10 @@ func checkDeclarations(t *testing.T, lang, source string, got []gts.DeclarationF
 		nameAt := int(start) + ctxAt + strings.Index(ctx, s.name)
 		f := gts.DeclarationFact{Lang: lang, Kind: s.kind, Name: s.name, NodeType: s.node, StartByte: start, EndByte: end,
 			NameStartByte: uint32(nameAt), NameEndByte: uint32(nameAt + len(s.name)), Shape: s.shape, Container: s.container, Embedded: s.embedded}
+		if s.typ != "" {
+			f.Type = s.typ
+			f.TypeStartByte, f.TypeEndByte = (tsRange{s.typ, ""}).at(t, source, nameAt+len(s.name))
+		}
 		if s.container != "" {
 			f.ContainerStartByte, f.ContainerEndByte = s.cont.at(t, source, 0)
 		}
@@ -167,6 +171,43 @@ func checkDeclarations(t *testing.T, lang, source string, got []gts.DeclarationF
 	}
 }
 
+func TestTypeScriptDeclarationTypes(t *testing.T) {
+	const src = `interface Bag { items?: /* note */ ReadonlyArray<π.Item | null> }
+class Store { #entry!: [number, string] }
+export const load: (key: string) => Bag = read, inferred = read as Loader;
+let plain = { value: 1 }, typed: { value: number };`
+	for _, file := range []string{"main.ts", "main.tsx"} {
+		t.Run(file, func(t *testing.T) {
+			facts, _, _ := tsFacts(t, file, src, gts.FactDeclarations)
+			want := map[string]string{
+				"items":    "ReadonlyArray<π.Item | null>",
+				"#entry":   "[number, string]",
+				"load":     "(key: string) => Bag",
+				"typed":    "{ value: number }",
+				"inferred": "",
+				"plain":    "",
+			}
+			for _, d := range facts.Declarations {
+				typ, ok := want[d.Name]
+				if !ok {
+					continue
+				}
+				delete(want, d.Name)
+				var start, end uint32
+				if typ != "" {
+					start, end = (tsRange{typ, ""}).at(t, src, int(d.NameEndByte))
+				}
+				if d.Type != typ || d.TypeStartByte != start || d.TypeEndByte != end {
+					t.Errorf("%s: got %q [%d,%d), want %q [%d,%d)", d.Name, d.Type, d.TypeStartByte, d.TypeEndByte, typ, start, end)
+				}
+			}
+			if len(want) != 0 {
+				t.Errorf("missing declarations: %v", want)
+			}
+		})
+	}
+}
+
 func TestFactDeclarationsTypeScriptGolden(t *testing.T) {
 	facts, _, src := tsFacts(t, "main.ts", tsFixture, gts.FactDeclarations)
 	iface := tsRange{"interface Shape<T>", "label?: string;\n  area(scale?: number, ...rest: T[]): number;\n}"}
@@ -175,7 +216,7 @@ func TestFactDeclarationsTypeScriptGolden(t *testing.T) {
 	amb := tsRange{"class Amb", "p: string }"}
 	specs := []tsDecl{
 		{kind: "constant", name: "LIMIT", node: "variable_declarator", construct: tsRange{"LIMIT = 10", ""}},
-		{kind: "variable", name: "counter", node: "variable_declarator", construct: tsRange{"counter: number = 0", ""}},
+		{kind: "variable", name: "counter", node: "variable_declarator", typ: "number", construct: tsRange{"counter: number = 0", ""}},
 		{kind: "variable", name: "other", node: "variable_declarator", construct: tsRange{`other = "o"`, ""}},
 		{kind: "variable", name: "legacy", node: "variable_declarator", construct: tsRange{"legacy = 1", ""}},
 		{kind: "constant", name: "double", node: "variable_declarator", construct: tsRange{"double = (n: number): number => n * 2", ""}},
@@ -185,15 +226,15 @@ func TestFactDeclarationsTypeScriptGolden(t *testing.T) {
 		{kind: "type", name: "Shape", node: "interface_declaration", shape: "interface", construct: iface},
 		{kind: "embed", name: "Base", node: "extends_type_clause", construct: tsRange{"extends Base, ns.Other<T>", ""}, container: "Shape", cont: iface},
 		{kind: "embed", name: "Other", node: "extends_type_clause", construct: tsRange{"extends Base, ns.Other<T>", ""}, nameCtx: "Other", container: "Shape", cont: iface},
-		{kind: "field", name: "id", node: "property_signature", construct: tsRange{"readonly id: string", ""}, container: "Shape", cont: iface},
-		{kind: "field", name: "label", node: "property_signature", construct: tsRange{"label?: string", ""}, container: "Shape", cont: iface},
+		{kind: "field", name: "id", node: "property_signature", typ: "string", construct: tsRange{"readonly id: string", ""}, container: "Shape", cont: iface},
+		{kind: "field", name: "label", node: "property_signature", typ: "string", construct: tsRange{"label?: string", ""}, container: "Shape", cont: iface},
 		{kind: "method", name: "area", node: "method_signature", construct: tsRange{"area(scale?: number, ...rest: T[]): number", ""}, container: "Shape", cont: iface},
 		{kind: "type", name: "Pair", node: "type_alias_declaration", shape: "alias", construct: tsRange{"type Pair<A, B extends object = {}> = [A, B];", ""}},
 		{kind: "type", name: "Color", node: "enum_declaration", shape: "enum", construct: color},
 		{kind: "constant", name: "Red", node: "property_identifier", construct: tsRange{"Red", ""}, container: "Color", cont: color},
 		{kind: "constant", name: "Green", node: "enum_assignment", construct: tsRange{`Green = "g"`, ""}, container: "Color", cont: color},
 		{kind: "type", name: "Animal", node: "abstract_class_declaration", shape: "class", construct: animal},
-		{kind: "field", name: "name", node: "public_field_definition", construct: tsRange{`private name: string = "a"`, ""}, container: "Animal", cont: animal},
+		{kind: "field", name: "name", node: "public_field_definition", typ: "string", construct: tsRange{`private name: string = "a"`, ""}, container: "Animal", cont: animal},
 		{kind: "field", name: "count", node: "public_field_definition", construct: tsRange{"static count = 0", ""}, container: "Animal", cont: animal},
 		{kind: "field", name: "#secret", node: "public_field_definition", construct: tsRange{"#secret = 1", ""}, container: "Animal", cont: animal},
 		{kind: "method", name: "speak", node: "abstract_method_signature", construct: tsRange{"abstract speak(volume: number): void", ""}, container: "Animal", cont: animal},
@@ -203,10 +244,10 @@ func TestFactDeclarationsTypeScriptGolden(t *testing.T) {
 		{kind: "method", name: "over", node: "method_signature", construct: tsRange{"over(a: string): void", ""}, container: "Animal", cont: animal},
 		{kind: "method", name: "over", node: "method_signature", construct: tsRange{"over(a: number): void", ""}, container: "Animal", cont: animal},
 		{kind: "method", name: "over", node: "method_definition", construct: tsRange{"over(a: any): void {}", ""}, container: "Animal", cont: animal},
-		{kind: "constant", name: "amb", node: "variable_declarator", construct: tsRange{"amb: number", ""}},
+		{kind: "constant", name: "amb", node: "variable_declarator", typ: "number", construct: tsRange{"amb: number", ""}},
 		{kind: "type", name: "Amb", node: "class_declaration", shape: "class", construct: amb},
 		{kind: "method", name: "m", node: "method_signature", construct: tsRange{"m(): void", ""}, container: "Amb", cont: amb},
-		{kind: "field", name: "p", node: "public_field_definition", construct: tsRange{"p: string", ""}, container: "Amb", cont: amb},
+		{kind: "field", name: "p", node: "public_field_definition", typ: "string", construct: tsRange{"p: string", ""}, container: "Amb", cont: amb},
 		{kind: "constant", name: "obj", node: "variable_declarator", construct: tsRange{"obj = { method() {} }", ""}},
 		{kind: "constant", name: "Expr", node: "variable_declarator", construct: tsRange{"Expr = class { exprMethod() {} }", ""}},
 	}
@@ -230,7 +271,7 @@ func TestFactDeclarationsTSXGolden(t *testing.T) {
 	panel := tsRange{"class Panel", "</section>; } }"}
 	specs := []tsDecl{
 		{kind: "type", name: "Props", node: "interface_declaration", shape: "interface", construct: props},
-		{kind: "field", name: "title", node: "property_signature", construct: tsRange{"title: string", ""}, container: "Props", cont: props},
+		{kind: "field", name: "title", node: "property_signature", typ: "string", construct: tsRange{"title: string", ""}, container: "Props", cont: props},
 		{kind: "method", name: "onSelect", node: "method_signature", construct: tsRange{"onSelect?(id: number): void", ""}, container: "Props", cont: props},
 		{kind: "constant", name: "Card", node: "variable_declarator", construct: tsRange{"Card = ({ title", "</div>;\n}"}},
 		{kind: "constant", name: "ident", node: "variable_declarator", construct: tsRange{"ident = <T,>(x: T): T => x", ""}},
@@ -618,7 +659,7 @@ func TestTypeScriptRulesGateMissingGrammarData(t *testing.T) {
 	}
 	entry := LangEntry{Name: "typescript", Language: TypescriptLanguage}
 	good := declarationRuleTable["typescript"][0]
-	for _, part := range []string{"node", "name field", "name type", "ancestor", "parent field", "parent node", "container node", "container field", "base type node"} {
+	for _, part := range []string{"node", "name field", "name type", "ancestor", "parent field", "parent node", "annotation field", "annotation wrapper", "container node", "container field", "base type node"} {
 		t.Run(part, func(t *testing.T) {
 			bad := good
 			bad.ContainerPath = append([]gts.ContainerRule(nil), good.ContainerPath...)
@@ -636,6 +677,10 @@ func TestTypeScriptRulesGateMissingGrammarData(t *testing.T) {
 				bad.ParentChildField, bad.ParentChildNodeType = "absent_field", "const"
 			case "parent node":
 				bad.ParentChildField, bad.ParentChildNodeType = "kind", "absent_node"
+			case "annotation field":
+				bad.AnnotationField, bad.AnnotationWrapper = "absent_field", "type_annotation"
+			case "annotation wrapper":
+				bad.AnnotationField, bad.AnnotationWrapper = "type", "absent_node"
 			case "container node":
 				bad.ContainerPath = []gts.ContainerRule{{NodeType: "absent_node", NameField: "name", NameNodeType: "type_identifier", TypeField: "body"}}
 			case "container field":
