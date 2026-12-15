@@ -21,11 +21,25 @@ var javascriptClassContainers = []gts.ContainerRule{
 
 var javascriptMemberNames = []string{"property_identifier", "private_property_identifier"}
 
+// Follow only the bound side of a pattern. Computed keys and default values
+// contain expressions whose identifiers are uses.
+var javascriptBindingPaths = []gts.TypeNameRule{
+	{NodeType: "pair_pattern", Field: "value"},
+	{NodeType: "assignment_pattern", Field: "left"},
+	{NodeType: "object_assignment_pattern", Field: "left"},
+	{NodeType: "rest_pattern"},
+	{NodeType: "shorthand_property_identifier_pattern", Leaf: true},
+}
+
 func javascriptBindingRows(scopes [][]string) []gts.DeclarationRule {
 	var rows []gts.DeclarationRule
 	for _, top := range scopes {
 		for _, b := range []struct{ node, kind, token string }{{"lexical_declaration", "constant", "const"}, {"lexical_declaration", "variable", "let"}, {"variable_declaration", "variable", ""}} {
-			row := gts.DeclarationRule{NodeType: "variable_declarator", Kind: b.kind, NameField: "name", NameNodeType: "identifier", Ancestors: javascriptChain(b.node, top)}
+			row := gts.DeclarationRule{
+				NodeType: "variable_declarator", Kind: b.kind, NameField: "name", NameNodeType: "identifier",
+				Ancestors:    javascriptChain(b.node, top),
+				NameWrappers: []string{"array_pattern", "object_pattern"}, NamePaths: javascriptBindingPaths,
+			}
 			if b.token != "" {
 				row.ParentChildField, row.ParentChildNodeType = "kind", b.token
 			}

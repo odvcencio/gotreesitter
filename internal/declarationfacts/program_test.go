@@ -111,6 +111,20 @@ func TestCompileCopiesAncestorsAndExtractsSiblingNames(t *testing.T) {
 func TestCompileNewRuleFieldsFailClosed(t *testing.T) {
 	good := Rule{NodeType: "var_spec", Kind: "variable", NameField: "name", NameNodeType: "identifier"}
 	for name, mutate := range map[string]func(*Rule){
+		"name path field absent": func(r *Rule) { r.NamePaths = []TypeNameRule{{NodeType: "identifier", Field: "absent"}} },
+		"name paths with self": func(r *Rule) {
+			r.NameSelf, r.NameField, r.NameNodeType = true, "", "var_spec"
+			r.NamePaths = []TypeNameRule{{NodeType: "identifier", Leaf: true}}
+		},
+		"name paths with base name": func(r *Rule) {
+			r.BaseName = true
+			r.NamePaths = []TypeNameRule{{NodeType: "identifier", Leaf: true}}
+		},
+		"no container ancestor": func(r *Rule) {
+			r.AllowAnonymousContainer = true
+			r.ContainerPath = []ContainerRule{{NodeType: "source_file", NameField: "name", NameNodeType: "identifier", Self: true}}
+		},
+		"no container path":         func(r *Rule) { r.AllowAnonymousContainer = true; r.Ancestors = []string{"source_file"} },
 		"parent field absent":       func(r *Rule) { r.ParentChildField, r.ParentChildNodeType = "absent", "identifier" },
 		"parent node absent":        func(r *Rule) { r.ParentChildField, r.ParentChildNodeType = "name", "absent" },
 		"parent field only":         func(r *Rule) { r.ParentChildField = "name" },

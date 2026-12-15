@@ -189,7 +189,25 @@ Anonymous struct members use dotted containers. In
 `Config.Server`; its container range covers the `Server` field declaration.
 Package-level `var cfg struct { Debug bool }` gives `Debug` container `cfg` and a
 container range covering the variable spec. Grouped names produce sibling
-containers. Local variables and fields without a named syntax owner are omitted.
+containers. By default, local variables and fields without a named syntax
+owner are omitted.
+
+To include fields in anonymous types such as `[]struct { X int }{}`, set
+`AllowAnonymousContainer` on the Go field rules before compiling the program.
+
+```go
+rules := grammars.DeclarationRules(*entry)
+for i := range rules {
+    if rules[i].Kind == "field" {
+        rules[i].AllowAnonymousContainer = true
+    }
+}
+```
+
+Pass these rules to `gotreesitter.WithDeclarationRules`. When no named owner
+matches, `Container` stays empty and `ContainerStartByte` and `ContainerEndByte`
+cover the enclosing `struct` type. Use the file and this range to distinguish
+fields in different anonymous types. Named owners keep their original ranges.
 
 For Go, `Signatures` has one entry per function declaration, receiver method and interface
 method. It preserves declaration/name ranges and receiver, type parameter,
@@ -262,6 +280,9 @@ TypeScript and TSX supply rows. Unsupported languages return no rows.
 
 - `Declarations` covers program-level and exported `const`, `let` and `var`
   names, named classes, and public/private class fields and methods.
+  Object and array patterns emit one fact per bound name. For example,
+  `const { x: [first = fallback], ...rest } = input` declares `first` and `rest`.
+  Both facts span the declarator and each has its own name range.
   `const` uses `constant`; `let` and `var` use `variable`; classes use `type`
   with shape `class`. Members name their class container. Static methods,
   getters and setters remain `method` with empty `Shape`.
@@ -274,7 +295,7 @@ TypeScript and TSX supply rows. Unsupported languages return no rows.
   entries in `Calls` by their full site range. Spread keeps its full wrapper range. Unmapped expressions use
   `other`, including a constructor used as an argument.
 
-Local and conditional bindings, destructured declarations, class expressions,
+Local and conditional bindings, class expressions,
 computed members, object-literal methods, unbound function expressions and
 nested function declarations have no matching declaration/signature rows.
 Static/getter/setter modifiers, defaults and decorators are not recorded.
@@ -285,6 +306,7 @@ Static/getter/setter modifiers, defaults and decorators are not recorded.
 kinds, with the same shapes in both grammars.
 
 `Declarations` covers program-level bindings (including `export` and `declare`).
+Object and array binding patterns follow the JavaScript rules above.
 `const` bindings have kind `constant`; `let` and `var` bindings have kind
 `variable`. Classes and abstract classes have kind `type` and shape `class`,
 interfaces `interface`, `type X = ...` aliases `alias`, and enums `enum`.
@@ -293,7 +315,7 @@ setters, overload signatures and abstract methods (`method`), interface
 properties (`field`) and methods (`method`), and enum members (`constant`).
 `interface A extends B, ns.C<T>` emits kind `embed` facts named `B` and `C`
 with container `A`; they share the `extends` clause range. Locals, namespaces,
-class expressions, destructured bindings, computed member names and constructor
+class expressions, computed member names and constructor
 parameter properties (`constructor(public x: T)`) have no declaration facts,
 though the constructor signature still includes the parameter.
 
@@ -302,6 +324,8 @@ For a binding, class field or interface property with an explicit annotation,
 selects it in the source. For example, `items?: Item[]` yields `Item[]`.
 An unannotated declaration keeps an empty type and zero offsets, even when
 its initializer contains a type assertion or a function signature.
+An annotation on a destructuring pattern describes the whole pattern.
+Each bound name keeps an empty type and zero offsets.
 
 `Signatures` covers function and generator declarations, overload and `declare`
 function signatures, class methods and interface methods, and arrow or function

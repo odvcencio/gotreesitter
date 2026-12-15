@@ -175,7 +175,9 @@ func TestTypeScriptDeclarationTypes(t *testing.T) {
 	const src = `interface Bag { items?: /* note */ ReadonlyArray<π.Item | null> }
 class Store { #entry!: [number, string] }
 export const load: (key: string) => Bag = read, inferred = read as Loader;
-let plain = { value: 1 }, typed: { value: number };`
+let plain = { value: 1 }, typed: { value: number };
+const { a, b: renamed }: { a: number; b: string } = obj;
+const [x, y]: [number, string] = pair;`
 	for _, file := range []string{"main.ts", "main.tsx"} {
 		t.Run(file, func(t *testing.T) {
 			facts, _, _ := tsFacts(t, file, src, gts.FactDeclarations)
@@ -186,6 +188,10 @@ let plain = { value: 1 }, typed: { value: number };`
 				"typed":    "{ value: number }",
 				"inferred": "",
 				"plain":    "",
+				"a":        "",
+				"renamed":  "",
+				"x":        "",
+				"y":        "",
 			}
 			for _, d := range facts.Declarations {
 				typ, ok := want[d.Name]

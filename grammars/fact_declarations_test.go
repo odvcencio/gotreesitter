@@ -1,9 +1,54 @@
 package grammars
 
 import (
-	gts "github.com/odvcencio/gotreesitter"
+	"slices"
 	"testing"
+
+	gts "github.com/odvcencio/gotreesitter"
 )
+
+func TestFactDeclarationsGoAnonymousFieldOwners(t *testing.T) {
+	const source = `package p
+type Named struct { X int }
+func f() {
+	var a struct { X, Y int }
+	for range []struct { X string; *Named }{} {}
+}`
+	entry := DetectLanguage("main.go")
+	lang := entry.Language()
+	tree, err := gts.NewParser(lang).Parse([]byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	if tree.RootNode().HasError() {
+		t.Fatal(tree.RootNode().SExpr(lang))
+	}
+	rules := DeclarationRules(*entry)
+	for i := range rules {
+		if rules[i].Kind == "field" {
+			rules[i].AllowAnonymousContainer = true
+		}
+	}
+	program, err := gts.NewFactProgramWithOptions(lang, gts.FactDeclarations, gts.WithDeclarationRules(rules))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, d := range program.Extract(tree).Declarations {
+		if d.Kind == "field" {
+			got = append(got, d.Container+"."+d.Name+" in "+source[d.ContainerStartByte:d.ContainerEndByte])
+		}
+	}
+	want := []string{
+		"Named.X in Named struct { X int }",
+		".X in struct { X, Y int }", ".Y in struct { X, Y int }",
+		".X in struct { X string; *Named }", ".Named in struct { X string; *Named }",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("fields = %v, want %v", got, want)
+	}
+}
 
 func TestDeclarationRulesGateMissingGrammarData(t *testing.T) {
 	entry := LangEntry{Name: "go", Language: GoLanguage}

@@ -11,6 +11,11 @@ versioning.
 
 ### Added
 
+- JavaScript, TypeScript and TSX declaration facts now include destructured
+  bindings through `DeclarationRule.NamePaths`. Go callers can enable
+  `DeclarationRule.AllowAnonymousContainer` to retain the enclosing type range
+  for fields in anonymous structs ([#2107](https://github.com/odvcencio/gotreesitter/pull/2107)).
+
 - TypeScript and TSX declaration facts expose the written type and its byte
   range for annotated bindings, class fields and interface properties.
 

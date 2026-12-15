@@ -228,6 +228,10 @@ func TestFactDeclarationsJavaScriptGolden(t *testing.T) {
 		{"c", "constant", "variable_declarator", "c = () => 1", "export const c = () => 1, d", "", ""},
 		{"d", "constant", "variable_declarator", "d = function (x, y = 2, ...rest) {}", "export const c = () => 1, d = function (x, y = 2, ...rest) {};", "", ""},
 		{"e1", "variable", "variable_declarator", "e1 = 5", "export let e1 = 5;", "", ""},
+		{"dx", "constant", "variable_declarator", "{ dx, dy: dz } = obj", "const { dx, dy: dz } = obj;", "", ""},
+		{"dz", "constant", "variable_declarator", "{ dx, dy: dz } = obj", "const { dx, dy: dz } = obj;", "", ""},
+		{"p", "constant", "variable_declarator", "[p, q] = arr", "const [p, q] = arr;", "", ""},
+		{"q", "constant", "variable_declarator", "[p, q] = arr", "const [p, q] = arr;", "", ""},
 		{"Base", "type", "class_declaration", class, class, "class", ""},
 		{"s", "field", "field_definition", "static s = 1", class, "", "Base"},
 		{"f", "field", "field_definition", "f = 2", class, "", "Base"},
@@ -265,12 +269,38 @@ func TestFactDeclarationsJavaScriptGolden(t *testing.T) {
 		}
 		t.Fatalf("got %d declarations; want %d", len(got), len(want))
 	}
-	// Destructuring and locals never produce facts.
+	// Property keys, local bindings and computed names stay out of the result.
 	for _, f := range got {
 		switch f.Name {
-		case "dx", "dz", "p", "q", "local", "inner", "Inner", "im", "blockLet", "computed":
+		case "dy", "local", "inner", "Inner", "im", "blockLet", "computed":
 			t.Errorf("unexpected fact %#v", f)
 		}
+	}
+}
+
+func TestFactDeclarationsBindingPatterns(t *testing.T) {
+	const source = `export const { key: [first = fallback, , ...tail], [lookup]: alias, plain = defaultValue, ...rest } = input;
+let [{deep: nested}] = list;
+var [last] = items;
+function outer() { const { local } = obj; }`
+	for _, file := range []string{"main.js", "main.ts", "main.tsx"} {
+		t.Run(file, func(t *testing.T) {
+			facts, _, _ := tsFacts(t, file, source, gts.FactDeclarations)
+			var names []string
+			for _, d := range facts.Declarations {
+				if d.NodeType != "variable_declarator" {
+					continue
+				}
+				if source[d.NameStartByte:d.NameEndByte] != d.Name {
+					t.Fatalf("bad name range for %q", d.Name)
+				}
+				names = append(names, d.Kind+" "+d.Name)
+			}
+			want := []string{"constant first", "constant tail", "constant alias", "constant plain", "constant rest", "variable nested", "variable last"}
+			if !reflect.DeepEqual(names, want) {
+				t.Fatalf("bindings = %v, want %v", names, want)
+			}
+		})
 	}
 }
 

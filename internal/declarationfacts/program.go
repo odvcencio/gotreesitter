@@ -36,6 +36,12 @@ type Rule struct {
 	// named child supplies the type range.
 	// Unlike TypeField and TypeNodeType, this does not filter declarations.
 	AnnotationField, AnnotationWrapper string
+	// NamePaths selects specific binding fields or additional name leaves inside
+	// patterns. NamePaths requires NameField and excludes NameSelf and BaseName.
+	NamePaths []TypeNameRule
+	// AllowAnonymousContainer keeps the last ancestor's range with an empty
+	// container name when no named ContainerPath matches.
+	AllowAnonymousContainer bool
 }
 
 // Fact describes one declared name. Equal construct ranges mean siblings;
@@ -128,6 +134,8 @@ type compiledRule struct {
 	parentField                            uint16
 	parentTypes                            SymbolSet
 	wrappers                               SymbolSet
+	namePaths                              map[uint16]compiledName
+	allowAnonymousContainer                bool
 	nameSelf                               bool
 }
 
@@ -172,6 +180,10 @@ func compileRule(grammar Grammar, rule Rule) (compiledRule, bool) {
 		return compiled, false
 	}
 	compiled.nameSelf = rule.NameSelf
+	if rule.AllowAnonymousContainer && (len(rule.ContainerPath) == 0 || len(rule.Ancestors) == 0) {
+		return compiled, false
+	}
+	compiled.allowAnonymousContainer = rule.AllowAnonymousContainer
 	if rule.ParentChildField != "" || rule.ParentChildNodeType != "" {
 		var ok bool
 		if compiled.parentField, ok = grammar.Field(rule.ParentChildField); !ok {
@@ -208,6 +220,16 @@ func compileRule(grammar Grammar, rule Rule) (compiledRule, bool) {
 	}
 	if compiled.wrappers, ok = ResolveSymbolSet(grammar, rule.NameWrappers...); !ok {
 		return compiled, false
+	}
+	if len(rule.NamePaths) != 0 {
+		if rule.NameSelf || rule.BaseName {
+			return compiled, false
+		}
+		paths, valid := CompileNames(grammar, rule.NamePaths, nil)
+		if !valid {
+			return compiled, false
+		}
+		compiled.namePaths = paths.types
 	}
 	for _, ancestor := range rule.Ancestors {
 		symbol, ok := ResolveSymbols(grammar, ancestor)
@@ -315,7 +337,10 @@ func appendFacts[N comparable, R NodeReader[N]](p *Program, r R, n N, source []b
 		if len(names.containers) > 0 {
 			containers = Containers(names, r, ancestor, source)
 			if len(containers) == 0 {
-				continue
+				if !rule.allowAnonymousContainer {
+					continue
+				}
+				containers = []Container[N]{{Node: ancestor}}
 			}
 		}
 		var containerName string
@@ -379,7 +404,7 @@ func appendFacts[N comparable, R NodeReader[N]](p *Program, r R, n N, source []b
 		before := len(*dst)
 		for i, count := 0, r.NodeChildCount(n); i < count; i++ {
 			if r.NodeField(n, i) == rule.nameField {
-				appendName(r, &rule, r.NodeChild(n, i), n, ancestor, containerName, containers, source, dst)
+				appendName(r, &rule, r.NodeChild(n, i), n, ancestor, true, containerName, containers, source, dst)
 			}
 		}
 		if len(*dst) > before {
@@ -419,7 +444,7 @@ func appendBase[N comparable, R NodeReader[N]](r R, n, typ N, rule compiledRule,
 
 // appendName emits one fact for a name node, or one per binding inside a
 // wrapper node. Nodes of other types and underscore names produce nothing.
-func appendName[N comparable, R NodeReader[N]](r R, rule *compiledRule, nameNode, n, ancestor N, containerName string, containers []Container[N], source []byte, dst *[]Fact) {
+func appendName[N comparable, R NodeReader[N]](r R, rule *compiledRule, nameNode, n, ancestor N, direct bool, containerName string, containers []Container[N], source []byte, dst *[]Fact) {
 	var zero N
 	if nameNode == zero || r.NodeMissing(nameNode) {
 		return
@@ -427,12 +452,25 @@ func appendName[N comparable, R NodeReader[N]](r R, rule *compiledRule, nameNode
 	if rule.wrappers[r.NodeSymbol(nameNode)] {
 		r.EnterNode(nameNode)
 		for i, count := 0, r.NodeChildCount(nameNode); i < count; i++ {
-			appendName(r, rule, r.NodeChild(nameNode, i), n, ancestor, containerName, containers, source, dst)
+			appendName(r, rule, r.NodeChild(nameNode, i), n, ancestor, false, containerName, containers, source, dst)
 		}
 		r.LeaveNode()
 		return
 	}
-	if !rule.nameType[r.NodeSymbol(nameNode)] {
+	path, selected := rule.namePaths[r.NodeSymbol(nameNode)]
+	if selected && !path.leaf {
+		r.EnterNode(nameNode)
+		var child N
+		if path.field != 0 {
+			child = ChildByField(r, nameNode, path.field)
+		} else {
+			child = SingleChild(r, nameNode)
+		}
+		appendName(r, rule, child, n, ancestor, false, containerName, containers, source, dst)
+		r.LeaveNode()
+		return
+	}
+	if !path.leaf && !rule.nameType[r.NodeSymbol(nameNode)] {
 		return
 	}
 	name := r.NodeText(nameNode, source)
@@ -445,7 +483,8 @@ func appendName[N comparable, R NodeReader[N]](r R, rule *compiledRule, nameNode
 		NameStartByte: r.NodeStartByte(nameNode), NameEndByte: r.NodeEndByte(nameNode),
 		Shape: rule.shape, Container: containerName,
 	}
-	if rule.annotationField != 0 {
+	// An annotation on a pattern describes the whole pattern, not each binding.
+	if direct && rule.annotationField != 0 {
 		wrapper := singleName(r, n, rule.annotationField, rule.annotationWrapper)
 		if typ := SingleChild(r, wrapper); typ != zero {
 			fact.Type = r.NodeText(typ, source)

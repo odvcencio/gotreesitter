@@ -157,7 +157,7 @@ func NewFactProgramWithOptions(lang *Language, kinds FactKind, opts ...FactProgr
 }
 
 // DeclarationRule describes one declaration shape using grammar data only.
-// Names must be direct children in NameField with exactly NameNodeType.
+// By default, names must be direct children in NameField with exactly NameNodeType.
 // Every nonblank name emits a sibling span covering the whole NodeType node.
 // A rule never searches descendants for a guessed name. BaseName instead follows
 // TypeNames through a direct BaseNameField (or one named child), emitting an
@@ -168,6 +168,8 @@ func NewFactProgramWithOptions(lang *Language, kinds FactKind, opts ...FactProgr
 // ContainerTypeField must link that ancestor to the preceding ancestor.
 // ContainerPath optionally replaces this fixed ownership with exact recursive
 // paths, producing dotted names and retaining the direct owner's range.
+// AllowAnonymousContainer retains the last ancestor's range with an empty
+// name if no ContainerPath matches. It requires both Ancestors and ContainerPath.
 // Without either container selection the rule has no container.
 //
 // TypeField/TypeNodeType optionally constrain the declaration's direct type
@@ -175,7 +177,8 @@ func NewFactProgramWithOptions(lang *Language, kinds FactKind, opts ...FactProgr
 // node, the first applicable rule wins. Missing grammar data fails closed.
 // ParentChildField/ParentChildNodeType select a direct parent field child (for
 // example the const/let keyword). NameSelf names the matched node; NameWrappers
-// traverses only the specified binding patterns.
+// traverses all children of the specified wrappers. NamePaths follows one
+// field or sole named child at a time and can select additional name leaves.
 type DeclarationRule = declarationfacts.Rule
 
 // FactProgramOption configures a FactProgram.

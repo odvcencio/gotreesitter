@@ -52,6 +52,7 @@ func gateDeclarationRules(entry LangEntry, candidates []gts.DeclarationRule) []g
 		}
 		rule.Ancestors = append([]string(nil), rule.Ancestors...)
 		rule.TypeNames = append([]gts.TypeNameRule(nil), rule.TypeNames...)
+		rule.NamePaths = append([]gts.TypeNameRule(nil), rule.NamePaths...)
 		rule.NameWrappers = append([]string(nil), rule.NameWrappers...)
 		rule.ExcludeNames = append([]string(nil), rule.ExcludeNames...)
 		rule.ContainerPath = copyContainerRules(rule.ContainerPath)

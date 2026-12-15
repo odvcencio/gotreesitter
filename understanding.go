@@ -105,6 +105,8 @@ type DefinitionSpan struct {
 // Container is a dotted syntax-owner path for anonymous nested members. Its
 // range covers the direct owning type_spec, type_alias, field_declaration or
 // package-level var_spec, rather than an ancestor's larger range.
+// With AllowAnonymousContainer, Container can be empty while ContainerStartByte
+// and ContainerEndByte still identify the enclosing anonymous type.
 //
 // Type is the explicit source type selected by the declaration rule. Its
 // half-open byte range excludes the annotation wrapper. An absent annotation
