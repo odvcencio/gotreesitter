@@ -8,18 +8,12 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 )
 
-// +case:id=typescript_modifier_method_names,desc=`Modifiers before generator and private methods`,expect=`AST and declaration/signature facts preserve the actual name and its byte range`
+// +case:id=typescript_modifier_method_names,desc=`Modifiers before generator and private methods`,expect=`AST preserves the actual method name and its byte range`
 func TestTypeScriptModifierMethodNames(t *testing.T) {
 	for _, language := range []string{"typescript", "tsx"} {
 		t.Run(language, func(t *testing.T) {
 			entry := DetectLanguageByName(language)
 			lang := entry.Language()
-			program, err := gts.NewFactProgramWithOptions(lang, gts.FactDeclarations|gts.FactSignatures,
-				gts.WithDeclarationRules(DeclarationRules(*entry)),
-				gts.WithSignatureRules(SignatureRules(*entry)))
-			if err != nil {
-				t.Fatal(err)
-			}
 			for _, tc := range []struct{ member, name string }{
 				{`private async *stream(value: string): AsyncGenerator<string> { yield value; }`, "stream"},
 				{`protected async *generic /* type docs */ <T>(value: T): AsyncGenerator<T> { yield value; }`, "generic"},
@@ -76,23 +70,6 @@ func TestTypeScriptModifierMethodNames(t *testing.T) {
 					})
 					if methods != 1 {
 						t.Errorf("method nodes = %d, want 1", methods)
-					}
-					facts := program.Extract(tree)
-					declarations := 0
-					for _, fact := range facts.Declarations {
-						if fact.Kind == "method" {
-							declarations++
-							checkName("declaration", fact.Name, fact.NameStartByte, fact.NameEndByte)
-						}
-					}
-					if declarations != 1 {
-						t.Errorf("method declarations = %d, want 1", declarations)
-					}
-					if len(facts.Signatures) != 1 {
-						t.Errorf("signatures = %d, want 1", len(facts.Signatures))
-					}
-					for _, fact := range facts.Signatures {
-						checkName("signature", fact.Name, fact.NameStartByte, fact.NameEndByte)
 					}
 				})
 			}

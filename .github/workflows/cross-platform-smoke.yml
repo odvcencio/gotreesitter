@@ -101,7 +101,7 @@ jobs:
           [ -x "$wasm_exec" ] || wasm_exec="$(go env GOROOT)/misc/wasm/go_wasip1_wasm_exec"
           go test -short -count=1 -exec "$wasm_exec" \
             . ./internal/scanner ./internal/query \
-            ./internal/luapattern ./internal/syntaxfacts ./internal/benchorder
+            ./internal/luapattern ./internal/benchorder
           # TestChangedRangesInvisibleRootTerminates spawns a subprocess via
           # os/exec, which wasip1 does not implement.
           go test -short -count=1 -exec "$wasm_exec" \

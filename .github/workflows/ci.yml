@@ -546,7 +546,7 @@ jobs:
             package_filter: '/grammars($|/runtime$)'
             test_filter: '^(Test($|[^A-Z].*)|Example.*|Fuzz.*)$'
           - name: support
-            package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|grammarpatch|declarationfacts|syntaxfacts|lexrun|lexexact|lexexact/recordscheck|diag|highlightquery)$|/corpuscheck$|/roottest/bench$|/overlay$'
+            package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|grammarpatch|lexrun|lexexact|lexexact/recordscheck|diag|highlightquery)$|/corpuscheck$|/roottest/bench$|/overlay$'
             test_filter: ''
           - name: lexbuild
             package_filter: '/internal/lexbuild$'

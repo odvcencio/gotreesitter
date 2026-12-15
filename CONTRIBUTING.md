@@ -79,6 +79,10 @@ bash cgo_harness/docker/run_parity_in_docker.sh --label ci-ccore-json \
    tests ran, and what you did not verify.
 
 Report a parser bug with the parser report issue form, with a minimal input.
+Syntax-fact and code-understanding extractors (`FactProgram`, `DeclarationRules`,
+`ExtractImports*`, `ExtractHeritage`, etc.) live in
+[`m31labs.dev/canopy/pkg/facts`](https://github.com/odvcencio/canopy/tree/main/pkg/facts);
+open PRs and issues for those extractors against `odvcencio/canopy` instead.
 
 ## What CI runs on a pull request
 

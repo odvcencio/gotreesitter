@@ -2,10 +2,8 @@ package gotreesitter_test
 
 import (
 	"errors"
-	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -352,29 +350,6 @@ func TestFacadeNodeIdentityNoEditZeroAllocAndErrors(t *testing.T) {
 		}
 	}
 
-	// Public understanding/imports/fact-program smoke check + nil receiver safety.
-	var nilTree *gts.Tree
-	if _, ok := nilTree.EnclosingDefinition(0); ok {
-		t.Fatalf("nil Tree.EnclosingDefinition ok = true, want false")
-	}
-	if imps := gts.ExtractImports(tree); len(imps) != 2 || imps[1].Path != "fmt" {
-		t.Fatalf("ExtractImports = %+v, want package + fmt", imps)
-	}
-	if defs := gts.ExtractDefinitionSpans(tree); len(defs) == 0 {
-		t.Fatalf("ExtractDefinitionSpans returned empty slice")
-	}
-	if def, ok := tree.EnclosingDefinition(uint32(len(src) - 10)); !ok || def.Name != "Hello" {
-		t.Fatalf("EnclosingDefinition = (%+v, %v), want Hello", def, ok)
-	}
-	prog, err := gts.NewFactProgram(lang, gts.FactImports|gts.FactDefinitions)
-	if err != nil {
-		t.Fatalf("NewFactProgram: %v", err)
-	}
-	facts := prog.Extract(tree)
-	if len(facts.Imports) != 2 || len(facts.Definitions) == 0 {
-		t.Fatalf("FactProgram.Extract incomplete: imports=%d defs=%d", len(facts.Imports), len(facts.Definitions))
-	}
-
 	// ParseStoppedEarlyError errors.Is and errors.As fidelity.
 	limited := gts.NewParser(lang)
 	limited.SetParseWorkLimits(gts.ParseWorkLimits{NodeLimit: 1})
@@ -385,55 +360,6 @@ func TestFacadeNodeIdentityNoEditZeroAllocAndErrors(t *testing.T) {
 	var stopped *gts.ParseStoppedEarlyError
 	if !errors.As(stopErr, &stopped) || stopped.Reason != gts.ParseStopNodeLimit {
 		t.Fatalf("errors.As ParseStoppedEarlyError failed: err=%v stopped=%+v", stopErr, stopped)
-	}
-}
-
-func TestFactWalkLinearArenaPeakCap(t *testing.T) {
-	const paramCount = 250
-	var b strings.Builder
-	b.WriteString("package p\n\nfunc Wide(")
-	for i := 0; i < paramCount; i++ {
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		fmt.Fprintf(&b, "p%d int", i)
-	}
-	b.WriteString(") int {\n\treturn Wide(")
-	for i := 0; i < paramCount; i++ {
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		fmt.Fprintf(&b, "p%d", i)
-	}
-	b.WriteString(")\n}\n")
-	src := []byte(b.String())
-
-	entry := grammars.DetectLanguageByName("go")
-	if entry == nil {
-		t.Fatal("go grammar entry not found")
-	}
-	lang := entry.Language()
-	p := gts.NewParser(lang)
-	tree, err := p.Parse(src)
-	if err != nil {
-		t.Fatalf("Parse Go: %v", err)
-	}
-	defer tree.Release()
-
-	prog, err := gts.NewFactProgramWithOptions(lang, gts.FactAll|gts.FactDeclarations|gts.FactSignatures|gts.FactCallArguments,
-		gts.WithDeclarationRules(grammars.DeclarationRules(*entry)),
-		gts.WithSignatureRules(grammars.SignatureRules(*entry)),
-		gts.WithCallArgumentRules(grammars.CallArgumentRules(*entry)),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	peakCap, ok := gts.CcoreTestFactWalkPeakCap(tree, prog)
-	if !ok {
-		t.Fatal("CcoreTestFactWalkPeakCap returned ok=false")
-	}
-	if peakCap > 2048 {
-		t.Fatalf("coreFactWalk peak vals cap = %d for %d params; expected O(k) <= 2048", peakCap, paramCount)
 	}
 }
 
