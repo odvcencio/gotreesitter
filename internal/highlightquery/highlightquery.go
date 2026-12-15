@@ -64,7 +64,7 @@ func DropQueryPatterns(query string, nodes []string) string {
 	var names []string
 	for _, n := range nodes {
 		if strings.HasPrefix(n, `"`) {
-			query = regexp.MustCompile(`(?m)^[ \t]*`+regexp.QuoteMeta(n)+`[ \t]*\r?\n`).ReplaceAllString(query, "")
+			query = regexp.MustCompile(`(?m)^[ \t]*`+regexp.QuoteMeta(n)+`[ \t]*(?:\r?\n|$)`).ReplaceAllString(query, "")
 		} else {
 			names = append(names, regexp.QuoteMeta(n))
 		}
@@ -92,11 +92,52 @@ func DropQueryPatterns(query string, nodes []string) string {
 		if i = EndOfQueryPattern(query, i); i == start {
 			i++ // unknown byte: keep it and move on
 		}
-		if text := query[start:i]; !uses.MatchString(text) {
+		if text := query[start:i]; !uses.MatchString(stripQueryComments(text)) {
 			out.WriteString(text)
 		}
 	}
 	return out.String()
+}
+
+// stripQueryComments removes ;-to-end-of-line comments from text, but
+// only outside double-quoted string literals, so a comment mentioning a
+// dropped node name does not spuriously drop the pattern itself. A
+// semicolon inside a quoted string is not a comment start and the string
+// (including any dropped name inside it) is preserved for matching.
+func stripQueryComments(text string) string {
+	var b strings.Builder
+	b.Grow(len(text))
+	inString := false
+	for i := 0; i < len(text); {
+		c := text[i]
+		if inString {
+			b.WriteByte(c)
+			i++
+			if c == '\\' && i < len(text) {
+				b.WriteByte(text[i])
+				i++
+				continue
+			}
+			if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+			b.WriteByte(c)
+			i++
+		case ';':
+			for i < len(text) && text[i] != '\n' {
+				i++
+			}
+		default:
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return b.String()
 }
 
 // EndOfQueryPattern returns the end offset of the top-level pattern that

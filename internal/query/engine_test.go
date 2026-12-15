@@ -487,3 +487,61 @@ func TestCursorClearTreePreservesReturnedMatchCaptures(t *testing.T) {
 		t.Fatalf("capture node corrupted after ClearTree: %+v (sym=%d)", m.Captures[0], rd.Symbol(m.Captures[0].Node))
 	}
 }
+
+func TestSymbolForNameParityAndFirstMatch(t *testing.T) {
+	lang := &Language{
+		ABIVersion: 15,
+		SymbolNames: []string{
+			"end",    // 0 hidden, anon
+			"dup",    // 1 visible, named (first duplicate)
+			"dup",    // 2 visible, named (duplicate)
+			"thing",  // 3 hidden, named, supertype
+			"secret", // 4 hidden, named
+			"vis",    // 5 visible, named
+			",",      // 6 visible, anon
+			"ERROR",  // 7 visible, anon
+		},
+		SymbolMetadata: []SymbolMetadata{
+			{Visible: false, Named: false},
+			{Visible: true, Named: true},
+			{Visible: true, Named: true},
+			{Visible: false, Named: true, Supertype: true},
+			{Visible: false, Named: true},
+			{Visible: true, Named: true},
+			{Visible: true, Named: false},
+			{Visible: true, Named: false},
+		},
+	}
+	cases := []struct {
+		name  string
+		named bool
+		want  uint16
+	}{
+		{"vis", true, 5},
+		{"thing", true, 3},
+		{"secret", true, 0},
+		{"end", false, 0},
+		{"ERROR", true, symError},
+		{"ERROR", false, 7},
+		{"dup", true, 1},
+		{"dup", false, 0},
+		{",", false, 6},
+		{",", true, 0},
+		{"missing", true, 0},
+	}
+	for _, tc := range cases {
+		if got := lang.symbolForName(tc.name, tc.named); got != tc.want {
+			t.Errorf("symbolForName(%q, %v) = %d, want %d", tc.name, tc.named, got, tc.want)
+		}
+	}
+	if got := lang.symbolForName("dup", true); got != lang.publicSymbol(2) {
+		t.Errorf("duplicate lookup = %d, want public symbol of second dup %d", got, lang.publicSymbol(2))
+	}
+	lang.ensureInit()
+	if got := lang.symbolByName[publicSymKey{name: "dup", named: true}]; got != 1 {
+		t.Errorf("symbolByName[dup] = %d, want lowest 1", got)
+	}
+	if _, ok := lang.symbolByName[publicSymKey{name: "secret", named: true}]; ok {
+		t.Error("hidden symbol should not be in symbolByName")
+	}
+}

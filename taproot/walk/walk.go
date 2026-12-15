@@ -7,9 +7,11 @@
 package walk
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	gts "github.com/odvcencio/gotreesitter"
 )
@@ -18,37 +20,54 @@ import (
 
 type langEntry struct {
 	lang *gts.Language
-	err  error
+}
+
+type langCacheKey struct {
+	name    string
+	blobSHA [32]byte
 }
 
 var (
 	cacheMu sync.Mutex
-	cache   = map[string]langEntry{}
+	cache   = map[langCacheKey]langEntry{}
 )
 
-// LanguageFromBlob loads and caches (once per name) the tree-sitter Language
-// from a pre-generated grammar blob. Grammar-free: there is no grammargen DSL
-// fallback (use taproot.LanguageFromBlob for that).
+// LanguageFromBlob loads and caches (once per name and blob content) the
+// tree-sitter Language from a pre-generated grammar blob. Grammar-free:
+// there is no grammargen DSL fallback (use taproot.LanguageFromBlob for
+// that). Failed loads are not cached, so a later valid blob under the same
+// name can still succeed.
 func LanguageFromBlob(name string, blob []byte) (*gts.Language, error) {
+	if len(blob) == 0 {
+		return nil, fmt.Errorf("no grammar blob for %q", name)
+	}
+	key := langCacheKey{name: name, blobSHA: sha256.Sum256(blob)}
+
 	cacheMu.Lock()
-	defer cacheMu.Unlock()
+	if e, ok := cache[key]; ok {
+		cacheMu.Unlock()
+		return e.lang, nil
+	}
+	cacheMu.Unlock()
 
-	if e, ok := cache[name]; ok {
-		return e.lang, e.err
+	// Decode without holding cacheMu so concurrent loads of other
+	// languages are not blocked behind this one.
+	lang, err := gts.LoadLanguage(blob)
+	if err != nil {
+		return nil, err
+	}
+	if lang == nil {
+		return nil, fmt.Errorf("failed to load grammar blob for %q", name)
 	}
 
-	var lang *gts.Language
-	var err error
-	if len(blob) > 0 {
-		lang, err = gts.LoadLanguage(blob)
-	} else {
-		err = fmt.Errorf("no grammar blob for %q", name)
+	cacheMu.Lock()
+	if e, ok := cache[key]; ok {
+		cacheMu.Unlock()
+		return e.lang, nil
 	}
-	if lang == nil && err == nil {
-		err = fmt.Errorf("failed to load grammar blob for %q", name)
-	}
-	cache[name] = langEntry{lang: lang, err: err}
-	return lang, err
+	cache[key] = langEntry{lang: lang}
+	cacheMu.Unlock()
+	return lang, nil
 }
 
 // ── Walker ────────────────────────────────────────────────────────────────────
@@ -114,12 +133,41 @@ func (w *Walker) Pos(n *gts.Node) (line, col int) {
 // SyntaxError walks the subtree rooted at root to find the best error or
 // missing leaf and returns a formatted error.
 func (w *Walker) SyntaxError(root *gts.Node) error {
+	if root == nil {
+		return fmt.Errorf("syntax error")
+	}
 	var best *gts.Node
 	bestMissing := false
 
-	var walk func(n *gts.Node)
-	walk = func(n *gts.Node) {
+	// Iterative post-order traversal with an explicit stack, mirroring the
+	// former recursion: children are visited in order (pushed in reverse)
+	// and a node is evaluated as a leaf-error candidate only after its
+	// children, preserving the exact selection order.
+	type frame struct {
+		node     *gts.Node
+		expanded bool
+	}
+	stack := []frame{{node: root}}
+	for len(stack) > 0 {
+		f := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		n := f.node
+		if n == nil {
+			continue
+		}
+		if !f.expanded {
+			stack = append(stack, frame{node: n, expanded: true})
+			for i := n.ChildCount() - 1; i >= 0; i-- {
+				if c := n.Child(i); c != nil {
+					stack = append(stack, frame{node: c})
+				}
+			}
+			continue
+		}
 		bad := n.Type(w.Lang) == "ERROR" || n.IsError() || n.IsMissing()
+		if !bad {
+			continue
+		}
 		childBad := false
 		for i := 0; i < n.ChildCount(); i++ {
 			c := n.Child(i)
@@ -129,21 +177,20 @@ func (w *Walker) SyntaxError(root *gts.Node) error {
 			if c.Type(w.Lang) == "ERROR" || c.IsError() || c.IsMissing() {
 				childBad = true
 			}
-			walk(c)
 		}
-		if bad && !childBad { // leaf error/missing node
-			miss := n.IsMissing()
-			switch {
-			case best == nil:
-			case miss && !bestMissing:
-			case miss == bestMissing && n.StartByte() > best.StartByte():
-			default:
-				return
-			}
-			best, bestMissing = n, miss
+		if childBad { // not a leaf error/missing node
+			continue
 		}
+		miss := n.IsMissing()
+		switch {
+		case best == nil:
+		case miss && !bestMissing:
+		case miss == bestMissing && n.StartByte() > best.StartByte():
+		default:
+			continue
+		}
+		best, bestMissing = n, miss
 	}
-	walk(root)
 
 	if best == nil {
 		return fmt.Errorf("syntax error")
@@ -154,8 +201,8 @@ func (w *Walker) SyntaxError(root *gts.Node) error {
 		return fmt.Errorf("%d:%d: syntax error: expected %s", line, col, best.Type(w.Lang))
 	}
 	near := strings.TrimSpace(w.Text(best))
-	if len(near) > 30 {
-		near = near[:30] + "…"
+	if utf8.RuneCountInString(near) > 30 {
+		near = string([]rune(near)[:30]) + "…"
 	}
 	return fmt.Errorf("%d:%d: syntax error near %q", line, col, near)
 }

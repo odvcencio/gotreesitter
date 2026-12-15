@@ -3,6 +3,7 @@ package overlay
 import (
 	"bytes"
 	"errors"
+	"runtime"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -531,6 +532,7 @@ func (l *Layer) Tree(name string) (*gotreesitter.Tree, error) {
 	if l == nil || l.isClosed() {
 		return nil, ErrClosed
 	}
+	retries := 0
 	for {
 		owner, ent := l.lookupEntry(name)
 		if ent == nil || ent.deleted {
@@ -540,6 +542,10 @@ func (l *Layer) Tree(name string) (*gotreesitter.Tree, error) {
 		if detached {
 			if l.isClosed() {
 				return nil, ErrClosed
+			}
+			retries++
+			if retries > 8 {
+				runtime.Gosched()
 			}
 			continue
 		}

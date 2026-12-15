@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -97,5 +98,129 @@ func TestWalkNonStoppedFailureReturnsNilRoot(t *testing.T) {
 	}
 	if section := doc[start:end]; !strings.Contains(section, "root == nil") {
 		t.Fatalf("migration doc section 7: got no %q check, want root == nil before using the root", "root == nil")
+	}
+}
+
+func TestSyntaxErrorNilRoot(t *testing.T) {
+	w := NewWalker(grammars.GoLanguage(), nil)
+	err := w.SyntaxError(nil)
+	if err == nil {
+		t.Fatal("SyntaxError(nil): got nil error, want error")
+	}
+	if err.Error() != "syntax error" {
+		t.Fatalf("SyntaxError(nil) = %q, want %q", err.Error(), "syntax error")
+	}
+}
+
+func TestSyntaxErrorUTF8Truncation(t *testing.T) {
+	lang := grammars.GoLanguage()
+	// 40 emoji = 160 bytes / 40 runes; byte-wise truncation at 30 bytes
+	// would split a rune, rune-wise truncation keeps 30 whole runes.
+	src := []byte("package p\nvar x = " + strings.Repeat("\U0001F600", 40) + "\n")
+	root, w, err := ParseWithLanguage(lang, src)
+	if err == nil {
+		t.Fatal("got nil error, want syntax error")
+	}
+	if root == nil || w == nil {
+		t.Fatalf("got root=%v walker=%v, want both non-nil", root, w)
+	}
+	err = w.SyntaxError(root)
+	if err == nil {
+		t.Fatal("SyntaxError: got nil error, want error")
+	}
+	if !utf8.ValidString(err.Error()) {
+		t.Fatalf("SyntaxError = %q, want valid UTF-8", err.Error())
+	}
+	wantNear := "\"" + strings.Repeat("\U0001F600", 30) + "…\""
+	if !strings.Contains(err.Error(), wantNear) {
+		t.Fatalf("SyntaxError = %q, want it to contain rune-truncated near %q", err.Error(), wantNear)
+	}
+}
+
+func TestLanguageFromBlob_SameNameDifferentBlobIsolation(t *testing.T) {
+	goBlob := grammars.BlobByName("go")
+	if len(goBlob) == 0 {
+		t.Fatal("expected non-empty go blob")
+	}
+	luaBlob := grammars.BlobByName("lua")
+	if len(luaBlob) == 0 {
+		t.Fatal("expected non-empty lua blob")
+	}
+	const name = "walk-samename-isolation-test"
+
+	goLang, err := LanguageFromBlob(name, goBlob)
+	if err != nil {
+		t.Fatalf("LanguageFromBlob(go): %v", err)
+	}
+	if goLang == nil {
+		t.Fatal("LanguageFromBlob(go): got nil language")
+	}
+
+	luaLang, err := LanguageFromBlob(name, luaBlob)
+	if err != nil {
+		t.Fatalf("LanguageFromBlob(lua) under same name: %v", err)
+	}
+	if luaLang == nil {
+		t.Fatal("LanguageFromBlob(lua): got nil language")
+	}
+	if luaLang == goLang {
+		t.Fatal("same name with different blob returned the cached go language, want distinct language")
+	}
+
+	// Reloading each blob under the same name returns its own cached language.
+	goAgain, err := LanguageFromBlob(name, goBlob)
+	if err != nil {
+		t.Fatalf("LanguageFromBlob(go again): %v", err)
+	}
+	if goAgain != goLang {
+		t.Error("reload go blob: got different pointer, want cached go language")
+	}
+	luaAgain, err := LanguageFromBlob(name, luaBlob)
+	if err != nil {
+		t.Fatalf("LanguageFromBlob(lua again): %v", err)
+	}
+	if luaAgain != luaLang {
+		t.Error("reload lua blob: got different pointer, want cached lua language")
+	}
+}
+
+func TestLanguageFromBlob_FailedLoadDoesNotPoison(t *testing.T) {
+	goBlob := grammars.BlobByName("go")
+	if len(goBlob) == 0 {
+		t.Fatal("expected non-empty go blob")
+	}
+
+	// Empty blob failure must not poison a subsequent valid load.
+	const emptyName = "walk-failed-empty-blob-test"
+	lang, err := LanguageFromBlob(emptyName, nil)
+	if err == nil {
+		t.Fatal("empty blob: got nil error, want error")
+	}
+	if lang != nil {
+		t.Fatalf("empty blob: got lang %v, want nil", lang)
+	}
+	lang, err = LanguageFromBlob(emptyName, goBlob)
+	if err != nil {
+		t.Fatalf("valid blob after empty failure: %v", err)
+	}
+	if lang == nil {
+		t.Fatal("valid blob after empty failure: got nil language")
+	}
+
+	// Corrupt blob failure must not poison a subsequent valid load.
+	const corruptName = "walk-failed-corrupt-blob-test"
+	lang, err = LanguageFromBlob(corruptName, []byte("not a language blob"))
+	if err == nil {
+		t.Fatal("corrupt blob: got nil error, want error")
+	}
+	if lang != nil {
+		t.Fatalf("corrupt blob: got lang %v, want nil", lang)
+	}
+	lang, err = LanguageFromBlob(corruptName, goBlob)
+	if err != nil {
+		t.Fatalf("valid blob after corrupt failure: %v", err)
+	}
+	if lang == nil {
+		t.Fatal("valid blob after corrupt failure: got nil language")
 	}
 }

@@ -91,6 +91,12 @@ func (s *Source) eval(e *expr, look int64, eof bool, m *memo) int64 {
 // setContains is set_contains of tree_sitter/parser.h: a binary search over
 // the first n ranges, written as in C.
 func setContains(ranges []charRange, n int, look int64) bool {
+	if n <= 0 || len(ranges) == 0 {
+		return false
+	}
+	if n > len(ranges) {
+		n = len(ranges)
+	}
 	index := 0
 	size := n - index
 	for size > 1 {

@@ -410,3 +410,51 @@ func TestPreprocess_WildcardAmongCaptures(t *testing.T) {
 		t.Errorf("len(mvars) = %d, want 4", len(mvars))
 	}
 }
+
+func TestPreprocess_CollidingTypedCaptures(t *testing.T) {
+	// $A__T__B:C and $A:B__T__C would both naively produce
+	// __GREP_TYPED_A__T__B__T__C__; the second must be disambiguated
+	// without overwriting the first MetaVar entry, and a repeat of the
+	// second must reuse the disambiguated placeholder.
+	pattern := "$A__T__B:C $A:B__T__C $A:B__T__C"
+	got, mvars, err := Preprocess(pattern)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	want := "__GREP_TYPED_A__T__B__T__C__ __GREP_TYPED_A__T__B__T__C__1__ __GREP_TYPED_A__T__B__T__C__1__"
+	if got != want {
+		t.Errorf("pattern = %q, want %q", got, want)
+	}
+	if len(mvars) != 2 {
+		t.Fatalf("len(mvars) = %d, want 2", len(mvars))
+	}
+
+	first, ok := mvars["__GREP_TYPED_A__T__B__T__C__"]
+	if !ok {
+		t.Fatal("missing MetaVar for __GREP_TYPED_A__T__B__T__C__")
+	}
+	if first.Name != "A__T__B" {
+		t.Errorf("first Name = %q, want %q", first.Name, "A__T__B")
+	}
+	if first.TypeConstraint != "C" {
+		t.Errorf("first TypeConstraint = %q, want %q", first.TypeConstraint, "C")
+	}
+	if first.Placeholder != "__GREP_TYPED_A__T__B__T__C__" {
+		t.Errorf("first Placeholder = %q, want %q", first.Placeholder, "__GREP_TYPED_A__T__B__T__C__")
+	}
+
+	second, ok := mvars["__GREP_TYPED_A__T__B__T__C__1__"]
+	if !ok {
+		t.Fatal("missing MetaVar for __GREP_TYPED_A__T__B__T__C__1__")
+	}
+	if second.Name != "A" {
+		t.Errorf("second Name = %q, want %q", second.Name, "A")
+	}
+	if second.TypeConstraint != "B__T__C" {
+		t.Errorf("second TypeConstraint = %q, want %q", second.TypeConstraint, "B__T__C")
+	}
+	if second.Placeholder != "__GREP_TYPED_A__T__B__T__C__1__" {
+		t.Errorf("second Placeholder = %q, want %q", second.Placeholder, "__GREP_TYPED_A__T__B__T__C__1__")
+	}
+}
