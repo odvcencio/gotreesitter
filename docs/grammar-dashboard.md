@@ -17,8 +17,8 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Certified long-tail (101–206) | 106 / 106 | 100.0% | `grammars/grammar_blobs/*.bin` |
 | Certified Tier 1 ownership set | 30 / 30 | 100.0% | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
 | Legacy-only grammars | 0 / 206 | 0.0% | uncertified blobs |
-| Blob freshness | 179 fresh ts2go, 27 own, 0 stale | 100.0% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
-| Ownership custody | 27 own, 0 lead, 179 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
+| Blob freshness | 178 fresh ts2go, 28 own, 0 stale | 100.0% not stale | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
+| Ownership custody | 28 own, 0 lead, 178 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
 | Certified route reachability (23 entry points) | 4430 core, 0 legacy, 308 skip | 93.5% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
 ## Certified modes, shortcuts, and providers
@@ -201,7 +201,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `pug` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `ccc50bd57807` |
 | `puppet` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `ef31abc13bbe` |
 | `purescript` | top-100 (#78) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `96cd0da0020f` |
-| `python` | top-50 (#4) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `4b21dd8efd5b` |
+| `python` | top-50 (#4) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `6e5ae1f5100d` |
 | `ql` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `18c6316e96ec` |
 | `r` | top-50 (#29) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `28112a20ed0a` |
 | `racket` | top-100 (#73) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `cfabc837ec12` |

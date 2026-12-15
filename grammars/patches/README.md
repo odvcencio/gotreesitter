@@ -103,6 +103,15 @@ The upstream pull requests `tree-sitter/tree-sitter-go#205` and
 ahead of upstream (#206, #205 and #202), and the patched `grammar.js` differs
 from the pinned file only by the method patch and these three changes.
 
+`tree-sitter-python-pep696-type-parameters.patch` adds PEP 696 type parameter
+defaults (`[T = int]`, `[T: Bound = int]`, `[*Ts = *tuple[...]]`, `[**P = [...]]`)
+to generic `function_definition`, `class_definition`, and `type_alias_statement`
+declarations, matching `tree-sitter/tree-sitter-python#366` and the owned
+Python DSL (`grammargen/python_tablebuild.go`, `applyPythonPEP696TypeParameterDefaults`).
+The C oracle regenerates `src/parser.c` with `tree-sitter 0.27.1` so both sides
+match `TableBuilderTreeSitter`. Remove this patch when the pinned upstream Python
+grammar includes PEP 696 type parameter defaults.
+
 `tree-sitter-make-function-variables.patch` accepts bare variable references
 whose names also name builtin functions, such as `$(file)`, `${dir}` and
 `$(foreach file,files,$(file))`. It aliases the existing function-name tokens

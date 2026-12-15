@@ -60,6 +60,7 @@ var builtinGrammars = map[string]func() *grammargen.Grammar{
 	"ext":                grammargen.ExtScannerGrammar,
 	"alias":              grammargen.AliasSuperGrammar,
 	"kotlin":             grammargen.KotlinGrammar,
+	"python":             grammargen.PythonGrammar,
 	"swift":              grammargen.SwiftGrammar,
 	"yaml":               grammargen.YAMLGrammar,
 	"yaml-core":          grammargen.YAMLCoreGrammar,

@@ -63,7 +63,7 @@ var grammarOwnershipManifest = map[string]GrammarOwnership{
 	"nix":          {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
 	"php":          {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
 	"properties":   {Tier: 2, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/tree-sitter-grammars/tree-sitter-properties", UpstreamCommit: "6310671b24d4e04b803577b1c675d765cbd5773b", UpstreamLicense: "MIT"},
-	"python":       {Tier: 1, MaintenanceClass: GrammarMaintenanceMirror},
+	"python":       {Tier: 1, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/tree-sitter/tree-sitter-python", UpstreamCommit: "26855eabccb19c6abf499fbc5b8dc7cc9ab8bc64", UpstreamLicense: "MIT"},
 	"regex":        {Tier: 2, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/tree-sitter/tree-sitter-regex", UpstreamCommit: "b2ac15e27fce703d2f37a79ccd94a5c0cbe9720b", UpstreamLicense: "MIT"},
 	"requirements": {Tier: 2, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/tree-sitter-grammars/tree-sitter-requirements", UpstreamCommit: "caeb2ba854dea55931f76034978de1fd79362939", UpstreamLicense: "MIT"},
 	"robot":        {Tier: 2, MaintenanceClass: GrammarMaintenanceOwn, UpstreamRepo: "https://github.com/Hubro/tree-sitter-robot", UpstreamCommit: "278958ff2fc44732833f717ee864c9fe4dae6e11", UpstreamLicense: "ISC"},

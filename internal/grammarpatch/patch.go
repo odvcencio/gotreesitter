@@ -79,6 +79,11 @@ var byLanguage = map[string]Spec{
 	"nickel": {
 		File: "tree-sitter-nickel-scanner-safety.patch",
 	},
+	"python": {
+		File:             "tree-sitter-python-pep696-type-parameters.patch",
+		RegenerateParser: true,
+		GeneratorVersion: "0.27.1",
+	},
 	"rst": {
 		File:             "tree-sitter-rst-scanner-serialization.patch",
 		RegenerateParser: true,

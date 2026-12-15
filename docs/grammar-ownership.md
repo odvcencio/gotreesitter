@@ -50,10 +50,10 @@ The initial Tier 1 set is:
 | XML | YAML | Zig |
 
 The code manifest is [grammar_ownership.go](../grammars/grammar_ownership.go).
-It records every Tier 1 class and all **27** `GrammarMaintenanceOwn` grammars
-(6 Tier 1: `go`, `javascript`, `swift`, `tsx`, `typescript`, `yaml`; 21 Tier 2:
+It records every Tier 1 class and all **28** `GrammarMaintenanceOwn` grammars
+(7 Tier 1: `go`, `javascript`, `python`, `swift`, `tsx`, `typescript`, `yaml`; 21 Tier 2:
 `regex` plus the 20 Go-DSL-owned grammars added in v0.59.0). See
-[Owned grammars catalog](#owned-grammars-catalog-27-grammars).
+[Owned grammars catalog](#owned-grammars-catalog-28-grammars).
 
 Review Tier 1 at each major release. Replace a current member before adding a
 new member beyond 30. Record an explicit capacity decision for an exception.
@@ -323,11 +323,32 @@ grammar to equal the pinned `grammar.json`. `TestSwiftBlobEqualsPinnedTables`
 `cmd/ts2go` reads from the generator's `parser.c`. The Docker suite compares
 tree shape, spans, fields, and node names against the tree-sitter C parser.
 
-## Owned grammars catalog (27 grammars)
+## Python ownership
 
-All **27** `GrammarMaintenanceOwn` entries in
+Python is Tier 1 and Own. Its canonical grammar source is
+[python_grammar.go](../grammargen/python_grammar.go) (`pythonUpstreamGrammar`, emitted verbatim from pinned `tree-sitter-python` 0.25.0 `src/grammar.json`), wrapped by `PythonGrammar()` in [python_tablebuild.go](../grammargen/python_tablebuild.go) (`TableBuilderTreeSitter`, version `[0,25,0]`, and `applyPythonPEP696TypeParameterDefaults` implementing PEP 696 type parameter defaults ahead of `tree-sitter/tree-sitter-python#366`). Its canonical external scanner is [python_scanner.go](../grammars/runtime/python_scanner.go).
+
+The equivalent pinned C overlay for differential testing lives in [tree-sitter-python-pep696-type-parameters.patch](../grammars/patches/tree-sitter-python-pep696-type-parameters.patch).
+
+Regenerate the blob with:
+
+```sh
+go run ./cmd/grammargen emit python -bin grammars/grammar_blobs/python.bin
+```
+
+Run the focused evidence with:
+
+```sh
+go test ./grammargen -run '^TestGrammargenOwnedBlobsAreReproducible$/^python$' -count=1
+go test ./grammars -run '^TestPythonPEP696' -count=1
+bash cgo_harness/docker/run_single_grammar_parity.sh python
+```
+
+## Owned grammars catalog (28 grammars)
+
+All **28** `GrammarMaintenanceOwn` entries in
 [grammar_ownership.go](../grammars/grammar_ownership.go) are built by
-`cmd/grammargen` (`go`, `javascript`, `regex`, `swift`, `tsx`, `typescript`,
+`cmd/grammargen` (`go`, `javascript`, `python`, `regex`, `swift`, `tsx`,
 `yaml`, plus the 20 grammars moved from upstream-blocked `ts2go` builds in
 [#1911](https://github.com/odvcencio/gotreesitter/pull/1911)–[#1914](https://github.com/odvcencio/gotreesitter/pull/1914)). Every entry is
 verified by `TestGrammargenOwnedBlobsAreReproducible` in
@@ -361,6 +382,7 @@ grammars build tables with `internal/tablebuild`
 | `liquid` | 2 | MIT | `fa11c7ba` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit liquid -bin grammars/grammar_blobs/liquid.bin` |
 | `nickel` | 2 | MIT | `b5b6cc3b` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit nickel -bin grammars/grammar_blobs/nickel.bin` |
 | `properties` | 2 | MIT | `6310671b` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit properties -bin grammars/grammar_blobs/properties.bin` |
+| `python` | 1 | MIT | `26855eab` | `TableBuilderTreeSitter` (`PythonGrammar`) | `go run ./cmd/grammargen emit python -bin grammars/grammar_blobs/python.bin` |
 | `regex` | 2 | MIT | `b2ac15e2` | `TableBuilderTreeSitter` (`ImportGrammarJSON`) | `go run ./cmd/grammargen -table-builder tree-sitter -json grammargen/testdata/regex_upstream_grammar.json -bin grammars/grammar_blobs/regex.bin` |
 | `requirements` | 2 | MIT | `caeb2ba8` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit requirements -bin grammars/grammar_blobs/requirements.bin` |
 | `robot` | 2 | ISC | `278958ff` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit robot -bin grammars/grammar_blobs/robot.bin` |

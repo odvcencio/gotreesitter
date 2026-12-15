@@ -643,7 +643,7 @@ func TestFreshnessEntriesLeaveOutOwnedAndExemptBlobs(t *testing.T) {
 			t.Errorf("exempt %s is checked", name)
 		}
 	}
-	for _, name := range []string{"json", "c", "make", "python", "rust"} {
+	for _, name := range []string{"json", "c", "make", "bash", "rust"} {
 		if !got[name] {
 			t.Errorf("%s is not checked", name)
 		}
