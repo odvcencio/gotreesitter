@@ -89,6 +89,17 @@ versioning.
 
 ### Fixed
 
+- `grammargen`: grammargen's own table builder now keeps a declared
+  reduce/reduce conflict when one side comes from an inline rule that the
+  builder kept as a hidden rule: a choice with more than 16 alternatives, or
+  a rule still referenced at the inline expansion depth limit. Tree-sitter
+  inlines such a rule, so it matches the conflict against the rules that use
+  it. grammargen matched the kept rule itself, found no declared conflict,
+  and settled the conflict while it built the tables. With tree-sitter-c,
+  whose `_expression_not_binary` has 24 alternatives, `_abc;` parsed as a
+  declaration with a bare type where tree-sitter gives an expression
+  statement. Shipped parsers do not change
+  ([#2104](https://github.com/odvcencio/gotreesitter/pull/2104)).
 - `grammargen`: a grammar with a bare `"\x00"` terminal now parses when
   grammargen's own table builder builds it; a NUL pattern that forms its
   own token, such as `/\u0000/` in the imported `cooklang` grammar, counts

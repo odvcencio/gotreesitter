@@ -49,6 +49,18 @@ type SymbolInfo struct {
 	// changes no decision: a nonterminal counts as auxiliary only when
 	// GeneratedRepeatAux is set.
 	GeneratedAux bool
+	// inlineWrapper is set on a rule listed in Grammar.Inline that
+	// expandInlineRules kept as a hidden nonterminal: a choice too wide
+	// to expand, or a rule still referenced at the expansion depth
+	// limit. Tree-sitter inlines every such rule
+	// (process_inlines.rs InlineBuilder::build), and an inlined item
+	// keeps the symbol of the rule it was inlined into
+	// (item.rs ParseItem::substitute_production), so handle_conflict
+	// (build_parse_table.rs)
+	// compares that rule, not the inline rule, with the declared
+	// conflicts. allInDeclaredConflict therefore resolves the wrapper to
+	// the rules that reference it.
+	inlineWrapper bool
 }
 
 // Production is a single LHS → RHS production with metadata.
@@ -481,8 +493,11 @@ func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 	// A conflict at an inline splice gap can only arise with inline rules,
 	// so the rules that its resolution may compare are collected only then.
 	var precPlainRules map[string]bool
+	var inlineWrappers map[string]bool
 	if len(g.Inline) > 0 {
-		g = expandInlineRules(g)
+		expanded := expandInlineRules(g)
+		inlineWrappers = keptInlineWrappers(g, expanded)
+		g = expanded
 		if precedencePlainRulesApply(g) {
 			precPlainRules = precedencePlainRules(g)
 		}
@@ -643,11 +658,12 @@ func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 			visible = false
 		}
 		st.addSymbol(name, SymbolInfo{
-			Name:      name,
-			Visible:   visible,
-			Named:     true,
-			Kind:      SymbolNonterminal,
-			Supertype: isSupertype,
+			Name:          name,
+			Visible:       visible,
+			Named:         true,
+			Kind:          SymbolNonterminal,
+			Supertype:     isSupertype,
+			inlineWrapper: inlineWrappers[name],
 		})
 	}
 
@@ -6355,6 +6371,31 @@ func expandInlineRules(g *Grammar) *Grammar {
 	// Don't propagate Inline — they've been expanded.
 
 	return out
+}
+
+// keptInlineWrappers returns the names, in expanded, of the rules listed in
+// g.Inline that expandInlineRules kept as hidden nonterminals. A kept rule
+// whose name has no leading '_' was renamed with one; it is not marked when
+// that new name was already a rule of g, because expanded then holds only
+// one rule under that name.
+func keptInlineWrappers(g, expanded *Grammar) map[string]bool {
+	kept := make(map[string]bool)
+	for _, name := range g.Inline {
+		if g.Rules[name] == nil {
+			continue
+		}
+		outName := name
+		if !strings.HasPrefix(name, "_") {
+			outName = "_" + name
+			if g.Rules[outName] != nil {
+				continue
+			}
+		}
+		if expanded.Rules[outName] != nil {
+			kept[outName] = true
+		}
+	}
+	return kept
 }
 
 // choiceWidth returns the number of top-level Choice alternatives in a rule.
