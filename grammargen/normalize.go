@@ -147,6 +147,100 @@ type TerminalPattern struct {
 	Rule      *Rule // the flattened rule tree for NFA construction
 	Priority  int   // lower = higher priority (wins on tie)
 	Immediate bool  // token.immediate
+	// implicitPrecedence is the tree-sitter implicit lexical precedence
+	// (expand_tokens.rs get_implicit_precedence): 2 for a string body, plus 1
+	// for each token.immediate wrapper; 0 for any other body. It breaks a
+	// same-span tie between two accepts of equal Priority (token_conflicts.rs
+	// prefer_token), and never lets a shorter token beat a longer one.
+	implicitPrecedence int
+	// altImplicitPrecedence holds one implicit precedence per alternative
+	// of Rule when Rule is a choice written outside token(), such as
+	// method: choice("GET", /[A-Z]+/), and the alternatives differ.
+	// Tree-sitter extracts each such alternative as its own token
+	// (extract_tokens.rs extract_in_root), so "GET" ranks as a
+	// string (2) and /[A-Z]+/ as a pattern (0). Nil otherwise.
+	altImplicitPrecedence []int
+	// lexNotPreferred marks, inside one lex mode, a symbol that the mode
+	// holds only through widening (preferModePatterns). It ranks below every
+	// preferred symbol on a same-span tie, which stands in for tree-sitter
+	// lex-state membership.
+	lexNotPreferred bool
+	// lexIndex is the tree-sitter lexical variable index of the token
+	// (treeSitterLexicalOrder). It is the last same-span tie-break
+	// (token_conflicts.rs prefer_token: left.1 < right.1). altLexIndex holds
+	// it per alternative when altImplicitPrecedence is set.
+	lexIndex    int
+	altLexIndex []int
+}
+
+// implicitLexPrecedence is expand_tokens.rs get_implicit_precedence for a
+// token rule before expansion. Tree-sitter walks the metadata chain of the
+// token root: each token.immediate adds 1, and a STRING at the end of the
+// chain adds 2. PREC, ALIAS, FIELD and token() are metadata too.
+//
+// grammargen also makes one terminal of a rule whose body is a choice or
+// sequence of strings without token(), such as method: choice("GET",
+// "POST"). Tree-sitter extracts each of those strings as its own string
+// token (extract_tokens.rs extract_in_root), so the terminal ranks as a
+// string: 2.
+func implicitLexPrecedence(r *Rule) int {
+	boost := 0
+	inToken := false
+	for r != nil {
+		switch r.Kind {
+		case RuleString:
+			return 2 + boost
+		case RuleImmToken:
+			boost++
+			inToken = true
+		case RuleToken:
+			inToken = true
+		case RulePrec, RulePrecLeft, RulePrecRight, RulePrecDynamic, RuleAlias, RuleField:
+		case RuleChoice, RuleSeq:
+			if !inToken && isStringOnlyRule(r) {
+				return 2
+			}
+			return boost
+		default:
+			return boost
+		}
+		if len(r.Children) == 0 {
+			return boost
+		}
+		r = r.Children[0]
+	}
+	return boost
+}
+
+// altImplicitLexPrecedence returns the implicit precedence of each
+// alternative of r when r is a choice outside token() whose alternatives
+// differ (see TerminalPattern.altImplicitPrecedence). expanded is the
+// flattened rule; the result is nil unless its alternatives line up with
+// r's one to one.
+func altImplicitLexPrecedence(r, expanded *Rule) []int {
+	for r != nil && len(r.Children) > 0 {
+		switch r.Kind {
+		case RulePrec, RulePrecLeft, RulePrecRight, RulePrecDynamic, RuleAlias, RuleField:
+			r = r.Children[0]
+			continue
+		}
+		break
+	}
+	if r == nil || r.Kind != RuleChoice || expanded == nil || expanded.Kind != RuleChoice || len(r.Children) != len(expanded.Children) {
+		return nil
+	}
+	out := make([]int, len(r.Children))
+	differ := false
+	for i, alt := range r.Children {
+		out[i] = implicitLexPrecedence(alt)
+		if out[i] != out[0] {
+			differ = true
+		}
+	}
+	if !differ {
+		return nil
+	}
+	return out
 }
 
 // NormalizedGrammar is the output of the normalize step.
@@ -219,6 +313,7 @@ type NormalizedGrammar struct {
 // symbolTable is used during normalization.
 type symbolTable struct {
 	grammarName           string
+	tsLexOrder            map[string]int // treeSitterLexicalOrder of the grammar before inline expansion
 	byName                map[string]int // terminal name → symbol ID
 	nontermByName         map[string]int // nonterminal name → symbol ID
 	namedTokenByName      map[string]int // named token name → symbol ID (when distinct from anonymous)
@@ -487,6 +582,10 @@ func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 	}
 	g = &gCopy
 
+	// Tree-sitter numbers lexical variables while it walks the rules before
+	// inline expansion; record that order for the lexer's same-span ties.
+	tsLexOrder := treeSitterLexicalOrder(g)
+
 	// Phase 0: Expand inline rules. Rules listed in Grammar.Inline are replaced
 	// at all usage sites with their rule body, then removed as nonterminals.
 	// This must happen before symbol assignment since inline rules don't get IDs.
@@ -505,6 +604,7 @@ func Normalize(g *Grammar) (*NormalizedGrammar, error) {
 
 	st := newSymbolTable()
 	st.grammarName = g.Name
+	st.tsLexOrder = tsLexOrder
 	st.binaryRepeatMode = g.BinaryRepeatMode
 	st.binaryRepeatParents = stringSetFromSlice(g.BinaryRepeatForParents)
 	st.flattenRepeatAux = g.FlattenGeneratedRepeatAux
@@ -3168,9 +3268,11 @@ func extractTerminals(g *Grammar, st *symbolTable, stringLits []string, namedTok
 			}
 		}
 		patterns = append(patterns, TerminalPattern{
-			SymbolID: id,
-			Rule:     Str(s),
-			Priority: priority,
+			SymbolID:           id,
+			Rule:               Str(s),
+			Priority:           priority,
+			implicitPrecedence: 2,
+			lexIndex:           st.lexIndex(tsTokenKeys(Str(s))),
 		})
 	}
 
@@ -3186,10 +3288,11 @@ func extractTerminals(g *Grammar, st *symbolTable, stringLits []string, namedTok
 	// stringChoiceNamedTokens: tokens whose expanded body is a CHOICE/SEQ of
 	//   pure STRINGs (e.g. HCL's `bool_lit = "true" | "false"`,
 	//   graphql's `operation_type = "query" | "mutation" | "subscription"`).
-	//   Extracted BEFORE patternNamedTokens so they get a lower tieOrder than
-	//   broad regex-based tokens like `identifier` — otherwise identifier
-	//   wins the DFA tie-break for inputs like "true" and the string-choice
-	//   token's accept is silently discarded from every state.
+	//   Extracted BEFORE patternNamedTokens. lexTieOrder settles an
+	//   equal-length tie with a broad regex token like `identifier` for
+	//   inputs like "true": by implicit precedence, then by tree-sitter's
+	//   lexical variable index. The position in this list is only the last
+	//   tie-break.
 	// patternNamedTokens: PATTERN- or TOKEN()-wrapped tokens including
 	//   regex bodies.
 	var stringNamedTokens, stringChoiceNamedTokens, patternNamedTokens []string
@@ -3231,16 +3334,21 @@ func extractTerminals(g *Grammar, st *symbolTable, stringLits []string, namedTok
 			}
 		}
 		patterns = append(patterns, TerminalPattern{
-			SymbolID:  id,
-			Rule:      expanded,
-			Priority:  adjustedPriority,
-			Immediate: imm,
+			SymbolID:           id,
+			Rule:               expanded,
+			Priority:           adjustedPriority,
+			Immediate:          imm,
+			implicitPrecedence: implicitLexPrecedence(rule),
+			lexIndex:           st.lexIndex(tsTokenKeys(rule)),
+
+			altImplicitPrecedence: altImplicitLexPrecedence(rule, expanded),
+			altLexIndex:           st.altLexIndex(rule, expanded),
 		})
 	}
 
 	// String-choice named tokens: same prec-based priority as patternNamedTokens
-	// but emitted FIRST so their lower tieOrder beats broader pattern tokens
-	// on equal-length DFA accept ties.
+	// but emitted FIRST. lexTieOrder settles an equal-length DFA accept tie
+	// with a broader pattern token; this order is only its last tie-break.
 	for _, name := range stringChoiceNamedTokens {
 		id, ok := st.lookupNamedToken(name)
 		if !ok {
@@ -3265,10 +3373,15 @@ func extractTerminals(g *Grammar, st *symbolTable, stringLits []string, namedTok
 			}
 		}
 		patterns = append(patterns, TerminalPattern{
-			SymbolID:  id,
-			Rule:      expanded,
-			Priority:  adjustedPriority,
-			Immediate: imm,
+			SymbolID:           id,
+			Rule:               expanded,
+			Priority:           adjustedPriority,
+			Immediate:          imm,
+			implicitPrecedence: implicitLexPrecedence(rule),
+			lexIndex:           st.lexIndex(tsTokenKeys(rule)),
+
+			altImplicitPrecedence: altImplicitLexPrecedence(rule, expanded),
+			altLexIndex:           st.altLexIndex(rule, expanded),
 		})
 	}
 
@@ -3314,6 +3427,7 @@ func extractTerminals(g *Grammar, st *symbolTable, stringLits []string, namedTok
 			SymbolID: id,
 			Rule:     expanded,
 			Priority: 0,
+			lexIndex: st.lexIndex(tsTokenKeys(Pat(pat))),
 		})
 	}
 
@@ -3338,10 +3452,15 @@ func extractTerminals(g *Grammar, st *symbolTable, stringLits []string, namedTok
 			return nil, err
 		}
 		patterns = append(patterns, TerminalPattern{
-			SymbolID:  id,
-			Rule:      expanded,
-			Priority:  adjustedPriority,
-			Immediate: imm,
+			SymbolID:           id,
+			Rule:               expanded,
+			Priority:           adjustedPriority,
+			Immediate:          imm,
+			implicitPrecedence: implicitLexPrecedence(rule),
+			lexIndex:           st.lexIndex(tsTokenKeys(rule)),
+
+			altImplicitPrecedence: altImplicitLexPrecedence(rule, expanded),
+			altLexIndex:           st.altLexIndex(rule, expanded),
 		})
 	}
 
@@ -3363,6 +3482,7 @@ func extractTerminals(g *Grammar, st *symbolTable, stringLits []string, namedTok
 			SymbolID: id,
 			Rule:     expanded,
 			Priority: 0,
+			lexIndex: st.lexIndex(tsTokenKeys(Pat(pat))),
 		})
 	}
 
@@ -3380,29 +3500,25 @@ func extractTerminals(g *Grammar, st *symbolTable, stringLits []string, namedTok
 		if err != nil {
 			return nil, err
 		}
-		if entry.immediate {
-			if !isStringOnlyRule(expanded) {
-				// Pattern-based IMMTOKEN (e.g. [^\n'] for char content):
-				// use a modest -500 bonus so it beats regular tokens (prio 0)
-				// but loses to tokens with explicit PREC(1) (prio -1000).
-				// This prevents broad catch-all IMMTOKENs from defeating
-				// more specific TOKEN(PREC(1,...)) patterns like escape_sequence.
-				adjustedPriority, err = addLexPriorityBonus(adjustedPriority, -500)
-				if err != nil {
-					return nil, err
-				}
-			} else {
-				adjustedPriority, err = addLexPriorityBonus(adjustedPriority, immediateStringTokenBonus(patterns, expanded))
-				if err != nil {
-					return nil, err
-				}
+		// A pattern-bodied IMMTOKEN (e.g. [^\n'] for char content) keeps its
+		// authored precedence. Tree-sitter gives it implicit precedence 1
+		// (expand_tokens.rs get_implicit_precedence), which only breaks a
+		// same-span tie: it beats a plain pattern (0) and loses to a string
+		// (2), and a longer match of equal precedence still wins
+		// (token_conflicts.rs prefer_token, prefer_transition).
+		if entry.immediate && isStringOnlyRule(expanded) {
+			adjustedPriority, err = addLexPriorityBonus(adjustedPriority, immediateStringTokenBonus(patterns, expanded))
+			if err != nil {
+				return nil, err
 			}
 		}
 		patterns = append(patterns, TerminalPattern{
-			SymbolID:  id,
-			Rule:      expanded,
-			Priority:  adjustedPriority,
-			Immediate: entry.immediate,
+			SymbolID:           id,
+			Rule:               expanded,
+			Priority:           adjustedPriority,
+			Immediate:          entry.immediate,
+			implicitPrecedence: implicitLexPrecedence(entry.rule),
+			lexIndex:           st.lexIndex(tsTokenKeys(entry.rule)),
 		})
 	}
 
@@ -3431,6 +3547,99 @@ func extractTerminals(g *Grammar, st *symbolTable, stringLits []string, namedTok
 	}
 
 	return patterns, nil
+}
+
+// treeSitterLexicalOrder numbers the tokens of g the way tree-sitter numbers
+// its lexical variables (extract_tokens.rs extract_tokens): it walks every
+// rule in grammar order, then the externals (tsTokenKeys), and gives each
+// token the index of its first occurrence, as extract_token reuses an equal
+// lexical variable.
+func treeSitterLexicalOrder(g *Grammar) map[string]int {
+	order := make(map[string]int)
+	add := func(r *Rule) {
+		for _, key := range tsTokenKeys(r) {
+			if _, ok := order[key]; !ok {
+				order[key] = len(order)
+			}
+		}
+	}
+	for _, name := range g.RuleOrder {
+		add(g.Rules[name])
+	}
+	for _, ext := range g.Externals {
+		add(ext)
+	}
+	return order
+}
+
+// tsTokenKeys lists the tokens of r in the order extract_tokens.rs
+// extract_in_root meets them (depth first, left to right; a symbol is not
+// followed), each as the identity tree-sitter compares when it reuses a
+// lexical variable (subtree equality of the token root). A string, a
+// pattern, and a token() or token.immediate() node are tokens. A token()
+// with no other parameter is dropped, so token("x") is the string "x"; a
+// token() around another token() is kept, so token(token(x)) and token(x)
+// differ.
+func tsTokenKeys(r *Rule) []string {
+	var keys []string
+	var walk func(r *Rule)
+	walk = func(r *Rule) {
+		if r == nil {
+			return
+		}
+		switch r.Kind {
+		case RuleString:
+			keys = append(keys, "S"+strconv.Quote(r.Value))
+		case RulePattern:
+			keys = append(keys, "P"+strconv.Quote(r.Value))
+		case RuleToken:
+			if len(r.Children) != 1 {
+				return
+			}
+			if c := r.Children[0]; c != nil && (c.Kind == RuleString || c.Kind == RulePattern) {
+				walk(c)
+				return
+			}
+			keys = append(keys, "T"+canonicalRuleKey(r.Children[0]))
+		case RuleImmToken:
+			keys = append(keys, "I"+canonicalRuleKey(r))
+		case RuleSymbol, RuleBlank:
+		default:
+			for _, c := range r.Children {
+				walk(c)
+			}
+		}
+	}
+	walk(r)
+	return keys
+}
+
+// lexIndex is the lowest tree-sitter lexical index among keys; a token the
+// walk did not meet ranks after every token it met.
+func (st *symbolTable) lexIndex(keys []string) int {
+	best := len(st.tsLexOrder)
+	for _, key := range keys {
+		if idx, ok := st.tsLexOrder[key]; ok && idx < best {
+			best = idx
+		}
+	}
+	return best
+}
+
+// altLexIndex is lexIndex per alternative of a terminal that has
+// altImplicitPrecedence (see altImplicitLexPrecedence for the alignment).
+func (st *symbolTable) altLexIndex(r, expanded *Rule) []int {
+	if altImplicitLexPrecedence(r, expanded) == nil {
+		return nil
+	}
+	for r != nil && len(r.Children) > 0 && r.Kind != RuleChoice {
+		r = r.Children[0]
+	}
+	out := make([]int, len(r.Children))
+	for i, alt := range r.Children {
+		out[i] = st.lexIndex(tsTokenKeys(alt))
+	}
+	return out
 }
 
 func cSplitLineContinuationExtraPattern(g *Grammar, pattern string, symbolID int) ([]TerminalPattern, bool) {
