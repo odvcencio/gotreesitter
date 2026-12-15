@@ -132,6 +132,15 @@ func Preprocess(pattern string) (string, map[string]*MetaVar, error) {
 					ph = existing
 				} else {
 					ph = "__GREP_TYPED_" + name + "__T__" + typeConstraint + "__"
+					if existingMV, occupied := mvars[ph]; occupied && (existingMV.Name != name || existingMV.TypeConstraint != typeConstraint) {
+						for n := 1; ; n++ {
+							candidate := fmt.Sprintf("__GREP_TYPED_%s__T__%s__%d__", name, typeConstraint, n)
+							if _, taken := mvars[candidate]; !taken {
+								ph = candidate
+								break
+							}
+						}
+					}
 					mvars[ph] = &MetaVar{
 						Name:           name,
 						Placeholder:    ph,

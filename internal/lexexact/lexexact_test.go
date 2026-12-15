@@ -569,3 +569,29 @@ func nonTestFiles(t *testing.T) []string {
 	}
 	return out
 }
+
+func TestSetContainsBounds(t *testing.T) {
+	ranges := []charRange{{start: '0', end: '9'}, {start: 'a', end: 'z'}}
+	cases := []struct {
+		name   string
+		ranges []charRange
+		n      int
+		look   int64
+		want   bool
+	}{
+		{"zero n", ranges, 0, 'a', false},
+		{"negative n", ranges, -1, 'a', false},
+		{"empty ranges", nil, 1, 'a', false},
+		{"empty ranges zero n", []charRange{}, 0, 'a', false},
+		{"n exceeds len, in second", ranges, 99, 'm', true},
+		{"n exceeds len, in first", ranges, 99, '5', true},
+		{"n exceeds len, outside", ranges, 99, '_', false},
+		{"only first searched", ranges, 1, 'm', false},
+		{"both searched", ranges, 2, 'm', true},
+	}
+	for _, tc := range cases {
+		if got := setContains(tc.ranges, tc.n, tc.look); got != tc.want {
+			t.Errorf("%s: setContains(n=%d, look=%d) = %v, want %v", tc.name, tc.n, tc.look, got, tc.want)
+		}
+	}
+}

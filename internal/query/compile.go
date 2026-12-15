@@ -2,6 +2,7 @@ package query
 
 import (
 	"fmt"
+	"math"
 	"unicode"
 	"unicode/utf8"
 )
@@ -142,8 +143,9 @@ type stepOffset struct {
 
 // symbolTable is C SymbolTable (C/query.c:139-142).
 type symbolTable struct {
-	names []string
-	byStr map[string]uint16
+	names    []string
+	byStr    map[string]uint16
+	overflow bool
 }
 
 func newSymbolTable() symbolTable {
@@ -162,6 +164,10 @@ func (t *symbolTable) idForName(name string) int {
 func (t *symbolTable) insertName(name string) uint16 {
 	if id, ok := t.byStr[name]; ok {
 		return id
+	}
+	if len(t.names) > math.MaxUint16 {
+		t.overflow = true
+		return math.MaxUint16
 	}
 	id := uint16(len(t.names))
 	t.names = append(t.names, name)
@@ -197,6 +203,7 @@ type Query struct {
 	// repeatLoop is set when a construction walk met a repeat step's own
 	// loop-back, on which pinned C does not return.
 	repeatLoop bool
+	overflow   bool // a count exceeded uint16 storage; compileSource reports it
 	// zeroStepEndOffset/zeroStepEndSet record the start of the most
 	// recent parsePattern invocation that emitted no step and reached
 	// the suffix check; compile-time scratch for error offsets.
@@ -209,7 +216,7 @@ type Query struct {
 	// kept after compilation so tests can prove the check is linear.
 	cycleCheckWork uint64
 
-	// Compiled standard text predicates per pattern (lazily built on first use).
+	// Compiled standard text predicates per pattern (built eagerly in compileSource, not lazily).
 	textPredicates [][]textPredicate
 }
 
@@ -584,8 +591,23 @@ func (e parseErr) errorKind() ErrorKind {
 	}
 }
 
+// hasOverflow reports ID/list counts that no longer fit uint16. Step and
+// pattern indexes intentionally wrap modulo 65536 as in C (see the
+// step-limit tests), so they are not overflow here.
+func (q *Query) hasOverflow() bool {
+	return q.overflow ||
+		q.captures.overflow || q.predicateValues.overflow ||
+		len(q.captures.names) > math.MaxUint16 ||
+		len(q.predicateValues.names) > math.MaxUint16 ||
+		len(q.negatedFields) > math.MaxUint16
+}
+
 // addNegatedFields is C ts_query__add_negated_fields (C/query.c:2180-2230).
 func (q *Query) addNegatedFields(stepIndex uint16, fieldIDs []uint16) {
+	if len(q.negatedFields) > math.MaxUint16 {
+		q.overflow = true
+		return
+	}
 	step := &q.steps[stepIndex]
 	failedMatch := false
 	matchCount := 0
@@ -672,6 +694,9 @@ func (q *Query) parsePredicate(st *stream, strBuf *[]byte) parseErr {
 	}
 	st.advance()
 	id := q.predicateValues.insertName(st.source[nameStart:st.pos])
+	if q.predicateValues.overflow {
+		return parseErrSyntax
+	}
 	q.predicateSteps = append(q.predicateSteps, PredicateStep{
 		Type:    PredicateStepString,
 		ValueID: uint32(id),
@@ -704,6 +729,9 @@ func (q *Query) parsePredicate(st *stream, strBuf *[]byte) parseErr {
 				// The source holds one pattern. C interns capture names in
 				// query order, so an earlier pattern may bind this name.
 				capID = int(q.captures.insertName(capName))
+				if q.captures.overflow {
+					return parseErrSyntax
+				}
 			}
 			q.predicateSteps = append(q.predicateSteps, PredicateStep{
 				Type:    PredicateStepCapture,
@@ -714,6 +742,9 @@ func (q *Query) parsePredicate(st *stream, strBuf *[]byte) parseErr {
 				return e
 			}
 			valID := q.predicateValues.insertName(string(*strBuf))
+			if q.predicateValues.overflow {
+				return parseErrSyntax
+			}
 			q.predicateSteps = append(q.predicateSteps, PredicateStep{
 				Type:    PredicateStepString,
 				ValueID: uint32(valID),
@@ -722,6 +753,9 @@ func (q *Query) parsePredicate(st *stream, strBuf *[]byte) parseErr {
 			symStart := st.pos
 			st.scanIdentifier()
 			valID := q.predicateValues.insertName(st.source[symStart:st.pos])
+			if q.predicateValues.overflow {
+				return parseErrSyntax
+			}
 			q.predicateSteps = append(q.predicateSteps, PredicateStep{
 				Type:    PredicateStepString,
 				ValueID: uint32(valID),
@@ -1375,6 +1409,9 @@ func (q *Query) parsePattern(
 			st.skipWhitespace()
 
 			capID := q.captures.insertName(capName)
+			if q.captures.overflow {
+				return parseErrSyntax
+			}
 			cq.addForID(capID, rawQuantifierOne)
 
 			stepIdx := startingStepIndex
@@ -1529,6 +1566,9 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 		if e != parseErrNone {
 			return nil, &CompileError{Kind: e.errorKind(), Offset: st.offset()}, q.repeatLoop
 		}
+		if q.hasOverflow() {
+			return nil, &CompileError{Kind: ErrorSyntax, Offset: st.offset()}, q.repeatLoop
+		}
 
 		q.captureQuantifiers = append(q.captureQuantifiers, cq)
 
@@ -1575,6 +1615,9 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 				}
 			}
 
+			if q.hasOverflow() {
+				return nil, &CompileError{Kind: ErrorSyntax, Offset: pat.startByte}, false
+			}
 			q.patternMapInsert(step.symbol, patternEntry{
 				stepIndex:    uint16(curStart),
 				patternIndex: uint16(patternIndex),
@@ -1647,6 +1690,9 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 		}
 	}
 
+	if q.hasOverflow() {
+		return nil, &CompileError{Kind: ErrorSyntax, Offset: uint32(len(source))}, false
+	}
 	q.repeatSteps = nil
 	q.zeroStepEndSet = false
 	q.cycleColor = nil

@@ -1,6 +1,7 @@
 package query
 
 import (
+	"math"
 	"sync"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
@@ -86,9 +87,10 @@ type Language struct {
 	// (C ts_language_lookaheads). When nil, parse-table analysis cannot run.
 	Tables *ccore.Tables
 
-	initOnce    sync.Once
-	publicMap   []uint16
-	fieldByName map[string]uint16
+	initOnce     sync.Once
+	publicMap    []uint16
+	fieldByName  map[string]uint16
+	symbolByName map[publicSymKey]uint16
 
 	analysisCacheOnce sync.Once
 	analysisCache     *languageAnalysisCache
@@ -107,6 +109,20 @@ func (l *Language) ensureInit() {
 			if name := l.FieldNames[i]; name != "" {
 				if _, exists := l.fieldByName[name]; !exists {
 					l.fieldByName[name] = uint16(i)
+				}
+			}
+		}
+		l.symbolByName = make(map[publicSymKey]uint16, total)
+		for i := 0; i < total && i <= math.MaxUint16; i++ {
+			if m := l.symbolMetadata(uint16(i)); m.Visible || m.Supertype {
+				key := publicSymKey{name: l.SymbolNames[i], named: m.Named}
+				if _, exists := l.symbolByName[key]; !exists {
+					// publicMap[i] is publicSymbol(i) without re-entering ensureInit.
+					pub := uint16(i)
+					if int(pub) < len(l.publicMap) {
+						pub = l.publicMap[pub]
+					}
+					l.symbolByName[key] = pub
 				}
 			}
 		}
@@ -254,17 +270,7 @@ func (l *Language) symbolForName(name string, isNamed bool) uint16 {
 		return symError
 	}
 	l.ensureInit()
-	count := len(l.SymbolNames)
-	for i := 0; i < count; i++ {
-		m := l.symbolMetadata(uint16(i))
-		if (!m.Visible && !m.Supertype) || m.Named != isNamed {
-			continue
-		}
-		if l.SymbolNames[i] == name {
-			return l.publicSymbol(uint16(i))
-		}
-	}
-	return 0
+	return l.symbolByName[publicSymKey{name: name, named: isNamed}]
 }
 
 // fieldNameForID is C ts_language_field_name_for_id (C/language.c:313).

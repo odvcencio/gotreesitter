@@ -351,3 +351,12 @@ func initSetup() {}
 		t.Error("expected TestBar in filtered results")
 	}
 }
+
+func TestCaptureText_StartByteGreaterThanEndByte(t *testing.T) {
+	r := &Result{Captures: map[string]Capture{
+		"NAME": {Name: "NAME", StartByte: 5, EndByte: 2},
+	}}
+	if got := captureText(r, "NAME", []byte("hello")); got != "" {
+		t.Errorf("captureText with StartByte > EndByte = %q, want empty", got)
+	}
+}

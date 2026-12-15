@@ -248,7 +248,7 @@ func captureText(result *Result, capName string, source []byte) string {
 		return string(cap.Text)
 	}
 	// Fallback to source bytes.
-	if int(cap.EndByte) <= len(source) {
+	if cap.StartByte <= cap.EndByte && int(cap.EndByte) <= len(source) {
 		return string(source[cap.StartByte:cap.EndByte])
 	}
 	return ""
