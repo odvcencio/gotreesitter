@@ -660,6 +660,103 @@ func TestDetectLanguageByShebangComprehensive(t *testing.T) {
 	}
 }
 
+func TestDetectLanguageMultiDotLinguistExtensions(t *testing.T) {
+	tests := []struct {
+		filename string
+		wantName string
+	}{
+		// Multi-dot linguist extensions not shadowed by a registry
+		// extension: neither ".app.src" nor ".src" is registered, and
+		// neither ".erb.deface" nor ".deface" is registered, so these
+		// only resolve via the longest-first linguist suffix check.
+		{"myapp.app.src", "erlang"},
+		{"view.erb.deface", "embedded_template"},
+		// Case-insensitive via strings.ToLower on the suffix.
+		{"MyApp.APP.SRC", "erlang"},
+		// ".blade.php" is also a registry extension for blade and the
+		// longest linguist entry; either path must resolve to blade,
+		// not php.
+		{"view.blade.php", "blade"},
+	}
+	for _, tt := range tests {
+		if !isRegisteredLanguage(tt.wantName) {
+			continue
+		}
+		got := DetectLanguage(tt.filename)
+		if got == nil {
+			t.Errorf("DetectLanguage(%q) = nil, want %q", tt.filename, tt.wantName)
+		} else if got.Name != tt.wantName {
+			t.Errorf("DetectLanguage(%q) = %q, want %q", tt.filename, got.Name, tt.wantName)
+		}
+	}
+}
+
+func TestShebangPrefixMatchesBoundary(t *testing.T) {
+	tests := []struct {
+		firstLine string
+		shebang   string
+		want      bool
+	}{
+		{"#!/usr/bin/env python", "#!/usr/bin/env python", true},
+		{"#!/usr/bin/env python3", "#!/usr/bin/env python3", true},
+		// The shorter entry must not prefix-match the longer interpreter.
+		{"#!/usr/bin/env python3", "#!/usr/bin/env python", false},
+		{"#!/usr/bin/python3", "#!/usr/bin/python", false},
+		// Whitespace after the shebang is a boundary.
+		{"#!/usr/bin/env python -u", "#!/usr/bin/env python", true},
+		{"#!/usr/bin/env python\t-u", "#!/usr/bin/env python", true},
+		{"#!/usr/bin/env python\r", "#!/usr/bin/env python", true},
+		{"#!/usr/bin/env python\n", "#!/usr/bin/env python", true},
+		// A shebang ending in space, tab or slash is its own boundary.
+		{"#!/usr/bin/env python -u", "#!/usr/bin/env python ", true},
+		{"#!/usr/bin/env python\t-u", "#!/usr/bin/env python\t", true},
+		{"#!/usr/bin/python3", "#!/usr/bin/", true},
+		// No prefix, no match at all.
+		{"#!/usr/bin/env py", "#!/usr/bin/env python", false},
+		{"not a shebang", "#!/usr/bin/env python", false},
+		{"#!/usr/bin/env python", "", false},
+	}
+	for _, tt := range tests {
+		if got := shebangPrefixMatches(tt.firstLine, tt.shebang); got != tt.want {
+			t.Errorf("shebangPrefixMatches(%q, %q) = %t, want %t", tt.firstLine, tt.shebang, got, tt.want)
+		}
+	}
+}
+
+func TestDetectLanguageByShebangBoundary(t *testing.T) {
+	preserveRegistryState(t)
+
+	// Register the shorter "#!/usr/bin/env python" shebang first: a
+	// python3 line must skip it (boundary check) and reach the more
+	// specific python3 entry instead of being captured by prefix.
+	Register(LangEntry{
+		Name:     "zz_shebang_python",
+		Shebangs: []string{"#!/usr/bin/env python"},
+	})
+	Register(LangEntry{
+		Name:     "zz_shebang_python3",
+		Shebangs: []string{"#!/usr/bin/env python3"},
+	})
+
+	tests := []struct {
+		line     string
+		wantName string
+	}{
+		{"#!/usr/bin/env python", "zz_shebang_python"},
+		{"#!/usr/bin/env python3", "zz_shebang_python3"},
+		{"#!/usr/bin/env python -u", "zz_shebang_python"},
+		{"#!/usr/bin/env python3 -u", "zz_shebang_python3"},
+	}
+	for _, tt := range tests {
+		got := DetectLanguageByShebang(tt.line)
+		if got == nil {
+			t.Errorf("DetectLanguageByShebang(%q) = nil, want %q", tt.line, tt.wantName)
+		} else if got.Name != tt.wantName {
+			t.Errorf("DetectLanguageByShebang(%q) = %q, want %q", tt.line, got.Name, tt.wantName)
+		}
+	}
+}
+
 func TestDisplayNamePopulated(t *testing.T) {
 	tests := []struct {
 		grammar string

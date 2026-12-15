@@ -46,14 +46,18 @@ func compactDecodedLanguage(lang *gotreesitter.Language) {
 		return
 	}
 
-	for i := range lang.SymbolNames {
-		lang.SymbolNames[i] = internGrammarString(lang.SymbolNames[i])
-	}
-	for i := range lang.FieldNames {
-		lang.FieldNames[i] = internGrammarString(lang.FieldNames[i])
-	}
-	for i := range lang.SymbolMetadata {
-		lang.SymbolMetadata[i].Name = internGrammarString(lang.SymbolMetadata[i].Name)
+	if stringInternLimit != 0 {
+		stringInternMu.Lock()
+		for i := range lang.SymbolNames {
+			lang.SymbolNames[i] = internGrammarStringLocked(lang.SymbolNames[i])
+		}
+		for i := range lang.FieldNames {
+			lang.FieldNames[i] = internGrammarStringLocked(lang.FieldNames[i])
+		}
+		for i := range lang.SymbolMetadata {
+			lang.SymbolMetadata[i].Name = internGrammarStringLocked(lang.SymbolMetadata[i].Name)
+		}
+		stringInternMu.Unlock()
 	}
 
 	var signature []byte
@@ -72,6 +76,16 @@ func internGrammarString(s string) string {
 
 	stringInternMu.Lock()
 	defer stringInternMu.Unlock()
+	return internGrammarStringLocked(s)
+}
+
+// internGrammarStringLocked interns s assuming stringInternMu is held (or
+// stringInternLimit == 0, in which case s is returned unchanged without
+// touching the pool).
+func internGrammarStringLocked(s string) string {
+	if s == "" || stringInternLimit == 0 {
+		return s
+	}
 
 	if interned, ok := stringInternPool[s]; ok {
 		return interned
@@ -129,7 +143,12 @@ func compactAndInternTransitions(ts []gotreesitter.LexTransition, signature *[]b
 		return merged
 	}
 
-	canonical := append([]gotreesitter.LexTransition(nil), merged...)
+	var canonical []gotreesitter.LexTransition
+	if len(merged) == cap(merged) {
+		canonical = merged
+	} else {
+		canonical = append([]gotreesitter.LexTransition(nil), merged...)
+	}
 	transitionInternPool[hash] = append(transitionInternPool[hash], canonical)
 	return canonical
 }

@@ -33,7 +33,7 @@ func readGrammarBlobFromPath(path string) (grammarBlob, error) {
 	}
 	size := fi.Size()
 	if size <= 0 {
-		return grammarBlob{data: nil}, nil
+		return grammarBlob{}, fmt.Errorf("grammar blob %s is empty", path)
 	}
 
 	data, err := syscall.Mmap(int(f.Fd()), 0, int(size), syscall.PROT_READ, syscall.MAP_PRIVATE)

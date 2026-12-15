@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
@@ -107,9 +108,11 @@ type externalBindingDrift struct {
 
 var (
 	externalBindingDriftMu      sync.Mutex
-	externalBindingDriftCount   int
-	externalBindingDriftCapture bool
+	externalBindingDriftCount   atomic.Int64
+	externalBindingDriftCapture atomic.Bool
 	externalBindingDriftLog     []externalBindingDrift
+
+	externalBindingLengthMismatchCount atomic.Int64
 
 	externalBindingDebugOnce sync.Once
 	externalBindingDebug     bool
@@ -126,12 +129,14 @@ func externalBindingDebugEnabled() bool {
 }
 
 func noteExternalBindingDrift(index int, got, want string) {
-	externalBindingDriftMu.Lock()
-	externalBindingDriftCount++
-	if externalBindingDriftCapture {
-		externalBindingDriftLog = append(externalBindingDriftLog, externalBindingDrift{Index: index, Got: got, Want: want})
+	externalBindingDriftCount.Add(1)
+	if externalBindingDriftCapture.Load() {
+		externalBindingDriftMu.Lock()
+		if externalBindingDriftCapture.Load() {
+			externalBindingDriftLog = append(externalBindingDriftLog, externalBindingDrift{Index: index, Got: got, Want: want})
+		}
+		externalBindingDriftMu.Unlock()
 	}
-	externalBindingDriftMu.Unlock()
 
 	if externalBindingDebugEnabled() {
 		fmt.Fprintf(os.Stderr, "GOT-EXTERNAL-BINDING drift index=%d got=%q want=%q (positional binding kept)\n", index, got, want)
@@ -139,6 +144,7 @@ func noteExternalBindingDrift(index int, got, want string) {
 }
 
 func noteExternalBindingLengthMismatch(specTokens, externals, bound int) {
+	externalBindingLengthMismatchCount.Add(1)
 	if externalBindingDebugEnabled() {
 		fmt.Fprintf(os.Stderr, "GOT-EXTERNAL-BINDING length-mismatch specTokens=%d externals=%d bound=%d\n", specTokens, externals, bound)
 	}
@@ -148,7 +154,7 @@ func noteExternalBindingLengthMismatch(specTokens, externals, bound int) {
 // inspection and clears any previously captured entries. Test-facing.
 func externalBindingDriftBeginCapture() {
 	externalBindingDriftMu.Lock()
-	externalBindingDriftCapture = true
+	externalBindingDriftCapture.Store(true)
 	externalBindingDriftLog = nil
 	externalBindingDriftMu.Unlock()
 }
@@ -159,7 +165,7 @@ func externalBindingDriftEndCapture() []externalBindingDrift {
 	externalBindingDriftMu.Lock()
 	out := externalBindingDriftLog
 	externalBindingDriftLog = nil
-	externalBindingDriftCapture = false
+	externalBindingDriftCapture.Store(false)
 	externalBindingDriftMu.Unlock()
 	return out
 }
@@ -167,7 +173,13 @@ func externalBindingDriftEndCapture() []externalBindingDrift {
 // externalBindingDriftTotal returns the process-wide count of positional bindings
 // that disagreed with their spec token name. Test-facing.
 func externalBindingDriftTotal() int {
-	externalBindingDriftMu.Lock()
-	defer externalBindingDriftMu.Unlock()
-	return externalBindingDriftCount
+	return int(externalBindingDriftCount.Load())
+}
+
+// externalBindingLengthMismatchTotal returns the process-wide count of
+// positional bindings whose spec token count differed from the Language's
+// external count. Length mismatches are counted separately from name drift
+// so existing drift-count expectations stay exact. Test-facing.
+func externalBindingLengthMismatchTotal() int64 {
+	return externalBindingLengthMismatchCount.Load()
 }
