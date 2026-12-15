@@ -2,6 +2,7 @@ package grammars
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,7 +23,9 @@ import (
 type ParsePolicy struct {
 	// LargeFileThreshold is the byte size above which a file is parsed with
 	// exclusive access to all worker slots (serialized). Files at or above
-	// this threshold are considered "large."
+	// this threshold are considered "large." A value <= 0 (including the
+	// zero value) disables the large-file path: no file is treated as
+	// large, so every file is parsed concurrently within MaxConcurrent.
 	LargeFileThreshold int64
 
 	// MaxConcurrent limits the number of files parsed simultaneously.
@@ -190,6 +193,9 @@ func DefaultPolicy() ParsePolicy {
 //
 // Policy limits: a MaxConcurrent below 1 is treated as 1 and a negative
 // ChannelBuffer as 0, so a zero-value ParsePolicy still makes progress.
+// A LargeFileThreshold <= 0 disables large-file handling (no file takes
+// all worker slots); only an explicit positive threshold marks files
+// large. A nil ctx is treated as context.Background().
 //
 // Cancellation: pass a cancellable context to stop the walk early. In-flight
 // parses may complete, but no new files will be dispatched. Every channel send
@@ -216,6 +222,9 @@ func DefaultPolicy() ParsePolicy {
 //	stats := statsFn() // blocks until fully done; safe to call after draining
 //	fmt.Printf("parsed %d files (%d bytes)\n", stats.FilesParsed, stats.BytesParsed)
 func WalkAndParse(ctx context.Context, root string, policy ParsePolicy) (<-chan ParsedFile, func() WalkStats) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	maxConc := policy.MaxConcurrent
 	if maxConc < 1 {
 		maxConc = 1
@@ -334,7 +343,11 @@ func WalkAndParse(ctx context.Context, root string, policy ParsePolicy) (<-chan 
 				}
 			}
 
-			// Binary file detection: check first 8 KB for NUL bytes.
+			// Binary file detection: check first 8 KB for NUL bytes. A
+			// checkBinaryFile error is ignored here on purpose: the
+			// subsequent read in parseOne/readOnly surfaces the real
+			// I/O error as a ParsedFile.Err instead of silently
+			// dropping a file the binary sniff merely could not read.
 			if bin, _ := checkBinaryFile(p); bin {
 				mu.Lock()
 				stats.BinarySkipped++
@@ -350,7 +363,10 @@ func WalkAndParse(ctx context.Context, root string, policy ParsePolicy) (<-chan 
 			})
 
 			skipTree := policy.SkipTreeParse != nil && policy.SkipTreeParse(p, fileSize)
-			isLarge := fileSize >= policy.LargeFileThreshold
+			// A non-positive threshold means "unset" (e.g. a zero-value
+			// ParsePolicy), not "every file is large": without this
+			// guard every file would take all slots and serialize.
+			isLarge := policy.LargeFileThreshold > 0 && fileSize >= policy.LargeFileThreshold
 
 			if isLarge {
 				mu.Lock()
@@ -510,8 +526,11 @@ func isBinary(data []byte) bool {
 }
 
 // checkBinaryFile reads the first 8 KB of the file at path and returns true
-// if it appears to be a binary file (contains a NUL byte). Returns false and
-// a non-nil error if the file cannot be opened/read.
+// if it appears to be a binary file (contains a NUL byte). An empty or
+// otherwise readable non-binary file returns (false, nil). A genuine
+// open/read failure returns (false, err) so the caller can distinguish
+// "not binary" from "could not check"; a short read that ends at EOF
+// (io.EOF / io.ErrUnexpectedEOF with bytes read) is not an error.
 func checkBinaryFile(path string) (binary bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -521,9 +540,12 @@ func checkBinaryFile(path string) (binary bool, err error) {
 
 	buf := make([]byte, binaryCheckSize)
 	n, err := io.ReadAtLeast(f, buf, 1)
-	if err != nil && err != io.ErrUnexpectedEOF {
-		// Empty file or genuine read error — not binary.
+	if errors.Is(err, io.EOF) {
+		// Empty file: nothing read, and not binary.
 		return false, nil
+	}
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return false, err
 	}
 	return isBinary(buf[:n]), nil
 }

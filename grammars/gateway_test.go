@@ -2,13 +2,16 @@ package grammars
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -985,4 +988,226 @@ func TestWalkAndParseCancelWithoutReader(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Nil context
+// ---------------------------------------------------------------------------
+
+// TestWalkAndParseNilContext is a regression test: a nil ctx must be
+// treated as context.Background() instead of panicking when the walk and
+// worker goroutines call ctx.Err() / ctx.Done().
+func TestWalkAndParseNilContext(t *testing.T) {
+	policy := ParsePolicy{LargeFileThreshold: 1 << 20, MaxConcurrent: 2, ChannelBuffer: 2}
+
+	dir := writeGoFiles(t, 3)
+	var nilCtx context.Context
+	ch, statsFn := WalkAndParse(nilCtx, dir, policy)
+	paths, stats := collectWithTimeout(t, ch, statsFn)
+	if len(paths) != 3 || stats.FilesParsed != 3 || stats.FilesFailed != 0 {
+		t.Fatalf("nil ctx: got %d results, stats %+v; want 3 parsed, 0 failed", len(paths), stats)
+	}
+
+	// Nil ctx on an empty directory completes (and closes the channel) too.
+	ch, statsFn = WalkAndParse(nil, t.TempDir(), policy)
+	paths, stats = collectWithTimeout(t, ch, statsFn)
+	if len(paths) != 0 || stats.FilesFound != 0 || stats.FilesParsed != 0 {
+		t.Fatalf("nil ctx empty dir: got %d results, stats %+v; want none", len(paths), stats)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Zero-value threshold: concurrent non-large handling
+// ---------------------------------------------------------------------------
+
+// TestWalkAndParseZeroThresholdConcurrentNonLarge is a regression test: a
+// zero (or negative) LargeFileThreshold disables the large-file path, so
+// files are handled concurrently by the normal path even under a
+// zero-value ParsePolicy. Before the fix, threshold 0 made every file
+// "large": serialized inline, counted in LargeFiles, and reported via
+// "large_file" progress events.
+func TestWalkAndParseZeroThresholdConcurrentNonLarge(t *testing.T) {
+	// Fully zero-value and negative-threshold policies parse every file
+	// without ever taking the large-file path.
+	dir := writeGoFiles(t, 3)
+	for _, tc := range []struct {
+		name   string
+		policy ParsePolicy
+	}{
+		{"zero value", ParsePolicy{}},
+		{"negative threshold", ParsePolicy{LargeFileThreshold: -1, MaxConcurrent: 2, ChannelBuffer: 2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ch, statsFn := WalkAndParse(context.Background(), dir, tc.policy)
+			paths, stats := collectWithTimeout(t, ch, statsFn)
+			if len(paths) != 3 || stats.FilesParsed != 3 || stats.FilesFailed != 0 {
+				t.Fatalf("got %d results, stats %+v; want 3 parsed, 0 failed", len(paths), stats)
+			}
+			if stats.LargeFiles != 0 {
+				t.Errorf("LargeFiles = %d, want 0 (non-positive threshold disables large-file path)", stats.LargeFiles)
+			}
+		})
+	}
+
+	// With MaxConcurrent > 1 and the threshold left at zero, parsing must
+	// actually overlap: the "parsing" progress callbacks (invoked by the
+	// per-file worker goroutines on the normal path) block until a second
+	// worker is inside the callback at the same time. If every file took
+	// the serialized large-file path, callbacks would run one at a time on
+	// the walk goroutine and maxInFlight would stay at 1 (the releaser's
+	// timeout failsafe keeps such a regression from hanging the test).
+	const n = 8
+	dir = writeGoFiles(t, n)
+
+	var inFlight, maxInFlight, largeEvents atomic.Int32
+	arrived := make(chan struct{}, n)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
+	go func() {
+		timer := time.NewTimer(3 * time.Second)
+		defer timer.Stop()
+		for i := 0; i < 2; i++ {
+			select {
+			case <-arrived:
+			case <-timer.C:
+				closeRelease()
+				return
+			}
+		}
+		closeRelease()
+	}()
+
+	policy := ParsePolicy{
+		LargeFileThreshold: 0, // zero value: disabled
+		MaxConcurrent:      4,
+		ChannelBuffer:      n,
+		OnProgress: func(ev ProgressEvent) {
+			switch ev.Phase {
+			case "large_file":
+				largeEvents.Add(1)
+			case "parsing":
+				cur := inFlight.Add(1)
+				for {
+					m := maxInFlight.Load()
+					if cur <= m || maxInFlight.CompareAndSwap(m, cur) {
+						break
+					}
+				}
+				arrived <- struct{}{}
+				select {
+				case <-release:
+				case <-time.After(5 * time.Second):
+				}
+				inFlight.Add(-1)
+			}
+		},
+	}
+
+	ch, statsFn := WalkAndParse(context.Background(), dir, policy)
+	paths, stats := collectWithTimeout(t, ch, statsFn)
+	closeRelease()
+
+	if len(paths) != n || stats.FilesParsed != n || stats.FilesFailed != 0 {
+		t.Fatalf("got %d results, stats %+v; want %d parsed, 0 failed", len(paths), stats, n)
+	}
+	if stats.LargeFiles != 0 {
+		t.Errorf("LargeFiles = %d, want 0 (zero threshold disables large-file path)", stats.LargeFiles)
+	}
+	if got := largeEvents.Load(); got != 0 {
+		t.Errorf("large_file progress events = %d, want 0", got)
+	}
+	if got := maxInFlight.Load(); got < 2 {
+		t.Errorf("max concurrent parsing callbacks = %d, want >= 2 (zero threshold must not serialize files)", got)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// checkBinaryFile error propagation
+// ---------------------------------------------------------------------------
+
+// TestCheckBinaryFileErrorPropagation is a regression test: genuine
+// open/read failures must propagate as (false, err) so callers can tell
+// "could not check" apart from "not binary", while ordinary readable
+// files (including empty ones) report (false, nil).
+func TestCheckBinaryFileErrorPropagation(t *testing.T) {
+	dir := t.TempDir()
+
+	t.Run("text file", func(t *testing.T) {
+		p := filepath.Join(dir, "text.go")
+		writeFile(t, p, "package main\n")
+		binary, err := checkBinaryFile(p)
+		if binary || err != nil {
+			t.Errorf("got (%t, %v), want (false, nil)", binary, err)
+		}
+	})
+
+	t.Run("empty file", func(t *testing.T) {
+		p := filepath.Join(dir, "empty.go")
+		writeFile(t, p, "")
+		binary, err := checkBinaryFile(p)
+		if binary || err != nil {
+			t.Errorf("got (%t, %v), want (false, nil); EOF on an empty file is not an error", binary, err)
+		}
+	})
+
+	t.Run("binary file", func(t *testing.T) {
+		p := filepath.Join(dir, "binary.go")
+		if err := os.WriteFile(p, []byte("package main\n\x00func f() {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		binary, err := checkBinaryFile(p)
+		if !binary || err != nil {
+			t.Errorf("got (%t, %v), want (true, nil)", binary, err)
+		}
+	})
+
+	t.Run("nonexistent path", func(t *testing.T) {
+		binary, err := checkBinaryFile(filepath.Join(dir, "missing.go"))
+		if binary {
+			t.Error("binary = true, want false on error")
+		}
+		if err == nil {
+			t.Fatal("err = nil, want propagated open error")
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("err = %v, want errors.Is(err, fs.ErrNotExist)", err)
+		}
+	})
+
+	t.Run("directory", func(t *testing.T) {
+		binary, err := checkBinaryFile(dir)
+		if binary {
+			t.Error("binary = true, want false on error")
+		}
+		if err == nil {
+			t.Fatal("err = nil, want propagated read error for a directory")
+		}
+	})
+
+	t.Run("unreadable file", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("os.Chmod cannot make a file unreadable on Windows; it only sets the read-only attribute")
+		}
+		if os.Getuid() == 0 {
+			t.Skip("test requires non-root to enforce file permissions")
+		}
+		p := filepath.Join(dir, "secret.go")
+		writeFile(t, p, "package main\n")
+		if err := os.Chmod(p, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(p, 0o644) })
+
+		binary, err := checkBinaryFile(p)
+		if binary {
+			t.Error("binary = true, want false on error")
+		}
+		if err == nil {
+			t.Fatal("err = nil, want propagated open error for an unreadable file")
+		}
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Errorf("err = %v, want errors.Is(err, fs.ErrPermission)", err)
+		}
+	})
 }

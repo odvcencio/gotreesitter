@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           bash cgo_harness/docker/run_parity_in_docker.sh --build-only
-          image_tag=$(grep -m 1 '^IMAGE_TAG=' cgo_harness/docker/run_parity_in_docker.sh | cut -d '"' -f 2)
+          image_tag=$(bash cgo_harness/docker/run_parity_in_docker.sh --print-image-tag)
           docker save "$image_tag" | zstd -T0 -3 -o "$RUNNER_TEMP/cgo-harness-image.tar.zst"
           ls -l "$RUNNER_TEMP/cgo-harness-image.tar.zst"
 
@@ -57,7 +57,7 @@ jobs:
           RECIPE_DIGEST: ${{ steps.recipe.outputs.digest }}
         run: |
           set -euo pipefail
-          image_tag=$(grep -m 1 '^IMAGE_TAG=' cgo_harness/docker/run_parity_in_docker.sh | cut -d '"' -f 2)
+          image_tag=$(bash cgo_harness/docker/run_parity_in_docker.sh --print-image-tag)
           label=$(docker image inspect --format '{{ index .Config.Labels "org.gotreesitter.harness-recipe" }}' "$image_tag")
           if [[ "$label" != "$RECIPE_DIGEST" ]]; then
             echo "harness image recipe label '$label' does not match digest '$RECIPE_DIGEST'" >&2

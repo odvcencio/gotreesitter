@@ -34,6 +34,7 @@ PARITY_RUN='^TestParityFreshParse$|^TestParityIncrementalParse$|^TestParityHasNo
 STRICT_SCALA=0
 BUILD_IMAGE=1
 PRINT_RECIPE_DIGEST=0
+PRINT_IMAGE_TAG=0
 RECIPE_DIGEST=""
 IMAGE_REUSED=0
 EXTRA_MOUNTS=()
@@ -86,6 +87,8 @@ Options:
   --print-recipe-digest  Print the sha256 recipe digest of the harness
                          image (the Dockerfile, the fixed build arguments
                          and the host architecture) and exit, without
+                         touching Docker.
+  --print-image-tag      Print the harness image tag and exit, without
                          touching Docker.
   --mount <src:dst[:ro]> Add an extra bind mount. Use this for external
                          corpus workspaces needed by custom commands.
@@ -276,6 +279,10 @@ while [[ $# -gt 0 ]]; do
       PRINT_RECIPE_DIGEST=1
       shift
       ;;
+    --print-image-tag)
+      PRINT_IMAGE_TAG=1
+      shift
+      ;;
     --mount)
       EXTRA_MOUNTS+=("$2")
       shift 2
@@ -299,6 +306,11 @@ done
 
 if [[ "$PRINT_RECIPE_DIGEST" == "1" ]]; then
   recipe_digest
+  exit 0
+fi
+
+if [[ "$PRINT_IMAGE_TAG" == "1" ]]; then
+  printf '%s\n' "$IMAGE_TAG"
   exit 0
 fi
 

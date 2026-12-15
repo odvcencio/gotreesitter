@@ -12,7 +12,19 @@ func (b grammarBlob) close() {
 }
 
 // BlobByName returns the raw grammar blob for the named language
-// (e.g. "go", "python"). Returns nil if the language blob is not found.
+// (e.g. "go", "python").
+//
+// It returns nil when no blob is available for the name, which happens
+// when any of the following holds:
+//
+//   - The name is unknown: it does not resolve to a known language entry
+//     (after the same alias/case normalization as DetectLanguageByName).
+//   - The language has no embedded blob to serve, e.g. it is backed by a
+//     runtime grammargen extension rather than a blob source.
+//   - Reading the embedded blob fails. The read error is not surfaced, so
+//     nil alone does not distinguish an unknown name from a read failure;
+//     callers should treat nil simply as "no blob available".
+//
 // Returned bytes are either legacy gzip+gob data or a versioned language-blob
 // envelope. Consumers must load them with gotreesitter.LoadLanguage (or the
 // equivalent grammars loader) rather than assuming a gzip header. The bytes

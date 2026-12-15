@@ -9,7 +9,9 @@ fi
 
 export GOWORK=off
 
-exec bash scripts/run_randomized_benchmarks.sh \
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+exec bash "$root/scripts/run_randomized_benchmarks.sh" \
 	--output "$1" \
 	--bench-regex '^(BenchmarkGoParseFullDFA|BenchmarkGoParseIncrementalSingleByteEditDFA|BenchmarkGoParseIncrementalNoEditDFA)$' \
 	--require-benchmarks 'BenchmarkGoParseFullDFA,BenchmarkGoParseIncrementalSingleByteEditDFA,BenchmarkGoParseIncrementalNoEditDFA'

@@ -25,6 +25,17 @@
 # runs check_output on fake outputs and proves that each of those cases fails.
 set -euo pipefail
 
+# Stacked cleanup: temp paths are appended to tmp_paths and removed once on
+# EXIT, instead of successive trap calls overwriting each other.
+tmp_paths=()
+cleanup() {
+  local p
+  for p in "${tmp_paths[@]:-}"; do
+    if [ -n "$p" ]; then rm -rf -- "$p" || true; fi
+  done
+}
+trap cleanup EXIT
+
 # The campaign switches must not be set in a required check.
 unset CCORE_REPORT_ONLY CCORE_UPDATE_GOLDEN CCORE_VIEWS
 unset CCORE_BUDGET_CHILD CCORE_BUDGET_MIB CCORE_BUDGET_PROCESSES CCORE_MUTATE_COUNTERS CCORE_MUTATE_RECOVERY
@@ -63,7 +74,7 @@ check_arm() {
 }
 
 if [ "${1:-}" = "--self-test" ]; then
-  d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+  d=$(mktemp -d); tmp_paths+=("$d")
   fails=0
   expect() { # description, expected exit (0 or 1), test, set, file
     local desc=$1 want=$2; shift 2
@@ -139,7 +150,7 @@ esac
 
 export GOWORK=off GOMAXPROCS=1
 bin="${TMPDIR:-/tmp}/ccore-equality.$$.test"
-trap 'rm -f "$bin"' EXIT
+tmp_paths+=("$bin")
 go test -c -tags 'cgo treesitter_c_parity gts_ccore_test_certify' -o "$bin" .
 
 failed=0
