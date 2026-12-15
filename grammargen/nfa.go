@@ -521,6 +521,16 @@ func buildCombinedNFA(patterns []TerminalPattern) (*nfa, error) {
 		}
 	}
 	trieEdges := make(map[int]map[rune]int)
+	maxLex := 0
+	for _, pat := range patterns {
+		maxLex = max(maxLex, pat.lexIndex)
+		for _, idx := range pat.altLexIndex {
+			maxLex = max(maxLex, idx)
+		}
+	}
+	tieOrder := func(pat TerminalPattern, implicit, lexIndex, index int) int {
+		return lexTieOrder(pat, implicit, lexIndex, maxLex, index, len(patterns))
+	}
 	addStringPattern := func(lit string, symID, priority, tieOrder int) {
 		cur := start
 		for i := 0; i < len(lit); {
@@ -546,7 +556,26 @@ func buildCombinedNFA(patterns []TerminalPattern) (*nfa, error) {
 
 	for i, pat := range patterns {
 		if pat.Rule != nil && pat.Rule.Kind == RuleString && pat.Rule.Value != "\x00" && stringCounts[pat.Rule.Value] == 1 {
-			addStringPattern(pat.Rule.Value, pat.SymbolID, pat.Priority, i)
+			addStringPattern(pat.Rule.Value, pat.SymbolID, pat.Priority, tieOrder(pat, pat.implicitPrecedence, pat.lexIndex, i))
+			continue
+		}
+		if alts := pat.altImplicitPrecedence; pat.Rule != nil && pat.Rule.Kind == RuleChoice && len(alts) == len(pat.Rule.Children) {
+			// Each alternative is its own token in tree-sitter, with its own
+			// implicit precedence; give each its own accept state.
+			for j, alt := range pat.Rule.Children {
+				frag, err := b.buildFromRule(alt)
+				if err != nil {
+					return nil, fmt.Errorf("terminal %d: %w", pat.SymbolID, err)
+				}
+				b.addEpsilon(start, frag.start)
+				b.states[frag.end].accept = pat.SymbolID
+				b.states[frag.end].priority = pat.Priority
+				lexIndex := pat.lexIndex
+				if j < len(pat.altLexIndex) {
+					lexIndex = pat.altLexIndex[j]
+				}
+				b.states[frag.end].tieOrder = tieOrder(pat, alts[j], lexIndex, i)
+			}
 			continue
 		}
 		frag, err := b.buildFromRule(pat.Rule)
@@ -556,10 +585,31 @@ func buildCombinedNFA(patterns []TerminalPattern) (*nfa, error) {
 		b.addEpsilon(start, frag.start)
 		b.states[frag.end].accept = pat.SymbolID
 		b.states[frag.end].priority = pat.Priority
-		b.states[frag.end].tieOrder = i
+		b.states[frag.end].tieOrder = tieOrder(pat, pat.implicitPrecedence, pat.lexIndex, i)
 	}
 
 	return &nfa{states: b.states, start: start}, nil
+}
+
+// lexTieOrder ranks an accept for a same-span tie between equal priorities
+// (subsetConstruction picks the lowest). It follows token_conflicts.rs
+// prefer_token: higher implicit precedence first, then the lower lexical
+// variable index (lexIndex), then the pattern's position in this mode. A
+// symbol the lex mode holds only through widening ranks after every
+// preferred symbol, which stands in for tree-sitter lex-state membership.
+func lexTieOrder(pat TerminalPattern, implicit, lexIndex, maxLex, index, count int) int {
+	const maxImplicit = 7
+	if implicit > maxImplicit {
+		implicit = maxImplicit
+	}
+	if implicit < 0 {
+		implicit = 0
+	}
+	class := maxImplicit - implicit
+	if pat.lexNotPreferred {
+		class += maxImplicit + 1
+	}
+	return (class*(maxLex+1)+lexIndex)*count + index
 }
 
 // complementRanges computes the complement of a set of rune ranges

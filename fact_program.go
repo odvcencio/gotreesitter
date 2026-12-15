@@ -443,7 +443,7 @@ func (k factDefinitionKind) String() string {
 func factDefinitionHasHeritage(langName string, kind factDefinitionKind) bool {
 	switch langName {
 	case "java":
-		return kind == factDefinitionClass || kind == factDefinitionInterface || kind == factDefinitionRecord
+		return kind == factDefinitionClass || kind == factDefinitionInterface || kind == factDefinitionRecord || kind == factDefinitionEnum
 	case "python", "javascript", "typescript", "tsx":
 		return kind == factDefinitionClass || kind == factDefinitionInterface
 	default:

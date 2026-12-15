@@ -2,7 +2,6 @@ package gotreesitter
 
 import (
 	"strings"
-	"unicode"
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
@@ -158,9 +157,12 @@ type CallRef struct {
 }
 
 // HeritageRef is a language-neutral inheritance/base-class reference.
-// In Python and ECMAScript, Parent is the written expression, including any
-// type arguments. ParentNodeType identifies its syntax (e.g. a call); it
-// does not identify a resolved symbol. Java leaves ParentNodeType empty.
+// Parent is the written source text of the parent type or expression,
+// including any type arguments, any comments inside it and, in Java, type
+// annotations such as @B. Java reports the extends and implements lists of
+// classes, interfaces, records and enums; it does not report permits.
+// ParentNodeType identifies its syntax (e.g. a call); it does not identify
+// a resolved symbol. Java leaves ParentNodeType empty.
 type HeritageRef struct {
 	Lang            string
 	Kind            string
@@ -577,7 +579,7 @@ func appendHeritageForNode(n *Node, lang *Language, source []byte, refs *[]Herit
 func appendHeritageForNodeWithSpan(span DefinitionSpan, n *Node, lang *Language, source []byte, refs *[]HeritageRef) {
 	switch lang.Name {
 	case "java":
-		appendJavaHeritage(span, n, source, refs)
+		appendJavaHeritage(span, n, lang, source, refs)
 	case "python":
 		appendPythonHeritage(span, n, lang, source, refs)
 	case "javascript", "typescript", "tsx":
@@ -585,13 +587,51 @@ func appendHeritageForNodeWithSpan(span DefinitionSpan, n *Node, lang *Language,
 	}
 }
 
-func appendJavaHeritage(span DefinitionSpan, n *Node, source []byte, refs *[]HeritageRef) {
-	if span.Kind != "class" && span.Kind != "interface" && span.Kind != "record" {
+// appendJavaHeritage reads the declaration's superclass, super_interfaces and
+// extends_interfaces children, so comments, annotation arguments and
+// type-parameter bounds never become parents.
+func appendJavaHeritage(span DefinitionSpan, n *Node, lang *Language, source []byte, refs *[]HeritageRef) {
+	if span.Kind != "class" && span.Kind != "interface" && span.Kind != "record" && span.Kind != "enum" {
 		return
 	}
-	header := declarationHeader(n.Text(source))
-	appendDelimitedHeritage(span, header, "extends", "extends", []string{"implements", "permits"}, n.StartByte(), refs)
-	appendDelimitedHeritage(span, header, "implements", "implements", []string{"permits"}, n.StartByte(), refs)
+	for i := 0; i < n.NamedChildCount(); i++ {
+		clause := n.NamedChild(i)
+		kind := javaHeritageKind(clause.Type(lang))
+		if kind == "" {
+			continue
+		}
+		for j := 0; j < clause.NamedChildCount(); j++ {
+			part := clause.NamedChild(j)
+			if part.Type(lang) != "type_list" {
+				appendJavaHeritageType(span, kind, part, lang, source, refs)
+				continue
+			}
+			for k := 0; k < part.NamedChildCount(); k++ {
+				appendJavaHeritageType(span, kind, part.NamedChild(k), lang, source, refs)
+			}
+		}
+	}
+}
+
+// javaHeritageKind returns the row kind of a Java heritage clause, or "".
+func javaHeritageKind(clauseType string) string {
+	switch clauseType {
+	case "superclass", "extends_interfaces":
+		return "extends"
+	case "super_interfaces":
+		return "implements"
+	}
+	return ""
+}
+
+// appendJavaHeritageType appends one parent type. Java rows keep
+// ParentNodeType empty, as HeritageRef documents.
+func appendJavaHeritageType(span DefinitionSpan, kind string, base *Node, lang *Language, source []byte, refs *[]HeritageRef) {
+	before := len(*refs)
+	appendHeritageExpression(span, kind, base, base, lang, source, refs)
+	if len(*refs) > before {
+		(*refs)[before].ParentNodeType = ""
+	}
 }
 
 func appendPythonHeritage(span DefinitionSpan, n *Node, lang *Language, source []byte, refs *[]HeritageRef) {
@@ -658,184 +698,6 @@ func appendHeritageExpression(span DefinitionSpan, kind string, base, end *Node,
 		Parent: string(source[startByte:endByte]), ParentNodeType: base.Type(lang),
 		ParentStartByte: startByte, ParentEndByte: endByte,
 	})
-}
-
-func appendDelimitedHeritage(span DefinitionSpan, header, keyword, kind string, stopKeywords []string, baseByte uint32, refs *[]HeritageRef) {
-	keywordAt := headerKeywordIndex(header, keyword)
-	if keywordAt < 0 {
-		return
-	}
-	start := keywordAt + len(keyword)
-	end := len(header)
-	for _, stop := range stopKeywords {
-		if stopAt := headerKeywordIndex(header[start:], stop); stopAt >= 0 {
-			end = start + stopAt
-			break
-		}
-	}
-	// Each parent is located by its offset in the list, so a parent whose text
-	// also occurs earlier in the header (the class name) keeps its own span.
-	for _, part := range splitHeritageList(header[start:end]) {
-		appendHeritageRef(span, kind, part.text, start+part.offset, baseByte, refs)
-	}
-}
-
-type heritagePart struct {
-	text   string
-	offset int
-}
-
-// heritageScanner tracks nesting while walking a declaration header so that
-// headerKeywordIndex, splitHeritageList and cleanHeritageParent agree on
-// which bytes are top-level code.
-type heritageScanner struct {
-	angleDepth   int
-	bracketDepth int
-}
-
-// topLevel reports whether the scan is outside generic arguments,
-// parentheses and brackets.
-func (sc *heritageScanner) topLevel() bool {
-	return sc.angleDepth == 0 && sc.bracketDepth == 0
-}
-
-// step consumes the token at text[i] and returns the index after it. String
-// and character literals are skipped whole. Generic arguments never sit
-// inside parentheses or brackets here, so '<' and '>' there (for example in
-// an annotation argument) are operators and do not change the depth.
-func (sc *heritageScanner) step(text string, i int) int {
-	switch c := text[i]; c {
-	case '"', '\'':
-		for j := i + 1; j < len(text); j++ {
-			switch text[j] {
-			case '\\':
-				j++
-			case c:
-				return j + 1
-			}
-		}
-		return len(text)
-	case '<':
-		if sc.bracketDepth == 0 {
-			sc.angleDepth++
-		}
-	case '>':
-		if sc.bracketDepth == 0 && sc.angleDepth > 0 {
-			sc.angleDepth--
-		}
-	case '(', '[':
-		sc.bracketDepth++
-	case ')', ']':
-		if sc.bracketDepth > 0 {
-			sc.bracketDepth--
-		}
-	}
-	return i + 1
-}
-
-// splitHeritageList splits a heritage list at top-level commas and reports
-// each part's byte offset in s.
-func splitHeritageList(s string) []heritagePart {
-	var out []heritagePart
-	var sc heritageScanner
-	from := 0
-	flush := func(to int) {
-		raw := s[from:to]
-		lead := len(raw) - len(strings.TrimLeftFunc(raw, unicode.IsSpace))
-		if text := strings.TrimSpace(raw); text != "" {
-			out = append(out, heritagePart{text: text, offset: from + lead})
-		}
-	}
-	for i := 0; i < len(s); {
-		if s[i] == ',' && sc.topLevel() {
-			flush(i)
-			from = i + 1
-		}
-		i = sc.step(s, i)
-	}
-	flush(len(s))
-	return out
-}
-
-// headerKeywordIndex is keywordIndex limited to top-level code, so the
-// "extends" of a type-parameter bound (class A<T extends B>) is not the clause.
-func headerKeywordIndex(text, keyword string) int {
-	var sc heritageScanner
-	for i := 0; i < len(text); {
-		if sc.topLevel() && strings.HasPrefix(text[i:], keyword) {
-			after := i + len(keyword)
-			if (i == 0 || !isIdentByte(text[i-1])) && (after == len(text) || !isIdentByte(text[after])) {
-				return i
-			}
-		}
-		i = sc.step(text, i)
-	}
-	return -1
-}
-
-func appendHeritageRef(span DefinitionSpan, kind, parent string, parentOffset int, baseByte uint32, refs *[]HeritageRef) {
-	parent = cleanHeritageParent(parent)
-	if parent == "" {
-		return
-	}
-	parentStart := baseByte + uint32(parentOffset)
-	*refs = append(*refs, HeritageRef{
-		Lang:            span.Lang,
-		Kind:            kind,
-		Name:            span.Name,
-		Parent:          parent,
-		NodeType:        span.NodeType,
-		StartByte:       span.StartByte,
-		EndByte:         span.EndByte,
-		ParentStartByte: parentStart,
-		ParentEndByte:   parentStart + uint32(len(parent)),
-	})
-}
-
-// declarationHeader cuts text at the first '{', keeps text through the
-// first ':' if present, and trims surrounding space.
-func declarationHeader(text string) string {
-	if idx := strings.IndexByte(text, '{'); idx >= 0 {
-		text = text[:idx]
-	}
-	if idx := strings.IndexByte(text, ':'); idx >= 0 {
-		text = text[:idx+1]
-	}
-	return strings.TrimSpace(text)
-}
-
-// cleanHeritageParent trims a parent to its type expression. It keeps generic
-// arguments ("Map<K, V>") and leading annotations whole, and cuts at the first
-// whitespace outside brackets that follows the type.
-func cleanHeritageParent(parent string) string {
-	parent = strings.TrimSpace(parent)
-	parent = strings.TrimSuffix(parent, ":")
-	parent = strings.TrimSpace(parent)
-	if parent == "" {
-		return ""
-	}
-	var sc heritageScanner
-	tokenStart := 0
-	for i := 0; i < len(parent); {
-		switch parent[i] {
-		case ' ', '\t', '\r', '\n':
-			if !sc.topLevel() {
-				break
-			}
-			if parent[tokenStart] == '@' {
-				// An annotation precedes the type: keep scanning.
-				tokenStart = i + 1
-				for tokenStart < len(parent) && strings.IndexByte(" \t\r\n", parent[tokenStart]) >= 0 {
-					tokenStart++
-				}
-				i = tokenStart
-				continue
-			}
-			return strings.TrimSpace(parent[:i])
-		}
-		i = sc.step(parent, i)
-	}
-	return strings.TrimSpace(parent)
 }
 
 func lastDescendantByType(n *Node, lang *Language, types ...string) *Node {
@@ -1159,7 +1021,7 @@ func appendHeritageForCoreNode(rd ccore.NodeReader, n ccore.Node, lang *Language
 func appendHeritageForCoreNodeWithSpan(span DefinitionSpan, rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, refs *[]HeritageRef) {
 	switch lang.Name {
 	case "java":
-		appendJavaHeritageCore(span, rd, n, source, refs)
+		appendJavaHeritageCore(span, rd, n, lang, source, refs)
 	case "python":
 		appendPythonHeritageCore(span, rd, n, lang, source, refs)
 	case "javascript", "typescript", "tsx":
@@ -1167,14 +1029,44 @@ func appendHeritageForCoreNodeWithSpan(span DefinitionSpan, rd ccore.NodeReader,
 	}
 }
 
-func appendJavaHeritageCore(span DefinitionSpan, rd ccore.NodeReader, n ccore.Node, source []byte, refs *[]HeritageRef) {
-	if span.Kind != "class" && span.Kind != "interface" && span.Kind != "record" {
+// appendJavaHeritageCore is appendJavaHeritage over a ccore.NodeReader.
+func appendJavaHeritageCore(span DefinitionSpan, rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, refs *[]HeritageRef) {
+	if span.Kind != "class" && span.Kind != "interface" && span.Kind != "record" && span.Kind != "enum" {
 		return
 	}
-	header := declarationHeader(coreNodeText(rd, n, source))
-	startByte := rd.StartByte(n)
-	appendDelimitedHeritage(span, header, "extends", "extends", []string{"implements", "permits"}, startByte, refs)
-	appendDelimitedHeritage(span, header, "implements", "implements", []string{"permits"}, startByte, refs)
+	var clauseBuf, partBuf, typeBuf [16]ccore.Node
+	for _, clause := range rd.Children(n, clauseBuf[:0]) {
+		if !rd.Named(clause) {
+			continue
+		}
+		kind := javaHeritageKind(coreNodeType(rd, clause, lang))
+		if kind == "" {
+			continue
+		}
+		for _, part := range rd.Children(clause, partBuf[:0]) {
+			if !rd.Named(part) {
+				continue
+			}
+			if coreNodeType(rd, part, lang) != "type_list" {
+				appendJavaHeritageTypeCore(span, kind, rd, part, lang, source, refs)
+				continue
+			}
+			for _, base := range rd.Children(part, typeBuf[:0]) {
+				if rd.Named(base) {
+					appendJavaHeritageTypeCore(span, kind, rd, base, lang, source, refs)
+				}
+			}
+		}
+	}
+}
+
+// appendJavaHeritageTypeCore is appendJavaHeritageType over a ccore.NodeReader.
+func appendJavaHeritageTypeCore(span DefinitionSpan, kind string, rd ccore.NodeReader, base ccore.Node, lang *Language, source []byte, refs *[]HeritageRef) {
+	before := len(*refs)
+	appendHeritageExpressionCore(span, kind, rd, base, base, lang, source, refs)
+	if len(*refs) > before {
+		(*refs)[before].ParentNodeType = ""
+	}
 }
 
 func appendPythonHeritageCore(span DefinitionSpan, rd ccore.NodeReader, n ccore.Node, lang *Language, source []byte, refs *[]HeritageRef) {

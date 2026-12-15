@@ -92,6 +92,27 @@ versioning.
 
 ### Fixed
 
+- `grammargen`: grammargen's own table builder now settles two tokens that
+  match the same text the way tree-sitter does: by explicit precedence, then
+  by implicit precedence (an immediate string, a string, an immediate
+  pattern, any other pattern), then by the token's position in the grammar.
+  grammargen ranked an inline `token.immediate` pattern above every string,
+  and ordered the rest by where it emitted each token. With tree-sitter-c,
+  the newline that ends a preprocessor call line lexed as the immediate
+  `/\r?\n/` pattern where tree-sitter gives the `"\n"` string. Shipped
+  parsers do not change
+  ([#2108](https://github.com/odvcencio/gotreesitter/pull/2108)).
+- `grammargen`: grammargen's own table builder now keeps a declared
+  reduce/reduce conflict when one side comes from an inline rule that the
+  builder kept as a hidden rule: a choice with more than 16 alternatives, or
+  a rule still referenced at the inline expansion depth limit. Tree-sitter
+  inlines such a rule, so it matches the conflict against the rules that use
+  it. grammargen matched the kept rule itself, found no declared conflict,
+  and settled the conflict while it built the tables. With tree-sitter-c,
+  whose `_expression_not_binary` has 24 alternatives, `_abc;` parsed as a
+  declaration with a bare type where tree-sitter gives an expression
+  statement. Shipped parsers do not change
+  ([#2104](https://github.com/odvcencio/gotreesitter/pull/2104)).
 - `grammargen`: a grammar with a bare `"\x00"` terminal now parses when
   grammargen's own table builder builds it; a NUL pattern that forms its
   own token, such as `/\u0000/` in the imported `cooklang` grammar, counts
@@ -149,6 +170,19 @@ versioning.
   unchanged files ([#1994](https://github.com/odvcencio/gotreesitter/pull/1994)).
 - Java heritage spans, compact import forms, and registry glue defects
   are fixed ([#1996](https://github.com/odvcencio/gotreesitter/pull/1996)).
+- Java heritage facts (`FactHeritage`, `ExtractHeritage`) now come from the
+  parse tree's `superclass`, `super_interfaces` and `extends_interfaces`
+  nodes instead of a scan of the declaration text. A comment in or beside a
+  heritage list no longer becomes a parent or hides one, an annotation
+  argument that holds `{` or `:` no longer drops a class's parents, and
+  `pkg . Base` keeps its whole name. On a tree whose source is shorter than
+  the tree, Java returns the parents that lie inside the source; it returned
+  none before. On a tree with syntax errors, the rows follow the recovered
+  parse tree, as they do for Python and TypeScript. Java enums now report
+  their `implements` list
+  ([#2102](https://github.com/odvcencio/gotreesitter/issues/2102),
+  [#2103](https://github.com/odvcencio/gotreesitter/issues/2103),
+  [#2105](https://github.com/odvcencio/gotreesitter/pull/2105)).
 - `grammargen` and Java: range checks, a rune-safe prefix test, DSL arity,
   accurate conflict messages, and Java number literals
   ([#1997](https://github.com/odvcencio/gotreesitter/pull/1997)).
