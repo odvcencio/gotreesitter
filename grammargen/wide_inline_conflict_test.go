@@ -233,3 +233,24 @@ func TestWideInlineRuleDeclaredConflictYieldsToAssociativity(t *testing.T) {
 		{"x;\ny;", "(source_file (declaration (type_specifier (identifier))) (declaration (type_specifier (identifier))))"},
 	})
 }
+
+// TestWideInlineRuleOwnAssociativityKeepsDeclaredConflict checks that an
+// associativity on the kept rule's own arm does not switch the mapping off.
+// Tree-sitter compares reductions only by precedence (build_parse_table.rs
+// add_actions), and where the using rule continues, the kept rule's
+// production is a shift, whose associativity handle_conflict does not use;
+// so the declared conflict still applies. type_specifier has an explicit
+// precedence of 0, so that a fallback cannot prefer the kept rule's arm for
+// being explicit.
+func TestWideInlineRuleOwnAssociativityKeepsDeclaredConflict(t *testing.T) {
+	checkTreesWithBothBuilders(t, func() *Grammar {
+		g := wideInlineConflictGrammar()
+		g.Define("type_specifier", Prec(0, Sym("identifier")))
+		g.Define("_primary", Choice(wideInlineArms(PrecLeft(0, Sym("identifier")))...))
+		return g
+	}, []builderTreeCase{
+		{"", "(source_file)"},
+		{"x;", "(source_file (expression_statement (expression (identifier))))"},
+		{"x;\ny;", "(source_file (expression_statement (expression (identifier))) (expression_statement (expression (identifier))))"},
+	})
+}
