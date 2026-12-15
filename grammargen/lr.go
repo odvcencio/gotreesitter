@@ -8568,9 +8568,15 @@ func allInDeclaredConflict(reduces []lrAction, ng *NormalizedGrammar, cache *con
 	}
 	// Tree-sitter keeps only the reductions of the highest precedence before
 	// it compares a conflict with the declared conflicts (build_parse_table.rs
-	// add_actions), so a kept inline rule stands for the rules that use it
-	// only when the reductions tie on precedence.
-	mapInlineWrappers := reducesTieOnStaticPrecedence(reduces, ng)
+	// add_actions). Where a rule that uses a kept inline rule continues after
+	// it, tree-sitter has a shift instead of the kept rule's reduction, and
+	// handle_conflict settles a shift against reductions of equal precedence
+	// by their associativity before it compares the declared conflicts. So a
+	// kept inline rule stands for the rules that use it only when the
+	// reductions tie on precedence and none of the others has an
+	// associativity.
+	mapInlineWrappers := reducesTieOnStaticPrecedence(reduces, ng) &&
+		!otherReducesHaveAssociativity(reduces, ng)
 	for _, cgroup := range cache.groups {
 		allFound := true
 		for _, r := range reduces {
@@ -8617,4 +8623,16 @@ func reducesTieOnStaticPrecedence(reduces []lrAction, ng *NormalizedGrammar) boo
 		}
 	}
 	return true
+}
+
+// otherReducesHaveAssociativity reports whether a reduce whose rule is not a
+// kept inline rule is left or right associative.
+func otherReducesHaveAssociativity(reduces []lrAction, ng *NormalizedGrammar) bool {
+	for _, r := range reduces {
+		prod := &ng.Productions[r.prodIdx]
+		if prod.Assoc != AssocNone && !ng.Symbols[prod.LHS].inlineWrapper {
+			return true
+		}
+	}
+	return false
 }

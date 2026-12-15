@@ -185,3 +185,51 @@ func TestWideInlineRuleDeclaredConflictYieldsToPrecedence(t *testing.T) {
 		{"x;\ny;", "(source_file (declaration (type_specifier (identifier))) (declaration (type_specifier (identifier))))"},
 	})
 }
+
+// wideInlineContinuedGrammar uses the kept rule directly in
+// expression_statement, followed by ';'. Where the rule that uses a kept
+// inline rule continues after it, tree-sitter has a shift instead of the kept
+// rule's reduction.
+func wideInlineContinuedGrammar(typeSpecifier *Rule) *Grammar {
+	g := NewGrammar("wide_inline_continued")
+	g.Define("source_file", Repeat(Choice(Sym("expression_statement"), Sym("declaration"))))
+	g.Define("expression_statement", Seq(Sym("_primary"), Str(";")))
+	g.Define("declaration", Seq(Sym("type_specifier"), Str(";")))
+	g.Define("type_specifier", typeSpecifier)
+	g.Define("_primary", Choice(wideInlineArms(Sym("identifier"))...))
+	g.Define("identifier", Pat(`[a-z_]+`))
+	g.SetExtras(Pat(`\s`))
+	g.SetInline("_primary")
+	g.SetConflicts([]string{"type_specifier", "expression_statement"})
+	return g
+}
+
+// TestWideInlineRuleContinuedKeepsDeclaredConflict checks the conflict when
+// the rule that uses the kept rule continues after it, as tree-sitter-c's
+// _top_level_expression_statement does: tree-sitter's shift/reduce conflict
+// on ';' matches the declared conflict (build_parse_table.rs handle_conflict).
+func TestWideInlineRuleContinuedKeepsDeclaredConflict(t *testing.T) {
+	checkTreesWithBothBuilders(t, func() *Grammar {
+		return wideInlineContinuedGrammar(Sym("identifier"))
+	}, []builderTreeCase{
+		{"", "(source_file)"},
+		{"x;", "(source_file (expression_statement (identifier)))"},
+		{"x;\ny;", "(source_file (expression_statement (identifier)) (expression_statement (identifier)))"},
+	})
+}
+
+// TestWideInlineRuleDeclaredConflictYieldsToAssociativity checks that the
+// mapping does not override associativity. Tree-sitter has a shift where
+// expression_statement continues after the kept rule, and handle_conflict
+// (build_parse_table.rs) removes that shift when every reduction of equal
+// precedence is left associative, before it compares the declared
+// conflicts, so `x;` is a declaration.
+func TestWideInlineRuleDeclaredConflictYieldsToAssociativity(t *testing.T) {
+	checkTreesWithBothBuilders(t, func() *Grammar {
+		return wideInlineContinuedGrammar(PrecLeft(0, Sym("identifier")))
+	}, []builderTreeCase{
+		{"", "(source_file)"},
+		{"x;", "(source_file (declaration (type_specifier (identifier))))"},
+		{"x;\ny;", "(source_file (declaration (type_specifier (identifier))) (declaration (type_specifier (identifier))))"},
+	})
+}
