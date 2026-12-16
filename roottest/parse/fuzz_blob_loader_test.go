@@ -32,6 +32,7 @@ func FuzzLoadLanguage(f *testing.F) {
 	f.Add([]byte{0x1f, 0x8b})
 	f.Add([]byte("GTSBLOB\x00"))
 	f.Add([]byte("GTSVER1\x00"))
+	f.Add([]byte("GTSV3\x00\x00\x01"))
 
 	for _, path := range fuzzBlobLoaderSeedFiles {
 		data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(path)))

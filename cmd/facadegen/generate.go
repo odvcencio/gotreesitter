@@ -49,7 +49,12 @@ var engineInternalExports = map[string]bool{
 	"CoreNodeText":                     true,
 	"CoreNodeType":                     true,
 	"CoreScanTokenSource":              true,
+	"DecodeLanguageBlobContent":        true,
+	"DecodeLanguageBlobV3Payload":      true,
 	"DirectTreeRoot":                   true,
+	"EncodeLanguageBlobV3":             true,
+	"EncodeLanguageBlobV3Payload":      true,
+	"EncodeLanguageBlobV3WithCompressor": true,
 	"EngineScannerWrapper":             true,
 	"FirstDescendantByTypeCore":        true,
 	"FirstDescendantTextCore":          true,
@@ -84,9 +89,11 @@ var engineInternalExports = map[string]bool{
 	"UnescapePunctuationSymbolName":    true,
 	"UnwrapHostLanguage":               true,
 	"UnwrapHostScanner":                true,
+	"UnwrapLanguageBlobV3":             true,
 	"WalkCoreTree":                     true,
 	"WithParserPoolHostLogger":         true,
 	"WrapHostScanner":                  true,
+	"WrapLanguageBlobV3":               true,
 }
 
 // engineInternalMethods are methods on exported engine types that are strictly
@@ -1053,16 +1060,16 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 	b.WriteString("\t\tEncodeGob: encodeHostLanguageGob,\n")
 	b.WriteString("\t\tEncodeFieldsGob: encodeFieldsLanguageGob,\n")
 	b.WriteString("\t\tDecodeGob: decodeHostLanguageGob,\n")
+	b.WriteString("\t\tNewHostLanguage: newHostLanguage,\n")
 	b.WriteString("\t\tHostSizeof: func() int64 { return int64(unsafe.Sizeof(Language{})) },\n")
 	b.WriteString("\t})\n")
 	b.WriteString("}\n\n")
-	// Emit encodeFieldsLanguageGob from LanguageFields reflection via go/types so standalone
-	// *engine.Language values encode with the canonical root gob wire format.
-	b.WriteString("func encodeFieldsLanguageGob(f *engine.LanguageFields, w io.Writer) error {\n")
-	b.WriteString("\tif f == nil {\n\t\tvar nilLang *Language\n\t\treturn gob.NewEncoder(w).Encode(nilLang)\n\t}\n")
+	// Emit languageFromFields / newHostLanguage / encodeFieldsLanguageGob from LanguageFields reflection via go/types.
+	b.WriteString("func languageFromFields(f *engine.LanguageFields) *Language {\n")
+	b.WriteString("\tif f == nil {\n\t\treturn nil\n\t}\n")
 	b.WriteString("\tvar lsg map[uint64]StateID\n")
-	b.WriteString("\tif len(f.LargeStateGotos) > 0 {\n\t\tlsg = make(map[uint64]StateID, len(f.LargeStateGotos))\n\t\tfor k, v := range f.LargeStateGotos {\n\t\t\tlsg[k] = StateID(v)\n\t\t}\n\t}\n")
-	b.WriteString("\tl := &Language{\n")
+	b.WriteString("\tif f.LargeStateGotos != nil {\n\t\tlsg = make(map[uint64]StateID, len(f.LargeStateGotos))\n\t\tfor k, v := range f.LargeStateGotos {\n\t\t\tlsg[k] = StateID(v)\n\t\t}\n\t}\n")
+	b.WriteString("\treturn &Language{\n")
 	var unused bool
 	for i := 0; i < st.NumFields(); i++ {
 		f := st.Field(i)
@@ -1080,11 +1087,17 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 		}
 		conv, err := g.fromEngineExprWithUnsafe("f."+engField, f.Type(), &unused)
 		if err != nil {
-			return fmt.Errorf("encodeFieldsLanguageGob.%s: %w", engField, err)
+			return fmt.Errorf("languageFromFields.%s: %w", engField, err)
 		}
 		fmt.Fprintf(b, "\t\t%s: %s,\n", pubField, conv)
 	}
 	b.WriteString("\t}\n")
+	b.WriteString("}\n\n")
+	b.WriteString("func newHostLanguage(f *engine.LanguageFields) *engine.Language {\n")
+	b.WriteString("\treturn languageFromFields(f).engine()\n")
+	b.WriteString("}\n\n")
+	b.WriteString("func encodeFieldsLanguageGob(f *engine.LanguageFields, w io.Writer) error {\n")
+	b.WriteString("\tl := languageFromFields(f)\n")
 	b.WriteString("\treturn gob.NewEncoder(w).Encode(l)\n")
 	b.WriteString("}\n\n")
 	return nil

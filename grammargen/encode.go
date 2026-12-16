@@ -1,15 +1,11 @@
 package grammargen
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
-	"encoding/gob"
 	"fmt"
-	"io"
 
 	"github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/lexrun"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // Generate compiles a Grammar definition into a binary blob that
@@ -131,58 +127,18 @@ func encodeLanguageBlob(lang *gotreesitter.Language) ([]byte, error) {
 // version-header unwrap functions LoadLanguage uses, so the wire format
 // itself cannot drift between the two decoders.
 func decodeLanguageBlob(data []byte) (*gotreesitter.Language, error) {
-	enveloped, info, err := gotreesitter.UnwrapLanguageBlobVersionHeader(data)
+	engLang, err := engine.DecodeLanguageBlobContent(data)
 	if err != nil {
-		return nil, fmt.Errorf("decode language blob: %w", err)
+		return nil, err
 	}
-	enveloped, endStates, err := lexrun.UnwrapBuiltinEndStates(enveloped)
-	if err != nil {
-		return nil, fmt.Errorf("decode language blob: %w", err)
+	if engLang == nil {
+		return nil, fmt.Errorf("decode language blob: nil language")
 	}
-	if len(endStates) != 0 && info.MinRuntimeVersion < lexrun.BuiltinEndBlobRuntimeVersion {
-		return nil, fmt.Errorf("decode language blob: lexer end metadata requires blob runtime version %d", lexrun.BuiltinEndBlobRuntimeVersion)
+	ptr := engLang.HostPtr()
+	if ptr == nil {
+		return nil, fmt.Errorf("decode language blob: host language unavailable")
 	}
-	compressed, expectsTrailer, err := gotreesitter.UnwrapLanguageBlobEnvelope(enveloped)
-	if err != nil {
-		return nil, fmt.Errorf("decode language blob: %w", err)
-	}
-	gzr, err := gzip.NewReader(bytes.NewReader(compressed))
-	if err != nil {
-		return nil, fmt.Errorf("open gzip: %w", err)
-	}
-	defer gzr.Close()
-
-	// Decode from a fully-buffered *bytes.Reader, not gzr directly: gob's
-	// Decoder can read ahead past its own message boundary on a streaming
-	// reader, which would silently swallow the trailer bytes below before we
-	// get a chance to read them.
-	raw, err := io.ReadAll(gzr)
-	if err != nil {
-		return nil, fmt.Errorf("read gzip: %w", err)
-	}
-
-	var lang gotreesitter.Language
-	br := bytes.NewReader(raw)
-	if err := gob.NewDecoder(br).Decode(&lang); err != nil {
-		return nil, fmt.Errorf("decode language blob: %w", err)
-	}
-	trailer, err := gotreesitter.DecodeLargeStateGotosTrailer(br)
-	if err != nil {
-		return nil, fmt.Errorf("decode language blob: %w", err)
-	}
-	if expectsTrailer && len(trailer) == 0 {
-		return nil, fmt.Errorf("decode language blob: envelope requires a non-empty large-state-gotos trailer")
-	}
-	if !expectsTrailer && len(trailer) != 0 {
-		return nil, fmt.Errorf("decode language blob: large-state-gotos trailer requires a versioned envelope")
-	}
-	if trailer != nil {
-		lang.LargeStateGotos = trailer
-	}
-	if err := lang.SetLexerEndStates(endStates); err != nil {
-		return nil, fmt.Errorf("decode language blob: %w", err)
-	}
-	return &lang, nil
+	return (*gotreesitter.Language)(ptr), nil
 }
 
 func repairGeneratedCompatibilitySymbols(lang *gotreesitter.Language) {

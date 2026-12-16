@@ -156,6 +156,7 @@ type LanguageHost struct {
 	EncodeGob             func(host unsafe.Pointer, w io.Writer, stripLargeStateGotos bool) error
 	EncodeFieldsGob       func(f *LanguageFields, w io.Writer) error
 	DecodeGob             func(r io.Reader) (*Language, error)
+	NewHostLanguage       func(f *LanguageFields) *Language
 	HostSizeof            func() int64
 }
 
