@@ -17,5 +17,5 @@ import (
 var vimdocLexExact []byte
 
 func registerVimdocLexExact() {
-	lexexact.Register(lexexact.MustHash("9f21bf69af307369b06999ee9bdd592ec0344d418380d6c5a2476e2c53feb8f8"), vimdocLexExact)
+	lexexact.Register(lexexact.MustHash("f15ead48bc0a4e45ba3430aaa324c0b8f4b213dc6c530527c6d21c0c796cf18c"), vimdocLexExact)
 }

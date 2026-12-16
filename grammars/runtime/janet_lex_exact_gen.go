@@ -17,5 +17,5 @@ import (
 var janetLexExact []byte
 
 func registerJanetLexExact() {
-	lexexact.Register(lexexact.MustHash("f40ad90d44e8ece4328e2e0829515012b0b77bd8920b836a90b11b72ba12d553"), janetLexExact)
+	lexexact.Register(lexexact.MustHash("c61504837e99a7f17379444addd295b54e054e90ed7dc3563214a9df258cc6e9"), janetLexExact)
 }

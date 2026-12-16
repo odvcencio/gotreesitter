@@ -17,5 +17,5 @@ import (
 var norgLexExact []byte
 
 func registerNorgLexExact() {
-	lexexact.Register(lexexact.MustHash("ca19e8fa30d4a1a4873708311fd830e45bb1be4eb9af94eaa35468943dc91eec"), norgLexExact)
+	lexexact.Register(lexexact.MustHash("e8a165f4fd77c4f87c932e8b441102a3474ef632dee47d2674e9f98697e96346"), norgLexExact)
 }

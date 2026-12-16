@@ -17,5 +17,5 @@ import (
 var ledgerLexExact []byte
 
 func registerLedgerLexExact() {
-	lexexact.Register(lexexact.MustHash("3c96fe717d4a4506505d35010c641525056ec6bac8c6d0d3fca1390e3fcee56e"), ledgerLexExact)
+	lexexact.Register(lexexact.MustHash("791c1b37d0efaca646ceb45dfc7a29d256292d25ed7921f0c04ecb4332670623"), ledgerLexExact)
 }

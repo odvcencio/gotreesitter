@@ -76,7 +76,7 @@ func TestSQLScannerSpecAndNativeBlobIdentity(t *testing.T) {
 	if !ok {
 		t.Fatal("native SQL language has no compressed blob identity")
 	}
-	wantBytes, err := hex.DecodeString("d4d01337d43682166bf207692bd7f8a36724422a127fa729baf4f1a50cce2d4a")
+	wantBytes, err := hex.DecodeString("538645defd6b05cecc715f7677b22e391f6dd387d2bd35902523abfba186565d")
 	if err != nil {
 		t.Fatalf("decode SQL blob digest: %v", err)
 	}

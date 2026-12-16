@@ -17,5 +17,5 @@ import (
 var verilogLexExact []byte
 
 func registerVerilogLexExact() {
-	lexexact.Register(lexexact.MustHash("7922ae72cf986543dd5d782d6971652cc3821804d899f699e9a9fbd71a271fb9"), verilogLexExact)
+	lexexact.Register(lexexact.MustHash("682ff05390536f2b592828178ff600291a148835c7a72aa2af8871fb470e2e62"), verilogLexExact)
 }

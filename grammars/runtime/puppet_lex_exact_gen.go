@@ -17,5 +17,5 @@ import (
 var puppetLexExact []byte
 
 func registerPuppetLexExact() {
-	lexexact.Register(lexexact.MustHash("ef31abc13bbee6e9a448636c60b12a46ac8c3f44fe153915a16d9e2c302ae3c0"), puppetLexExact)
+	lexexact.Register(lexexact.MustHash("259e95b8710f43fabe58749b685266ea97f387af68ceeff4aace12d6708e5d7f"), puppetLexExact)
 }

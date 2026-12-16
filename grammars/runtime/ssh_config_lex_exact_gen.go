@@ -17,5 +17,5 @@ import (
 var sshConfigLexExact []byte
 
 func registerSshConfigLexExact() {
-	lexexact.Register(lexexact.MustHash("bdf09ad175a33eee094d04829b8dfae51c03b19d38bd2b5ff03078c6a10d26a6"), sshConfigLexExact)
+	lexexact.Register(lexexact.MustHash("5ea73da96dba4306904bcb5bd2cc59f29102319cc8c581699cfe72f323ed42e7"), sshConfigLexExact)
 }

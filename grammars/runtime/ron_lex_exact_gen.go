@@ -17,5 +17,5 @@ import (
 var ronLexExact []byte
 
 func registerRonLexExact() {
-	lexexact.Register(lexexact.MustHash("5854023c6d90c85630eb86508718433d9bea12932e25a7b1edc12bbe9c2f598a"), ronLexExact)
+	lexexact.Register(lexexact.MustHash("818dcd91ca13b5d5335bafedfa7f5dad2bb7e8b1cb827e07d53d25cb50ad919b"), ronLexExact)
 }

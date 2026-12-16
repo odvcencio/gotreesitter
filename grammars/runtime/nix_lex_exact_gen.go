@@ -17,5 +17,5 @@ import (
 var nixLexExact []byte
 
 func registerNixLexExact() {
-	lexexact.Register(lexexact.MustHash("816f21f1e08de9b8ea10f3fd7cacbb3a7ef21f66fe131ebee5847b8073bd5a7b"), nixLexExact)
+	lexexact.Register(lexexact.MustHash("a67e09e252cfad99ffedb5c207a393f4a1ffb4f2b6a24d6119a0c48aa1b52202"), nixLexExact)
 }

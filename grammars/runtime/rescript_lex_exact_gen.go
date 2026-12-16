@@ -17,5 +17,5 @@ import (
 var rescriptLexExact []byte
 
 func registerRescriptLexExact() {
-	lexexact.Register(lexexact.MustHash("5ed2505a925e2ac9bde16dbb56c67fb2c3e9912a373d5d1b91d9024c732445ad"), rescriptLexExact)
+	lexexact.Register(lexexact.MustHash("cc5241022dcc75e803463293ae37eaaae6cfa4e835f959975793b4491d33c66c"), rescriptLexExact)
 }

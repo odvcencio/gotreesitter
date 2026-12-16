@@ -17,5 +17,5 @@ import (
 var haskellLexExact []byte
 
 func registerHaskellLexExact() {
-	lexexact.Register(lexexact.MustHash("dd171bdcd316aa91fd275a7aeeee5c264e50f7b30dd0844267be295ab10596ee"), haskellLexExact)
+	lexexact.Register(lexexact.MustHash("ca56d8644c6166cc339bab8dc9d18f29413a3e77272df71a85ca83410455a0a9"), haskellLexExact)
 }

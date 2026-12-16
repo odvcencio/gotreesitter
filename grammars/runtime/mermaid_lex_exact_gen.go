@@ -17,5 +17,5 @@ import (
 var mermaidLexExact []byte
 
 func registerMermaidLexExact() {
-	lexexact.Register(lexexact.MustHash("80a42dd9f3361b2b3c0374f8d5967ab15612f2e0a3902a657e666d30bac5f38a"), mermaidLexExact)
+	lexexact.Register(lexexact.MustHash("a0fd20be110cd823bc02dce84c06c54cdf8107810b8fad4d0ba75932073e904f"), mermaidLexExact)
 }

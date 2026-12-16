@@ -17,5 +17,5 @@ import (
 var tlaplusLexExact []byte
 
 func registerTlaplusLexExact() {
-	lexexact.Register(lexexact.MustHash("e8276bf0e8f43e84c1339e480a77b771f61320512997310f90a63117d0eba633"), tlaplusLexExact)
+	lexexact.Register(lexexact.MustHash("e3402e5443a819a3071e4c47f15b4fd1bede6dce09efc82a034ee6c0d1f5534e"), tlaplusLexExact)
 }

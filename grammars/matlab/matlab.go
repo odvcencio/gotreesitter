@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "974b21783221605727dc974e5a0b3fff9ee475cee492c382e0066fbb1372b5c9"
+const BlobSHA256 = "df5968ecf48cecab02283d5a2e68c0f61f471abd9fbb1983dfa8299281e8f075"
 
 func init() {
 	grammarruntime.RegisterMatlabSupport()

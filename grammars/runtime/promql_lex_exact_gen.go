@@ -17,5 +17,5 @@ import (
 var promqlLexExact []byte
 
 func registerPromqlLexExact() {
-	lexexact.Register(lexexact.MustHash("ebb057067f6c1544acd761a6a8fdaf2afe6a74ee9f876e8815780b894d86e1c7"), promqlLexExact)
+	lexexact.Register(lexexact.MustHash("a1f77b09da2103d1fd1634fa5e13b243461de9393274c3808410de920d06640b"), promqlLexExact)
 }

@@ -17,5 +17,5 @@ import (
 var pklLexExact []byte
 
 func registerPklLexExact() {
-	lexexact.Register(lexexact.MustHash("45be1d525d6323fc1ab6ba4b7ff0964bb3fd5255ef6edc7f58679f82999a6c8c"), pklLexExact)
+	lexexact.Register(lexexact.MustHash("362429548a32fef38b43b6985cd6141c38b4a1fea3f0792ab5285ae5700cc404"), pklLexExact)
 }

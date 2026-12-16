@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "12d3458aa3e656b6edf39d1c0203f0b3857ddc4cac78de8158fb69aec47b1408"
+const BlobSHA256 = "5454bc5ec4d9dae85bf75928f6eeaa92d39a470be2a1523661fd230719262f24"
 
 func init() {
 	grammarruntime.RegisterGitignoreSupport()

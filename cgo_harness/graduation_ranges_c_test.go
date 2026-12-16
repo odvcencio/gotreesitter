@@ -330,7 +330,7 @@ func (r *gradRangeTally) note(id, what string) {
 // error-mode sym=73 (st=0) leaves with identical visible trees and structure.
 // No generic core mechanism can match this without reproducing C OOB memory
 // reads (owner Option A approval). Clean trees never invoke this witness.
-const nushellScannerOOBBlob = "2bb6128b7becc1249c10b144f204105efd4ec4d496ce8302fa99a8923110aedf"
+const nushellScannerOOBBlob = "f4c61e2202d9419d9d0b754c37a1356d574d1f5bc5312affb173dec5557e2fc7"
 
 func gradRangeDumpTrees(recMatcher *gradRecordMatcher, tree *g.Tree, cTree *sitter.Tree) (string, string, error) {
 	var gb bytes.Buffer

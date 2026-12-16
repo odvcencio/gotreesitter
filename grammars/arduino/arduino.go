@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "e035894e0df6d87c0bc2826fee1b29142ad3950ef65c90a8415d3783c9cfa06d"
+const BlobSHA256 = "eb987d9471d3ef0cf3deeb3a733b15ca1586b21dc7ac5ef0db8c26b73f1ff1db"
 
 func init() {
 	grammarruntime.RegisterArduinoSupport()

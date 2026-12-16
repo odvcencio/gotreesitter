@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "71e336d673d867c19e3c7f5897b70696e9491cc3ef97932f4b323a98339410a7"
+const BlobSHA256 = "d48505779956185759d3282e1e9516d6a2d8f6fab8ae6065bfe7003505af3bcc"
 
 func init() {
 	grammarruntime.RegisterTmuxSupport()

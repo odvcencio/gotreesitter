@@ -17,5 +17,5 @@ import (
 var powershellLexExact []byte
 
 func registerPowershellLexExact() {
-	lexexact.Register(lexexact.MustHash("bdb564d9c5807338afa79955399b00cb8602bbeccb8ca69a8165bb09c557a35f"), powershellLexExact)
+	lexexact.Register(lexexact.MustHash("9d638330516c4cce3f7f00935c9e609ed9244454c9e5e58572e5541e2ba1154e"), powershellLexExact)
 }

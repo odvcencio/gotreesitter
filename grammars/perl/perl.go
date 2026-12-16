@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "86d67a0890101c16ea75282116915d7fa983272d4c872f404d9fc87ecd3fdea2"
+const BlobSHA256 = "e8482bdaaa05ea506dc12996115be157596ad2d0eb00310a094ea98423dedf89"
 
 func init() {
 	grammarruntime.RegisterPerlSupport()

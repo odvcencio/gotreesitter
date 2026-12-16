@@ -17,5 +17,5 @@ import (
 var elispLexExact []byte
 
 func registerElispLexExact() {
-	lexexact.Register(lexexact.MustHash("ae0b61486de1555253b02504024ab890bb0591b9dcd438a32110520e4c266fdf"), elispLexExact)
+	lexexact.Register(lexexact.MustHash("5873a1d8fe39769d08c98bee0eeded02fb0c5b2fe3d8aa1c3a4ec69519043f6b"), elispLexExact)
 }

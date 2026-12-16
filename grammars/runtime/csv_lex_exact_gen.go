@@ -17,5 +17,5 @@ import (
 var csvLexExact []byte
 
 func registerCsvLexExact() {
-	lexexact.Register(lexexact.MustHash("53912a51bae53b1470e19e8f8e9401e0b0dbde58cd0e83baf2d0105a2ba50bbd"), csvLexExact)
+	lexexact.Register(lexexact.MustHash("772b8e54dd6e2ea528cc585b45b3c4dd5cb7058b204c70f49891d23dec2589a5"), csvLexExact)
 }

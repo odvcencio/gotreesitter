@@ -17,5 +17,5 @@ import (
 var dhallLexExact []byte
 
 func registerDhallLexExact() {
-	lexexact.Register(lexexact.MustHash("76ebba99472c4c05596485a86c831d1b82b5b0c8fff87111eb91acf75a8ca1f1"), dhallLexExact)
+	lexexact.Register(lexexact.MustHash("d5b9e27e9e97abc85942775a3b510aaf5b84b47de7a432159cada87d9830d367"), dhallLexExact)
 }

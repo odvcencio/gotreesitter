@@ -17,5 +17,5 @@ import (
 var hackLexExact []byte
 
 func registerHackLexExact() {
-	lexexact.Register(lexexact.MustHash("fa341d487fa8bc1e175aee8abcb6f7c392833d01a0dd9e83474d58efa37bad56"), hackLexExact)
+	lexexact.Register(lexexact.MustHash("4b3dfee1ab15e3f50a1f36bda5f75575110182b4ce43c393fdbfb3b46866fb34"), hackLexExact)
 }

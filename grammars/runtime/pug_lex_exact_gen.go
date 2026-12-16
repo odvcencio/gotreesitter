@@ -17,5 +17,5 @@ import (
 var pugLexExact []byte
 
 func registerPugLexExact() {
-	lexexact.Register(lexexact.MustHash("ccc50bd5780772ae024d0b4bc3b4d6b8b8274445e705483d2fe582983f6a3f0a"), pugLexExact)
+	lexexact.Register(lexexact.MustHash("04ff1cdb4c4dc4cfd334e2c8b01fa00d2ba4b7e196d5af3c9d258b8135c908a6"), pugLexExact)
 }

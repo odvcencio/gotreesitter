@@ -17,5 +17,5 @@ import (
 var tmuxLexExact []byte
 
 func registerTmuxLexExact() {
-	lexexact.Register(lexexact.MustHash("71e336d673d867c19e3c7f5897b70696e9491cc3ef97932f4b323a98339410a7"), tmuxLexExact)
+	lexexact.Register(lexexact.MustHash("d48505779956185759d3282e1e9516d6a2d8f6fab8ae6065bfe7003505af3bcc"), tmuxLexExact)
 }

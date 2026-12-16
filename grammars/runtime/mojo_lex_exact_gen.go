@@ -17,5 +17,5 @@ import (
 var mojoLexExact []byte
 
 func registerMojoLexExact() {
-	lexexact.Register(lexexact.MustHash("9b26e439590cf8e2d21f7cb725e0dde679159d4fb953becfd313e773f2424524"), mojoLexExact)
+	lexexact.Register(lexexact.MustHash("05882cd6cec06b4e14daad841ed9e0b14652007f7615da57fb50199c83fc595b"), mojoLexExact)
 }

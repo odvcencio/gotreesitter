@@ -17,5 +17,5 @@ import (
 var pemLexExact []byte
 
 func registerPemLexExact() {
-	lexexact.Register(lexexact.MustHash("c703568702a5605fc0fe755783d5f190e0bbfa92aa2a590e2dc80715025d114e"), pemLexExact)
+	lexexact.Register(lexexact.MustHash("afaf4a55f8c21f3f93c467557e5e9ac97cbeb0c5841531eb3273bdac1ae0cbe7"), pemLexExact)
 }

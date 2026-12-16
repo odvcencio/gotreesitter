@@ -17,5 +17,5 @@ import (
 var cssLexExact []byte
 
 func registerCssLexExact() {
-	lexexact.Register(lexexact.MustHash("705680a8e1a304b16e19e2e2604eb947e8725caa9d914e4acd7ec83e4eb713b4"), cssLexExact)
+	lexexact.Register(lexexact.MustHash("9072dac122b172b17289fae89a751ed98ecd07aafb6b1d53714bdf076833bb8e"), cssLexExact)
 }

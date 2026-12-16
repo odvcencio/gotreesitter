@@ -17,5 +17,5 @@ import (
 var todotxtLexExact []byte
 
 func registerTodotxtLexExact() {
-	lexexact.Register(lexexact.MustHash("0e02dd0604261ea628b7bd819e24e566abc96114c48797958fe5dc285c88725b"), todotxtLexExact)
+	lexexact.Register(lexexact.MustHash("2111b370f85f2a936f93656d4e78b2e414106ddef66d7405c959fc121e730dea"), todotxtLexExact)
 }

@@ -17,5 +17,5 @@ import (
 var purescriptLexExact []byte
 
 func registerPurescriptLexExact() {
-	lexexact.Register(lexexact.MustHash("96cd0da0020f2187bc7a791df0d18ef9f9551b268cdb0903604a35e4580d04c2"), purescriptLexExact)
+	lexexact.Register(lexexact.MustHash("7d3ec5d389c4a29823056ad985cb8bdc1062261851974eef8ea8ec1933e4b00d"), purescriptLexExact)
 }

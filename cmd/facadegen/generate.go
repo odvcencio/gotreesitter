@@ -41,52 +41,59 @@ var fileOrder = []string{
 // facade bridge, consumer helpers, or tests, and must NOT be re-exported in
 // package gotreesitter.
 var engineInternalExports = map[string]bool{
-	"BindAdapter":                      true,
-	"BoundTreeInner":                   true,
-	"CollectDescendantsByTypeCore":     true,
-	"CoreChildByFieldID":               true,
-	"CoreChildByFieldName":             true,
-	"CoreNodeText":                     true,
-	"CoreNodeType":                     true,
-	"CoreScanTokenSource":              true,
-	"DirectTreeRoot":                   true,
-	"EngineScannerWrapper":             true,
-	"FirstDescendantByTypeCore":        true,
-	"FirstDescendantTextCore":          true,
-	"HasCoreTreeDirectCheck":           true,
-	"HostExternalScanner":              true,
-	"LanguageFields":                   true,
-	"LanguageHost":                     true,
-	"LastDescendantByTypeCore":         true,
-	"LexModeStart":                     true,
-	"MintCoreScanTokenSource":          true,
-	"NewHighlighterWithApply":          true,
-	"NewLanguage":                      true,
-	"NewOutlinerWithApply":             true,
-	"NewParserPoolWithConfig":          true,
-	"NewQueryWithConfig":               true,
-	"NewTaggerWithApply":               true,
-	"NodeChildAtForParentAPI":          true,
-	"NodeChildCountNoMaterialize":      true,
-	"NodeCoreChain":                    true,
-	"NodeFieldIDAt":                    true,
-	"SameCoreOwnerValue":               true,
-	"ParseConfig":                      true,
-	"ParserPoolConfig":                 true,
-	"PrimeStandaloneGobTypes":          true,
-	"QueryCompileOptions":              true,
-	"RegisterHighlightFragmentWrapper": true,
-	"RegisterLanguageHost":             true,
-	"RegisterMaxDecompressedBlobSize":  true,
-	"RegisterMemoryEnvProviders":       true,
-	"SetParserAmbiguityProfile":        true,
-	"TokenSourceCapabilities":          true,
-	"UnescapePunctuationSymbolName":    true,
-	"UnwrapHostLanguage":               true,
-	"UnwrapHostScanner":                true,
-	"WalkCoreTree":                     true,
-	"WithParserPoolHostLogger":         true,
-	"WrapHostScanner":                  true,
+	"BindAdapter":                        true,
+	"BoundTreeInner":                     true,
+	"CollectDescendantsByTypeCore":       true,
+	"CoreChildByFieldID":                 true,
+	"CoreChildByFieldName":               true,
+	"CoreNodeText":                       true,
+	"CoreNodeType":                       true,
+	"CoreScanTokenSource":                true,
+	"DecodeLanguageBlobContent":          true,
+	"DecodeLanguageBlobV3Payload":        true,
+	"DirectTreeRoot":                     true,
+	"EncodeLanguageBlobV3":               true,
+	"EncodeLanguageBlobV3Payload":        true,
+	"EncodeLanguageBlobV3WithCompressor": true,
+	"EngineScannerWrapper":               true,
+	"FirstDescendantByTypeCore":          true,
+	"FirstDescendantTextCore":            true,
+	"HasCoreTreeDirectCheck":             true,
+	"HostExternalScanner":                true,
+	"LanguageFields":                     true,
+	"LanguageHost":                       true,
+	"LastDescendantByTypeCore":           true,
+	"LexModeStart":                       true,
+	"MintCoreScanTokenSource":            true,
+	"NewHighlighterWithApply":            true,
+	"NewLanguage":                        true,
+	"NewOutlinerWithApply":               true,
+	"NewParserPoolWithConfig":            true,
+	"NewQueryWithConfig":                 true,
+	"NewTaggerWithApply":                 true,
+	"NodeChildAtForParentAPI":            true,
+	"NodeChildCountNoMaterialize":        true,
+	"NodeCoreChain":                      true,
+	"NodeFieldIDAt":                      true,
+	"SameCoreOwnerValue":                 true,
+	"ParseConfig":                        true,
+	"ParserPoolConfig":                   true,
+	"PrimeStandaloneGobTypes":            true,
+	"QueryCompileOptions":                true,
+	"RegisterHighlightFragmentWrapper":   true,
+	"RegisterLanguageHost":               true,
+	"RegisterMaxDecompressedBlobSize":    true,
+	"RegisterMemoryEnvProviders":         true,
+	"SetParserAmbiguityProfile":          true,
+	"TokenSourceCapabilities":            true,
+	"UnescapePunctuationSymbolName":      true,
+	"UnwrapHostLanguage":                 true,
+	"UnwrapHostScanner":                  true,
+	"UnwrapLanguageBlobV3":               true,
+	"WalkCoreTree":                       true,
+	"WithParserPoolHostLogger":           true,
+	"WrapHostScanner":                    true,
+	"WrapLanguageBlobV3":                 true,
 }
 
 // engineInternalMethods are methods on exported engine types that are strictly
@@ -108,11 +115,11 @@ var engineInternalMethods = map[string]bool{
 // internal/engine fails generation closed.
 var symbolFile = map[string]string{
 	// external.go
-	"ExternalScanner":                    "external.go",
-	"ExternalScannerState":               "external.go",
-	"ExternalSymbolResolver":             "external.go",
-	"NewExternalSymbolResolver":          "external.go",
-	"RunExternalScanner":                 "external.go",
+	"ExternalScanner":                     "external.go",
+	"ExternalScannerState":                "external.go",
+	"ExternalSymbolResolver":              "external.go",
+	"NewExternalSymbolResolver":           "external.go",
+	"RunExternalScanner":                  "external.go",
 	"AdaptExternalScannerByExternalOrder": "external.go",
 
 	// language.go
@@ -153,48 +160,48 @@ var symbolFile = map[string]string{
 	"NewLexer":                    "lexer.go",
 
 	// parser_api.go
-	"Parser":                           "parser_api.go",
-	"ParserPool":                       "parser_api.go",
-	"ParserPoolOption":                 "parser_api.go",
-	"ParserLogType":                    "parser_api.go",
-	"ParserLogParse":                   "parser_api.go",
-	"ParserLogLex":                     "parser_api.go",
-	"ParserLogger":                     "parser_api.go",
-	"ParseOption":                      "parser_api.go",
-	"ParseResult":                      "parser_api.go",
-	"ParseRuntime":                     "parser_api.go",
-	"ParseState":                       "parser_api.go",
-	"ParseStopReason":                  "parser_api.go",
-	"ParseStopNone":                    "parser_api.go",
-	"ParseStopAccepted":                "parser_api.go",
-	"ParseStopAcceptedPrefix":          "parser_api.go",
-	"ParseStopCancelled":               "parser_api.go",
-	"ParseStopInvariantViolation":      "parser_api.go",
-	"ParseStopIterationLimit":          "parser_api.go",
-	"ParseStopMemoryBudget":            "parser_api.go",
-	"ParseStopNoStacksAlive":           "parser_api.go",
-	"ParseStopNodeLimit":               "parser_api.go",
-	"ParseStopReuseBudget":             "parser_api.go",
-	"ParseStopStackDepthLimit":         "parser_api.go",
-	"ParseStopTimeout":                 "parser_api.go",
-	"ParseStopTokenSourceEOF":          "parser_api.go",
-	"ParseStoppedEarlyError":           "parser_api.go",
-	"ParseWorkLimits":                  "parser_api.go",
-	"IncrementalParseProfile":          "parser_api.go",
-	"ErrNoLanguage":                    "parser_api.go",
-	"ErrParseStoppedEarly":             "parser_api.go",
-	"ErrNoTokenSourceFactory":          "parser_api.go",
-	"ErrNoTokenSource":                 "parser_api.go",
-	"NewParser":                        "parser_api.go",
-	"NewParserPool":                    "parser_api.go",
-	"WithOldTree":                      "parser_api.go",
-	"WithTokenSource":                  "parser_api.go",
-	"WithProfiling":                    "parser_api.go",
-	"WithParserPoolIncludedRanges":     "parser_api.go",
-	"WithParserPoolLogger":             "parser_api.go",
-	"WithParserPoolMemoryBudgetBytes":  "parser_api.go",
-	"WithParserPoolParseWorkLimits":    "parser_api.go",
-	"WithParserPoolTimeoutMicros":      "parser_api.go",
+	"Parser":                          "parser_api.go",
+	"ParserPool":                      "parser_api.go",
+	"ParserPoolOption":                "parser_api.go",
+	"ParserLogType":                   "parser_api.go",
+	"ParserLogParse":                  "parser_api.go",
+	"ParserLogLex":                    "parser_api.go",
+	"ParserLogger":                    "parser_api.go",
+	"ParseOption":                     "parser_api.go",
+	"ParseResult":                     "parser_api.go",
+	"ParseRuntime":                    "parser_api.go",
+	"ParseState":                      "parser_api.go",
+	"ParseStopReason":                 "parser_api.go",
+	"ParseStopNone":                   "parser_api.go",
+	"ParseStopAccepted":               "parser_api.go",
+	"ParseStopAcceptedPrefix":         "parser_api.go",
+	"ParseStopCancelled":              "parser_api.go",
+	"ParseStopInvariantViolation":     "parser_api.go",
+	"ParseStopIterationLimit":         "parser_api.go",
+	"ParseStopMemoryBudget":           "parser_api.go",
+	"ParseStopNoStacksAlive":          "parser_api.go",
+	"ParseStopNodeLimit":              "parser_api.go",
+	"ParseStopReuseBudget":            "parser_api.go",
+	"ParseStopStackDepthLimit":        "parser_api.go",
+	"ParseStopTimeout":                "parser_api.go",
+	"ParseStopTokenSourceEOF":         "parser_api.go",
+	"ParseStoppedEarlyError":          "parser_api.go",
+	"ParseWorkLimits":                 "parser_api.go",
+	"IncrementalParseProfile":         "parser_api.go",
+	"ErrNoLanguage":                   "parser_api.go",
+	"ErrParseStoppedEarly":            "parser_api.go",
+	"ErrNoTokenSourceFactory":         "parser_api.go",
+	"ErrNoTokenSource":                "parser_api.go",
+	"NewParser":                       "parser_api.go",
+	"NewParserPool":                   "parser_api.go",
+	"WithOldTree":                     "parser_api.go",
+	"WithTokenSource":                 "parser_api.go",
+	"WithProfiling":                   "parser_api.go",
+	"WithParserPoolIncludedRanges":    "parser_api.go",
+	"WithParserPoolLogger":            "parser_api.go",
+	"WithParserPoolMemoryBudgetBytes": "parser_api.go",
+	"WithParserPoolParseWorkLimits":   "parser_api.go",
+	"WithParserPoolTimeoutMicros":     "parser_api.go",
 
 	// tree.go
 	"Tree":                        "tree.go",
@@ -289,21 +296,21 @@ var symbolFile = map[string]string{
 	"WithOutlineOwnerRules":          "highlight.go",
 
 	// load_language.go
-	"LanguageBlobInfo":              "load_language.go",
-	"BlobRuntimeVersion":            "load_language.go",
-	"DefaultBlobGeneratorVersion":   "load_language.go",
-	"MaxDecompressedBlobSize":       "load_language.go",
-	"ErrDecompressedBlobTooLarge":   "load_language.go",
-	"LoadLanguage":                  "load_language.go",
-	"EncodeLanguageBlob":            "load_language.go",
+	"LanguageBlobInfo":                "load_language.go",
+	"BlobRuntimeVersion":              "load_language.go",
+	"DefaultBlobGeneratorVersion":     "load_language.go",
+	"MaxDecompressedBlobSize":         "load_language.go",
+	"ErrDecompressedBlobTooLarge":     "load_language.go",
+	"LoadLanguage":                    "load_language.go",
+	"EncodeLanguageBlob":              "load_language.go",
 	"EncodeLanguageBlobWithGenerator": "load_language.go",
-	"ReadAllGzipWithSizeHint":       "load_language.go",
-	"WrapLanguageBlobEnvelope":      "load_language.go",
-	"UnwrapLanguageBlobEnvelope":    "load_language.go",
-	"WrapLanguageBlobVersionHeader": "load_language.go",
+	"ReadAllGzipWithSizeHint":         "load_language.go",
+	"WrapLanguageBlobEnvelope":        "load_language.go",
+	"UnwrapLanguageBlobEnvelope":      "load_language.go",
+	"WrapLanguageBlobVersionHeader":   "load_language.go",
 	"UnwrapLanguageBlobVersionHeader": "load_language.go",
-	"EncodeLargeStateGotosTrailer":  "load_language.go",
-	"DecodeLargeStateGotosTrailer":  "load_language.go",
+	"EncodeLargeStateGotosTrailer":    "load_language.go",
+	"DecodeLargeStateGotosTrailer":    "load_language.go",
 }
 
 // engineFieldRename maps internal/engine struct field names back to their
@@ -1053,16 +1060,16 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 	b.WriteString("\t\tEncodeGob: encodeHostLanguageGob,\n")
 	b.WriteString("\t\tEncodeFieldsGob: encodeFieldsLanguageGob,\n")
 	b.WriteString("\t\tDecodeGob: decodeHostLanguageGob,\n")
+	b.WriteString("\t\tNewHostLanguage: newHostLanguage,\n")
 	b.WriteString("\t\tHostSizeof: func() int64 { return int64(unsafe.Sizeof(Language{})) },\n")
 	b.WriteString("\t})\n")
 	b.WriteString("}\n\n")
-	// Emit encodeFieldsLanguageGob from LanguageFields reflection via go/types so standalone
-	// *engine.Language values encode with the canonical root gob wire format.
-	b.WriteString("func encodeFieldsLanguageGob(f *engine.LanguageFields, w io.Writer) error {\n")
-	b.WriteString("\tif f == nil {\n\t\tvar nilLang *Language\n\t\treturn gob.NewEncoder(w).Encode(nilLang)\n\t}\n")
+	// Emit languageFromFields / newHostLanguage / encodeFieldsLanguageGob from LanguageFields reflection via go/types.
+	b.WriteString("func languageFromFields(f *engine.LanguageFields) *Language {\n")
+	b.WriteString("\tif f == nil {\n\t\treturn nil\n\t}\n")
 	b.WriteString("\tvar lsg map[uint64]StateID\n")
-	b.WriteString("\tif len(f.LargeStateGotos) > 0 {\n\t\tlsg = make(map[uint64]StateID, len(f.LargeStateGotos))\n\t\tfor k, v := range f.LargeStateGotos {\n\t\t\tlsg[k] = StateID(v)\n\t\t}\n\t}\n")
-	b.WriteString("\tl := &Language{\n")
+	b.WriteString("\tif f.LargeStateGotos != nil {\n\t\tlsg = make(map[uint64]StateID, len(f.LargeStateGotos))\n\t\tfor k, v := range f.LargeStateGotos {\n\t\t\tlsg[k] = StateID(v)\n\t\t}\n\t}\n")
+	b.WriteString("\treturn &Language{\n")
 	var unused bool
 	for i := 0; i < st.NumFields(); i++ {
 		f := st.Field(i)
@@ -1080,11 +1087,17 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 		}
 		conv, err := g.fromEngineExprWithUnsafe("f."+engField, f.Type(), &unused)
 		if err != nil {
-			return fmt.Errorf("encodeFieldsLanguageGob.%s: %w", engField, err)
+			return fmt.Errorf("languageFromFields.%s: %w", engField, err)
 		}
 		fmt.Fprintf(b, "\t\t%s: %s,\n", pubField, conv)
 	}
 	b.WriteString("\t}\n")
+	b.WriteString("}\n\n")
+	b.WriteString("func newHostLanguage(f *engine.LanguageFields) *engine.Language {\n")
+	b.WriteString("\treturn languageFromFields(f).engine()\n")
+	b.WriteString("}\n\n")
+	b.WriteString("func encodeFieldsLanguageGob(f *engine.LanguageFields, w io.Writer) error {\n")
+	b.WriteString("\tl := languageFromFields(f)\n")
 	b.WriteString("\treturn gob.NewEncoder(w).Encode(l)\n")
 	b.WriteString("}\n\n")
 	return nil

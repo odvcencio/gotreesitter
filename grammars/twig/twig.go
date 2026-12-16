@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "e9f7821ba99cb57a1b3c1b3a79848143797fd6846c6009f3489c8a62a221f721"
+const BlobSHA256 = "fe18481ee128e7283ea6a7cb7f5e63984fb8bf37f7fb1230014698e7076b09c0"
 
 func init() {
 	grammarruntime.RegisterTwigSupport()

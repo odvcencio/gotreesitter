@@ -16,7 +16,7 @@ import (
 const (
 	kotlinInterpolatedCallPositiveControlCommit = "a321147042b7374a52570865d6ec44e1771669a4"
 	kotlinInterpolatedCallProducerFixCommit     = "b06804219dc0b27a0804d769a5cc24626568387d"
-	kotlinInterpolatedCallBlobSHA256            = "5c747a3a3f5bd0c5bc7ed0b9bd75438f3105dd15a6002d9d3498eb54795b66cf"
+	kotlinInterpolatedCallBlobSHA256            = "5fadfe468cdeaebbf7f18c044b17c8ff49809b79bc86456df57903fe1033b759"
 	kotlinInterpolatedCallSourceSHA256          = "2ab0943ca4d948edded0764c76ad9a30a923c1b5e8ecfb331b912a9d4aca2df1"
 	kotlinInterpolatedCallDeepDigest            = "1d39bfec6c6290c0b3440ee99ba8b05e4f4c9cc17ff233f950d2c62de73981dd"
 )

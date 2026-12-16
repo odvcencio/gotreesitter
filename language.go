@@ -232,23 +232,23 @@ func init() {
 		EncodeGob:       encodeHostLanguageGob,
 		EncodeFieldsGob: encodeFieldsLanguageGob,
 		DecodeGob:       decodeHostLanguageGob,
+		NewHostLanguage: newHostLanguage,
 		HostSizeof:      func() int64 { return int64(unsafe.Sizeof(Language{})) },
 	})
 }
 
-func encodeFieldsLanguageGob(f *engine.LanguageFields, w io.Writer) error {
+func languageFromFields(f *engine.LanguageFields) *Language {
 	if f == nil {
-		var nilLang *Language
-		return gob.NewEncoder(w).Encode(nilLang)
+		return nil
 	}
 	var lsg map[uint64]StateID
-	if len(f.LargeStateGotos) > 0 {
+	if f.LargeStateGotos != nil {
 		lsg = make(map[uint64]StateID, len(f.LargeStateGotos))
 		for k, v := range f.LargeStateGotos {
 			lsg[k] = StateID(v)
 		}
 	}
-	l := &Language{
+	return &Language{
 		Name:                           f.LanguageName,
 		GeneratedByGrammargen:          f.GeneratedByGrammargen,
 		LanguageVersion:                f.LanguageVersion,
@@ -292,6 +292,14 @@ func encodeFieldsLanguageGob(f *engine.LanguageFields, w io.Writer) error {
 		InitialState:                   StateID(f.InitialState),
 		NonTerminalAliasMap:            sliceCast[[]engine.Symbol, []Symbol](f.NonTerminalAliasMap),
 	}
+}
+
+func newHostLanguage(f *engine.LanguageFields) *engine.Language {
+	return languageFromFields(f).engine()
+}
+
+func encodeFieldsLanguageGob(f *engine.LanguageFields, w io.Writer) error {
+	l := languageFromFields(f)
 	return gob.NewEncoder(w).Encode(l)
 }
 

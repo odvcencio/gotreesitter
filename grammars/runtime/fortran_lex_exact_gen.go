@@ -17,5 +17,5 @@ import (
 var fortranLexExact []byte
 
 func registerFortranLexExact() {
-	lexexact.Register(lexexact.MustHash("0cbdf5c28ea765829bdf95f774cdcd173c031ce83610da9d578ab15a3749443d"), fortranLexExact)
+	lexexact.Register(lexexact.MustHash("1f33085771313c1df3b47293c2592b094e63922f921c55d3a0ed795bdf3cc9c1"), fortranLexExact)
 }

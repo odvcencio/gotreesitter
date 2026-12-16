@@ -17,5 +17,5 @@ import (
 var prismaLexExact []byte
 
 func registerPrismaLexExact() {
-	lexexact.Register(lexexact.MustHash("bb7b343b147928e1fbb39c7a4be64e5e7d6f471b07b2cf14dcdfb615dc666418"), prismaLexExact)
+	lexexact.Register(lexexact.MustHash("d393a771a132ab4a5f60e2d79f5802687598cad8598b4cd51b2908fc864dd7d7"), prismaLexExact)
 }

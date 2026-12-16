@@ -17,5 +17,5 @@ import (
 var godotResourceLexExact []byte
 
 func registerGodotResourceLexExact() {
-	lexexact.Register(lexexact.MustHash("3bb94b65533fc283b797a0eebea7f6918d89526b997c95247826b14ff7ddb01d"), godotResourceLexExact)
+	lexexact.Register(lexexact.MustHash("9def4b82757ddbb373f5a15880e423f9e56bcb4ede61b84c77c0f09385add31f"), godotResourceLexExact)
 }

@@ -17,5 +17,5 @@ import (
 var wgslLexExact []byte
 
 func registerWgslLexExact() {
-	lexexact.Register(lexexact.MustHash("83e129501417760dbe666f96169eb1edecc0671b3ac23e0142ef466748613a22"), wgslLexExact)
+	lexexact.Register(lexexact.MustHash("989ebfd229b8fc0fa5e517e7f1812f5faa9f9d04916337b2f8f1e38b68a277c7"), wgslLexExact)
 }

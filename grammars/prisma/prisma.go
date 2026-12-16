@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "bb7b343b147928e1fbb39c7a4be64e5e7d6f471b07b2cf14dcdfb615dc666418"
+const BlobSHA256 = "d393a771a132ab4a5f60e2d79f5802687598cad8598b4cd51b2908fc864dd7d7"
 
 func init() {
 	grammarruntime.RegisterPrismaSupport()

@@ -17,5 +17,5 @@ import (
 var bashLexExact []byte
 
 func registerBashLexExact() {
-	lexexact.Register(lexexact.MustHash("db45ccde84eae9416e4dbc44b0048bcbc868061139cfa80fdc5e87c6b15d552c"), bashLexExact)
+	lexexact.Register(lexexact.MustHash("9d737db2316afedd629bc9be52c978742021c00456a57e2ebcaa6d2400fe98da"), bashLexExact)
 }

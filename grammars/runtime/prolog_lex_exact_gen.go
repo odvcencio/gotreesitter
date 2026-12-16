@@ -17,5 +17,5 @@ import (
 var prologLexExact []byte
 
 func registerPrologLexExact() {
-	lexexact.Register(lexexact.MustHash("5dcd7dcb47298729bde82fade15aa15a967726a3d61741cabeb37dd072eb3245"), prologLexExact)
+	lexexact.Register(lexexact.MustHash("b60e303d8da0e593738aae6ea0bf6dc86721119723595722ee91a12f3338b53f"), prologLexExact)
 }

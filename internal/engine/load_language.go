@@ -19,62 +19,9 @@ import (
 // pre-compiled grammars — no grammargen import required. It accepts legacy
 // gzip blobs and version-enveloped trailer-bearing blobs.
 func LoadLanguage(data []byte) (*Language, error) {
-	enveloped, blobInfo, err := UnwrapLanguageBlobVersionHeader(data)
+	lang, blobInfo, err := decodeLanguageBlobInner(data)
 	if err != nil {
-		return nil, fmt.Errorf("decode language: %w", err)
-	}
-
-	enveloped, endStates, err := lexrun.UnwrapBuiltinEndStates(enveloped)
-	if err != nil {
-		return nil, fmt.Errorf("decode language: %w", err)
-	}
-	if len(endStates) != 0 && blobInfo.MinRuntimeVersion < lexrun.BuiltinEndBlobRuntimeVersion {
-		return nil, fmt.Errorf("decode language: lexer end metadata requires blob runtime version %d", lexrun.BuiltinEndBlobRuntimeVersion)
-	}
-	compressed, expectsTrailer, err := UnwrapLanguageBlobEnvelope(enveloped)
-	if err != nil {
-		return nil, fmt.Errorf("decode language: %w", err)
-	}
-	gzr, err := gzip.NewReader(bytes.NewReader(compressed))
-	if err != nil {
-		return nil, fmt.Errorf("open gzip: %w", err)
-	}
-	defer gzr.Close()
-
-	raw, err := ReadAllGzipWithSizeHint(gzr, compressed)
-	if err != nil {
-		return nil, fmt.Errorf("read gzip: %w", err)
-	}
-
-	br := bytes.NewReader(raw)
-	var lang *Language
-	if langHost != nil && langHost.DecodeGob != nil {
-		lang, err = langHost.DecodeGob(br)
-		if err != nil {
-			return nil, fmt.Errorf("decode language: %w", err)
-		}
-	} else {
-		var lf LanguageFields
-		if err := gob.NewDecoder(br).Decode(&lf); err != nil {
-			return nil, fmt.Errorf("decode language: %w", err)
-		}
-		lang = NewLanguage(&lf)
-	}
-	trailer, err := DecodeLargeStateGotosTrailer(br)
-	if err != nil {
-		return nil, fmt.Errorf("decode language: %w", err)
-	}
-	if expectsTrailer && len(trailer) == 0 {
-		return nil, fmt.Errorf("decode language: envelope requires a non-empty large-state-gotos trailer")
-	}
-	if !expectsTrailer && len(trailer) != 0 {
-		return nil, fmt.Errorf("decode language: large-state-gotos trailer requires a versioned envelope")
-	}
-	if trailer != nil {
-		lang.setLargeStateGotos(trailer)
-	}
-	if err := lang.SetLexerEndStates(endStates); err != nil {
-		return nil, fmt.Errorf("decode language: %w", err)
+		return nil, err
 	}
 	if err := validateDecodedLanguage(lang); err != nil {
 		return nil, fmt.Errorf("decode language: %w", err)
@@ -85,6 +32,109 @@ func LoadLanguage(data []byte) (*Language, error) {
 	InferGeneratedRepeatAuxMetadata(lang)
 
 	return lang, nil
+}
+
+// DecodeLanguageBlobContent decodes a grammar blob's table content without
+// running load-time validation, per-blob SHA-256 stamping, or repeat-aux inference.
+// It is used by grammargen and repack tooling to assert table-for-table equality
+// across blob encodings.
+func DecodeLanguageBlobContent(data []byte) (*Language, error) {
+	lang, _, err := decodeLanguageBlobInner(data)
+	if err != nil {
+		return nil, err
+	}
+	return lang, nil
+}
+
+func decodeLanguageBlobInner(data []byte) (*Language, LanguageBlobInfo, error) {
+	enveloped, blobInfo, err := UnwrapLanguageBlobVersionHeader(data)
+	if err != nil {
+		return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: %w", err)
+	}
+
+	enveloped, endStates, err := lexrun.UnwrapBuiltinEndStates(enveloped)
+	if err != nil {
+		return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: %w", err)
+	}
+	if len(endStates) != 0 && blobInfo.MinRuntimeVersion < lexrun.BuiltinEndBlobRuntimeVersion {
+		return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: lexer end metadata requires blob runtime version %d", lexrun.BuiltinEndBlobRuntimeVersion)
+	}
+
+	if compressedV3, isV3, err := UnwrapLanguageBlobV3(enveloped); err != nil {
+		return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: %w", err)
+	} else if isV3 {
+		gzr, err := gzip.NewReader(bytes.NewReader(compressedV3))
+		if err != nil {
+			return nil, LanguageBlobInfo{}, fmt.Errorf("open gzip: %w", err)
+		}
+		defer gzr.Close()
+
+		raw, err := ReadAllGzipWithSizeHint(gzr, compressedV3)
+		if err != nil {
+			return nil, LanguageBlobInfo{}, fmt.Errorf("read gzip: %w", err)
+		}
+		lf, err := DecodeLanguageBlobV3Payload(raw)
+		if err != nil {
+			return nil, LanguageBlobInfo{}, fmt.Errorf("decode language v3: %w", err)
+		}
+		var lang *Language
+		if langHost != nil && langHost.NewHostLanguage != nil {
+			lang = langHost.NewHostLanguage(lf)
+		} else {
+			lang = NewLanguage(lf)
+		}
+		if err := lang.SetLexerEndStates(endStates); err != nil {
+			return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: %w", err)
+		}
+		return lang, blobInfo, nil
+	}
+
+	compressed, expectsTrailer, err := UnwrapLanguageBlobEnvelope(enveloped)
+	if err != nil {
+		return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: %w", err)
+	}
+	gzr, err := gzip.NewReader(bytes.NewReader(compressed))
+	if err != nil {
+		return nil, LanguageBlobInfo{}, fmt.Errorf("open gzip: %w", err)
+	}
+	defer gzr.Close()
+
+	raw, err := ReadAllGzipWithSizeHint(gzr, compressed)
+	if err != nil {
+		return nil, LanguageBlobInfo{}, fmt.Errorf("read gzip: %w", err)
+	}
+
+	br := bytes.NewReader(raw)
+	var lang *Language
+	if langHost != nil && langHost.DecodeGob != nil {
+		lang, err = langHost.DecodeGob(br)
+		if err != nil {
+			return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: %w", err)
+		}
+	} else {
+		var lf LanguageFields
+		if err := gob.NewDecoder(br).Decode(&lf); err != nil {
+			return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: %w", err)
+		}
+		lang = NewLanguage(&lf)
+	}
+	trailer, err := DecodeLargeStateGotosTrailer(br)
+	if err != nil {
+		return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: %w", err)
+	}
+	if expectsTrailer && len(trailer) == 0 {
+		return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: envelope requires a non-empty large-state-gotos trailer")
+	}
+	if !expectsTrailer && len(trailer) != 0 {
+		return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: large-state-gotos trailer requires a versioned envelope")
+	}
+	if trailer != nil {
+		lang.setLargeStateGotos(trailer)
+	}
+	if err := lang.SetLexerEndStates(endStates); err != nil {
+		return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: %w", err)
+	}
+	return lang, blobInfo, nil
 }
 
 // MaxDecompressedBlobSize is the hard ceiling ReadAllGzipWithSizeHint (and

@@ -17,5 +17,5 @@ import (
 var solidityLexExact []byte
 
 func registerSolidityLexExact() {
-	lexexact.Register(lexexact.MustHash("a4d1e75c7e534a3a56f06781aa74cf4aa29bba40affe65f0b06c748761f74a4e"), solidityLexExact)
+	lexexact.Register(lexexact.MustHash("0ca7034acec793cba061f6412c12d877d87b71f63fd8ae876eea959496c8551a"), solidityLexExact)
 }
