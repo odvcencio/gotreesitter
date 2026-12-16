@@ -17,5 +17,5 @@ import (
 var markdownInlineLexExact []byte
 
 func registerMarkdownInlineLexExact() {
-	lexexact.Register(lexexact.MustHash("d879e7edc1ec18955f3c6dd54d1bd13675c0c3e6ab784da5270f1c734bd7b52c"), markdownInlineLexExact)
+	lexexact.Register(lexexact.MustHash("ed98b8942fef611033176ff14eb28cf0a8c11bc08f42aeeca2a10a221a2024b6"), markdownInlineLexExact)
 }

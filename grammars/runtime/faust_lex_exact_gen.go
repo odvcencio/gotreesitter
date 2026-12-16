@@ -17,5 +17,5 @@ import (
 var faustLexExact []byte
 
 func registerFaustLexExact() {
-	lexexact.Register(lexexact.MustHash("f62fa8713794b6114682346dbf89814a59fecc466d99e79f6d55d5612b436fbd"), faustLexExact)
+	lexexact.Register(lexexact.MustHash("0d418940878b4eea5f8ef620da0d1de37dde9e0a183eb16a7a6ef11310b58769"), faustLexExact)
 }

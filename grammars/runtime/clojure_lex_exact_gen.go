@@ -17,5 +17,5 @@ import (
 var clojureLexExact []byte
 
 func registerClojureLexExact() {
-	lexexact.Register(lexexact.MustHash("6de9f936e72539b1fc870a8f3d7850a03f28a352661f1204d89612aa604dde65"), clojureLexExact)
+	lexexact.Register(lexexact.MustHash("19d0d1ffd552d3497f9a58b5d261c8f7dc5cacb463fa17133455e9d701b9f256"), clojureLexExact)
 }

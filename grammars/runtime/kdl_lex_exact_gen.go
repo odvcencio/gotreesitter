@@ -17,5 +17,5 @@ import (
 var kdlLexExact []byte
 
 func registerKdlLexExact() {
-	lexexact.Register(lexexact.MustHash("234f22f42c7a81d0007d297ab2c4b675ce40de0bc11ff7ecadc0bf317309c8f0"), kdlLexExact)
+	lexexact.Register(lexexact.MustHash("26d44e72c626f804178d7d508157bc2c5c3eee8c6a2b7031173e9d6407b66f70"), kdlLexExact)
 }

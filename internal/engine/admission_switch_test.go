@@ -1451,7 +1451,7 @@ func ccoreCopyLanguage(l *gts.Language) *gts.Language {
 func TestCcoreJSONEndOfInputFlagCannotBeToldApart(t *testing.T) {
 	lang := ccoreRouteLang(t, "json")
 	sha, ok := lang.GrammarBlobSHA256()
-	if !ok || fmt.Sprintf("%x", sha) != "eedc306970bfc5ef804869886aefa2e69b913fe0ab9d2b1e04c4ea86e11927df" {
+	if !ok || fmt.Sprintf("%x", sha) != "b0042c10b896447400a3f7190909f899adb23b8a369c1ad5f9fc104f61865d73" {
 		t.Fatalf("unexpected JSON blob: %x, present=%t", sha, ok)
 	}
 	unflagged := ccoreCopyLanguage(lang)

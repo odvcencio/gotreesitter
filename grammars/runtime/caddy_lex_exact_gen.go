@@ -17,5 +17,5 @@ import (
 var caddyLexExact []byte
 
 func registerCaddyLexExact() {
-	lexexact.Register(lexexact.MustHash("2cd48245f473be928132a2ae3a1ea4ebd0bf0c36b44c4986cc39e98d6932177a"), caddyLexExact)
+	lexexact.Register(lexexact.MustHash("00a8823b84b2d6a2172a5472ac708ad42ff900280e21d2cfcc913bfba329048b"), caddyLexExact)
 }

@@ -17,5 +17,5 @@ import (
 var foamLexExact []byte
 
 func registerFoamLexExact() {
-	lexexact.Register(lexexact.MustHash("1bd76f603e9f60c7fadf9de2909106df0c30a0ad0228440441572106d4694af4"), foamLexExact)
+	lexexact.Register(lexexact.MustHash("7ca5e4cf3d6fb166c48b40a5e9148c786433a0e803bac51f1f59461446cdf736"), foamLexExact)
 }

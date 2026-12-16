@@ -17,5 +17,5 @@ import (
 var cudaLexExact []byte
 
 func registerCudaLexExact() {
-	lexexact.Register(lexexact.MustHash("cb0b32a7d19d8b02c644b112d1aa0faea00b85d34f268dfadb906cadb665bfc0"), cudaLexExact)
+	lexexact.Register(lexexact.MustHash("9406f80672eff806605986896ca7926ccafee98a23415a253d72c26c9821ee43"), cudaLexExact)
 }

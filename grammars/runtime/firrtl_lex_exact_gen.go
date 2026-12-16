@@ -17,5 +17,5 @@ import (
 var firrtlLexExact []byte
 
 func registerFirrtlLexExact() {
-	lexexact.Register(lexexact.MustHash("b089d6dd6e7704a1a5979be0714e4af28388162ddbd6d3cbd37a78b983c35607"), firrtlLexExact)
+	lexexact.Register(lexexact.MustHash("e349d98939795917784b31f112d6c483486c79f3434c7a0d2f75eedf4555647e"), firrtlLexExact)
 }

@@ -17,5 +17,5 @@ import (
 var phpLexExact []byte
 
 func registerPhpLexExact() {
-	lexexact.Register(lexexact.MustHash("169a4f2400f4ec39a834c977518c1fc69aab383fa209e92d6bda2be9f2002b15"), phpLexExact)
+	lexexact.Register(lexexact.MustHash("f4e4679e4a1345cd97fae3cbf0052845c98c969cfa428c28598f047e5e15287a"), phpLexExact)
 }

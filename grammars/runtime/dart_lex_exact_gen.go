@@ -17,5 +17,5 @@ import (
 var dartLexExact []byte
 
 func registerDartLexExact() {
-	lexexact.Register(lexexact.MustHash("be52e3751203c8163833bce7a59d1fa9c8119c8997bc10f418394e2914f0a3da"), dartLexExact)
+	lexexact.Register(lexexact.MustHash("a62dd7ffd77bff4fc97ef43540bb9c073f873e3e71dad25efff7c5005cd24728"), dartLexExact)
 }

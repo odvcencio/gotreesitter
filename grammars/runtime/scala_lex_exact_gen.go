@@ -17,5 +17,5 @@ import (
 var scalaLexExact []byte
 
 func registerScalaLexExact() {
-	lexexact.Register(lexexact.MustHash("1ccec3e2ea4751b10196c81d534d6a79395b8e7e6384a6ca02dc53018f10286b"), scalaLexExact)
+	lexexact.Register(lexexact.MustHash("b12a3d4c0eab86cd1922ad2b68b1aca39b968ade8f64cbde0abfa4ca9e862fa3"), scalaLexExact)
 }

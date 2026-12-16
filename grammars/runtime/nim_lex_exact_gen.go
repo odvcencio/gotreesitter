@@ -17,5 +17,5 @@ import (
 var nimLexExact []byte
 
 func registerNimLexExact() {
-	lexexact.Register(lexexact.MustHash("c063cf1c26e49c2dfc8f655f4bc8a07e2874b64656463dad2f1d97047ba1ab77"), nimLexExact)
+	lexexact.Register(lexexact.MustHash("7ac328949a879564736c048ccb564c15c7c275ba59687f63a081bebb05412a08"), nimLexExact)
 }

@@ -17,5 +17,5 @@ import (
 var devicetreeLexExact []byte
 
 func registerDevicetreeLexExact() {
-	lexexact.Register(lexexact.MustHash("cadd08e87af6b30afdd38a1183b96f7bc3b6fbd20893d072eb422c0af4235aa1"), devicetreeLexExact)
+	lexexact.Register(lexexact.MustHash("18590bbd84052b379125a23cce333a085b039986604a1a8e06f691670da37b6a"), devicetreeLexExact)
 }

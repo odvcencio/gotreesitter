@@ -17,5 +17,5 @@ import (
 var mesonLexExact []byte
 
 func registerMesonLexExact() {
-	lexexact.Register(lexexact.MustHash("4423302bd127e3f47ac3d79ab64678c01e7bef8aa4878d2cdeb55f53ed758a90"), mesonLexExact)
+	lexexact.Register(lexexact.MustHash("2b0cb9226cfd5572896992d2947851b6ebb4b7e641a4a88eabcc38af1470a9ce"), mesonLexExact)
 }

@@ -17,5 +17,5 @@ import (
 var tclLexExact []byte
 
 func registerTclLexExact() {
-	lexexact.Register(lexexact.MustHash("069f3a69ab7be6e205fddb949e8cfd17eb6a2d776d29121dd73b8869067fad4e"), tclLexExact)
+	lexexact.Register(lexexact.MustHash("98a3966348cd5b3158f2bc05e4f9ceed2be66369209985db60c57567a2e43605"), tclLexExact)
 }

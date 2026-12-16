@@ -17,5 +17,5 @@ import (
 var odinLexExact []byte
 
 func registerOdinLexExact() {
-	lexexact.Register(lexexact.MustHash("233723daafca53df9a5d872324a099a10c7bf641968759377862014383d6a777"), odinLexExact)
+	lexexact.Register(lexexact.MustHash("5f7bd643b875c11f5578d8fc1f000f804754200564b9e5adda682ac9cea0b217"), odinLexExact)
 }

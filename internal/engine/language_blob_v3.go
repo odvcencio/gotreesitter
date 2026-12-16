@@ -293,10 +293,6 @@ func (r *v3Reader) fail(format string, args ...any) {
 	}
 }
 
-func (r *v3Reader) rem() int {
-	return len(r.data) - r.pos
-}
-
 func (r *v3Reader) u() uint64 {
 	if r.err != nil {
 		return 0
@@ -835,9 +831,6 @@ func decodeParseTableP2V3(sr *v3Reader) ([][]uint16, error) {
 		}
 	}
 	if nonNilRows > 0 && width > 0 {
-		if width > maxSaneLanguageTableCount && nonNilRows > 0 {
-			return nil, fmt.Errorf("parse_table P2: width %d too large", width)
-		}
 		for i := 0; i < nonNilRows; i++ {
 			if !sr.reserve(width, 2) {
 				return nil, sr.err

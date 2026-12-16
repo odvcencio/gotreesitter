@@ -17,5 +17,5 @@ import (
 var javaLexExact []byte
 
 func registerJavaLexExact() {
-	lexexact.Register(lexexact.MustHash("612196e6bfb32385257a5092e03716a8100c044a9eada0f42725a2671425724c"), javaLexExact)
+	lexexact.Register(lexexact.MustHash("b67dcbb69f12fa2437796a0c5ddea3c1c684ef983b5f47a15bd05fe32a2216e7"), javaLexExact)
 }

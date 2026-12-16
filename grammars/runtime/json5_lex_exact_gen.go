@@ -17,5 +17,5 @@ import (
 var json5LexExact []byte
 
 func registerJson5LexExact() {
-	lexexact.Register(lexexact.MustHash("458270c3f4a5387bddd3da871ba23b78704177d2c0e3b4ff030f20a9c65f3bb1"), json5LexExact)
+	lexexact.Register(lexexact.MustHash("4c161456fb5dad392ea863c2f2b9e8a267bcc9786cc55d653a3afbac78c8c6b5"), json5LexExact)
 }

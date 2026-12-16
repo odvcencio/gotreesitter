@@ -328,9 +328,9 @@ func TestUnwrapAndDecodeV3RejectsMalformedInputs(t *testing.T) {
 		t.Fatalf("legacy gzip incorrectly identified as v3: isV3=%v err=%v", isV3, err)
 	}
 	for name, blob := range map[string][]byte{
-		"truncated":       []byte("GTSV3\x00"),
-		"bad version":     []byte("GTSV3\x00\x00\x02\x1f\x8b"),
-		"non-gzip body":   []byte("GTSV3\x00\x00\x01notgzip"),
+		"truncated":     []byte("GTSV3\x00"),
+		"bad version":   []byte("GTSV3\x00\x00\x02\x1f\x8b"),
+		"non-gzip body": []byte("GTSV3\x00\x00\x01notgzip"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, isV3, err := UnwrapLanguageBlobV3(blob); !isV3 || err == nil {

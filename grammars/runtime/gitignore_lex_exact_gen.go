@@ -17,5 +17,5 @@ import (
 var gitignoreLexExact []byte
 
 func registerGitignoreLexExact() {
-	lexexact.Register(lexexact.MustHash("12d3458aa3e656b6edf39d1c0203f0b3857ddc4cac78de8158fb69aec47b1408"), gitignoreLexExact)
+	lexexact.Register(lexexact.MustHash("5454bc5ec4d9dae85bf75928f6eeaa92d39a470be2a1523661fd230719262f24"), gitignoreLexExact)
 }

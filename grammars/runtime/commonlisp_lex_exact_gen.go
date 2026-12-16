@@ -17,5 +17,5 @@ import (
 var commonlispLexExact []byte
 
 func registerCommonlispLexExact() {
-	lexexact.Register(lexexact.MustHash("8c154f577c038f0fbcef65e261f555d36896a11b190e77ef18fbf530116d65c9"), commonlispLexExact)
+	lexexact.Register(lexexact.MustHash("aae9ac12832f80bfa1d6a0be408d3482494b36d2c73c695ef4d9c1972b5a46e5"), commonlispLexExact)
 }

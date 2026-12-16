@@ -17,5 +17,5 @@ import (
 var objcLexExact []byte
 
 func registerObjcLexExact() {
-	lexexact.Register(lexexact.MustHash("9da8192d494f9642214eb07be8df62a85035189072661c6d4a5e380180f5cc77"), objcLexExact)
+	lexexact.Register(lexexact.MustHash("d5213789b38c2ac38f1cf4ddc90b14cae9969947a692e7fd718f05f5c59e340d"), objcLexExact)
 }

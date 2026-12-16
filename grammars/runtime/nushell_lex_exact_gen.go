@@ -17,5 +17,5 @@ import (
 var nushellLexExact []byte
 
 func registerNushellLexExact() {
-	lexexact.Register(lexexact.MustHash("2bb6128b7becc1249c10b144f204105efd4ec4d496ce8302fa99a8923110aedf"), nushellLexExact)
+	lexexact.Register(lexexact.MustHash("f4c61e2202d9419d9d0b754c37a1356d574d1f5bc5312affb173dec5557e2fc7"), nushellLexExact)
 }

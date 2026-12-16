@@ -17,5 +17,5 @@ import (
 var kotlinLexExact []byte
 
 func registerKotlinLexExact() {
-	lexexact.Register(lexexact.MustHash("5c747a3a3f5bd0c5bc7ed0b9bd75438f3105dd15a6002d9d3498eb54795b66cf"), kotlinLexExact)
+	lexexact.Register(lexexact.MustHash("5fadfe468cdeaebbf7f18c044b17c8ff49809b79bc86456df57903fe1033b759"), kotlinLexExact)
 }

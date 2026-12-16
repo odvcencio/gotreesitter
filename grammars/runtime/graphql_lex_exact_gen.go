@@ -17,5 +17,5 @@ import (
 var graphqlLexExact []byte
 
 func registerGraphqlLexExact() {
-	lexexact.Register(lexexact.MustHash("6a85faf09f28504252a598d5c428aa5d853dc9359e25b83696ac4f631db895b8"), graphqlLexExact)
+	lexexact.Register(lexexact.MustHash("6bc22724e1fbdc9fcd92cc8b24b53bffcb4430fdc6d2053e304b861e36b05ffe"), graphqlLexExact)
 }

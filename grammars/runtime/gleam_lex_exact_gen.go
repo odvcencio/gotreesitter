@@ -17,5 +17,5 @@ import (
 var gleamLexExact []byte
 
 func registerGleamLexExact() {
-	lexexact.Register(lexexact.MustHash("6b3a364617076d3e47efb46d13f937d30b5395303795b79c146e7aa7f369526d"), gleamLexExact)
+	lexexact.Register(lexexact.MustHash("03c9fc73bf46d29ca4a47a489203ad49560fdd1a425eb239e099cd2611b03dc6"), gleamLexExact)
 }

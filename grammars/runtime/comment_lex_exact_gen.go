@@ -17,5 +17,5 @@ import (
 var commentLexExact []byte
 
 func registerCommentLexExact() {
-	lexexact.Register(lexexact.MustHash("461da7771c150270fe8ec60904da655a451c2069816b639537eb5b4333f3ab64"), commentLexExact)
+	lexexact.Register(lexexact.MustHash("cbf1a50db3a4fad60205a7cd60825cc112b4b32fa0860351890f700abacf1412"), commentLexExact)
 }

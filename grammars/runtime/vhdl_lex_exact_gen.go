@@ -17,5 +17,5 @@ import (
 var vhdlLexExact []byte
 
 func registerVhdlLexExact() {
-	lexexact.Register(lexexact.MustHash("cfeb29c4d71df521bde9ad725f13a1edd33a61f2eaafec00bca036a45172df32"), vhdlLexExact)
+	lexexact.Register(lexexact.MustHash("95d1e1d30e68671d5c6701f4d2c53f034909c86a0aaba1c0613f2190a2d67e9e"), vhdlLexExact)
 }

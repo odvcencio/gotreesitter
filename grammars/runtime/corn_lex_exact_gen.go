@@ -17,5 +17,5 @@ import (
 var cornLexExact []byte
 
 func registerCornLexExact() {
-	lexexact.Register(lexexact.MustHash("0dce18253e17ca7b88782f2556ae3fe37e50868edad523396d0323db8756afaf"), cornLexExact)
+	lexexact.Register(lexexact.MustHash("2f989852d69416561f7ae2ffaeb4b4249def06c9c951f6688e3644cde66ee50d"), cornLexExact)
 }

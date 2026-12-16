@@ -17,5 +17,5 @@ import (
 var kconfigLexExact []byte
 
 func registerKconfigLexExact() {
-	lexexact.Register(lexexact.MustHash("029eb46a0f5685d215af61c06d8bf0e373abd2c53d1abfc1c7a557ac899aacc7"), kconfigLexExact)
+	lexexact.Register(lexexact.MustHash("d0ed56067246f262457c71c91fdcea36c5fae23f13566f243d5559650f517729"), kconfigLexExact)
 }

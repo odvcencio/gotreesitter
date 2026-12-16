@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "ef13a4f1d69b58459cf4e9992dc507835004c192ad156eacfcebc00cf7561132"
+const BlobSHA256 = "8b3b416ef077e6047c8bc8dadb66891fa10cf603b3b5142900a7623737f0322d"
 
 func init() {
 	grammarruntime.RegisterTealSupport()

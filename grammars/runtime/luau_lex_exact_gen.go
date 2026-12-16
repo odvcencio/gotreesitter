@@ -17,5 +17,5 @@ import (
 var luauLexExact []byte
 
 func registerLuauLexExact() {
-	lexexact.Register(lexexact.MustHash("98e202c73620023150042172a81b90c40a27811a8af9ba83e376f1ce3440f24a"), luauLexExact)
+	lexexact.Register(lexexact.MustHash("0f5b439b6b700847c47650f6e95da2c2c4a3ac72e6d5dcbdf085ece0ed267440"), luauLexExact)
 }

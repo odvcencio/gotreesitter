@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "0421af29cb0fef43c3b3ce1424e36ac665920ac5b2d3bb51e0fdc832f260e70e"
+const BlobSHA256 = "137c3253380e686a03a19f62ff5f931641c83c4c9d1e0f19aa6b1de19078e506"
 
 func init() {
 	grammarruntime.RegisterDockerfileSupport()

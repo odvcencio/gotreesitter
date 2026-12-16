@@ -11,7 +11,7 @@ import (
 )
 
 // BlobSHA256 identifies the packaged grammar artifact.
-const BlobSHA256 = "bdb564d9c5807338afa79955399b00cb8602bbeccb8ca69a8165bb09c557a35f"
+const BlobSHA256 = "9d638330516c4cce3f7f00935c9e609ed9244454c9e5e58572e5541e2ba1154e"
 
 func init() {
 	grammarruntime.RegisterPowershellSupport()

@@ -17,5 +17,5 @@ import (
 var embeddedTemplateLexExact []byte
 
 func registerEmbeddedTemplateLexExact() {
-	lexexact.Register(lexexact.MustHash("be1a131dda871d6897c6e4044579bfd42f5e34292fe4e1718fe932f8e10bbf27"), embeddedTemplateLexExact)
+	lexexact.Register(lexexact.MustHash("d2287e24f8ba911851d94095a10b2357e5d6cf60887637c8eb350de887934cdb"), embeddedTemplateLexExact)
 }
