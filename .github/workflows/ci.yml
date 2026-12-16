@@ -2667,6 +2667,7 @@ jobs:
             "overlay-incremental-fresh-witness|TestCcoreIncrementalFreshWitnessMatchesC|cgo treesitter_c_parity gts_ccore_test_certify"
             "overlay-padding-edits|TestCcoreRouteOverlayPaddingEditsMatchC|cgo treesitter_c_parity gts_ccore_test_certify"
             "progress-has-error|TestCcoreProgressHasErrorMatchesC|cgo treesitter_c_parity gts_ccore_test_certify"
+            "admission-split-js-2079|TestAdmissionSplitJS2079MatchesPinnedC|cgo treesitter_c_parity"
           )
           for entry in "${witnesses[@]}"; do
             IFS='|' read -r label test tags <<<"$entry"

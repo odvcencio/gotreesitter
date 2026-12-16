@@ -266,12 +266,9 @@ func totalNoEditMallocsWindowsCounted(warmup, windows, runsPerWindow int, f func
 	if first == 0 {
 		return 0, measuredCalls
 	}
-	if first > 1 {
-		return first, measuredCalls
-	}
-	// Exactly one stray allocation: tolerate it only if a repeat of
-	// the full measurement is clean, which a recurring allocation
-	// (at any period that lands in the repeated total) is not.
+	// Tolerate non-recurring runtime/finalizer/GC strays when a full repeat
+	// of the measurement reads zero (#2094 Option 1); any recurring allocation
+	// (at any period <= total) lands in the repeat too and fails.
 	repeat := measure()
 	measuredCalls += total
 	if repeat != 0 {
@@ -341,6 +338,17 @@ func TestNoEditAllocationAccounting(t *testing.T) {
 	}); n != 0 {
 		t.Fatalf("helper-goroutine allocation in measured calls measured %d mallocs, want 0", n)
 	}
+	// Multiple non-recurring stray allocations in the first measurement
+	// also pass if the repeat is clean (#2094 Option 1).
+	twoStrayCalls := 0
+	if n, measured := totalNoEditMallocsWindowsCounted(5, 3, 20, func() {
+		twoStrayCalls++
+		if twoStrayCalls == 6 || twoStrayCalls == 7 {
+			noEditAllocSink = make([]byte, 64)
+		}
+	}); n != 0 || measured != 120 {
+		t.Fatalf("two-stray one-time path: mallocs=%d measuredCalls=%d, want mallocs=0 measuredCalls=120", n, measured)
+	}
 	// A period longer than one window (100) but shorter than the whole
 	// measurement (300) must not hide: with a 3,000-call warm-up the
 	// measured calls are 3,001-3,300, allocating at 3,150 and 3,300.
@@ -379,10 +387,9 @@ func TestNoEditAllocationAccounting(t *testing.T) {
 }
 
 // TestTotalNoEditMallocsWindowsCountedRepeatPath pins the counted
-// accounting: when the first measurement reads exactly one stray
-// allocation and the repeat also allocates, the summed mallocs span
-// two full measurements, so measuredCalls must report both (120,
-// not 60). The non-repeat path reports a single measurement (60).
+// accounting: when the first measurement allocates (even more than once)
+// and the repeat also allocates, the summed mallocs span two full
+// measurements, so measuredCalls must report both (120, not 60).
 func TestTotalNoEditMallocsWindowsCountedRepeatPath(t *testing.T) {
 	repeatCalls := 0
 	mallocs, measuredCalls := totalNoEditMallocsWindowsCounted(5, 3, 20, func() {
@@ -394,11 +401,21 @@ func TestTotalNoEditMallocsWindowsCountedRepeatPath(t *testing.T) {
 	if mallocs != 2 || measuredCalls != 120 {
 		t.Fatalf("repeat path: mallocs=%d measuredCalls=%d, want mallocs=2 measuredCalls=120", mallocs, measuredCalls)
 	}
+	twoEachCalls := 0
+	mallocs, measuredCalls = totalNoEditMallocsWindowsCounted(5, 3, 20, func() {
+		twoEachCalls++
+		if twoEachCalls == 6 || twoEachCalls == 7 || twoEachCalls == 66 || twoEachCalls == 67 {
+			noEditAllocSink = make([]byte, 64)
+		}
+	})
+	if mallocs != 4 || measuredCalls != 120 {
+		t.Fatalf("two-each repeat path: mallocs=%d measuredCalls=%d, want mallocs=4 measuredCalls=120", mallocs, measuredCalls)
+	}
 	mallocs, measuredCalls = totalNoEditMallocsWindowsCounted(5, 3, 20, func() {
 		noEditAllocSink = make([]byte, 64)
 	})
-	if mallocs != 60 || measuredCalls != 60 {
-		t.Fatalf("every-call path: mallocs=%d measuredCalls=%d, want mallocs=60 measuredCalls=60", mallocs, measuredCalls)
+	if mallocs != 120 || measuredCalls != 120 {
+		t.Fatalf("every-call path: mallocs=%d measuredCalls=%d, want mallocs=120 measuredCalls=120", mallocs, measuredCalls)
 	}
 }
 

@@ -1,0 +1,11 @@
+{
+  "witnesses": [
+    {
+      "id": "js-issue2079-error-split",
+      "language": "javascript",
+      "source": "fu%#X17c,,xX20270X()%{X0027710012}\nconst AA= () =>ZB2%0020",
+      "edited_source": "fu0%#X17c,,xX20270X()%{X0027710012}\nconst AA= () =>ZB2%0020",
+      "replay_test": "TestAdmissionSplitJS2079MatchesPinnedC"
+    }
+  ]
+}
