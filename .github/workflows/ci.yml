@@ -390,7 +390,7 @@ jobs:
     needs: exhaustive_parity_scope
     if: needs.exhaustive_parity_scope.outputs.run_code_ci == 'true'
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.GTS_ISOLATED_RUNNER_LABELS != '' && fromJSON(vars.GTS_ISOLATED_RUNNER_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 5
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -398,17 +398,17 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: bash .github/scripts/prepare_runner.sh
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          cache: ${{ runner.environment != 'self-hosted' }}
-          go-version-file: go.mod
+      - uses: ./.github/actions/restore-admission-harness
+
+      - name: Verify admission seeds through the live pinned C worker
+        run: bash cgo_harness/docker/run_admission_fuzz.sh FuzzAdmissionRouteEquality seeds
 
       - name: Route-equality bounded live fuzzing, 45s (advisory)
         # Keep this non-blocking until clean-cache, per-language soaks bound
         # the workload and reproduce or retire the reported Haskell residual.
         run: |
           set +e
-          GOMAXPROCS=1 go test ./roottest/admission -run '^$' -fuzz '^FuzzAdmissionRouteEquality$' -fuzztime=45s
+          GOMAXPROCS=1 bash cgo_harness/docker/run_admission_fuzz.sh FuzzAdmissionRouteEquality 45s
           status=$?
           set -e
 
@@ -417,7 +417,7 @@ jobs:
             {
               echo "### Admission Route-Equality Live Fuzzing"
               echo
-              echo "\`go test ./roottest/admission -run '^\$' -fuzz FuzzAdmissionRouteEquality -fuzztime=45s\` exited with status \`${status}\`."
+              echo "\`bash cgo_harness/docker/run_admission_fuzz.sh FuzzAdmissionRouteEquality 45s\` exited with status \`${status}\`."
               echo
               echo "This step is informational until clean-cache, per-language promotion soaks complete."
             } >> "$GITHUB_STEP_SUMMARY"
@@ -2668,6 +2668,11 @@ jobs:
             "overlay-padding-edits|TestCcoreRouteOverlayPaddingEditsMatchC|cgo treesitter_c_parity gts_ccore_test_certify"
             "progress-has-error|TestCcoreProgressHasErrorMatchesC|cgo treesitter_c_parity gts_ccore_test_certify"
             "admission-split-js-2079|TestAdmissionSplitJS2079MatchesPinnedC|cgo treesitter_c_parity"
+            "admission-split-js-2079-sequence|TestAdmissionSplitJS2079SequenceMatchesPinnedC|cgo treesitter_c_parity"
+            "admission-split-js-2079-operator|TestAdmissionSplitJS2079OperatorMatchesPinnedC|cgo treesitter_c_parity"
+            "admission-split-swift-call|TestAdmissionSplitSwiftCallMatchesPinnedC|cgo treesitter_c_parity"
+            "admission-split-python-tuple|TestAdmissionSplitPythonTupleMatchesPinnedC|cgo treesitter_c_parity"
+            "admission-split-live|TestAdmissionLiveSplitMatchesPinnedC|cgo treesitter_c_parity"
           )
           for entry in "${witnesses[@]}"; do
             IFS='|' read -r label test tags <<<"$entry"
