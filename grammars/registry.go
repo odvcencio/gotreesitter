@@ -188,6 +188,12 @@ func syncStandaloneExtensions() {
 // slices, before it is stored; entries obtained earlier keep the old
 // registration.
 func Register(entry LangEntry) {
+	registerEntry(entry, nil, false)
+}
+
+// registerEntry publishes a language and, for extension registrations, its
+// replacement alias set together under registryMu.
+func registerEntry(entry LangEntry, aliases []string, replaceAliases bool) {
 	if !builtinRegistryBusy.Load() {
 		ensureBuiltinLanguagesRegistered()
 	}
@@ -224,6 +230,9 @@ func Register(entry LangEntry) {
 		registryGeneration++
 	}
 	entry.gen = registryGeneration
+	if replaceAliases {
+		replaceExtensionAliasesLocked(entry.Name, aliases)
+	}
 	// A replacement entry takes effect immediately (see Register's
 	// contract), so drop any cached outline-owner rules and any cached
 	// inferred tags query for this name: they were gated against the
@@ -263,6 +272,20 @@ func Register(entry LangEntry) {
 	extIndex = nil
 }
 
+func replaceExtensionAliasesLocked(name string, aliases []string) {
+	for alias, owner := range extensionAliases {
+		if owner == name {
+			delete(extensionAliases, alias)
+		}
+	}
+	nameKey := normalizeLinguistKey(name)
+	for _, alias := range aliases {
+		if key := normalizeLinguistKey(alias); key != "" && key != nameKey {
+			extensionAliases[key] = name
+		}
+	}
+}
+
 // RegisterExtension registers a grammar extension with the language registry.
 // This enables file detection, fence highlighting, tags, and LSP support. The
 // callback runs lazily on first access. Its result and error are cached.
@@ -293,7 +316,9 @@ type ExtensionEntry struct {
 }
 
 // RegisterExtension registers a grammar extension for file detection and
-// markdown code fence highlighting.
+// markdown code fence highlighting. Re-registering an extension replaces
+// only its currently owned aliases. Aliases claimed later by another grammar
+// remain with that newer owner. Aliases are normalized case-insensitively.
 func RegisterExtension(ext ExtensionEntry) {
 	grammarSource := ext.GrammarSource
 	if grammarSource == "" {
@@ -317,7 +342,7 @@ func RegisterExtension(ext ExtensionEntry) {
 		return cached
 	}
 
-	Register(LangEntry{
+	registerEntry(LangEntry{
 		Name:              ext.Name,
 		Extensions:        ext.Extensions,
 		Language:          loader,
@@ -325,19 +350,7 @@ func RegisterExtension(ext ExtensionEntry) {
 		HighlightQuery:    ext.HighlightQuery,
 		InheritHighlights: ext.InheritHighlights,
 		TagsQuery:         ext.TagsQuery,
-	})
-
-	// Register aliases for markdown fence resolution under the write lock so
-	// readers in DetectLanguageByName see a consistent extensionAliases state.
-	if len(ext.Aliases) > 0 {
-		registryMu.Lock()
-		for _, alias := range ext.Aliases {
-			if alias != ext.Name {
-				extensionAliases[alias] = ext.Name
-			}
-		}
-		registryMu.Unlock()
-	}
+	}, ext.Aliases, true)
 }
 
 // extensionAliases maps markdown fence aliases to canonical names.
