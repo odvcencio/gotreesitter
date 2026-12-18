@@ -104,6 +104,13 @@ class RequireTestPassesTest(unittest.TestCase):
             "--json", content, [f"{PKG}:TestFoo", f"{PKG}:TestBar"], "TestBar"
         )
 
+    def test_json_explicit_subtest_name_is_not_top_level(self):
+        content = json_passes("Parent", "Parent/sub")
+        self.assert_passes("--json", content, [f"{PKG}:Parent"])
+        self.assert_missing(
+            "--json", content, [f"{PKG}:Parent/sub"], "Parent/sub"
+        )
+
     def test_json_unreadable_file(self):
         self.assert_missing(
             "--json", None, [f"{PKG}:TestFoo"], "TestFoo"
@@ -138,6 +145,11 @@ class RequireTestPassesTest(unittest.TestCase):
             + "    --- PASS: TestBar (0.00s)\n"
         )
         self.assert_missing("--text", content, ["TestFoo", "TestBar"], "TestBar")
+
+    def test_text_explicit_subtest_name_is_not_top_level(self):
+        content = text_passes("Parent") + "--- PASS: Parent/sub (0.00s)\n"
+        self.assert_passes("--text", content, ["Parent"])
+        self.assert_missing("--text", content, ["Parent/sub"], "Parent/sub")
 
     def test_text_unreadable_file(self):
         self.assert_missing("--text", None, ["TestFoo"], "TestFoo")
