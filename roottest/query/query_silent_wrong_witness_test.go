@@ -18,41 +18,25 @@ package query_test
 //     own tree, so that is a parser-layer concern, out of query-engine scope.
 //     Locked below with passing regression witnesses.
 //
-//   D3 (supertype patterns): SILENT-WRONG, unfixable in query-engine scope.
-//     A bare supertype pattern such as "(_expression)" returns zero matches.
-//     Upstream matches every node that occupies a supertype POSITION (query.c
-//     sets step->supertype_symbol and filters with the node's in-context
-//     supertypes from ts_tree_cursor_current_status, which walks the hidden
-//     supertype wrapper chain up to the first visible ancestor). The Go tree
-//     collapses hidden supertype wrappers and keeps no in-context supertype
-//     data, and upstream also rejects impossible supertype/field combinations
-//     at compile time via parse-table analysis. A plain symbol-set expansion
-//     over-matches (it captures a function name identifier and a body block,
-//     which upstream never does). A correct fix needs hidden-node
-//     materialization or parse-table analysis in the parser/tree layer, which
-//     is out of scope here. Skipped witness below.
+//   D3 (supertype patterns): CORRECT. The unqualified "(_expression)" query
+//     captures "_" and "1" in the assignment example. A left-field-restricted
+//     supertype query captures "a". Locked below with passing witnesses.
 //
 //   D4 (MISSING node patterns): CORRECT. (MISSING), (MISSING kind) and
 //     alternations that mix a MISSING branch with a named branch all match
 //     upstream. Locked below with a passing regression witness (see also
 //     query_c_parity_fixes_test.go).
 //
-//   D5 (quantified captures): SILENT-WRONG, unfixable safely in query scope.
-//     A leading zero-or-more capture that precedes a required step drops the
-//     zero-repetition completion. Upstream (query.c streaming state machine,
-//     ts_query_cursor__advance) forks a state that lets the "*" match zero and
-//     the following step consume the first child; the Go matcher enumerates
-//     child combinations with a greedy early return and never emits that
-//     branch. Matching upstream exactly requires porting the tree-sitter query
-//     state machine (a large core-matcher rewrite with high regression risk),
-//     so a targeted patch cannot reproduce the exact fork set. Skipped witness
-//     below.
+//   D5 (quantified captures): CORRECT. The leading zero-or-more capture in
+//     the JavaScript array example emits both zero and nonzero matches, as
+//     asserted below. Locked below with a passing witness.
 //
 //   D8 (#is? local predicate): CORRECT. #is? / #is-not? are inert property
 //     predicates and never filter matches, matching upstream. Locked below
 //     with a passing regression witness (see also query_c_parity_fixes_test.go).
 
 import (
+	"reflect"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -135,29 +119,22 @@ func TestWitnessD1DescendantByteRangeMatchesOracle(t *testing.T) {
 	}
 }
 
-// --- D3: supertype patterns (SILENT-WRONG, unfixable in query scope) --------
+// --- D3: supertype patterns -------------------------------------------------
 
 func TestWitnessD3SupertypePatternMatchesSubtypesInPosition(t *testing.T) {
-	t.Skip("D3 supertype context is unfixable in query-engine scope: correct " +
-		"matching needs the node's in-context supertypes (the hidden supertype " +
-		"wrapper chain), which the collapsed Go tree does not retain, plus " +
-		"parse-table analysis for impossible-pattern rejection. Both live in " +
-		"the parser/tree layer, out of scope for query*.go. Tracking: query " +
-		"silent-wrong tranche D3.")
-
 	goLang := grammars.GoLanguage()
 
 	// Oracle (C runtime): "(_expression)" matches every node that sits in a
 	// supertype position. For "func f() { _ = 1 }" that is the assignment
 	// operands "_" and "1" -- NOT the function name identifier "f".
 	got := swRangeMatches(t, goLang, "package main\nfunc f() { _ = 1 }\n", `(_expression) @e`, false, 0, 0)
-	if len(got) != 2 {
-		t.Fatalf("(_expression): got %d matches, want 2 (C oracle: \"_\" and \"1\")", len(got))
+	if !reflect.DeepEqual(got, [][]string{{"_"}, {"1"}}) {
+		t.Fatalf("(_expression): got %v, want [[\"_\"], [\"1\"]] (C oracle)", got)
 	}
 
 	// Oracle: a field-restricted supertype matches the operand in that field.
 	got = swRangeMatches(t, goLang, "package main\nfunc f() { _ = a + b }\n", `(binary_expression left: (_expression) @l)`, false, 0, 0)
-	if len(got) != 1 || got[0][0] != "a" {
+	if !reflect.DeepEqual(got, [][]string{{"a"}}) {
 		t.Fatalf("binary left (_expression): got %v, want [[\"a\"]] (C oracle)", got)
 	}
 }
@@ -193,30 +170,18 @@ func TestWitnessD4MissingAlternationMatchesOracle(t *testing.T) {
 	}
 }
 
-// --- D5: quantified captures (SILENT-WRONG, unfixable safely in query scope) -
+// --- D5: quantified captures -----------------------------------------------
 
 func TestWitnessD5LeadingStarEmitsZeroRepetitionMatch(t *testing.T) {
-	t.Skip("D5 quantified-capture fork set is unfixable safely in query scope: " +
-		"upstream's streaming query state machine forks a zero-repetition " +
-		"branch that the Go combination-enumeration matcher (greedy early " +
-		"return) never emits. Reproducing the exact fork set requires porting " +
-		"the tree-sitter query state machine, a large core-matcher rewrite " +
-		"with high regression risk. Tracking: query silent-wrong tranche D5.")
-
 	jsLang := grammars.JavascriptLanguage()
 
 	// Oracle (C runtime) for "[a, b]" with
 	// "(array (identifier)* @items (identifier) @last)": two matches --
-	//   1. "*" matches zero, @last = "a";
-	//   2. @items = ["a"], @last = "b".
-	// The Go matcher currently emits only match 2 (drops the zero-repetition
-	// completion).
+	//   1. "*" matches zero, @last = "a" (captures ["a"]);
+	//   2. @items = ["a"], @last = "b" (captures ["a", "b"]).
 	got := swRangeMatches(t, jsLang, "const v = [a, b];\n", `(array (identifier)* @items (identifier) @last)`, false, 0, 0)
-	if len(got) != 2 {
-		t.Fatalf("leading-star array: got %d matches, want 2 (C oracle emits the zero-repetition @last=\"a\" match)", len(got))
-	}
-	if len(got[0]) != 1 || got[0][0] != "a" {
-		t.Fatalf("first match: got %v, want [[\"a\"]] (zero-repetition completion, C oracle)", got[0])
+	if !reflect.DeepEqual(got, [][]string{{"a"}, {"a", "b"}}) {
+		t.Fatalf("leading-star array: got %v, want [[\"a\"], [\"a\", \"b\"]] (C oracle)", got)
 	}
 }
 
@@ -224,25 +189,16 @@ func TestWitnessD5LeadingStarEmitsZeroRepetitionMatch(t *testing.T) {
 
 func TestWitnessD8IsPredicateInertMatchesOracle(t *testing.T) {
 	goLang := grammars.GoLanguage()
-	src := "package main\nvar count = 1\n"
+	src := "package main\nvar count = total\n"
 
-	// Oracle (C runtime): #is? is inert metadata, so the identifier "count" is
-	// still captured.
+	// Pinned C returns both identifiers for either property predicate.
+	want := [][]string{{"count"}, {"total"}}
 	for _, q := range []string{
 		`((identifier) @id (#is? local))`,
 		`((identifier) @id (#is-not? local))`,
 	} {
-		got := swRangeMatches(t, goLang, src, q, false, 0, 0)
-		var sawCount bool
-		for _, caps := range got {
-			for _, c := range caps {
-				if c == "count" {
-					sawCount = true
-				}
-			}
-		}
-		if !sawCount {
-			t.Fatalf("query %q: expected \"count\" to be captured (C oracle: #is? never filters)", q)
+		if got := swRangeMatches(t, goLang, src, q, false, 0, 0); !reflect.DeepEqual(got, want) {
+			t.Fatalf("query %q: got %v, want %v", q, got, want)
 		}
 	}
 }
