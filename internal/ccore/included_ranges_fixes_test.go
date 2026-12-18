@@ -77,6 +77,47 @@ func zeroKeywordTables(kwStates []LexDFAState) *Tables {
 	return t
 }
 
+func TestParseWithIncludedScanEmptyRangesMatchWholeSource(t *testing.T) {
+	tbl := zeroKeywordTables([]LexDFAState{{AcceptEOF: true, Default: -1, EOF: -1}})
+	p, err := NewParser(Config{Tables: tbl})
+	if err != nil {
+		t.Fatalf("NewParser: %v", err)
+	}
+	src := []byte("doc")
+
+	whole, stop := p.Parse(src)
+	if whole == nil || stop != "" {
+		t.Fatalf("Parse(whole source): tree=%v stop=%q", whole, stop)
+	}
+	var want bytes.Buffer
+	_, rows := p.Records(whole, &want)
+	whole.Release()
+	if rows == 0 || want.Len() == 0 {
+		t.Fatal("whole-source control produced no subtree records")
+	}
+
+	for _, tc := range []struct {
+		name   string
+		ranges []Range
+	}{
+		{name: "nil ranges", ranges: nil},
+		{name: "non-nil empty ranges", ranges: []Range{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tree, stop := p.ParseWithIncludedScan(src, nil, tc.ranges, NewTableScan(tbl, src))
+			if tree == nil || stop != "" {
+				t.Fatalf("ParseWithIncludedScan: tree=%v stop=%q", tree, stop)
+			}
+			var got bytes.Buffer
+			p.Records(tree, &got)
+			tree.Release()
+			if !bytes.Equal(got.Bytes(), want.Bytes()) {
+				t.Fatalf("records differ from whole-source Parse:\n got:\n%s\nwant:\n%s", got.String(), want.String())
+			}
+		})
+	}
+}
+
 func TestZeroKeywordCaptureAcceptEnd(t *testing.T) {
 	// C/parser.c:653-670 sets is_keyword to the return value of ts_lex_keywords,
 	// including when it executes ACCEPT_TOKEN(ts_builtin_sym_end) (symbol 0).
@@ -358,10 +399,11 @@ func checkUTF8BoundaryEOFRecords(dump string, clean bool) error {
 	if err != nil {
 		return err
 	}
-	mode := "recovery"
+	mode, eofByte := "recovery", 6 // "a " followed by the four-byte rune
 	if clean {
-		mode = "clean"
+		mode, eofByte = "clean", 5 // "a" followed by the same rune
 	}
+	leafEnd := 0
 	var extTotal, extOK, builtinTotal, builtinOK int
 	rootCount, rootCost, rootPadBytes, rootSizeBytes := 0, 0, 0, 0
 	wordTotal, wordOK := 0, 0
@@ -395,6 +437,13 @@ func checkUTF8BoundaryEOFRecords(dump string, clean bool) error {
 				return fmt.Errorf("record %q: %w", rec.line, err)
 			}
 			rootPadBytes, rootSizeBytes = pad[0], size[0]
+		}
+		// Records are in tree order. Only leaves advance the input.
+		if n == 0 {
+			leafEnd += pad[0] + size[0]
+			if (sym == 2 || sym == 0) && leafEnd != eofByte {
+				return fmt.Errorf("%s EOF symbol %d at byte %d, want %d", mode, sym, leafEnd, eofByte)
+			}
 		}
 		switch sym {
 		case 2:
@@ -518,11 +567,11 @@ func TestIncludedRangeUTF8BoundaryLookaheadReset(t *testing.T) {
 			}
 			return strings.Join(kept, "\n") + "\n"
 		}
-		alteredLookahead := func(dump string) string {
+		alterExternalEOF := func(dump, old, replacement string) string {
 			lines := strings.Split(strings.TrimSuffix(dump, "\n"), "\n")
 			for i, line := range lines {
 				if strings.Contains(line, "sym=2 ") {
-					lines[i] = strings.Replace(line, "la=1 ", "la=2 ", 1)
+					lines[i] = strings.Replace(line, old, replacement, 1)
 					break
 				}
 			}
@@ -532,7 +581,8 @@ func TestIncludedRangeUTF8BoundaryLookaheadReset(t *testing.T) {
 			{"missing_external_eof", dropLine(cleanDump, "sym=2 ")},
 			{"missing_builtin_eof", dropLine(cleanDump, "sym=0 ")},
 			{"empty", ""},
-			{"altered_lookahead", alteredLookahead(cleanDump)},
+			{"altered_lookahead", alterExternalEOF(cleanDump, "la=1 ", "la=2 ")},
+			{"wrong_eof_position", alterExternalEOF(cleanDump, "pad=0,0,0 ", "pad=1,0,1 ")},
 		} {
 			if err := checkUTF8BoundaryEOFRecords(tc.dump, true); err == nil {
 				t.Fatalf("negative control %s accepted by the EOF coverage helper, want rejection\ndump:\n%s", tc.name, tc.dump)
@@ -582,23 +632,23 @@ func TestResetIncludedCursorBehavior(t *testing.T) {
 			c.advance(c.lookahead())
 		}
 		p.setIncludedCursor(c)
-		if c.pos.bytes != 6 || c.index != 1 {
-			t.Fatalf("after advancing split rune: pos=%d idx=%d, want pos=6 idx=1", c.pos.bytes, c.index)
+		if c.pos != (Length{bytes: 6, col: 6}) || c.index != 1 {
+			t.Fatalf("after advancing split rune: pos=%+v idx=%d, want pos=6 idx=1", c.pos, c.index)
 		}
 		// Reset to same byte offset keeps pos=6 (no-op per C/lexer.c:425).
-		same := p.resetIncludedCursor(Length{bytes: 6, col: 6})
-		if same.pos.bytes != 6 || same.index != 1 || !same.eof() {
-			t.Fatalf("same-byte reset moved cursor: pos=%d idx=%d eof=%v", same.pos.bytes, same.index, same.eof())
+		same := p.resetIncludedCursor(Length{bytes: 6, row: 1, col: 0})
+		if same.pos != c.pos || same.index != 1 || !same.eof() {
+			t.Fatalf("same-byte reset moved cursor: pos=%+v idx=%d eof=%v", same.pos, same.index, same.eof())
 		}
 		// Reset to a different byte offset (e.g. jump to EndByte=3) calls goto and clamps at EOF.
 		jumped := p.resetIncludedCursor(Length{bytes: 3, col: 3})
-		if jumped.pos.bytes != 3 || jumped.index != 1 || !jumped.eof() {
-			t.Fatalf("jump reset at EndByte: pos=%d idx=%d eof=%v, want pos=3 idx=1 eof=true", jumped.pos.bytes, jumped.index, jumped.eof())
+		if jumped.pos != (Length{bytes: 3, col: 3}) || jumped.index != 1 || !jumped.eof() {
+			t.Fatalf("jump reset at EndByte: pos=%+v idx=%d eof=%v, want pos=3 idx=1 eof=true", jumped.pos, jumped.index, jumped.eof())
 		}
 		// Subsequent reset back to 6 jumps from 3 != 6 and clamps at last.EndByte=3.
 		clamped := p.resetIncludedCursor(Length{bytes: 6, col: 6})
-		if clamped.pos.bytes != 3 || clamped.index != 1 || !clamped.eof() {
-			t.Fatalf("clamped jump reset: pos=%d idx=%d eof=%v, want pos=3 idx=1 eof=true", clamped.pos.bytes, clamped.index, clamped.eof())
+		if clamped.pos != (Length{bytes: 3, col: 3}) || clamped.index != 1 || !clamped.eof() {
+			t.Fatalf("clamped jump reset: pos=%+v idx=%d eof=%v, want pos=3 idx=1 eof=true", clamped.pos, clamped.index, clamped.eof())
 		}
 	})
 }
