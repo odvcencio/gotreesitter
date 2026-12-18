@@ -29,12 +29,14 @@ import argparse
 import base64
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 
 LABEL = "fuzz-nightly"
 TITLE_PREFIX = "fuzz-nightly:"
+MODULE_PATH = "github.com/odvcencio/gotreesitter"
 MARKER_RE = re.compile(r"<!-- fuzz-nightly target=(\S+) green=(\d+) -->")
 MAX_FILE = 16 * 1024
 MAX_TOTAL = 48 * 1024
@@ -48,6 +50,15 @@ def title_for(target):
 
 def marker(target, green):
     return f"<!-- fuzz-nightly target={target} green={green} -->"
+
+
+def update_green_body(body, target, green):
+    body = MARKER_RE.sub(marker(target, green), body, count=1)
+    # A failure log or input can contain the same line as the generated header.
+    header, separator, rest = body.partition("\nReproduce (copy")
+    header = re.sub(r"(?m)^- Green nights since last failure: \d+(?=\r?$)",
+                    f"- Green nights since last failure: {green}", header, count=1)
+    return header + separator + rest
 
 
 def classify(log, exit_code):
@@ -64,17 +75,24 @@ def failure_message(log):
     return "\n".join(lines[start : max(end, start) + 1][:60])
 
 
-def find_crasher(path):
-    """go test prints the path relative to the package directory."""
-    if os.path.isfile(path):
-        return path
-    suffix = os.sep + os.path.normpath(path)
-    for root, dirs, names in os.walk("."):
-        dirs[:] = [d for d in dirs if d != ".git"]
-        for n in names:
-            full = os.path.join(root, n)
-            if full.endswith(suffix):
-                return full
+def find_crasher(path, package, target):
+    """Go reports crashers relative to the package under test."""
+    if package == MODULE_PATH:
+        package = "."
+    elif package.startswith(MODULE_PATH + "/"):
+        package = package[len(MODULE_PATH) + 1:]
+    elif package != "." and not package.startswith("./"):
+        return None
+
+    directory = Path(package)
+    relative = Path(path)
+    if directory.is_absolute() or ".." in directory.parts:
+        return None
+    if len(relative.parts) != 4 or relative.parts[:3] != ("testdata", "fuzz", target):
+        return None
+    candidate = directory / relative
+    if candidate.is_file() and candidate.resolve().is_relative_to(directory.resolve()):
+        return str(candidate)
     return None
 
 
@@ -82,7 +100,7 @@ def cmd_collect(a):
     log = open(a.log, errors="replace").read() if os.path.exists(a.log) else ""
     files = []
     for m in CRASH_RE.finditer(log):
-        path = find_crasher(m.group(1))
+        path = find_crasher(m.group(1), a.package, a.target)
         if path is None:
             continue
         raw = open(path, "rb").read()
@@ -129,9 +147,11 @@ def render_body(r, green, sha, run_url):
     name = r["target"]
     repro = f"go test -run='^$' -fuzz='^{name}$' -fuzztime=30s {r['package']}"
     replay = f"go test -run='^{name}$' {r['package']}"
-    if r["package"] == "github.com/odvcencio/gotreesitter/roottest/admission" and name in (
-        "FuzzAdmissionRouteEquality", "FuzzJavaScriptAdmissionRouteEquality",
-    ):
+    if (r["package"], name) in {
+        (f"{MODULE_PATH}/roottest/admission", "FuzzAdmissionRouteEquality"),
+        (f"{MODULE_PATH}/roottest/admission", "FuzzJavaScriptAdmissionRouteEquality"),
+        (f"{MODULE_PATH}/roottest/parse", "FuzzTokenInvariantTypeScriptNumericFreshParity"),
+    }:
         runner = f"bash cgo_harness/docker/run_admission_fuzz.sh {name}"
         replay = f"{runner} seeds"
         repro = f"{runner} 30s"
@@ -167,12 +187,14 @@ class Gh:
 
     def open_issues(self):
         if self.dry:
-            return json.load(open(self.issues_json)) if self.issues_json else []
+            issues = json.load(open(self.issues_json)) if self.issues_json else []
+            return [issue for issue in issues if "pull_request" not in issue]
         out = subprocess.run(
-            ["gh", "issue", "list", "--repo", self.repo, "--state", "open", "--label", LABEL,
-             "--limit", "500", "--json", "number,title,body"],
+            ["gh", "api", "--paginate", "--slurp",
+             f"repos/{self.repo}/issues?state=open&labels={LABEL}&per_page=100"],
             text=True, check=True, capture_output=True).stdout
-        return json.loads(out)
+        pages = json.loads(out)
+        return [issue for page in pages for issue in page if "pull_request" not in issue]
 
     def ensure_label(self):
         if self.dry:
@@ -189,13 +211,13 @@ def cmd_sync(a):
     for issue in gh.open_issues():
         m = MARKER_RE.search(issue.get("body") or "")
         if m and issue["title"].startswith(TITLE_PREFIX):
-            existing[m.group(1)] = (issue["number"], int(m.group(2)))
+            existing[m.group(1)] = (issue["number"], int(m.group(2)), issue["body"])
     if a.discovered_json:
         discovered = {f"{t['package']}#{t['target']}" for t in json.loads(a.discovered_json)}
         if not discovered:
             print("discovered target list is empty, not closing issues for removed targets", file=sys.stderr)
         else:
-            for target, (number, _) in sorted(existing.items(), key=lambda kv: kv[1][0]):
+            for target, (number, _, _) in sorted(existing.items(), key=lambda kv: kv[1][0]):
                 if target in discovered:
                     continue
                 print(f"{target}: no longer discovered, close #{number}")
@@ -225,8 +247,10 @@ def cmd_sync(a):
                     gh.run("issue", "comment", str(cur[0]), "--body-file", "-",
                            stdin=f"Failed again. Run: {a.run_url} (commit {a.sha}). Green streak reset to 0.")
             elif r["outcome"] == "pass" and cur is not None:
-                green = cur[1] + 1
-                number, _ = cur
+                number, previous, body = cur
+                green = previous + 1
+                body = update_green_body(body, target, green)
+                gh.run("issue", "edit", str(number), "--body-file", "-", stdin=body)
                 if green >= a.close_after:
                     print(f"{target}: green {green}/{a.close_after}, close #{number}")
                     gh.run("issue", "comment", str(number), "--body-file", "-",
@@ -234,12 +258,6 @@ def cmd_sync(a):
                     gh.run("issue", "close", str(number), "--reason", "completed")
                 else:
                     print(f"{target}: green {green}/{a.close_after}, comment on #{number}")
-                    old = next(i for i in gh.open_issues() if i["number"] == number) if not a.dry_run else None
-                    body = (old["body"] if old else "")
-                    if a.dry_run:
-                        body = marker(target, cur[1])
-                    body = MARKER_RE.sub(marker(target, green), body, count=1)
-                    gh.run("issue", "edit", str(number), "--body-file", "-", stdin=body)
                     gh.run("issue", "comment", str(number), "--body-file", "-",
                            stdin=f"Passed ({a.run_url}). Green nights: {green} of {a.close_after} needed to close.")
             else:
@@ -247,6 +265,16 @@ def cmd_sync(a):
         except subprocess.CalledProcessError as e:
             print(f"{r['package']}#{r['target']}: gh failed: {(e.stderr or '').strip()}", file=sys.stderr)
     return 0  # gh errors are logged above; the red fuzz leg already fails the run
+
+
+def positive_int(value):
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
 
 
 def main():
@@ -264,7 +292,7 @@ def main():
     s.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     s.add_argument("--sha", default=os.environ.get("GITHUB_SHA", ""))
     s.add_argument("--run-url", default="")
-    s.add_argument("--close-after", type=int, default=3)
+    s.add_argument("--close-after", type=positive_int, default=3)
     s.add_argument("--discovered-json", default="",
                    help="JSON list of {package, target} that the run discovered; closes issues for other targets")
     s.add_argument("--dry-run", action="store_true")

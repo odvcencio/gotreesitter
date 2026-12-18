@@ -111,13 +111,12 @@ def main(argv=None):
         top_level = {key for key in passed if "/" not in key[1]}
         for name in args.names:
             package, sep, test = name.rpartition(":")
-            if not sep or not package or not test or (package, test) not in passed:
+            if not sep or not package or not test or (package, test) not in top_level:
                 missing.append(name)
     else:
-        top_level = text_passed(lines)
+        top_level = {name for name in text_passed(lines) if "/" not in name}
         for name in args.names:
-            pattern = r"^--- PASS: " + re.escape(name) + r" \("
-            if not any(re.match(pattern, line) for line in lines):
+            if name not in top_level:
                 missing.append(name)
 
     for name in missing:
