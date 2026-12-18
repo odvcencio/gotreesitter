@@ -129,6 +129,12 @@ def render_body(r, green, sha, run_url):
     name = r["target"]
     repro = f"go test -run='^$' -fuzz='^{name}$' -fuzztime=30s {r['package']}"
     replay = f"go test -run='^{name}$' {r['package']}"
+    if r["package"] == "github.com/odvcencio/gotreesitter/roottest/admission" and name in (
+        "FuzzAdmissionRouteEquality", "FuzzJavaScriptAdmissionRouteEquality",
+    ):
+        runner = f"bash cgo_harness/docker/run_admission_fuzz.sh {name}"
+        replay = f"{runner} seeds"
+        repro = f"{runner} 30s"
     return (
         f"{marker(target, green)}\n"
         f"Fuzz target `{target}` failed in the nightly run.\n\n"

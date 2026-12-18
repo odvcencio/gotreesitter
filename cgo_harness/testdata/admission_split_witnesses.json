@@ -6,6 +6,34 @@
       "source": "fu%#X17c,,xX20270X()%{X0027710012}\nconst AA= () =>ZB2%0020",
       "edited_source": "fu0%#X17c,,xX20270X()%{X0027710012}\nconst AA= () =>ZB2%0020",
       "replay_test": "TestAdmissionSplitJS2079MatchesPinnedC"
+    },
+    {
+      "id": "js-issue2079-d12ba56bc6bd394e",
+      "language": "javascript",
+      "source": "7%),71%{}\n0",
+      "edited_source": "07%),71%{}\n0",
+      "replay_test": "TestAdmissionSplitJS2079SequenceMatchesPinnedC"
+    },
+    {
+      "id": "js-issue2079-ed2ddbccad41466f",
+      "language": "javascript",
+      "source": "8%77+()%{B2}\nconst A",
+      "edited_source": "08%77+()%{B2}\nconst A",
+      "replay_test": "TestAdmissionSplitJS2079OperatorMatchesPinnedC"
+    },
+    {
+      "id": "swift-call-2d2632a6f1e90b03",
+      "language": "swift",
+      "source": "00A8A00109()Z{ 00X0070000}.0",
+      "edited_source": "00A8A001009()Z{ 00X0070000}.0",
+      "replay_test": "TestAdmissionSplitSwiftCallMatchesPinnedC"
+    },
+    {
+      "id": "python-tuple-d53a7b624213ccd4",
+      "language": "python",
+      "source": "7%),71%{}\n0",
+      "edited_source": "07%),71%{}\n0",
+      "replay_test": "TestAdmissionSplitPythonTupleMatchesPinnedC"
     }
   ]
 }

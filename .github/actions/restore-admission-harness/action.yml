@@ -1,0 +1,19 @@
+name: Restore the admission fuzzing harness
+description: Load the parity image cached by CI before the runner verifies its recipe.
+runs:
+  using: composite
+  steps:
+    - id: recipe
+      shell: bash
+      run: echo "digest=$(bash cgo_harness/docker/run_parity_in_docker.sh --print-recipe-digest)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ${{ runner.temp }}/cgo-harness-image.tar.zst
+        key: cgo-harness-image-${{ steps.recipe.outputs.digest }}-
+        restore-keys: cgo-harness-image-${{ steps.recipe.outputs.digest }}-
+    - shell: bash
+      run: |
+        archive="$RUNNER_TEMP/cgo-harness-image.tar.zst"
+        if [[ -f "$archive" ]]; then
+          zstd -dc "$archive" | docker load || echo "Image load failed. The runner will check the local image and rebuild if needed."
+        fi
