@@ -172,6 +172,7 @@ export class Client {
 }
 
 export function executablePath(): string;
+/** On a nonzero batch exit, the rejection error includes any partial raw stdout collected. */
 export function queryBatch(
   sources: string[],
   options: { language: string; query: string; signal?: AbortSignal; executable?: string },
