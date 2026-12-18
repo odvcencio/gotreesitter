@@ -11,11 +11,27 @@ import (
 
 	g "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/cgo_harness/internal/corecords"
+	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind/bindtest"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
+	"github.com/odvcencio/gotreesitter/internal/d8replay"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
+
+// Check the same fixture as the pure-Go gates, using independent C trees.
+func pinnedD8Check(t *testing.T, step int, fresh, incremental *sitter.Tree) d8replay.Check {
+	t.Helper()
+	snapshot := func(tree *sitter.Tree) d8replay.Tree {
+		t.Helper()
+		result, err := pinnedD8Tree(tree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	return d8replay.Check{Step: step, Fresh: snapshot(fresh), Incremental: snapshot(incremental)}
+}
 
 func d8PointAt(src []byte, off int) g.Point {
 	row, col := 0, 0
@@ -189,6 +205,14 @@ func TestCcoreD8BashCleanOldPos2113MatchesPinnedC(t *testing.T) {
 					cFresh.RootNode().HasError(), cIncr.RootNode().HasError(), cFreshH == cIncrH)
 			}
 
+			witness := d8replay.Request{
+				Language: "bash", Initial: src,
+				Steps:  []benchfixtures.EditStep{{Source: edited, Edit: ge}},
+				Checks: []d8replay.Check{pinnedD8Check(t, 1, cFresh, cIncr)},
+			}
+			if err := witness.CheckFixture(); err != nil {
+				t.Fatal(err)
+			}
 			var freshDiffs, incrDiffs []string
 			compareNodes(gFresh.RootNode(), gl, cFresh.RootNode(), "root", &freshDiffs)
 			compareNodes(gIncr.RootNode(), gl, cIncr.RootNode(), "root", &incrDiffs)
@@ -229,6 +253,7 @@ func TestCcoreD8TypeScriptProbeLedgerMatchesPinnedC(t *testing.T) {
 		fmt.Fprintf(&out, "function f%d(a: number): number { return a + %d; }\n", i, i)
 	}
 	source := []byte(out.String())
+	witness := d8replay.Request{Language: "typescript", Initial: source}
 
 	cp := sitter.NewParser()
 	defer cp.Close()
@@ -272,6 +297,7 @@ func TestCcoreD8TypeScriptProbeLedgerMatchesPinnedC(t *testing.T) {
 			nextSource[at] = '/'
 		}
 		ge := d8DiffInputEdit(source, nextSource)
+		witness.Steps = append(witness.Steps, benchfixtures.EditStep{Source: nextSource, Edit: ge})
 		se := gradSitterEdit(ge)
 		oldErr := gTree.RootNode().HasError()
 
@@ -308,6 +334,7 @@ func TestCcoreD8TypeScriptProbeLedgerMatchesPinnedC(t *testing.T) {
 		}
 		if cTree.RootNode().ToSexp() != cFresh.RootNode().ToSexp() {
 			cSplits++
+			witness.Checks = append(witness.Checks, pinnedD8Check(t, step+1, cFresh, cTree))
 			if !oldErr && !cTree.RootNode().HasError() && !cFresh.RootNode().HasError() {
 				cFresh.Close()
 				t.Fatalf("step %d: pinned C incremental != fresh on a completely clean step", step)
@@ -337,6 +364,9 @@ func TestCcoreD8TypeScriptProbeLedgerMatchesPinnedC(t *testing.T) {
 	}
 	if cSplits == 0 {
 		t.Fatalf("expected at least one pinned C D8 error-tree split across %d steps, got 0", totalSteps)
+	}
+	if err := witness.CheckFixture(); err != nil {
+		t.Fatal(err)
 	}
 	t.Logf("steps=%d cSplits=%d goVsCDiffs=0 goVsCRecDiffs=0", totalSteps, cSplits)
 }

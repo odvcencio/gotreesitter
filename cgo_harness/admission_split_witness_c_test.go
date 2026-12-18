@@ -98,6 +98,24 @@ func replayAdmissionSplitFixture(t *testing.T, id string) {
 	replayAdmissionSplit(t, fx)
 }
 
+// Build the locked grammars before replay runs under a fuzz worker's deadline.
+func prepareFuzzGrammars(t *testing.T) {
+	t.Helper()
+	for _, name := range strings.Fields(os.Getenv("GTS_ADMISSION_PREWARM")) {
+		identity, err := COracleIdentity(name)
+		if err != nil {
+			t.Fatalf("preparing pinned C grammar %q: %v", name, err)
+		}
+		// The loader can parse after a failed cache write. The next
+		// worker would have to rebuild within its five-second timeout.
+		cached := parityCachedSOPath(parityCRefState.buildCacheDir, parityCRefState.lock[name])
+		if sum, err := fileSHA256(cached); err != nil || sum != identity.GrammarArtifactSHA256 {
+			t.Fatalf("pinned C grammar %q cache: got %q, want %q (err=%v)", name, sum, identity.GrammarArtifactSHA256, err)
+		}
+		t.Logf("prepared pinned C grammar %s", name)
+	}
+}
+
 // TestAdmissionLiveSplitMatchesPinnedC also serves as the admission fuzz
 // worker's oracle. With no worker, exercise a mutation of #2079 outside the
 // fixture list. Stdin carries the exact bytes, including NUL and invalid UTF-8.
@@ -106,20 +124,7 @@ func TestAdmissionLiveSplitMatchesPinnedC(t *testing.T) {
 	src := []byte("02%%,{A0}\n1")
 	if language == "" {
 		language = "javascript"
-		// Warm mixed worker grammars before the live JS replay's deadline.
-		for _, name := range strings.Fields(os.Getenv("GTS_ADMISSION_PREWARM")) {
-			identity, err := COracleIdentity(name)
-			if err != nil {
-				t.Fatalf("preparing pinned C grammar %q: %v", name, err)
-			}
-			// The loader can parse after a failed cache write. The next
-			// worker would have to rebuild within its five-second timeout.
-			cached := parityCachedSOPath(parityCRefState.buildCacheDir, parityCRefState.lock[name])
-			if sum, err := fileSHA256(cached); err != nil || sum != identity.GrammarArtifactSHA256 {
-				t.Fatalf("pinned C grammar %q cache: got %q, want %q (err=%v)", name, sum, identity.GrammarArtifactSHA256, err)
-			}
-			t.Logf("prepared pinned C grammar %s", name)
-		}
+		prepareFuzzGrammars(t)
 	} else {
 		var err error
 		src, err = io.ReadAll(os.Stdin)

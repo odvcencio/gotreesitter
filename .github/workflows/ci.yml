@@ -264,6 +264,10 @@ jobs:
         if: matrix.part == 'guards'
         run: python3 .github/scripts/require_test_passes_test.py
 
+      - name: Nightly fuzz issue tracker tests
+        if: matrix.part == 'guards'
+        run: python3 .github/scripts/fuzz_issues_test.py
+
       - name: Build
         if: matrix.part == 'build'
         env:
@@ -402,6 +406,9 @@ jobs:
 
       - name: Verify admission seeds through the live pinned C worker
         run: bash cgo_harness/docker/run_admission_fuzz.sh FuzzAdmissionRouteEquality seeds
+
+      - name: Verify TypeScript numeric edits through the live pinned C worker
+        run: bash cgo_harness/docker/run_admission_fuzz.sh FuzzTokenInvariantTypeScriptNumericFreshParity seeds
 
       - name: Route-equality bounded live fuzzing, 45s (advisory)
         # Keep this non-blocking until clean-cache, per-language soaks bound
@@ -569,7 +576,7 @@ jobs:
             package_filter: '/grammars($|/runtime$)'
             test_filter: '^(Test($|[^A-Z].*)|Example.*|Fuzz.*)$'
           - name: support
-            package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|grammarpatch|lexrun|lexexact|lexexact/recordscheck|diag|highlightquery)$|/corpuscheck$|/roottest/bench$|/overlay$'
+            package_filter: '/grep$|/taproot($|/)|/internal/(luapattern|benchfixtures|benchorder|d8replay|grammarpatch|lexrun|lexexact|lexexact/recordscheck|diag|highlightquery)$|/corpuscheck$|/roottest/bench$|/overlay$'
             test_filter: ''
           - name: lexbuild
             package_filter: '/internal/lexbuild$'
@@ -1082,6 +1089,8 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: bash .github/scripts/prepare_runner.sh
 
+      - uses: ./.github/actions/restore-admission-harness
+
       - name: Run every v1 edit session in Docker
         env:
           SESSION_IMAGE: golang@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437
@@ -1090,6 +1099,12 @@ jobs:
           set -euo pipefail
           evidence="${RUNNER_TEMP}/v1-edit-sessions"
           mkdir -p "$evidence" "${RUNNER_TEMP}/v1-go-build" "${RUNNER_TEMP}/v1-go-mod"
+          # Hurl's C oracle needs the pinned ABI 15 generator. Keep the
+          # session image and resource limits identical to the Go gate.
+          generators=$(mktemp -d "${RUNNER_TEMP}/v1-generators.XXXXXX")
+          parity_image=$(bash cgo_harness/docker/verified_parity_image.sh)
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -v "$generators:/out" "$parity_image" cp -R /opt/tree-sitter-cli/0.27.1 /out/
           docker pull "$SESSION_IMAGE"
           docker image inspect "$SESSION_IMAGE" > "${RUNNER_TEMP}/v1-session-image.json"
           container="gts-v1-sessions-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -1104,6 +1119,7 @@ jobs:
           docker run --name "$container" --memory 4g --memory-swap 4g --cpus 2 --pids-limit 512 \
             -e GOMAXPROCS=1 -e GOMEMLIMIT=3GiB -e GTS_V1_SOURCE_SHA="$SESSION_SOURCE_SHA" \
             -v "$GITHUB_WORKSPACE:/workspace:ro" -v "$evidence:/evidence" \
+            -v "$generators:/opt/tree-sitter-cli:ro" \
             -v "${RUNNER_TEMP}/v1-go-build:/go-build" -v "${RUNNER_TEMP}/v1-go-mod:/go-mod" \
             -e GOCACHE=/go-build -e GOMODCACHE=/go-mod \
             "$SESSION_IMAGE" bash /workspace/scripts/run_v1_invariant_sessions.sh /evidence
@@ -2671,7 +2687,12 @@ jobs:
             "admission-split-js-2079-sequence|TestAdmissionSplitJS2079SequenceMatchesPinnedC|cgo treesitter_c_parity"
             "admission-split-js-2079-operator|TestAdmissionSplitJS2079OperatorMatchesPinnedC|cgo treesitter_c_parity"
             "admission-split-swift-call|TestAdmissionSplitSwiftCallMatchesPinnedC|cgo treesitter_c_parity"
+            "python-derived-reuse|TestParityPythonDerivedScannerIncremental|cgo treesitter_c_parity"
+            "python-indent-checkpoint|TestPythonIndentCheckpointMatchesPinnedC|cgo treesitter_c_parity"
             "admission-split-python-tuple|TestAdmissionSplitPythonTupleMatchesPinnedC|cgo treesitter_c_parity"
+            "d8-bash-sweep|TestCcoreD8BashCleanOldPos2113MatchesPinnedC|cgo treesitter_c_parity gts_ccore_test_certify"
+            "d8-typescript-probe|TestCcoreD8TypeScriptProbeLedgerMatchesPinnedC|cgo treesitter_c_parity gts_ccore_test_certify"
+            "d8-edit-replay|TestD8ReplayMatchesPinnedC|cgo treesitter_c_parity"
             "admission-split-live|TestAdmissionLiveSplitMatchesPinnedC|cgo treesitter_c_parity"
           )
           for entry in "${witnesses[@]}"; do
