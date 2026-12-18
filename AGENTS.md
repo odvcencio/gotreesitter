@@ -26,7 +26,20 @@ Run the invariant gate for every language that an engine PR can affect:
 - The root covers the input, or the stop reason explains the gap.
 - A reparse without edits allocates nothing.
 
-Run it with `docker run --rm --memory 4g --memory-swap 4g --cpus 2 -e GOMAXPROCS=1 -e GOMEMLIMIT=3GiB -v "$PWD:/workspace:ro" -v "<empty-dir>:/evidence" golang@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 bash /workspace/scripts/run_v1_invariant_sessions.sh /evidence`. CI runs the same script, image and limits, plus cache mounts and the source SHA, in the heavy-tier manual run (`v1_edit_sessions`).
+The gate replays error-tree differences on the same edit history in pinned C. Hurl needs the 0.27.1 generator from the parity image. Mount it read-only alongside the source and use an empty evidence directory outside the checkout.
+
+```bash
+generators=$(mktemp -d)
+parity_image=$(bash cgo_harness/docker/verified_parity_image.sh)
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$generators:/out" "$parity_image" cp -R /opt/tree-sitter-cli/0.27.1 /out/
+docker run --rm --memory 4g --memory-swap 4g --cpus 2 -e GOMAXPROCS=1 -e GOMEMLIMIT=3GiB \
+  -v "$PWD:/workspace:ro" -v "<empty-dir>:/evidence" -v "$generators:/opt/tree-sitter-cli:ro" \
+  golang@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 \
+  bash /workspace/scripts/run_v1_invariant_sessions.sh /evidence
+```
+
+CI runs the same script, image and limits, plus cache mounts and the source SHA, in the heavy-tier manual run (`v1_edit_sessions`).
 
 #### Lanes
 

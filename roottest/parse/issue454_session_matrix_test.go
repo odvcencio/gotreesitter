@@ -7,6 +7,7 @@ import (
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/d8replay"
 )
 
 type issue454SessionFixture struct {
@@ -67,6 +68,7 @@ func TestIssue454ReconstructedSessionMatrix(t *testing.T) {
 			defer func() { old.Release() }()
 			seed := uint32(4242)
 			steps := 0
+			witness := d8replay.Request{Language: fixture.name, Initial: fixture.source}
 			mismatches := 0
 			for cycle := 0; cycle < 36; cycle++ {
 				seed = seed*1664525 + 1013904223
@@ -79,7 +81,7 @@ func TestIssue454ReconstructedSessionMatrix(t *testing.T) {
 					if step == 1 {
 						before = broken
 					}
-					next, mismatch := invariantLedgerStep(t, parser, fixture.lang, old, before, after)
+					next, mismatch := invariantLedgerStep(t, parser, fixture.lang, old, before, after, &witness)
 					if mismatch {
 						mismatches++
 					}
@@ -89,6 +91,11 @@ func TestIssue454ReconstructedSessionMatrix(t *testing.T) {
 			}
 			if steps != 72 {
 				t.Fatalf("session steps = %d, want 72", steps)
+			}
+			if len(witness.Checks) != 0 {
+				if err := witness.CheckFixture(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			checkInvariantLedger(t, ledger.Sessions, fixture.name, steps, mismatches)
 		})

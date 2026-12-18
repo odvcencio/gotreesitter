@@ -38,6 +38,10 @@ image)
 	if [[ "\${STUB_INSPECT_EXIT:-0}" != "0" ]]; then
 		exit "\$STUB_INSPECT_EXIT"
 	fi
+	if [[ "\$*" == *'{{.Id}}'* ]]; then
+		printf '%s\\n' "\${STUB_RESOLVED_METADATA:-}"
+		exit 0
+	fi
 	printf '%s\\n' "\${STUB_INSPECT_LABEL:-}"
 	;;
 *)
@@ -223,5 +227,26 @@ STUB_INSPECT_EXIT=0 STUB_INSPECT_LABEL="$h_digest" PATH="$mock_bin:$PATH" bash "
 assert_combined_contains 'harness image up to date' h
 pass 'case (h) a cache mount does not force a build'
 
-[[ "$cases_run" -eq 8 ]] || fail "ran $cases_run cases, want 8"
-pass 'all 8 recipe label cases ran'
+# The tag may have moved between --build-only and the final inspection.
+verifier="$script_dir/verified_parity_image.sh"
+image="sha256:$(printf '%064d' 1)"
+resolve_image() {
+	STUB_INSPECT_LABEL="$digest" STUB_RESOLVED_METADATA="$1" PATH="$mock_bin:$PATH" \
+		bash "$verifier" 2>"$test_root/verify.stderr"
+}
+cases_run=$((cases_run + 1))
+resolved=$(resolve_image "$image $digest") || fail "case (i) failed to resolve image: $(cat "$test_root/verify.stderr")"
+[[ "$resolved" == "$image" ]] || fail "case (i) expected only the image ID, got '$resolved'"
+pass 'case (i) the verified image ID can be passed directly to docker run'
+
+cases_run=$((cases_run + 1))
+for invalid in "$image wrong-recipe" "$image" " $digest" "tag $digest"; do
+	if resolved=$(resolve_image "$invalid"); then
+		fail "case (j) accepted '$invalid'"
+	fi
+	[[ -z "$resolved" ]] || fail "case (j) printed an unverified ID"
+done
+pass 'case (j) a replaced tag or missing ID or label fails closed'
+
+[[ "$cases_run" -eq 10 ]] || fail "ran $cases_run cases, want 10"
+pass 'all 10 recipe label cases ran'

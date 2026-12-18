@@ -79,7 +79,7 @@ jobs:
   fuzz:
     needs: discover
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.GTS_ISOLATED_RUNNER_LABELS != '' && fromJSON(vars.GTS_ISOLATED_RUNNER_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: ${{ matrix.target.package == 'github.com/odvcencio/gotreesitter/roottest/admission' && 30 || 15 }}
+    timeout-minutes: ${{ (matrix.target.package == 'github.com/odvcencio/gotreesitter/roottest/admission' || (matrix.target.package == 'github.com/odvcencio/gotreesitter/roottest/parse' && matrix.target.target == 'FuzzTokenInvariantTypeScriptNumericFreshParity')) && 30 || 15 }}
     strategy:
       fail-fast: false
       max-parallel: 20
@@ -98,7 +98,7 @@ jobs:
           go-version-file: go.mod
 
       - uses: ./.github/actions/restore-admission-harness
-        if: matrix.target.package == 'github.com/odvcencio/gotreesitter/roottest/admission'
+        if: (matrix.target.package == 'github.com/odvcencio/gotreesitter/roottest/admission' || (matrix.target.package == 'github.com/odvcencio/gotreesitter/roottest/parse' && matrix.target.target == 'FuzzTokenInvariantTypeScriptNumericFreshParity'))
 
       - name: Fuzz ${{ matrix.target.package }} ${{ matrix.target.target }}
         id: fuzz
@@ -113,7 +113,9 @@ jobs:
           # before returning it to the matrix job.
           rc=0
           if [[ "$FUZZ_PACKAGE" == github.com/odvcencio/gotreesitter/roottest/admission &&
-                "$FUZZ_TARGET" =~ ^Fuzz(JavaScript)?AdmissionRouteEquality$ ]]; then
+                "$FUZZ_TARGET" =~ ^Fuzz(JavaScript)?AdmissionRouteEquality$ ]] ||
+             [[ "$FUZZ_PACKAGE" == github.com/odvcencio/gotreesitter/roottest/parse &&
+                "$FUZZ_TARGET" == FuzzTokenInvariantTypeScriptNumericFreshParity ]]; then
             # A local seed replay cannot count as a green fuzz run.
             if [[ "$FUZZ_TIME" == seeds ]]; then
               echo "::error::fuzztime must be a duration"

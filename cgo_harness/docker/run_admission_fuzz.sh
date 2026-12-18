@@ -4,27 +4,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 case "${1:-}" in
-  FuzzAdmissionRouteEquality|FuzzJavaScriptAdmissionRouteEquality) ;;
-  *) echo "usage: $0 <admission fuzz target> <fuzztime|seeds>" >&2; exit 2 ;;
+  FuzzAdmissionRouteEquality|FuzzJavaScriptAdmissionRouteEquality) package=roottest/admission ;;
+  FuzzTokenInvariantTypeScriptNumericFreshParity) package=roottest/parse ;;
+  *) echo "usage: $0 <pinned C fuzz target> <fuzztime|seeds>" >&2; exit 2 ;;
 esac
 
-# Patched JavaScript and Swift require the pinned generators in this image.
-runner=cgo_harness/docker/run_parity_in_docker.sh
-bash "$runner" --build-only
-# A second job can replace the shared tag. Check the recipe and resolve
-# the immutable image ID in the same inspection.
-tag=$(bash "$runner" --print-image-tag)
-recipe=$(bash "$runner" --print-recipe-digest)
-metadata=$(docker image inspect --format '{{.Id}} {{index .Config.Labels "org.gotreesitter.harness-recipe"}}' "$tag")
-read -r image label <<< "$metadata"
-if [[ -z "$image" || "$label" != "$recipe" ]]; then
-  echo "admission harness image does not match recipe $recipe" >&2
-  exit 1
-fi
+image=$(bash cgo_harness/docker/verified_parity_image.sh)
 docker run --rm --init --user "$(id -u):$(id -g)" \
   --memory 4g --memory-swap 4g --cpus 2 --pids-limit 512 \
   -v "$PWD:/workspace:ro" -w /workspace \
-  -v "$PWD/roottest/admission/testdata/fuzz:/workspace/roottest/admission/testdata/fuzz" \
+  -v "$PWD/$package/testdata/fuzz:/workspace/$package/testdata/fuzz" \
   -e HOME=/tmp -e GOPATH=/tmp/go -e GOFLAGS=-p=1 -e GOWORK=off \
   -e GOMAXPROCS="${GOMAXPROCS:-2}" -e GOMEMLIMIT=3GiB \
   -e GTS_PARITY_C_REF_BUILD_CACHE=/tmp/grammar-cache \
@@ -35,7 +24,13 @@ docker run --rm --init --user "$(id -u):$(id -g)" \
     # Build each locked grammar before the fuzz worker timeout starts.
     # Prefix setup failures so fuzz_issues.py does not report them as crashes.
     (
-      prewarm=javascript
+      language=javascript
+      oracle=TestAdmissionLiveSplitMatchesPinnedC
+      if [[ "$1" == FuzzTokenInvariantTypeScriptNumericFreshParity ]]; then
+        language=typescript
+        oracle=TestD8ReplayMatchesPinnedC
+      fi
+      prewarm=$language
       if [[ "$1" == FuzzAdmissionRouteEquality ]]; then
         prewarm=$(< /workspace/roottest/admission/testdata/route_equality_languages.txt)
       fi
@@ -44,25 +39,30 @@ docker run --rm --init --user "$(id -u):$(id -g)" \
         exit 1
       fi
       cd /workspace/cgo_harness
-      GRAD_LANG=javascript GTS_ADMISSION_PREWARM="$prewarm" "$GTS_ADMISSION_C_ORACLE" \
-        -test.run="^TestAdmissionLiveSplitMatchesPinnedC$" -test.v 2>&1 |
+      GRAD_LANG="$language" GTS_ADMISSION_PREWARM="$prewarm" "$GTS_ADMISSION_C_ORACLE" \
+        -test.run="^$oracle$" -test.v 2>&1 |
         tee /tmp/oracle.log | sed "s/^/oracle setup: /"
-      grep -q "^--- PASS: TestAdmissionLiveSplitMatchesPinnedC " /tmp/oracle.log
+      grep -q "^--- PASS: $oracle " /tmp/oracle.log
       while IFS= read -r language; do
         grep -q "prepared pinned C grammar $language$" /tmp/oracle.log
       done <<< "$prewarm"
     )
     if [[ "$2" == seeds ]]; then
-      go test ./roottest/admission -count=1 -run "^$1$" -v 2>&1 | tee /tmp/seeds.log
+      go test "./$3" -count=1 -run "^$1$" -v 2>&1 | tee /tmp/seeds.log
       grep -q "^--- PASS: $1 " /tmp/seeds.log
-      grep -q "verified unlisted JavaScript seed against pinned C" /tmp/seeds.log
+      if [[ "$1" == FuzzTokenInvariantTypeScriptNumericFreshParity ]]; then
+        grep -Fq "verified TypeScript numeric edit against pinned C: \"1e1\" -> \"1e+\"" /tmp/seeds.log
+        grep -Fq "verified TypeScript numeric edit against pinned C: \"1e+\" -> \"1e1\"" /tmp/seeds.log
+      else
+        grep -q "verified unlisted JavaScript seed against pinned C" /tmp/seeds.log
+      fi
       if [[ "$1" == FuzzAdmissionRouteEquality ]]; then
         grep -q "lang=swift .*replay TestAdmissionLiveSplitMatchesPinnedC" /tmp/seeds.log
         grep -q "lang=python .*replay TestAdmissionLiveSplitMatchesPinnedC" /tmp/seeds.log
       fi
       exit 0
     fi
-    go test ./roottest/admission -run "^$" -fuzz "^$1$" -fuzztime "$2" 2>&1 | tee /tmp/fuzz.log
+    go test "./$3" -run "^$" -fuzz "^$1$" -fuzztime "$2" 2>&1 | tee /tmp/fuzz.log
     # Go counts seed replays in execs. A run that times out just after
     # baseline coverage must not count as a green night.
     seeds=$(sed -nE "s|^fuzz: .* [0-9]+/([0-9]+) completed, now fuzzing .*|\1|p" /tmp/fuzz.log)
@@ -71,4 +71,4 @@ docker run --rm --init --user "$(id -u):$(id -g)" \
       echo "no fuzz executions beyond the seed corpus" >&2
       exit 1
     fi
-  ' bash "$1" "${2:?missing fuzztime}"
+  ' bash "$1" "${2:?missing fuzztime}" "$package"
