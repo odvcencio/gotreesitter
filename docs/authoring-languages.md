@@ -335,8 +335,12 @@ Semantics worth knowing (all from `grammars/registry.go`):
 
 - **Replace-by-name.** `Register` replaces an existing entry with the same
   `Name`, so you can even shadow a built-in grammar with your own build.
-  `RegisterExtension` is a thin wrapper over `Register` that adds a caching
-  loader and fence aliases.
+  `RegisterExtension` adds a caching loader and fence aliases.
+- **Fence aliases.** `RegisterExtension` trims spaces and lowercases aliases,
+  so `" Pawno "` and `"pawno"` resolve to the same grammar. Registering the
+  extension again replaces its aliases. An empty list removes all aliases
+  the extension still owns. Direct grammar names and Linguist names take
+  priority over extension aliases.
 - **Extension collisions.** For file-suffix detection, the first registered
   entry owning a suffix wins (`buildExtIndex`). Built-ins register before
   your `init` runs, so a suffix already claimed by a built-in stays theirs
