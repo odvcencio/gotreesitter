@@ -43,6 +43,24 @@ func TestParseReadsTheRecordList(t *testing.T) {
 	if _, err := Parse([]byte(`{"BlobSHA256":"ab"}`)); err == nil {
 		t.Fatal("an object in place of the list was accepted")
 	}
+	for _, raw := range []string{"null", " null ", "\n\tnull\r\n"} {
+		if _, err := Parse([]byte(raw)); err == nil || !strings.Contains(err.Error(), "JSON array") {
+			t.Errorf("Parse(%q) error = %v, want an array requirement", raw, err)
+		}
+	}
+	for _, tc := range []struct {
+		raw   string
+		index string
+	}{
+		{`[null]`, "record 0"},
+		{`[{}]`, "record 0"},
+		{`[{"BlobSHA256":""}]`, "record 0"},
+		{`[{"BlobSHA256":"ab"},null]`, "record 1"},
+	} {
+		if _, err := Parse([]byte(tc.raw)); err == nil || !strings.Contains(err.Error(), tc.index) {
+			t.Errorf("Parse(%s) error = %v, want an error identifying %s", tc.raw, err, tc.index)
+		}
+	}
 }
 
 // A record lists scan providers by identity. Render writes the list when there
