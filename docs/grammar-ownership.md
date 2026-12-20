@@ -115,7 +115,7 @@ go test ./grammargen -run '^TestYAML' -count=1
 go test ./grammargen -run '^TestGrammargenOwnedBlobsAreReproducible$/^yaml$' -count=1
 go test ./grammars -run '^TestYAMLSingleQuotedMultilineScalarWithoutIndent$' -count=1
 bash cgo_harness/docker/run_parity_in_docker.sh --no-build -- \
-  "cd /workspace/cgo_harness && go test . -tags treesitter_c_parity \
+  "cd /workspace/cgo_harness && go test . -tags 'cgo treesitter_c_parity' \
   -run '^TestYAMLOwnedGrammarLockedCParity$' -count=1 -parallel 1"
 ```
 
@@ -349,7 +349,7 @@ bash cgo_harness/docker/run_single_grammar_parity.sh python
 All **28** `GrammarMaintenanceOwn` entries in
 [grammar_ownership.go](../grammars/grammar_ownership.go) are built by
 `cmd/grammargen` (`go`, `javascript`, `python`, `regex`, `swift`, `tsx`,
-`yaml`, plus the 20 grammars moved from upstream-blocked `ts2go` builds in
+`typescript`, `yaml`, plus the 20 grammars moved from upstream-blocked `ts2go` builds in
 [#1911](https://github.com/odvcencio/gotreesitter/pull/1911)–[#1914](https://github.com/odvcencio/gotreesitter/pull/1914)). Every entry is
 verified by `TestGrammargenOwnedBlobsAreReproducible` in
 [blob_reproducibility_test.go](../grammargen/blob_reproducibility_test.go)
@@ -377,7 +377,7 @@ grammars build tables with `internal/tablebuild`
 | `http` | 2 | MIT | `db8b4398` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit http -bin grammars/grammar_blobs/http.bin` |
 | `hurl` | 2 | Apache-2.0 | `597efbd7` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit hurl -bin grammars/grammar_blobs/hurl.bin` |
 | `javascript` | 1 | MIT | `58404d8c` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit javascript -bin grammars/grammar_blobs/javascript.bin` |
-| `jq` | 2 | GPL-3.0 | `1e139eba` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit jq -bin grammars/grammar_blobs/jq.bin` |
+| `jq` | 2 | GPL-3.0 (`!gotreesitter_no_copyleft`) | `1e139eba` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit jq -bin grammars/grammar_blobs/jq.bin` |
 | `jsonnet` | 2 | MIT | `ddd075f1` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit jsonnet -bin grammars/grammar_blobs/jsonnet.bin` |
 | `liquid` | 2 | MIT | `fa11c7ba` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit liquid -bin grammars/grammar_blobs/liquid.bin` |
 | `nickel` | 2 | MIT | `b5b6cc3b` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit nickel -bin grammars/grammar_blobs/nickel.bin` |

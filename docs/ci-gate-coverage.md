@@ -71,7 +71,7 @@ when `build` does not bind a job's result.
 | `exhaustive_parity_scope` | both | every run | yes |  |
 | `build` | both | every run | is the gate |  |
 | `compile` | light | PR, push, manual run, nightly | yes | parts `build`, `guards`, `vet` (no test-compile part: `vet` type-checks every test file); on hosted runners the compile-only steps use `-p=$(nproc)` and staticcheck uses `GOMAXPROCS=$(nproc)`, while self-hosted runners keep the workflow `GOMAXPROCS=2` / `-p=1` limits |
-| `admission_route_equality_fuzz` | light | PR, push, manual run, nightly | yes | advisory only since the seed-corpus step was removed: its one remaining step (bounded live fuzzing) cannot fail the job; the fuzz target's seed corpus runs in `draft-correctness` |
+| `admission_route_equality_fuzz` | light | PR, push, manual run, nightly | yes | restores the pinned parity harness image (`restore-admission-harness`), runs two blocking live pinned-C seed/replay verification steps (`cgo_harness/docker/run_admission_fuzz.sh`), then an advisory 45s bounded live fuzz step |
 | `parity_report` | light | PR, push, manual run, nightly | yes |  |
 | `perf_scan_budget` | light | PR, push, manual run, nightly | yes |  |
 | `counter_ledger` | light | PR, push, manual run, nightly | yes | the light tier gates on the one-sided 2% check and prints a `::notice::` when the committed file differs from a fresh measurement; a heavy run fails on any difference (`--stale fail`) |
@@ -160,7 +160,8 @@ critical path:
 
 - **32-bit unsigned bounds** (`compile` guards): `GOARCH=386 CGO_ENABLED=0`
   runs `TestTreeUnsignedBounds` and `TestSourceSliceBoundsUse64BitComparison`
-  (`internal/engine`) and `TestCaptureListNoneOn32Bit` (`internal/query`),
+  (`internal/engine`), `TestCaptureListNoneOn32Bit` (`internal/query`), and
+  `TestTableLookupRejectsUnrepresentableState` (`internal/ccore`),
   each with a PASS witness.
 - **Shell-test wiring guard** (`compile` guards): every tracked `*_test.sh`
   must appear as a `bash <path>` run line in `ci.yml` (the single-line
@@ -286,12 +287,13 @@ critical path:
   followed by a `require_test_passes.py --text "$log"` line naming the
   selected tests: `"${names[@]}"` in the language loop and the two
   JavaScript names after it.
-- **Overlay padding edits witness** (`parity-cgo`, light tier,
+- **Superseded-issue witnesses** (`parity-cgo`, light tier,
   witnesses shard, step "Witnesses of superseded issues against locked
-  C"): runs `TestCcoreRouteOverlayPaddingEditsMatchC` (entry label
-  `overlay-padding-edits`, tags `cgo treesitter_c_parity
-  gts_ccore_test_certify`) and fails when the test exits non-zero or
-  prints no `--- PASS: TestCcoreRouteOverlayPaddingEditsMatchC` line.
+  C"): runs **14** witness entries including `overlay-padding-edits`
+  (`TestCcoreRouteOverlayPaddingEditsMatchC`, tags `cgo treesitter_c_parity
+  gts_ccore_test_certify`), admission-split witnesses (`#2118`, `06261ff29`),
+  and D8 error-split replay witnesses (`f964e7086`). Each fails when the test
+  exits non-zero or prints no `--- PASS:` line.
   The docker output is also teed to
   `$RUNNER_TEMP/superseded-<label>.log` on the host and checked with
   `require_test_passes.py --text` for the entry's test, inside the loop.
@@ -349,10 +351,12 @@ cache under `cgo-harness-image-<recipe digest>-<date>-<run id>` and then
 deletes the older entries for the same ref. When a scheduled build fails, it
 opens or updates the issue `Nightly harness image build failed`.
 
-The six Docker jobs in `ci.yml` (`editor_latency`, `ts2go_blob_freshness`,
+The six main Docker jobs in `ci.yml` (`editor_latency`, `ts2go_blob_freshness`,
 `grammar-lock-stamp-receipts-cgo`, `ccore-equality-cgo`, `parity-cgo` and
 `parity-cgo-exhaustive`) restore the newest cache entry for the current
-recipe digest and load it. If no entry exists or the load fails, the job
+recipe digest and load it; `admission_route_equality_fuzz` and
+`v1_edit_sessions` also restore the parity harness image via
+`./.github/actions/restore-admission-harness`. If no entry exists or the load fails, the job
 builds the image. `parity-cgo` and `parity-cgo-exhaustive` build once with
 `run_parity_in_docker.sh --build-only` and pass `--no-build` on every later
 call.
@@ -380,10 +384,10 @@ that compare query results with pinned C:
 | Test | What it checks |
 |---|---|
 | `TestQueryCorpus` | Every record of `internal/query/testdata/cases.jsonl` (258 cases in 8 languages) against pinned C. It also checks that the corpus holds every guard case and every semantics case. |
-| `TestParityQueryMatchOrderGuard` | The ordered matches of the 31 guard cases equal pinned C. The 2 known differences skip. |
+| `TestParityQueryMatchOrderGuard` | The ordered matches of the 31 guard cases equal pinned C (0 known differences). |
 | `TestParityQueryNextCaptureOrder` | The public `NextCapture` stream equals pinned C's `ts_query_cursor_next_capture` stream, unsorted, on 11 cases. |
 | `TestParityQueryPointRangeEmptyNodeBoundaries` | Capture streams and match sets at empty-node range boundaries equal pinned C. |
-| `TestParityQuerySemantics` | The 103 query-semantics cases. The 3 known differences skip. |
+| `TestParityQuerySemantics` | The 107 query-semantics cases (104 agree, 3 known differences skip). |
 
 These tests add four grammars to the smoke step: json, hare, luau and squirrel.
 

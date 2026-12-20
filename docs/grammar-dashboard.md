@@ -35,6 +35,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Shortcut `default` | 38 | 18.4% |
 | Shortcut `ordinary` | 149 | 72.3% |
 | Shortcut `token-stable` | 18 | 8.7% |
+| Shortcut `token-stable-length` | 1 | 0.5% |
 | Provider `table-v1` | 4 | 1.9% |
 
 ## Uncertified cohort backlog

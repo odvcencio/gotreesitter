@@ -734,6 +734,23 @@ func lookupByName(name string) *LangEntry {
 	return nil
 }
 
+// lookupByNormalizedName resolves a pre-normalized key against registered
+// grammar names, preferring an exact match before falling back to
+// normalizeLinguistKey equality so mixed-case RegisterExtension names remain
+// discoverable through DetectLanguageByName.
+// MUST be called with registryMu.RLock() or Lock() held.
+func lookupByNormalizedName(key string) *LangEntry {
+	if entry := lookupByName(key); entry != nil {
+		return entry
+	}
+	for i := range registry {
+		if normalizeLinguistKey(registry[i].Name) == key {
+			return registry[i]
+		}
+	}
+	return nil
+}
+
 // currentRegisteredGen returns the generation currently registered for
 // name, or 0 if no entry with that name is registered.
 func currentRegisteredGen(name string) uint64 {
@@ -795,7 +812,7 @@ func DetectLanguageByName(name string) *LangEntry {
 	defer registryMu.RUnlock()
 
 	// Direct grammar name takes priority over alias mapping.
-	if entry := lookupByName(key); entry != nil {
+	if entry := lookupByNormalizedName(key); entry != nil {
 		return entry
 	}
 	if grammarName, ok := linguistToGrammar[key]; ok {

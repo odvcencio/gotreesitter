@@ -15,7 +15,7 @@ Test: `cgo_harness/parity_query_semantics_test.go`
 both `gotreesitter` and the C reference oracle and compares captures. A query
 rejected by the C compiler should be rejected by Go too.
 
-Count: 103 cases, 100 agree, 3 tracked divergences (where the C query
+Count: 107 cases, 104 agree, 3 tracked divergences (where the C query
 compiler rejects a supertype pattern on ABI 15 grammars because `identifier` is
 not a listed subtype of `expression` while Go compiles it, tracked in
 [issue #1545](https://github.com/odvcencio/gotreesitter/issues/1545); on ABI 14

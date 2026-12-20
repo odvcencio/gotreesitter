@@ -46,8 +46,10 @@ go build -tags 'grammar_subset grammar_subset_go grammar_subset_java'
 ```
 
 Add one `grammar_subset_<lang>` tag per grammar you need (names match the
-blob file: `grammar_subset_c_sharp`, `grammar_subset_python`, and so on). A
-single-language build drops from ~24MB to a few MB. This is finer-grained
+blob file: `grammar_subset_c_sharp`, `grammar_subset_python`, and so on). After
+GTSV3 blob repacking (`#2119`), all 206 embedded blobs total **~7.57 MiB**
+(down 51.5% from ~16.4 MiB), and a single-language build drops even further
+(for example, a standalone `grammars/go` binary is ~4.46 MiB). This is finer-grained
 than `grammar_set_core` (a fixed set) and, unlike `grammar_blobs_external`,
 it keeps the blobs embedded. Pairing `grammar_subset` with
 `grammar_blobs_external` instead loads the selected blobs from

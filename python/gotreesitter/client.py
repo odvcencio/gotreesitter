@@ -118,6 +118,33 @@ class Client:
             self._stderr_thread = t
         return self._proc
 
+    def _reset_proc(self) -> None:
+        proc = self._proc
+        self._proc = None
+        stderr_thread = self._stderr_thread
+        self._stderr_thread = None
+        if proc is None:
+            return
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=0.5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+        except OSError:
+            pass
+        finally:
+            for stream in (proc.stdin, proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+            if stderr_thread is not None and stderr_thread.is_alive():
+                stderr_thread.join(timeout=0.5)
+
     def request(self, method: str, params: Optional[dict[str, Any]] = None) -> Any:
         proc = self._ensure_started()
         assert proc.stdin is not None and proc.stdout is not None
@@ -132,14 +159,22 @@ class Client:
         raw = proc.stdout.readline()
         if not raw:
             rc = proc.wait()
-            if self._stderr_thread is not None:
-                self._stderr_thread.join(timeout=1.0)
+            stderr_thread = self._stderr_thread
+            if stderr_thread is not None:
+                stderr_thread.join(timeout=1.0)
             stderr = self._collected_stderr()
+            self._reset_proc()
             raise RuntimeError(stderr or f"gotreesitter serve exited unexpectedly (code {rc})")
-        msg = json.loads(raw)
-        if msg.get("id") != req_id:
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            self._reset_proc()
+            raise
+        if not isinstance(msg, dict) or msg.get("id") != req_id:
+            got_id = msg.get("id") if isinstance(msg, dict) else type(msg).__name__
+            self._reset_proc()
             raise RuntimeError(
-                f"gotreesitter serve protocol mismatch: expected id {req_id}, got {msg.get('id')!r}"
+                f"gotreesitter serve protocol mismatch: expected id {req_id}, got {got_id!r}"
             )
         if msg.get("ok"):
             return msg.get("result")

@@ -42,6 +42,19 @@ function findWasmExec(goRoot) {
   throw new Error(`wasm_exec.js not found under GOROOT=${goRoot}`);
 }
 
+function copyDir(src, dst) {
+  mkdirSync(dst, { recursive: true });
+  for (const entry of readdirSync(src, { withFileTypes: true })) {
+    const from = join(src, entry.name);
+    const to = join(dst, entry.name);
+    if (entry.isDirectory()) {
+      copyDir(from, to);
+    } else {
+      copyFileSync(from, to);
+    }
+  }
+}
+
 function pack(dir, manifest) {
   copyFileSync(join(repoRoot, 'LICENSE'), join(dir, 'LICENSE'));
   writeFileSync(join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
@@ -74,6 +87,7 @@ try {
   copyFileSync(join(wasmNpmDir, 'index.d.ts'), join(runtimeDir, 'index.d.ts'));
   copyFileSync(join(wasmNpmDir, 'README.md'), join(runtimeDir, 'README.md'));
   copyFileSync(join(repoRoot, 'THIRD_PARTY_NOTICES'), join(runtimeDir, 'THIRD_PARTY_NOTICES'));
+  copyDir(join(repoRoot, 'licenses'), join(runtimeDir, 'licenses'));
 
   pack(runtimeDir, {
     name: '@m31labs/gotreesitter-wasm',
@@ -97,6 +111,7 @@ try {
       'wasm_exec.js',
       'gotreesitter-runtime.wasm',
       'THIRD_PARTY_NOTICES',
+      'licenses',
     ],
     repository: { type: 'git', url: 'git+https://github.com/odvcencio/gotreesitter.git' },
   });
@@ -115,12 +130,13 @@ try {
     }
     writeFileSync(join(grammarsDir, 'manifest.json'), JSON.stringify({ version, grammars: copied }, null, 2) + '\n');
     copyFileSync(join(repoRoot, 'THIRD_PARTY_NOTICES'), join(grammarsDir, 'THIRD_PARTY_NOTICES'));
+    copyDir(join(repoRoot, 'licenses'), join(grammarsDir, 'licenses'));
     pack(grammarsDir, {
       name: '@m31labs/gotreesitter-grammars',
       version,
       description: 'Pre-compiled permissive .bin grammar blobs for @m31labs/gotreesitter-wasm',
       license: 'MIT',
-      files: ['blobs', 'manifest.json', 'THIRD_PARTY_NOTICES'],
+      files: ['blobs', 'manifest.json', 'THIRD_PARTY_NOTICES', 'licenses'],
       repository: { type: 'git', url: 'git+https://github.com/odvcencio/gotreesitter.git' },
     });
   }

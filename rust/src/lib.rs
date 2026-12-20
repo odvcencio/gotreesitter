@@ -93,6 +93,7 @@ impl Client {
         if !output.status.success() {
             return Err(QueryError::Exit {
                 status: output.status,
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
                 stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
             });
         }
@@ -203,13 +204,27 @@ impl Session {
         let mut line = String::new();
         let n = self.stdout.read_line(&mut line).map_err(QueryError::Io)?;
         if n == 0 {
+            self.closed = true;
+            self.stdin = None;
             let status = self.child.wait().map_err(QueryError::Io)?;
             let stderr = self.collected_stderr();
-            return Err(QueryError::Exit { status, stderr });
+            return Err(QueryError::Exit {
+                status,
+                stdout: String::new(),
+                stderr,
+            });
         }
-        let resp: ServeResponse = serde_json::from_str(&line)
-            .map_err(|err| QueryError::Protocol(format!("invalid JSON response: {err}")))?;
+        let resp: ServeResponse = match serde_json::from_str(&line) {
+            Ok(resp) => resp,
+            Err(err) => {
+                self.shutdown_with_timeout(Duration::from_millis(200));
+                return Err(QueryError::Protocol(format!(
+                    "invalid JSON response: {err}"
+                )));
+            }
+        };
         if resp.id != Some(id) {
+            self.shutdown_with_timeout(Duration::from_millis(200));
             return Err(QueryError::Protocol(format!(
                 "response id mismatch: expected {id}, got {:?}",
                 resp.id
@@ -526,7 +541,11 @@ pub struct DocumentState {
 #[derive(Debug)]
 pub enum QueryError {
     Io(io::Error),
-    Exit { status: ExitStatus, stderr: String },
+    Exit {
+        status: ExitStatus,
+        stdout: String,
+        stderr: String,
+    },
     Serve { code: String, message: String },
     Protocol(String),
 }
@@ -535,7 +554,7 @@ impl fmt::Display for QueryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(error) => write!(f, "gotreesitter I/O: {error}"),
-            Self::Exit { status, stderr } => {
+            Self::Exit { status, stderr, .. } => {
                 write!(f, "gotreesitter exited with {status}")?;
                 if !stderr.trim().is_empty() {
                     write!(f, ": {}", stderr.trim())?;
@@ -652,6 +671,54 @@ mod tests {
         match err {
             QueryError::Protocol(msg) => assert!(msg.contains("mismatch"), "{msg}"),
             other => panic!("expected Protocol mismatch, got {other}"),
+        }
+        let follow = session.ping().unwrap_err();
+        match follow {
+            QueryError::Protocol(msg) => assert!(msg.contains("session is closed"), "{msg}"),
+            other => panic!("expected closed session after mismatch, got {other}"),
+        }
+        let _ = std::fs::remove_dir_all(stub.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_json_closes_session() {
+        let stub = write_unix_stub("badjson", "read _line\nprintf 'not-json\\n'\nsleep 5\n");
+        let mut session = serve_stub(&stub);
+        let err = session.ping().unwrap_err();
+        match err {
+            QueryError::Protocol(msg) => assert!(msg.contains("invalid JSON"), "{msg}"),
+            other => panic!("expected invalid JSON protocol error, got {other}"),
+        }
+        let follow = session.ping().unwrap_err();
+        match follow {
+            QueryError::Protocol(msg) => assert!(msg.contains("session is closed"), "{msg}"),
+            other => panic!("expected closed session after invalid JSON, got {other}"),
+        }
+        let _ = std::fs::remove_dir_all(stub.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn query_batch_preserves_partial_stdout_on_exit() {
+        let stub = write_unix_stub(
+            "partial_batch",
+            "printf 'null\\n'\nprintf 'document 2 failed\\n' >&2\nexit 1\n",
+        );
+        let err = Client::new(&stub)
+            .query_batch("go", "(identifier) @x", &["a", "b"])
+            .unwrap_err();
+        match err {
+            QueryError::Exit {
+                status,
+                stdout,
+                stderr,
+            } => {
+                assert_eq!(status.code(), Some(1));
+                assert_eq!(stdout, "null\n");
+                assert!(stderr.contains("document 2 failed"), "{stderr}");
+            }
+            other => panic!("expected Exit with partial stdout, got {other}"),
         }
         let _ = std::fs::remove_dir_all(stub.parent().unwrap());
     }
