@@ -71,3 +71,49 @@ func TestStateDeserializeReadsLikeC(t *testing.T) {
 		t.Fatalf("saved after an empty snapshot: %v, want flag 1 and no delimiters", buf[:n])
 	}
 }
+
+func TestStateCheckpointIncompleteSerialization(t *testing.T) {
+	indents := func(n int) []uint16 {
+		levels := make([]uint16, n+1)
+		for i := range levels {
+			levels[i] = uint16(i)
+		}
+		return levels
+	}
+	for _, tc := range []struct {
+		name             string
+		serialize        func(*State, []byte) int
+		state            State
+		buffer, wantSize int
+		incomplete       bool
+	}{
+		{"last complete indent", SerializeState, State{Indents: indents(511)}, 1024, 1024, false},
+		{"first lost indent", SerializeState, State{Indents: indents(512)}, 2048, 1024, true},
+		{"last complete delimiter", SerializeState, State{Delimiters: make([]Delimiter, 255)}, 1024, 257, false},
+		{"first lost delimiter", SerializeState, State{Delimiters: make([]Delimiter, 256)}, 1024, 257, true},
+		{"odd header crosses limit", SerializeState, State{Indents: indents(511), Delimiters: []Delimiter{DelimiterDoubleQuote}}, 2048, 1025, true},
+		{"short buffer", SerializeState, State{Indents: indents(1)}, 1, 4, true},
+		{"last byte indent", SerializeStateByteIndents, State{Indents: []uint16{0, 255}}, 1024, 3, false},
+		{"lost high byte", SerializeStateByteIndents, State{Indents: []uint16{0, 256}}, 1024, 3, true},
+		{"omitted byte indent", SerializeStateByteIndents, State{Indents: make([]uint16, 1024)}, 2048, 1024, true},
+		{"short byte buffer", SerializeStateByteIndents, State{Indents: indents(1)}, 1, 3, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &tc.state
+			status, ok := any(s).(interface{ CheckpointIncomplete() bool })
+			if !ok {
+				t.Fatal("scanner payload does not report checkpoint status")
+			}
+			n := tc.serialize(s, make([]byte, tc.buffer))
+			if n != tc.wantSize || status.CheckpointIncomplete() != tc.incomplete {
+				t.Fatalf("size=%d incomplete=%t, want %d and %t", n, status.CheckpointIncomplete(), tc.wantSize, tc.incomplete)
+			}
+			// A later complete snapshot on the same payload clears the flag.
+			s.Indents, s.Delimiters = []uint16{0}, nil
+			tc.serialize(s, make([]byte, 2))
+			if status.CheckpointIncomplete() {
+				t.Error("checkpoint status remained incomplete after a complete snapshot")
+			}
+		})
+	}
+}

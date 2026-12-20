@@ -335,12 +335,19 @@ Semantics worth knowing (all from `grammars/registry.go`):
 
 - **Replace-by-name.** `Register` replaces an existing entry with the same
   `Name`, so you can even shadow a built-in grammar with your own build.
-  `RegisterExtension` is a thin wrapper over `Register` that adds a caching
-  loader and fence aliases.
-- **Extension collisions.** For file-suffix detection, the first registered
-  entry owning a suffix wins (`buildExtIndex`). Built-ins register before
-  your `init` runs, so a suffix already claimed by a built-in stays theirs
-  unless you `Register` over that language name itself.
+  `RegisterExtension` adds a caching loader and fence aliases.
+- **Fence aliases.** `RegisterExtension` trims spaces and lowercases aliases,
+  so `" Pawno "` and `"pawno"` resolve to the same grammar. Registering the
+  extension again replaces its aliases. An empty list removes all aliases
+  the extension still owns. Direct grammar names and Linguist names take
+  priority over extension aliases.
+- **Extension collisions and multi-dot matching.** `DetectLanguage` checks
+  exact filenames first, then up to four dot-suffixes longest-first (so
+  `.d.ts` or `.blade.php` beats `.ts` or `.php`), checking registered
+  extensions before the built-in Linguist table. For any given suffix, the
+  first registered entry owning it wins (`buildExtIndex`). Built-ins register
+  before your `init` runs, so a suffix already claimed by a built-in stays
+  theirs unless you `Register` over that language name itself.
 - **`RegisterExtension` has no `Shebangs` or `TokenSourceFactory` fields.**
   It accepts `GrammarSource` and `TagsQuery`; an empty `GrammarSource`
   defaults to `GrammarSourceGrammargen`. For the other fields, call
@@ -471,16 +478,20 @@ This is hard-learned; treat it as policy. See
 [grammar-format-v1.md](grammar-format-v1.md) for the complete binary wire
 specification and [versioning.md](versioning.md) for `v1.x` compatibility rules.
 
-- Newly generated blobs carry the `GTSVER1\0` outer version header
-  (`SchemaVersion = 1`, `MinRuntimeVersion`, `GeneratorVersion`), an optional
-  `GTSLEX\x01\x00` lexer end-state extension (`MinRuntimeVersion = 2`), and —
-  when `LargeStateGotos` is non-empty — a deterministic `GTSBLOB\0` envelope
-  with a sorted trailer. Older headerless blobs remain accepted by
+- Newly generated blobs from `EncodeLanguageBlob` /
+  `grammargen.GenerateLanguageAndBlob` carry the `GTSVER1\0` outer version
+  header (`SchemaVersion = 1`, `MinRuntimeVersion`, `GeneratorVersion`), an
+  optional `GTSLEX\x01\x00` lexer end-state extension (`MinRuntimeVersion = 2`),
+  and — when `LargeStateGotos` is non-empty — a deterministic `GTSBLOB\0`
+  envelope with a sorted trailer. All 206 shipped blobs use the more compact
+  **GTSV3** structured binary payload (`GTSV3\x00\x00\x01`, **-51.5%** size;
+  repacked via `cmd/repack_blobs`). Older headerless blobs remain accepted by
   `gotreesitter.LoadLanguage`. Always load blobs through
   `gotreesitter.LoadLanguage` (or `grammars.LoadLanguage`) rather than assuming
   a raw gzip header.
-- The inner `encoding/gob` payload ignores removed exported fields and
-  zero-fills newly added fields on older blobs. While `BlobRuntimeVersion`
+- The legacy inner `encoding/gob` payload ignores removed exported fields and
+  zero-fills newly added fields on older blobs; GTSV3 versions its structured
+  payload independently. While `BlobRuntimeVersion`
   catches unsafe incompatibilities fail-closed, checking in `grammar.json` next
   to the blob and regenerating on `gotreesitter` upgrades keeps tables fresh and
   reproducible:

@@ -119,9 +119,10 @@ func (PythonExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 // SupportsIncrementalReuse enables checkpoint-authenticated subtree reuse.
-// Python serializes its complete indentation and string-delimiter state, so a
-// reused boundary is accepted only after the live scanner matches its start
-// checkpoint and restores its end checkpoint.
+// Python serializes its indentation and string-delimiter state in the pinned C
+// layout. Checkpoints report incomplete serialization when that layout loses
+// state (python scanner.c:364-390), so reuse is accepted only after the live
+// scanner matches its start checkpoint and restores its end checkpoint.
 func (PythonExternalScanner) SupportsIncrementalReuse() bool { return true }
 
 func (PythonExternalScanner) UsesExternalScannerCheckpoints() bool { return true }

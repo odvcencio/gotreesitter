@@ -143,9 +143,16 @@ type rScannerState struct {
 
 	// Raw string delimiter state, valid only between a _raw_string_open
 	// token and the matching _raw_string_close token.
-	closingBracket byte
-	hyphenCount    uint8
-	closingQuote   byte
+	closingBracket          byte
+	hyphenCount             uint8
+	closingQuote            byte
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *rScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 func (s *rScannerState) push(scope byte) bool {
@@ -218,9 +225,11 @@ func (RExternalScanner) Destroy(payload any) {}
 // Serialize follows the raw string and scope layout at C/src/scanner.c:100-114, 241-254.
 func (RExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*rScannerState)
+	s.serializationIncomplete = false
 	needed := 3 + 4 + len(s.stack)
-	if needed > len(buf) {
+	if needed > len(buf) || len(s.stack) > rMaxStackSize {
 		// Should not happen: rMaxStackSize keeps the stack within capacity.
+		s.serializationIncomplete = true
 		return 0
 	}
 	n := 0
@@ -243,6 +252,7 @@ func (RExternalScanner) Serialize(payload any, buf []byte) int {
 // fail-safe payload_reset() on a failed payload_deserialize().
 func (RExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*rScannerState)
+	s.serializationIncomplete = false
 	s.closingBracket = 0
 	s.hyphenCount = 0
 	s.closingQuote = 0

@@ -135,23 +135,16 @@ func caddyIndentProbeLanguage() *gotreesitter.Language {
 	}
 }
 
-// TestCaddyScanCapsIndentDepthUnderProbeGrammar drives CaddyExternalScanner
-// through caddyIndentProbeLanguage with far more than caddyMaxIndentDepth
-// strictly-increasing indentation lines. It pins tree-sitter-caddy commit
-// f784fd1's scan-time guard: state.indents must never grow past
-// caddyMaxIndentDepth, matching upstream's
-// `if (scanner->indents.len < MAX_INDENT_DEPTH)` check around VEC_PUSH.
-// Before the port, this loop pushed unconditionally, growing the indent
-// stack without bound on pathological input.
-//
-// The peak length is tracked from every Scan call (peakIndentsLen), not read
-// back from the payload after Parse returns: a full parse legitimately
-// starts a second attempt from a fresh Create() (observed with this probe
-// grammar too), and that second attempt's own Serialize/Deserialize
-// round-trip through the standard TREE_SITTER_SERIALIZATION_BUFFER_SIZE-like
-// checkpoint buffer would otherwise mask an uncapped push loop by
-// truncating the restored stack anyway. Reading the peak observed by any
-// live payload during the whole parse avoids that confound.
+// TestCaddyScanCapsIndentDepthUnderProbeGrammar verifies both:
+//  1. Through caddyIndentProbeLanguage and gotreesitter.Parser, the 1-byte
+//     checkpoint format admits 255 strictly-increasing indent levels (1..255
+//     spaces) cleanly, and fails closed with "external scanner checkpoint
+//     incomplete" at 256 spaces where the high byte would be lost.
+//  2. Directly driving CaddyExternalScanner.Scan across caddyMaxIndentDepth+200
+//     strictly-increasing levels (without checkpoint wrap-around masking it)
+//     enforces tree-sitter-caddy commit f784fd1's MAX_INDENT_DEPTH cap at
+//     caddyMaxIndentDepth, and serializing the capped stack reports
+//     CheckpointIncomplete() == true.
 //
 // See caddyIndentProbeLanguage's doc comment for why this cannot be driven
 // through the real, shipped caddy grammar: _indent/_dedent are declared
@@ -165,31 +158,56 @@ func TestCaddyScanCapsIndentDepthUnderProbeGrammar(t *testing.T) {
 	lang.ExternalScanner = peakTrackingCaddyScanner{inner: bound, peak: &peakIndentsLen}
 
 	var src strings.Builder
-	const lines = caddyMaxIndentDepth + 200
-	for i := 1; i <= lines; i++ {
+	for i := 1; i <= 255; i++ {
 		src.WriteString(strings.Repeat(" ", i))
 		src.WriteString("\n")
 	}
 
 	tree, err := gotreesitter.NewParser(lang).Parse([]byte(src.String()))
 	if err != nil {
-		t.Fatalf("parse: %v", err)
+		t.Fatalf("parse 255 indents: %v", err)
 	}
 	if tree == nil {
-		t.Fatal("parse returned nil tree")
+		t.Fatal("parse 255 indents returned nil tree")
 	}
 	defer tree.Release()
 	if tree.RootNode().HasError() {
-		t.Fatal("probe grammar parse unexpectedly produced an error tree")
+		t.Fatal("probe grammar parse of 255 indents unexpectedly produced an error tree")
+	}
+	if got, want := peakIndentsLen, 256; got != want {
+		t.Fatalf("peak len(state.indents) for 255 indents = %d, want %d", got, want)
 	}
 
-	// The probe fed `lines` (caddyMaxIndentDepth+200) strictly-increasing
-	// indentation levels, so a scanner that reaches the cap at all must have
-	// pushed to exactly caddyMaxIndentDepth (base level 0 plus
-	// caddyMaxIndentDepth-1 real levels) before further INDENT tokens stop
-	// growing the stack.
-	if got, want := peakIndentsLen, caddyMaxIndentDepth; got != want {
-		t.Fatalf("peak len(state.indents) = %d, want exactly %d (MAX_INDENT_DEPTH cap reached, not exceeded)", got, want)
+	src.WriteString(strings.Repeat(" ", 256))
+	src.WriteString("\n")
+	overflowTree, overflowErr := gotreesitter.NewParser(lang).Parse([]byte(src.String()))
+	if overflowTree != nil {
+		overflowTree.Release()
+		t.Fatal("parse 256 indents unexpectedly returned a tree")
+	}
+	if overflowErr == nil || !strings.Contains(overflowErr.Error(), "external scanner checkpoint incomplete") {
+		t.Fatalf("parse 256 indents err = %v, want external scanner checkpoint incomplete", overflowErr)
+	}
+
+	// Direct Scan cap check (upstream commit f784fd1: MAX_INDENT_DEPTH).
+	payload := bound.Create()
+	defer bound.Destroy(payload)
+	valid := []bool{true, true, true}
+	for i := 1; i <= caddyMaxIndentDepth+200; i++ {
+		lexer := newPortParityLexer([]byte(strings.Repeat(" ", i)+"\n"), 0, 0, 0)
+		got := bound.Scan(payload, lexer, valid)
+		want := i < caddyMaxIndentDepth
+		if got != want {
+			t.Fatalf("Scan(indent=%d) = %t, want %t (len=%d)", i, got, want, len(payload.(*caddyScannerState).indents))
+		}
+	}
+	state := payload.(*caddyScannerState)
+	if got, want := len(state.indents), caddyMaxIndentDepth; got != want {
+		t.Fatalf("len(state.indents) = %d, want exactly %d (MAX_INDENT_DEPTH cap reached, not exceeded)", got, want)
+	}
+	bound.Serialize(payload, make([]byte, 1024))
+	if !state.CheckpointIncomplete() {
+		t.Fatal("serializing capped caddy indent stack did not set CheckpointIncomplete() = true")
 	}
 }
 

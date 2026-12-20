@@ -68,8 +68,15 @@ func registerSqlScanner() {
 // stays after the closing tag has ended the string (scanner.cc:119); it matters
 // only while started is true.
 type sqlScannerState struct {
-	started bool
-	tag     string
+	started                 bool
+	tag                     string
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *sqlScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // SqlExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-sql.
@@ -104,9 +111,11 @@ func (SqlExternalScanner) Destroy(payload any) {}
 
 func (SqlExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*sqlScannerState)
+	s.serializationIncomplete = false
 	n := len(s.tag) + 1
 	// scanner.cc:29
 	if n >= sqlSerializationBufferSize || n > len(buf) {
+		s.serializationIncomplete = true
 		return 0
 	}
 	// scanner.cc:30-32: the started byte, then the tag with no terminator.
@@ -120,6 +129,7 @@ func (SqlExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (SqlExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*sqlScannerState)
+	s.serializationIncomplete = false
 	// scanner.cc:36-38
 	if len(buf) == 0 {
 		s.started = false
