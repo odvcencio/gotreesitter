@@ -36,8 +36,26 @@ func ExportGrammarJSON(g *Grammar) ([]byte, error) {
 		order: g.RuleOrder,
 		rules: make(map[string]interface{}, len(g.Rules)),
 	}
-	for name, rule := range g.Rules {
+	for _, name := range g.RuleOrder {
+		if _, exists := out.Rules.rules[name]; exists {
+			return nil, fmt.Errorf("Grammar.RuleOrder repeats rule %q", name)
+		}
+		rule, exists := g.Rules[name]
+		if !exists {
+			return nil, fmt.Errorf("Grammar.RuleOrder contains unknown rule %q", name)
+		}
 		out.Rules.rules[name] = exportRule(rule)
+	}
+	// A direct addition to Rules would otherwise disappear on export.
+	if len(out.Rules.rules) != len(g.Rules) {
+		var missing []string
+		for name := range g.Rules {
+			if _, ok := out.Rules.rules[name]; !ok {
+				missing = append(missing, name)
+			}
+		}
+		sort.Strings(missing)
+		return nil, fmt.Errorf("rule %q missing from Grammar.RuleOrder (use Grammar.Define to add rules)", missing[0])
 	}
 
 	// Extras.

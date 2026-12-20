@@ -37,6 +37,13 @@ type State struct {
 	Indents                  []uint16
 	Delimiters               []Delimiter
 	InsideInterpolatedString bool
+	serializationIncomplete  bool
+}
+
+// CheckpointIncomplete reports whether the last serialization omitted state or
+// exceeded its output buffer or the pinned C serialization limit.
+func (s *State) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // Python scanner state bytes are the bytes of the pinned C scanners
@@ -89,14 +96,19 @@ func DeserializeStateByteIndents(s *State, buf []byte) {
 // (python scanner.c:364-390): the header, then indent words while the size is
 // below the 1,024-byte serialization buffer size, which can end at 1,025 when an odd
 // number of delimiters precedes two-byte indents. Bytes are written only inside buf.
-// A size above len(buf) tells the core that the state does not fit; the core then
-// stops the parse with a named reason (C writes past its buffer here; this does not).
+// Checkpoint status records state the wire format cannot retain without changing
+// these pinned-C bytes or returned size: delimiter truncation (scanner.c:369-370),
+// omitted indents at the buffer limit (scanner.c:383), an undersized Go buffer, or
+// a lost high byte in one-byte indent formats (starlark scanner.c:363-387, bitbake
+// scanner.c:515-539). The root indent sentinel remains deliberately omitted.
 func serializeState(s *State, buf []byte, indentWidth int) int {
 	if s == nil {
 		return 0
 	}
+	s.serializationIncomplete = false
 	delimiterCount := len(s.Delimiters)
 	if delimiterCount > maxDelimiterCount {
+		s.serializationIncomplete = true
 		delimiterCount = maxDelimiterCount
 	}
 	put := func(at int, b byte) {
@@ -118,14 +130,21 @@ func serializeState(s *State, buf []byte, indentWidth int) int {
 		size++
 	}
 	// Indents[0] is the scanner's root sentinel and is not serialized.
-	for i := 1; i < len(s.Indents) && size < serializationBufferSize; i++ {
+	i := 1
+	for ; i < len(s.Indents) && size < serializationBufferSize; i++ {
 		v := s.Indents[i]
+		if indentWidth == 1 && v>>8 != 0 {
+			s.serializationIncomplete = true
+		}
 		put(size, byte(v))
 		size++
 		if indentWidth == 2 {
 			put(size, byte(v>>8))
 			size++
 		}
+	}
+	if i < len(s.Indents) || size > len(buf) || size > serializationBufferSize {
+		s.serializationIncomplete = true
 	}
 	return size
 }

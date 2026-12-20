@@ -81,9 +81,16 @@ func registerElmScanner() {
 }
 
 type elmState struct {
-	indentLength uint32
-	indents      []uint8
-	runback      []uint8 // 0 = END_DECL, 1 = END_SECTION
+	indentLength            uint32
+	indents                 []uint8
+	runback                 []uint8 // 0 = END_DECL, 1 = END_SECTION
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *elmState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // ElmExternalScanner handles indentation-based layout for Elm.
@@ -137,9 +144,11 @@ const elmSerializationBufferSize = 1024
 // Serialize mirrors C/src/scanner.c:578-613 (tree_sitter_elm_external_scanner_serialize).
 func (ElmExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*elmState)
+	s.serializationIncomplete = false
 	size := 0
 
 	if 3+len(s.indents)+len(s.runback) >= elmSerializationBufferSize {
+		s.serializationIncomplete = true
 		return 0
 	}
 
@@ -150,9 +159,11 @@ func (ElmExternalScanner) Serialize(payload any, buf []byte) int {
 
 	runbackLen := len(s.runback)
 	if runbackLen > 255 {
+		s.serializationIncomplete = true
 		runbackLen = 255
 	}
 	if 1+runbackLen+1+4 > limit {
+		s.serializationIncomplete = true
 		return 0
 	}
 
@@ -172,6 +183,9 @@ func (ElmExternalScanner) Serialize(payload any, buf []byte) int {
 	buf[size+3] = byte(s.indentLength >> 24)
 	size += 4
 
+	if len(s.indents) > 1 && len(s.indents)-1 > limit-size {
+		s.serializationIncomplete = true
+	}
 	for i := 1; i < len(s.indents) && size < limit; i++ {
 		buf[size] = s.indents[i]
 		size++
@@ -185,6 +199,7 @@ func (ElmExternalScanner) Serialize(payload any, buf []byte) int {
 // pushes 0 onto indents, and leaves scanner->indent_length untouched.
 func (ElmExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*elmState)
+	s.serializationIncomplete = false
 	s.runback = s.runback[:0]
 	s.indents = s.indents[:0]
 	s.indents = append(s.indents, 0)

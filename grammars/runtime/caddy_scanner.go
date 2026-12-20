@@ -92,7 +92,14 @@ func registerCaddyScanner() {
 const caddyMaxIndentDepth = 1024
 
 type caddyScannerState struct {
-	indents []uint16
+	indents                 []uint16
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *caddyScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // CaddyExternalScanner implements gotreesitter.ExternalScanner for
@@ -130,12 +137,19 @@ func (CaddyExternalScanner) Destroy(payload any) {}
 // Serialize matches tree_sitter_caddy_external_scanner_serialize (C/src/scanner.c:63-76).
 func (CaddyExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*caddyScannerState)
+	s.serializationIncomplete = false
 	size := 0
 	limit := len(buf)
 	if limit > 1024 {
 		limit = 1024
 	}
+	if len(s.indents) > 1 && len(s.indents)-1 > limit {
+		s.serializationIncomplete = true
+	}
 	for i := 1; i < len(s.indents) && size < limit; i++ {
+		if s.indents[i] > 0xFF {
+			s.serializationIncomplete = true
+		}
 		buf[size] = byte(s.indents[i])
 		size++
 	}
@@ -145,6 +159,7 @@ func (CaddyExternalScanner) Serialize(payload any, buf []byte) int {
 // Deserialize matches tree_sitter_caddy_external_scanner_deserialize (C/src/scanner.c:78-95).
 func (CaddyExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*caddyScannerState)
+	s.serializationIncomplete = false
 	s.indents = s.indents[:0]
 	s.indents = append(s.indents, 0)
 	// tree-sitter-caddy commit f784fd1 caps the number of indents restored
