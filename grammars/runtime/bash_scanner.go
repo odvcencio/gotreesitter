@@ -170,10 +170,17 @@ func (h *bshHeredoc) reset() {
 
 // bshState holds scanner state across parse calls.
 type bshState struct {
-	lastGlobParenDepth  uint8
-	extWasInDoubleQuote bool
-	extSawOutsideQuote  bool
-	heredocs            []bshHeredoc
+	lastGlobParenDepth      uint8
+	extWasInDoubleQuote     bool
+	extSawOutsideQuote      bool
+	heredocs                []bshHeredoc
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *bshState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // BashExternalScanner implements gotreesitter.ExternalScanner for the Bash

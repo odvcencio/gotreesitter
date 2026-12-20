@@ -101,7 +101,14 @@ type hclContext struct {
 
 // hclState holds scanner state across parse calls.
 type hclState struct {
-	contextStack []hclContext
+	contextStack            []hclContext
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *hclState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // space is C-locale iswspace: the six ASCII whitespace characters
@@ -190,13 +197,16 @@ const hclSerializationBufferSize = 1024
 
 func (HclExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*hclState)
+	s.serializationIncomplete = false
 	if len(s.contextStack) > hclCharMax {
+		s.serializationIncomplete = true
 		return 0
 	}
 
 	size := 0
 	// Write context stack length as uint32 (little-endian on every target: the layout of the reference, internal/scanmode).
 	if size+4 > len(buf) {
+		s.serializationIncomplete = true
 		return 0
 	}
 	binary.LittleEndian.PutUint32(buf[size:], uint32(len(s.contextStack)))
@@ -206,6 +216,7 @@ func (HclExternalScanner) Serialize(payload any, buf []byte) int {
 		ctx := &s.contextStack[i]
 		idLen := len(ctx.heredocIdentifier)
 		if idLen > hclCharMax {
+			s.serializationIncomplete = true
 			return 0
 		}
 		// Need space for: uint32 type + uint32 idLen + id bytes.
@@ -215,6 +226,7 @@ func (HclExternalScanner) Serialize(payload any, buf []byte) int {
 		// (tree-sitter-hcl src/scanner.c:134-136). The limit is C's constant,
 		// not the length of buf.
 		if size+needed >= hclSerializationBufferSize || size+needed > len(buf) {
+			s.serializationIncomplete = true
 			return 0
 		}
 		binary.LittleEndian.PutUint32(buf[size:], uint32(ctx.ctxType))
@@ -229,6 +241,7 @@ func (HclExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (HclExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*hclState)
+	s.serializationIncomplete = false
 	s.contextStack = s.contextStack[:0]
 
 	if len(buf) == 0 {

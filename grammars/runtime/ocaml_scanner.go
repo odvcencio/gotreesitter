@@ -82,9 +82,16 @@ func registerOcamlScanner() {
 // quoted_string_id_length. The array keeps its old contents when a shorter id is loaded, as
 // the C array does.
 type ocamlScannerState struct {
-	inString bool
-	idLen    int
-	id       []int32
+	inString                bool
+	idLen                   int
+	id                      []int32
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *ocamlScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // quoted_string_id_resize (common/scanner.h:33-45): grow to at least minCapacity items. The new
@@ -163,7 +170,9 @@ const ocamlSerializationBufferSize = 1024
 // idLen bytes long and holds the low bytes of the first items.
 func (OcamlExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*ocamlScannerState)
+	s.serializationIncomplete = false
 	if len(buf) == 0 {
+		s.serializationIncomplete = true
 		return 0
 	}
 	if s.inString {
@@ -177,6 +186,9 @@ func (OcamlExternalScanner) Serialize(payload any, buf []byte) int {
 		}
 		return s.idLen + 1
 	}
+	if s.idLen > 0 {
+		s.serializationIncomplete = true
+	}
 	return 1
 }
 
@@ -184,6 +196,7 @@ func (OcamlExternalScanner) Serialize(payload any, buf []byte) int {
 // bytes into the int32 array and then takes length-1 as the number of items.
 func (OcamlExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*ocamlScannerState)
+	s.serializationIncomplete = false
 	if len(buf) == 0 {
 		s.inString = false
 		s.idLen = 0

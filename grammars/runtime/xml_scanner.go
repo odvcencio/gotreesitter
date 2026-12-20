@@ -102,7 +102,14 @@ func registerXmlScanner() {
 // xmlScannerState holds a stack of tag name strings, mirroring the C
 // scanner's Vector(String) structure.
 type xmlScannerState struct {
-	tags []string
+	tags                    []string
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *xmlScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // XMLExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-xml.
@@ -155,8 +162,10 @@ const xmlSerializationBufferSize = 1024
 
 func (XMLExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*xmlScannerState)
+	s.serializationIncomplete = false
 	tagCount := len(s.tags)
 	if tagCount > 0xFFFF {
+		s.serializationIncomplete = true
 		tagCount = 0xFFFF
 	}
 
@@ -164,6 +173,7 @@ func (XMLExternalScanner) Serialize(payload any, buf []byte) int {
 	// We write tag_count first at offset 4, then fill in serialized_tag_count
 	// at offset 0 after we know how many actually fit.
 	if len(buf) < 8 {
+		s.serializationIncomplete = true
 		return 0
 	}
 
@@ -175,11 +185,13 @@ func (XMLExternalScanner) Serialize(payload any, buf []byte) int {
 	for i := 0; i < tagCount; i++ {
 		nameLen := len(s.tags[i])
 		if nameLen > 255 {
+			s.serializationIncomplete = true
 			nameLen = 255
 		}
 		// xml/src/scanner.c:220: the C scanner stops when size + 2 + name_length reaches
 		// TREE_SITTER_SERIALIZATION_BUFFER_SIZE (1024); it does not use the whole buffer.
 		if size+2+nameLen >= xmlSerializationBufferSize || size+1+nameLen > len(buf) {
+			s.serializationIncomplete = true
 			break
 		}
 		buf[size] = byte(nameLen)
@@ -190,6 +202,9 @@ func (XMLExternalScanner) Serialize(payload any, buf []byte) int {
 		}
 		serializedTagCount++
 	}
+	if serializedTagCount < len(s.tags) {
+		s.serializationIncomplete = true
+	}
 
 	binary.LittleEndian.PutUint32(buf[0:], uint32(serializedTagCount))
 	return size
@@ -197,6 +212,7 @@ func (XMLExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (XMLExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*xmlScannerState)
+	s.serializationIncomplete = false
 	s.tags = s.tags[:0]
 
 	// xml/src/scanner.c:243: only a zero length returns early. A shorter state is read as if it

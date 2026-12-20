@@ -54,8 +54,13 @@ func bshCDigit(ch int32) bool { return cIsDigit(rune(ch)) }
 
 // bshSerializeC is C's serialize (scanner.c:93-119).
 func bshSerializeC(s *bshState, buf []byte) int {
+	s.serializationIncomplete = false
 	if len(buf) < 4 {
+		s.serializationIncomplete = true
 		return 0
+	}
+	if len(s.heredocs) > 0xFF {
+		s.serializationIncomplete = true
 	}
 	size := 0
 	buf[size] = s.lastGlobParenDepth
@@ -72,6 +77,7 @@ func bshSerializeC(s *bshState, buf []byte) int {
 		// C refuses a state that would reach the serialization buffer size (:103); the
 		// limit is C's constant, and a buffer shorter than that is respected as well.
 		if size+needed >= bshCSerializationBufferSize || size+needed > len(buf) {
+			s.serializationIncomplete = true
 			return 0
 		}
 		buf[size] = bshCBool(h.isRaw)
@@ -99,6 +105,7 @@ func bshCBool(b bool) byte {
 // heredocs than the scanner holds leaves the extra ones in place (C never shortens
 // the array here), and current_leading_word is not touched.
 func bshDeserializeC(s *bshState, buf []byte) {
+	s.serializationIncomplete = false
 	if len(buf) == 0 {
 		for i := range s.heredocs { // reset (:87-91)
 			s.heredocs[i].reset()

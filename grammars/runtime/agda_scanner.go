@@ -76,9 +76,16 @@ func registerAgdaScanner() {
 // agdaState tracks indent stack, queued dedents, and queued tokens for Agda parsing
 // (C/src/scanner.c:134-138).
 type agdaState struct {
-	indents           []uint16
-	queuedDedentCount uint32
-	tokens            []uint16
+	indents               []uint16
+	queuedDedentCount     uint32
+	tokens                []uint16
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *agdaState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // AgdaExternalScanner handles newline/indent/dedent for Agda.
@@ -124,10 +131,15 @@ const agdaCSerializationBufferSize = 1024
 
 func (AgdaExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*agdaState)
+	s.serializationIncomplete = false
 	// C/src/scanner.c:232-250
 	needed := len(s.indents)*2 + 1
 	if needed > agdaCSerializationBufferSize || needed > len(buf) {
+		s.serializationIncomplete = true
 		return 0
+	}
+	if s.queuedDedentCount > 0xFF {
+		s.serializationIncomplete = true
 	}
 	buf[0] = byte(s.queuedDedentCount)
 	off := 1
@@ -141,6 +153,7 @@ func (AgdaExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (AgdaExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*agdaState)
+	s.serializationIncomplete = false
 	// C/src/scanner.c:252-286: does not clear s.tokens.
 	s.queuedDedentCount = 0
 	s.indents = s.indents[:0]
