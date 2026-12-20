@@ -1130,7 +1130,7 @@ jobs:
           if [ "$status" -ne 0 ]; then
             echo "::error::v1 edit-session container failed with status $status"
             if [ -f "$evidence/summary.json" ]; then cat "$evidence/summary.json"; fi
-            for log in root-build.log ledger-build.log counter-build.log; do
+            for log in root-build.log ledger-build.log counter-build.log oracle-build.log; do
               if [ -s "$evidence/$log" ]; then echo "--- $log (last 20 lines)"; tail -n 20 "$evidence/$log"; fi
             done
             if [ -s "$evidence/status.tsv" ]; then

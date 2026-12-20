@@ -10,6 +10,7 @@ case "${1:-}" in
 esac
 
 image=$(bash cgo_harness/docker/verified_parity_image.sh)
+mkdir -p "$PWD/$package/testdata/fuzz"
 docker run --rm --init --user "$(id -u):$(id -g)" \
   --memory 4g --memory-swap 4g --cpus 2 --pids-limit 512 \
   -v "$PWD:/workspace:ro" -w /workspace \
@@ -65,7 +66,7 @@ docker run --rm --init --user "$(id -u):$(id -g)" \
     go test "./$3" -run "^$" -fuzz "^$1$" -fuzztime "$2" 2>&1 | tee /tmp/fuzz.log
     # Go counts seed replays in execs. A run that times out just after
     # baseline coverage must not count as a green night.
-    seeds=$(sed -nE "s|^fuzz: .* [0-9]+/([0-9]+) completed, now fuzzing .*|\1|p" /tmp/fuzz.log)
+    seeds=$(sed -nE "s|^fuzz: .* [0-9]+/([0-9]+) completed, now fuzzing .*|\1|p" /tmp/fuzz.log | tail -1)
     execs=$(sed -nE "s|^fuzz: .* execs: ([0-9]+) .*|\1|p" /tmp/fuzz.log | tail -1)
     if [[ -z "$seeds" || -z "$execs" || "$execs" -le "$seeds" ]]; then
       echo "no fuzz executions beyond the seed corpus" >&2
