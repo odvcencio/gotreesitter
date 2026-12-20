@@ -57,6 +57,20 @@ func TestRegisterExtensionReplacesNormalizedAliases(t *testing.T) {
 	lookup("zz_shared", ownerB)
 }
 
+func TestDetectLanguageByNameMatchesMixedCaseExtension(t *testing.T) {
+	preserveRegistryState(t)
+	RegisterExtension(ExtensionEntry{
+		Name:    "ZzMixedLang",
+		Aliases: []string{"zzmixedlang", "ZZ_ML"},
+	})
+	for _, query := range []string{"ZzMixedLang", "zzmixedlang", "  ZZMIXEDLANG  ", "zz_ml", "ZZ_ML"} {
+		got := DetectLanguageByName(query)
+		if got == nil || got.Name != "ZzMixedLang" {
+			t.Errorf("DetectLanguageByName(%q) = %v, want %q", query, got, "ZzMixedLang")
+		}
+	}
+}
+
 // DetectLanguageByName consults linguistToGrammar before extensionAliases
 // (registry.go: the linguist result is returned directly). A linguist key
 // that is also a registered extension alias of a different grammar would
