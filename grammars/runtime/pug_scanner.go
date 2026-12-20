@@ -72,7 +72,14 @@ func registerPugScanner() {
 
 // pugState tracks indent stack for Pug parsing.
 type pugState struct {
-	indents []uint16
+	indents                 []uint16
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *pugState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // PugExternalScanner handles newline/indent/dedent for Pug templates.
@@ -118,12 +125,19 @@ func (PugExternalScanner) Destroy(payload any) {}
 // indent bytes at TREE_SITTER_SERIALIZATION_BUFFER_SIZE (1024).
 func (PugExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*pugState)
+	s.serializationIncomplete = false
 	limit := len(buf)
 	if limit > 1024 {
 		limit = 1024
 	}
+	if len(s.indents) > 1 && len(s.indents)-1 > limit {
+		s.serializationIncomplete = true
+	}
 	n := 0
 	for i := 1; i < len(s.indents) && n < limit; i++ {
+		if s.indents[i] > 0xFF {
+			s.serializationIncomplete = true
+		}
 		buf[n] = byte(s.indents[i])
 		n++
 	}
@@ -133,6 +147,7 @@ func (PugExternalScanner) Serialize(payload any, buf []byte) int {
 // Deserialize mirrors tree-sitter-pug src/scanner.c:76-89.
 func (PugExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*pugState)
+	s.serializationIncomplete = false
 	s.indents = s.indents[:0]
 	s.indents = append(s.indents, 0)
 	for i := 0; i < len(buf); i++ {

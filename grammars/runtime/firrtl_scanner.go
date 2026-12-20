@@ -72,7 +72,14 @@ func registerFirrtlScanner() {
 
 // firrtlState tracks indent stack for FIRRTL parsing.
 type firrtlState struct {
-	indents []uint16
+	indents                 []uint16
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *firrtlState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // FirrtlExternalScanner handles newline/indent/dedent for FIRRTL.
@@ -119,13 +126,20 @@ func (FirrtlExternalScanner) Destroy(payload any) {}
 // stopping at TREE_SITTER_SERIALIZATION_BUFFER_SIZE (1024).
 func (FirrtlExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*firrtlState)
+	s.serializationIncomplete = false
 	limit := len(buf)
 	if limit > 1024 {
 		limit = 1024
 	}
+	if len(s.indents) > 1 && len(s.indents)-1 > limit {
+		s.serializationIncomplete = true
+	}
 	n := 0
 	// Skip index 0 (always 0), serialize rest as bytes
 	for i := 1; i < len(s.indents) && n < limit; i++ {
+		if s.indents[i] > 0xFF {
+			s.serializationIncomplete = true
+		}
 		buf[n] = byte(s.indents[i])
 		n++
 	}
@@ -134,6 +148,7 @@ func (FirrtlExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (FirrtlExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*firrtlState)
+	s.serializationIncomplete = false
 	s.indents = s.indents[:0]
 	s.indents = append(s.indents, 0)
 	for i := 0; i < len(buf); i++ {

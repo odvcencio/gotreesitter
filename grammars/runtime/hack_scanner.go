@@ -81,10 +81,17 @@ func registerHackScanner() {
 
 // hackState tracks the heredoc delimiter and parsing phase.
 type hackState struct {
-	delimiter []byte
-	isNowdoc  bool
-	didStart  bool
-	didEnd    bool
+	delimiter               []byte
+	isNowdoc                bool
+	didStart                bool
+	didEnd                  bool
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *hackState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // HackExternalScanner handles heredoc/nowdoc strings for Hack.
@@ -129,11 +136,13 @@ func (HackExternalScanner) Destroy(payload any) {}
 // Serialize ports serialize (C/src/scanner.c:163-172).
 func (HackExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*hackState)
+	s.serializationIncomplete = false
 	limit := len(buf)
 	if limit > 1024 {
 		limit = 1024
 	}
 	if len(s.delimiter)+2 >= limit || len(s.delimiter)+3 > len(buf) {
+		s.serializationIncomplete = true
 		return 0
 	}
 	n := 0
@@ -163,6 +172,7 @@ func (HackExternalScanner) Serialize(payload any, buf []byte) int {
 // Deserialize ports deserialize (C/src/scanner.c:174-188).
 func (HackExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*hackState)
+	s.serializationIncomplete = false
 	if len(buf) < 3 {
 		s.isNowdoc = false
 		s.didStart = false
