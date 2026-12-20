@@ -197,12 +197,23 @@ impl Session {
             .as_mut()
             .ok_or_else(|| QueryError::Protocol("session stdin closed".into()))?;
         let req = ServeRequest { id, method, params };
-        serde_json::to_writer(&mut *stdin, &req).map_err(io::Error::other).map_err(QueryError::Io)?;
-        stdin.write_all(b"\n").map_err(QueryError::Io)?;
-        stdin.flush().map_err(QueryError::Io)?;
+        let write_result = serde_json::to_writer(&mut *stdin, &req)
+            .map_err(io::Error::other)
+            .and_then(|()| stdin.write_all(b"\n"))
+            .and_then(|()| stdin.flush());
+        if let Err(err) = write_result {
+            self.shutdown_with_timeout(Duration::from_millis(200));
+            return Err(QueryError::Io(err));
+        }
 
         let mut line = String::new();
-        let n = self.stdout.read_line(&mut line).map_err(QueryError::Io)?;
+        let n = match self.stdout.read_line(&mut line) {
+            Ok(n) => n,
+            Err(err) => {
+                self.shutdown_with_timeout(Duration::from_millis(200));
+                return Err(QueryError::Io(err));
+            }
+        };
         if n == 0 {
             self.closed = true;
             self.stdin = None;

@@ -31,6 +31,7 @@ permissions:
 
 jobs:
   build-packages:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v')
     runs-on: ubuntu-latest
     # No successful run history for this workflow yet; generous limit for
     # the sequential multi-platform packaging steps below.
@@ -77,6 +78,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            echo "refusing to upload package assets to non-semver release tag: $TAG" >&2
+            exit 1
+          fi
           gh release upload "$TAG" \
             "$RUNNER_TEMP"/release-assets/*.tar.gz \
             "$RUNNER_TEMP"/release-assets/*.zip \

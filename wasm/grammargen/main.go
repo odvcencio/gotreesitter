@@ -30,12 +30,23 @@ var languageCache = map[string]*gotreesitter.Language{}
 var grammarCache = map[string]*grammargen.Grammar{}
 var highlightCache = map[string]string{}
 
+func stringArg(v js.Value) (string, bool) {
+	if v.Type() != js.TypeString {
+		return "", false
+	}
+	return v.String(), true
+}
+
 // importGrammar(jsonString) -> {ok: bool, error: string, name: string}
 func importGrammar(this js.Value, args []js.Value) interface{} {
 	if len(args) < 1 {
 		return errorResult("missing grammar JSON argument")
 	}
-	data := []byte(args[0].String())
+	rawJSON, ok := stringArg(args[0])
+	if !ok {
+		return errorResult("grammar JSON argument must be a string")
+	}
+	data := []byte(rawJSON)
 
 	g, err := grammargen.ImportGrammarJSON(data)
 	if err != nil {
@@ -54,7 +65,10 @@ func generateLanguage(this js.Value, args []js.Value) interface{} {
 	if len(args) < 1 {
 		return errorResult("missing grammar name argument")
 	}
-	name := args[0].String()
+	name, ok := stringArg(args[0])
+	if !ok {
+		return errorResult("grammar name argument must be a string")
+	}
 
 	g, ok := grammarCache[name]
 	if !ok {
@@ -83,8 +97,12 @@ func parse(this js.Value, args []js.Value) interface{} {
 	if len(args) < 2 {
 		return errorResult("usage: parse(grammarName, source)")
 	}
-	name := args[0].String()
-	source := []byte(args[1].String())
+	name, nameOK := stringArg(args[0])
+	rawSource, srcOK := stringArg(args[1])
+	if !nameOK || !srcOK {
+		return errorResult("usage: parse(grammarName, source)")
+	}
+	source := []byte(rawSource)
 
 	lang, ok := languageCache[name]
 	if !ok {
@@ -170,8 +188,12 @@ func highlight(this js.Value, args []js.Value) interface{} {
 	if len(args) < 2 {
 		return errorResult("usage: highlight(grammarName, source, [highlightQuery])")
 	}
-	name := args[0].String()
-	source := []byte(args[1].String())
+	name, nameOK := stringArg(args[0])
+	rawSource, srcOK := stringArg(args[1])
+	if !nameOK || !srcOK {
+		return errorResult("usage: highlight(grammarName, source, [highlightQuery])")
+	}
+	source := []byte(rawSource)
 
 	lang, ok := languageCache[name]
 	if !ok {
@@ -224,7 +246,10 @@ func highlightQueries(this js.Value, args []js.Value) interface{} {
 	if len(args) < 1 {
 		return errorResult("missing grammar name")
 	}
-	name := args[0].String()
+	name, ok := stringArg(args[0])
+	if !ok {
+		return errorResult("grammar name argument must be a string")
+	}
 
 	if q, ok := highlightCache[name]; ok {
 		return map[string]interface{}{"ok": true, "query": q}

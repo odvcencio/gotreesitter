@@ -100,6 +100,8 @@ class Client:
         if self._closed:
             raise RuntimeError("gotreesitter Client is closed")
         if self._proc is None or self._proc.poll() is not None:
+            if self._proc is not None:
+                self._reset_proc()
             if self._stderr_thread is not None and self._stderr_thread.is_alive():
                 self._stderr_thread.join(timeout=0.5)
             with self._stderr_lock:
@@ -154,8 +156,16 @@ class Client:
         if params is not None:
             envelope["params"] = params
         line = (json.dumps(envelope, separators=(",", ":")) + "\n").encode("utf-8")
-        proc.stdin.write(line)
-        proc.stdin.flush()
+        try:
+            proc.stdin.write(line)
+            proc.stdin.flush()
+        except OSError as exc:
+            stderr_thread = self._stderr_thread
+            if stderr_thread is not None:
+                stderr_thread.join(timeout=1.0)
+            stderr = self._collected_stderr()
+            self._reset_proc()
+            raise RuntimeError(stderr or f"gotreesitter serve write failed: {exc}") from exc
         raw = proc.stdout.readline()
         if not raw:
             rc = proc.wait()

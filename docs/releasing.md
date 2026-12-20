@@ -67,9 +67,8 @@ Use the candidate and the previous release tag to prepare the documentation.
 6. For an urgent patch, also supply the incident and explain why waiting is
    worse. Do not use this route for ordinary maintenance.
 7. Review the verification evidence. Approve the protected `release`
-   environment only when Arbiter selects `Allow` and, while the tag-rule
-   gap below remains, only with a per-version owner authorization for this
-   exact version (see "Tag-creation rule gap").
+   environment only when Arbiter selects `Allow` and the standing tag-creation
+   rule decision below remains satisfied (see "Tag-creation rule gap").
 8. Let the workflow repeat the mutable checks. Arbiter reevaluates the
    resulting facts before the workflow creates the tag and GitHub release.
    That authorization covers this version only; it grants no authority for
@@ -229,10 +228,13 @@ exceptions are:
 | v0.55.1 | 2026-09-26 |
 | v0.56.0 | 2026-10-04 |
 
-Five exceptions in 30 days is a standing gap, not a one-time event. Either fix
-the ruleset or record one standing owner decision. Until then, each release
-needs its own owner authorization, which grants no authority for another
-version. An exception permits publication without the workflow-only
+Five exceptions in 30 days is a standing gap, not a one-time event. Effective
+2026-12-20, the repository owner recorded a **standing owner exception** for
+ruleset `19788892` (`Protect version tags`): governed `release.yml` runs may
+publish `v*` releases without the unsupported GitHub Actions `15368`
+tag-creation actor restriction. If GitHub later supports that actor rule (or a
+GitHub App bypass actor is configured on ruleset `19788892`), retire this
+standing exception. An exception permits publication without the workflow-only
 tag-creation actor restriction. It does not permit manual publication or bypass
 another gate. Keep these requirements mandatory:
 

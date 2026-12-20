@@ -175,6 +175,28 @@ sys.exit(2)
                     client.ping()
                 self.assertIn("boom diagnostic line", str(ctx.exception))
 
+    def test_broken_pipe_write_resets_worker_and_surfaces_stderr(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            stub = self._write_stub(
+                tmpdir,
+                """
+import sys
+sys.stderr.write("write failure diagnostic\\n")
+sys.stderr.flush()
+sys.exit(3)
+""",
+            )
+            with Client(executable=stub) as client:
+                proc = client._ensure_started()
+                proc.wait(timeout=2.0)
+                with mock.patch.object(client, "_ensure_started", return_value=proc):
+                    with self.assertRaises(RuntimeError) as ctx:
+                        client.ping()
+                self.assertIsNone(client._proc)
+                self.assertIn("write failure diagnostic", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

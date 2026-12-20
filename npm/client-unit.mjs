@@ -141,6 +141,34 @@ async function main() {
       );
     }
 
+    // A late response for a timed-out request must not kill an unrelated
+    // in-flight request with a protocol mismatch.
+    {
+      const lateStub = writeStub(dir, 'late-timeout', [
+        "const lines = require('node:readline').createInterface({ input: process.stdin });",
+        'let firstId = null;',
+        "lines.on('line', (line) => {",
+        '  const { id } = JSON.parse(line);',
+        '  if (firstId === null) {',
+        '    firstId = id;',
+        '    return;',
+        '  }',
+        '  setTimeout(() => {',
+        "    process.stdout.write(JSON.stringify({ id: firstId, ok: true, result: 'late' }) + '\\n');",
+        "    process.stdout.write(JSON.stringify({ id, ok: true, result: 'second-ok' }) + '\\n');",
+        '  }, 40);',
+        '});',
+      ]);
+      const client = new Client({ executable: lateStub, timeoutMs: 2000 });
+      try {
+        await assert.rejects(client.request('ping', undefined, { timeoutMs: 60 }), /timed out after 60ms/);
+        const second = await client.request('ping', undefined, { timeoutMs: 1000 });
+        assert.equal(second, 'second-ok');
+      } finally {
+        await client.close(150);
+      }
+    }
+
     console.log('npm client-unit: PASS');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -78,7 +78,7 @@ Facts that a first change often misses:
 - A core change follows the function of the pinned C tree-sitter 0.27.1 runtime that it corresponds to, and cites `C/<file>:<line>` in the function comment. `internal/ccore` imports only the standard library.
 - In a Go scanner, index `validSymbols` by external-token index, but pass `lang.ExternalSymbols[i]` to `SetResultSymbol`: the result takes a language symbol ID. See [docs/external-scanners.md](docs/external-scanners.md).
 - A scanner port must preserve the pinned C scanner's behaviour and its decisions about when two states are equal. Reuse checkpoints must encode all state that can affect later scans, restore it exactly, and fail closed when the complete state cannot be represented.
-- Enable `SupportsIncrementalReuse` only after you certify the scanner's reuse behaviour. Enable `UsesExternalScannerCheckpoints` only when every non-empty checkpoint encodes all state that affects later scans. Otherwise keep the fresh-parse fallback.
+- `internal/ccore` governs external-scanner incremental reuse through `testdata/ccore_certificates.json` and fails closed when a scanner payload reports `CheckpointIncomplete() bool`. (`UsesExternalScannerCheckpoints` is only read by `cmd/scannercert`, and `SupportsIncrementalReuse` is only read on `TokenSource`.) Keep uncertified configurations on the fresh-parse fallback.
 - Before you regenerate a shipped blob, check who owns it and its recipe (`grammars/grammar_ownership.go`, [docs/grammar-ownership.md](docs/grammar-ownership.md)). A blob that `grammargen` owns is built with `cmd/grammargen` from the documented recipe, including its LR-splitting setting, and must pass its case of `TestGrammargenOwnedBlobsAreReproducible`.
 
 ### What a PR must show

@@ -47,6 +47,11 @@ if (!destination || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
 
 const outDir = resolve(destination);
 mkdirSync(outDir, { recursive: true });
+for (const file of readdirSync(outDir)) {
+  if (file.endsWith('.tgz') || file === 'SHA256SUMS') {
+    rmSync(join(outDir, file), { force: true });
+  }
+}
 const staging = mkdtempSync(join(tmpdir(), 'gotreesitter-wasm-npm-'));
 
 function findWasmExec(goRoot) {

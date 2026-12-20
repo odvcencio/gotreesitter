@@ -17,6 +17,7 @@ class Client {
     this._child = null;
     this._nextId = 1;
     this._pending = new Map();
+    this._timedOut = new Set();
     this._closed = false;
   }
 
@@ -47,6 +48,7 @@ class Client {
         entry.reject(err);
       }
       this._pending.clear();
+      this._timedOut.clear();
       if (terminate) {
         try { child.kill(); } catch {}
       }
@@ -82,6 +84,9 @@ class Client {
         }
         const entry = this._pending.get(msg?.id);
         if (!entry) {
+          if (this._timedOut.delete(msg?.id)) {
+            continue;
+          }
           if (this._pending.size > 0 && !this._closed) {
             failChild(new Error(`gotreesitter serve protocol mismatch: unexpected response id ${JSON.stringify(msg?.id)}`), true);
           }
@@ -120,6 +125,10 @@ class Client {
       if (effectiveTimeout > 0) {
         entry.timer = setTimeout(() => {
           if (this._pending.delete(id)) {
+            if (this._timedOut.size >= 1024) {
+              this._timedOut.delete(this._timedOut.values().next().value);
+            }
+            this._timedOut.add(id);
             reject(new Error(`gotreesitter serve request ${method} timed out after ${effectiveTimeout}ms`));
           }
         }, effectiveTimeout);
