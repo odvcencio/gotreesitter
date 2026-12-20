@@ -3,6 +3,17 @@ name: package-artifacts
 on:
   release:
     types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag (e.g. v1.0.0 or v1.0.0-rc.3)
+        required: true
+        type: string
+      upload_release:
+        description: Attach built archives and checksums to the GitHub release
+        required: false
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       tag:
@@ -48,6 +59,9 @@ jobs:
       - name: Build 8-platform Python wheels
         run: python3 python/pack_wheels.py "${TAG#v}" "$RUNNER_TEMP/python-dist" --local
 
+      - name: Build browser WASM and permissive grammar npm tarballs
+        run: node wasm/npm/pack.mjs "${TAG#v}" "$RUNNER_TEMP/wasm-npm-dist" --with-grammars
+
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -56,6 +70,7 @@ jobs:
             ${{ runner.temp }}/release-assets
             ${{ runner.temp }}/npm-dist
             ${{ runner.temp }}/python-dist
+            ${{ runner.temp }}/wasm-npm-dist
 
       - name: Attach CLI archives and manifests to GitHub Release
         if: github.event_name == 'release' || inputs.upload_release == true
