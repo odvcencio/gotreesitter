@@ -1,9 +1,17 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -11,6 +19,26 @@ import (
 // releaseReceiptProject is the Hyphae project identity a release receipt
 // must be bound to before it can authorize a candidate.
 const releaseReceiptProject = "hypha://m31labs/gotreesitter"
+
+// releaseReceiptSchema identifies the signed JSON receipt envelope verified
+// by productionReceiptVerifier.
+const releaseReceiptSchema = "gotreesitter-release-receipt/v1"
+
+// evidenceReleaseReceiptBaseURL is the immutable public base URL on the
+// repository's evidence release where signed release receipt JSON assets
+// are published under receiptAssetFilename(id).
+const evidenceReleaseReceiptBaseURL = "https://github.com/odvcencio/gotreesitter/releases/download/evidence"
+
+// maxReceiptResponseBytes bounds receipt downloads so an unexpected asset
+// cannot exhaust memory in releasegate.
+const maxReceiptResponseBytes = 64 << 10
+
+// productionAuthorizedSignerKeys pins the reviewed Hyphae Ed25519 public keys
+// authorized to sign release receipts. This map lives exclusively in checked-in
+// code and is never read from dispatch inputs or workflow environment variables.
+var productionAuthorizedSignerKeys = map[string]string{
+	"identity://m31labs/odvcencio": "ed25519:base64:l0tAqqqOqe8V5e1O6Ny1OPKxauA5qwj4r8L2FWXENQY=",
+}
 
 // Receipt rejection reason codes recorded in receipt evidence and the
 // summary. These are defined by releasegate, never copied from an
@@ -53,6 +81,20 @@ type authenticatedReceipt struct {
 	CandidateSHA string
 }
 
+// signedReleaseReceipt is the wire JSON envelope stored as a GitHub evidence
+// release asset and signed offline with a Hyphae Ed25519 identity key.
+type signedReleaseReceipt struct {
+	Schema       string `json:"schema"`
+	ID           string `json:"id"`
+	Signer       string `json:"signer"`
+	Project      string `json:"project"`
+	Version      string `json:"version"`
+	CandidateSHA string `json:"candidate_sha"`
+	IssuedAt     string `json:"issued_at"`
+	KeyAlg       string `json:"key_alg"`
+	Signature    string `json:"signature"`
+}
+
 // receiptVerifier resolves and authenticates a release receipt by ID. It
 // receives only the receipt ID, never the expectation, so it cannot hand
 // the expected values back as if they were the receipt's. An adapter must
@@ -60,9 +102,10 @@ type authenticatedReceipt struct {
 // return its authenticated fields; it must not trust an adjacent unsigned
 // metadata file. Returning an error that wraps
 // errReceiptVerificationUnavailable stops fact collection. Returning an
-// error wrapping errReceiptNotFound or errReceiptInvalidSignature records
-// that reason code; any other error records verification-failed. Returned
-// fields are ignored whenever the error is not nil.
+// error wrapping errReceiptNotFound, errReceiptInvalidSignature, or
+// errReceiptUnauthorizedSigner records that reason code; any other error
+// records verification-failed. Returned fields are ignored whenever the error
+// is not nil.
 type receiptVerifier interface {
 	Verify(id string) (authenticatedReceipt, error)
 }
@@ -76,9 +119,13 @@ var errReceiptVerificationUnavailable = errors.New("receipt verification unavail
 // errReceiptNotFound marks a receipt ID that resolves to no receipt.
 var errReceiptNotFound = errors.New("receipt not found")
 
-// errReceiptInvalidSignature marks a receipt whose signature does not
-// verify.
+// errReceiptInvalidSignature marks a receipt whose signature or envelope does
+// not verify.
 var errReceiptInvalidSignature = errors.New("receipt invalid signature")
+
+// errReceiptUnauthorizedSigner marks a receipt signed by an identity not in
+// the trusted signer key map.
+var errReceiptUnauthorizedSigner = errors.New("receipt unauthorized signer")
 
 // unavailableReceiptVerifier fails closed when no trusted receipt
 // verifier is configured.
@@ -94,33 +141,264 @@ func (v unavailableReceiptVerifier) Verify(string) (authenticatedReceipt, error)
 	return authenticatedReceipt{}, fmt.Errorf("%w: %s", errReceiptVerificationUnavailable, reason)
 }
 
-// productionAuthorizedReceiptSigners returns the trusted receipt signers
-// configured in releasegate code. The list lives here, in reviewed
-// checked-in code, never in a dispatch input or a workflow environment
-// variable. No supported Hyphae receipt-export mechanism or trusted
-// signer configuration is established in this repository yet, so the list
-// is empty; verifyReceipt treats an empty list as unavailable and stops
-// collection.
-func productionAuthorizedReceiptSigners() []string {
-	return nil
+// ed25519ReceiptVerifier downloads a signed receipt JSON asset by ID from a
+// fixed base URL and verifies its Ed25519 signature against trustedKeys.
+type ed25519ReceiptVerifier struct {
+	baseURL     string
+	client      *http.Client
+	trustedKeys map[string]ed25519.PublicKey
 }
 
-// productionReceiptVerifier returns the verifier used by the production
-// collector entry point.
-//
-// No supported Hyphae receipt-export or verification mechanism and no
-// trusted signer configuration are present in this repository or its
-// workflows yet, so the production verifier fails closed: fact
-// collection returns an error and publication is blocked instead of
-// treating receipt-ID syntax as authentication. Establishing that
-// mechanism from the project's actual deployment and returning an
-// adapter for it here is the remaining production-integration step; it
-// must not be replaced by a locally trusted boolean, a
-// dispatch-controlled flag, or an unchecked JSON value.
-func productionReceiptVerifier() receiptVerifier {
-	return unavailableReceiptVerifier{
-		reason: "no trusted Hyphae receipt verifier is configured; establish the supported verifier and trusted signer configuration before dispatching a release",
+func newEd25519ReceiptVerifier(baseURL string, client *http.Client, encodedKeys map[string]string) (*ed25519ReceiptVerifier, error) {
+	trimmedBase := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if trimmedBase == "" {
+		return nil, errors.New("receipt verifier base URL is required")
 	}
+	if len(encodedKeys) == 0 {
+		return nil, errors.New("at least one authorized signer key is required")
+	}
+	trusted := make(map[string]ed25519.PublicKey, len(encodedKeys))
+	for signer, encoded := range encodedKeys {
+		signer = strings.TrimSpace(signer)
+		if signer == "" {
+			return nil, errors.New("authorized signer identity must not be empty")
+		}
+		pub, err := parseEd25519PublicKey(encoded)
+		if err != nil {
+			return nil, fmt.Errorf("authorized signer %q: %w", signer, err)
+		}
+		trusted[signer] = pub
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	return &ed25519ReceiptVerifier{
+		baseURL:     trimmedBase,
+		client:      client,
+		trustedKeys: trusted,
+	}, nil
+}
+
+func (v *ed25519ReceiptVerifier) Verify(id string) (authenticatedReceipt, error) {
+	if !validReceiptIDFormat(id) {
+		return authenticatedReceipt{}, fmt.Errorf("%w: invalid receipt ID", errReceiptNotFound)
+	}
+	assetURL := v.baseURL + "/" + url.PathEscape(receiptAssetFilename(id))
+	resp, err := v.client.Get(assetURL)
+	if err != nil {
+		return authenticatedReceipt{}, fmt.Errorf("%w: receipt fetch failed", errReceiptVerificationUnavailable)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return authenticatedReceipt{}, fmt.Errorf("%w: receipt asset missing", errReceiptNotFound)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return authenticatedReceipt{}, fmt.Errorf("%w: receipt fetch HTTP %d", errReceiptVerificationUnavailable, resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReceiptResponseBytes+1))
+	if err != nil {
+		return authenticatedReceipt{}, fmt.Errorf("%w: receipt read failed", errReceiptVerificationUnavailable)
+	}
+	if len(body) > maxReceiptResponseBytes {
+		return authenticatedReceipt{}, fmt.Errorf("%w: receipt exceeds size limit", errReceiptInvalidSignature)
+	}
+	return verifySignedReleaseReceipt(body, v.trustedKeys)
+}
+
+// productionAuthorizedReceiptSigners returns the trusted receipt signers
+// configured in checked-in releasegate code.
+func productionAuthorizedReceiptSigners() []string {
+	signers := make([]string, 0, len(productionAuthorizedSignerKeys))
+	for signer := range productionAuthorizedSignerKeys {
+		signers = append(signers, signer)
+	}
+	sort.Strings(signers)
+	return signers
+}
+
+// productionReceiptVerifier returns the production Ed25519 receipt verifier
+// pinned to the repository's evidence release and checked-in Hyphae public
+// keys. It fails closed to unavailableReceiptVerifier if initialization fails.
+func productionReceiptVerifier() receiptVerifier {
+	verifier, err := newEd25519ReceiptVerifier(evidenceReleaseReceiptBaseURL, nil, productionAuthorizedSignerKeys)
+	if err != nil {
+		return unavailableReceiptVerifier{reason: "production Ed25519 receipt verifier initialization failed"}
+	}
+	return verifier
+}
+
+// receiptAssetFilename maps a validated hypha-receipt:YYYY-MM-DD:<short-id>
+// identifier to its GitHub release asset filename.
+func receiptAssetFilename(id string) string {
+	return strings.ReplaceAll(id, ":", "-") + ".json"
+}
+
+func parseEd25519PublicKey(encoded string) (ed25519.PublicKey, error) {
+	const prefix = "ed25519:base64:"
+	raw := strings.TrimSpace(encoded)
+	if !strings.HasPrefix(raw, prefix) {
+		return nil, errors.New("public key missing ed25519:base64: prefix")
+	}
+	decoded, err := base64.StdEncoding.DecodeString(raw[len(prefix):])
+	if err != nil {
+		return nil, fmt.Errorf("decode public key: %w", err)
+	}
+	if len(decoded) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("public key length %d, want %d", len(decoded), ed25519.PublicKeySize)
+	}
+	return ed25519.PublicKey(decoded), nil
+}
+
+func parseEd25519Signature(encoded string) ([]byte, error) {
+	const prefix = "ed25519:base64:"
+	raw := strings.TrimSpace(encoded)
+	if !strings.HasPrefix(raw, prefix) {
+		return nil, errors.New("signature missing ed25519:base64: prefix")
+	}
+	decoded, err := base64.StdEncoding.DecodeString(raw[len(prefix):])
+	if err != nil {
+		return nil, fmt.Errorf("decode signature: %w", err)
+	}
+	if len(decoded) != ed25519.SignatureSize {
+		return nil, fmt.Errorf("signature length %d, want %d", len(decoded), ed25519.SignatureSize)
+	}
+	return decoded, nil
+}
+
+// loadHyphaePrivateKey reads a Hyphae Ed25519 private key sidecar (.key) and
+// enforces exact 0600 file permissions, matching Hyphae's identity.LoadPrivate.
+func loadHyphaePrivateKey(path string) (ed25519.PrivateKey, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("stat key file: %w", err)
+	}
+	if fi.Mode().Perm() != 0600 {
+		return nil, fmt.Errorf("key file %s has permissions %o, want 600", path, fi.Mode().Perm())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read key file: %w", err)
+	}
+	const prefix = "ed25519:"
+	line := strings.TrimSpace(string(data))
+	if !strings.HasPrefix(line, prefix) {
+		return nil, errors.New("key file missing ed25519: prefix")
+	}
+	decoded, err := base64.StdEncoding.DecodeString(line[len(prefix):])
+	if err != nil {
+		return nil, fmt.Errorf("decode private key: %w", err)
+	}
+	if len(decoded) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("private key length %d, want %d", len(decoded), ed25519.PrivateKeySize)
+	}
+	return ed25519.PrivateKey(decoded), nil
+}
+
+func hasControlSeparator(value string) bool {
+	return strings.ContainsAny(value, "\r\n\x00")
+}
+
+func canonicalReleaseReceiptPayload(r signedReleaseReceipt) ([]byte, error) {
+	fields := []struct {
+		name  string
+		value string
+	}{
+		{name: "schema", value: r.Schema},
+		{name: "id", value: r.ID},
+		{name: "signer", value: r.Signer},
+		{name: "project", value: r.Project},
+		{name: "version", value: r.Version},
+		{name: "candidate_sha", value: r.CandidateSHA},
+		{name: "issued_at", value: r.IssuedAt},
+	}
+	for _, field := range fields {
+		if field.value == "" {
+			return nil, fmt.Errorf("receipt field %s is empty", field.name)
+		}
+		if hasControlSeparator(field.value) {
+			return nil, fmt.Errorf("receipt field %s contains invalid control character", field.name)
+		}
+	}
+	if r.Schema != releaseReceiptSchema {
+		return nil, fmt.Errorf("unsupported receipt schema %q", r.Schema)
+	}
+	if _, err := time.Parse(time.RFC3339, r.IssuedAt); err != nil {
+		return nil, fmt.Errorf("invalid receipt issued_at: %w", err)
+	}
+	var b strings.Builder
+	b.WriteString(releaseReceiptSchema)
+	b.WriteByte('\n')
+	b.WriteString("id=")
+	b.WriteString(r.ID)
+	b.WriteByte('\n')
+	b.WriteString("signer=")
+	b.WriteString(r.Signer)
+	b.WriteByte('\n')
+	b.WriteString("project=")
+	b.WriteString(r.Project)
+	b.WriteByte('\n')
+	b.WriteString("version=")
+	b.WriteString(r.Version)
+	b.WriteByte('\n')
+	b.WriteString("candidate_sha=")
+	b.WriteString(r.CandidateSHA)
+	b.WriteByte('\n')
+	b.WriteString("issued_at=")
+	b.WriteString(r.IssuedAt)
+	b.WriteByte('\n')
+	return []byte(b.String()), nil
+}
+
+func signReleaseReceipt(r signedReleaseReceipt, priv ed25519.PrivateKey) (signedReleaseReceipt, error) {
+	if len(priv) != ed25519.PrivateKeySize {
+		return signedReleaseReceipt{}, fmt.Errorf("private key length %d, want %d", len(priv), ed25519.PrivateKeySize)
+	}
+	r.Schema = releaseReceiptSchema
+	r.KeyAlg = "ed25519"
+	payload, err := canonicalReleaseReceiptPayload(r)
+	if err != nil {
+		return signedReleaseReceipt{}, err
+	}
+	sig := ed25519.Sign(priv, payload)
+	r.Signature = "ed25519:base64:" + base64.StdEncoding.EncodeToString(sig)
+	return r, nil
+}
+
+func verifySignedReleaseReceipt(data []byte, trustedKeys map[string]ed25519.PublicKey) (authenticatedReceipt, error) {
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	var rec signedReleaseReceipt
+	if err := dec.Decode(&rec); err != nil {
+		return authenticatedReceipt{}, fmt.Errorf("%w: decode receipt json", errReceiptInvalidSignature)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return authenticatedReceipt{}, fmt.Errorf("%w: trailing receipt json data", errReceiptInvalidSignature)
+	}
+	if rec.KeyAlg != "ed25519" || rec.Schema != releaseReceiptSchema {
+		return authenticatedReceipt{}, fmt.Errorf("%w: unsupported receipt format", errReceiptInvalidSignature)
+	}
+	pub, ok := trustedKeys[rec.Signer]
+	if !ok {
+		return authenticatedReceipt{}, fmt.Errorf("%w: signer not trusted", errReceiptUnauthorizedSigner)
+	}
+	payload, err := canonicalReleaseReceiptPayload(rec)
+	if err != nil {
+		return authenticatedReceipt{}, fmt.Errorf("%w: invalid receipt payload", errReceiptInvalidSignature)
+	}
+	sig, err := parseEd25519Signature(rec.Signature)
+	if err != nil {
+		return authenticatedReceipt{}, fmt.Errorf("%w: invalid signature encoding", errReceiptInvalidSignature)
+	}
+	if !ed25519.Verify(pub, payload, sig) {
+		return authenticatedReceipt{}, fmt.Errorf("%w: signature mismatch", errReceiptInvalidSignature)
+	}
+	return authenticatedReceipt{
+		ID:           rec.ID,
+		Signer:       rec.Signer,
+		Project:      rec.Project,
+		Version:      rec.Version,
+		CandidateSHA: rec.CandidateSHA,
+	}, nil
 }
 
 // validReceiptIDFormat reports whether value has the
@@ -179,6 +457,8 @@ func verifyReceipt(verifier receiptVerifier, authorizedSigners []string, expecta
 			reason = receiptReasonNotFound
 		case errors.Is(err, errReceiptInvalidSignature):
 			reason = receiptReasonInvalidSignature
+		case errors.Is(err, errReceiptUnauthorizedSigner):
+			reason = receiptReasonUnauthorizedSigner
 		}
 		return receiptVerificationResult{Valid: false, Reason: reason}, nil
 	}

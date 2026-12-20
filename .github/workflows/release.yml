@@ -248,11 +248,10 @@ jobs:
       - name: Test the release validator
         run: go test ./cmd/releasegate -count=1
 
-      # releasegate authenticates the signed receipt against this exact
-      # version and candidate before it sets receipt_valid; the dispatch
-      # receipt_uri is only an identifier and there is no receipt-valid
-      # override. Without a trusted verifier configured in releasegate,
-      # this step fails closed.
+      # releasegate fetches the Ed25519-signed receipt JSON asset from the
+      # repository's evidence release by receipt_uri, verifies its signature
+      # against the checked-in Hyphae public key map, and binds the fields
+      # to this exact version and candidate before setting receipt_valid.
       - name: Validate release evidence
         shell: bash
         env:
