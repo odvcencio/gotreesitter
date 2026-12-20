@@ -1,8 +1,16 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -279,12 +287,22 @@ func TestReceiptVerifierFailsClosed(t *testing.T) {
 		}
 	})
 
-	t.Run("production entry point without trusted configuration", func(t *testing.T) {
-		input := plannedInput(t, now)
-		if _, err := collectReleaseEvidence(input); err == nil {
-			t.Fatal("production collection succeeded without a trusted receipt verifier")
-		} else if !errors.Is(err, errReceiptVerificationUnavailable) {
-			t.Fatalf("production collection error = %v, want unavailable", err)
+	t.Run("production verifier config is pinned", func(t *testing.T) {
+		signers := productionAuthorizedReceiptSigners()
+		if !containsString(signers, "identity://m31labs/odvcencio") {
+			t.Fatalf("authorized signers = %v, want identity://m31labs/odvcencio", signers)
+		}
+		for signer, encoded := range productionAuthorizedSignerKeys {
+			if _, err := parseEd25519PublicKey(encoded); err != nil {
+				t.Fatalf("invalid pinned key for %q: %v", signer, err)
+			}
+		}
+		v, ok := productionReceiptVerifier().(*ed25519ReceiptVerifier)
+		if !ok {
+			t.Fatalf("productionReceiptVerifier() returned %T, want *ed25519ReceiptVerifier", productionReceiptVerifier())
+		}
+		if v.baseURL != evidenceReleaseReceiptBaseURL {
+			t.Fatalf("baseURL = %q, want %q", v.baseURL, evidenceReleaseReceiptBaseURL)
 		}
 	})
 
@@ -312,6 +330,193 @@ func TestReceiptVerifierFailsClosed(t *testing.T) {
 		}
 		if second.Receipt.Reason != "candidate-mismatch" {
 			t.Fatalf("publish stage reason = %q, want candidate-mismatch", second.Receipt.Reason)
+		}
+	})
+}
+
+func TestEd25519ReceiptVerifierEndToEnd(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate keypair: %v", err)
+	}
+	encodedPub := "ed25519:base64:" + base64.StdEncoding.EncodeToString(pub)
+	encodedKeys := map[string]string{testAuthorizedSigner: encodedPub}
+
+	now := time.Date(2026, 7, 31, 2, 0, 0, 0, time.UTC)
+	baseInput := plannedInput(t, now)
+	makeSigned := func(t *testing.T, id, signer, version, sha string, key ed25519.PrivateKey) []byte {
+		t.Helper()
+		signed, err := signReleaseReceipt(signedReleaseReceipt{
+			ID:           id,
+			Signer:       signer,
+			Project:      releaseReceiptProject,
+			Version:      version,
+			CandidateSHA: sha,
+			IssuedAt:     now.UTC().Format(time.RFC3339),
+		}, key)
+		if err != nil {
+			t.Fatalf("sign receipt: %v", err)
+		}
+		data, err := json.Marshal(signed)
+		if err != nil {
+			t.Fatalf("marshal receipt: %v", err)
+		}
+		return data
+	}
+
+	assets := map[string]struct {
+		status int
+		body   []byte
+	}{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entry, ok := assets[strings.TrimPrefix(r.URL.Path, "/")]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(entry.status)
+		_, _ = w.Write(entry.body)
+	}))
+	defer srv.Close()
+
+	verifier, err := newEd25519ReceiptVerifier(srv.URL, srv.Client(), encodedKeys)
+	if err != nil {
+		t.Fatalf("newEd25519ReceiptVerifier: %v", err)
+	}
+	assetName := receiptAssetFilename(baseInput.ReceiptURI)
+
+	t.Run("valid signed receipt", func(t *testing.T) {
+		assets[assetName] = struct {
+			status int
+			body   []byte
+		}{http.StatusOK, makeSigned(t, baseInput.ReceiptURI, testAuthorizedSigner, baseInput.Version, baseInput.CandidateSHA, priv)}
+		res, err := collectReleaseEvidenceWithVerifier(baseInput, verifier, []string{testAuthorizedSigner})
+		if err != nil {
+			t.Fatalf("collectReleaseEvidenceWithVerifier: %v", err)
+		}
+		if !res.PolicyFacts.Evidence.ReceiptValid || res.Receipt.Signer != testAuthorizedSigner || res.Receipt.Reason != "" {
+			t.Fatalf("unexpected receipt result: valid=%v receipt=%+v", res.PolicyFacts.Evidence.ReceiptValid, res.Receipt)
+		}
+	})
+
+	t.Run("tampered candidate SHA fails signature verification", func(t *testing.T) {
+		body := makeSigned(t, baseInput.ReceiptURI, testAuthorizedSigner, baseInput.Version, baseInput.CandidateSHA, priv)
+		tampered := strings.Replace(string(body), baseInput.CandidateSHA, strings.Repeat("c", 40), 1)
+		assets[assetName] = struct {
+			status int
+			body   []byte
+		}{http.StatusOK, []byte(tampered)}
+		res, err := collectReleaseEvidenceWithVerifier(baseInput, verifier, []string{testAuthorizedSigner})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.PolicyFacts.Evidence.ReceiptValid || res.Receipt.Reason != receiptReasonInvalidSignature {
+			t.Fatalf("got valid=%v reason=%q, want false and %q", res.PolicyFacts.Evidence.ReceiptValid, res.Receipt.Reason, receiptReasonInvalidSignature)
+		}
+	})
+
+	t.Run("unknown JSON field rejected", func(t *testing.T) {
+		body := makeSigned(t, baseInput.ReceiptURI, testAuthorizedSigner, baseInput.Version, baseInput.CandidateSHA, priv)
+		withExtra := strings.TrimSuffix(string(body), "}") + `,"extra":"nope"}`
+		assets[assetName] = struct {
+			status int
+			body   []byte
+		}{http.StatusOK, []byte(withExtra)}
+		res, err := collectReleaseEvidenceWithVerifier(baseInput, verifier, []string{testAuthorizedSigner})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.PolicyFacts.Evidence.ReceiptValid || res.Receipt.Reason != receiptReasonInvalidSignature {
+			t.Fatalf("got valid=%v reason=%q, want false and %q", res.PolicyFacts.Evidence.ReceiptValid, res.Receipt.Reason, receiptReasonInvalidSignature)
+		}
+	})
+
+	t.Run("oversized response rejected", func(t *testing.T) {
+		assets[assetName] = struct {
+			status int
+			body   []byte
+		}{http.StatusOK, make([]byte, maxReceiptResponseBytes+1)}
+		res, err := collectReleaseEvidenceWithVerifier(baseInput, verifier, []string{testAuthorizedSigner})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.PolicyFacts.Evidence.ReceiptValid || res.Receipt.Reason != receiptReasonInvalidSignature {
+			t.Fatalf("got valid=%v reason=%q, want false and %q", res.PolicyFacts.Evidence.ReceiptValid, res.Receipt.Reason, receiptReasonInvalidSignature)
+		}
+	})
+
+	t.Run("unknown signer rejected", func(t *testing.T) {
+		_, otherPriv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assets[assetName] = struct {
+			status int
+			body   []byte
+		}{http.StatusOK, makeSigned(t, baseInput.ReceiptURI, "identity://example/attacker", baseInput.Version, baseInput.CandidateSHA, otherPriv)}
+		res, err := collectReleaseEvidenceWithVerifier(baseInput, verifier, []string{testAuthorizedSigner})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.PolicyFacts.Evidence.ReceiptValid || res.Receipt.Reason != receiptReasonUnauthorizedSigner {
+			t.Fatalf("got valid=%v reason=%q, want false and %q", res.PolicyFacts.Evidence.ReceiptValid, res.Receipt.Reason, receiptReasonUnauthorizedSigner)
+		}
+	})
+
+	t.Run("HTTP 404 yields not-found", func(t *testing.T) {
+		delete(assets, assetName)
+		res, err := collectReleaseEvidenceWithVerifier(baseInput, verifier, []string{testAuthorizedSigner})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.PolicyFacts.Evidence.ReceiptValid || res.Receipt.Reason != receiptReasonNotFound {
+			t.Fatalf("got valid=%v reason=%q, want false and %q", res.PolicyFacts.Evidence.ReceiptValid, res.Receipt.Reason, receiptReasonNotFound)
+		}
+	})
+
+	t.Run("HTTP 500 yields unavailable", func(t *testing.T) {
+		assets[assetName] = struct {
+			status int
+			body   []byte
+		}{http.StatusInternalServerError, []byte("boom")}
+		if _, err := collectReleaseEvidenceWithVerifier(baseInput, verifier, []string{testAuthorizedSigner}); !errors.Is(err, errReceiptVerificationUnavailable) {
+			t.Fatalf("err = %v, want errReceiptVerificationUnavailable", err)
+		}
+	})
+
+	t.Run("valid signature for different candidate SHA yields candidate-mismatch", func(t *testing.T) {
+		assets[assetName] = struct {
+			status int
+			body   []byte
+		}{http.StatusOK, makeSigned(t, baseInput.ReceiptURI, testAuthorizedSigner, baseInput.Version, strings.Repeat("b", 40), priv)}
+		res, err := collectReleaseEvidenceWithVerifier(baseInput, verifier, []string{testAuthorizedSigner})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.PolicyFacts.Evidence.ReceiptValid || res.Receipt.Reason != receiptReasonCandidateMismatch {
+			t.Fatalf("got valid=%v reason=%q, want false and %q", res.PolicyFacts.Evidence.ReceiptValid, res.Receipt.Reason, receiptReasonCandidateMismatch)
+		}
+	})
+
+	t.Run("loadHyphaePrivateKey enforces 0600 and round-trips", func(t *testing.T) {
+		dir := t.TempDir()
+		keyPath := filepath.Join(dir, "owner.key")
+		payload := []byte("ed25519:" + base64.StdEncoding.EncodeToString(priv) + "\n")
+		if err := os.WriteFile(keyPath, payload, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadHyphaePrivateKey(keyPath); err == nil {
+			t.Fatal("expected error for non-0600 key file permissions")
+		}
+		if err := os.Chmod(keyPath, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := loadHyphaePrivateKey(keyPath)
+		if err != nil {
+			t.Fatalf("loadHyphaePrivateKey: %v", err)
+		}
+		if !loaded.Equal(priv) {
+			t.Fatal("loaded private key does not match generated key")
 		}
 	})
 }

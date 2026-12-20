@@ -130,13 +130,22 @@ expected ID, project, version, and candidate SHA that were required, the
 signer only when the receipt verified, its validity, and any reason code;
 it carries no secret material.
 
-No supported Hyphae receipt-export or verification mechanism and no trusted
-signer configuration are established in this repository or its workflows yet.
-Until the project establishes that mechanism from its actual deployment and
-wires a pinned adapter into the production verifier, `releasegate` fails
-closed and releases are blocked. That is the intended failure mode for
-missing mandatory evidence; do not dispatch a publication expecting it to
-succeed, and do not treat the ID syntax check as authentication.
+`cmd/releasegate` verifies signed receipts offline-style using Go stdlib
+`crypto/ed25519` against the checked-in `productionAuthorizedSignerKeys` map
+(pinned to `identity://m31labs/odvcencio`). Each receipt is stored as a JSON
+asset named `hypha-receipt-YYYY-MM-DD-<short-id>.json` on the repository's
+`evidence` release (`https://github.com/odvcencio/gotreesitter/releases/download/evidence/`).
+Generate and upload a signed receipt locally before dispatching `release.yml`:
+
+```sh
+go run ./cmd/releasegate -sign-receipt \
+  -receipt-uri hypha-receipt:YYYY-MM-DD:<short-id> \
+  -version vX.Y.Z-rc.N \
+  -candidate-sha <40-hex-sha> \
+  -signer identity://m31labs/odvcencio \
+  -key-file ~/.hyphae/.catalog/identities/odvcencio.key
+gh release upload evidence hypha-receipt-YYYY-MM-DD-<short-id>.json --clobber
+```
 
 The workflow has no schedule. The Go evidence collector writes deterministic
 facts to `policy-facts.json`. It does not choose the release route.
@@ -187,9 +196,9 @@ heading.
 Keep the release workflow inactive until repository owners confirm these
 controls:
 
-- Establish the supported Hyphae receipt verifier and its trusted signer
-  configuration, and pin the verifier adapter used by `releasegate`. Until
-  then the collector fails closed and no release can pass.
+- Verify the checked-in `productionAuthorizedSignerKeys` map in
+  `cmd/releasegate/receipt.go` holds the active Hyphae Ed25519 signer public key
+  before dispatching a release.
 - Create the protected `release` environment.
 - Require one owner reviewer for that environment.
 - Restrict that environment to `main`.
