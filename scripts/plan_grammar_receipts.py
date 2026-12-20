@@ -43,7 +43,7 @@ def grammar_for_file(path: str, ordered_names):
         return None
     if len(parts) >= 3 and parts[1] != "grammar_blobs" and parts[1] in ordered_names:
         return parts[1]
-    base = parts[-1] if parts[1] == "grammar_blobs" else parts[1]
+    base = parts[-1] if parts[1] in ("grammar_blobs", "runtime", "highlight_queries", "patches") else parts[1]
     for name in ordered_names:  # longest first, so c_sharp wins over c
         if base.startswith(name + "_") or base.startswith(name + "."):
             return name
@@ -115,7 +115,7 @@ def main():
     note = ""
     if args.event == "pull_request":
         files = json.loads(args.pr_files.read_text()) if args.pr_files else []
-        touched = changed_grammars(files, names)
+        touched = changed_grammars(files, everything)
         if not touched:
             selected, mode = list(SMOKE), "pr-smoke"
             note = "The pull request changes no grammar files; running the smoke set."

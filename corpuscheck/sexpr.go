@@ -227,16 +227,39 @@ func scanMissingString(s string, start int) (text string, end int, ok bool) {
 // instead of aborting the whole test.
 func (p *sexprParser) parseUnexpected() (*SNode, error) {
 	p.skipSpace()
+	if strings.HasPrefix(p.s[p.pos:], "EOF") {
+		after := p.pos + 3
+		if after >= len(p.s) || p.s[after] == ')' || p.s[after] == ' ' || p.s[after] == '\t' || p.s[after] == '\n' || p.s[after] == '\r' {
+			p.pos = after
+			p.skipSpace()
+			if p.pos >= len(p.s) || p.s[p.pos] != ')' {
+				return nil, fmt.Errorf("offset %d: expected ')' closing UNEXPECTED, found %q", p.pos, p.remainder())
+			}
+			p.pos++
+			return &SNode{Unexpected: true}, nil
+		}
+	}
 	if p.pos >= len(p.s) || p.s[p.pos] != '\'' {
-		return nil, fmt.Errorf("offset %d: expected quoted byte after UNEXPECTED, found %q", p.pos, p.remainder())
+		return nil, fmt.Errorf("offset %d: expected quoted byte or EOF after UNEXPECTED, found %q", p.pos, p.remainder())
 	}
 	start := p.pos
 	p.pos++
-	end := strings.IndexByte(p.s[p.pos:], '\'')
-	if end < 0 {
+	closed := false
+	for p.pos < len(p.s) {
+		ch := p.s[p.pos]
+		p.pos++
+		if ch == '\\' && p.pos < len(p.s) {
+			p.pos++
+			continue
+		}
+		if ch == '\'' {
+			closed = true
+			break
+		}
+	}
+	if !closed {
 		return nil, fmt.Errorf("offset %d: unterminated UNEXPECTED literal", start)
 	}
-	p.pos += end + 1
 	p.skipSpace()
 	if p.pos >= len(p.s) || p.s[p.pos] != ')' {
 		return nil, fmt.Errorf("offset %d: expected ')' closing UNEXPECTED, found %q", p.pos, p.remainder())

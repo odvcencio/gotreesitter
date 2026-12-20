@@ -114,6 +114,8 @@ def best_alternate(language, extensions, entries, root, current_count):
     if key not in {entry[0] for entry in entries}:
         raise ValueError(f'unknown alternate source {key}')
     repo = root / key
+    if not repo.is_dir():
+        return None, []
     files = list(repo_files(repo, extensions, relaxed=True))
     return (key, files) if len(files) > current_count else (None, [])
 
@@ -221,6 +223,8 @@ def verify(args):
             checked += 1
             if not path.is_file() or digest(path.read_bytes()) != row['sha256']:
                 errors.append(str(path))
+    if checked == 0:
+        raise SystemExit('no matching fixture files checked')
     if errors:
         raise SystemExit('fixture mismatch:\n' + '\n'.join(errors[:30]))
     print(f'verified {checked} files')

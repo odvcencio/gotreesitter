@@ -26,6 +26,9 @@ func (c *cli) test(args []string) int {
 	if code, stop := parseFlags(fs, args); stop {
 		return code
 	}
+	if fs.NArg() != 0 {
+		return c.fail("test takes no positional arguments")
+	}
 	if info, err := os.Stat(*root); err != nil || !info.IsDir() {
 		return c.fail("test needs --root <directory> (got %q)", *root)
 	}
@@ -38,7 +41,7 @@ func (c *cli) test(args []string) int {
 	}
 
 	var reports []*corpuscheck.LanguageReport
-	cases, pass, lenient, failed, ran := 0, 0, 0, 0, 0
+	cases, pass, lenient, failed, formatErrs, ran := 0, 0, 0, 0, 0, 0
 	for _, lang := range langs {
 		dir, requireTag, err := resolveCorpus(*root, lang)
 		r := &corpuscheck.LanguageReport{Language: lang}
@@ -51,6 +54,7 @@ func (c *cli) test(args []string) int {
 		if r.SkipReason == "" {
 			ran++
 			cases, pass, lenient, failed = cases+r.Cases, pass+r.Pass, lenient+r.PassFieldLenient, failed+len(r.Failed)
+			formatErrs += len(r.FormatErrors)
 		}
 		c.printLanguage(r, *verbose)
 	}
@@ -75,7 +79,41 @@ func (c *cli) test(args []string) int {
 	c.printCounts("skip reasons", skip)
 
 	if *jsonOut != "" {
-		b, err := json.MarshalIndent(reports, "", "  ")
+		type jsonLanguageReport struct {
+			Language         string                   `json:"Language"`
+			CorpusRoot       string                   `json:"CorpusRoot"`
+			Files            int                      `json:"Files"`
+			Cases            int                      `json:"Cases"`
+			Pass             int                      `json:"Pass"`
+			PassFieldLenient int                      `json:"PassFieldLenient"`
+			Skipped          []corpuscheck.CaseResult `json:"Skipped"`
+			Failed           []corpuscheck.CaseResult `json:"Failed"`
+			FormatErrors     []string                 `json:"FormatErrors"`
+			SkipReason       string                   `json:"SkipReason"`
+		}
+		jsonReports := make([]jsonLanguageReport, len(reports))
+		for i, r := range reports {
+			var errs []string
+			if len(r.FormatErrors) > 0 {
+				errs = make([]string, len(r.FormatErrors))
+				for j, e := range r.FormatErrors {
+					errs[j] = e.Error()
+				}
+			}
+			jsonReports[i] = jsonLanguageReport{
+				Language:         r.Language,
+				CorpusRoot:       r.CorpusRoot,
+				Files:            r.Files,
+				Cases:            r.Cases,
+				Pass:             r.Pass,
+				PassFieldLenient: r.PassFieldLenient,
+				Skipped:          r.Skipped,
+				Failed:           r.Failed,
+				FormatErrors:     errs,
+				SkipReason:       r.SkipReason,
+			}
+		}
+		b, err := json.MarshalIndent(jsonReports, "", "  ")
 		if err == nil {
 			err = os.WriteFile(*jsonOut, append(b, '\n'), 0o644)
 		}
@@ -83,7 +121,7 @@ func (c *cli) test(args []string) int {
 			return c.fail("write %s: %v", *jsonOut, err)
 		}
 	}
-	if failed > 0 {
+	if failed > 0 || formatErrs > 0 {
 		return 1
 	}
 	// Nothing ran, or a language named on the command line was skipped: the
@@ -102,7 +140,12 @@ func (c *cli) printCounts(title string, counts map[string]int) {
 	for k := range counts {
 		keys = append(keys, k)
 	}
-	sort.Slice(keys, func(i, j int) bool { return counts[keys[i]] > counts[keys[j]] })
+	sort.Slice(keys, func(i, j int) bool {
+		if counts[keys[i]] != counts[keys[j]] {
+			return counts[keys[i]] > counts[keys[j]]
+		}
+		return keys[i] < keys[j]
+	})
 	fmt.Fprintf(c.stdout, "\n%s:\n", title)
 	for _, k := range keys {
 		fmt.Fprintf(c.stdout, "  %-32s %d\n", k, counts[k])

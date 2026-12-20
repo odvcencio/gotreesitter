@@ -298,11 +298,13 @@ type Layer struct {
 	shared *sharedState
 	parent *Layer
 
-	mu           sync.Mutex
-	entries      map[string]*entry
-	sealed       bool
-	closed       bool
-	openChildren int
+	mu              sync.Mutex
+	entries         map[string]*entry
+	sealed          bool
+	closed          bool
+	openChildren    int
+	pendingReleases int
+	parentNotified  bool
 	// treesReleased reports whether this layer's own trees have been
 	// released for good. A closed layer with open children keeps its
 	// trees until the last child closes.
@@ -414,10 +416,17 @@ func (l *Layer) putEntry(name string, ent *entry) error {
 		// running on it then discards what it built instead of
 		// keeping it on a detached entry.
 		old.gone.Store(true)
+		// Keep this layer (and therefore any parent whose trees old may
+		// have borrowed) alive until old.releaseTrees finishes.
+		l.pendingReleases++
 	}
 	l.mu.Unlock()
 	if old != nil {
 		old.releaseTrees()
+		l.mu.Lock()
+		l.pendingReleases--
+		l.mu.Unlock()
+		l.maybeReleaseAndNotify()
 	}
 	return nil
 }
@@ -1781,7 +1790,7 @@ func makeLeafInfo(node *gotreesitter.Node) leafInfo {
 // It returns nil when the leaf span is empty or outside src, which
 // compares equal to any other empty leaf text.
 func leafBytes(src []byte, leaf leafInfo) []byte {
-	if leaf.startByte > leaf.endByte || int(leaf.endByte) > len(src) {
+	if leaf.startByte > leaf.endByte || uint64(leaf.endByte) > uint64(len(src)) {
 		return nil
 	}
 	return src[leaf.startByte:leaf.endByte]
@@ -2195,6 +2204,12 @@ func (l *Layer) Flatten() (*Layer, error) {
 		shared:  l.shared,
 		entries: make(map[string]*entry, len(visible)),
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			flat.releaseOwnTrees()
+		}
+	}()
 	for name, ent := range visible {
 		newEnt := &entry{doc: ent.doc}
 		// Copy a built tree under the source entry's mutex, as
@@ -2207,7 +2222,7 @@ func (l *Layer) Flatten() (*Layer, error) {
 		func() {
 			ent.mu.Lock()
 			defer ent.mu.Unlock()
-			if ent.dead {
+			if ent.dead || ent.gone.Load() {
 				return
 			}
 			if ent.built && ent.tree != nil {
@@ -2227,6 +2242,7 @@ func (l *Layer) Flatten() (*Layer, error) {
 		}()
 		flat.entries[name] = newEnt
 	}
+	committed = true
 	return flat, nil
 }
 
@@ -2261,33 +2277,37 @@ func (l *Layer) Close() {
 		return
 	}
 	l.closed = true
-	parent := l.parent
-	releaseNow := l.openChildren == 0
 	l.mu.Unlock()
-	if releaseNow {
-		l.releaseOwnTrees()
-		if parent != nil {
-			parent.childClosed()
-		}
-	}
+	l.maybeReleaseAndNotify()
 }
 
 // childClosed records that one of l's children has closed. When l is
-// closed and its last open child has closed, it releases its own trees
-// and notifies its parent in turn.
+// closed and its last open child has closed (and no putEntry release is
+// in flight), it releases its own trees and notifies its parent in turn.
 func (l *Layer) childClosed() {
 	l.mu.Lock()
 	if l.openChildren > 0 {
 		l.openChildren--
 	}
-	parent := l.parent
-	releaseNow := l.closed && l.openChildren == 0 && !l.treesReleased
 	l.mu.Unlock()
-	if releaseNow {
-		l.releaseOwnTrees()
-		if parent != nil {
-			parent.childClosed()
-		}
+	l.maybeReleaseAndNotify()
+}
+
+func (l *Layer) maybeReleaseAndNotify() {
+	l.mu.Lock()
+	if !l.closed || l.openChildren != 0 || l.pendingReleases != 0 {
+		l.mu.Unlock()
+		return
+	}
+	parent := l.parent
+	notifyParent := !l.parentNotified && parent != nil
+	if notifyParent {
+		l.parentNotified = true
+	}
+	l.mu.Unlock()
+	l.releaseOwnTrees()
+	if notifyParent {
+		parent.childClosed()
 	}
 }
 
