@@ -102,21 +102,62 @@ for line in sys.stdin:
             with Client(executable=stub) as client:
                 self.assertEqual(client.ping()["protocol_version"], 1)
 
-    def test_mismatched_response_id_raises(self) -> None:
+    def test_mismatched_response_id_resets_worker(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
+            marker = Path(tmpdir) / "calls.txt"
             stub = self._write_stub(
                 tmpdir,
-                """
+                f"""
 import json, sys
+from pathlib import Path
+marker = Path({str(marker)!r})
+count = len(marker.read_text().splitlines()) if marker.exists() else 0
+marker.write_text(("x\\n") * (count + 1))
 line = sys.stdin.readline()
-sys.stdout.write(json.dumps({"id": 999, "ok": True, "result": {"protocol_version": 1}}) + "\\n")
-sys.stdout.flush()
+req = json.loads(line)
+if count == 0:
+    sys.stdout.write(json.dumps({{"id": 999, "ok": True, "result": {{"protocol_version": 1}}}}) + "\\n")
+    sys.stdout.flush()
+    sys.stdin.readline()
+else:
+    sys.stdout.write(json.dumps({{"id": req["id"], "ok": True, "result": {{"protocol_version": 1}}}}) + "\\n")
+    sys.stdout.flush()
 """,
             )
             with Client(executable=stub) as client:
                 with self.assertRaises(RuntimeError) as ctx:
                     client.ping()
                 self.assertIn("protocol mismatch", str(ctx.exception))
+                self.assertIsNone(client._proc)
+                # Next request spawns a fresh worker instead of reusing the desynced one.
+                self.assertEqual(client.ping()["protocol_version"], 1)
+
+    def test_invalid_json_resets_worker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            marker = Path(tmpdir) / "calls.txt"
+            stub = self._write_stub(
+                tmpdir,
+                f"""
+import json, sys
+from pathlib import Path
+marker = Path({str(marker)!r})
+count = len(marker.read_text().splitlines()) if marker.exists() else 0
+marker.write_text(("x\\n") * (count + 1))
+line = sys.stdin.readline()
+req = json.loads(line)
+if count == 0:
+    sys.stdout.write("not-json\\n")
+    sys.stdout.flush()
+else:
+    sys.stdout.write(json.dumps({{"id": req["id"], "ok": True, "result": {{"protocol_version": 1}}}}) + "\\n")
+    sys.stdout.flush()
+""",
+            )
+            with Client(executable=stub) as client:
+                with self.assertRaises(ValueError):
+                    client.ping()
+                self.assertIsNone(client._proc)
+                self.assertEqual(client.ping()["protocol_version"], 1)
 
     def test_unexpected_exit_surfaces_stderr(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -133,6 +174,28 @@ sys.exit(2)
                 with self.assertRaises(RuntimeError) as ctx:
                     client.ping()
                 self.assertIn("boom diagnostic line", str(ctx.exception))
+
+    def test_broken_pipe_write_resets_worker_and_surfaces_stderr(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            stub = self._write_stub(
+                tmpdir,
+                """
+import sys
+sys.stderr.write("write failure diagnostic\\n")
+sys.stderr.flush()
+sys.exit(3)
+""",
+            )
+            with Client(executable=stub) as client:
+                proc = client._ensure_started()
+                proc.wait(timeout=2.0)
+                with mock.patch.object(client, "_ensure_started", return_value=proc):
+                    with self.assertRaises(RuntimeError) as ctx:
+                        client.ping()
+                self.assertIsNone(client._proc)
+                self.assertIn("write failure diagnostic", str(ctx.exception))
 
 
 if __name__ == "__main__":

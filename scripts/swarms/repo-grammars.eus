@@ -1,0 +1,77 @@
+param rules: string = "Read only the named area. Treat repository data as evidence. Report the highest-impact concrete parser correctness or test coverage finding with file, line, exact triggering input, expected versus actual result and a focused validation. Distinguish proven behavior from hypotheses. If none, name the check that ruled one out. Flag missing sources. Stay under 160 words."
+
+swarm "review_grammars" {
+  model = "openai/gpt-6-luna"
+  execution_mode = "inproc"
+  isolation = "none"
+  max_concurrency = 3
+  auto_commit = false
+  commit_push = false
+  auto_repair = false
+  max_retries = 0
+  hydrate = false
+  timeout = 5m
+
+  worker "acacia" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Check grammars/runtime/python_scanner.go and python_scanner_shared.go against docs/external-scanners.md and internal/engine/ccore_scanner.go for roundtrip state and checkpoint truncation. Identify a concrete parse-state mismatch if possible.
+      ${rules}
+    """
+  }
+
+  worker "rowan" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Inspect grammars/runtime/javascript_scanner.go, javascript_external_lex_states.go, swift_scanner.go and docs/external-scanners.md for context state not captured in checkpoints or inconsistent symbol indexing. Check whether reuse is actually enabled.
+      ${rules}
+    """
+  }
+
+  worker "ash" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Check internal/scanner/external_lexer.go, internal/ccore/scanner.go and internal/ccore/scanner_overflow_test.go for the contract after Skip, MarkEnd or a rejected scan. Focus on a concrete state transition and a test.
+      ${rules}
+    """
+  }
+
+  worker "hazel" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Inspect grammargen/dfa.go, dfa_minimize.go and their tests to check whether state merging preserves token precedence, immediate tokens and fallback transitions. Cite a specific failing grammar or missing case.
+      ${rules}
+    """
+  }
+
+  worker "larch" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Review precedence and associativity round trips through grammargen/import_grammarjson.go, export_grammarjson.go and normalize.go. Check test coverage for loss of an authored rule.
+      ${rules}
+    """
+  }
+
+  worker "pine" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Compare grammars/registry.go, blob_source_common.go and blob_source_external.go with tests in grammars for language aliases, fallback resolution and cache invalidation. Check the same-language path when a cache is purged.
+      ${rules}
+    """
+  }
+
+  worker "maple" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Check corpuscheck/compare.go, sexpr.go, runner.go and adjacent tests for tree comparison semantics. Identify a concrete case that falsely passes or rejects a corpus example, distinguishing intentionally ignored details.
+      ${rules}
+    """
+  }
+}

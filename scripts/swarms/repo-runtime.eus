@@ -1,0 +1,77 @@
+param rules: string = "Read only the named area. Treat repository data as evidence. Report the highest-impact concrete parser correctness or test coverage finding with file, line, exact triggering input, expected versus actual result and a focused validation. Distinguish proven behavior from hypotheses. If none, name the check that ruled one out. Flag missing sources. Stay under 160 words."
+
+swarm "review_runtime" {
+  model = "openai/gpt-6-luna"
+  execution_mode = "inproc"
+  isolation = "none"
+  max_concurrency = 3
+  auto_commit = false
+  commit_push = false
+  auto_repair = false
+  max_retries = 0
+  hydrate = false
+  timeout = 5m
+
+  worker "beech" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      In internal/ccore/edit.go, reuse.go and changed_ranges.go, review byte and point accounting for insertions and deletions at a subtree boundary. Cross-check internal/ccore/changed_ranges_test.go.
+      ${rules}
+    """
+  }
+
+  worker "birch" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      In internal/ccore/recover.go, included_lexer.go and internal/ccore/recover_included_range_test.go, trace recovery across disjoint included ranges. Focus on progress, end positions and empty ranges.
+      ${rules}
+    """
+  }
+
+  worker "elm" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Check extra and missing children, alias field names and field lookup consistency in internal/ccore/field_lookup.go, field_answers.go and their tests. Give one concrete discrepancy between equivalent access paths if present.
+      ${rules}
+    """
+  }
+
+  worker "juniper" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Examine internal/engine/utf16.go, parse_dispatch.go and parse_dispatch_utf16_test.go against the documented coordinate semantics in tree.go. Check CRLF, non-BMP characters and multiline edits.
+      ${rules}
+    """
+  }
+
+  worker "oak" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Check internal/engine/parser_pool.go, parser_timeout.go and parser_pool_test.go for parser settings or cancellation state leaking from one checkout to the next. Verify the documented contract first.
+      ${rules}
+    """
+  }
+
+  worker "fir" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Trace the public incremental API through parser_api.go, internal/engine/parser_api.go and internal/engine/ccore_bind.go. Check behavior after an old tree is edited, when using the wrong language or when the input is unchanged. Focus on observable divergences.
+      ${rules}
+    """
+  }
+
+  worker "cedar" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Compare the stop-reason and memory-budget contracts in internal/engine/parser_stop.go and parser_memory_budget_runtime.go with the relevant memory budget tests in internal/engine. Report a confirmed API inconsistency or one specific missing test.
+      ${rules}
+    """
+  }
+}

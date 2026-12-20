@@ -355,7 +355,7 @@ jobs:
             GOMAXPROCS="$(nproc)"
             export GOMAXPROCS
           fi
-          staticcheck -checks 'SA4000,SA4003,SA5011,SA4006,SA4009,SA1019' . ./internal/... ./grammargen/ ./grammars/ ./cmd/... ./roottest/admission ./roottest/bench ./roottest/parse ./roottest/query
+          staticcheck -checks 'SA4000,SA4003,SA5011,SA4006,SA4009,SA1019' . ./internal/... ./grammargen/ ./grammars/ ./cmd/... ./roottest/admission ./roottest/bench ./roottest/parse ./roottest/query ./overlay/... ./grep/... ./taproot/... ./corpuscheck/...
 
       - name: Incremental invariant ledger does not increase
         if: matrix.part == 'guards' && github.event_name == 'pull_request'

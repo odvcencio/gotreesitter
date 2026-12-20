@@ -67,9 +67,8 @@ Use the candidate and the previous release tag to prepare the documentation.
 6. For an urgent patch, also supply the incident and explain why waiting is
    worse. Do not use this route for ordinary maintenance.
 7. Review the verification evidence. Approve the protected `release`
-   environment only when Arbiter selects `Allow` and, while the tag-rule
-   gap below remains, only with a per-version owner authorization for this
-   exact version (see "Tag-creation rule gap").
+   environment only when Arbiter selects `Allow` and the standing tag-creation
+   rule decision below remains satisfied (see "Tag-creation rule gap").
 8. Let the workflow repeat the mutable checks. Arbiter reevaluates the
    resulting facts before the workflow creates the tag and GitHub release.
    That authorization covers this version only; it grants no authority for
@@ -130,13 +129,22 @@ expected ID, project, version, and candidate SHA that were required, the
 signer only when the receipt verified, its validity, and any reason code;
 it carries no secret material.
 
-No supported Hyphae receipt-export or verification mechanism and no trusted
-signer configuration are established in this repository or its workflows yet.
-Until the project establishes that mechanism from its actual deployment and
-wires a pinned adapter into the production verifier, `releasegate` fails
-closed and releases are blocked. That is the intended failure mode for
-missing mandatory evidence; do not dispatch a publication expecting it to
-succeed, and do not treat the ID syntax check as authentication.
+`cmd/releasegate` verifies signed receipts offline-style using Go stdlib
+`crypto/ed25519` against the checked-in `productionAuthorizedSignerKeys` map
+(pinned to `identity://m31labs/odvcencio`). Each receipt is stored as a JSON
+asset named `hypha-receipt-YYYY-MM-DD-<short-id>.json` on the repository's
+`evidence` release (`https://github.com/odvcencio/gotreesitter/releases/download/evidence/`).
+Generate and upload a signed receipt locally before dispatching `release.yml`:
+
+```sh
+go run ./cmd/releasegate -sign-receipt \
+  -receipt-uri hypha-receipt:YYYY-MM-DD:<short-id> \
+  -version vX.Y.Z-rc.N \
+  -candidate-sha <40-hex-sha> \
+  -signer identity://m31labs/odvcencio \
+  -key-file ~/.hyphae/.catalog/identities/odvcencio.key
+gh release upload evidence hypha-receipt-YYYY-MM-DD-<short-id>.json --clobber
+```
 
 The workflow has no schedule. The Go evidence collector writes deterministic
 facts to `policy-facts.json`. It does not choose the release route.
@@ -187,9 +195,9 @@ heading.
 Keep the release workflow inactive until repository owners confirm these
 controls:
 
-- Establish the supported Hyphae receipt verifier and its trusted signer
-  configuration, and pin the verifier adapter used by `releasegate`. Until
-  then the collector fails closed and no release can pass.
+- Verify the checked-in `productionAuthorizedSignerKeys` map in
+  `cmd/releasegate/receipt.go` holds the active Hyphae Ed25519 signer public key
+  before dispatching a release.
 - Create the protected `release` environment.
 - Require one owner reviewer for that environment.
 - Restrict that environment to `main`.
@@ -220,10 +228,13 @@ exceptions are:
 | v0.55.1 | 2026-09-26 |
 | v0.56.0 | 2026-10-04 |
 
-Five exceptions in 30 days is a standing gap, not a one-time event. Either fix
-the ruleset or record one standing owner decision. Until then, each release
-needs its own owner authorization, which grants no authority for another
-version. An exception permits publication without the workflow-only
+Five exceptions in 30 days is a standing gap, not a one-time event. Effective
+2026-12-20, the repository owner recorded a **standing owner exception** for
+ruleset `19788892` (`Protect version tags`): governed `release.yml` runs may
+publish `v*` releases without the unsupported GitHub Actions `15368`
+tag-creation actor restriction. If GitHub later supports that actor rule (or a
+GitHub App bypass actor is configured on ruleset `19788892`), retire this
+standing exception. An exception permits publication without the workflow-only
 tag-creation actor restriction. It does not permit manual publication or bypass
 another gate. Keep these requirements mandatory:
 

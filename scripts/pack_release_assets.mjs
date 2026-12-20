@@ -157,6 +157,7 @@ try {
     });
     copyFileSync(join(repoRoot, 'LICENSE'), join(wasiDir, 'LICENSE'));
     copyFileSync(join(repoRoot, 'THIRD_PARTY_NOTICES'), join(wasiDir, 'THIRD_PARTY_NOTICES'));
+    copyDir(join(repoRoot, 'licenses'), join(wasiDir, 'licenses'));
     const wasiArchive = `${wasiName}.tar.gz`;
     const wasiArchivePath = join(outDir, wasiArchive);
     execFileSync('tar', ['-czf', wasiArchivePath, '-C', staging, wasiName], { stdio: 'inherit' });

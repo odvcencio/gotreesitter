@@ -16,6 +16,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -86,7 +87,12 @@ func run(path, selectedLane string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read module: %w", err)
 	}
-	cmd := exec.Command("go", "list", "-race", "-json", "./...")
+	patterns, err := packageListPatterns(".")
+	if err != nil {
+		return fmt.Errorf("discover packages: %w", err)
+	}
+	args := append([]string{"list", "-race", "-json"}, patterns...)
+	cmd := exec.Command("go", args...)
 	cmd.Stderr = os.Stderr
 	data, err = cmd.Output()
 	if err != nil {
@@ -123,6 +129,71 @@ func run(path, selectedLane string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "Host race-build test packages have declared execution lanes; every heavy-tier run runs them.")
 	return nil
+}
+
+func packageListPatterns(root string) ([]string, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	patterns := []string{"."}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+			continue
+		}
+		switch name {
+		case "testdata", "vendor", "harness_out", "tmp":
+			continue
+		}
+		dir := filepath.Join(root, name)
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			continue
+		}
+		hasGo, err := dirTreeHasGoFiles(dir)
+		if err != nil {
+			return nil, err
+		}
+		if hasGo {
+			patterns = append(patterns, "./"+name+"/...")
+		}
+	}
+	sort.Strings(patterns[1:])
+	return patterns, nil
+}
+
+func dirTreeHasGoFiles(dir string) (bool, error) {
+	found := false
+	errStop := errors.New("found go file")
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != dir {
+				name := d.Name()
+				if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata" || name == "vendor" {
+					return filepath.SkipDir
+				}
+				if _, statErr := os.Stat(filepath.Join(path, "go.mod")); statErr == nil {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), ".go") {
+			found = true
+			return errStop
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errStop) {
+		return false, err
+	}
+	return found, nil
 }
 
 func decodePackages(r io.Reader) ([]packageInfo, error) {
