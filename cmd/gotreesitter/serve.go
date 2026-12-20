@@ -11,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -59,6 +60,7 @@ type serveLang struct {
 type serveDoc struct {
 	id       string
 	langName string
+	lang     *serveLang
 	source   []byte
 	tree     *gotreesitter.Tree
 	version  int
@@ -349,8 +351,12 @@ func buildServeTree(n *gotreesitter.Node, lang *gotreesitter.Language, maxNodes 
 	return root
 }
 
+func isRuneStartAt(src []byte, pos int) bool {
+	return pos == 0 || pos == len(src) || utf8.RuneStart(src[pos])
+}
+
 // computeByteEdit computes a minimal single-span InputEdit transforming oldSrc
-// into newSrc for incremental reparsing.
+// into newSrc for incremental reparsing, keeping boundaries UTF-8 rune-aligned.
 func computeByteEdit(oldSrc, newSrc []byte) gotreesitter.InputEdit {
 	prefix := 0
 	minLen := len(oldSrc)
@@ -360,12 +366,19 @@ func computeByteEdit(oldSrc, newSrc []byte) gotreesitter.InputEdit {
 	for prefix < minLen && oldSrc[prefix] == newSrc[prefix] {
 		prefix++
 	}
-	oldEnd := len(oldSrc)
-	newEnd := len(newSrc)
-	for oldEnd > prefix && newEnd > prefix && oldSrc[oldEnd-1] == newSrc[newEnd-1] {
-		oldEnd--
-		newEnd--
+	for prefix > 0 && !(isRuneStartAt(oldSrc, prefix) && isRuneStartAt(newSrc, prefix)) {
+		prefix--
 	}
+	suffix := 0
+	for suffix < len(oldSrc)-prefix && suffix < len(newSrc)-prefix &&
+		oldSrc[len(oldSrc)-1-suffix] == newSrc[len(newSrc)-1-suffix] {
+		suffix++
+	}
+	for suffix > 0 && !(isRuneStartAt(oldSrc, len(oldSrc)-suffix) && isRuneStartAt(newSrc, len(newSrc)-suffix)) {
+		suffix--
+	}
+	oldEnd := len(oldSrc) - suffix
+	newEnd := len(newSrc) - suffix
 	startPt := pointAtByte(oldSrc, prefix)
 	oldEndPt := advancePoint(startPt, oldSrc[prefix:oldEnd])
 	newEndPt := advancePoint(startPt, newSrc[prefix:newEnd])
@@ -476,6 +489,13 @@ func (s *serveSession) handle(req serveRequest) (any, *serveError, bool) {
 		lang, err := gotreesitter.LoadLanguage(data)
 		if err != nil {
 			return nil, &serveError{Code: "invalid_blob", Message: fmt.Sprintf("load grammar blob: %v", err)}, false
+		}
+		if prev := s.langs[p.Name]; prev != nil {
+			for k, v := range s.langs {
+				if v == prev {
+					delete(s.langs, k)
+				}
+			}
 		}
 		s.langs[p.Name] = &serveLang{
 			name:           p.Name,
@@ -724,6 +744,7 @@ func (s *serveSession) handle(req serveRequest) (any, *serveError, bool) {
 		doc := &serveDoc{
 			id:       p.ID,
 			langName: sl.name,
+			lang:     sl,
 			source:   raw,
 			tree:     tree,
 			version:  1,
@@ -750,9 +771,13 @@ func (s *serveSession) handle(req serveRequest) (any, *serveError, bool) {
 		if !ok {
 			return nil, &serveError{Code: "document_not_found", Message: fmt.Sprintf("unknown document %q", p.ID)}, false
 		}
-		sl, serr := s.resolveLang(doc.langName, "")
-		if serr != nil {
-			return nil, serr, false
+		sl := doc.lang
+		var serr *serveError
+		if sl == nil {
+			sl, serr = s.resolveLang(doc.langName, "")
+			if serr != nil {
+				return nil, serr, false
+			}
 		}
 		newSrc := []byte(p.Source)
 		edit := computeByteEdit(doc.source, newSrc)
@@ -802,9 +827,13 @@ func (s *serveSession) handle(req serveRequest) (any, *serveError, bool) {
 		if !ok {
 			return nil, &serveError{Code: "document_not_found", Message: fmt.Sprintf("unknown document %q", p.ID)}, false
 		}
-		sl, serr := s.resolveLang(doc.langName, "")
-		if serr != nil {
-			return nil, serr, false
+		sl := doc.lang
+		if sl == nil {
+			var serr *serveError
+			sl, serr = s.resolveLang(doc.langName, "")
+			if serr != nil {
+				return nil, serr, false
+			}
 		}
 		q, serr := sl.getQuery(p.Query)
 		if serr != nil {

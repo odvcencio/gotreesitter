@@ -58,6 +58,9 @@ func RunQuery(query string, source []byte, resolver LangResolver) (*QueryResult,
 		return nil, fmt.Errorf("runquery: sexp queries require a concrete language; use RunQueryWithLang")
 	}
 
+	if resolver == nil {
+		return nil, fmt.Errorf("runquery: nil language resolver")
+	}
 	lang = resolver(stmt.Lang)
 	if lang == nil {
 		return nil, fmt.Errorf("runquery: unknown language %q", stmt.Lang)

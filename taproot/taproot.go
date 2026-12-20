@@ -62,10 +62,16 @@ func LanguageFromBlob(name string, blob []byte, build func() *grammargen.Grammar
 }
 
 func language(name string, blob []byte, build func() *grammargen.Grammar) (*gts.Language, error) {
+	var blobErr error
 	if len(blob) > 0 {
-		if lang, err := walk.LanguageFromBlob(name, blob); err == nil && lang != nil {
+		lang, err := walk.LanguageFromBlob(name, blob)
+		if err == nil && lang != nil {
 			return lang, nil
 		}
+		blobErr = err
+	}
+	if blobErr != nil && build == nil {
+		return nil, fmt.Errorf("load grammar blob %q: %w", name, blobErr)
 	}
 
 	genMu.Lock()
