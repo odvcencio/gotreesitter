@@ -107,7 +107,7 @@ fn rejects_early_stop_after_complete_result() {
         )
         .unwrap_err();
     match error {
-        QueryError::Exit { status, stderr } => {
+        QueryError::Exit { status, stderr, .. } => {
             assert_eq!(status.code(), Some(1));
             assert!(
                 stderr.contains("document 2: parse stopped early (memory_budget)"),

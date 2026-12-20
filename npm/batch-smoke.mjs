@@ -26,7 +26,12 @@ try {
   await assert.rejects(queryBatch(['first = 1\n', 'value = 1\n'.repeat(1024)], {
     language: 'python',
     query: '(identifier) @name',
-  }), { code: 1, message: /document 2: parse stopped early \(memory_budget\)/ });
+  }), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.message, /document 2: parse stopped early \(memory_budget\)/);
+    assert.equal(JSON.parse(error.stdout)[0].captures[0].text, 'first');
+    return true;
+  });
 } finally {
   if (budget === undefined) delete process.env.GOT_PARSE_MEMORY_BUDGET_MB;
   else process.env.GOT_PARSE_MEMORY_BUDGET_MB = budget;

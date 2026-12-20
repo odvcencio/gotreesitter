@@ -143,6 +143,12 @@ def pack_wheel(
                 (repo_root / "THIRD_PARTY_NOTICES").read_bytes(),
             )
         )
+        licenses_dir = repo_root / "licenses"
+        if licenses_dir.is_dir():
+            for lic in sorted(licenses_dir.rglob("*")):
+                if lic.is_file():
+                    rel = lic.relative_to(licenses_dir).as_posix()
+                    records.append(write_zip_bytes(zf, f"{dist_info}/licenses/{rel}", lic.read_bytes()))
         records.append(write_zip_bytes(zf, f"{dist_info}/METADATA", metadata))
         records.append(write_zip_bytes(zf, f"{dist_info}/WHEEL", wheel_meta))
         records.append(write_zip_bytes(zf, f"{dist_info}/entry_points.txt", entry_points))

@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -190,5 +191,38 @@ func TestDecodePackagesIncludesExternalTestsAndRejectsTruncation(t *testing.T) {
 	}
 	if _, err := decodePackages(strings.NewReader(input + `{"ImportPath":`)); err == nil {
 		t.Fatal("truncated package list passed")
+	}
+}
+
+func TestPackageListPatternsSkipsLocalScratchAndNestedModules(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, content string) {
+		t.Helper()
+		full := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("root.go", "package root\n")
+	write("internal/pkg/a.go", "package pkg\n")
+	write("newtests/untracked_test.go", "package newtests\n")
+	write("harness_out/scratch/bad.go", "package bad\n")
+	write("tmp/scratch.go", "package tmp\n")
+	write("cgo_harness/go.mod", "module example.org/cgo_harness\n")
+	write("cgo_harness/oracle.go", "package oracle\n")
+	write(".git/config", "")
+	write("_ignored/x.go", "package x\n")
+	write("docs/README.md", "# docs\n")
+
+	got, err := packageListPatterns(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".", "./internal/...", "./newtests/..."}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("packageListPatterns = %v, want %v", got, want)
 	}
 }

@@ -22,6 +22,7 @@ method signatures, and documented behavioral contracts of:
   `github.com/odvcencio/gotreesitter/grammars/<name>` packages
 - `github.com/odvcencio/gotreesitter/grammargen` and `grammargen/grammarjs`
 - `github.com/odvcencio/gotreesitter/taproot`, `taproot/walk`, and `taproot/diag`
+- `github.com/odvcencio/gotreesitter/overlay`
 - `github.com/odvcencio/gotreesitter/grep`
 
 `wasm/runtime` (`//go:build js && wasm`) is a `package main` WebAssembly
@@ -38,9 +39,10 @@ contract:
 - Maintainer automation commands under `cmd/` (such as `cmd/v1guard`,
   `cmd/v1layout`, `cmd/citestplan`, `cmd/ccorecert`, `cmd/facadegen`,
   `cmd/grammardashboard`, `cmd/releasegate`, `cmd/benchgate`, and
-  `cmd/parity_report`). User-facing CLI flags on `cmd/grammargen`, `cmd/ts2go`,
-  and `cmd/tsquery` are kept backward-compatible within `v1.x` unless an
-  explicit deprecation note says otherwise.
+  `cmd/parity_report`). User-facing CLI flags on `cmd/gotreesitter`,
+  `cmd/grammargen`, `cmd/ts2go`, and `cmd/tsquery` are kept
+  backward-compatible within `v1.x` unless an explicit deprecation note says
+  otherwise.
 
 ### Version increments
 
@@ -68,8 +70,9 @@ removed in a future major version (`v2.0.0`).
 ### Runtime dependencies and Go toolchain support
 
 - **Zero third-party runtime dependencies**: The root runtime package
-  (`gotreesitter`), `grammars`, `grammargen`, and all runtime `internal/*`
-  packages import only the Go standard library. (Third-party entries in
+  (`gotreesitter`), `grammars`, `grammargen`, `overlay`, `grep`, `taproot`, and
+  all runtime `internal/*` packages import only the Go standard library.
+  (Third-party entries in
   `go.mod` are used only by commands under `cmd/`: `golang.org/x/sync` by
   `cmd/ts2go`, and `gopkg.in/yaml.v3` by `cmd/citestplan`, `cmd/gen_linguist`,
   and `cmd/releasegate` tests.)
@@ -118,12 +121,15 @@ The binary grammar-blob wire format is versioned independently of
 
 Compatibility rules across `v1.x`:
 
-- Every `v1.x` runtime reads all format-v1 blobs whose `MinRuntimeVersion` is at
-  or below the runtime's `BlobRuntimeVersion`, as well as legacy headerless
-  blobs (`HasHeader == false`).
+- Every `v1.x` runtime reads GTSV3 structured blobs (`GTSV3\x00\x00\x01`),
+  headered gob blobs whose `MinRuntimeVersion` is at or below the runtime's
+  `BlobRuntimeVersion`, and legacy headerless blobs (`HasHeader == false`).
+- Pre-GTSV3 runtimes fail closed on `GTSV3\x00\x00\x01` payloads (their magic
+  bytes intentionally differ from gzip and `GTSBLOB\0`).
 - Any blob whose `MinRuntimeVersion` exceeds the runtime's `BlobRuntimeVersion`,
-  or whose `SchemaVersion` or envelope flags are unknown, fails closed at
-  `LoadLanguage` with an explicit error rather than silently misparsing.
+  or whose `SchemaVersion`, GTSV3 format version, or envelope flags are unknown,
+  fails closed at `LoadLanguage` with an explicit error rather than silently
+  misparsing.
 
 ## Related documentation
 

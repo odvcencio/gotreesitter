@@ -1,0 +1,39 @@
+swarm "admission_coverage" {
+  model = "openai/gpt-6-luna"
+  execution_mode = "inproc"
+  isolation = "none"
+  max_concurrency = 3
+  auto_commit = false
+  commit_push = false
+  auto_repair = false
+  max_retries = 0
+  hydrate = false
+  timeout = 4m
+
+  worker "larch" {
+    allowed_tools = ["read_file", "search_text"]
+    max_model_requests = 6
+    initial_task = """
+      Compare docs/v1-design.md lines 10–20 with the incremental digest check in internal/engine/incremental_invariant_gate_test.go lines 780–865 and roottest/admission/helpers_gate_copies_test.go.
+      Search for d8ErrorSplits and v1InvariantAllowD8ErrorSplit in that exact file. Report what a counted split proves and any missing evidence with a file, line and proposed check. Separate coverage limits from parser bugs.
+    """
+  }
+
+  worker "walnut" {
+    allowed_tools = ["read_file"]
+    max_model_requests = 6
+    initial_task = """
+      Compare docs/v1-design.md lines 10–20 with roottest/parse/token_invariant_lookahead_typescript_fuzz_test.go.
+      Determine if a clean initial input can produce a malformed edit and how the test would judge a genuine pinned C split. Give a seed and line references. Do not infer a parser bug without a replay.
+    """
+  }
+
+  worker "chestnut" {
+    allowed_tools = ["read_file", "search_text"]
+    max_model_requests = 10
+    initial_task = """
+      Search only roottest/admission/fuzz_admission_route_equality_test.go for admissionLiveSplitSeed, replayAdmissionWithC and witness.cgoReplay with surrounding context. Compare the results with the seed assertions in cgo_harness/docker/run_admission_fuzz.sh.
+      Identify any way an absent, skipped or misrouted live seed can pass the assertions. Give a file, line and proposed test, or report none. Flag any missing evidence.
+    """
+  }
+}

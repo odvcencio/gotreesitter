@@ -986,7 +986,21 @@ func RenderMarkdown(dash *Dashboard) string {
 		n := s.ModeCounts[spec.name]
 		fmt.Fprintf(&b, "| Mode `%s` | %d | %s |\n", spec.name, n, pct(n, s.CertifiedGrammars))
 	}
-	for _, sc := range []string{"default", "ordinary", "token-stable"} {
+	seenShortcuts := make(map[string]bool, len(s.ShortcutCounts))
+	shortcuts := []string{"default", "ordinary", "token-stable"}
+	var extraShortcuts []string
+	for sc := range s.ShortcutCounts {
+		if sc != "default" && sc != "ordinary" && sc != "token-stable" {
+			extraShortcuts = append(extraShortcuts, sc)
+		}
+	}
+	sort.Strings(extraShortcuts)
+	shortcuts = append(shortcuts, extraShortcuts...)
+	for _, sc := range shortcuts {
+		if seenShortcuts[sc] {
+			continue
+		}
+		seenShortcuts[sc] = true
 		n := s.ShortcutCounts[sc]
 		fmt.Fprintf(&b, "| Shortcut `%s` | %d | %s |\n", sc, n, pct(n, s.CertifiedGrammars))
 	}

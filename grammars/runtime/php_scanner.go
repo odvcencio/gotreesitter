@@ -113,7 +113,14 @@ type phpHeredoc struct {
 }
 
 type phpState struct {
-	heredocs []phpHeredoc
+	heredocs                []phpHeredoc
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *phpState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // phpLA is lexer->lookahead as C sees it: 0 at the end or for a NUL byte, and -1 for a
@@ -163,8 +170,10 @@ func (PhpExternalScanner) Destroy(payload any) {}
 
 func (PhpExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*phpState)
+	s.serializationIncomplete = false
 	size := 0
 	if len(buf) == 0 {
+		s.serializationIncomplete = true
 		return 0
 	}
 	limit := len(buf)
@@ -172,12 +181,16 @@ func (PhpExternalScanner) Serialize(payload any, buf []byte) int {
 		// common/scanner.h:69 checks against the 1,024 bytes of the C runtime.
 		limit = phpSerializationBufferSize
 	}
+	if len(s.heredocs) > 0xFF {
+		s.serializationIncomplete = true
+	}
 	buf[size] = byte(len(s.heredocs))
 	size++
 	for j := range s.heredocs {
 		hd := &s.heredocs[j]
 		wordBytes := len(hd.word) * 4
 		if size+5+wordBytes >= limit {
+			s.serializationIncomplete = true
 			return 0
 		}
 		if hd.endWordIndentAllowed {
@@ -198,6 +211,7 @@ func (PhpExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (PhpExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*phpState)
+	s.serializationIncomplete = false
 	// common/scanner.h:88-90: C empties the word of every entry it holds but keeps
 	// the entries, so the stack keeps its size (and serializes the empty entries)
 	// until the new state is longer.

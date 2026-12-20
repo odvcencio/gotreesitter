@@ -185,10 +185,17 @@ func registerFsharpScanner() {
 // have the same length: push_indent and pop_indent change both, and
 // deserialize fills both.
 type fsState struct {
-	indents             []uint16
-	parenIndents        []bool
-	preprocessorIndents []uint16
-	multiDollarCount    uint8
+	indents                 []uint16
+	parenIndents            []bool
+	preprocessorIndents     []uint16
+	multiDollarCount        uint8
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *fsState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // FsharpExternalScanner handles indent/dedent, keywords, preprocessor
@@ -1239,12 +1246,14 @@ const fsSerializationBufferSize = 1024
 //
 // Each indent keeps its low byte, as C's (char) cast does.
 func fsSerialize(s *fsState, buf []byte) int {
+	s.serializationIncomplete = false
 	limit := fsSerializationBufferSize
 	if len(buf) < limit {
 		limit = len(buf)
 	}
 	size := 0
 	if size >= len(buf) {
+		s.serializationIncomplete = true
 		return size
 	}
 
@@ -1253,16 +1262,24 @@ func fsSerialize(s *fsState, buf []byte) int {
 
 	preprocessorCount := len(s.preprocessorIndents)
 	if preprocessorCount > 255 {
+		s.serializationIncomplete = true
 		preprocessorCount = 255
 	}
 
 	if size >= len(buf) {
+		s.serializationIncomplete = true
 		return size
 	}
 	buf[size] = byte(preprocessorCount)
 	size++
 
+	if preprocessorCount > limit-size {
+		s.serializationIncomplete = true
+	}
 	for iter := 0; iter < preprocessorCount && size < limit; iter++ {
+		if s.preprocessorIndents[iter] > 0xFF {
+			s.serializationIncomplete = true
+		}
 		buf[size] = byte(s.preprocessorIndents[iter])
 		size++
 	}
@@ -1272,20 +1289,31 @@ func fsSerialize(s *fsState, buf []byte) int {
 		indentCount = len(s.indents) - 1
 	}
 	if indentCount > 255 {
+		s.serializationIncomplete = true
 		indentCount = 255
 	}
 	if size >= len(buf) {
+		s.serializationIncomplete = true
 		return size
 	}
 	buf[size] = byte(indentCount)
 	size++
 
+	if indentCount > limit-size {
+		s.serializationIncomplete = true
+	}
 	for iter := 1; iter <= indentCount && size < limit; iter++ {
+		if s.indents[iter] > 0xFF {
+			s.serializationIncomplete = true
+		}
 		buf[size] = byte(s.indents[iter])
 		size++
 	}
 
 	parenBytes := (indentCount + 7) / 8
+	if parenBytes > limit-size {
+		s.serializationIncomplete = true
+	}
 	for byteIndex := 0; byteIndex < parenBytes && size < limit; byteIndex++ {
 		var bits uint8
 		for bit := 0; bit < 8; bit++ {
@@ -1308,6 +1336,7 @@ func fsSerialize(s *fsState, buf []byte) int {
 // stops at the field it cuts: the counts are bounds, not promises, and paren
 // flags past the end read as false.
 func fsDeserialize(s *fsState, buf []byte) {
+	s.serializationIncomplete = false
 	s.indents = append(s.indents[:0], 0)
 	s.parenIndents = append(s.parenIndents[:0], false)
 

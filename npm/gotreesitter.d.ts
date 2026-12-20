@@ -5,6 +5,7 @@ export class ServeError extends Error {
 
 export interface ClientOptions {
   executable?: string;
+  timeoutMs?: number;
 }
 
 export interface TreeNode {
@@ -70,6 +71,7 @@ export interface HighlightRange {
   StartByte: number;
   EndByte: number;
   Capture: string;
+  PatternIndex?: number;
 }
 
 export interface HighlightParams {
@@ -153,7 +155,7 @@ export interface LanguageInfo {
 
 export class Client {
   constructor(options?: ClientOptions);
-  request<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
+  request<T = unknown>(method: string, params?: Record<string, unknown>, options?: { timeoutMs?: number }): Promise<T>;
   ping(): Promise<{ protocol_version: number }>;
   languages(): Promise<{ languages: LanguageInfo[] }>;
   loadBlob(params: LoadBlobParams): Promise<LoadBlobResult>;
@@ -167,11 +169,12 @@ export class Client {
   edit(params: { id: string; source: string }): Promise<DocumentState>;
   queryDocument(params: { id: string; query: string }): Promise<{ id: string; version: number; matches: QueryMatch[] | null }>;
   closeDocument(id: string): Promise<{ id: string; closed: boolean }>;
-  close(): Promise<void>;
+  close(timeoutMs?: number): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
 
 export function executablePath(): string;
+/** On a nonzero batch exit, the rejection error includes any partial raw stdout collected. */
 export function queryBatch(
   sources: string[],
   options: { language: string; query: string; signal?: AbortSignal; executable?: string },
