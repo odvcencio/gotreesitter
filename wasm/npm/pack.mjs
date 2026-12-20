@@ -16,7 +16,25 @@ import { fileURLToPath } from 'node:url';
 
 const wasmNpmDir = fileURLToPath(new URL('./', import.meta.url));
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
-const copyleftBlobs = new Set(['caddy.bin', 'disassembly.bin', 'jq.bin', 'nim.bin']);
+
+function loadCopyleftBlobs(root) {
+  const manifestPath = join(root, 'licenses', 'grammars.json');
+  const parsed = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  if (!parsed || !Array.isArray(parsed.entries) || parsed.entries.length === 0) {
+    throw new Error(`Invalid or empty grammar license manifest: ${manifestPath}`);
+  }
+  const set = new Set(
+    parsed.entries
+      .filter((entry) => entry && entry.copyleft === true)
+      .map((entry) => `${entry.name}.bin`),
+  );
+  if (set.size === 0) {
+    throw new Error(`No copyleft grammars found in ${manifestPath}; refusing to pack unvetted blobs`);
+  }
+  return set;
+}
+
+const copyleftBlobs = loadCopyleftBlobs(repoRoot);
 
 const argv = process.argv.slice(2);
 const version = argv[0];

@@ -619,3 +619,12 @@ jobs:
           name: release-publication-${{ inputs.version }}
           path: ${{ runner.temp }}/releasegate-publish
           if-no-files-found: error
+
+  package:
+    needs: publish
+    uses: ./.github/workflows/package-artifacts.yml
+    permissions:
+      contents: write
+    with:
+      tag: ${{ inputs.version }}
+      upload_release: true
