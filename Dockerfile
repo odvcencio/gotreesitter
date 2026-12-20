@@ -28,5 +28,6 @@ COPY --from=builder /out/grammargen /usr/local/bin/grammargen
 COPY --from=builder /out/tsquery /usr/local/bin/tsquery
 COPY --from=builder /src/LICENSE /licenses/LICENSE
 COPY --from=builder /src/THIRD_PARTY_NOTICES /licenses/THIRD_PARTY_NOTICES
+COPY --from=builder /src/licenses /licenses/licenses
 
 ENTRYPOINT ["/usr/local/bin/gotreesitter"]

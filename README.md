@@ -19,7 +19,7 @@ Docs site: <https://gotreesitter.m31labs.dev>. Try it in the browser:
 go get github.com/odvcencio/gotreesitter
 ```
 
-gotreesitter loads the same parse-table format that tree-sitter's C runtime uses. `ts2go` extracts grammar tables from upstream `parser.c` files, compresses them into binary blobs, and deserializes them on first use. 206 grammars ship in the registry.
+gotreesitter loads the same parse-table format that tree-sitter's C runtime uses. `ts2go` extracts grammar tables from upstream `parser.c` files and `grammargen` (`internal/tablebuild`) compiles repository-owned grammars; both pack into compact GTSV3 structured binary blobs (7.57 MiB total across all 206 shipped grammars, -51.5% vs gob) deserialized on first use. 206 grammars ship in the registry.
 
 The current release is **v0.59.0**. The current prerelease is **v1.0.0-rc.3**. All **206 of 206** built-in grammars, custom `LoadLanguage` / `grammargen`
 grammars, and caller `TokenSource` streams parse universally through
@@ -35,7 +35,7 @@ Shipped certificates grant **206/206** fresh parse, error recovery, clean
 incremental reuse, included-range parsing, and error-tree incremental reuse
 (`Fresh`, `Recover`, `Incr`, `Ranges`, `ErrReuse`), **118/118** bound external
 scanners (`Scanner`), and **11/206** native ambiguity forest parsing
-(`Forest`). All 206 shipped grammar blobs are fresh (`179` fresh `ts2go`, `27`
+(`Forest`). All 206 shipped grammar blobs are fresh (`178` fresh `ts2go`, `28`
 `grammargen`-owned, `0` stale). Uncertified custom languages and modified
 configurations parse on `internal/ccore` and use fresh reparses for incremental
 edits until certified.
@@ -119,6 +119,7 @@ lang := typescript.Language()
 - **Highlighting, tagging, and file outlines** built on standalone `HighlightQuery()` / `TagsQuery()` and `grammars` registry helpers.
 - **UTF-16 input and editor coordinates**, so editor integrations do not hand-convert offsets.
 - **Source rewriting & recursive structural grep** (`gotreesitter grep`, `Edit`/`InputEdit` records ready for incremental reparse).
+- **Layered document views (`overlay`)** with cheap `Fork`, incremental derivation from base trees, `ChangedRanges`, and `Flatten` for concurrent workers.
 - **Persistent CLI worker (`gotreesitter serve`) and cross-platform bindings** for Node/TypeScript (`@m31labs/gotreesitter`), Python (`gotreesitter`), Rust (`gotreesitter-cli`), browser WebAssembly (`@m31labs/gotreesitter-wasm`), WASI, Homebrew, Scoop, Nix, Docker, and GitHub Actions. The [distribution guide](docs/distribution.md) says which channels are published; see also the [WebAssembly guide](wasm/README.md).
 - **Build-tag-selected grammar embedding** (external blobs, a curated core set, or a hand-picked subset) for smaller binaries.
 
@@ -136,6 +137,10 @@ Agents writing Go code with gotreesitter should use the [using-gotreesitter skil
 | Semantic versioning and compatibility policy | [docs/versioning.md](docs/versioning.md) |
 | Grammar Format v1 binary specification | [docs/grammar-format-v1.md](docs/grammar-format-v1.md) |
 | Grammar status dashboard (all 206 grammars) | [docs/grammar-dashboard.md](docs/grammar-dashboard.md) |
+| Grammar ownership and regeneration recipes | [docs/grammar-ownership.md](docs/grammar-ownership.md) |
+| Certification and v1 release roadmap | [docs/roadmap.md](docs/roadmap.md) |
+| File outline tiers and census | [docs/outline.md](docs/outline.md) |
+| CI gate and parity-board coverage | [docs/ci-gate-coverage.md](docs/ci-gate-coverage.md), [docs/c-parity-boards.md](docs/c-parity-boards.md) |
 | Runtime architecture (parser, lexer, scanners, arena, query engine, grammar loading) | [docs/architecture.md](docs/architecture.md) |
 | Build tags and environment variables | [docs/build-tags.md](docs/build-tags.md) |
 | Supported languages, query feature matrix, adding a language | [docs/languages.md](docs/languages.md) |

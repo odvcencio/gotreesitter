@@ -43,7 +43,7 @@ For structural moves:
 | Root contract & race stubs | `parser_test.go`, `race_disabled_test.go`, `race_enabled_test.go` | Root facade contract tests and `race` build-tag flag |
 | Parser core | `internal/ccore/`, `internal/ccore/bind/`, `internal/ccore/certified/` | Pure-stdlib GLR parser core, subtree slab store, DFA lexer walk, recovery, included ranges, incremental reuse, and blob certificates (source records in `testdata/ccore_certificates.json`; the generated map in `internal/ccore/certified/gen.go` is written by `go run ./cmd/ccorecert`) |
 | Scanner leaf | `internal/scanner/` | Pure-stdlib `Lexer` and `Symbol` types shared across root, `internal/engine`, `internal/ccore/bind`, and external scanners without `go:linkname` |
-| Engine coordinator | `internal/engine/` | `Parser`, `ParserPool`, `Tree`, `Node`, `TreeCursor`, `Language`, Grammar Format v1 blob encode/decode/validation, `Highlighter`, `Tagger`, `Outliner`, `InjectionParser`, `Rewriter`, UTF-16 support, and `internal/ccore` bindings |
+| Engine coordinator | `internal/engine/` | `Parser`, `ParserPool`, `Tree`, `Node`, `TreeCursor`, `Language`, Grammar Format v1 / GTSV3 blob encode/decode/validation (`language_blob_v3.go`), `Highlighter`, `Tagger`, `Outliner`, `InjectionParser`, `Rewriter`, UTF-16 support, and `internal/ccore` bindings |
 | Query engine | `internal/query/` | Unified S-expression pattern compiler and flat-bytecode cursor over `ccore.NodeReader` |
 | Diagnostics | `internal/diag/` | Internal ambiguity profiling and parser diagnostics (importable by `cgo_harness`, excluded from the public root API) |
 | Grammar loading & lex helpers | `internal/lexrun/`, `internal/lexexact/`, `internal/tablebuild/`, `internal/scanmode/` | Built-in lexer end-state framing (`GTSLEX\x01\x00`), exact lex tables, `grammargen` table builder, and scanner registry |
@@ -62,7 +62,7 @@ The root `gotreesitter` package holds 12 Go files:
 | `highlight.go` | `cmd/facadegen` | `Highlighter`, `HighlightRange`, `InjectionParser`, `Tagger`, and `Outliner` facades |
 | `language.go` | `cmd/facadegen` | `Language`, `Symbol`, `StateID`, `FieldID`, `LexState`, `LexMode`, `ParseAction`, `SymbolMetadata`, ABI constants (`MinCompatibleLanguageVersion`, `RuntimeLanguageVersion`), and host table bridge |
 | `lexer.go` | `cmd/facadegen` | `Lexer`, `NewLexer`, `Token`, `Point`, `Range`, `TokenSource`, `TokenSourceFactory`, and token-source extension interfaces (`ByteSkippableTokenSource`, `PointSkippableTokenSource`, `IncrementalReuseTokenSource`, `TokenSourceRebuilder`) |
-| `load_language.go` | `cmd/facadegen` | `LoadLanguage`, `EncodeLanguageBlob*`, `BlobRuntimeVersion`, `MaxDecompressedBlobSize`, `ErrDecompressedBlobTooLarge`, `LanguageBlobInfo`, version-header/envelope/trailer helpers |
+| `load_language.go` | `cmd/facadegen` | `LoadLanguage` (decodes GTSV3 structured blobs and legacy gob blobs), `EncodeLanguageBlob*`, `BlobRuntimeVersion`, `MaxDecompressedBlobSize`, `ErrDecompressedBlobTooLarge`, `LanguageBlobInfo`, version-header/envelope/trailer helpers |
 | `parser_api.go` | `cmd/facadegen` | `Parser`, `ParserPool`, parser configuration setters/getters (`SetLogger`, `SetProgressCallback`, `SetIncludedRanges`, `SetMemoryBudgetBytes`, `SetTimeoutMicros`, `SetParseWorkLimits`, `SetCancellationFlag`), `ParseRuntime`, `IncrementalParseProfile`, `ParseWorkLimits`, `ParseStopReason`, `ParseState`, `ParseResult`, and parse options |
 | `parser_config.go` | `cmd/facadegen` | `GOT_PARSE_MEMORY_BUDGET_MB` and `GOT_PARSE_MEMORY_HARD_CEILING_MB` environment-provider registration and Go markdown-fence highlight wrapper registration for `internal/engine` |
 | `query.go` | `cmd/facadegen` | `Query`, `QueryCursor`, `QueryMatch`, `QueryCapture`, `Pattern`, `QueryStep`, `QueryPredicate`, `LookaheadIterator`, and query validation helpers |
@@ -87,11 +87,12 @@ go run ./cmd/facadegen -check  # verify; also the default
 | `internal/scanner/` | Pure-stdlib `Lexer` / `Symbol` leaf package behind the root `ExternalLexer` |
 | `internal/query/` | Unified flat-bytecode query compiler and cursor |
 | `internal/diag/` | Internal ambiguity profiling and parser diagnostic helpers |
+| `internal/d8replay/` | Shared D8 error-tree split replay driver used by invariant tests and pinned-C harness |
 | `internal/benchfixtures/` | Deterministic benchmark corpora, counter ledger (`counter_ledger.json`), and W5 work-exemption gate |
 | `cgo_harness/` | Separate Go module with C oracle parity, graduation, race, corpus, work-count, and timing harnesses |
 | `corpuscheck/` | Corpus census tests |
 | `licenses/` | Third-party grammar license audit (`grammars.json`) |
-| `cmd/` | User CLIs (`gotreesitter`, `ts2go`, `tsquery`, `grammargen`) and maintainer guard/generation tools (`facadegen`, `v1layout`, `v1guard`, `citestplan`, `ccorecert`, `grammardashboard`, `perfcounterledger`, `releasegate`, `benchgate`, `parity_report`, and others) |
+| `cmd/` | User CLIs (`gotreesitter`, `ts2go`, `tsquery`, `grammargen`) and maintainer guard/generation tools (`facadegen`, `v1layout`, `v1guard`, `citestplan`, `ccorecert`, `grammardashboard`, `perfcounterledger`, `repack_blobs`, `releasegate`, `benchgate`, `parity_report`, and others) |
 | `taproot/` | DSL front-end harness for grammargen-backed DSLs (`taproot`, `taproot/walk`, and `taproot/diag`): caches generated or blob-loaded languages, parses source, and returns a `Walker` with common CST helpers |
 | `grep/` | Structural grep engine (`github.com/odvcencio/gotreesitter/grep`, a covered public package listed separately from `taproot/` in [versioning.md](versioning.md)): structural code search, match, and rewrite using tree-sitter parse trees (AST-grep-inspired patterns compiled to S-expression queries) |
 | `npm/`, `python/`, `rust/` | Node, Python, and Rust CLI bindings |
@@ -100,7 +101,7 @@ go run ./cmd/facadegen -check  # verify; also the default
 | `cmd/parity_report/parity_report.pgo` | Current profile-guided optimization (PGO) input; CI builds with `-pgo=cmd/parity_report/parity_report.pgo` |
 | `.github/policy/` | Release policy (`release.arb`, `release.test.arb`) evaluated by `.github/workflows/release.yml` |
 | `wasm/` | Browser runtime and `grammargen` WebAssembly targets |
-| `scripts/` | Bounded host-side maintenance helpers; heavy correctness work stays in Docker or CI |
+| `scripts/` | Bounded host-side maintenance helpers and `scripts/swarms/` review prompts; heavy correctness work stays in Docker or CI |
 | `testdata/` | Checked-in certificates (`ccore_certificates.json`), regression fixtures, and ratchet manifests |
 
 ## Review-sensitive seams

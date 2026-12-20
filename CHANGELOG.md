@@ -13,11 +13,24 @@ versioning.
 
 - Canopy (`m31labs.dev/canopy/pkg/facts`): TypeScript and TSX declaration
   facts expose the written type and its byte range for annotated bindings,
-  class fields and interface properties. These declaration facts were
-  removed from `gotreesitter` (see Removed below) and are no longer part
-  of `gotreesitter`.
+  class fields and interface properties ([#2106](https://github.com/odvcencio/gotreesitter/pull/2106)).
+  These declaration facts were removed from `gotreesitter` (see Removed below)
+  and are no longer part of `gotreesitter`.
 
-- `overlay` package: layered views of a set of parsed documents. `Fork` gives each worker its own view without copying trees; a changed file is re-parsed incrementally from the base tree; `ChangedRanges` reports where tokens or structure differ. `Parent`, `ChangedSince`, `ChangedRangesSince`, and `Flatten` expose a layer's lineage so a coordinator can compare a worker's view with an ancestor, merge its changes, and promote the result to a new root layer. See the API guide. `Options.FreshParse` (via `NewWithOptions`) parses changed files in full so a tree depends only on its bytes and language, and `Document(name)` returns the visible document (bytes, language and token source) without parsing for promotion.
+- `overlay` package: layered views of a set of parsed documents. `Fork` gives each worker its own view without copying trees; a changed file is re-parsed incrementally from the base tree; `ChangedRanges` reports where tokens or structure differ. `Parent`, `ChangedSince`, `ChangedRangesSince`, and `Flatten` expose a layer's lineage so a coordinator can compare a worker's view with an ancestor, merge its changes, and promote the result to a new root layer. See the API guide. `Options.FreshParse` (via `NewWithOptions`) parses changed files in full so a tree depends only on its bytes and language, and `Document(name)` returns the visible document (bytes, language and token source) without parsing for promotion ([#2075](https://github.com/odvcencio/gotreesitter/pull/2075)).
+- **GTSV3 structured grammar blob format (`-51.5%` blob size)**: Added
+  adaptive, deterministic structured encoding (`GTSV3\x00\x00\x01`,
+  `internal/engine/language_blob_v3.go`) and `cmd/repack_blobs` (verifying
+  table-for-table equality and `bind.ConfigHash` invariance), repacking all 206
+  shipped blobs plus `grammars/lean/lean.bin` to **7.57 MiB** total.
+  `LoadLanguage` decodes GTSV3 first and falls back to legacy `GTSBLOB\x00`/gob
+  ([#2119](https://github.com/odvcencio/gotreesitter/pull/2119)).
+- `grammars`: `python` is now owned via `internal/tablebuild`
+  (`GrammarMaintenanceOwn`: 27 → 28; `ts2go`: 179 → 178) with PEP 696 type
+  parameter defaults ([#2116](https://github.com/odvcencio/gotreesitter/pull/2116)).
+- `grammars`: `DetectLanguage` supports multi-dot Linguist extensions (up to
+  four dot-suffixes, longest-first, registered extensions before Linguist)
+  ([#2113](https://github.com/odvcencio/gotreesitter/pull/2113)).
 - Canopy (`m31labs.dev/canopy/pkg/facts`): TypeScript and TSX class method
   signatures expose their explicit modifiers: `SignatureFact.Modifiers`
   lists `ModifierFact` entries (keyword text, node type and byte range) in
@@ -84,7 +97,7 @@ versioning.
   `gotreesitter.ErrParseStoppedEarly`; check it with `errors.Is` before
   using the root. Completed parses are unchanged, including returning
   root and Walker with a syntax error for error/missing nodes. See
-  `docs/v1-migration.md`.
+  `docs/v1-migration.md` ([#2035](https://github.com/odvcencio/gotreesitter/pull/2035)).
 - `grep`: In an S-expression pattern's replace template only, `@name`
   is substituted when the whole capture-name run after `@` is a capture name.
   Otherwise, the longest prefix that ends just before a `.` or `-` and is a capture name
@@ -232,6 +245,22 @@ versioning.
 - Case-insensitive pattern flags are kept through grammar.json import and
   export; Java number literals split at underscores as the pinned grammar
   does ([#2004](https://github.com/odvcencio/gotreesitter/pull/2004)).
+- Hardened parser pool scrub, facade layout checks, scanner, and core boundary
+  guards ([#2111](https://github.com/odvcencio/gotreesitter/pull/2111)); caches,
+  bounds, and O(1) symbol lookup across `query`, `taproot`, `grep`, `lexexact`,
+  `highlightquery`, and `overlay`
+  ([#2112](https://github.com/odvcencio/gotreesitter/pull/2112)); CLI, gate
+  tools (`cmd/gen_linguist -check`, `cmd/ccorecert`, `cmd/v1layout`), and
+  benchmark drivers ([#2114](https://github.com/odvcencio/gotreesitter/pull/2114));
+  Node/Python/Rust subprocess clients (`timeoutMs`, 64 KiB stderr cap, bounded
+  shutdown), WASM boundary validation, packaging, and CI
+  ([#2115](https://github.com/odvcencio/gotreesitter/pull/2115)); scripts and
+  gateway edge cases
+  ([#2117](https://github.com/odvcencio/gotreesitter/pull/2117)); pinned the JS
+  admission split witness and repeat no-edit allocation check
+  ([#2118](https://github.com/odvcencio/gotreesitter/pull/2118)); and synced
+  docs while dropping retired testdata fixtures
+  ([#2110](https://github.com/odvcencio/gotreesitter/pull/2110)).
 - Go grammar accepts the Go 1.26 form `new(expression)`, such as
   `new(42)` and `new(a.b.C)`, which used to produce an `ERROR` node. An
   argument that can be read as a type or as an expression, such as
@@ -3351,6 +3380,5 @@ focused on current releases:
 [0.57.0]: https://github.com/odvcencio/gotreesitter/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/odvcencio/gotreesitter/compare/v0.55.1...v0.56.0
 [0.55.1]: https://github.com/odvcencio/gotreesitter/compare/v0.55.0...v0.55.1
-[0.54.0]: https://github.com/odvcencio/gotreesitter/compare/v0.53.0...v0.54.0
-
 [0.55.0]: https://github.com/odvcencio/gotreesitter/compare/v0.54.0...v0.55.0
+[0.54.0]: https://github.com/odvcencio/gotreesitter/compare/v0.53.0...v0.54.0

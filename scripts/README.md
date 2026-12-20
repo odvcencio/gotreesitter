@@ -5,6 +5,27 @@ For heavy correctness, parity, and race work, use CI or the Docker runners under
 this directory are focused host-side helpers, not the default path for OOM
 diagnosis.
 
+## Script categories
+
+- **Benchmarks & latency**: `run_randomized_benchmarks.sh`, `bench_baseline.sh`,
+  `issue454_scan_comparable.sh`, `editor_latency_gate.py`,
+  `run_editor_latency_gate.sh`, `benchfixture_corpus.py`.
+- **Release & packaging**: `pack_release_assets.mjs`, `install.sh`,
+  `install.ps1`, `subset_build_sweep.sh`.
+- **Hygiene & guards**: `check_evidence_paths.sh`, `check_generated_ownership.sh`,
+  `check_incremental_invariant_ledger.py`, `refresh_a0_manifest_cascade.sh`,
+  `repository_hygiene_test.sh`.
+- **Graduation & invariant gates**: `graduation_gate.sh`,
+  `run_v1_invariant_sessions.sh`, `run_primary_go_suite.sh`,
+  `run_cliff_report_in_docker.sh`.
+- **Workspace & cleanup**: `with_grammar_subset.sh`,
+  `prune_harness_artifacts.sh`.
+- **Review swarm prompts**: `swarms/*.eus` (focused repository review prompts
+  for admission parity, coverage, runner, nightly fuzz, runtime, grammar,
+  consumer, and validation reviews).
+
+## Key helpers
+
 `with_grammar_subset.sh` is the host-side low-memory wrapper for focused grammar
 work. It forces serial subset builds, wires in external blob loading, and can
 point built-in grammar loaders at local grammargen `.bin` overrides.

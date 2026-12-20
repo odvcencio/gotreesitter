@@ -12,7 +12,7 @@ Apply the rules D6 to D13 and all correctness, performance, graduation, and rele
 | ID | Rule |
 | --- | --- |
 | D6 | Add no language-name comparisons in engine files. Use grammar-owned hooks, conflict policies, and compatibility passes keyed by artifact identity. |
-| D7 | Graduate each language through the allowlist. Flip the global default only after all top-50 languages graduate, and only in `v1.0.0-rc.3`. |
+| D7 | Graduate each language through the allowlist. Flip the global default only after all top-50 languages graduate, and only in `v1.0.0-rc.3` (completed in `v1.0.0-rc.1`; legacy engine deleted in [#1929](https://github.com/odvcencio/gotreesitter/pull/1929)). |
 | D8 | For a tree without an error, require the incremental result to equal the fresh Go result; use a fresh parse wherever this invariant remains unproven. For a tree with an error (the old tree or the result has one), require the incremental result to equal pinned C's incremental result and the fresh result to equal pinned C's fresh result; C's two results can differ, and then the core's do too. A certificate turns this on with the ErrReuse mode. |
 | D9 | Move the engine into `internal/`. Keep a generated facade of defined types at the root. Put scanner-facing types in a leaf package. |
 | D10 | Gate performance with deterministic counters first, then randomized timing. Work counters must not rise; reuse counters must not fall. |
@@ -24,7 +24,7 @@ Three more rules have no ID:
 
 - A known difference from C for a grammar needs four things: proof that the grammar cannot graduate, a witness, the blocking mechanism, and an explanation of why no generic mechanism serves it. It also needs the repository owner's approval. A known difference does not authorize intentional divergence from C.
 - The legacy engine is not deleted until every grammar it supports has graduated.
-- The runtime module keeps zero third-party dependencies.
+- Runtime packages (`gotreesitter`, `grammars`, `grammargen`, `overlay`, `grep`, `taproot`, and runtime `internal/*`) keep zero third-party dependencies (see [versioning.md](versioning.md#runtime-dependencies-and-go-toolchain-support)).
 
 ### Top-50 membership
 

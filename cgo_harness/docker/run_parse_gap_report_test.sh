@@ -7,7 +7,7 @@
 # The Docker runner is stubbed via RUN_PARSE_GAP_RUNNER and the `go`
 # binary inside the inner command is stubbed via PATH, so no Docker or
 # network access is needed.
-set -uo pipefail
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -16,7 +16,9 @@ WRAPPER="$REPO_ROOT/cgo_harness/docker/run_parse_gap_report.sh"
 mkdir -p "$REPO_ROOT/harness_out"
 TMP="$(mktemp -d "$REPO_ROOT/harness_out/parse-gap-wrapper-test-XXXXXX")"
 cleanup() {
-  rm -rf "$TMP"
+  if [[ -n "${TMP:-}" ]]; then
+    rm -rf "$TMP"
+  fi
 }
 trap cleanup EXIT
 
@@ -94,8 +96,8 @@ invoke_wrapper() {
 # Case 1: compile preflight fails, report would succeed. The report must
 # never run and the wrapper must fail.
 : >"$TMP/go-compile-fail.log"
-STUB_COMPILE_FAIL=1 invoke_wrapper compile-fail
-status=$?
+status=0
+STUB_COMPILE_FAIL=1 invoke_wrapper compile-fail || status=$?
 if [[ $status -eq 0 ]]; then
   fail "compile-fail: wrapper exited 0, want nonzero"
 else
@@ -124,8 +126,8 @@ fi
 
 # Case 2: compile succeeds, report fails. Both run once, wrapper fails.
 unset STUB_COMPILE_FAIL
-STUB_REPORT_FAIL=1 invoke_wrapper report-fail
-status=$?
+status=0
+STUB_REPORT_FAIL=1 invoke_wrapper report-fail || status=$?
 if [[ $status -eq 0 ]]; then
   fail "report-fail: wrapper exited 0, want nonzero"
 else
@@ -139,8 +141,8 @@ fi
 unset STUB_REPORT_FAIL
 
 # Case 3: both succeed.
-invoke_wrapper success
-status=$?
+status=0
+invoke_wrapper success || status=$?
 if [[ $status -ne 0 ]]; then
   fail "success: wrapper exited $status, want 0; log: $(cat "$TMP/wrapper-success.log")"
 else
@@ -153,8 +155,8 @@ else
 fi
 
 # Case 4: --phase-timing enables the env assignment in the inner command.
-invoke_wrapper phase-timing --phase-timing
-status=$?
+status=0
+invoke_wrapper phase-timing --phase-timing || status=$?
 if [[ $status -ne 0 ]]; then
   fail "phase-timing: wrapper exited $status, want 0; log: $(cat "$TMP/wrapper-phase-timing.log")"
 elif grep -q "GOT_PARSE_PHASE_TIMING='1'" "$TMP/capture-phase-timing/inner_cmd.txt" 2>/dev/null; then
@@ -164,8 +166,8 @@ else
 fi
 
 # Case 5: retired modes are rejected before any inner command runs.
-invoke_wrapper retired-mode --modes go_no_tree
-status=$?
+status=0
+invoke_wrapper retired-mode --modes go_no_tree || status=$?
 if [[ $status -eq 0 ]]; then
   fail "retired-mode: wrapper exited 0, want nonzero"
 elif grep -q "unavailable" "$TMP/wrapper-retired-mode.log"; then
@@ -180,8 +182,8 @@ else
 fi
 
 # Case 6: unsupported instrumentation is rejected before running.
-invoke_wrapper instrumentation --equiv-counters
-status=$?
+status=0
+invoke_wrapper instrumentation --equiv-counters || status=$?
 if [[ $status -eq 0 ]]; then
   fail "instrumentation: wrapper exited 0, want nonzero"
 elif grep -q "unsupported instrumentation" "$TMP/wrapper-instrumentation.log"; then
@@ -191,8 +193,8 @@ else
 fi
 
 # Case 7: --reduce-timing and --action-timing are rejected before running.
-invoke_wrapper reduce-timing --reduce-timing
-status=$?
+status=0
+invoke_wrapper reduce-timing --reduce-timing || status=$?
 if [[ $status -ne 2 ]]; then
   fail "reduce-timing: wrapper exited $status, want 2; log: $(cat "$TMP/wrapper-reduce-timing.log")"
 elif grep -q "unsupported instrumentation" "$TMP/wrapper-reduce-timing.log"; then
@@ -205,8 +207,8 @@ if [[ "$(count_cmd "$TMP/go-reduce-timing.log" run)" == "0" ]]; then
 else
   fail "reduce-timing: inner go command ran despite rejection"
 fi
-invoke_wrapper action-timing --action-timing
-status=$?
+status=0
+invoke_wrapper action-timing --action-timing || status=$?
 if [[ $status -ne 2 ]]; then
   fail "action-timing: wrapper exited $status, want 2; log: $(cat "$TMP/wrapper-action-timing.log")"
 elif grep -q "unsupported instrumentation" "$TMP/wrapper-action-timing.log"; then

@@ -10,10 +10,11 @@ $Repo = "odvcencio/gotreesitter"
 $InstallDir = if ($env:GOTREESITTER_INSTALL_DIR) { $env:GOTREESITTER_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "gotreesitter\bin" }
 $Version = $env:GOTREESITTER_VERSION
 
-$Arch = switch ($env:PROCESSOR_ARCHITECTURE) {
+$RawArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+$Arch = switch ($RawArch) {
   "AMD64" { "amd64" }
   "ARM64" { "arm64" }
-  default { throw "Unsupported Windows architecture: $env:PROCESSOR_ARCHITECTURE" }
+  default { throw "Unsupported Windows architecture: $RawArch" }
 }
 
 if (-not $Version) {
@@ -40,7 +41,7 @@ try {
   Invoke-WebRequest -Uri "$BaseUrl/$Archive" -OutFile $ZipPath
   Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS" -OutFile $SumsPath
 
-  $ExpectedLine = Get-Content $SumsPath | Where-Object { $_ -match "\s+$([regex]::Escape($Archive))$" } | Select-Object -First 1
+  $ExpectedLine = Get-Content $SumsPath | Where-Object { $_ -match "^[0-9a-fA-F]{64}\s+\*?$([regex]::Escape($Archive))$" } | Select-Object -First 1
   if (-not $ExpectedLine) {
     throw "$Archive not found in SHA256SUMS"
   }
@@ -56,15 +57,17 @@ try {
   New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
   foreach ($Bin in @("gotreesitter.exe", "grammargen.exe", "tsquery.exe")) {
     $Src = Join-Path $ExtractDir $Bin
-    if (Test-Path $Src) {
-      Copy-Item -Path $Src -Destination (Join-Path $InstallDir $Bin) -Force
+    if (-not (Test-Path $Src)) {
+      throw "Expected binary $Bin missing from $Archive"
     }
+    Copy-Item -Path $Src -Destination (Join-Path $InstallDir $Bin) -Force
   }
 
   Write-Host "Installed gotreesitter ($Tag) to $InstallDir"
   if ($env:PATH -notlike "*$InstallDir*") {
-    Write-Host "Add $InstallDir to your PATH:"
-    Write-Host "  setx PATH `"$InstallDir;%PATH%`""
+    Write-Host "Add $InstallDir to your user PATH in PowerShell:"
+    Write-Host "  `$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')"
+    Write-Host "  [Environment]::SetEnvironmentVariable('Path', `"`$userPath;$InstallDir`", 'User')"
   }
 } finally {
   Remove-Item -Path $TmpDir -Recurse -Force -ErrorAction SilentlyContinue

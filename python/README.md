@@ -44,9 +44,12 @@ with Client() as ts:
     ts.close_document("main.go")
 ```
 
-For single-shot batch queries using batch protocol v1, `query_batch` is also
+For single-shot batch queries using batch protocol v1, `query_batch(..., timeout=...)` is also
 exported (and `python/gotreesitter_cli.py` remains available for standalone
-stdlib-only use).
+stdlib-only use). `parse(..., max_nodes=...)` caps the serialized tree node count
+returned by `serve` (and one-shot `gotreesitter.parse`). On invalid JSON or a
+mismatched response `id`, `Client.request` terminates and resets the worker so
+subsequent calls start cleanly on a fresh process.
 
 ## Build platform wheels locally
 

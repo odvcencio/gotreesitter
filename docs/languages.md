@@ -1,6 +1,6 @@
 # Supported languages
 
-206 grammars ship in the registry. All 206 are certified on `internal/ccore` (27 `GrammarMaintenanceOwn` via `grammargen` and 179 mirrored from upstream) and produce error-free parse trees on smoke samples. Run `go run ./cmd/parity_report` for current status.
+206 grammars ship in the registry. All 206 are certified on `internal/ccore` (28 `GrammarMaintenanceOwn` via `grammargen` and 178 mirrored from upstream) and produce error-free parse trees on smoke samples. Run `go run ./cmd/parity_report` for current status.
 
 - 118 external scanners (hand-written Go implementations of upstream C scanners, all bound and certified on `internal/ccore`)
 - 4 languages (`authzed`, `c`, `cpp`, `java`) register legacy hand-written Go token-source factories while routing their registry helpers through `internal/ccore` via `table-v1` by default. Go and Lua token sources remain available in `grammars/runtime`; their default parse route uses the DFA lexer.
@@ -98,7 +98,7 @@ declarations stable nodes and preserves extension-specific lines as
    pins: `go run ./cmd/grammar_updater -lock grammars/languages.lock -sync-manifest -sync-manifest-only -write -report grammars/grammar_updates.json`
 3. Generate tables from the pinned lock:
    `go run ./cmd/ts2go -manifest grammars/languages.lock -outdir ./grammars -package grammars`.
-   Batch mode converts every lock entry except the 27 grammargen-owned
+   Batch mode converts every lock entry except the 28 grammargen-owned
    grammars, so commit only the new grammar's generated files.
 4. Add a smoke sample to `ParseSmokeSamples` in
    `grammars/smoke_samples.go`.
@@ -115,6 +115,11 @@ declarations stable nodes and preserves extension-specific lines as
     compares the grammar with pinned C. (`run_single_grammar_parity.sh` covers
     only the grammargen import-parity set that its `--list` prints, so it
     rejects a new grammar.)
+
+`grammars.DetectLanguage(filename)` matches exact filenames first, then checks
+up to four dot-suffixes longest-first (so multi-dot extensions like `.d.ts`,
+`.blade.php`, and `.html.erb` beat single-dot fallbacks), consulting registered
+extensions before the built-in Linguist table.
 
 ## Grammar lock updates
 
