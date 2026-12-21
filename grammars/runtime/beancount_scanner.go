@@ -74,8 +74,15 @@ const beancountTabWidth = 8
 
 // beancountState tracks section nesting for org-mode style headers in Beancount.
 type beancountState struct {
-	orgSectionStack []int16
-	eofReturned     bool
+	orgSectionStack         []int16
+	eofReturned             bool
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (s *beancountState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // BeancountExternalScanner handles org-mode style section headers and EOF for
@@ -111,6 +118,11 @@ func (BeancountExternalScanner) Create() any {
 func (BeancountExternalScanner) Destroy(payload any) {}
 func (BeancountExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*beancountState)
+	s.serializationIncomplete = false
+	if len(buf) < 3 {
+		s.serializationIncomplete = true
+		return 0
+	}
 	i := 0
 	if s.eofReturned {
 		buf[i] = 1
@@ -123,19 +135,33 @@ func (BeancountExternalScanner) Serialize(payload any, buf []byte) int {
 	i++
 	// Write org section stack (skip base element 0)
 	count := len(s.orgSectionStack) - 1
+	if count < 0 {
+		count = 0
+	}
 	if count > 255 {
+		s.serializationIncomplete = true
 		count = 255
 	}
 	buf[i] = byte(count)
 	i++
-	for j := 1; j < len(s.orgSectionStack) && i < len(buf); j++ {
-		buf[i] = byte(s.orgSectionStack[j])
+	written := 0
+	for j := 1; j <= count && i < len(buf); j++ {
+		v := s.orgSectionStack[j]
+		if v < 0 || v > 255 {
+			s.serializationIncomplete = true
+		}
+		buf[i] = byte(v)
 		i++
+		written++
+	}
+	if written < count {
+		s.serializationIncomplete = true
 	}
 	return i
 }
 func (BeancountExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*beancountState)
+	s.serializationIncomplete = false
 	s.orgSectionStack = s.orgSectionStack[:0]
 	s.orgSectionStack = append(s.orgSectionStack, 0)
 	s.eofReturned = false

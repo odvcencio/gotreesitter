@@ -82,9 +82,16 @@ const dockerfileMaxHeredocs = 10
 
 // dockerfileScannerState manages the heredoc delimiter stack.
 type dockerfileScannerState struct {
-	inHeredoc bool
-	stripping bool     // <<- mode (strip leading tabs)
-	heredocs  []string // stack of delimiter strings
+	inHeredoc               bool
+	stripping               bool     // <<- mode (strip leading tabs)
+	heredocs                []string // stack of delimiter strings
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (s *dockerfileScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // DockerfileExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-dockerfile.
@@ -137,7 +144,9 @@ func (DockerfileExternalScanner) Destroy(payload any) {}
 
 func (DockerfileExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*dockerfileScannerState)
+	s.serializationIncomplete = false
 	if len(buf) < 2 {
+		s.serializationIncomplete = true
 		return 0
 	}
 	pos := 0
@@ -158,6 +167,7 @@ func (DockerfileExternalScanner) Serialize(payload any, buf []byte) int {
 	for _, delim := range s.heredocs {
 		dlen := len(delim) + 1 // include null terminator
 		if pos+dlen+1 > len(buf) {
+			s.serializationIncomplete = true
 			break
 		}
 		copy(buf[pos:], delim)
@@ -170,12 +180,15 @@ func (DockerfileExternalScanner) Serialize(payload any, buf []byte) int {
 	if pos < len(buf) {
 		buf[pos] = 0
 		pos++
+	} else {
+		s.serializationIncomplete = true
 	}
 	return pos
 }
 
 func (DockerfileExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*dockerfileScannerState)
+	s.serializationIncomplete = false
 	s.inHeredoc = false
 	s.stripping = false
 	s.heredocs = s.heredocs[:0]

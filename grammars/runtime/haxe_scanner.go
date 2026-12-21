@@ -72,7 +72,14 @@ func registerHaxeScanner() {
 
 // haxeState tracks whether a closing brace was just seen.
 type haxeState struct {
-	justSawBrace bool
+	justSawBrace            bool
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call could not fit
+// state into the output buffer.
+func (s *haxeState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // HaxeExternalScanner handles lookback semicolons and closing brace
@@ -113,6 +120,11 @@ func (HaxeExternalScanner) Create() any         { return &haxeState{} }
 func (HaxeExternalScanner) Destroy(payload any) {}
 func (HaxeExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*haxeState)
+	s.serializationIncomplete = false
+	if len(buf) < 1 {
+		s.serializationIncomplete = true
+		return 0
+	}
 	if s.justSawBrace {
 		buf[0] = 1
 	} else {
@@ -122,6 +134,7 @@ func (HaxeExternalScanner) Serialize(payload any, buf []byte) int {
 }
 func (HaxeExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*haxeState)
+	s.serializationIncomplete = false
 	if len(buf) > 0 {
 		s.justSawBrace = buf[0] != 0
 	} else {

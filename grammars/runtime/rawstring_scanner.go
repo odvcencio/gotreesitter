@@ -10,7 +10,14 @@ import (
 // rawStringState stores the delimiter for C++ R"delimiter(...)delimiter" raw strings.
 // Shared by cpp, arduino, cuda, and hlsl scanners.
 type rawStringState struct {
-	delimiter []rune
+	delimiter               []rune
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *rawStringState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 const maxRawStringDelimiterLen = 16
@@ -21,9 +28,14 @@ func rawStringValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
 // (C/src/scanner.c:122-133): writes delimiter_length * 4 bytes, each delimiter
 // character as a little-endian 4-byte wchar_t, and nothing for an empty delimiter.
 func rawStringSerializePinnedC(s *rawStringState, buf []byte) int {
+	s.serializationIncomplete = false
+	if len(s.delimiter) > maxRawStringDelimiterLen || len(s.delimiter)*4 > len(buf) {
+		s.serializationIncomplete = true
+	}
 	n := 0
 	for _, r := range s.delimiter {
 		if n+4 > len(buf) {
+			s.serializationIncomplete = true
 			break
 		}
 		u := uint32(int32(r))
@@ -37,6 +49,7 @@ func rawStringSerializePinnedC(s *rawStringState, buf []byte) int {
 // (C/src/scanner.c:132-143): sets delimiter_length = length / 4 and restores up
 // to MAX_DELIMITER_LENGTH (16) little-endian 4-byte wchar_t entries.
 func rawStringDeserializePinnedC(s *rawStringState, buf []byte) {
+	s.serializationIncomplete = false
 	n := len(buf) / 4
 	if n > maxRawStringDelimiterLen {
 		n = maxRawStringDelimiterLen

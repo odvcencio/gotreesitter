@@ -25,7 +25,7 @@ func TestComponentScannerCheckpointFallsBackWhenIncomplete(t *testing.T) {
 		StartByte: start, OldEndByte: oldEnd, NewEndByte: newEnd,
 		StartPoint: gts.Point{Column: start}, OldEndPoint: gts.Point{Column: oldEnd}, NewEndPoint: gts.Point{Column: newEnd},
 	}
-	for _, lang := range []*gts.Language{SvelteLanguage(), VueLanguage()} {
+	for _, lang := range []*gts.Language{HtmlLanguage(), SvelteLanguage(), VueLanguage()} {
 		t.Run(lang.Name, func(t *testing.T) {
 			digest := func(tree *gts.Tree, err error, size int) string {
 				t.Helper()

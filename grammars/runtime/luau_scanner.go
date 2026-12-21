@@ -81,8 +81,15 @@ func registerLuauScanner() {
 
 // luauState stores the ending character and the bracket level count.
 type luauState struct {
-	endingChar rune
-	levelCount uint8
+	endingChar              rune
+	levelCount              uint8
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// could not fit into the output buffer.
+func (s *luauState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // LuauExternalScanner handles Lua-style block comments --[=[ ... ]=]
@@ -123,12 +130,21 @@ func (LuauExternalScanner) Create() any         { return &luauState{} }
 func (LuauExternalScanner) Destroy(payload any) {}
 func (LuauExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*luauState)
+	s.serializationIncomplete = false
+	if len(buf) < 2 {
+		s.serializationIncomplete = true
+		return 0
+	}
+	if s.endingChar < -128 || s.endingChar > 127 {
+		s.serializationIncomplete = true
+	}
 	buf[0] = byte(s.endingChar)
 	buf[1] = s.levelCount
 	return 2
 }
 func (LuauExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*luauState)
+	s.serializationIncomplete = false
 	if len(buf) >= 1 {
 		s.endingChar = rune(int8(buf[0]))
 	}

@@ -437,7 +437,14 @@ func rstIsInvalidURIChar(c rune) bool {
 // ---------------------------------------------------------------------------
 
 type rstScannerState struct {
-	indentStack []int
+	indentStack             []int
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (s *rstScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 func (s *rstScannerState) push(v int) {
@@ -575,11 +582,14 @@ func (RstExternalScanner) Destroy(payload any) {}
 // element count instead of the byte count to memcpy).
 func (RstExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*rstScannerState)
+	s.serializationIncomplete = false
 	count := len(s.indentStack)
 	if count > rstStackMax {
+		s.serializationIncomplete = true
 		count = rstStackMax
 	}
 	if maxEntries := len(buf) / 4; count > maxEntries {
+		s.serializationIncomplete = true
 		count = maxEntries
 	}
 	size := 0
@@ -599,6 +609,7 @@ func (RstExternalScanner) Serialize(payload any, buf []byte) int {
 // memcpy src/dst arguments and corrupted the saved state buffer).
 func (RstExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*rstScannerState)
+	s.serializationIncomplete = false
 	s.indentStack = s.indentStack[:0]
 	count := len(buf) / 4
 	if count > rstStackMax {

@@ -110,7 +110,14 @@ func (d kotlinDelimEntry) endChar() byte  { return d.ch &^ 1 }
 
 // kotlinScannerState holds a stack of active string delimiters.
 type kotlinScannerState struct {
-	delimiters []kotlinDelimEntry
+	delimiters              []kotlinDelimEntry
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (s *kotlinScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 func (s *kotlinScannerState) pop() {
@@ -150,8 +157,10 @@ func (KotlinExternalScanner) Destroy(payload any) {}
 // prefixLen]. Mirrors the C scanner's wire format after the 2.1 refresh.
 func (KotlinExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*kotlinScannerState)
+	s.serializationIncomplete = false
 	n := len(s.delimiters) * 2
 	if n > len(buf) {
+		s.serializationIncomplete = true
 		n = len(buf) - (len(buf) % 2)
 	}
 	pairs := n / 2
@@ -167,6 +176,7 @@ func (KotlinExternalScanner) Serialize(payload any, buf []byte) int {
 // scanner's `length % 2 == 0` guard.
 func (KotlinExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*kotlinScannerState)
+	s.serializationIncomplete = false
 	s.delimiters = s.delimiters[:0]
 	if len(buf) == 0 || len(buf)%2 != 0 {
 		return

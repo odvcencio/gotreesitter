@@ -72,7 +72,14 @@ func registerNginxScanner() {
 
 // nginxScannerState holds the indent stack for the nginx external scanner.
 type nginxScannerState struct {
-	indents []uint16
+	indents                 []uint16
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (s *nginxScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // NginxExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-nginx.
@@ -125,8 +132,15 @@ func (NginxExternalScanner) Destroy(payload any) {}
 // truncated to a char, stopping at the buffer size.
 func (NginxExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*nginxScannerState)
+	s.serializationIncomplete = false
+	if len(s.indents) > 1 && len(s.indents)-1 > len(buf) {
+		s.serializationIncomplete = true
+	}
 	size := 0
 	for i := 1; i < len(s.indents) && size < len(buf); i++ {
+		if s.indents[i] > 255 {
+			s.serializationIncomplete = true
+		}
 		buf[size] = byte(s.indents[i])
 		size++
 	}
@@ -138,6 +152,7 @@ func (NginxExternalScanner) Serialize(payload any, buf []byte) int {
 // unsigned byte per saved byte.
 func (NginxExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*nginxScannerState)
+	s.serializationIncomplete = false
 	s.indents = append(s.indents[:0], 0)
 	for _, b := range buf {
 		s.indents = append(s.indents, uint16(b))

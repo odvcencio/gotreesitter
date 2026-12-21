@@ -1933,9 +1933,16 @@ func (s *tlaScanner) scan(
 // ---------------------------------------------------------------------------
 
 type tlaNestedScanner struct {
-	syms              *[tlaTokenCount]gotreesitter.Symbol
-	enclosingContexts [][]byte
-	currentContext    *tlaScanner
+	syms                    *[tlaTokenCount]gotreesitter.Symbol
+	enclosingContexts       [][]byte
+	currentContext          *tlaScanner
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (ns *tlaNestedScanner) CheckpointIncomplete() bool {
+	return ns != nil && ns.serializationIncomplete
 }
 
 func newTlaNestedScanner() *tlaNestedScanner {
@@ -2113,8 +2120,10 @@ func (TlaplusExternalScanner) Destroy(payload any) {}
 
 func (TlaplusExternalScanner) Serialize(payload any, buf []byte) int {
 	ns := payload.(*tlaNestedScanner)
+	ns.serializationIncomplete = false
 	data := ns.serialize()
 	if len(data) > len(buf) {
+		ns.serializationIncomplete = true
 		return 0
 	}
 	copy(buf, data)
@@ -2123,6 +2132,7 @@ func (TlaplusExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (TlaplusExternalScanner) Deserialize(payload any, buf []byte) {
 	ns := payload.(*tlaNestedScanner)
+	ns.serializationIncomplete = false
 	ns.deserialize(buf)
 }
 
