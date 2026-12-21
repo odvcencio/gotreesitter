@@ -9,8 +9,25 @@ versioning.
 
 ## [Unreleased]
 
+## [1.0.0-rc.3] - 2026-12-20
+
+### Highlights
+
+- **GTSV3 structured grammar blobs (`-51.5%`) & `0/206` stale blobs**: All 206 shipped grammar blobs plus `grammars/lean/lean.bin` pack to **7.57 MiB** total (`178` fresh `ts2go`, `28` `grammargen`-owned), with `python` moved to `internal/tablebuild` and `206/206` (`100%`) `ErrReuse` certification ([#1968](https://github.com/odvcencio/gotreesitter/pull/1968), [#1969](https://github.com/odvcencio/gotreesitter/pull/1969), [#1976](https://github.com/odvcencio/gotreesitter/pull/1976), [#2116](https://github.com/odvcencio/gotreesitter/pull/2116), [#2119](https://github.com/odvcencio/gotreesitter/pull/2119)).
+- **Persistent `gotreesitter serve` worker, `overlay`, & multi-platform packaging**: NDJSON stdio worker (`serve` protocol v1), layered `overlay` views, standalone `TagsQuery()` across all 206 grammar packages, 6-platform npm, 8-target PyPI wheels, Rust `gotreesitter-cli`, and browser WASM packages (`@m31labs/gotreesitter-wasm`) wired into `release.yml` ([#1953](https://github.com/odvcencio/gotreesitter/pull/1953), [#1955](https://github.com/odvcencio/gotreesitter/pull/1955), [#1956](https://github.com/odvcencio/gotreesitter/pull/1956), [#1958](https://github.com/odvcencio/gotreesitter/pull/1958), [#2075](https://github.com/odvcencio/gotreesitter/pull/2075), [#2122](https://github.com/odvcencio/gotreesitter/pull/2122)).
+- **Release governance, scanner safety & C-parity verification**: Live Ed25519 Hyphae release-receipt verification (`cmd/releasegate`), `CheckpointIncomplete()` fail-closed handling across `pythonruntime` and 16 stateful scanners, D8 error-split C-oracle replay (`internal/d8replay`), and cross-tool hardening ([#2121](https://github.com/odvcencio/gotreesitter/pull/2121), [#2122](https://github.com/odvcencio/gotreesitter/pull/2122), [#2123](https://github.com/odvcencio/gotreesitter/pull/2123), [#2124](https://github.com/odvcencio/gotreesitter/pull/2124), [#2125](https://github.com/odvcencio/gotreesitter/pull/2125), [#2126](https://github.com/odvcencio/gotreesitter/pull/2126)).
+
+### Upgrade notes
+
+- **Syntax-fact extraction moved to Canopy (`#2109`)**: `FactProgram`, `FactSet`, `FactKind`, `DeclarationRule`/`DeclarationFact`, `SignatureRule`/`SignatureFact`, `CallArgumentRule`/`CallArgumentFact`, `ExtractDefinitionSpans`, `ExtractCalls`, `ExtractHeritage`, `EnclosingDefinition`, `Tree.EnclosingDefinition`, `ExtractImports*`, and `grammars.{DeclarationRules,SignatureRules,CallArgumentRules}` moved to [`m31labs.dev/canopy/pkg/facts`](https://github.com/odvcencio/canopy/tree/main/pkg/facts). Import `m31labs.dev/canopy/pkg/facts` instead.
+- **`taproot` stopped-early parses return `ErrParseStoppedEarly` (`#2035`)**: `taproot.Parse`, `taproot.ParseFromBlob`, `taproot/walk.ParseWithLanguage`, and `taproot/walk.ParseFromBlob` now return a nil root/Walker and an error matching `gotreesitter.ErrParseStoppedEarly` when a parse stops early; check with `errors.Is` before using the root.
+- **`QueryCursor.NextCapture` emits captures in document order (`#2098`)**: Captures are now yielded in document order across matches (matching C's `ts_query_cursor_next_capture`). To preserve match-grouped order, iterate `NextMatch` and loop over each match's captures.
+- **Read-only `LangEntry` returned by `grammars` lookups (`#2091`)**: `DetectLanguage`, `DetectLanguageByName`, and `DetectLanguageByShebang` return shared read-only entries. To modify a registration, copy the entry, replace `Extensions`/`Shebangs`, and call `Register`.
+
 ### Added
 
+- `cmd/releasegate`: live offline Ed25519 Hyphae release-receipt verifier against pinned `productionAuthorizedSignerKeys` and local `-sign-receipt` CLI, plus `package-artifacts.yml` wired into `release.yml` with browser WASM packaging (`wasm/npm/pack.mjs --with-grammars`) and dynamic copyleft blob exclusion ([#2122](https://github.com/odvcencio/gotreesitter/pull/2122)).
+- `internal/d8replay`: D8 error-split replay harness and live pinned-C admission fuzz verification across `roottest/admission`, `cgo_harness`, and `scripts/run_v1_invariant_sessions.sh` ([#2121](https://github.com/odvcencio/gotreesitter/pull/2121)).
 - Canopy (`m31labs.dev/canopy/pkg/facts`): TypeScript and TSX declaration
   facts expose the written type and its byte range for annotated bindings,
   class fields and interface properties ([#2106](https://github.com/odvcencio/gotreesitter/pull/2106)).
@@ -38,6 +55,55 @@ versioning.
   Canopy ([#2084](https://github.com/odvcencio/gotreesitter/pull/2084)).
   `SignatureRule`/`SignatureFact` were removed from `gotreesitter` (see
   Removed below) and are not part of `gotreesitter`.
+- `gotreesitter serve`: persistent NDJSON stdio worker implementing
+  [serve protocol v1](cmd/gotreesitter/serve-protocol.md) (`ping`, `languages`,
+  `open`, `edit`, `close`, `parse`, `query`, `grep`, `highlight`, `tags`,
+  `outline`, `shutdown`) with cached incremental trees per document ID and
+  `-blob <path>` support ([#1953](https://github.com/odvcencio/gotreesitter/pull/1953)).
+- `gotreesitter parse`, `query`, and `grep` accept `-blob <path>` for custom
+  compiled `.bin` grammar blobs; `gotreesitter grep` supports recursive
+  directory traversal (skipping `.git`, `node_modules`, `vendor`, and binary
+  files) and `-json` NDJSON match output
+  ([#1953](https://github.com/odvcencio/gotreesitter/pull/1953)).
+- `gotreesitter query -batch` reuses a parser and query across documents.
+  It reads JSON strings from stdin and writes one JSON result per document
+  in input order. The Node and Python batch clients use
+  [batch query protocol v1](npm/batch-protocol.md)
+  ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
+- `cmd/tsquery` now supports custom grammars outside the built-in registry via
+  `-blob <path>` (validating queries against a compiled `.bin` grammar blob
+  loaded with `gotreesitter.LoadLanguage`) and `-no-validate` (explicitly
+  skipping grammar validation when no blob is on disk). Pass exactly one of
+  `-lang`, `-blob`, or `-no-validate`
+  ([#1951](https://github.com/odvcencio/gotreesitter/issues/1951),
+  [#1952](https://github.com/odvcencio/gotreesitter/pull/1952)).
+- Standalone `TagsQuery() string` exported from all 206 `grammars/<name>`
+  packages via `cmd/gen_grammar_packages`, matching
+  `grammars.ResolveTagsQuery` 206/206 without importing the full `grammars`
+  catalog ([#1956](https://github.com/odvcencio/gotreesitter/pull/1956)).
+- Prebuilt browser WebAssembly npm packaging (`@m31labs/gotreesitter-wasm`,
+  plus optional `@m31labs/gotreesitter-grammars`) under `wasm/npm/` with typed
+  ESM/TypeScript helpers (`init`, `loadLanguage`, `parse`, `query`, `highlight`,
+  `tags`) ([#1955](https://github.com/odvcencio/gotreesitter/pull/1955)).
+- Multi-platform packaging and distribution infrastructure:
+  - 6-platform npm package (`@m31labs/gotreesitter` with persistent `Client`,
+    ESM/CJS entrypoints, and TypeScript declarations) under `npm/`,
+  - 8-target PyPI platform wheel builder (`python/pack_wheels.py`) and updated
+    `gotreesitter` Python client (`Client` persistent worker + one-shot helpers)
+    under `python/`,
+  - Rust `gotreesitter-cli` crate under `rust/` with persistent `Client::serve()`
+    / `Session`, `Client::from_env()`, and full `serve` v1 method coverage,
+  - Release asset packager (`scripts/pack_release_assets.mjs`) emitting 6 native
+    CLI bundles, `wasip1/wasm`, `SHA256SUMS`, Homebrew formula (`gotreesitter.rb`),
+    and Scoop manifest (`gotreesitter.json`), wired into
+    `.github/workflows/package-artifacts.yml`,
+  - Shell installer (`scripts/install.sh`), PowerShell installer
+    (`scripts/install.ps1`), offline `FROM scratch` `Dockerfile`, offline
+    `flake.nix`, reusable `.github/actions/setup-gotreesitter/action.yml`, and
+    [docs/distribution.md](docs/distribution.md)
+    ([#1958](https://github.com/odvcencio/gotreesitter/pull/1958),
+    [#1959](https://github.com/odvcencio/gotreesitter/pull/1959),
+    [#1960](https://github.com/odvcencio/gotreesitter/pull/1960)).
 
 ### Removed
 
@@ -121,9 +187,29 @@ versioning.
   tree-sitter-go grammar gives `type_identifier` for the type argument of
   `new(T)` and `make(T, n)`, as the C parser does. Shipped blobs do not
   change ([#2066](https://github.com/odvcencio/gotreesitter/pull/2066)).
+- Reduce first-query setup work by batching grammar hashing and reusing
+  storage for equivalent parser states
+  ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
+- Certified `ErrReuse` (mode bit `64`) across all 43 remaining grammars
+  (`163/206 -> 206/206`, `100.0%`), including all top-50 (`50/50`) and top-100
+  (`100/100`) grammars, verified against pinned C tree-sitter 0.27.1
+  ([#1968](https://github.com/odvcencio/gotreesitter/pull/1968),
+  [#1972](https://github.com/odvcencio/gotreesitter/pull/1972),
+  [#1974](https://github.com/odvcencio/gotreesitter/pull/1974),
+  [#1976](https://github.com/odvcencio/gotreesitter/pull/1976)).
+- Refreshed all 75 stale `ts2go`-owned grammar blobs from their pinned
+  `grammars/languages.lock` commits (`75 -> 0` stale blobs; `179` fresh
+  `ts2go` + `27` `grammargen`-owned = `206/206` fresh), regenerating their
+  `.lexx` exact-lexer records and recertifying every refreshed grammar against
+  pinned C ([#1969](https://github.com/odvcencio/gotreesitter/pull/1969),
+  [#1971](https://github.com/odvcencio/gotreesitter/pull/1971)).
 
 ### Fixed
 
+- `grammars` & `grammargen`: `pythonruntime` and 16 stateful 1024-byte-capped scanners (`agda`, `bash`, `caddy`, `elm`, `firrtl`, `fsharp`, `hack`, `hcl`, `ocaml`, `org`, `php`, `pug`, `r`, `ruby`, `sql`, `xml`) now report `CheckpointIncomplete()` on truncation/overflow, fixing `TestParityPythonDerivedScannerIncremental/{mojo,starlark}`; `grammargen/export_grammarjson.go` preserves authored rule order and validates `RuleOrder`/`Rules` consistency; `grammars/registry.go` replaces normalized aliases on extension registration and resolves mixed-case registered names; and 148 obsolete `graduation_known_differences.txt` entries are retired ([#2123](https://github.com/odvcencio/gotreesitter/pull/2123)).
+- `internal/ccore/certgen`: reject non-array JSON and records missing `BlobSHA256`, and tighten `fuzz_issues.py` and `require_test_passes.py` guards ([#2121](https://github.com/odvcencio/gotreesitter/pull/2121)).
+- CLI, `grep`, `taproot`, `wasm`, `overlay`, `corpuscheck`, `cmd/benchgate`, `cmd/parity_report`, `cmd/scannercert`, and scripts: UTF-8 rune-boundary `computeByteEdit` and `serveDoc.lang` pinning in `gotreesitter serve`, `grep` placeholder/`$NAME`/nil-resolver/trailing-garbage checks, `taproot` corrupt-blob cache-poison fix, WASM `1.0.0-rc.3` version & `errorOffset` reporting, `overlay` `pendingReleases`/`parentNotified` race fix and 32-bit bounds, `corpuscheck` per-case errors and panic recovery, `cmd/benchgate` presence and positive→zero handling, `cmd/parity_report` strict stop-early checks, Bash 3.2 portability, and expanded `staticcheck` coverage ([#2122](https://github.com/odvcencio/gotreesitter/pull/2122), [#2124](https://github.com/odvcencio/gotreesitter/pull/2124), [#2125](https://github.com/odvcencio/gotreesitter/pull/2125)).
+- Language clients: hardened Node (`timeoutMs`, late-timeout & worker output preservation), Python (broken-pipe reset & fd-leak fix), and Rust (`Session::request` reports child `Exit` status and stderr on `BrokenPipe` instead of `Io`, serialized Unix test-stub startup with `ETXTBSY` retry, and I/O teardown fix) ([#2122](https://github.com/odvcencio/gotreesitter/pull/2122), [#2126](https://github.com/odvcencio/gotreesitter/pull/2126)).
 - `grammargen`: grammargen's own table builder now settles two tokens that
   match the same text the way tree-sitter does: by explicit precedence, then
   by implicit precedence (an immediate string, a string, an immediate
@@ -273,128 +359,6 @@ versioning.
   tree-sitter/tree-sitter-go#205. The Go blob and its certificate are
   regenerated
   ([#2066](https://github.com/odvcencio/gotreesitter/pull/2066)).
-
-## [1.0.0-rc.3] - 2026-12-06
-
-### Highlights
-
-- **Persistent `gotreesitter serve` worker & cross-platform packaging**: A
-  long-lived NDJSON stdio worker (`serve` protocol v1) keeps incremental parse
-  trees across edits and powers 6-platform npm (`@m31labs/gotreesitter`),
-  8-target PyPI wheels (`gotreesitter`), the Rust `gotreesitter-cli` crate,
-  prebuilt browser WASM (`@m31labs/gotreesitter-wasm`), WASI, Homebrew, Scoop,
-  Nix, Docker (`FROM scratch`), shell/PowerShell installers, and a reusable
-  GitHub Action ([#1953](https://github.com/odvcencio/gotreesitter/pull/1953),
-  [#1955](https://github.com/odvcencio/gotreesitter/pull/1955),
-  [#1958](https://github.com/odvcencio/gotreesitter/pull/1958),
-  [#1959](https://github.com/odvcencio/gotreesitter/pull/1959),
-  [#1960](https://github.com/odvcencio/gotreesitter/pull/1960)).
-- **Standalone `TagsQuery()` across all 206 grammar packages & custom-blob CLI
-  tooling**: Every `grammars/<name>` package now exports `TagsQuery() string`
-  with **+0 bytes** of binary overhead when uncalled; `cmd/tsquery` and
-  `cmd/gotreesitter` (`parse`, `query`, `grep`) accept `-blob <path>` for
-  external `.bin` grammars ([#1952](https://github.com/odvcencio/gotreesitter/pull/1952),
-  [#1953](https://github.com/odvcencio/gotreesitter/pull/1953),
-  [#1956](https://github.com/odvcencio/gotreesitter/pull/1956)).
-- **Batch queries & allocation hardening**: `gotreesitter query -batch` shares
-  one parser and query across documents, first-query setup hashes grammars in
-  batches, and the Racket scanner stays within its allocation budget on the
-  nightly regression witness ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
-- **`grammargen` & `internal/tablebuild` correctness hardening**: Balanced
-  binary repeats with inherited, sorted field maps eliminate `ts_subtree_compress`
-  CST corruption on aliased/fielded repeats; `EmitC` now works cleanly for
-  `TableBuilderTreeSitter` outputs with re-sorted C field maps; `tablebuild`
-  guards against `uint16` table overflows; and JSON/Go/CLI/regex/assembler
-  edge cases are fixed ([#1963](https://github.com/odvcencio/gotreesitter/pull/1963),
-  [#1964](https://github.com/odvcencio/gotreesitter/pull/1964),
-  [#1965](https://github.com/odvcencio/gotreesitter/pull/1965)).
-- **`206/206` (`100%`) `ErrReuse` & `0/206` stale grammar blobs**: Certified
-  error-tree incremental reuse across all 43 remaining grammars (`163/206 ->
-  206/206`, `50/50` top-50, `100/100` top-100) and refreshed all 75 stale
-  `ts2go` blobs (`75 -> 0` stale; `179` fresh `ts2go` + `27` `grammargen`-owned
-  = `100%` fresh) with Grammar Format v1 headers, ABI versions, and exact
-  EOF-acceptance tables ([#1968](https://github.com/odvcencio/gotreesitter/pull/1968),
-  [#1969](https://github.com/odvcencio/gotreesitter/pull/1969),
-  [#1971](https://github.com/odvcencio/gotreesitter/pull/1971),
-  [#1972](https://github.com/odvcencio/gotreesitter/pull/1972),
-  [#1973](https://github.com/odvcencio/gotreesitter/pull/1973),
-  [#1974](https://github.com/odvcencio/gotreesitter/pull/1974),
-  [#1975](https://github.com/odvcencio/gotreesitter/pull/1975),
-  [#1976](https://github.com/odvcencio/gotreesitter/pull/1976)).
-
-### Added
-
-- `gotreesitter serve`: persistent NDJSON stdio worker implementing
-  [serve protocol v1](cmd/gotreesitter/serve-protocol.md) (`ping`, `languages`,
-  `open`, `edit`, `close`, `parse`, `query`, `grep`, `highlight`, `tags`,
-  `outline`, `shutdown`) with cached incremental trees per document ID and
-  `-blob <path>` support ([#1953](https://github.com/odvcencio/gotreesitter/pull/1953)).
-- `gotreesitter parse`, `query`, and `grep` accept `-blob <path>` for custom
-  compiled `.bin` grammar blobs; `gotreesitter grep` supports recursive
-  directory traversal (skipping `.git`, `node_modules`, `vendor`, and binary
-  files) and `-json` NDJSON match output
-  ([#1953](https://github.com/odvcencio/gotreesitter/pull/1953)).
-- `gotreesitter query -batch` reuses a parser and query across documents.
-  It reads JSON strings from stdin and writes one JSON result per document
-  in input order. The Node and Python batch clients use
-  [batch query protocol v1](npm/batch-protocol.md)
-  ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
-- `cmd/tsquery` now supports custom grammars outside the built-in registry via
-  `-blob <path>` (validating queries against a compiled `.bin` grammar blob
-  loaded with `gotreesitter.LoadLanguage`) and `-no-validate` (explicitly
-  skipping grammar validation when no blob is on disk). Pass exactly one of
-  `-lang`, `-blob`, or `-no-validate`
-  ([#1951](https://github.com/odvcencio/gotreesitter/issues/1951),
-  [#1952](https://github.com/odvcencio/gotreesitter/pull/1952)).
-- Standalone `TagsQuery() string` exported from all 206 `grammars/<name>`
-  packages via `cmd/gen_grammar_packages`, matching
-  `grammars.ResolveTagsQuery` 206/206 without importing the full `grammars`
-  catalog ([#1956](https://github.com/odvcencio/gotreesitter/pull/1956)).
-- Prebuilt browser WebAssembly npm packaging (`@m31labs/gotreesitter-wasm`,
-  plus optional `@m31labs/gotreesitter-grammars`) under `wasm/npm/` with typed
-  ESM/TypeScript helpers (`init`, `loadLanguage`, `parse`, `query`, `highlight`,
-  `tags`) ([#1955](https://github.com/odvcencio/gotreesitter/pull/1955)).
-- Multi-platform packaging and distribution infrastructure:
-  - 6-platform npm package (`@m31labs/gotreesitter` with persistent `Client`,
-    ESM/CJS entrypoints, and TypeScript declarations) under `npm/`,
-  - 8-target PyPI platform wheel builder (`python/pack_wheels.py`) and updated
-    `gotreesitter` Python client (`Client` persistent worker + one-shot helpers)
-    under `python/`,
-  - Rust `gotreesitter-cli` crate under `rust/` with persistent `Client::serve()`
-    / `Session`, `Client::from_env()`, and full `serve` v1 method coverage,
-  - Release asset packager (`scripts/pack_release_assets.mjs`) emitting 6 native
-    CLI bundles, `wasip1/wasm`, `SHA256SUMS`, Homebrew formula (`gotreesitter.rb`),
-    and Scoop manifest (`gotreesitter.json`), wired into
-    `.github/workflows/package-artifacts.yml`,
-  - Shell installer (`scripts/install.sh`), PowerShell installer
-    (`scripts/install.ps1`), offline `FROM scratch` `Dockerfile`, offline
-    `flake.nix`, reusable `.github/actions/setup-gotreesitter/action.yml`, and
-    [docs/distribution.md](docs/distribution.md)
-    ([#1958](https://github.com/odvcencio/gotreesitter/pull/1958),
-    [#1959](https://github.com/odvcencio/gotreesitter/pull/1959),
-    [#1960](https://github.com/odvcencio/gotreesitter/pull/1960)).
-
-### Changed
-
-- Reduce first-query setup work by batching grammar hashing and reusing
-  storage for equivalent parser states
-  ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
-- Certified `ErrReuse` (mode bit `64`) across all 43 remaining grammars
-  (`163/206 -> 206/206`, `100.0%`), including all top-50 (`50/50`) and top-100
-  (`100/100`) grammars, verified against pinned C tree-sitter 0.27.1
-  ([#1968](https://github.com/odvcencio/gotreesitter/pull/1968),
-  [#1972](https://github.com/odvcencio/gotreesitter/pull/1972),
-  [#1974](https://github.com/odvcencio/gotreesitter/pull/1974),
-  [#1976](https://github.com/odvcencio/gotreesitter/pull/1976)).
-- Refreshed all 75 stale `ts2go`-owned grammar blobs from their pinned
-  `grammars/languages.lock` commits (`75 -> 0` stale blobs; `179` fresh
-  `ts2go` + `27` `grammargen`-owned = `206/206` fresh), regenerating their
-  `.lexx` exact-lexer records and recertifying every refreshed grammar against
-  pinned C ([#1969](https://github.com/odvcencio/gotreesitter/pull/1969),
-  [#1971](https://github.com/odvcencio/gotreesitter/pull/1971)).
-
-### Fixed
-
 - The Racket scanner compares here-string terminators without allocating
   storage for whole lines, keeping the nightly witness within its parser
   allocation budget ([#1949](https://github.com/odvcencio/gotreesitter/pull/1949)).
@@ -445,6 +409,12 @@ versioning.
   `AllExternalTokensInRecovery` is enabled, regenerating `yaml.bin` and
   matching pinned C's incremental error-tree reuse (`1995 == 1995` subtrees)
   ([#1976](https://github.com/odvcencio/gotreesitter/pull/1976)).
+
+### Evidence
+
+- Release gate & receipt verification: `cmd/releasegate` (`policy-facts.json`, Arbiter `.github/policy/release.arb`), Ed25519 receipt `hypha-receipt:2026-12-20:v1-0-0-rc-3`, and manual `ci [tier: heavy]` workflow run on the `v1.0.0-rc.3` candidate commit on `main`.
+- Certification state at cut: `206/206` `Fresh`/`Recover`/`Incr`/`Ranges`/`ErrReuse`, `118/118` `Scanner`, `11/206` `Forest`, `178` fresh `ts2go` / `28` `grammargen`-owned / `0` stale blobs (`7.57 MiB` GTSV3).
+- Key pull requests: [#2121](https://github.com/odvcencio/gotreesitter/pull/2121), [#2122](https://github.com/odvcencio/gotreesitter/pull/2122), [#2123](https://github.com/odvcencio/gotreesitter/pull/2123), [#2124](https://github.com/odvcencio/gotreesitter/pull/2124), [#2125](https://github.com/odvcencio/gotreesitter/pull/2125), [#2126](https://github.com/odvcencio/gotreesitter/pull/2126).
 
 ## [1.0.0-rc.2] - 2026-12-03
 
