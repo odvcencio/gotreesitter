@@ -1801,7 +1801,7 @@ func (q *Query) IsPatternGuaranteedAtStep(byteOffset uint32) bool {
 		}
 		stepIndex = uint32(so.stepIndex)
 	}
-	if int(stepIndex) < len(q.steps) {
+	if uint64(stepIndex) < uint64(len(q.steps)) {
 		return q.steps[stepIndex].rootPatternGuaranteed
 	}
 	return false

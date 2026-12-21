@@ -16,3 +16,13 @@ func TestSymbolTableRejectsMaxUint16Sentinel(t *testing.T) {
 		t.Fatalf("len(names) = %d, want %d", got, math.MaxUint16)
 	}
 }
+
+func TestIsPatternGuaranteedAtStepNoMatchOn32Bit(t *testing.T) {
+	q := &Query{
+		steps:       []queryStep{{rootPatternGuaranteed: true}},
+		stepOffsets: []stepOffset{{stepIndex: 0, byteOffset: 10}},
+	}
+	if q.IsPatternGuaranteedAtStep(5) {
+		t.Fatal("expected false when no stepOffset <= byteOffset")
+	}
+}
