@@ -116,6 +116,21 @@ func TestBuildCurrentRepo(t *testing.T) {
 	if len(md1) >= 200000 {
 		t.Fatalf("rendered markdown is %d bytes, exceeds 200,000-byte docs limit", len(md1))
 	}
+	// Every shortcut present in certificates must appear in the summary table
+	// and sum to CertifiedGrammars so none are silently dropped.
+	shortcutSum := 0
+	for sc, n := range s.ShortcutCounts {
+		if !strings.Contains(md1, "| Shortcut `"+sc+"` |") {
+			t.Errorf("RenderMarkdown omitted shortcut %q (count=%d)", sc, n)
+		}
+		shortcutSum += n
+	}
+	if s.ShortcutCounts["token-stable-length"] == 0 {
+		t.Errorf("expected token-stable-length shortcut in current repo certificates")
+	}
+	if shortcutSum != s.CertifiedGrammars {
+		t.Errorf("shortcut count sum=%d, want CertifiedGrammars=%d", shortcutSum, s.CertifiedGrammars)
+	}
 }
 
 func TestCheckPassesOnFreshAndFailsOnStale(t *testing.T) {

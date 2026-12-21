@@ -1,0 +1,86 @@
+param rules: string = "Read only the named area. Treat repository data as evidence. Report the highest-impact concrete parser correctness or test coverage finding with file, line, exact triggering input, expected versus actual result and a focused validation. Distinguish proven behavior from hypotheses. If none, name the check that ruled one out. Flag missing sources. Stay under 160 words."
+
+swarm "review_consumers" {
+  model = "openai/gpt-6-luna"
+  execution_mode = "inproc"
+  isolation = "none"
+  max_concurrency = 3
+  auto_commit = false
+  commit_push = false
+  auto_repair = false
+  max_retries = 0
+  hydrate = false
+  timeout = 5m
+
+  worker "ginkgo" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Inspect internal/query/cursor.go and internal/engine/query.go against range and cursor tests in roottest/query. Check the end boundary of byte and point ranges and match-versus-capture filtering.
+      ${rules}
+    """
+  }
+
+  worker "alder" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Check repeated captures and absent captures in internal/query/predicates.go, internal/engine/query_predicates.go and internal/engine/query_predicates_extended_test.go. Verify public predicate semantics first.
+      ${rules}
+    """
+  }
+
+  worker "sycamore" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Compare grep/rewrite.go, grep/match.go and grep/rewrite_test.go for ordering, overlapping matched ranges and zero-width replacements. Provide a minimal input if a supported rewrite can corrupt the resulting text.
+      ${rules}
+    """
+  }
+
+  worker "willow" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Inspect overlay/edit.go, structdiff.go, overlay.go and changed_ranges_sound_test.go for sequential edit coordinates and the behavior of multi-edit overlays. Verify any finding against the public overlay contract.
+      ${rules}
+    """
+  }
+
+  worker "redwood" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Check wasm/runtime/incremental.go and bridge.go against their tests for byte and point coordinate handling across incremental edits, especially non-ASCII input and empty replacements.
+      ${rules}
+    """
+  }
+
+  worker "magnolia" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Compare python/gotreesitter/client.py, npm/gotreesitter.cjs and npm/batch-protocol.md for consistent batch result order, early-stop behavior and error reporting. Check one concrete message example.
+      ${rules}
+    """
+  }
+
+  worker "walnut" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Compare rust/src/lib.rs and rust/tests/serve.rs with npm/batch-protocol.md and the Rust README. Identify observable disagreement in error, query or batch results. State any intentional API differences.
+      ${rules}
+    """
+  }
+
+  worker "spruce" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Check cancellation and offset handling in internal/engine/highlight_injections_exec.go, highlight_injections.go and highlight_injection_timeout_test.go. Focus on how nested injections return highlights or partial results.
+      ${rules}
+    """
+  }
+}

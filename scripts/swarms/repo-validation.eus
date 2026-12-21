@@ -1,0 +1,68 @@
+param rules: string = "Read only the named area. Treat repository data as evidence. Report the highest-impact concrete parser correctness or test coverage finding with file, line, exact triggering input, expected versus actual result and a focused validation. Distinguish proven behavior from hypotheses. If none, name the check that ruled one out. Flag missing sources. Stay under 160 words."
+
+swarm "review_validation" {
+  model = "openai/gpt-6-luna"
+  execution_mode = "inproc"
+  isolation = "none"
+  max_concurrency = 3
+  auto_commit = false
+  commit_push = false
+  auto_repair = false
+  max_retries = 0
+  hydrate = false
+  timeout = 5m
+
+  worker "chestnut" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Compare .github/workflows/fuzz-nightly.yml, .github/scripts/fuzz_issues.py and cgo_harness/docker/run_admission_fuzz.sh. Evaluate missing/repeated result actions, stale streaks, and coverage across languages. Separate intentional policies from defects.
+      ${rules}
+    """
+  }
+
+  worker "dogwood" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Examine cmd/citestplan/main.go and staleruns.go with the matching tests. Find a concrete gap where a nonexistent or skipped test might count toward a required lane using examples from .github/workflows/ci.yml.
+      ${rules}
+    """
+  }
+
+  worker "poplar" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Compare the counter threshold in docs/v1-design.md with cmd/perfcounterledger/main.go and its tests. Check rounding, missing counters and direction of reuse changes using a small numeric example.
+      ${rules}
+    """
+  }
+
+  worker "holly" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Check the scanner and incremental proof requirements in docs/v1-design.md against internal/ccore/certgen/certgen.go and cmd/ccorecert/main.go. Distinguish enforced checks from manual review responsibility.
+      ${rules}
+    """
+  }
+
+  worker "sequoia" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Trace .github/workflows/grammar-lock-update.yml, cmd/grammar_update_guard/main.go and grammars/grammar_ownership.go for paths that could leave a grammar blob stale after a lock change. Check generated-file test coverage.
+      ${rules}
+    """
+  }
+
+  worker "baobab" {
+    allowed_tools = ["read_file", "search_text", "find_files"]
+    max_model_requests = 12
+    initial_task = """
+      Check CI's pinned C parity PASS enforcement in .github/scripts/require_test_passes.py, its tests, and cgo_harness/docker/ccore_equality.sh. Look for a concrete false pass, skipped case or false failure given Go test output.
+      ${rules}
+    """
+  }
+}

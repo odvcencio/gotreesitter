@@ -263,10 +263,13 @@ func structuralChangedRanges(oldTree, newTree *gotreesitter.Tree, oldSource, new
 // to newSource when the node range falls outside it.
 func structdiffNodeRange(n *gotreesitter.Node, newSource []byte) gotreesitter.Range {
 	r := n.Range()
-	if int(r.StartByte) <= len(newSource) && int(r.EndByte) <= len(newSource) && r.StartByte <= r.EndByte {
+	srcLen := uint64(len(newSource))
+	if uint64(r.StartByte) <= srcLen && uint64(r.EndByte) <= srcLen && r.StartByte <= r.EndByte {
 		return r
 	}
-	return byteRangeAt(newSource, int(r.StartByte), int(r.EndByte))
+	s := min(uint64(r.StartByte), srcLen)
+	e := min(uint64(r.EndByte), srcLen)
+	return byteRangeAt(newSource, int(s), int(e))
 }
 
 // structdiffMapper maps byte positions between the old and new

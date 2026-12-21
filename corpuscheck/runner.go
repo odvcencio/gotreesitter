@@ -258,16 +258,20 @@ func RunLanguageWithOptions(language, corpusDir string, opts RunOptions) *Langua
 		return report
 	}
 	if len(files) == 0 {
-		report.SkipReason = "no *.txt files found"
+		report.SkipReason = "no corpus files found"
 		return report
 	}
-	report.Files = len(files)
 
 	for _, f := range files {
-		if opts.MaxCases > 0 && report.Cases >= opts.MaxCases {
-			break
+		remaining := 0
+		if opts.MaxCases > 0 {
+			remaining = opts.MaxCases - report.Cases
+			if remaining <= 0 {
+				break
+			}
 		}
-		fr := runFile(lp, language, f, opts.RequireLanguageTag)
+		report.Files++
+		fr := runFile(lp, language, f, opts.RequireLanguageTag, remaining)
 		report.Cases += fr.Cases
 		report.Pass += fr.Pass
 		report.PassFieldLenient += fr.PassFieldLenient
@@ -278,7 +282,7 @@ func RunLanguageWithOptions(language, corpusDir string, opts RunOptions) *Langua
 	return report
 }
 
-func runFile(lp *languageParser, language, path string, requireLanguageTag bool) FileResult {
+func runFile(lp *languageParser, language, path string, requireLanguageTag bool, maxCases int) FileResult {
 	fr := FileResult{Path: path}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -292,6 +296,9 @@ func runFile(lp *languageParser, language, path string, requireLanguageTag bool)
 	}
 
 	for _, tc := range cases {
+		if maxCases > 0 && fr.Cases >= maxCases {
+			break
+		}
 		if tc.ParseError != nil {
 			fr.FormatErrors = append(fr.FormatErrors, fmt.Errorf("%s:%d: %w", path, tc.Line, tc.ParseError))
 			continue
@@ -360,6 +367,12 @@ type caseOutcome struct {
 func runCaseRecovered(lp *languageParser, path string, tc TestCase) (out caseOutcome) {
 	defer func() {
 		if r := recover(); r != nil {
+			// Do not reuse a parser instance that panicked.
+			if lp != nil && lp.lang != nil {
+				p := gotreesitter.NewParser(lp.lang)
+				p.SetTimeoutMicros(5_000_000)
+				lp.parser = p
+			}
 			out = caseOutcome{
 				kind: caseFail,
 				result: CaseResult{

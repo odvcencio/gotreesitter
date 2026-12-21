@@ -93,6 +93,7 @@ impl Client {
         if !output.status.success() {
             return Err(QueryError::Exit {
                 status: output.status,
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
                 stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
             });
         }
@@ -184,6 +185,22 @@ impl Session {
             .unwrap_or_default()
     }
 
+    fn wait_for_exit(&mut self, timeout: Duration) -> Option<ExitStatus> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return Some(status),
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        return None;
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+
     /// Send a raw serve protocol v1 request and decode its `result` payload.
     pub fn request(&mut self, method: &str, params: Option<Value>) -> Result<Value, QueryError> {
         if self.closed {
@@ -191,25 +208,62 @@ impl Session {
         }
         let id = self.next_id;
         self.next_id += 1;
+        let req = ServeRequest { id, method, params };
+        let mut payload = serde_json::to_vec(&req)
+            .map_err(|err| QueryError::Protocol(format!("encode request: {err}")))?;
+        payload.push(b'\n');
         let stdin = self
             .stdin
             .as_mut()
             .ok_or_else(|| QueryError::Protocol("session stdin closed".into()))?;
-        let req = ServeRequest { id, method, params };
-        serde_json::to_writer(&mut *stdin, &req).map_err(io::Error::other).map_err(QueryError::Io)?;
-        stdin.write_all(b"\n").map_err(QueryError::Io)?;
-        stdin.flush().map_err(QueryError::Io)?;
+        let write_result = stdin.write_all(&payload).and_then(|()| stdin.flush());
+        if let Err(err) = write_result {
+            if err.kind() == io::ErrorKind::BrokenPipe {
+                self.closed = true;
+                self.stdin = None;
+                if let Some(status) = self.wait_for_exit(Duration::from_millis(200)) {
+                    let stderr = self.collected_stderr();
+                    return Err(QueryError::Exit {
+                        status,
+                        stdout: String::new(),
+                        stderr,
+                    });
+                }
+            }
+            self.shutdown_with_timeout(Duration::from_millis(200));
+            return Err(QueryError::Io(err));
+        }
 
         let mut line = String::new();
-        let n = self.stdout.read_line(&mut line).map_err(QueryError::Io)?;
+        let n = match self.stdout.read_line(&mut line) {
+            Ok(n) => n,
+            Err(err) => {
+                self.shutdown_with_timeout(Duration::from_millis(200));
+                return Err(QueryError::Io(err));
+            }
+        };
         if n == 0 {
+            self.closed = true;
+            self.stdin = None;
             let status = self.child.wait().map_err(QueryError::Io)?;
             let stderr = self.collected_stderr();
-            return Err(QueryError::Exit { status, stderr });
+            return Err(QueryError::Exit {
+                status,
+                stdout: String::new(),
+                stderr,
+            });
         }
-        let resp: ServeResponse = serde_json::from_str(&line)
-            .map_err(|err| QueryError::Protocol(format!("invalid JSON response: {err}")))?;
+        let resp: ServeResponse = match serde_json::from_str(&line) {
+            Ok(resp) => resp,
+            Err(err) => {
+                self.shutdown_with_timeout(Duration::from_millis(200));
+                return Err(QueryError::Protocol(format!(
+                    "invalid JSON response: {err}"
+                )));
+            }
+        };
         if resp.id != Some(id) {
+            self.shutdown_with_timeout(Duration::from_millis(200));
             return Err(QueryError::Protocol(format!(
                 "response id mismatch: expected {id}, got {:?}",
                 resp.id
@@ -526,7 +580,11 @@ pub struct DocumentState {
 #[derive(Debug)]
 pub enum QueryError {
     Io(io::Error),
-    Exit { status: ExitStatus, stderr: String },
+    Exit {
+        status: ExitStatus,
+        stdout: String,
+        stderr: String,
+    },
     Serve { code: String, message: String },
     Protocol(String),
 }
@@ -535,7 +593,7 @@ impl fmt::Display for QueryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(error) => write!(f, "gotreesitter I/O: {error}"),
-            Self::Exit { status, stderr } => {
+            Self::Exit { status, stderr, .. } => {
                 write!(f, "gotreesitter exited with {status}")?;
                 if !stderr.trim().is_empty() {
                     write!(f, ": {}", stderr.trim())?;
@@ -600,9 +658,13 @@ mod tests {
     }
 
     #[cfg(unix)]
+    static TEST_STUB_LOCK: Mutex<()> = Mutex::new(());
+
+    #[cfg(unix)]
     fn write_unix_stub(name: &str, script: &str) -> PathBuf {
         use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
+        let _guard = TEST_STUB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = env::temp_dir().join(format!(
             "gotreesitter-rust-test-{}-{}",
             std::process::id(),
@@ -626,15 +688,43 @@ mod tests {
 
     #[cfg(unix)]
     fn serve_stub(stub: &Path) -> Session {
-        for attempt in 0..10 {
-            match Client::new(stub).serve() {
+        for attempt in 0..20 {
+            let result = {
+                let _guard = TEST_STUB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                Client::new(stub).serve()
+            };
+            match result {
                 Ok(session) => return session,
                 Err(QueryError::Io(ref err))
-                    if err.raw_os_error() == Some(26) && attempt < 9 =>
+                    if err.raw_os_error() == Some(26) && attempt < 19 =>
                 {
                     thread::sleep(Duration::from_millis(10));
                 }
                 Err(err) => panic!("failed to start stub session: {err}"),
+            }
+        }
+        unreachable!()
+    }
+
+    #[cfg(unix)]
+    fn query_batch_stub(
+        stub: &Path,
+        language: &str,
+        query: &str,
+        sources: &[&str],
+    ) -> Result<Vec<DocumentMatches>, QueryError> {
+        for attempt in 0..20 {
+            let result = {
+                let _guard = TEST_STUB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                Client::new(stub).query_batch(language, query, sources)
+            };
+            match result {
+                Err(QueryError::Io(ref err))
+                    if err.raw_os_error() == Some(26) && attempt < 19 =>
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                other => return other,
             }
         }
         unreachable!()
@@ -653,6 +743,52 @@ mod tests {
             QueryError::Protocol(msg) => assert!(msg.contains("mismatch"), "{msg}"),
             other => panic!("expected Protocol mismatch, got {other}"),
         }
+        let follow = session.ping().unwrap_err();
+        match follow {
+            QueryError::Protocol(msg) => assert!(msg.contains("session is closed"), "{msg}"),
+            other => panic!("expected closed session after mismatch, got {other}"),
+        }
+        let _ = std::fs::remove_dir_all(stub.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn invalid_json_closes_session() {
+        let stub = write_unix_stub("badjson", "read _line\nprintf 'not-json\\n'\nsleep 5\n");
+        let mut session = serve_stub(&stub);
+        let err = session.ping().unwrap_err();
+        match err {
+            QueryError::Protocol(msg) => assert!(msg.contains("invalid JSON"), "{msg}"),
+            other => panic!("expected invalid JSON protocol error, got {other}"),
+        }
+        let follow = session.ping().unwrap_err();
+        match follow {
+            QueryError::Protocol(msg) => assert!(msg.contains("session is closed"), "{msg}"),
+            other => panic!("expected closed session after invalid JSON, got {other}"),
+        }
+        let _ = std::fs::remove_dir_all(stub.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn query_batch_preserves_partial_stdout_on_exit() {
+        let stub = write_unix_stub(
+            "partial_batch",
+            "printf 'null\\n'\nprintf 'document 2 failed\\n' >&2\nexit 1\n",
+        );
+        let err = query_batch_stub(&stub, "go", "(identifier) @x", &["a", "b"]).unwrap_err();
+        match err {
+            QueryError::Exit {
+                status,
+                stdout,
+                stderr,
+            } => {
+                assert_eq!(status.code(), Some(1));
+                assert_eq!(stdout, "null\n");
+                assert!(stderr.contains("document 2 failed"), "{stderr}");
+            }
+            other => panic!("expected Exit with partial stdout, got {other}"),
+        }
         let _ = std::fs::remove_dir_all(stub.parent().unwrap());
     }
 
@@ -670,6 +806,31 @@ mod tests {
                 assert!(stderr.contains("rust serve stderr diag"), "{stderr}");
             }
             other => panic!("expected Exit with stderr, got {other}"),
+        }
+        let _ = std::fs::remove_dir_all(stub.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broken_pipe_write_reports_exit_and_stderr() {
+        let stub = write_unix_stub(
+            "broken_pipe",
+            "printf 'child exited before stdin\\n' >&2\nexit 2\n",
+        );
+        let mut session = serve_stub(&stub);
+        thread::sleep(Duration::from_millis(50));
+        let err = session.ping().unwrap_err();
+        match err {
+            QueryError::Exit { status, stderr, .. } => {
+                assert_eq!(status.code(), Some(2));
+                assert!(stderr.contains("child exited before stdin"), "{stderr}");
+            }
+            other => panic!("expected Exit with stderr, got {other}"),
+        }
+        let follow = session.ping().unwrap_err();
+        match follow {
+            QueryError::Protocol(msg) => assert!(msg.contains("session is closed"), "{msg}"),
+            other => panic!("expected closed session after broken pipe, got {other}"),
         }
         let _ = std::fs::remove_dir_all(stub.parent().unwrap());
     }

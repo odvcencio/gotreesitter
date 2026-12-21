@@ -187,11 +187,15 @@ func splitBlocks(s string) (pattern, where, replace string, err error) {
 				return "", "", "", fmt.Errorf("unexpected content after where block: %q", afterWhere)
 			}
 			rpRest := strings.TrimSpace(afterWhere[len("replace"):])
-			content2, _, err3 := extractBraceBlock(rpRest)
+			content2, consumed2, err3 := extractBraceBlock(rpRest)
 			if err3 != nil {
 				return "", "", "", fmt.Errorf("replace block: %w", err3)
 			}
 			replace = strings.TrimSpace(content2)
+			afterReplace := strings.TrimSpace(rpRest[consumed2:])
+			if afterReplace != "" {
+				return "", "", "", fmt.Errorf("unexpected content after replace block: %q", afterReplace)
+			}
 		}
 	} else if replaceIdx >= 0 {
 		blockStart := replaceIdx + len("replace")

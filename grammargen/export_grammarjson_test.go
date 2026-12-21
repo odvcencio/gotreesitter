@@ -3,6 +3,7 @@ package grammargen
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -271,6 +272,58 @@ func TestExportGrammarJSONRuleOrder(t *testing.T) {
 	for i, name := range expected {
 		if g2.RuleOrder[i] != name {
 			t.Errorf("RuleOrder[%d]: got %q, want %q", i, g2.RuleOrder[i], name)
+		}
+	}
+}
+
+func TestExportGrammarJSONRejectsInconsistentRuleOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		order []string
+		want  string
+	}{
+		{"missing", []string{"source_file"}, `rule "extra" missing from Grammar.RuleOrder (use Grammar.Define`},
+		{"unknown", []string{"source_file", "ghost"}, `unknown rule "ghost"`},
+		{"repeated", []string{"source_file", "source_file"}, `repeats rule "source_file"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := &Grammar{
+				Name: "inconsistent", Rules: map[string]*Rule{"source_file": Str("s"), "extra": Str("x")},
+				RuleOrder: tc.order,
+			}
+			if _, err := ExportGrammarJSON(g); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("ExportGrammarJSON error = %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestExportGrammarJSONRoundTripDirectRulesWithRuleOrder(t *testing.T) {
+	// Direct map construction is valid when RuleOrder explicitly records every
+	// rule. The exported order must match the authored order.
+	g := &Grammar{
+		Name: "direct_rules",
+		Rules: map[string]*Rule{
+			"last":        Str("l"),
+			"source_file": Seq(Sym("last"), Str("!")),
+			"middle":      Str("m"),
+		},
+		RuleOrder: []string{"source_file", "middle", "last"},
+	}
+	data, err := ExportGrammarJSON(g)
+	if err != nil {
+		t.Fatalf("ExportGrammarJSON: %v", err)
+	}
+	got, err := ImportGrammarJSON(data)
+	if err != nil {
+		t.Fatalf("ImportGrammarJSON: %v", err)
+	}
+	if !reflect.DeepEqual(got.RuleOrder, g.RuleOrder) {
+		t.Fatalf("round-trip RuleOrder = %v, want %v", got.RuleOrder, g.RuleOrder)
+	}
+	for name := range g.Rules {
+		if _, ok := got.Rules[name]; !ok {
+			t.Errorf("round-trip dropped rule %q", name)
 		}
 	}
 }

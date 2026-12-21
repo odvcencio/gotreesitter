@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -112,6 +113,10 @@ type validationResult struct {
 func main() {
 	var input validationInput
 	var outputDirectory string
+	var signReceipt bool
+	var signer string
+	var keyFile string
+	var signOutputPath string
 
 	flag.StringVar(&input.Version, "version", "", "release version")
 	flag.StringVar(&input.CandidateSHA, "candidate-sha", "", "release candidate commit")
@@ -134,7 +139,19 @@ func main() {
 	flag.BoolVar(&input.ReleaseAbsent, "release-absent", false, "GitHub release is absent")
 	flag.StringVar(&input.RepositoryRoot, "repository-root", ".", "repository root")
 	flag.StringVar(&outputDirectory, "output-directory", "", "artifact output directory")
+	flag.BoolVar(&signReceipt, "sign-receipt", false, "sign a release receipt JSON locally using a Hyphae .key sidecar and exit")
+	flag.StringVar(&signer, "signer", "identity://m31labs/odvcencio", "Hyphae identity URI used with -sign-receipt")
+	flag.StringVar(&keyFile, "key-file", "", "path to 0600 Hyphae Ed25519 private key sidecar used with -sign-receipt")
+	flag.StringVar(&signOutputPath, "out", "", "output JSON path used with -sign-receipt (defaults to receipt asset filename)")
 	flag.Parse()
+
+	if signReceipt {
+		if err := runSignReceipt(input.ReceiptURI, input.Version, input.CandidateSHA, signer, keyFile, signOutputPath); err != nil {
+			fmt.Fprintf(os.Stderr, "sign receipt failed: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	input.Now = time.Now()
 	result, err := collectReleaseEvidence(input)
@@ -153,6 +170,65 @@ func main() {
 	if !result.Receipt.Valid && result.Receipt.Reason != "" {
 		fmt.Fprintf(os.Stderr, "release receipt rejected: %s\n", result.Receipt.Reason)
 	}
+}
+
+func runSignReceipt(receiptID, version, candidateSHA, signer, keyFile, outPath string) error {
+	receiptID = strings.TrimSpace(receiptID)
+	signer = strings.TrimSpace(signer)
+	if !validReceiptIDFormat(receiptID) {
+		return fmt.Errorf("invalid receipt ID %q", receiptID)
+	}
+	if _, err := parseReleaseVersion(version); err != nil {
+		return err
+	}
+	if !shaPattern.MatchString(candidateSHA) {
+		return errors.New("candidate commit must contain 40 lowercase hexadecimal characters")
+	}
+	encodedPub, ok := productionAuthorizedSignerKeys[signer]
+	if !ok {
+		return fmt.Errorf("signer %q is not in productionAuthorizedSignerKeys", signer)
+	}
+	expectedPub, err := parseEd25519PublicKey(encodedPub)
+	if err != nil {
+		return fmt.Errorf("parse pinned public key for %q: %w", signer, err)
+	}
+	if strings.TrimSpace(keyFile) == "" {
+		return errors.New("-key-file is required with -sign-receipt")
+	}
+	priv, err := loadHyphaePrivateKey(keyFile)
+	if err != nil {
+		return err
+	}
+	derivedPub := priv.Public().(ed25519.PublicKey)
+	if !derivedPub.Equal(expectedPub) {
+		return fmt.Errorf("private key public half does not match pinned key for %q", signer)
+	}
+	signed, err := signReleaseReceipt(signedReleaseReceipt{
+		ID:           receiptID,
+		Signer:       signer,
+		Project:      releaseReceiptProject,
+		Version:      version,
+		CandidateSHA: candidateSHA,
+		IssuedAt:     time.Now().UTC().Format(time.RFC3339),
+	}, priv)
+	if err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(signed, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode signed receipt: %w", err)
+	}
+	encoded = append(encoded, '\n')
+	if _, err := verifySignedReleaseReceipt(encoded, map[string]ed25519.PublicKey{signer: expectedPub}); err != nil {
+		return fmt.Errorf("self-verify signed receipt: %w", err)
+	}
+	if strings.TrimSpace(outPath) == "" {
+		outPath = receiptAssetFilename(receiptID)
+	}
+	if err := os.WriteFile(outPath, encoded, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", outPath, err)
+	}
+	return nil
 }
 
 func collectReleaseEvidence(input validationInput) (validationResult, error) {

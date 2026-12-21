@@ -26,6 +26,9 @@ type benchStats struct {
 	MedianNs     float64
 	MedianBytes  float64
 	MedianAllocs float64
+	HasNs        bool
+	HasBytes     bool
+	HasAllocs    bool
 }
 
 type metricEval struct {
@@ -185,9 +188,9 @@ func main() {
 			continue
 		}
 
-		nsEval := evaluateMetric(name, "ns/op", baseStats.MedianNs, headStats.MedianNs, maxNsRegression)
-		bytesEval := evaluateMetric(name, "B/op", baseStats.MedianBytes, headStats.MedianBytes, maxBytesRegression)
-		allocsEval := evaluateMetric(name, "allocs/op", baseStats.MedianAllocs, headStats.MedianAllocs, maxAllocsRegression)
+		nsEval := evaluatePresentMetric(name, "ns/op", baseStats.MedianNs, headStats.MedianNs, baseStats.HasNs, headStats.HasNs, maxNsRegression)
+		bytesEval := evaluatePresentMetric(name, "B/op", baseStats.MedianBytes, headStats.MedianBytes, baseStats.HasBytes, headStats.HasBytes, maxBytesRegression)
+		allocsEval := evaluatePresentMetric(name, "allocs/op", baseStats.MedianAllocs, headStats.MedianAllocs, baseStats.HasAllocs, headStats.HasAllocs, maxAllocsRegression)
 		printMetric(nsEval)
 		printMetric(bytesEval)
 		printMetric(allocsEval)
@@ -294,6 +297,9 @@ func parseBenchFile(path string) (map[string][]benchSample, error) {
 				sample.HasAllocs = true
 			}
 		}
+		if !sample.HasNs && !sample.HasBytes && !sample.HasAllocs {
+			continue
+		}
 		out[name] = append(out[name], sample)
 	}
 	if err := scanner.Err(); err != nil {
@@ -324,6 +330,9 @@ func aggregate(raw map[string][]benchSample) map[string]benchStats {
 			MedianNs:     median(ns),
 			MedianBytes:  median(bytes),
 			MedianAllocs: median(allocs),
+			HasNs:        len(ns) > 0,
+			HasBytes:     len(bytes) > 0,
+			HasAllocs:    len(allocs) > 0,
 		}
 	}
 	return out
@@ -344,18 +353,32 @@ func median(xs []float64) float64 {
 }
 
 func evaluateMetric(name, metric string, base, head, maxRegression float64) metricEval {
+	return evaluatePresentMetric(name, metric, base, head, true, true, maxRegression)
+}
+
+func evaluatePresentMetric(name, metric string, base, head float64, baseHas, headHas bool, maxRegression float64) metricEval {
 	ev := metricEval{
 		Benchmark: name,
 		Metric:    metric,
 		Base:      base,
 		Head:      head,
 	}
+	if !baseHas || !headHas || base < 0 || head < 0 {
+		ev.Missing = true
+		ev.Failed = true
+		return ev
+	}
 	// Zero/zero is valid for some metrics (e.g. B/op and allocs/op on no-edit fast paths).
 	if base == 0 && head == 0 {
 		return ev
 	}
-	if base <= 0 || head <= 0 {
-		ev.Missing = true
+	// Reducing a measured positive metric to zero is an improvement, not a missing metric.
+	if base > 0 && head == 0 {
+		ev.Delta = -1.0
+		return ev
+	}
+	if base == 0 && head > 0 {
+		ev.Delta = math.Inf(1)
 		ev.Failed = true
 		return ev
 	}

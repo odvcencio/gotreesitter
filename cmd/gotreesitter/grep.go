@@ -110,6 +110,12 @@ func (c *cli) grep(args []string) int {
 	pattern, rawPaths := fsFlags.Arg(0), fsFlags.Args()[1:]
 	rewrite := false
 	fsFlags.Visit(func(f *flag.Flag) { rewrite = rewrite || f.Name == "r" })
+	if *write && !rewrite {
+		return c.fail("grep -w requires -r")
+	}
+	if rewrite && *asJSON {
+		return c.fail("grep -r cannot be combined with -json")
+	}
 
 	var blobLang *gotreesitter.Language
 	if *blob != "" {
@@ -195,7 +201,9 @@ func (c *cli) grep(args []string) int {
 		}
 		out := grep.ApplyEdits(text, res.Edits)
 		if !*write {
-			c.stdout.Write(out)
+			if _, err := c.stdout.Write(out); err != nil {
+				return c.fail("write stdout: %v", err)
+			}
 		} else if len(res.Edits) == 0 {
 			// Nothing to rewrite: leave the file untouched.
 			continue

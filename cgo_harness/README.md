@@ -752,7 +752,7 @@ Passing a real Go source file runs the full-parse lane only. The artifact does
 one untimed warm parse and deep validation before its internal timing loop:
 
 ```sh
-./pure_c/run_go_benchmark.sh 500 2000 20000 ../query_compile.go
+./pure_c/run_go_benchmark.sh 500 2000 20000 ../internal/engine/query_compile.go
 ```
 
 Validate that the static and cgo transports produce the frozen deep digest on
@@ -805,3 +805,14 @@ runs `BenchmarkGoParseFull`, `BenchmarkGoParseIncrementalSingleByteEdit`,
 `BenchmarkGoParseIncrementalNoEdit` from `./roottest/bench`, with
 `GOT_BENCH_FUNC_COUNT` set to each size; the cgo lane stays in `cgo_harness`
 (`go test .`).
+
+## Live Pinned-C Admission Fuzz & D8 Split Replay
+
+- `cgo_harness/docker/verified_parity_image.sh` verifies and returns the pinned
+  parity harness Docker image digest.
+- `cgo_harness/docker/run_admission_fuzz.sh <target> <fuzztime|seeds>` runs
+  `FuzzAdmissionRouteEquality`, `FuzzJavaScriptAdmissionRouteEquality`, or
+  `FuzzTokenInvariantTypeScriptNumericFreshParity` with the compiled pinned-C
+  oracle binary mounted at `$GTS_ADMISSION_C_ORACLE`, verifying D8 error-tree
+  splits via `cgo_harness/admission_split_witness_c_test.go` and
+  `cgo_harness/d8_replay_c_test.go`.

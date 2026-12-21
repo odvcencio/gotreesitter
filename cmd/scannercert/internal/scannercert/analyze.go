@@ -298,7 +298,7 @@ func outcomeReport(o outcome, names symbolNames) *Outcome {
 
 // excerpt quotes the source from the origin, without a cut-off final rune.
 func excerpt(source []byte, origin uint32) string {
-	if int(origin) >= len(source) {
+	if uint64(origin) >= uint64(len(source)) {
 		return ""
 	}
 	end := min(len(source), int(origin)+contextBytes)

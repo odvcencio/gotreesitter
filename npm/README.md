@@ -26,7 +26,10 @@ included languages.
 Use `Client` to keep one warm native worker process across calls (lazy grammar,
 parser, and query caching; supports `parse`, `query`, `highlight`, `tags`,
 `outline`, `grep`, `loadBlob`, and incremental
-`open`/`edit`/`queryDocument`/`closeDocument`). `close()` shuts the worker
+`open`/`edit`/`queryDocument`/`closeDocument`). Pass `timeoutMs` to
+`new Client({ timeoutMs })` (default worker timeout), per call via
+`request(method, params, { timeoutMs })`, or to `close(timeoutMs)` (default
+`5000` ms) to bound unresponsive workers. `close()` shuts the worker
 down. One-shot helpers (`parse`, `query`, `highlight`, `tags`, `outline`,
 `grep`, `languages`) start and stop a worker per call; failed requests reject
 with `ServeError` (`err.code` is the serve error code):

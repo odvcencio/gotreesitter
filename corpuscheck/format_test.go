@@ -83,7 +83,7 @@ Type assertions
 
 <A>b;
 
---
+---
 
 (program)
 `)
@@ -95,6 +95,15 @@ Type assertions
 		t.Fatalf("want 1 case, got %d", len(cases))
 	}
 	tc := cases[0]
+	if tc.ParseError != nil {
+		t.Fatalf("unexpected ParseError: %v", tc.ParseError)
+	}
+	if string(tc.Input) != "<A>b;" {
+		t.Fatalf("Input = %q, want %q", string(tc.Input), "<A>b;")
+	}
+	if tc.Expected != "(program)" {
+		t.Fatalf("Expected = %q, want %q", tc.Expected, "(program)")
+	}
 	if !tc.HasAttr("language") {
 		t.Fatalf("expected :language attribute, got %v", tc.Attrs)
 	}

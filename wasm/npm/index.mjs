@@ -101,7 +101,10 @@ export async function init(wasmSource = new URL('./gotreesitter-runtime.wasm', i
       const go = new GoCtor();
       const { instance } = await instantiateWasm(wasmSource, go.importObject);
       // Go's WASM main blocks forever to serve JS callbacks; do not await go.run().
-      go.run(instance);
+      go.run(instance).catch((err) => {
+        cachedRuntimePromise = null;
+        console.error('gotreesitter WASM runtime exited:', err);
+      });
       if (!globalThis.gotreesitter) {
         throw new Error('gotreesitter WASM module did not register globalThis.gotreesitter');
       }

@@ -40,3 +40,8 @@ The process stops at the first failure. Results already written for
 earlier documents are complete. A document that stops during parsing
 produces no result. Clients should check the exit status even when they
 received results.
+
+In Node.js, `queryBatch()` rejects when the process exits with a nonzero
+status. The error includes the raw output in `error.stdout` and diagnostics
+in `error.stderr`. Read complete lines from `error.stdout` to recover results
+for earlier documents.

@@ -198,3 +198,17 @@ func TestEvaluateMetricZeroToPositiveRegressionFlagged(t *testing.T) {
 		}
 	}
 }
+
+func TestEvaluatePresentMetricZeroWinAndMissing(t *testing.T) {
+	t.Parallel()
+
+	win := evaluatePresentMetric("BenchmarkFoo", "B/op", 512, 0, true, true, 0.05)
+	if win.Failed || win.Missing || win.Delta != -1.0 {
+		t.Errorf("B/op 512->0: got %+v, want pass with Delta=-1.0", win)
+	}
+
+	missing := evaluatePresentMetric("BenchmarkFoo", "B/op", 0, 0, false, false, 0.05)
+	if !missing.Failed || !missing.Missing {
+		t.Errorf("absent B/op: got %+v, want Missing=true Failed=true", missing)
+	}
+}
