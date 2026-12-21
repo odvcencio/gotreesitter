@@ -29,6 +29,12 @@ type UTF16HighlightRange struct {
 	PatternIndex  int
 }
 
+type childQueryKey struct {
+	lang        *Language
+	cacheKey    string
+	querySource string
+}
+
 // Highlighter is a high-level API that takes source code and returns styled
 // ranges. It combines a Parser, a compiled Query, and a Language to provide
 // a single Highlight() call for the editor.
@@ -39,7 +45,7 @@ type Highlighter struct {
 	tokenSourceFactory func(source []byte) TokenSource
 	injectionQuery     *Query
 	injectionResolver  HighlighterInjectionResolver
-	childQueries       map[string]*Query
+	childQueries       map[childQueryKey]*Query
 	execBuffer         queryExecBuffer
 	rangeBuffer        []HighlightRange
 	resolvedBuffer     []HighlightRange
@@ -114,7 +120,7 @@ func NewHighlighter(lang *Language, highlightQuery string, opts ...HighlighterOp
 			}
 			h.injectionQuery = injQ
 			h.injectionResolver = spec.ResolveLanguage
-			h.childQueries = make(map[string]*Query)
+			h.childQueries = make(map[childQueryKey]*Query)
 		}
 	}
 	return h, nil

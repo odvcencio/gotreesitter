@@ -276,6 +276,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	}
 	p.beginParse(old == nil)
 	p.ops = 0
+	p.multiOps = 0
 	p.zeroNodes, p.balanceChecks, p.balanceRefusals, p.multi = 0, 0, 0, nil
 	nextMemo, stop, done := p.parseAndPublish(src, reuseRoot)
 	if !done {
@@ -752,6 +753,10 @@ func (p *Parser) MultiTokens() int { return p.multiTokens }
 
 // Operations returns the number of core advance steps executed in the last parse.
 func (p *Parser) Operations() int { return p.ops }
+
+// MultiOperations returns the number of core advance steps executed with more
+// than one live stack version in the last parse.
+func (p *Parser) MultiOperations() int { return p.multiOps }
 
 // CreatedRecords returns the number of heap subtree records allocated by the last parse.
 func (p *Parser) CreatedRecords() int { return p.nLeaf + p.nNode + p.nCopy }

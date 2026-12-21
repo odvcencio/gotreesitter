@@ -424,7 +424,7 @@ type Highlighter struct { raw engine.Highlighter }
 type HighlighterInjectionResolver func(languageHint string) (lang *Language, highlightQuery string, tokenSourceFactory func(source []byte) TokenSource, ok bool)
 type HighlighterInjectionSpec struct { Query string ResolveLanguage HighlighterInjectionResolver }
 type HighlighterOption func(*Highlighter)
-type IncrementalParseProfile struct { ReuseCursorNanos int64 ReparseNanos int64 ReusedSubtrees uint64 ReusedBytes uint64 NewNodesAllocated uint64 ReuseUnsupported bool ReuseUnsupportedReason string OldTreeReuseRoute bool MaxStacksSeen int StopReason ParseStopReason TokensConsumed uint64 LastTokenEndByte uint32 ExpectedEOFByte uint32 ArenaBytesAllocated int64 SingleStackTokens uint64 MultiStackTokens uint64 }
+type IncrementalParseProfile struct { ReuseCursorNanos int64 ReparseNanos int64 ReusedSubtrees uint64 ReusedBytes uint64 NewNodesAllocated uint64 ReuseUnsupported bool ReuseUnsupportedReason string OldTreeReuseRoute bool MaxStacksSeen int StopReason ParseStopReason TokensConsumed uint64 LastTokenEndByte uint32 ExpectedEOFByte uint32 ArenaBytesAllocated int64 SingleStackTokens uint64 MultiStackTokens uint64 MultiStackIterations int }
 type IncrementalReuseTokenSource interface { TokenSource SupportsIncrementalReuse() bool }
 type Injection struct { Language string Tree *Tree Ranges []Range Node *Node }
 type InjectionParser struct { raw engine.InjectionParser }
@@ -450,7 +450,7 @@ type ParseActionEntry struct { Reusable bool Actions []ParseAction }
 type ParseActionType uint8
 type ParseOption func(*parseConfig)
 type ParseResult struct { Tree *Tree Profile IncrementalParseProfile ProfileAvailable bool }
-type ParseRuntime struct { StopReason ParseStopReason RetryStopReason ParseStopReason IncrementalOldTreeReuseRoute bool SourceLen uint32 ExpectedEOFByte uint32 RootEndByte uint32 Truncated bool TokenSourceEOFEarly bool TokensConsumed uint64 LastTokenEndByte uint32 LastTokenSymbol Symbol LastTokenWasEOF bool IterationLimit int NodeLimit int MemoryBudgetBytes int64 MemoryBudgetStopSource string RuntimeHeapGrowthBytes uint64 RuntimeSysGrowthBytes uint64 Iterations int NodesAllocated int ArenaBytesAllocated int64 MaxStacksSeen int SingleStackTokens uint64 MultiStackTokens uint64 }
+type ParseRuntime struct { StopReason ParseStopReason RetryStopReason ParseStopReason IncrementalOldTreeReuseRoute bool SourceLen uint32 ExpectedEOFByte uint32 RootEndByte uint32 Truncated bool TokenSourceEOFEarly bool TokensConsumed uint64 LastTokenEndByte uint32 LastTokenSymbol Symbol LastTokenWasEOF bool IterationLimit int NodeLimit int MemoryBudgetBytes int64 MemoryBudgetStopSource string RuntimeHeapGrowthBytes uint64 RuntimeSysGrowthBytes uint64 Iterations int NodesAllocated int ArenaBytesAllocated int64 MaxStacksSeen int SingleStackTokens uint64 MultiStackTokens uint64 MultiStackIterations int }
 type ParseState struct { CurrentByteOffset uint32 HasError bool }
 type ParseStopReason string
 type ParseStoppedEarlyError struct { Reason ParseStopReason Runtime ParseRuntime }

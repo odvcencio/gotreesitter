@@ -4,7 +4,7 @@ import "testing"
 
 func TestChildHighlightQueryCacheIncludesQuerySource(t *testing.T) {
 	lang := queryTestLanguage()
-	h := &Highlighter{childQueries: make(map[string]*Query)}
+	h := &Highlighter{childQueries: make(map[childQueryKey]*Query)}
 
 	first, ok := h.childHighlightQuery("shared-language", `(identifier) @first`, lang)
 	if !ok {

@@ -150,7 +150,7 @@ func (c *GenericCursor[N, TC]) SatisfiesTextPredicates(m GenericMatch[N], src []
 func (c *GenericCursor[N, TC]) nodeSlice(cap GenericCapture[N], src []byte) []byte {
 	start := c.treeCursor.NodeStartByte(cap.Node)
 	end := c.treeCursor.NodeEndByte(cap.Node)
-	if int(end) > len(src) {
+	if uint64(end) > uint64(len(src)) {
 		end = uint32(len(src))
 	}
 	if start > end {
