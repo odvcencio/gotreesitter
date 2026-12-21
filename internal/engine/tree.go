@@ -1547,6 +1547,7 @@ type ParseRuntime struct {
 	MaxStacksSeen                int
 	SingleStackTokens            uint64
 	MultiStackTokens             uint64
+	MultiStackIterations         uint64
 }
 
 var parseRuntimePool = sync.Pool{

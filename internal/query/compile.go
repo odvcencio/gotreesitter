@@ -165,7 +165,7 @@ func (t *symbolTable) insertName(name string) uint16 {
 	if id, ok := t.byStr[name]; ok {
 		return id
 	}
-	if len(t.names) > math.MaxUint16 {
+	if len(t.names) >= math.MaxUint16 {
 		t.overflow = true
 		return math.MaxUint16
 	}

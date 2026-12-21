@@ -206,6 +206,7 @@ func reportRealGoRuntime(b *testing.B, rt gotreesitter.ParseRuntime) {
 	b.Helper()
 	b.ReportMetric(float64(rt.MaxStacksSeen), "max_stacks")
 	b.ReportMetric(float64(rt.TokensConsumed), "tokens/op")
+	b.ReportMetric(float64(rt.MultiStackIterations), "multi_iters/op")
 	b.ReportMetric(float64(rt.MultiStackTokens), "multi_tokens/op")
 	b.ReportMetric(float64(rt.NodesAllocated), "nodes/op")
 	b.ReportMetric(float64(rt.ArenaBytesAllocated), "arena_B/op")

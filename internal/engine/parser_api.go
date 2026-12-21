@@ -80,6 +80,7 @@ type IncrementalParseProfile struct {
 	ArenaBytesAllocated    int64
 	SingleStackTokens      uint64
 	MultiStackTokens       uint64
+	MultiStackIterations   uint64
 }
 
 type parseConfig struct {
@@ -1092,8 +1093,9 @@ func ccoreProfileFromRuntime(rt ParseRuntime, elapsed time.Duration) Incremental
 		LastTokenEndByte:    rt.LastTokenEndByte,
 		ExpectedEOFByte:     rt.ExpectedEOFByte,
 		ArenaBytesAllocated: rt.ArenaBytesAllocated,
-		SingleStackTokens:   rt.SingleStackTokens,
-		MultiStackTokens:    rt.MultiStackTokens,
+		SingleStackTokens:    rt.SingleStackTokens,
+		MultiStackTokens:     rt.MultiStackTokens,
+		MultiStackIterations: rt.MultiStackIterations,
 	}
 }
 

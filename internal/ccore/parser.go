@@ -103,6 +103,7 @@ type Parser struct {
 
 	// Counters, always on.
 	shifts, reductions, lexCalls, tokens, maxVersions, multiTokens int
+	multiOps                                                       int // advance steps with more than one live version
 	compressions                                                   int    // calls of compress in the last balance
 	maxProcessed                                                   int    // largest len(heads) at a "process version" event (C/parser.c:2180-2186)
 	selectCandidates                                               int    // selectChildren calls; each one built no record
@@ -492,6 +493,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	}
 	if p.logf != nil {
 		p.log("process version:%d, version_count:%d, state:%d, row:%d, col:%d", version, len(p.heads), n.state, n.position.row, n.position.col)
+	}
+	if len(p.heads) > 1 {
+		p.multiOps++
 	}
 	if p.ops++; p.stepSlow && !p.checkStepSlow() {
 		return false

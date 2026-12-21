@@ -62,6 +62,7 @@ type IncrementalParseProfile struct {
 	ArenaBytesAllocated    int64
 	SingleStackTokens      uint64
 	MultiStackTokens       uint64
+	MultiStackIterations   uint64
 }
 
 var (
@@ -83,6 +84,7 @@ var (
 	_ [unsafe.Offsetof(IncrementalParseProfile{}.ArenaBytesAllocated)]struct{}    = [unsafe.Offsetof(engine.IncrementalParseProfile{}.ArenaBytesAllocated)]struct{}{}
 	_ [unsafe.Offsetof(IncrementalParseProfile{}.SingleStackTokens)]struct{}      = [unsafe.Offsetof(engine.IncrementalParseProfile{}.SingleStackTokens)]struct{}{}
 	_ [unsafe.Offsetof(IncrementalParseProfile{}.MultiStackTokens)]struct{}       = [unsafe.Offsetof(engine.IncrementalParseProfile{}.MultiStackTokens)]struct{}{}
+	_ [unsafe.Offsetof(IncrementalParseProfile{}.MultiStackIterations)]struct{}   = [unsafe.Offsetof(engine.IncrementalParseProfile{}.MultiStackIterations)]struct{}{}
 )
 
 // ParseOption configures ParseWith behavior.
@@ -129,6 +131,7 @@ type ParseRuntime struct {
 	MaxStacksSeen                int
 	SingleStackTokens            uint64
 	MultiStackTokens             uint64
+	MultiStackIterations         uint64
 }
 
 var (
@@ -158,6 +161,7 @@ var (
 	_ [unsafe.Offsetof(ParseRuntime{}.MaxStacksSeen)]struct{}                = [unsafe.Offsetof(engine.ParseRuntime{}.MaxStacksSeen)]struct{}{}
 	_ [unsafe.Offsetof(ParseRuntime{}.SingleStackTokens)]struct{}            = [unsafe.Offsetof(engine.ParseRuntime{}.SingleStackTokens)]struct{}{}
 	_ [unsafe.Offsetof(ParseRuntime{}.MultiStackTokens)]struct{}             = [unsafe.Offsetof(engine.ParseRuntime{}.MultiStackTokens)]struct{}{}
+	_ [unsafe.Offsetof(ParseRuntime{}.MultiStackIterations)]struct{}         = [unsafe.Offsetof(engine.ParseRuntime{}.MultiStackIterations)]struct{}{}
 )
 
 // Summary returns the runtime counters as one line of space-separated
