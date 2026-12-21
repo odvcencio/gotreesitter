@@ -47,6 +47,7 @@ package engine_test
 // available to a consumer, which is why it is the one this gate hard-fails
 // on.
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -55,11 +56,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
+	"github.com/odvcencio/gotreesitter/internal/d8replay"
 )
 
 // incrGateCorpusEntry describes one curated corpus file swept by the gate.
@@ -508,8 +511,18 @@ func runIncrGateSweep(
 				oldErr, freshErr, ie > 0 || im > 0, incrHasError,
 				incrFullSpan, incrErrRootNoFlag,
 			) {
+				witness := d8replay.Request{
+					Language: entry.language, Initial: src,
+					Steps: []benchfixtures.EditStep{{Source: edited, Edit: edit}},
+				}
+				if err := witness.AddSplit(lang, fresh, incr); err != nil {
+					t.Fatal(err)
+				}
+				if err := witness.CheckFixture(); err != nil {
+					t.Fatalf("%s pos=%d class=%s: %v", entry.path, i, cls, err)
+				}
 				stats.d8ErrorSplits++
-				continue // D8 ErrReuse error-tree split; cgo_harness verifies Go == pinned C
+				continue
 			}
 			stats.divergentSites++
 
@@ -781,8 +794,8 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 		t.Fatalf("no-edit reparse allocations=%g, want 0", allocs)
 	}
 
-	d8ErrorSplits := 0
-	for stepIndex, step := range benchfixtures.EditingSession(source) {
+	replay := d8replay.Request{Language: languageName, Initial: source, Steps: benchfixtures.EditingSession(source)}
+	for stepIndex, step := range replay.Steps {
 		previous := tree
 		prevErr, prevMiss := incrGateTreeStats(previous.RootNode())
 		oldErr := previous.RootNode().HasError() || prevErr > 0 || prevMiss > 0
@@ -813,13 +826,18 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 			t.Fatalf("step %d fresh tree digest: %v", stepIndex+1, err)
 		}
 		if incrementalDigest.SHA256 != freshDigest.SHA256 {
-			if v1InvariantAllowD8ErrorSplit(lang, oldErr, incremental, fresh, len(step.Source)) {
-				d8ErrorSplits++
-			} else {
+			if !v1InvariantAllowD8ErrorSplit(lang, oldErr, incremental, fresh, len(step.Source)) {
 				incrementalRuntime := incremental.ParseRuntime()
 				freshRuntime := fresh.ParseRuntime()
 				t.Fatalf("step %d incremental tree differs from fresh parse: incremental=%s fresh=%s\nincremental runtime: %s old_tree_reuse=%t\nfresh runtime: %s\nincremental tree: %s\nfresh tree: %s", stepIndex+1, incrementalDigest.SHA256, freshDigest.SHA256, incrementalRuntime.Summary(), incrementalRuntime.IncrementalOldTreeReuseRoute, freshRuntime.Summary(), incremental.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang))
 			}
+			// Collect the actual trees before releasing them. The harness
+			// must reproduce each difference on the same edit history.
+			replay.Checks = append(replay.Checks, d8replay.Check{
+				Step:        stepIndex + 1,
+				Fresh:       d8replay.GoTree(fresh, freshDigest.SHA256),
+				Incremental: d8replay.GoTree(incremental, incrementalDigest.SHA256),
+			})
 		}
 		if previous != incremental {
 			previous.Release()
@@ -827,7 +845,14 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 		fresh.Release()
 		tree = incremental
 	}
-	t.Logf("language=%s fixture=%s sample_bytes=%d session_steps=%d no_edit_allocs=%g d8_error_splits=%d", languageName, fixture, len(source), benchfixtures.EditSessionSteps, allocs, d8ErrorSplits)
+	if len(replay.Checks) != 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		defer cancel()
+		if err := replay.Verify(ctx, os.Getenv("GTS_D8_C_ORACLE"), repoPath("cgo_harness")); err != nil {
+			t.Fatalf("D8 error splits require pinned C replay (run scripts/run_v1_invariant_sessions.sh): %v", err)
+		}
+	}
+	t.Logf("language=%s fixture=%s sample_bytes=%d session_steps=%d no_edit_allocs=%g d8_verified_splits=%d", languageName, fixture, len(source), len(replay.Steps), allocs, len(replay.Checks))
 }
 
 func v1InvariantAllowD8ErrorSplit(lang *gts.Language, oldErr bool, incremental, fresh *gts.Tree, sourceLen int) bool {

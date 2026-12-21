@@ -32,6 +32,10 @@ files = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path
 Path(sys.argv[1]).write_text(json.dumps({'source_sha': os.environ.get('GTS_V1_SOURCE_SHA'), 'go_files': files}, sort_keys=True) + '\n')
 PYCODE
 go test -c -o "$evidence/root.test" ./internal/engine > "$evidence/root-build.log" 2>&1
+# The root test invokes the separate C harness only for languages with a
+# candidate D8 split. Build it once so every process uses the same oracle.
+export GTS_D8_C_ORACLE=/tmp/v1-d8.test
+go -C cgo_harness test -c -tags treesitter_c_parity -o "$GTS_D8_C_ORACLE" . > "$evidence/oracle-build.log" 2>&1
 go build -o "$evidence/ledger" ./cmd/perfcounterledger > "$evidence/ledger-build.log" 2>&1
 "$evidence/ledger" --write --output "$evidence/counters.json" > "$evidence/counter-build.log" 2>&1
 python3 - "$evidence" <<'PYCODE'
@@ -50,23 +54,22 @@ for language in languages:
 (out / 'languages.txt').write_text('\n'.join(languages) + '\n')
 PYCODE
 failed=0
-for route in 0; do
-  while IFS= read -r language; do
-    log="invariant-${route}-${language}.log"
-    if GOTREESITTER_V1_INVARIANT_LANGUAGE="$language" \
-      "$evidence/root.test" -test.run '^TestV1InvariantGateR4EditSession$' \
-      -test.count=1 -test.v -test.timeout=5m > "$evidence/$log" 2>&1; then
-      status=0
-    else
-      status=$?
-    fi
-    printf '%s\t%s\t%s\n' "$route" "$language" "$status" >> "$evidence/status.tsv"
-    if [[ "$status" != 0 ]]; then
-      failed="$status"
-      break 2
-    fi
-  done < "$evidence/languages.txt"
-done
+route=0
+while IFS= read -r language; do
+  log="invariant-${route}-${language}.log"
+  if GOTREESITTER_V1_INVARIANT_LANGUAGE="$language" \
+    "$evidence/root.test" -test.run '^TestV1InvariantGateR4EditSession$' \
+    -test.count=1 -test.v -test.timeout=5m > "$evidence/$log" 2>&1; then
+    status=0
+  else
+    status=$?
+  fi
+  printf '%s\t%s\t%s\n' "$route" "$language" "$status" >> "$evidence/status.tsv"
+  if [[ "$status" != 0 ]]; then
+    failed="$status"
+    break
+  fi
+done < "$evidence/languages.txt"
 python3 - "$evidence" <<'PYCODE'
 from pathlib import Path
 import hashlib, json, re, sys
@@ -76,17 +79,21 @@ after = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path
 languages = (out / 'languages.txt').read_text().splitlines()
 expected = {('0', language) for language in languages}
 seen, passed, rejected = set(), [], []
+verified_splits = 0
 for row in (out / 'status.tsv').read_text().splitlines():
     route, language, code = row.split('\t')
     key = (route, language)
     assert key in expected and key not in seen, key
     seen.add(key)
     text = (out / ('invariant-%s-%s.log' % key)).read_text()
-    receipt = re.search(r'language=' + re.escape(language) + r' fixture=\S+ sample_bytes=\d+ session_steps=(\d+) no_edit_allocs=(\S+)', text)
-    valid = code == '0' and re.search(r'^PASS$', text, re.M) and '--- FAIL:' not in text and '--- SKIP:' not in text and receipt is not None and receipt[1] == '72' and receipt[2] == '0'
+    receipt = re.search(r'language=' + re.escape(language) + r' fixture=\S+ sample_bytes=\d+ session_steps=(\d+) no_edit_allocs=(\S+) d8_verified_splits=(\d+)', text)
+    valid = code == '0' and re.search(r'^PASS$', text, re.M) and re.search(r'^--- PASS: TestV1InvariantGateR4EditSession \(', text, re.M) and '--- FAIL:' not in text and '--- SKIP:' not in text and receipt is not None and receipt[1] == '72' and receipt[2] == '0'
     (passed if valid else rejected).append({'route': int(route), 'language': language, 'exit_code': int(code)})
+    if valid:
+        verified_splits += int(receipt[3])
 complete = seen == expected and not rejected and before['go_files'] == after
 summary = {'passed': complete, 'source_sha': before['source_sha'], 'languages': len(languages), 'required_sessions': len(expected), 'passed_sessions': len(passed), 'completed_edit_steps': 72 * len(passed), 'no_edit_allocations_in_passed_sessions': 0, 'source_unchanged': before['go_files'] == after, 'rejected': rejected, 'missing': [list(x) for x in sorted(expected - seen)], 'binary_sha256': hashlib.sha256((out / 'root.test').read_bytes()).hexdigest(), 'counter_sha256': hashlib.sha256((out / 'counters.json').read_bytes()).hexdigest(), 'timing_claim': False}
+summary['d8_verified_splits'] = verified_splits
 (out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
 print(json.dumps({k: v for k, v in summary.items() if k not in ['rejected', 'missing']}, sort_keys=True))
 if not complete:

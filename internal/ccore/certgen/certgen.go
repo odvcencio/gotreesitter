@@ -71,6 +71,14 @@ func Parse(raw []byte) ([]Record, error) {
 	if err := json.Unmarshal(raw, &recs); err != nil {
 		return nil, err
 	}
+	if recs == nil {
+		return nil, fmt.Errorf("certgen: records must be a JSON array")
+	}
+	for i, rec := range recs {
+		if rec.BlobSHA256 == "" {
+			return nil, fmt.Errorf("certgen: record %d has no BlobSHA256", i)
+		}
+	}
 	return recs, nil
 }
 

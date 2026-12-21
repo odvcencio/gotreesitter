@@ -349,23 +349,30 @@ func TestReplace_OverlapDetection(t *testing.T) {
 		t.Fatalf("Replace error: %v", err)
 	}
 
-	t.Logf("edits: %d, diagnostics: %d", len(rr.Edits), len(rr.Diagnostics))
-	for _, e := range rr.Edits {
-		t.Logf("  edit [%d:%d] -> %q", e.StartByte, e.EndByte, e.Replacement)
+	if len(rr.Edits) != 1 {
+		t.Fatalf("expected 1 edit, got %d: %+v", len(rr.Edits), rr.Edits)
 	}
-	for _, d := range rr.Diagnostics {
-		t.Logf("  diag: %s [%d:%d]", d.Message, d.StartByte, d.EndByte)
+	edit := rr.Edits[0]
+	if edit.StartByte != 0 || edit.EndByte != 7 {
+		t.Errorf("edit span = [%d,%d), want [0,7)", edit.StartByte, edit.EndByte)
+	}
+	if got, want := string(edit.Replacement), "wrapped(f, (g(x)))"; got != want {
+		t.Errorf("edit replacement = %q, want %q", got, want)
 	}
 
-	// There should be overlap diagnostics since g(x) is nested inside f(g(x)).
-	hasOverlapDiag := false
-	for _, d := range rr.Diagnostics {
-		if strings.Contains(d.Message, "overlapping") {
-			hasOverlapDiag = true
-		}
+	if len(rr.Diagnostics) != 1 {
+		t.Fatalf("expected 1 diagnostic, got %d: %+v", len(rr.Diagnostics), rr.Diagnostics)
 	}
-	if !hasOverlapDiag {
-		t.Log("note: no overlap diagnostic found (match engine may not return nested matches)")
+	diag := rr.Diagnostics[0]
+	if !strings.Contains(diag.Message, "overlapping") {
+		t.Errorf("diagnostic message %q does not contain %q", diag.Message, "overlapping")
+	}
+	if diag.StartByte != 2 || diag.EndByte != 6 {
+		t.Errorf("diagnostic span = [%d,%d), want [2,6)", diag.StartByte, diag.EndByte)
+	}
+
+	if got, want := string(ApplyEdits(source, rr.Edits)), "wrapped(f, (g(x)))\n"; got != want {
+		t.Errorf("rewritten source = %q, want %q", got, want)
 	}
 }
 

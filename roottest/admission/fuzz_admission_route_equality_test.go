@@ -2,6 +2,7 @@ package admission_test
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -54,18 +55,13 @@ func loadRouteEqualityWitnesses(t testing.TB) map[string]routeEqualityWitness {
 // routeEqualityFuzzLanguages is the curated language set this fuzzer drives.
 // The fuzz language-selector byte indexes into this slice (modulo its
 // length), so its order is part of the corpus contract: changing it changes
-// which language a committed seed exercises.
-var routeEqualityFuzzLanguages = []string{
-	"go",
-	"javascript",
-	"html",
-	"swift",
-	"python",
-	"bash",
-	"erlang",
-	"haskell",
-	"rust",
-}
+// which language a committed seed exercises. The Docker harness uses this
+// exact list to prewarm grammars.
+//
+//go:embed testdata/route_equality_languages.txt
+var routeEqualityFuzzLanguagesText string
+
+var routeEqualityFuzzLanguages = strings.Fields(routeEqualityFuzzLanguagesText)
 
 // admissionRouteEqualityLanguage bundles one curated language with a reusable
 // default Parser (matching FuzzGoParseDoesNotPanic's convention in
@@ -88,14 +84,17 @@ const routeEqualityFuzzMaxInputBytes = 4096
 // reason explains the gap, an ERROR root implies HasError(), and an
 // incremental reparse after one deterministic edit equals a fresh parse.
 // D8 (docs/v1-design.md) lets the two differ on an error tree only where
-// pinned C's incremental and fresh results differ, so a difference is
-// accepted only for an input listed in admissionCSplitWitnesses, which a
-// cgo_harness replay against pinned C backs.
+// pinned C's incremental and fresh results differ. Live fuzzing can check
+// this against the pinned C harness. Without it, only committed, replayed
+// inputs in admissionCSplitWitnesses can differ.
 // For grammars not yet served by the certified core (or when the core
 // declines), it enforces the no-panic, ERROR=>HasError, and root-coverage
 // invariants on the default route.
 func FuzzAdmissionRouteEquality(f *testing.F) {
 	f.Cleanup(func() { grammars.PurgeEmbeddedLanguageCache() })
+	if len(routeEqualityFuzzLanguages) == 0 {
+		f.Fatal("route-equality fuzz language list is empty")
+	}
 
 	languages := make([]admissionRouteEqualityLanguage, len(routeEqualityFuzzLanguages))
 	for i, name := range routeEqualityFuzzLanguages {
@@ -175,6 +174,9 @@ func FuzzJavaScriptAdmissionRouteEquality(f *testing.F) {
 		if w.language == lp.name {
 			f.Add([]byte(w.source))
 		}
+	}
+	if os.Getenv("GTS_ADMISSION_C_ORACLE") != "" {
+		f.Add([]byte(admissionLiveSplitSeed))
 	}
 
 	f.Fuzz(func(t *testing.T, src []byte) {
@@ -284,9 +286,8 @@ type admissionCSplitWitness struct {
 	cgoReplay string
 }
 
-// admissionCSplitWitnesses lists the inputs whose edit step may differ from a
-// fresh parse. Every other input needs exact incremental/fresh equality, as
-// on main. Add an entry only together with its cgo_harness replay test and
+// admissionCSplitWitnesses lists the only inputs whose edit step may differ
+// without a live C replay. Add an entry only with its cgo_harness replay and
 // that test's line in the CI witness list (see cgoReplay). Each entry is also
 // a seed of the fuzz targets, and the seed fails when the entry stops
 // diverging.
@@ -296,6 +297,30 @@ var admissionCSplitWitnesses = []admissionCSplitWitness{
 		source:    "fu%#X17c,,xX20270X()%{X0027710012}\nconst AA= () =>ZB2%0020",
 		fixtureID: "js-issue2079-error-split",
 		cgoReplay: "TestAdmissionSplitJS2079MatchesPinnedC",
+	},
+	{
+		language:  "javascript",
+		source:    "7%),71%{}\n0",
+		fixtureID: "js-issue2079-d12ba56bc6bd394e",
+		cgoReplay: "TestAdmissionSplitJS2079SequenceMatchesPinnedC",
+	},
+	{
+		language:  "javascript",
+		source:    "8%77+()%{B2}\nconst A",
+		fixtureID: "js-issue2079-ed2ddbccad41466f",
+		cgoReplay: "TestAdmissionSplitJS2079OperatorMatchesPinnedC",
+	},
+	{
+		language:  "swift",
+		source:    "00A8A00109()Z{ 00X0070000}.0",
+		fixtureID: "swift-call-2d2632a6f1e90b03",
+		cgoReplay: "TestAdmissionSplitSwiftCallMatchesPinnedC",
+	},
+	{
+		language:  "python",
+		source:    "7%),71%{}\n0",
+		fixtureID: "python-tuple-d53a7b624213ccd4",
+		cgoReplay: "TestAdmissionSplitPythonTupleMatchesPinnedC",
 	},
 }
 
@@ -588,8 +613,8 @@ func requireAdmissionCSplitWitnessList(tb testing.TB) {
 
 // admissionEditedFacts captures the independently checked validity facts
 // about the two edited trees (incremental and fresh), their structural
-// divergence, and whether the input is a listed pinned-C split witness
-// (cSplitWitness, from admissionCSplitWitnesses), so the D8 verdict can be
+// divergence, and whether a committed or live pinned-C replay proves a
+// split on this input (cSplitWitness), so the D8 verdict can be
 // exercised synthetically.
 type admissionEditedFacts struct {
 	incrNilRoot                   bool
@@ -612,10 +637,9 @@ type admissionEditedFacts struct {
 // either side is invalid, never a success. Both edited trees must be
 // independently valid, and the incremental tree must equal the fresh tree.
 // D8 (docs/v1-design.md) lets the two differ on an error tree only where
-// pinned C's incremental and fresh results differ, and this lane does not
-// run C. So a divergence is a problem unless the input is listed in
-// admissionCSplitWitnesses (f.cSplitWitness), whose cgo_harness replay
-// proves the split, and incrGateAllowD8ErrorSplit also allows it (ErrReuse
+// pinned C's incremental and fresh results differ. A divergence is a
+// problem unless a replay proves the split (f.cSplitWitness) and
+// incrGateAllowD8ErrorSplit also allows it (ErrReuse
 // certified, an error in the old tree or either result, no hidden
 // incremental error node, full incremental span). An error in the
 // incremental result alone never excuses a divergence without a witness. A
@@ -643,10 +667,14 @@ func admissionEditedTreeVerdict(oldErr bool, f admissionEditedFacts) (invariantO
 		}
 		return false, ""
 	}
-	if f.cSplitWitness && incrGateAllowD8ErrorSplit(f.errReuse, oldErr, f.freshHasError, f.incrHasErrorNode, f.incrHasError, f.incrFullSpan, f.incrErrorRootWithoutHasError) {
+	if f.cSplitWitness && f.allowsErrorSplit(oldErr) {
 		return true, ""
 	}
 	return false, f.divergence
+}
+
+func (f admissionEditedFacts) allowsErrorSplit(oldErr bool) bool {
+	return incrGateAllowD8ErrorSplit(f.errReuse, oldErr, f.freshHasError, f.incrHasErrorNode, f.incrHasError, f.incrFullSpan, f.incrErrorRootWithoutHasError)
 }
 
 // TestAdmissionEditedTreeVerdict pins the verdict for edited trees: a
@@ -915,9 +943,8 @@ func TestAdmissionCSplitWitnessList(t *testing.T) {
 //  1. the root covers the input, or the stop reason explains the gap;
 //  2. an ERROR root implies HasError();
 //  3. an incremental reparse after one deterministic edit equals a fresh
-//     parse of the edited source. A difference is accepted only for an
-//     input listed in admissionCSplitWitnesses, where a pinned-C replay
-//     proves that C's incremental and fresh results differ (D8).
+//     parse of the edited source, except for a split proved by a committed
+//     or live pinned-C replay (D8).
 //
 // The caller has already established that Parse returned without a panic.
 func assertCoreServedInvariants(t *testing.T, lp admissionRouteEqualityLanguage, src []byte, tree *gts.Tree) {
@@ -980,6 +1007,18 @@ func assertCoreServedInvariants(t *testing.T, lp admissionRouteEqualityLanguage,
 	if fr != nil {
 		facts.freshErrorRootWithoutHasError = fr.IsError() && !fr.HasError()
 		facts.freshCoversOrStopExplains = int(fr.EndByte()) == len(edited) || coreStopExplainsGap(fresh)
+	}
+	// Check listed seeds too when the oracle is enabled. A failed live
+	// comparison must never fall back to an earlier fixture's verdict.
+	if bin := os.Getenv("GTS_ADMISSION_C_ORACLE"); bin != "" && facts.divergence != "" && facts.allowsErrorSplit(oldErr) {
+		if err := replayAdmissionWithC(bin, lp, src, edit, fresh, incremental); err != nil {
+			t.Fatalf("lang=%s edit %+v: %s (input=%s): %v", lp.name, edit, facts.divergence, previewRouteEqualityInput(src), err)
+		}
+		facts.cSplitWitness = true
+		witness.cgoReplay = admissionLiveReplay
+		if !listed && lp.name == "javascript" && string(src) == admissionLiveSplitSeed {
+			t.Log("verified unlisted JavaScript seed against pinned C")
+		}
 	}
 	invariantOnly, problem := admissionEditedTreeVerdict(oldErr, facts)
 	if problem != "" {
@@ -1111,6 +1150,9 @@ func seedAdmissionRouteEqualityCorpus(f *testing.F, languages []admissionRouteEq
 	requireAdmissionCSplitWitnessList(f)
 	for _, w := range admissionCSplitWitnesses {
 		f.Add([]byte(w.source), langIndex[w.language])
+	}
+	if os.Getenv("GTS_ADMISSION_C_ORACLE") != "" {
+		f.Add([]byte(admissionLiveSplitSeed), langIndex["javascript"])
 	}
 }
 

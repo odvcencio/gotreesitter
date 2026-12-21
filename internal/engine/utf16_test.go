@@ -481,9 +481,7 @@ func TestParseUTF16ArithmeticPreservesUTF16Metadata(t *testing.T) {
 	if got := string(tree.Source()); got != "1+2" {
 		t.Fatalf("Source = %q, want %q", got, "1+2")
 	}
-	if got := tree.SourceUTF16(); len(got) != len(source) || got[0] != source[0] || got[2] != source[2] {
-		t.Fatalf("SourceUTF16 = %v, want %v", got, source)
-	}
+	assertUTF16UnitsEqual(t, tree.SourceUTF16(), source)
 
 	rng, ok := tree.UTF16RangeForNode(root)
 	if !ok {
@@ -625,6 +623,73 @@ func TestParseIncrementalUTF16WithEdit(t *testing.T) {
 	}
 	if got, want := incrTree.RootNode().Text(incrTree.Source()), "1+3"; got != want {
 		t.Fatalf("incremental UTF16 root text = %q, want %q", got, want)
+	}
+}
+
+func TestParseIncrementalUTF16NewlineAfterMultibyteText(t *testing.T) {
+	lang := buildArithmeticLanguage()
+	parser := NewParser(lang)
+	oldSource := utf16Units("1+é😀2")
+	oldTree, err := parser.ParseUTF16(oldSource)
+	if err != nil {
+		t.Fatalf("ParseUTF16 old failed: %v", err)
+	}
+	defer oldTree.Release()
+
+	newSource := utf16Units("1+é\n😀2")
+	if ok := oldTree.EditUTF16(UTF16Edit{StartCodeUnit: 3, OldEndCodeUnit: 5, NewEndCodeUnit: 6}, newSource); !ok {
+		t.Fatal("EditUTF16 returned false")
+	}
+	incrTree, err := parser.ParseIncrementalUTF16(newSource, oldTree)
+	if err != nil {
+		t.Fatalf("ParseIncrementalUTF16 failed: %v", err)
+	}
+	defer incrTree.Release()
+	freshTree, err := parser.ParseUTF16(newSource)
+	if err != nil {
+		t.Fatalf("fresh ParseUTF16 failed: %v", err)
+	}
+	defer freshTree.Release()
+
+	var compareNodes func(got, want *Node)
+	compareNodes = func(got, want *Node) {
+		t.Helper()
+		if got.Type(lang) != want.Type(lang) || got.ChildCount() != want.ChildCount() || got.Range() != want.Range() {
+			t.Fatalf("incremental %s %+v differs from fresh %s %+v", got.Type(lang), got.Range(), want.Type(lang), want.Range())
+		}
+		gotRange, gotOK := incrTree.UTF16RangeForNode(got)
+		wantRange, wantOK := freshTree.UTF16RangeForNode(want)
+		if !gotOK || !wantOK || gotRange != wantRange {
+			t.Fatalf("%s UTF-16 range mismatch: incremental=%+v (%t), fresh=%+v (%t)", got.Type(lang), gotRange, gotOK, wantRange, wantOK)
+		}
+		for i := 0; i < got.ChildCount(); i++ {
+			compareNodes(got.Child(i), want.Child(i))
+		}
+	}
+	gotRoot, wantRoot := incrTree.RootNode(), freshTree.RootNode()
+	if got, want := gotRoot.SExpr(lang), wantRoot.SExpr(lang); got != want {
+		t.Fatalf("incremental SExpr = %q, want %q", got, want)
+	}
+	compareNodes(gotRoot, wantRoot)
+	if got, want := string(incrTree.Source()), "1+é\n😀2"; got != want {
+		t.Fatalf("incremental source = %q, want %q", got, want)
+	}
+	assertUTF16UnitsEqual(t, incrTree.SourceUTF16(), newSource)
+	if got, want := string(freshTree.Source()), string(incrTree.Source()); got != want {
+		t.Fatalf("fresh source = %q, incremental source %q", got, want)
+	}
+
+	digit := gotRoot.DescendantForByteRange(9, 10)
+	if digit == nil || digit.Type(lang) != "NUMBER" || digit.Text(incrTree.Source()) != "2" {
+		t.Fatalf("trailing digit = %v, want NUMBER %q", digit, "2")
+	}
+	wantBytes := Range{StartByte: 9, EndByte: 10, StartPoint: Point{Row: 1, Column: 4}, EndPoint: Point{Row: 1, Column: 5}}
+	if digit.Range() != wantBytes {
+		t.Fatalf("trailing digit byte range = %+v, want %+v", digit.Range(), wantBytes)
+	}
+	wantUnits := UTF16Range{StartCodeUnit: 6, EndCodeUnit: 7, StartPoint: Point{Row: 1, Column: 2}, EndPoint: Point{Row: 1, Column: 3}}
+	if got, ok := incrTree.UTF16RangeForNode(digit); !ok || got != wantUnits {
+		t.Fatalf("trailing digit UTF-16 range = %+v (%t), want %+v", got, ok, wantUnits)
 	}
 }
 

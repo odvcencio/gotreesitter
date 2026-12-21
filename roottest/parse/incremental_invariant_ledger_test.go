@@ -12,6 +12,8 @@ import (
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
+	"github.com/odvcencio/gotreesitter/internal/d8replay"
 )
 
 type invariantLedgerEntry struct {
@@ -69,14 +71,16 @@ func checkInvariantLedger(t *testing.T, section map[string]invariantLedgerEntry,
 	t.Logf("invariant mismatches: %d/%d", mismatches, steps)
 }
 
-func invariantLedgerStep(t *testing.T, parser *gts.Parser, lang *gts.Language, old *gts.Tree, before, after []byte) (*gts.Tree, bool) {
+func invariantLedgerStep(t *testing.T, parser *gts.Parser, lang *gts.Language, old *gts.Tree, before, after []byte, witness *d8replay.Request) (*gts.Tree, bool) {
 	t.Helper()
 	oldErr := false
 	if old != nil && old.RootNode() != nil {
 		oe, om := incrGateTreeStats(old.RootNode())
 		oldErr = old.RootNode().HasError() || oe > 0 || om > 0
 	}
-	old.Edit(issue454InputEdit(before, after))
+	edit := issue454InputEdit(before, after)
+	witness.Steps = append(witness.Steps, benchfixtures.EditStep{Source: after, Edit: edit})
+	old.Edit(edit)
 	next, err := parser.ParseIncremental(after, old)
 	if err != nil {
 		t.Fatal(err)
@@ -117,6 +121,9 @@ func invariantLedgerStep(t *testing.T, parser *gts.Parser, lang *gts.Language, o
 			oldErr, freshErr, ie > 0 || im > 0, incrHasError,
 			fullSpan, incrErrRootNoFlag,
 		) {
+			if err := witness.AddSplit(lang, fresh, next); err != nil {
+				t.Fatal(err)
+			}
 			return next, false
 		}
 		t.Logf("mismatch at %d: %v; incremental error=%t fresh error=%t", issue454InputEdit(before, after).StartByte, difference, root.HasError(), fresh.RootNode().HasError())
@@ -150,6 +157,7 @@ func TestIncrementalInvariantProbeLedger(t *testing.T) {
 			}
 			defer func() { old.Release() }()
 			source := fixture.source
+			witness := d8replay.Request{Language: fixture.name, Initial: source}
 			seed := uint32(1)
 			mismatches := 0
 			for step := 0; step < fixture.steps; step++ {
@@ -164,13 +172,18 @@ func TestIncrementalInvariantProbeLedger(t *testing.T) {
 				case 2:
 					nextSource[at] = '/'
 				}
-				next, mismatch := invariantLedgerStep(t, parser, fixture.lang, old, source, nextSource)
+				next, mismatch := invariantLedgerStep(t, parser, fixture.lang, old, source, nextSource, &witness)
 				if mismatch {
 					t.Logf("step=%d oldError=%t", step, old.RootNode().HasError())
 					mismatches++
 				}
 				old.Release()
 				old, source = next, nextSource
+			}
+			if len(witness.Checks) != 0 {
+				if err := witness.CheckFixture(); err != nil {
+					t.Fatal(err)
+				}
 			}
 			checkInvariantLedger(t, ledger.Probes, fixture.name, fixture.steps, mismatches)
 		})
