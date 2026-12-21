@@ -185,6 +185,22 @@ impl Session {
             .unwrap_or_default()
     }
 
+    fn wait_for_exit(&mut self, timeout: Duration) -> Option<ExitStatus> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => return Some(status),
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        return None;
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+
     /// Send a raw serve protocol v1 request and decode its `result` payload.
     pub fn request(&mut self, method: &str, params: Option<Value>) -> Result<Value, QueryError> {
         if self.closed {
@@ -192,16 +208,28 @@ impl Session {
         }
         let id = self.next_id;
         self.next_id += 1;
+        let req = ServeRequest { id, method, params };
+        let mut payload = serde_json::to_vec(&req)
+            .map_err(|err| QueryError::Protocol(format!("encode request: {err}")))?;
+        payload.push(b'\n');
         let stdin = self
             .stdin
             .as_mut()
             .ok_or_else(|| QueryError::Protocol("session stdin closed".into()))?;
-        let req = ServeRequest { id, method, params };
-        let write_result = serde_json::to_writer(&mut *stdin, &req)
-            .map_err(io::Error::other)
-            .and_then(|()| stdin.write_all(b"\n"))
-            .and_then(|()| stdin.flush());
+        let write_result = stdin.write_all(&payload).and_then(|()| stdin.flush());
         if let Err(err) = write_result {
+            if err.kind() == io::ErrorKind::BrokenPipe {
+                self.closed = true;
+                self.stdin = None;
+                if let Some(status) = self.wait_for_exit(Duration::from_millis(200)) {
+                    let stderr = self.collected_stderr();
+                    return Err(QueryError::Exit {
+                        status,
+                        stdout: String::new(),
+                        stderr,
+                    });
+                }
+            }
             self.shutdown_with_timeout(Duration::from_millis(200));
             return Err(QueryError::Io(err));
         }
@@ -630,9 +658,13 @@ mod tests {
     }
 
     #[cfg(unix)]
+    static TEST_STUB_LOCK: Mutex<()> = Mutex::new(());
+
+    #[cfg(unix)]
     fn write_unix_stub(name: &str, script: &str) -> PathBuf {
         use std::io::Write;
         use std::os::unix::fs::PermissionsExt;
+        let _guard = TEST_STUB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = env::temp_dir().join(format!(
             "gotreesitter-rust-test-{}-{}",
             std::process::id(),
@@ -656,15 +688,43 @@ mod tests {
 
     #[cfg(unix)]
     fn serve_stub(stub: &Path) -> Session {
-        for attempt in 0..10 {
-            match Client::new(stub).serve() {
+        for attempt in 0..20 {
+            let result = {
+                let _guard = TEST_STUB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                Client::new(stub).serve()
+            };
+            match result {
                 Ok(session) => return session,
                 Err(QueryError::Io(ref err))
-                    if err.raw_os_error() == Some(26) && attempt < 9 =>
+                    if err.raw_os_error() == Some(26) && attempt < 19 =>
                 {
                     thread::sleep(Duration::from_millis(10));
                 }
                 Err(err) => panic!("failed to start stub session: {err}"),
+            }
+        }
+        unreachable!()
+    }
+
+    #[cfg(unix)]
+    fn query_batch_stub(
+        stub: &Path,
+        language: &str,
+        query: &str,
+        sources: &[&str],
+    ) -> Result<Vec<DocumentMatches>, QueryError> {
+        for attempt in 0..20 {
+            let result = {
+                let _guard = TEST_STUB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                Client::new(stub).query_batch(language, query, sources)
+            };
+            match result {
+                Err(QueryError::Io(ref err))
+                    if err.raw_os_error() == Some(26) && attempt < 19 =>
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                other => return other,
             }
         }
         unreachable!()
@@ -716,9 +776,7 @@ mod tests {
             "partial_batch",
             "printf 'null\\n'\nprintf 'document 2 failed\\n' >&2\nexit 1\n",
         );
-        let err = Client::new(&stub)
-            .query_batch("go", "(identifier) @x", &["a", "b"])
-            .unwrap_err();
+        let err = query_batch_stub(&stub, "go", "(identifier) @x", &["a", "b"]).unwrap_err();
         match err {
             QueryError::Exit {
                 status,
@@ -748,6 +806,31 @@ mod tests {
                 assert!(stderr.contains("rust serve stderr diag"), "{stderr}");
             }
             other => panic!("expected Exit with stderr, got {other}"),
+        }
+        let _ = std::fs::remove_dir_all(stub.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broken_pipe_write_reports_exit_and_stderr() {
+        let stub = write_unix_stub(
+            "broken_pipe",
+            "printf 'child exited before stdin\\n' >&2\nexit 2\n",
+        );
+        let mut session = serve_stub(&stub);
+        thread::sleep(Duration::from_millis(50));
+        let err = session.ping().unwrap_err();
+        match err {
+            QueryError::Exit { status, stderr, .. } => {
+                assert_eq!(status.code(), Some(2));
+                assert!(stderr.contains("child exited before stdin"), "{stderr}");
+            }
+            other => panic!("expected Exit with stderr, got {other}"),
+        }
+        let follow = session.ping().unwrap_err();
+        match follow {
+            QueryError::Protocol(msg) => assert!(msg.contains("session is closed"), "{msg}"),
+            other => panic!("expected closed session after broken pipe, got {other}"),
         }
         let _ = std::fs::remove_dir_all(stub.parent().unwrap());
     }
