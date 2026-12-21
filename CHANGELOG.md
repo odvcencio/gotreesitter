@@ -3219,7 +3219,7 @@ actor rule. All other publication gates remain mandatory. See
   preserves the audited Cobol, WGSL, and Cooklang baselines. No
   grammar-agnostic predicate supports the leaf change. Reject the C-name guard.
   No parser code ships. Keep issue #454 open. See
-  [the issue #454 rejection receipt](docs/issue-454-compact-correctness-blocker.md).
+  `docs/issue-454-compact-correctness-blocker.md` (retired).
 
 - Record the issue #454 compact-parser correctness blocker. A 1 KiB fresh Go
   tree differs from locked C at
@@ -3231,7 +3231,7 @@ actor rule. All other publication gates remain mandatory. See
   137 KiB. Incremental Go equals fresh Go at 137 KiB, and the memory-budget fallback reports
   `incremental_parse_memory_budget_full_retry`. The fresh-parse mismatch makes
   retry selection unable to fix C parity. Status: NO-GO. Keep issue #454 open.
-  See [the issue #454 compact-parser correctness blocker receipt](docs/issue-454-compact-correctness-blocker.md).
+  See `docs/issue-454-compact-correctness-blocker.md` (retired).
 
 - Record the `dispatch.rust` blocker receipt at base
   `97a7bde26bac9b1a110bbf9216cc681ca59cc5aa`. Keep the arm live. The receipt

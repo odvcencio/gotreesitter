@@ -9,9 +9,9 @@ Because a `gotreesitter_no_copyleft` binary registers 202 permissive grammars (C
 
 ## Usage
 
-Requires a `gotreesitter` executable built from `main`
-(`go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@main`);
-released CLIs up to v1.0.0-rc.2 have no `serve` or `query -batch`. The crate
+Requires a `gotreesitter` executable at **`v1.0.0-rc.3` or newer**
+(`go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@v1.0.0-rc.3`);
+released CLIs up to `v1.0.0-rc.2` have no `serve` or `query -batch`. The crate
 is not published to crates.io yet; use the path dependency below.
 
 ```toml
