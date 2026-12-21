@@ -2,7 +2,6 @@ package grammargen
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -148,10 +147,17 @@ func (p *regexParser) parseQuantified() (*regexNode, error) {
 			p.pos = saved
 			return atom, nil
 		}
+		if min > maxRegexRepeatCount || (max >= 0 && max > maxRegexRepeatCount) {
+			return nil, fmt.Errorf("regex repetition {%d,%d} exceeds limit %d", min, max, maxRegexRepeatCount)
+		}
 		return &regexNode{kind: regexCount, children: []*regexNode{atom}, count: min, countMax: max}, nil
 	}
 	return atom, nil
 }
+
+// maxRegexRepeatCount caps counted repetition expansion ({n}, {n,m}) so
+// malformed or adversarial regexes cannot exhaust memory or hang table build.
+const maxRegexRepeatCount = 4096
 
 // parseCount parses counted repetition: {n}, {n,m}, {n,}.
 // Returns (min, max) where max=-1 means unbounded.
@@ -213,12 +219,15 @@ func (p *regexParser) parseAtom() (*regexNode, error) {
 	switch r {
 	case '(':
 		p.advance() // consume '('
-		// Check for non-capturing group (?:...)
+		// Check for non-capturing group (?:...). Reject other (?...) forms
+		// instead of silently dropping '?' and treating them as literals.
 		if r2, ok := p.peek(); ok && r2 == '?' {
 			p.advance() // consume '?'
-			if r3, ok := p.peek(); ok && r3 == ':' {
-				p.advance() // consume ':'
+			r3, ok := p.peek()
+			if !ok || r3 != ':' {
+				return nil, fmt.Errorf("unsupported group prefix (?%c at position %d", r3, p.pos)
 			}
+			p.advance() // consume ':'
 		}
 		inner, err := p.parseAlt()
 		if err != nil {
@@ -697,6 +706,9 @@ func (p *regexParser) parseHexEscape() (rune, error) {
 		if err != nil {
 			return 0, fmt.Errorf("invalid \\x{%s} escape: %w", hex, err)
 		}
+		if n > utf8.MaxRune {
+			return 0, fmt.Errorf("invalid \\x{%s} escape above MaxRune", hex)
+		}
 		return rune(n), nil
 	}
 	// Standard form: \xNN (exactly 2 hex digits)
@@ -726,6 +738,9 @@ func (p *regexParser) parseUnicodeEscape() (rune, error) {
 		n, err := strconv.ParseUint(hex, 16, 32)
 		if err != nil {
 			return 0, fmt.Errorf("invalid \\u escape: {%s}", hex)
+		}
+		if n > utf8.MaxRune {
+			return 0, fmt.Errorf("invalid \\u escape above MaxRune: {%s}", hex)
 		}
 		return rune(n), nil
 	}
@@ -914,8 +929,8 @@ func expandPatternRule(pattern string) (*Rule, error) {
 
 // subtractRuneRanges removes all code points in 'sub' from 'base'.
 func subtractRuneRanges(base, sub []runeRange) []runeRange {
-	sort.Slice(base, func(i, j int) bool { return base[i].lo < base[j].lo })
-	sort.Slice(sub, func(i, j int) bool { return sub[i].lo < sub[j].lo })
+	base = mergeRanges(base)
+	sub = mergeRanges(sub)
 	var result []runeRange
 	si := 0
 	for _, b := range base {
@@ -947,10 +962,9 @@ func subtractRuneRanges(base, sub []runeRange) []runeRange {
 }
 
 // intersectRuneRanges keeps only code points present in both 'base' and 'keep'.
-// Both inputs must be sorted and non-overlapping.
 func intersectRuneRanges(base, keep []runeRange) []runeRange {
-	sort.Slice(base, func(i, j int) bool { return base[i].lo < base[j].lo })
-	sort.Slice(keep, func(i, j int) bool { return keep[i].lo < keep[j].lo })
+	base = mergeRanges(base)
+	keep = mergeRanges(keep)
 	var result []runeRange
 	bi, ki := 0, 0
 	for bi < len(base) && ki < len(keep) {

@@ -321,6 +321,9 @@ func (b *nfaBuilder) buildFromRegexNode(node *regexNode) (nfaFragment, error) {
 		if maxCount == 0 {
 			maxCount = minCount
 		}
+		if minCount < 0 || minCount > maxRegexRepeatCount || (maxCount >= 0 && maxCount > maxRegexRepeatCount) {
+			return nfaFragment{}, fmt.Errorf("regex repetition {%d,%d} exceeds limit %d", minCount, maxCount, maxRegexRepeatCount)
+		}
 		// Build min required copies
 		var cur nfaFragment
 		for i := 0; i < minCount; i++ {
@@ -625,10 +628,24 @@ func complementRanges(ranges []runeRange) []runeRange {
 	var result []runeRange
 	pos := rune(0)
 	for _, r := range sorted {
-		if r.lo > pos {
-			result = append(result, runeRange{pos, r.lo - 1})
+		if r.hi < 0 || r.lo > maxSupportedRune {
+			continue
 		}
-		pos = r.hi + 1
+		lo, hi := r.lo, r.hi
+		if lo < 0 {
+			lo = 0
+		}
+		if hi > maxSupportedRune {
+			hi = maxSupportedRune
+		}
+		if lo > pos {
+			result = append(result, runeRange{pos, lo - 1})
+		}
+		if hi >= maxSupportedRune {
+			pos = maxSupportedRune + 1
+			break
+		}
+		pos = hi + 1
 	}
 	if pos <= maxSupportedRune {
 		result = append(result, runeRange{pos, maxSupportedRune})
@@ -654,7 +671,7 @@ func mergeRanges(ranges []runeRange) []runeRange {
 	result := []runeRange{sorted[0]}
 	for _, r := range sorted[1:] {
 		last := &result[len(result)-1]
-		if r.lo <= last.hi+1 {
+		if last.hi < maxSupportedRune && r.lo <= last.hi+1 {
 			if r.hi > last.hi {
 				last.hi = r.hi
 			}

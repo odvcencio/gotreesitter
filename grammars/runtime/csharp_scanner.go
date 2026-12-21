@@ -121,8 +121,15 @@ type csInterpolation struct {
 }
 
 type csState struct {
-	quoteCount         uint8
-	interpolationStack []csInterpolation
+	quoteCount              uint8
+	interpolationStack      []csInterpolation
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (s *csState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // CSharpExternalScanner handles auto-semicolons, interpolated strings, raw
@@ -148,9 +155,14 @@ func (CSharpExternalScanner) Destroy(payload any) {}
 
 func (CSharpExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*csState)
+	s.serializationIncomplete = false
 	needed := 2 + len(s.interpolationStack)*4
 	if needed > len(buf) {
+		s.serializationIncomplete = true
 		return 0
+	}
+	if len(s.interpolationStack) > 255 {
+		s.serializationIncomplete = true
 	}
 	n := 0
 	buf[n] = s.quoteCount
@@ -172,6 +184,7 @@ func (CSharpExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (CSharpExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*csState)
+	s.serializationIncomplete = false
 	s.quoteCount = 0
 	s.interpolationStack = s.interpolationStack[:0]
 	if len(buf) == 0 {

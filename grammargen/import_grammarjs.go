@@ -271,6 +271,15 @@ func (imp *jsImporter) extract(root *gotreesitter.Node) (*Grammar, error) {
 		case "supertypes":
 			imp.expansionWork = 0
 			g.Supertypes = imp.extractStringArray(value)
+
+		case "reserved":
+			imp.expansionWork = 0
+			reservedSets, emptyReserved, err := imp.extractReservedWordSets(value)
+			if err != nil {
+				return nil, fmt.Errorf("extract reserved: %w", err)
+			}
+			g.ReservedWordSets = reservedSets
+			g.EmptyReserved = emptyReserved
 		}
 	}
 
@@ -723,6 +732,17 @@ func (imp *jsImporter) convertCallExpr(n *gotreesitter.Node) (*Rule, error) {
 			return PrecDynamic(n, r)
 		})
 
+	case "reserved":
+		if len(argNodes) != 2 {
+			return nil, fmt.Errorf("reserved expects 2 args, got %d", len(argNodes))
+		}
+		name := imp.extractStringValue(argNodes[0])
+		child, err := imp.convertRuleExpr(argNodes[1])
+		if err != nil {
+			return nil, err
+		}
+		return Reserved(name, child), nil
+
 	case "alias":
 		if len(argNodes) < 2 {
 			return nil, fmt.Errorf("alias expects 2-3 args, got %d", len(argNodes))
@@ -977,6 +997,28 @@ func (imp *jsImporter) extractRuleArray(n *gotreesitter.Node) ([]*Rule, error) {
 		rules = append(rules, r)
 	}
 	return rules, nil
+}
+
+// extractReservedWordSets extracts grammar-level reserved word sets from
+// reserved: { global: $ => [...], ... } preserving source order.
+func (imp *jsImporter) extractReservedWordSets(n *gotreesitter.Node) ([]ReservedWordSet, bool, error) {
+	if n == nil || imp.nodeType(n) != "object" {
+		return nil, false, nil
+	}
+	var sets []ReservedWordSet
+	for _, child := range imp.namedChildrenWithoutComments(n) {
+		if imp.nodeType(child) != "pair" {
+			continue
+		}
+		name := imp.getPairKey(child)
+		value := imp.getPairValue(child)
+		rules, err := imp.extractRuleArray(value)
+		if err != nil {
+			return nil, false, fmt.Errorf("reserved %q: %w", name, err)
+		}
+		sets = append(sets, ReservedWordSet{Name: name, Rules: rules})
+	}
+	return sets, len(sets) == 0, nil
 }
 
 // extractConflicts extracts conflict declarations: $ => [[$.a, $.b], ...]

@@ -448,8 +448,15 @@ type norgState struct {
 	tagLevel        int
 	inLinkLocation  bool
 	lastToken       int
-	parsedChars     int
-	activeModifiers uint16 // bitset for (BOLD..INLINE_MACRO) open/close pairs
+	parsedChars             int
+	activeModifiers         uint16 // bitset for (BOLD..INLINE_MACRO) open/close pairs
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (s *norgState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // norgSym looks up the concrete gotreesitter.Symbol bound to token index
@@ -516,8 +523,13 @@ func (NorgExternalScanner) Destroy(_ any) {}
 
 func (NorgExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*norgState)
+	s.serializationIncomplete = false
 	if len(buf) < 19 {
+		s.serializationIncomplete = true
 		return 0
+	}
+	if s.lastToken < 0 || s.lastToken > 255 || s.tagLevel < 0 || s.tagLevel > 255 {
+		s.serializationIncomplete = true
 	}
 	buf[0] = byte(s.lastToken)
 	buf[1] = byte(s.tagLevel)
@@ -544,6 +556,7 @@ func (NorgExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (NorgExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*norgState)
+	s.serializationIncomplete = false
 	if len(buf) == 0 {
 		s.tagLevel = 0
 		s.tagContext = norgTagNone

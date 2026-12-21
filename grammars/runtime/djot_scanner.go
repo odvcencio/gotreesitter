@@ -406,7 +406,14 @@ type djotScannerState struct {
 	// maps to in the Language this scanner instance was bound to (see
 	// ExternalScannerForLanguage). It is derived, per-attachment data, not
 	// persistent parse state, so Serialize/Deserialize below never touch it.
-	symTable *[djotTokenCount]gotreesitter.Symbol
+	symTable                *[djotTokenCount]gotreesitter.Symbol
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (s *djotScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // State flags.
@@ -457,12 +464,17 @@ func (DjotExternalScanner) Destroy(payload any) {}
 
 func (DjotExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*djotScannerState)
+	s.serializationIncomplete = false
 	size := 0
 
 	// 4 scalar fields + 1 byte for open_blocks count + 2 bytes per block + 2 bytes per inline
 	needed := 5 + len(s.openBlocks)*2 + len(s.openInline)*2
 	if needed > len(buf) {
+		s.serializationIncomplete = true
 		return 0
+	}
+	if len(s.openBlocks) > 255 {
+		s.serializationIncomplete = true
 	}
 
 	buf[size] = s.blocksToClose
@@ -495,6 +507,7 @@ func (DjotExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (DjotExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*djotScannerState)
+	s.serializationIncomplete = false
 	s.openBlocks = s.openBlocks[:0]
 	s.openInline = s.openInline[:0]
 	s.blocksToClose = 0

@@ -127,7 +127,7 @@ func NewHighlighterWithApply(lang *Language, highlightQuery string, apply func(*
 			}
 			h.injectionQuery = injQ
 			h.injectionResolver = spec.ResolveLanguage
-			h.childQueries = make(map[string]*Query)
+			h.childQueries = make(map[childQueryKey]*Query)
 		}
 	}
 	return h, nil

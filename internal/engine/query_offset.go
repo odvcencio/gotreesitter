@@ -1,6 +1,9 @@
 package engine
 
-import "bytes"
+import (
+	"bytes"
+	"math"
+)
 
 // applyOffsetWithReader implements the #offset! directive:
 //
@@ -58,11 +61,14 @@ func applyOffsetWithReader[N comparable, C any, R queryNodeReader[N, C]](pred Qu
 }
 
 // addOffsetComponent adds a possibly-negative delta to a point coordinate,
-// clamping at zero so an offset cannot underflow the unsigned coordinate.
+// clamping at [0, math.MaxUint32] so an offset cannot underflow or overflow.
 func addOffsetComponent(v uint32, delta int) uint32 {
 	result := int64(v) + int64(delta)
 	if result < 0 {
 		return 0
+	}
+	if result > math.MaxUint32 {
+		return math.MaxUint32
 	}
 	return uint32(result)
 }
@@ -72,7 +78,7 @@ func addOffsetComponent(v uint32, delta int) uint32 {
 // before byteOffset, and Column counts bytes since the last newline (or the
 // start of source).
 func pointForByte(source []byte, byteOffset uint32) Point {
-	if int(byteOffset) > len(source) {
+	if uint64(byteOffset) > uint64(len(source)) {
 		byteOffset = uint32(len(source))
 	}
 	prefix := source[:byteOffset]

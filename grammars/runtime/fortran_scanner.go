@@ -125,8 +125,15 @@ type ftnState struct {
 	depth               int32
 	labels              [ftnMaxLabelStack]int32
 	counts              [ftnMaxLabelStack]int32
-	pendingLabelVirtual int32
-	isPendingEosVirtual bool
+	pendingLabelVirtual     int32
+	isPendingEosVirtual     bool
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *ftnState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // FortranExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-fortran.
@@ -170,7 +177,9 @@ func (FortranExternalScanner) Destroy(payload any) {}
 
 func (FortranExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*ftnState)
-	if s.depth > ftnMaxLabelStack {
+	s.serializationIncomplete = false
+	if s.depth < 0 || s.depth > ftnMaxLabelStack {
+		s.serializationIncomplete = true
 		return 0
 	}
 
@@ -182,6 +191,7 @@ func (FortranExternalScanner) Serialize(payload any, buf []byte) int {
 	//         1 byte isPendingEosVirtual
 	needed := 1 + 4 + int(s.depth)*4 + int(s.depth)*4 + 4 + 1
 	if needed > len(buf) {
+		s.serializationIncomplete = true
 		return 0
 	}
 
@@ -227,6 +237,7 @@ func (FortranExternalScanner) Serialize(payload any, buf []byte) int {
 // does not reach it, as in C.
 func (FortranExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*ftnState)
+	s.serializationIncomplete = false
 
 	// :705-711
 	if len(buf) == 0 {

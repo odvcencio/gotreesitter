@@ -2011,6 +2011,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	rt.MaxStacksSeen = cp.MaxVersions()
 	rt.TokensConsumed = uint64(cp.Tokens())
 	rt.MultiStackTokens = uint64(cp.MultiTokens())
+	rt.MultiStackIterations = cp.MultiOperations()
 	rt.SingleStackTokens = rt.TokensConsumed - rt.MultiStackTokens
 	if stream != nil {
 		rt.LastTokenEndByte = stream.lastEndByte
@@ -2125,6 +2126,7 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 		rt.MaxStacksSeen = cp.MaxVersions()
 		rt.TokensConsumed = uint64(cp.Tokens())
 		rt.MultiStackTokens = uint64(cp.MultiTokens())
+		rt.MultiStackIterations = cp.MultiOperations()
 		rt.SingleStackTokens = rt.TokensConsumed - rt.MultiStackTokens
 	}
 	return t

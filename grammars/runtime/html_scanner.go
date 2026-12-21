@@ -90,7 +90,14 @@ func registerHtmlScanner() {
 
 // htmlScannerState holds the tag stack for the HTML scanner.
 type htmlScannerState struct {
-	ctags []htmlCTag
+	ctags                   []htmlCTag
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *htmlScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // HTMLExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-html.
@@ -127,12 +134,14 @@ func (HTMLExternalScanner) Destroy(payload any) {}
 
 func (HTMLExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*htmlScannerState)
-	n, _ := htmlSerializeC(s.ctags, buf)
+	n, complete := htmlSerializeC(s.ctags, buf)
+	s.serializationIncomplete = !complete
 	return n
 }
 
 func (HTMLExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*htmlScannerState)
+	s.serializationIncomplete = false
 	s.ctags = htmlDeserializeC(buf)
 }
 

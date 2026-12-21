@@ -24,7 +24,10 @@ func findHTMLElementStartingAt(root *gotreesitter.Node, lang *gotreesitter.Langu
 
 func TestParseHTMLDeeplyNestedCustomKeepsRecoveredInnerRange(t *testing.T) {
 	lang := HtmlLanguage()
-	src := []byte("<div>\n" + strings.Repeat("<abc>", 900) + "\n</div>\n")
+	// 4 (header) + 1 (div) + 203*5 (<abc>) = 1020 < 1024 is the exact maximum
+	// custom-tag stack depth that fits in TREE_SITTER_SERIALIZATION_BUFFER_SIZE
+	// without losing state.
+	src := []byte("<div>\n" + strings.Repeat("<abc>", 203) + "\n</div>\n")
 
 	parser := gotreesitter.NewParser(lang)
 	tree, err := parser.Parse(src)
@@ -34,6 +37,7 @@ func TestParseHTMLDeeplyNestedCustomKeepsRecoveredInnerRange(t *testing.T) {
 	if tree == nil || tree.RootNode() == nil {
 		t.Fatal("Parse() returned nil root")
 	}
+	defer tree.Release()
 	root := tree.RootNode()
 	if got, want := root.Type(lang), "document"; got != want {
 		t.Fatalf("root.Type = %q, want %q", got, want)
@@ -60,6 +64,35 @@ func TestParseHTMLDeeplyNestedCustomKeepsRecoveredInnerRange(t *testing.T) {
 	}
 	if got, want := inner.EndPoint(), closeTok.StartPoint(); got != want {
 		t.Fatalf("inner.EndPoint = %#v, want %#v", got, want)
+	}
+}
+
+func TestParseHTMLDeeplyNestedCustomFailsClosedWhenCheckpointIncomplete(t *testing.T) {
+	lang := HtmlLanguage()
+	tests := []struct {
+		name  string
+		count int
+	}{
+		{name: "204_tags_overflows_1024", count: 204}, // 4 + 1 + 204*5 = 1025 >= 1024
+		{name: "900_tags_deep_overflow", count: 900},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			src := []byte("<div>\n" + strings.Repeat("<abc>", tc.count) + "\n</div>\n")
+			parser := gotreesitter.NewParser(lang)
+			tree, err := parser.Parse(src)
+			if err == nil || !strings.Contains(err.Error(), "external scanner checkpoint incomplete") {
+				if tree != nil {
+					tree.Release()
+				}
+				t.Fatalf("Parse() error = %v, want external scanner checkpoint incomplete", err)
+			}
+			if tree != nil {
+				tree.Release()
+				t.Fatal("Parse() unexpectedly returned a tree for incomplete checkpoint")
+			}
+		})
 	}
 }
 

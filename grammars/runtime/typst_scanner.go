@@ -231,8 +231,15 @@ type typstScannerState struct {
 	worker       []uint32 // transient: used during URL parsing only
 	immediate    bool
 	headingLevel uint8
-	lineStart    bool
-	rawLevel     uint8
+	lineStart               bool
+	rawLevel                uint8
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (s *typstScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 func (s *typstScannerState) redent(col uint32) {
@@ -421,8 +428,10 @@ func (TypstExternalScanner) Destroy(payload any) {}
 // and vec_u32_serialize (C/src/scanner.c:179-189) using native size_t length prefixes.
 func (TypstExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*typstScannerState)
+	s.serializationIncomplete = false
 	need := 2*typstSizeTBytes + (len(s.indentation)+len(s.containers))*4 + 4
 	if need > len(buf) {
+		s.serializationIncomplete = true
 		return 0
 	}
 	written := 0
@@ -453,6 +462,7 @@ func (TypstExternalScanner) Serialize(payload any, buf []byte) int {
 // with bounds checks so truncated or malformed buffers reset cleanly instead of panicking.
 func (TypstExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*typstScannerState)
+	s.serializationIncomplete = false
 	s.indentation = s.indentation[:0]
 	s.containers = s.containers[:0]
 	s.worker = s.worker[:0]

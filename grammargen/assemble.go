@@ -730,6 +730,18 @@ func buildParseTables(
 				}
 			case lrReduce:
 				prod := &ng.Productions[a.prodIdx]
+				if prod.DynPrec < math.MinInt16 || prod.DynPrec > math.MaxInt16 {
+					if indexErr == nil {
+						indexErr = fmt.Errorf("grammar %q: dynamic precedence %d overflows int16 [%d, %d]", ng.GrammarName, prod.DynPrec, math.MinInt16, math.MaxInt16)
+					}
+					return 0
+				}
+				if prod.ProductionID < 0 || prod.ProductionID > math.MaxUint16 {
+					if indexErr == nil {
+						indexErr = fmt.Errorf("grammar %q: production ID %d overflows uint16 [0, %d]", ng.GrammarName, prod.ProductionID, math.MaxUint16)
+					}
+					return 0
+				}
 				pa.Type = gotreesitter.ParseActionReduce
 				pa.Symbol = gotreesitter.Symbol(prod.LHS)
 				pa.ChildCount = uint8(len(prod.RHS))
