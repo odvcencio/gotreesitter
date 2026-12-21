@@ -109,13 +109,14 @@ func CompilePattern(lang *gotreesitter.Language, pattern string) (*CompiledPatte
 		src         []byte
 	)
 	if ctx := snippetContextFor(lang); ctx != "" {
-		at := strings.Index(ctx, grammars.SnippetPlaceholder)
-		full := []byte(ctx[:at] + preprocessed + ctx[at+len(grammars.SnippetPlaceholder):])
-		if ctxTree, err := parseSnippet(lang, full); err == nil && ctxTree != nil {
-			ctxBound := gotreesitter.Bind(ctxTree)
-			defer ctxBound.Release()
-			if n := findInRegion(ctxBound.RootNode(), uint32(at), uint32(at+len(preprocessed)), lang); n != nil && !n.HasError() {
-				interesting, src = n, full
+		if at := strings.Index(ctx, grammars.SnippetPlaceholder); at >= 0 {
+			full := []byte(ctx[:at] + preprocessed + ctx[at+len(grammars.SnippetPlaceholder):])
+			if ctxTree, err := parseSnippet(lang, full); err == nil && ctxTree != nil {
+				ctxBound := gotreesitter.Bind(ctxTree)
+				defer ctxBound.Release()
+				if n := findInRegion(ctxBound.RootNode(), uint32(at), uint32(at+len(preprocessed)), lang); n != nil && !n.HasError() {
+					interesting, src = n, full
+				}
 			}
 		}
 	}
@@ -220,12 +221,20 @@ func CompilePatternForLang(langName, pattern string) (*CompiledPattern, error) {
 // parseSnippet parses all of source using the language's token source when
 // one is registered. It releases partial trees on failure.
 func parseSnippet(lang *gotreesitter.Language, source []byte) (*gotreesitter.Tree, error) {
-	// Find the LangEntry to check for a TokenSourceFactory.
+	// Find the LangEntry to check for a TokenSourceFactory without
+	// decompressing unrelated grammar blobs.
 	var entry *grammars.LangEntry
-	for _, e := range grammars.AllLanguages() {
-		if e.Language() == lang {
-			entry = &e
-			break
+	if lang != nil && lang.Name != "" {
+		if e := grammars.DetectLanguageByName(lang.Name); e != nil && e.TokenSourceFactory != nil && e.Language() == lang {
+			entry = e
+		}
+	}
+	if entry == nil {
+		for _, e := range grammars.AllLanguages() {
+			if e.TokenSourceFactory != nil && e.Language() == lang {
+				entry = &e
+				break
+			}
 		}
 	}
 
@@ -593,9 +602,19 @@ func sortStrings(ss []string) {
 // snippetContextFor returns the snippet context of the registered language
 // that lang is, or "".
 func snippetContextFor(lang *gotreesitter.Language) string {
+	if lang == nil {
+		return ""
+	}
+	if lang.Name != "" {
+		if e := grammars.DetectLanguageByName(lang.Name); e != nil {
+			if ctx := grammars.SnippetContext(e.Name); ctx != "" && e.Language() == lang {
+				return ctx
+			}
+		}
+	}
 	for _, e := range grammars.AllLanguages() {
-		if e.Language() == lang {
-			return grammars.SnippetContext(e.Name)
+		if ctx := grammars.SnippetContext(e.Name); ctx != "" && e.Language() == lang {
+			return ctx
 		}
 	}
 	return ""

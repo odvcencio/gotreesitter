@@ -264,7 +264,7 @@ func substituteTemplate(template string, captures map[string]string, hasMeta boo
 			}
 			rest := template[i+len(prefix):]
 			for _, name := range names {
-				if strings.HasPrefix(rest, name) {
+				if strings.HasPrefix(rest, name) && (len(rest) == len(name) || !isMetaIdentByte(rest[len(name)])) {
 					b.WriteString(captures[name])
 					i += len(prefix) + len(name)
 					matched = true
@@ -281,6 +281,10 @@ func substituteTemplate(template string, captures map[string]string, hasMeta boo
 		}
 	}
 	return b.String()
+}
+
+func isMetaIdentByte(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
 }
 
 // isAtCaptureNameChar reports whether r may appear in a capture name in
