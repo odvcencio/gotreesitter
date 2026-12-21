@@ -132,8 +132,15 @@ func (d gdsDelimiter) isName() bool     { return d&gdsDelimName != 0 }
 func (d gdsDelimiter) isNodePath() bool { return d&gdsDelimNodePath != 0 }
 
 type gdscriptState struct {
-	indents    []uint16
-	delimiters []gdsDelimiter
+	indents                 []uint16
+	delimiters              []gdsDelimiter
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (s *gdscriptState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // GdscriptExternalScanner handles indent/dedent, strings, and body_end for GDScript.
@@ -176,21 +183,30 @@ func (GdscriptExternalScanner) Destroy(payload any) {}
 
 func (GdscriptExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*gdscriptState)
+	s.serializationIncomplete = false
 	if len(buf) == 0 {
+		s.serializationIncomplete = true
 		return 0
 	}
 	size := 0
 	delimCount := len(s.delimiters)
 	if delimCount > 255 {
+		s.serializationIncomplete = true
 		delimCount = 255
 	}
 	buf[size] = byte(delimCount)
 	size++
+	if 1+delimCount+max(len(s.indents)-1, 0) > len(buf) {
+		s.serializationIncomplete = true
+	}
 	for i := 0; i < delimCount && size < len(buf); i++ {
 		buf[size] = byte(s.delimiters[i])
 		size++
 	}
 	for i := 1; i < len(s.indents) && size < len(buf); i++ {
+		if s.indents[i] > 255 {
+			s.serializationIncomplete = true
+		}
 		buf[size] = byte(s.indents[i])
 		size++
 	}
@@ -199,6 +215,7 @@ func (GdscriptExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (GdscriptExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*gdscriptState)
+	s.serializationIncomplete = false
 	s.delimiters = s.delimiters[:0]
 	s.indents = s.indents[:0]
 	s.indents = append(s.indents, 0)

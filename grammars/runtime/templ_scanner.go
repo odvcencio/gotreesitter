@@ -67,7 +67,14 @@ var templSwitchKeywords = []string{
 
 // templState tracks whether we've seen an @ symbol for component expressions.
 type templState struct {
-	sawAtSymbol bool
+	sawAtSymbol             bool
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call could not retain
+// state in the pinned C zero-byte wire format.
+func (s *templState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // TemplExternalScanner handles CSS property values, script blocks, and element text for templ.
@@ -107,10 +114,14 @@ func (TemplExternalScanner) Create() any         { return &templState{} }
 func (TemplExternalScanner) Destroy(payload any) {}
 
 func (TemplExternalScanner) Serialize(payload any, buf []byte) int {
+	s := payload.(*templState)
+	s.serializationIncomplete = s.sawAtSymbol
 	return 0 // minimal state
 }
 
 func (TemplExternalScanner) Deserialize(payload any, buf []byte) {
+	s := payload.(*templState)
+	s.serializationIncomplete = false
 	// The C scanner writes its state byte but returns a serialized length of zero,
 	// so tree-sitter calls its deserializer with no state and leaves the existing
 	// scanner state untouched. Clearing it here loses the component-import context
@@ -118,7 +129,6 @@ func (TemplExternalScanner) Deserialize(payload any, buf []byte) {
 	if len(buf) == 0 {
 		return
 	}
-	s := payload.(*templState)
 	s.sawAtSymbol = buf[0] == 1
 }
 

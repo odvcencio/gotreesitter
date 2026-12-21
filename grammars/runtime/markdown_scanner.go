@@ -275,6 +275,13 @@ type mdState struct {
 	column                         uint8
 	fencedCodeBlockDelimiterLength uint8
 	simulate                       bool
+	serializationIncomplete        bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *mdState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 func mdListItemIndentation(b mdBlock) uint8 {
@@ -330,8 +337,10 @@ func (MarkdownExternalScanner) Destroy(payload any) {}
 // there are more than 254 open blocks; a state that does not fit is reported as empty here.
 func (MarkdownExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*mdState)
+	s.serializationIncomplete = false
 	size := 0
-	if 5+4*len(s.openBlocks) > len(buf) {
+	if 5+4*len(s.openBlocks) > len(buf) || 5+4*len(s.openBlocks) > 1024 {
+		s.serializationIncomplete = true
 		return 0
 	}
 	buf[size] = s.state
@@ -360,6 +369,7 @@ func (MarkdownExternalScanner) Serialize(payload any, buf []byte) int {
 // if the state went on with zero bytes, and there are no blocks.
 func (MarkdownExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*mdState)
+	s.serializationIncomplete = false
 	s.openBlocks = s.openBlocks[:0]
 	s.state = 0
 	s.matched = 0

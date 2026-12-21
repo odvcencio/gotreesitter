@@ -81,6 +81,13 @@ func registerDoxygenScanner() {
 type doxygenState struct {
 	codeblockDelimiterLength uint32
 	codeblockStartColumn     uint32
+	serializationIncomplete  bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call could not retain
+// full state in the pinned C signed-char two-byte wire format.
+func (s *doxygenState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // DoxygenExternalScanner implements gotreesitter.ExternalScanner for
@@ -114,10 +121,15 @@ func (DoxygenExternalScanner) Serialize(payload any, buf []byte) int {
 	if !ok || st == nil {
 		return 0
 	}
+	st.serializationIncomplete = false
+	if st.codeblockStartColumn > 127 || st.codeblockDelimiterLength > 127 {
+		st.serializationIncomplete = true
+	}
 	if st.codeblockStartColumn > 255 || st.codeblockDelimiterLength > 255 {
 		return 0
 	}
 	if len(buf) < 2 {
+		st.serializationIncomplete = true
 		return 0
 	}
 	buf[0] = byte(st.codeblockDelimiterLength)
@@ -134,6 +146,7 @@ func (DoxygenExternalScanner) Deserialize(payload any, data []byte) {
 	if !ok || st == nil {
 		return
 	}
+	st.serializationIncomplete = false
 	if len(data) == 2 {
 		st.codeblockDelimiterLength = uint32(int32(int8(data[0])))
 		st.codeblockStartColumn = uint32(int32(int8(data[1])))

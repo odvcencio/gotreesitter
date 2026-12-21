@@ -488,7 +488,14 @@ type yamlEnv struct {
 
 // yamlPayload is stored as the scanner payload.
 type yamlPayload struct {
-	state yamlState
+	state                   yamlState
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (p *yamlPayload) CheckpointIncomplete() bool {
+	return p != nil && p.serializationIncomplete
 }
 
 // ---------------------------------------------------------------------------
@@ -600,10 +607,15 @@ func (YamlExternalScanner) Destroy(payload any) {}
 
 func (YamlExternalScanner) Serialize(payload any, buf []byte) int {
 	p := payload.(*yamlPayload)
+	p.serializationIncomplete = false
 	s := &p.state
 	// Header: 5 × int16 = 10 bytes
 	if len(buf) < 10 {
+		p.serializationIncomplete = true
 		return 0
+	}
+	if len(s.indents) > 1 && 10+4*(len(s.indents)-1) > len(buf) {
+		p.serializationIncomplete = true
 	}
 	size := 0
 	binary.LittleEndian.PutUint16(buf[size:], uint16(s.row))
@@ -628,6 +640,7 @@ func (YamlExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (YamlExternalScanner) Deserialize(payload any, buf []byte) {
 	p := payload.(*yamlPayload)
+	p.serializationIncomplete = false
 	s := &p.state
 	s.row = 0
 	s.col = 0

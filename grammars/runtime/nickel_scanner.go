@@ -87,7 +87,14 @@ func registerNickelScanner() {
 
 // nickelState tracks the percent count stack for nested strings.
 type nickelState struct {
-	expectedPercentCount []uint8
+	expectedPercentCount    []uint8
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (s *nickelState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // NickelExternalScanner handles Nickel's multi-line strings, interpolation, and comments.
@@ -129,14 +136,18 @@ func (NickelExternalScanner) Destroy(payload any) {}
 // Serialize encodes expectedPercentCount as [len, elem0, ...] (C/src/scanner.c:73-93).
 func (NickelExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*nickelState)
+	s.serializationIncomplete = false
 	if len(s.expectedPercentCount) >= len(buf) {
+		s.serializationIncomplete = true
 		return 0
 	}
 	l := len(s.expectedPercentCount)
 	if l > 255 {
+		s.serializationIncomplete = true
 		l = 255
 	}
 	if l+1 > len(buf) {
+		s.serializationIncomplete = true
 		return 0
 	}
 	n := 0
@@ -153,6 +164,7 @@ func (NickelExternalScanner) Serialize(payload any, buf []byte) int {
 // buffers (C/src/scanner.c:95-107).
 func (NickelExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*nickelState)
+	s.serializationIncomplete = false
 	s.expectedPercentCount = s.expectedPercentCount[:0]
 	if len(buf) > 0 {
 		vecLen := int(buf[0])

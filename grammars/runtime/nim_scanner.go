@@ -174,7 +174,14 @@ var (
 // Scanner state (persisted via Serialize/Deserialize)
 // ---------------------------------------------------------------------------
 type nimState struct {
-	layoutStack []uint8
+	layoutStack             []uint8
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the output buffer.
+func (s *nimState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // ---------------------------------------------------------------------------
@@ -908,8 +915,10 @@ func (NimExternalScanner) Destroy(payload any) {}
 
 func (NimExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*nimState)
+	s.serializationIncomplete = false
 	n := len(s.layoutStack)
 	if n > len(buf) {
+		s.serializationIncomplete = true
 		n = len(buf)
 	}
 	if n == 0 {
@@ -921,6 +930,7 @@ func (NimExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (NimExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*nimState)
+	s.serializationIncomplete = false
 	s.layoutStack = s.layoutStack[:0]
 	if len(buf) == 0 {
 		return

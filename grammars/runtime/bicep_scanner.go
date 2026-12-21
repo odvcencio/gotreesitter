@@ -69,7 +69,14 @@ func registerBicepScanner() {
 
 // bicepState stores the number of quotes to skip before the next content token.
 type bicepState struct {
-	quoteBeforeEndCount uint8
+	quoteBeforeEndCount     uint8
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call could not fit
+// state into the output buffer.
+func (s *bicepState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // BicepExternalScanner handles wildcard resource type matching and
@@ -110,12 +117,18 @@ func (BicepExternalScanner) Create() any         { return &bicepState{} }
 func (BicepExternalScanner) Destroy(payload any) {}
 func (BicepExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*bicepState)
+	s.serializationIncomplete = false
+	if len(buf) < 1 {
+		s.serializationIncomplete = true
+		return 0
+	}
 	buf[0] = s.quoteBeforeEndCount
 	return 1
 }
 func (BicepExternalScanner) Deserialize(payload any, buf []byte) {
+	s := payload.(*bicepState)
+	s.serializationIncomplete = false
 	if len(buf) == 1 { // C/src/scanner.c:30, only a state of exactly one byte is restored
-		s := payload.(*bicepState)
 		s.quoteBeforeEndCount = buf[0]
 	}
 }

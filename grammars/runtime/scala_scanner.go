@@ -190,7 +190,14 @@ type scalaState struct {
 	lastChar int16
 	// afterColonEol tracks whether the last returned token was a
 	// fewer-braces colon. Comments in between keep the flag.
-	afterColonEol int16
+	afterColonEol           int16
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *scalaState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // ScalaExternalScanner handles auto-semicolons, indent/outdent, layout
@@ -271,8 +278,10 @@ func (ScalaExternalScanner) Destroy(payload any) {}
 // declaration.)
 func (ScalaExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*scalaState)
+	s.serializationIncomplete = false
 	needed := scalaScannerCheckpointHeader + len(s.indents)*2
 	if needed > scalaScannerCTargetBuffer || needed > len(buf) {
+		s.serializationIncomplete = true
 		return 0
 	}
 	binary.LittleEndian.PutUint16(buf[0:2], uint16(s.lastIndentationSize))
@@ -295,6 +304,7 @@ func (ScalaExternalScanner) Serialize(payload any, buf []byte) int {
 // trailing odd byte is ignored, as in C's integer division.
 func (ScalaExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*scalaState)
+	s.serializationIncomplete = false
 	s.indents = s.indents[:0]
 	s.lastIndentationSize = -1
 	s.lastColumn = -1
