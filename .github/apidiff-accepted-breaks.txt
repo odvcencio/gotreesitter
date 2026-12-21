@@ -149,7 +149,6 @@
 - IncrementalParseProfile.MergeStacksIn: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
 - IncrementalParseProfile.MergeStacksOut: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
 - IncrementalParseProfile.MultiStackGSSNodes: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
-- IncrementalParseProfile.MultiStackIterations: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
 - IncrementalParseProfile.NormalizationNanos: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
 - IncrementalParseProfile.ParentNodesAllocated: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
 - IncrementalParseProfile.ParentNodesDroppedSameToken: removed	PR-RC-6	legacy engine diagnostic field removed from IncrementalParseProfile in v1.0.0-rc.1 (Q1/Q2); no replacement
@@ -382,7 +381,6 @@
 - ParseRuntime.MergeStacksIn: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
 - ParseRuntime.MergeStacksOut: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
 - ParseRuntime.MultiStackGSSNodes: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
-- ParseRuntime.MultiStackIterations: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
 - ParseRuntime.NativeRecoveredStructureAuthoritative: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
 - ParseRuntime.NoTreeLeafNodesConstructed: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement
 - ParseRuntime.NoTreeReduceNodesConstructed: removed	PR-RC-6	legacy engine diagnostic field removed from ParseRuntime in v1.0.0-rc.1 (Q1/Q2); no replacement

@@ -165,7 +165,7 @@ func (t *symbolTable) insertName(name string) uint16 {
 	if id, ok := t.byStr[name]; ok {
 		return id
 	}
-	if len(t.names) > math.MaxUint16 {
+	if len(t.names) >= math.MaxUint16 {
 		t.overflow = true
 		return math.MaxUint16
 	}
@@ -1801,7 +1801,7 @@ func (q *Query) IsPatternGuaranteedAtStep(byteOffset uint32) bool {
 		}
 		stepIndex = uint32(so.stepIndex)
 	}
-	if int(stepIndex) < len(q.steps) {
+	if uint64(stepIndex) < uint64(len(q.steps)) {
 		return q.steps[stepIndex].rootPatternGuaranteed
 	}
 	return false

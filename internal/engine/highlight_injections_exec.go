@@ -146,18 +146,22 @@ func (h *Highlighter) collectInjectedHighlightRanges(ctx injectedHighlightContex
 }
 
 func (h *Highlighter) childHighlightQuery(cacheKey string, querySource string, lang *Language) (*Query, bool) {
-	// Combine the language resolver key and the exact query source so queries
-	// compiled from different sources are never confused for one another.
-	compositeKey := cacheKey + "\x00" + querySource
-	childQuery := h.childQueries[compositeKey]
-	if childQuery != nil {
-		return childQuery, true
+	// Combine the language pointer, resolver key, and exact query source so
+	// queries compiled for different languages or sources are never confused.
+	compositeKey := childQueryKey{lang: lang, cacheKey: cacheKey, querySource: querySource}
+	if h.childQueries != nil {
+		if childQuery := h.childQueries[compositeKey]; childQuery != nil {
+			return childQuery, true
+		}
 	}
 	childQuery, err := NewQuery(querySource, lang)
 	if err != nil {
 		return nil, false
 	}
 	disableNonHighlightCaptures(childQuery)
+	if h.childQueries == nil {
+		h.childQueries = make(map[childQueryKey]*Query)
+	}
 	h.childQueries[compositeKey] = childQuery
 	return childQuery, true
 }
@@ -211,6 +215,8 @@ func (h *Highlighter) newInjectedParser(lang *Language) *Parser {
 	if h != nil && h.parser != nil {
 		childParser.SetTimeoutMicros(h.parser.TimeoutMicros())
 		childParser.SetCancellationFlag(h.parser.CancellationFlag())
+		childParser.SetParseWorkLimits(h.parser.ParseWorkLimits())
+		childParser.SetMemoryBudgetBytes(h.parser.MemoryBudgetBytes())
 	}
 	return childParser
 }

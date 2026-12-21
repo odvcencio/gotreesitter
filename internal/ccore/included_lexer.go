@@ -16,6 +16,9 @@ type includedCursor struct {
 }
 
 func newIncludedCursor(src []byte, ranges []Range, at Length) includedCursor {
+	if len(ranges) == 0 {
+		return includedCursor{src: src, pos: at}
+	}
 	index := sort.Search(len(ranges), func(i int) bool { return ranges[i].EndByte > at.bytes })
 	for index < len(ranges) && ranges[index].StartByte == ranges[index].EndByte {
 		index++

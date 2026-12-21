@@ -156,22 +156,35 @@ func validateLanguageLexTables(lang *Language) error {
 		}
 	}
 
-	symbolCount := int(lang.symbolCount())
-	for i, ls := range lang.lexStates() {
-		if symbolCount > 0 && ls.AcceptToken != 0 && int(ls.AcceptToken) >= symbolCount {
-			return fmt.Errorf("validate language: LexStates[%d].AcceptToken %d is outside SymbolCount %d", i, ls.AcceptToken, symbolCount)
-		}
-		if ls.Default >= 0 && ls.Default >= numLexStates {
-			return fmt.Errorf("validate language: LexStates[%d].Default %d is outside LexStates (len %d)", i, ls.Default, numLexStates)
-		}
-		if ls.EOF >= 0 && ls.EOF >= numLexStates {
-			return fmt.Errorf("validate language: LexStates[%d].EOF %d is outside LexStates (len %d)", i, ls.EOF, numLexStates)
-		}
-		for j, tr := range ls.Transitions {
-			if tr.NextState >= 0 && tr.NextState >= numLexStates {
-				return fmt.Errorf("validate language: LexStates[%d].Transitions[%d].NextState %d is outside LexStates (len %d)", i, j, tr.NextState, numLexStates)
+	symbolCount := uint64(lang.symbolCount())
+	validateLexStateSlice := func(label string, states []LexState) error {
+		n := len(states)
+		for i, ls := range states {
+			if symbolCount > 0 && ls.AcceptToken != 0 && uint64(ls.AcceptToken) >= symbolCount {
+				return fmt.Errorf("validate language: %s[%d].AcceptToken %d is outside SymbolCount %d", label, i, ls.AcceptToken, symbolCount)
+			}
+			if ls.Default >= 0 && ls.Default >= n {
+				return fmt.Errorf("validate language: %s[%d].Default %d is outside %s (len %d)", label, i, ls.Default, label, n)
+			}
+			if ls.EOF >= 0 && ls.EOF >= n {
+				return fmt.Errorf("validate language: %s[%d].EOF %d is outside %s (len %d)", label, i, ls.EOF, label, n)
+			}
+			for j, tr := range ls.Transitions {
+				if tr.NextState >= 0 && tr.NextState >= n {
+					return fmt.Errorf("validate language: %s[%d].Transitions[%d].NextState %d is outside %s (len %d)", label, i, j, tr.NextState, label, n)
+				}
 			}
 		}
+		return nil
+	}
+	if err := validateLexStateSlice("LexStates", lang.lexStates()); err != nil {
+		return err
+	}
+	if err := validateLexStateSlice("KeywordLexStates", lang.keywordLexStates()); err != nil {
+		return err
+	}
+	if kwTok := lang.keywordCaptureToken(); symbolCount > 0 && kwTok != 0 && uint64(kwTok) >= symbolCount {
+		return fmt.Errorf("validate language: KeywordCaptureToken %d is outside SymbolCount %d", kwTok, symbolCount)
 	}
 	return nil
 }
@@ -254,7 +267,7 @@ func validateLanguageParseTables(lang *Language) error {
 				gotoErr = fmt.Errorf("validate language: LargeStateGotos symbol %d is outside SymbolCount %d", sym, symbolCount)
 				return false
 			}
-			if target != 0 && int(target) >= stateCount {
+			if target != 0 && uint64(target) >= uint64(stateCount) {
 				gotoErr = fmt.Errorf("validate language: LargeStateGotos target state %d is outside StateCount %d", target, stateCount)
 				return false
 			}
@@ -271,7 +284,7 @@ func validateLanguageParseTables(lang *Language) error {
 		for _, action := range entry.Actions {
 			switch action.Type {
 			case ParseActionShift, ParseActionRecover:
-				if stateCount > 0 && int(action.State) >= stateCount {
+				if stateCount > 0 && uint64(action.State) >= uint64(stateCount) {
 					return fmt.Errorf("validate language: ParseActions[%d] shift/recover target state %d is outside StateCount %d", ai, action.State, stateCount)
 				}
 			case ParseActionReduce:
