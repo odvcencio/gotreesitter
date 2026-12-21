@@ -8,6 +8,7 @@ Every constant, magic header, byte layout, and check below is enforced by
 `internal/engine/load_language.go`,
 `internal/engine/load_language_validate.go`,
 `internal/engine/language_blob_version_header.go`,
+`internal/engine/language_blob_v3.go`,
 `internal/engine/language_blob_encode.go`,
 `internal/engine/language_blob_envelope.go`,
 `internal/engine/large_state_gotos_trailer.go`, and
@@ -15,10 +16,21 @@ Every constant, magic header, byte layout, and check below is enforced by
 
 ## Overview: layered wire layout
 
-`gotreesitter.EncodeLanguageBlob` and `gotreesitter.EncodeLanguageBlobWithGenerator`
-compose optional outer layers around a gzip-compressed `encoding/gob` payload.
-`gotreesitter.LoadLanguage` unwraps layers strictly from outside in, failing
-closed on unknown versions, unknown flags, truncation, or trailing bytes:
+The outer container (`GTSVER1\x00` + optional `GTSLEX\x01\x00`) carries one of
+two inner payload formats:
+
+- **GTSV3 structured binary (`GTSV3\x00\x00\x01`, current shipped format)**:
+  Used by all 206 shipped blobs under `grammars/grammar_blobs/*.bin` and
+  `grammars/lean/lean.bin` (**7.57 MiB / 7,932,970 B**, **-51.5%** versus
+  legacy gob). Produced by `cmd/repack_blobs` /
+  `internal/engine.EncodeLanguageBlobV3*`.
+- **Legacy `GTSBLOB\x00`/gob payload**: Still written by
+  `gotreesitter.EncodeLanguageBlob`, `EncodeLanguageBlobWithGenerator`, and
+  `grammargen.GenerateLanguageAndBlob`.
+
+`gotreesitter.LoadLanguage` unwraps layers strictly from outside in, tries
+GTSV3 first, and falls back to the legacy envelope/gob decoder. It fails closed
+on unknown versions, unknown flags, truncation, or trailing bytes:
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -32,16 +44,19 @@ closed on unknown versions, unknown flags, truncation, or trailing bytes:
 │    StateIndices[Count] (u32 BE each, strictly increasing)              │
 │    Requires MinRuntimeVersion >= 2                                     │
 ├─────────────────────────────────────────────────────────────────────────┤
-│ 3. Optional LargeStateGotos Envelope (only if LargeStateGotos != empty)│
-│    Magic: "GTSBLOB\x00" (8 B) | Version (u16 BE = 1)                   │
-│    Flags (u16 BE = 1) | PayloadLength (u64 BE)                         │
+│ 3a. GTSV3 Structured Payload (all shipped blobs; #2119)                │
+│     Magic: "GTSV3\x00\x00" (6 B) | FormatVersion (u16 BE = 1)          │
+│     Gzip Stream (RFC 1952, magic 0x1f 0x8b, bounded by                 │
+│     MaxDecompressedBlobSize): adaptive structured binary Language      │
+│     (no GTSBLOB envelope or encoding/gob overhead)                     │
 ├─────────────────────────────────────────────────────────────────────────┤
-│ 4. Gzip Stream (magic 0x1f 0x8b, bounded by MaxDecompressedBlobSize)   │
-│    Decompressed bytes:                                                 │
-│      a. gob-encoded Language struct                                    │
-│         (LargeStateGotos cleared when layer 3 is present)              │
-│      b. [only if layer 3 present] gob-encoded []largeStateGotoPair     │
-│         sorted ascending by Key                                        │
+│ 3b. Legacy Envelope + Gzip/Gob Payload (EncodeLanguageBlob / older)    │
+│     Optional LargeStateGotos Envelope (only if LargeStateGotos != ∅)   │
+│       Magic: "GTSBLOB\x00" (8 B) | Version (u16 BE = 1)                │
+│       Flags (u16 BE = 1) | PayloadLength (u64 BE)                      │
+│     Gzip Stream (magic 0x1f 0x8b, bounded by MaxDecompressedBlobSize)  │
+│       a. gob-encoded Language struct (LargeStateGotos cleared if env.) │
+│       b. [only if envelope present] sorted gob []largeStateGotoPair    │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -127,7 +142,52 @@ Decode checks (all fail closed):
 3. Every state index must satisfy `index < len(lang.LexStates)` and reference a
    state without an existing acceptance (`AcceptToken == 0 && !Skip && !AcceptEOF`).
 
-## Layer 3: Optional `LargeStateGotos` envelope (`GTSBLOB\0`)
+## Layer 3a: GTSV3 structured binary payload (`GTSV3\0\0\x01`)
+
+Defined in `internal/engine/language_blob_v3.go`. GTSV3 replaces the inner
+`encoding/gob` stream and `GTSBLOB\0` envelope with compact, deterministic,
+columnar/adaptive binary tables inside a standard RFC 1952 gzip stream:
+
+| Offset | Size | Type | Field | Contract |
+| --- | --- | --- | --- | --- |
+| `0` | 6 | `[6]byte` | Prefix | `{'G','T','S','V','3',0}` (`"GTSV3\x00"`) |
+| `6` | 2 | `uint16` BE | `FormatVersion` | Must equal `1`; other values fail closed |
+| `8` | rest | `[]byte` | Gzip payload | Must begin with gzip magic `0x1f 0x8b` |
+
+Why `BlobRuntimeVersion` remains `2`: GTSV3's leading bytes intentionally differ
+from both gzip (`0x1f 0x8b`) and `"GTSBLOB\x00"`, so runtimes without GTSV3
+support fail closed at `gzip.NewReader` or envelope unwrap instead of silently
+misparsing.
+
+Key encoding and decode-safety properties:
+
+- **Adaptive `ParseTable` encoding (`P1` / `P2` / `P3`)**: The encoder picks
+  the smallest gzip-compressed representation per grammar across sparse/grouped
+  table encodings.
+- **Structured compact sections**: `SmallParseTable`, `LexModes`, `LexStates`,
+  `ParseActions`, field maps, alias sequences, production signatures, and
+  `PrimaryStateIDs` use varint/delta-encoded columnar streams; string blocks use
+  NUL-terminated mode (or length-prefixed when a string contains NUL); bool
+  slices are bit-packed.
+- **Deterministic `LargeStateGotos`**: Encoded directly in sorted order inside
+  GTSV3, eliminating the separate `GTSBLOB\x00` envelope and gob trailer.
+- **Bounded allocation budget**: `newV3AllocBudget()` caps total decoded slice
+  allocations at `max(8 * MaxDecompressedBlobSize, 256 MiB)`. Truncation,
+  overflows, negative/excess counts, and trailing bytes in any sub-stream fail
+  closed.
+- **Deterministic compression**: `EncodeLanguageBlobV3` uses stdlib
+  `gzip.BestCompression`; `EncodeLanguageBlobV3WithCompressor` lets
+  `cmd/repack_blobs` use deterministic single-threaded `pigz -p 1 -11 -n -c`.
+
+Repack blobs with `cmd/repack_blobs` (verifies `reflect.DeepEqual` via
+`DecodeLanguageBlobContent`, unchanged `bind.ConfigHash`, and unchanged
+`GeneratorVersion` before atomically overwriting each file):
+
+```sh
+GOWORK=off go run ./cmd/repack_blobs -dry-run
+```
+
+## Layer 3b: Optional legacy `LargeStateGotos` envelope (`GTSBLOB\0`)
 
 Defined in `internal/engine/language_blob_envelope.go` and
 `internal/engine/large_state_gotos_trailer.go`, and exposed through
@@ -284,14 +344,17 @@ sum, ok := lang.GrammarBlobSHA256()
 
 ## Gob schema evolution and regeneration guidance
 
-Because the inner payload uses Go's `encoding/gob`:
+Because the legacy inner payload uses Go's `encoding/gob` (and GTSV3 uses
+explicitly versioned structured sections):
 
-- Removed exported fields from older blobs are ignored safely on decode.
-- Newly added exported fields decode as their Go zero values on older blobs.
+- For legacy gob blobs, removed exported fields are ignored safely on decode,
+  and newly added exported fields decode as their Go zero values.
+- For GTSV3 blobs, any structural layout change increments
+  `languageBlobV3FormatVersion` (and older runtimes reject unknown versions).
 - Whenever a new feature cannot safely default to zero on an older runtime, the
   format increments `BlobRuntimeVersion` (or adds a dedicated fail-closed magic
-  wrapper like `GTSLEX\x01\x00` or `GTSBLOB\0`) so older runtimes reject the
-  blob cleanly instead of silently misparsing.
+  wrapper like `GTSLEX\x01\x00`, `GTSV3\x00\x00\x01`, or `GTSBLOB\0`) so older
+  runtimes reject the blob cleanly instead of silently misparsing.
 
 Custom grammar authors embedding `.bin` blobs should check in their source
 `grammar.json` alongside the blob and regenerate blobs with the same

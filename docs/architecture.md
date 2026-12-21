@@ -14,7 +14,7 @@ internal/scanner (pure-stdlib leaf) ──────────────�
                                                                                                   │
                                                                                                   ├──▶ grammars / grammars/<name>
                                                                                                   ├──▶ internal/tablebuild ──▶ grammargen
-                                                                                                  └──▶ taproot / grep / wasm
+                                                                                                  └──▶ overlay / taproot / grep / wasm
 ```
 
 - **Root facade (`gotreesitter`)** — 12 root Go files: 9 deterministic facade
@@ -106,10 +106,11 @@ pass, and emits `InputEdit` records ready for `ParseIncremental`.
 
 **Grammar loading (`internal/tablebuild`, `grammargen`, and `ts2go`)** — `ts2go`
 extracts parse/lex tables from upstream `parser.c` files, while `grammargen`
-compiles the 27 owned grammars (`GrammarMaintenanceOwn`: 26 Go-DSL
+compiles the 28 owned grammars (`GrammarMaintenanceOwn`: 27 Go-DSL
 definitions plus `regex`, imported from its pinned `grammar.json`) via
-`internal/tablebuild`. Tables are serialized into versioned compressed binary
-blobs under `grammars/grammar_blobs/` (specified in
+`internal/tablebuild`. Tables are serialized into versioned compact GTSV3
+structured binary blobs (**7.57 MiB** across all 206 shipped blobs, **-51.5%**
+vs legacy gob) under `grammars/grammar_blobs/` (specified in
 [grammar-format-v1.md](grammar-format-v1.md)) and lazy-loaded with an LRU cache.
 Regenerate owned blobs with `cmd/grammargen` (for example,
 `go run ./cmd/grammargen -bin grammars/grammar_blobs/go.bin go`; do not pass

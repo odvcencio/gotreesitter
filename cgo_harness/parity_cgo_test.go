@@ -1815,6 +1815,7 @@ func TestParityPythonDerivedScannerIncremental(t *testing.T) {
 		lang   func() *gotreesitter.Language
 		source []byte
 	}{
+		{name: "bitbake", lang: grammars.BitbakeLanguage, source: []byte("NAME = \"example\"\nPV = \"1\"\n")},
 		{name: "python", lang: grammars.PythonLanguage, source: []byte("value = 1\n")},
 		{name: "mojo", lang: grammars.MojoLanguage, source: []byte("fn main():\n    print(1)\n")},
 		{name: "starlark", lang: grammars.StarlarkLanguage, source: []byte("value = 1\n")},
@@ -1824,7 +1825,7 @@ func TestParityPythonDerivedScannerIncremental(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			offset := bytes.IndexByte(tc.source, '1')
 			if offset < 0 {
-				t.Fatalf("locked %s scanner-fallback witness is malformed", tc.name)
+				t.Fatalf("locked %s scanner witness is malformed", tc.name)
 			}
 			edited := append([]byte(nil), tc.source...)
 			edited[offset] = 'x'
@@ -1850,13 +1851,11 @@ func TestParityPythonDerivedScannerIncremental(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer releaseGoTree(goTree)
-			if tc.name == "python" {
-				if profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "" {
-					t.Fatalf("%s authenticated scanner reuse declined: %+v", tc.name, profile)
-				}
-			} else if !profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "external_scanner_unsupported" ||
-				profile.OldTreeReuseRoute || profile.ReusedSubtrees != 0 || profile.ReusedBytes != 0 {
-				t.Fatalf("%s scanner fallback profile is not fail-closed: %+v", tc.name, profile)
+			// The shipped certificates govern core reuse, including for
+			// scanners whose legacy SupportsIncrementalReuse returns false.
+			if profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "" ||
+				!profile.OldTreeReuseRoute || profile.ReusedSubtrees == 0 || profile.ReusedBytes == 0 {
+				t.Fatalf("%s expected certified scanner reuse: %+v", tc.name, profile)
 			}
 
 			cLang, err := ParityCLanguage(tc.name)
@@ -1868,16 +1867,28 @@ func TestParityPythonDerivedScannerIncremental(t *testing.T) {
 			if err := cParser.SetLanguage(cLang); err != nil {
 				t.Fatal(err)
 			}
-			cTree := cParser.Parse(edited, nil)
-			if cTree == nil || cTree.RootNode() == nil {
-				t.Fatal("C reference parser returned nil tree")
+			cOld := cParser.Parse(tc.source, nil)
+			if cOld == nil || cOld.RootNode().HasError() {
+				t.Fatal("expected clean pinned C input")
 			}
-			defer cTree.Close()
-
-			var errs []string
-			compareNodes(goTree.RootNode(), goLang, cTree.RootNode(), "root", &errs)
-			if len(errs) > 0 {
-				t.Fatalf("%s scanner fallback differs from locked C oracle: %s", tc.name, errs[0])
+			defer cOld.Close()
+			cOld.Edit(gradSitterEdit(edit))
+			// These edits are clean, so the incremental result must
+			// match both routes in the pinned runtime.
+			for _, route := range []struct {
+				name string
+				old  *sitter.Tree
+			}{{"incremental", cOld}, {"fresh", nil}} {
+				cTree := cParser.Parse(edited, route.old)
+				if cTree == nil || cTree.RootNode().HasError() {
+					t.Fatalf("expected clean %s C tree", route.name)
+				}
+				defer cTree.Close()
+				var errs []string
+				compareNodes(goTree.RootNode(), goLang, cTree.RootNode(), "root", &errs)
+				if len(errs) > 0 {
+					t.Fatalf("%s differs from pinned C %s: %s", tc.name, route.name, errs[0])
+				}
 			}
 		})
 	}

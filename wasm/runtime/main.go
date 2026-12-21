@@ -24,7 +24,7 @@ func main() {
 	runtime.Set("update", js.FuncOf(updateDocument))
 	runtime.Set("close", js.FuncOf(closeDocument))
 	runtime.Set("queryDocument", js.FuncOf(queryDocument))
-	runtime.Set("version", "0.2.0-runtime")
+	runtime.Set("version", "1.0.0-rc.3")
 	runtime.Set("mode", "runtime")
 	js.Global().Set("gotreesitter", runtime)
 	select {}
@@ -458,7 +458,13 @@ func queryDocument(this js.Value, args []js.Value) interface{} {
 	}
 	q, queryErr := gotreesitter.NewQuery(queryText, document.runtime.language)
 	if queryErr != nil {
-		return err(queryErr.Error())
+		res := map[string]interface{}{"ok": false, "error": queryErr.Error()}
+		if m := queryErrorPos.FindStringSubmatch(queryErr.Error()); m != nil {
+			if off, convErr := strconv.Atoi(m[1]); convErr == nil {
+				res["errorOffset"] = off
+			}
+		}
+		return jsObject(res)
 	}
 	matches, truncated := executeQueryJSON(q, document.tree, document.runtime.language, maxQueryMatches)
 	return ok(map[string]interface{}{

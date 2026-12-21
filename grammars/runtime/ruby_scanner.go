@@ -181,9 +181,16 @@ type rbyHeredoc struct {
 
 // rbyScannerState holds the mutable state for the Ruby external scanner.
 type rbyScannerState struct {
-	hasLeadingWhitespace bool
-	literalStack         []rbyLiteral
-	openHeredocs         []rbyHeredoc
+	hasLeadingWhitespace    bool
+	literalStack            []rbyLiteral
+	openHeredocs            []rbyHeredoc
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *rbyScannerState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // RubyExternalScanner handles all external tokens for the Ruby grammar.
@@ -227,14 +234,20 @@ func (RubyExternalScanner) Destroy(payload any) {}
 
 func (RubyExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*rbyScannerState)
+	s.serializationIncomplete = false
 	size := 0
 
 	if len(s.literalStack)*5+2 >= rbyMaxSerialize {
+		s.serializationIncomplete = true
 		return 0
 	}
 
 	if size >= len(buf) {
+		s.serializationIncomplete = true
 		return 0
+	}
+	if len(s.literalStack) > 0xFF {
+		s.serializationIncomplete = true
 	}
 	buf[size] = byte(len(s.literalStack))
 	size++
@@ -242,7 +255,11 @@ func (RubyExternalScanner) Serialize(payload any, buf []byte) int {
 	for i := range s.literalStack {
 		lit := &s.literalStack[i]
 		if size+5 > len(buf) {
+			s.serializationIncomplete = true
 			return 0
+		}
+		if lit.openDelimiter < 0 || lit.openDelimiter > 0xFF || lit.closeDelimiter < 0 || lit.closeDelimiter > 0xFF || lit.nestingDepth < 0 || lit.nestingDepth > 0xFF {
+			s.serializationIncomplete = true
 		}
 		buf[size] = byte(lit.tokenType)
 		size++
@@ -261,7 +278,11 @@ func (RubyExternalScanner) Serialize(payload any, buf []byte) int {
 	}
 
 	if size >= len(buf) {
+		s.serializationIncomplete = true
 		return 0
+	}
+	if len(s.openHeredocs) > 0xFF {
+		s.serializationIncomplete = true
 	}
 	buf[size] = byte(len(s.openHeredocs))
 	size++
@@ -270,9 +291,11 @@ func (RubyExternalScanner) Serialize(payload any, buf []byte) int {
 		hd := &s.openHeredocs[i]
 		const header = 3 + 4
 		if size+header+len(hd.word) >= rbyMaxSerialize {
+			s.serializationIncomplete = true
 			return 0
 		}
 		if size+header+len(hd.word) > len(buf) {
+			s.serializationIncomplete = true
 			return 0
 		}
 		if hd.endWordIndentationAllowed {
@@ -304,6 +327,7 @@ func (RubyExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (RubyExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*rbyScannerState)
+	s.serializationIncomplete = false
 	s.hasLeadingWhitespace = false
 	s.literalStack = s.literalStack[:0]
 	s.openHeredocs = s.openHeredocs[:0]

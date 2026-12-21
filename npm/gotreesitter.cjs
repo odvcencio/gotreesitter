@@ -17,9 +17,7 @@ class Client {
     this._child = null;
     this._nextId = 1;
     this._pending = new Map();
-    this._buffer = '';
-    this._stderr = [];
-    this._stderrBytes = 0;
+    this._timedOut = new Set();
     this._closed = false;
   }
 
@@ -37,47 +35,60 @@ class Client {
     });
     this._child = child;
 
-    const failAll = (err) => {
+    // A failed process can emit data or close after a replacement starts.
+    // Keep its partial lines and diagnostics local to that process.
+    let buffer = '';
+    const stderr = [];
+    let stderrBytes = 0;
+    const failChild = (err, terminate = false) => {
+      if (this._child !== child) return;
       this._child = null;
       for (const entry of this._pending.values()) {
         if (entry.timer) clearTimeout(entry.timer);
         entry.reject(err);
       }
       this._pending.clear();
+      this._timedOut.clear();
+      if (terminate) {
+        try { child.kill(); } catch {}
+      }
     };
 
-    child.once('error', failAll);
+    child.once('error', (err) => failChild(err));
     child.stderr.setEncoding('utf8').on('data', (chunk) => {
       const cap = 64 * 1024;
-      if (this._stderrBytes >= cap) return;
+      if (stderrBytes >= cap) return;
       let buf = Buffer.from(chunk, 'utf8');
-      const remaining = cap - this._stderrBytes;
+      const remaining = cap - stderrBytes;
       if (buf.length > remaining) buf = buf.subarray(0, remaining);
-      this._stderr.push(buf.toString('utf8'));
-      this._stderrBytes += buf.length;
+      stderr.push(buf.toString('utf8'));
+      stderrBytes += buf.length;
     });
     child.stdin.on('error', (err) => {
-      if (err.code !== 'EPIPE') failAll(err);
+      if (err.code !== 'EPIPE') failChild(err, true);
     });
     child.stdout.setEncoding('utf8').on('data', (chunk) => {
-      this._buffer += chunk;
+      if (this._child !== child) return;
+      buffer += chunk;
       let idx;
-      while ((idx = this._buffer.indexOf('\n')) !== -1) {
-        const line = this._buffer.slice(0, idx).trim();
-        this._buffer = this._buffer.slice(idx + 1);
+      while ((idx = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, idx).trim();
+        buffer = buffer.slice(idx + 1);
         if (!line) continue;
         let msg;
         try {
           msg = JSON.parse(line);
         } catch (err) {
-          failAll(new Error(`gotreesitter serve returned invalid JSON: ${err.message}`));
+          failChild(new Error(`gotreesitter serve returned invalid JSON: ${err.message}`), true);
           return;
         }
-        const entry = this._pending.get(msg.id);
+        const entry = this._pending.get(msg?.id);
         if (!entry) {
+          if (this._timedOut.delete(msg?.id)) {
+            continue;
+          }
           if (this._pending.size > 0 && !this._closed) {
-            try { child.kill(); } catch {}
-            failAll(new Error(`gotreesitter serve protocol mismatch: unexpected response id ${JSON.stringify(msg.id)}`));
+            failChild(new Error(`gotreesitter serve protocol mismatch: unexpected response id ${JSON.stringify(msg?.id)}`), true);
           }
           continue;
         }
@@ -93,9 +104,10 @@ class Client {
       }
     });
     child.once('close', (code, signal) => {
+      if (this._child !== child) return;
       if (this._pending.size > 0) {
-        const stderr = this._stderr.join('').trim();
-        failAll(new Error(stderr || `gotreesitter serve exited with ${signal ?? code}`));
+        const diagnostic = stderr.join('').trim();
+        failChild(new Error(diagnostic || `gotreesitter serve exited with ${signal ?? code}`));
       } else {
         this._child = null;
       }
@@ -113,6 +125,10 @@ class Client {
       if (effectiveTimeout > 0) {
         entry.timer = setTimeout(() => {
           if (this._pending.delete(id)) {
+            if (this._timedOut.size >= 1024) {
+              this._timedOut.delete(this._timedOut.values().next().value);
+            }
+            this._timedOut.add(id);
             reject(new Error(`gotreesitter serve request ${method} timed out after ${effectiveTimeout}ms`));
           }
         }, effectiveTimeout);
@@ -295,9 +311,10 @@ async function queryBatch(sources, { language, query: pattern, signal, executabl
     });
     child.once('close', (code, signal) => {
       if (code !== 0) {
+        const stdout = output.join('');
         const stderr = diagnostics.join('');
         reject(Object.assign(new Error(stderr.trim() || `gotreesitter exited with ${signal ?? code}`), {
-          code, signal, stderr,
+          code, signal, stderr, stdout,
         }));
         return;
       }

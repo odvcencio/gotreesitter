@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.25-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437 AS builder
 
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
@@ -28,5 +28,6 @@ COPY --from=builder /out/grammargen /usr/local/bin/grammargen
 COPY --from=builder /out/tsquery /usr/local/bin/tsquery
 COPY --from=builder /src/LICENSE /licenses/LICENSE
 COPY --from=builder /src/THIRD_PARTY_NOTICES /licenses/THIRD_PARTY_NOTICES
+COPY --from=builder /src/licenses /licenses/licenses
 
 ENTRYPOINT ["/usr/local/bin/gotreesitter"]

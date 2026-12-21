@@ -98,9 +98,16 @@ const (
 
 // orgState tracks indent/bullet/section stacks for org mode.
 type orgState struct {
-	indents  []int16
-	bullets  []int16
-	sections []int16
+	indents                 []int16
+	bullets                 []int16
+	sections                []int16
+	serializationIncomplete bool
+}
+
+// CheckpointIncomplete reports whether the last Serialize call omitted state or
+// exceeded the pinned C serialization limit or output buffer.
+func (s *orgState) CheckpointIncomplete() bool {
+	return s != nil && s.serializationIncomplete
 }
 
 // OrgExternalScanner handles list/section/headline detection for org mode.
@@ -151,33 +158,58 @@ const orgSerializationBufferSize = 1024
 
 func (OrgExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*orgState)
+	s.serializationIncomplete = false
 	limit := orgSerializationBufferSize
 	if len(buf) < limit {
 		limit = len(buf)
 	}
 	n := 0
 	if n >= limit {
+		s.serializationIncomplete = true
 		return 0
 	}
 	// org/src/scanner.c:78-81: the count is the length of the indent stack minus one,
 	// clamped to 255 (a length of 0 gives 255, as the unsigned subtraction wraps).
 	indentCount := len(s.indents) - 1
 	if indentCount > 255 || indentCount < 0 {
+		s.serializationIncomplete = true
 		indentCount = 255
+	}
+	totalNeeded := 1
+	if len(s.indents) > 1 {
+		totalNeeded += len(s.indents) - 1
+	}
+	if len(s.bullets) > 1 {
+		totalNeeded += len(s.bullets) - 1
+	}
+	if len(s.sections) > 1 {
+		totalNeeded += len(s.sections) - 1
+	}
+	if totalNeeded > limit {
+		s.serializationIncomplete = true
 	}
 	buf[n] = byte(indentCount)
 	n++
 	// scanner.c:84-102: each stack is written whole, not cut to indent_count, while the
 	// buffer has room (i < 1024). The element is stored as a char.
 	for i := 1; i < len(s.indents) && n < limit; i++ {
+		if s.indents[i] < -128 || s.indents[i] > 127 {
+			s.serializationIncomplete = true
+		}
 		buf[n] = byte(s.indents[i])
 		n++
 	}
 	for i := 1; i < len(s.bullets) && n < limit; i++ {
+		if s.bullets[i] < -128 || s.bullets[i] > 127 {
+			s.serializationIncomplete = true
+		}
 		buf[n] = byte(s.bullets[i])
 		n++
 	}
 	for i := 1; i < len(s.sections) && n < limit; i++ {
+		if s.sections[i] < -128 || s.sections[i] > 127 {
+			s.serializationIncomplete = true
+		}
 		buf[n] = byte(s.sections[i])
 		n++
 	}
@@ -186,6 +218,7 @@ func (OrgExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (OrgExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*orgState)
+	s.serializationIncomplete = false
 	s.sections = append(s.sections[:0], 0)
 	s.indents = append(s.indents[:0], -1)
 	s.bullets = append(s.bullets[:0], orgBulletNone)

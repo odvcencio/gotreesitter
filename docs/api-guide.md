@@ -3,8 +3,8 @@
 This page collects the deep usage material that used to live in the README:
 strict parsing, tree lookup, code-understanding helpers, the Taproot DSL
 harness, queries, typed query codegen, injection parsing, source rewriting,
-incremental reparsing, UTF-16 input, the tree cursor, highlighting, tagging,
-and file outlines. See [README.md](../README.md) for the ten-line quick
+incremental reparsing, layered views (`overlay`), UTF-16 input, the tree
+cursor, highlighting, tagging, and file outlines. See [README.md](../README.md) for the ten-line quick
 start, [docs/v1-migration.md](v1-migration.md) for upgrading from `v0.59.0`,
 [docs/versioning.md](versioning.md) for `v1.x` API stability guarantees, and
 [docs/repository-map.md](repository-map.md) for where each subsystem lives in
@@ -153,15 +153,13 @@ and `grammars.{DeclarationRules,SignatureRules,CallArgumentRules}`) moved out of
 ([canopy#40](https://github.com/odvcencio/canopy/pull/40)). `gotreesitter` now
 focuses strictly on parsing, queries, highlighting, tagging, outlines, and
 grammars; direct fact-extraction feature requests and PRs belong in
-`odvcencio/canopy`. `grammars.HeaderRange` was not moved: it remains a
-live `gotreesitter` helper in the `grammars` package and was NOT removed
-with `pkg/facts` (see Declaration headers below).
+`odvcencio/canopy`. `grammars.HeaderRange` was not moved (see Declaration
+headers below).
 
 ### Declaration headers
 
-`grammars.HeaderRange` remains a live `gotreesitter` helper and was NOT
-removed with `pkg/facts` (`m31labs.dev/canopy/pkg/facts`); it stayed in
-`gotreesitter` when the fact extractors above moved.
+`grammars.HeaderRange` remains a live `gotreesitter` helper in the `grammars`
+package.
 
 Given a declaration node, use `grammars.HeaderRange(node, tree.Language())`
 to obtain its half-open byte range and points. Slice `tree.Source()` with the
@@ -183,8 +181,14 @@ return a `nil` root / `nil` `*Walker` and `ErrParseStoppedEarly`:
 
 ```go
 root, walker, err := taproot.ParseFromBlob("dsl", blob, buildGrammar, src)
+if errors.Is(err, gotreesitter.ErrParseStoppedEarly) {
+    return err // root and walker are nil on a stopped-early parse
+}
+if root == nil || walker == nil {
+    return err
+}
 if err != nil {
-    fmt.Println(err)
+    fmt.Println(err) // syntax error on a completed parse; root and walker are usable
 }
 fmt.Println(walker.Type(root))
 ```
@@ -210,6 +214,24 @@ for {
 ```
 
 The query engine supports the full S-expression pattern language: structural quantifiers (`?`, `*`, `+`), alternation (`[...]`), field constraints, negated fields (`!field`), the anchor operator (`.`), and all standard predicates. See the [query API table](languages.md#query-api).
+
+### `NextMatch` vs `NextCapture`
+
+Use `cursor.NextCapture()` when you want captures streamed in document order
+across all matches (by start byte, then pattern index — matching C's
+`ts_query_cursor_next_capture`). It checks predicates on the captures a match
+holds when each capture is emitted, skips captures outside the cursor's byte or
+point range, and allocates nothing per capture for patterns without directives.
+Under `SetMatchLimit`, `NextCapture` counts each match on its first passing
+capture and stops at the first capture of the match past the limit, so
+`NextCapture` and `NextMatch` can return different sets. If you need captures
+grouped by match (the pre-`#2098` order), call `NextMatch()` and iterate
+`match.Captures`.
+
+For file-extension lookup, `grammars.DetectLanguage` checks exact filenames
+first, then up to four dot-suffixes longest-first (so `.d.ts` and `.blade.php`
+beat `.ts` and `.php`), preferring registered extensions over the built-in
+Linguist table.
 
 ## Typed query codegen
 
