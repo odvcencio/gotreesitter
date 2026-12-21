@@ -23,7 +23,10 @@ JOBS="${JOBS:-8}"
 if [[ $# -gt 0 ]]; then
   langs=("$@")
 else
-  mapfile -t langs < <(
+  langs=()
+  while IFS= read -r lang_name; do
+    langs+=("$lang_name")
+  done < <(
     ls grammars/z_subset_registry_register_*.go |
       sed 's|.*register_||; s|\.go$||' |
       sort

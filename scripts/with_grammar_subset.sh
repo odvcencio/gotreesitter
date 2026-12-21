@@ -62,22 +62,27 @@ canonical_lang() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --langs)
+      if [[ $# -lt 2 ]]; then echo "$1 requires a value" >&2; usage >&2; exit 2; fi
       LANGS="$2"
       shift 2
       ;;
     --override-dir)
+      if [[ $# -lt 2 ]]; then echo "$1 requires a value" >&2; usage >&2; exit 2; fi
       OVERRIDE_DIR="$2"
       shift 2
       ;;
     --blob-dir)
+      if [[ $# -lt 2 ]]; then echo "$1 requires a value" >&2; usage >&2; exit 2; fi
       BLOB_DIR="$2"
       shift 2
       ;;
     --jobs)
+      if [[ $# -lt 2 ]]; then echo "$1 requires a value" >&2; usage >&2; exit 2; fi
       JOBS="$2"
       shift 2
       ;;
     --procs)
+      if [[ $# -lt 2 ]]; then echo "$1 requires a value" >&2; usage >&2; exit 2; fi
       PROCS="$2"
       shift 2
       ;;
@@ -115,7 +120,7 @@ fi
 LANG_SET=""
 TAG_LIST="grammar_subset,grammar_blobs_external"
 LANG_COUNT=0
-declare -A seen_langs=()
+seen_langs=","
 
 IFS=',' read -r -a raw_langs <<< "$LANGS"
 for raw in "${raw_langs[@]}"; do
@@ -125,10 +130,10 @@ for raw in "${raw_langs[@]}"; do
   if [[ -z "$lang" ]]; then
     continue
   fi
-  if [[ -n "${seen_langs[$lang]:-}" ]]; then
+  if [[ "$seen_langs" == *",$lang,"* ]]; then
     continue
   fi
-  seen_langs[$lang]=1
+  seen_langs="${seen_langs}${lang},"
   if [[ -n "$LANG_SET" ]]; then
     LANG_SET+=","
   fi

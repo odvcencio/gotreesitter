@@ -175,7 +175,7 @@ func parseOne(parser *gts.Parser, lang *gts.Language, source []byte) (result par
 	defer tree.Release()
 	root := tree.RootNode()
 	if root == nil {
-		return parsed{digest: "no tree"}, nil
+		return parsed{digest: "no tree", stoppedEarly: tree.ParseStoppedEarly()}, nil
 	}
 	inspection, err := benchfixtures.InspectGoTree(root, lang)
 	if err != nil {

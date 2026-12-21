@@ -111,9 +111,9 @@ report_group() {
   done
 }
 
-report_group "root build artifacts" "$delete" "${root_artifacts[@]}"
-report_group "reproducible caches" "$delete" "${cache_targets[@]}"
-report_group "run receipts (preserved without --delete-receipts)" "$delete_receipts" "${receipt_targets[@]}"
+report_group "root build artifacts" "$delete" ${root_artifacts[@]+"${root_artifacts[@]}"}
+report_group "reproducible caches" "$delete" ${cache_targets[@]+"${cache_targets[@]}"}
+report_group "run receipts (preserved without --delete-receipts)" "$delete_receipts" ${receipt_targets[@]+"${receipt_targets[@]}"}
 
 if [[ "$found" -eq 0 ]]; then
   echo "no generated local artifacts found"

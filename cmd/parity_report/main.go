@@ -178,15 +178,18 @@ func runSmokeParse(
 ) (bool, bool) {
 	p := gotreesitter.NewParser(lang)
 
-	var tree *gotreesitter.Tree
+	var (
+		tree *gotreesitter.Tree
+		err  error
+	)
 	switch backend {
 	case grammars.ParseBackendTokenSource:
 		if factory == nil {
 			return false, false
 		}
-		tree, _ = p.ParseWithTokenSource(src, factory(src, lang))
+		tree, err = p.ParseWithTokenSource(src, factory(src, lang))
 	case grammars.ParseBackendDFA, grammars.ParseBackendDFAPartial:
-		tree, _ = p.Parse(src)
+		tree, err = p.Parse(src)
 	default:
 		return false, false
 	}
@@ -194,7 +197,7 @@ func runSmokeParse(
 	if tree != nil {
 		defer tree.Release()
 	}
-	if tree == nil || tree.RootNode() == nil {
+	if err != nil || tree == nil || tree.ParseStoppedEarly() || tree.RootNode() == nil {
 		return false, false
 	}
 	return true, tree.RootNode().HasError()

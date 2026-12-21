@@ -7,13 +7,23 @@ if (($# != 4)); then
   echo 'usage: run_go_edit_attribution.sh BASE_ROOT OUTPUT_DIR BASE_BINARY HEAD_BINARY' >&2
   exit 2
 fi
+abs_path() {
+  local p="$1"
+  if [[ "$p" = /* ]]; then
+    printf '%s\n' "$p"
+  else
+    printf '%s/%s\n' "$(cd "$(dirname "$p")" && pwd)" "$(basename "$p")"
+  fi
+}
+
 baseline_root=$1
 output_dir=$2
-baseline_binary=$3
-head_binary=$4
+baseline_binary=$(abs_path "$3")
+head_binary=$(abs_path "$4")
 mkdir -p "$output_dir"
 output_dir=$(cd "$output_dir" && pwd)
 export GOMAXPROCS=1
+export GOWORK=off
 
 {
   go version

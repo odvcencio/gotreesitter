@@ -126,7 +126,11 @@ func ParseFile(data []byte) ([]TestCase, error) {
 				if strings.TrimSpace(strings.Join(lines[i:], "\n")) == "" {
 					break
 				}
-				return cases, fmt.Errorf("line %d: expected header marker, found %q (no further marker in file)", lineNo, lines[i])
+				cases = append(cases, TestCase{
+					Line:       lineNo,
+					ParseError: fmt.Errorf("line %d: expected header marker, found %q (no further marker in file)", lineNo, lines[i]),
+				})
+				break
 			}
 			cases = append(cases, TestCase{
 				Line:       lineNo,
