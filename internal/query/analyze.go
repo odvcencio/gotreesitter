@@ -996,7 +996,12 @@ type queryAnalysisState struct {
 // analyzeLater prepares q for an analysis on demand.
 func (q *Query) analyzeLater() {
 	q.prepareAnalysis(true)
-	q.analysis = &queryAnalysisState{patterns: make([]atomic.Bool, len(q.patterns)), starts: q.rootlessStarts()}
+	starts := q.rootlessStarts()
+	state := &queryAnalysisState{patterns: make([]atomic.Bool, len(q.patterns)), starts: starts}
+	if len(starts) == 0 {
+		state.rootless.Store(true)
+	}
+	q.analysis = state
 }
 
 // analyzePatterns is C ts_query__analyze_patterns (C/query.c:1656-2178). If a pattern
@@ -1219,7 +1224,8 @@ func (q *Query) offsetFrom(index uint16, last bool) uint32 {
 // and takes back the guarantee of each step at which a node of that kind can fail to match.
 // With allowImpossible, no step below a parent that cannot match is guaranteed.
 func (q *Query) analyzePattern(pattern int, allowImpossible bool, analysis *queryAnalysis) (uint32, bool) {
-	cache := q.language.getAnalysisCache()
+	var cache *languageAnalysisCache
+	var cacheLoaded bool
 	from, to := q.patternSteps(pattern)
 	for i := from; i < to; i++ {
 		parent := q.steps[i]
@@ -1228,6 +1234,10 @@ func (q *Query) analyzePattern(pattern int, allowImpossible bool, analysis *quer
 		}
 		if next := q.steps[i+1].depth; next == DoneDepth || next <= parent.depth {
 			continue // no children
+		}
+		if !cacheLoaded {
+			cache = q.language.getAnalysisCache()
+			cacheLoaded = true
 		}
 		if cache == nil { // no parse tables
 			q.markFallible(i)
@@ -1280,6 +1290,9 @@ func (q *Query) analyzePattern(pattern int, allowImpossible bool, analysis *quer
 // analyzeRootless finds the hidden repetition symbols below which a pattern without a
 // root can match (C/query.c:2096-2148).
 func (q *Query) analyzeRootless(starts []patternEntry, analysis *queryAnalysis) {
+	if len(starts) == 0 {
+		return
+	}
 	cache := q.language.getAnalysisCache()
 	if cache == nil {
 		return

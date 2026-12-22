@@ -4,6 +4,8 @@ import (
 	"slices"
 	"sync"
 	"testing"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
 const analysisTestQuery = `
@@ -105,5 +107,79 @@ func TestConcurrentAnalysisOnDemand(t *testing.T) {
 			}()
 		}
 		wg.Wait()
+	}
+}
+
+func analysisTestLanguageWithTables() *Language {
+	lang := minimalTestLanguage()
+	meta := make([]ccore.SymbolMeta, len(lang.SymbolMetadata))
+	for i, m := range lang.SymbolMetadata {
+		meta[i] = ccore.SymbolMeta{Visible: m.Visible, Named: m.Named}
+	}
+	dense := make([][]uint16, 4)
+	for i := range dense {
+		dense[i] = make([]uint16, len(lang.SymbolNames))
+	}
+	dense[1][1] = 1
+	dense[1][6] = 3
+	dense[2][0] = 2
+	dense[3][0] = 3
+	tables := &ccore.Tables{
+		TokenCount:   lang.TokenCount,
+		StateCount:   4,
+		InitialState: 1,
+		DenseLimit:   4,
+		Dense:        dense,
+		Actions: []ccore.ActionEntry{
+			{},
+			{Reusable: true, Actions: []ccore.Action{{Type: ccore.ActionShift, State: 2}}},
+			{Reusable: true, Actions: []ccore.Action{{Type: ccore.ActionReduce, Symbol: 6, ChildCount: 1}}},
+			{Reusable: false, Actions: []ccore.Action{{Type: ccore.ActionAccept}}},
+		},
+		LexModes: []ccore.LexMode{{Index: 0}, {Index: 0}, {Index: 0}, {Index: 0}},
+		Meta:     meta,
+		Names:    lang.SymbolNames,
+	}
+	lang.StateCount = 4
+	lang.Tables = tables
+	return lang
+}
+
+func TestAnalysisSkipsCacheWhenUnneeded(t *testing.T) {
+	lang := analysisTestLanguageWithTables()
+	q, err := CompileWithOptions(lang, `(number) @n`, CompileOptions{AllowImpossiblePatterns: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !q.analysis.rootless.Load() {
+		t.Fatal("query with no rootless starts should mark rootless analysis done")
+	}
+	q.repeatsRootless(0)
+	if lang.analysisCache != nil {
+		t.Fatal("repeatsRootless built analysis cache for query with no rootless starts")
+	}
+	q.ensurePattern(0)
+	if lang.analysisCache != nil {
+		t.Fatal("ensurePattern built analysis cache for leaf-only pattern")
+	}
+	q.analyzeRootless(nil, new(queryAnalysis))
+	if lang.analysisCache != nil {
+		t.Fatal("analyzeRootless built analysis cache for empty starts")
+	}
+
+	parentQ, err := CompileWithOptions(lang, `(document (number) @n)`, CompileOptions{AllowImpossiblePatterns: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentQ.ensurePattern(0)
+	if lang.analysisCache == nil {
+		t.Fatal("ensurePattern did not build analysis cache for parent-child pattern")
+	}
+	strictQ, err := Compile(analysisTestLanguageWithTables(), `(document (number) @n)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := parentQ.AnalysisRecords(), strictQ.AnalysisRecords(); !slices.Equal(got, want) {
+		t.Errorf("parent-child pattern mismatch:\ngot  %v\nwant %v", got, want)
 	}
 }
