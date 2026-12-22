@@ -38,8 +38,25 @@ func newSynthCursor(lang *Language, root *synthNode) *synthCursor {
 	return tc
 }
 
-func (tc *synthCursor) GotoFirstChildInternal() TreeStep {
-	top := tc.stack[len(tc.stack)-1].node
+func (tc *synthCursor) node() *synthNode { return tc.stack[len(tc.stack)-1].node }
+
+func (tc *synthCursor) parent() *synthNode {
+	if tc.AtStart() {
+		return nil
+	}
+	return tc.stack[len(tc.stack)-2].node
+}
+
+func (tc *synthCursor) Start(v *NodeView) {
+	n := tc.node()
+	*v = NodeView{
+		StartByte: n.startByte, EndByte: n.endByte, Symbol: ccore.Symbol(tc.lang.PublicSymbol(n.sym)),
+		Named: n.named, Missing: n.missing, Children: len(n.children) != 0,
+	}
+}
+
+func (tc *synthCursor) Down(v *NodeView) TreeStep {
+	top := tc.node()
 	if len(top.children) == 0 {
 		return TreeStepNone
 	}
@@ -47,81 +64,95 @@ func (tc *synthCursor) GotoFirstChildInternal() TreeStep {
 		node     *synthNode
 		childIdx int
 	}{node: top.children[0], childIdx: 0})
+	tc.Start(v)
 	return TreeStepVisible
 }
 
-func (tc *synthCursor) GotoNextSiblingInternal() TreeStep {
-	if len(tc.stack) <= 1 {
+func (tc *synthCursor) Next(v *NodeView) TreeStep {
+	if tc.AtStart() {
 		return TreeStepNone
 	}
-	cur := &tc.stack[len(tc.stack)-1]
-	parent := tc.stack[len(tc.stack)-2].node
+	cur, parent := &tc.stack[len(tc.stack)-1], tc.parent()
 	if cur.childIdx+1 >= len(parent.children) {
-		return TreeStepNone
+		tc.stack = tc.stack[:len(tc.stack)-1]
+		tc.Start(v)
+		return TreeStepParent
 	}
 	cur.childIdx++
 	cur.node = parent.children[cur.childIdx]
+	tc.Start(v)
 	return TreeStepVisible
 }
 
-func (tc *synthCursor) GotoParent() bool {
-	if len(tc.stack) <= 1 {
+func (tc *synthCursor) AtStart() bool { return len(tc.stack) < 2 }
+
+func (tc *synthCursor) ParentIsError() bool {
+	parent := tc.parent()
+	return parent != nil && parent.sym == symError
+}
+
+func (tc *synthCursor) Status(st *NodeStatus, supertypes bool) {
+	*st = NodeStatus{}
+	cur := tc.stack[len(tc.stack)-1]
+	if supertypes {
+		st.Supertypes = cur.node.supertypes
+	}
+	parent := tc.parent()
+	if parent == nil {
+		return
+	}
+	st.FieldID = cur.node.field
+	for _, later := range parent.children[cur.childIdx+1:] {
+		st.HasLaterSiblings = true
+		if later.named {
+			st.HasLaterNamedSiblings = true
+		}
+		if st.FieldID != 0 && later.field == st.FieldID {
+			st.CanHaveLaterSiblingsWithThisField = true
+		}
+	}
+}
+
+func (tc *synthCursor) Ranges(node, parent *NodeRange) bool {
+	extent := func(n *synthNode) NodeRange {
+		return NodeRange{
+			StartPoint: tc.NodeStartPoint(n), EndPoint: tc.NodeEndPoint(n), StartByte: n.startByte, EndByte: n.endByte,
+		}
+	}
+	*node, *parent = extent(tc.node()), NodeRange{}
+	if tc.AtStart() {
 		return false
 	}
-	tc.stack = tc.stack[:len(tc.stack)-1]
+	*parent = extent(tc.parent())
 	return true
 }
 
-func (tc *synthCursor) CurrentNode() *synthNode { return tc.stack[len(tc.stack)-1].node }
-func (tc *synthCursor) ParentNode() *synthNode {
-	if len(tc.stack) < 2 {
-		return nil
-	}
-	return tc.stack[len(tc.stack)-2].node
-}
-func (tc *synthCursor) IsNull(n *synthNode) bool                   { return n == nil }
-func (tc *synthCursor) CurrentSubtreeIsRepetition() (uint16, bool) { return 0, false }
-func (tc *synthCursor) CurrentStatus() NodeStatus {
-	var st NodeStatus
-	cur := tc.stack[len(tc.stack)-1]
-	for _, sup := range cur.node.supertypes {
-		st.AddSupertype(sup)
-	}
-	if len(tc.stack) < 2 {
-		return st
-	}
-	parent := tc.stack[len(tc.stack)-2].node
-	st.FieldID = cur.node.field
-	if cur.childIdx+1 < len(parent.children) {
-		st.HasLaterSiblings = true
-		for j := cur.childIdx + 1; j < len(parent.children); j++ {
-			if parent.children[j].named {
-				st.HasLaterNamedSiblings = true
-			}
-			if st.FieldID != 0 && parent.children[j].field == st.FieldID {
-				st.CanHaveLaterSiblingsWithThisField = true
-			}
-		}
-	}
-	return st
-}
-func (tc *synthCursor) NodeSymbol(n *synthNode) uint16    { return tc.lang.PublicSymbol(n.sym) }
-func (tc *synthCursor) NodeType(n *synthNode) string      { return tc.lang.symbolName(n.sym) }
-func (tc *synthCursor) NodeIsNamed(n *synthNode) bool     { return n.named }
-func (tc *synthCursor) NodeIsMissing(n *synthNode) bool   { return n.missing }
-func (tc *synthCursor) NodeStartByte(n *synthNode) uint32 { return n.startByte }
-func (tc *synthCursor) NodeEndByte(n *synthNode) uint32   { return n.endByte }
-func (tc *synthCursor) NodeStartPoint(n *synthNode) Point { return Point{Column: n.startByte} }
-func (tc *synthCursor) NodeEndPoint(n *synthNode) Point   { return Point{Column: n.endByte} }
-func (tc *synthCursor) HasChildWithField(n *synthNode, fid uint16) bool {
-	for _, ch := range n.children {
+func (tc *synthCursor) HasChildWithField(fid uint16) bool {
+	for _, ch := range tc.node().children {
 		if ch.field == fid {
 			return true
 		}
 	}
 	return false
 }
-func (tc *synthCursor) SameNode(a, b *synthNode) bool { return a == b }
+
+func (tc *synthCursor) Capture() *synthNode { return tc.node() }
+func (tc *synthCursor) CaptureParent() (*synthNode, uint32, uint32) {
+	parent := tc.parent()
+	return parent, parent.startByte, parent.endByte
+}
+func (tc *synthCursor) Forget([][]GenericCapture[*synthNode]) int { return 0 }
+
+func (tc *synthCursor) SameNode(a, b *synthNode) bool     { return a == b }
+func (tc *synthCursor) NodeStartPoint(n *synthNode) Point { return Point{Column: n.startByte} }
+func (tc *synthCursor) NodeEndPoint(n *synthNode) Point   { return Point{Column: n.endByte} }
+func (tc *synthCursor) NodeType(n *synthNode) string      { return tc.lang.symbolName(n.sym) }
+func (tc *synthCursor) NodeIsNamed(n *synthNode) bool     { return n.named }
+
+// synthCapture is a capture of n as the cursor makes it.
+func synthCapture(n *synthNode, index uint16) GenericCapture[*synthNode] {
+	return GenericCapture[*synthNode]{Node: n, StartByte: n.startByte, EndByte: n.endByte, Index: index}
+}
 
 func TestBuildFromASTStepCaptureLimitAndNegatedFields(t *testing.T) {
 	lang := &Language{
@@ -416,7 +447,7 @@ func TestNodeStatusMoreThanEightSupertypes(t *testing.T) {
 		t.Fatalf("9th/10th supertype captures = %v, want [0 1]", got)
 	}
 
-	// Verify ccoreTreeCursor.CurrentStatus preserves 9th/10th bits on rootMask.
+	// ccoreTreeCursor.Status reports the 9th and 10th supertype of the start node too.
 	tables := &ccore.NodeTables{SuperBit: make([]uint32, 12)}
 	var fullMask uint32
 	for i := uint32(0); i < 10; i++ {
@@ -424,15 +455,12 @@ func TestNodeStatusMoreThanEightSupertypes(t *testing.T) {
 		tables.SuperBit[2+i] = bit
 		fullMask |= bit
 	}
-	tc := &ccoreTreeCursor{
-		reader:   ccore.NodeReader{T: tables},
-		lang:     lang,
-		rootMask: fullMask,
-		stack:    []treeCursorEntry{{}},
-	}
-	st := tc.CurrentStatus()
-	if !st.HasSupertype(10) || !st.HasSupertype(11) {
-		t.Fatalf("ccoreTreeCursor CurrentStatus lost 9th/10th supertype: count=%d extra=%v", st.SupertypeCount, st.ExtraSupertypes)
+	var tc ccoreTreeCursor
+	tc.reset(ccore.NodeReader{T: tables}, lang, ccore.Node{H: 1, Mask: fullMask}) // an inline leaf
+	var st NodeStatus
+	tc.Status(&st, true)
+	if !slices.Equal(st.Supertypes, allSupers) {
+		t.Fatalf("ccoreTreeCursor supertypes = %v, want %v", st.Supertypes, allSupers)
 	}
 }
 

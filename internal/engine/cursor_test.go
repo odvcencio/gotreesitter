@@ -931,20 +931,31 @@ func TestCcoreViewsSharedSlot(t *testing.T) {
 	if o == nil || !o.isLiveCore() {
 		t.Fatal("missing core owner")
 	}
-	child, ok := o.rd.Child(tree.root.value, 0)
+	child, ok := o.rd.Child(*tree.root.core(), 0)
 	if !ok {
 		t.Fatal("missing child")
 	}
-	parent1, parent2 := &Node{}, &Node{}
-	first := o.intern(child, parent1)
-	second := o.intern(child, parent2)
-	if first == second || first.parent != parent1 || second.parent != parent2 || o.intern(child, parent2) != second {
-		t.Fatal("a shared slot did not get a stable header for each parent")
+	// Two parents with the same record, as a shared subtree gives.
+	parent1 := o.intern(child, tree.root)
+	parent2 := &Node{owner: o, parent: tree.root, val: parent1.val}
+	leaf, ok := o.rd.Child(child, 0)
+	if !ok {
+		t.Fatal("missing grandchild")
 	}
+	first := o.intern(leaf, parent1)
+	second := o.intern(leaf, parent2)
+	if first == second || first.parent != parent1 || second.parent != parent2 || o.intern(leaf, parent2) != second {
+		t.Fatal("a shared record did not get a stable node for each parent")
+	}
+	// The same record again at another place under one parent.
 	child.Ordinal++
-	third := o.intern(child, parent1)
-	if third == first || third.parent != parent1 || third.value.Ordinal != child.Ordinal || o.intern(child, parent1) != third {
-		t.Fatal("a repeated slot under one parent did not keep its occurrence")
+	third := o.intern(child, tree.root)
+	if third == nil || third == parent1 || third.parent != tree.root || third.val.Ordinal != child.Ordinal || o.intern(child, tree.root) != third {
+		t.Fatal("a repeated record under one parent did not keep its place")
+	}
+	child.Ordinal = uint32(o.rd.ChildCount(*tree.root.core()))
+	if n := o.intern(child, tree.root); n != nil {
+		t.Fatalf("a place that the parent does not have gave a node: %v", n)
 	}
 }
 
@@ -1169,8 +1180,8 @@ func TestQueryCaptureRepeatedZeroWidthSharedParentRecords(t *testing.T) {
 	if ca == nil || cb == nil || ca == cb || ca.Parent() != a || cb.Parent() != b {
 		t.Fatalf("setup: expected distinct children under distinct parents: ca=%p cb=%p", ca, cb)
 	}
-	if !ccoreSameNode(ca.value, cb.value) {
-		t.Fatalf("setup: expected children to share (H, List, Slot, Start, Alias): %+v vs %+v", ca.value, cb.value)
+	if va, vb := *ca.core(), *cb.core(); va.H != vb.H || va.List != vb.List || va.Slot != vb.Slot || va.Start != vb.Start || va.Alias != vb.Alias {
+		t.Fatalf("setup: expected children to share (H, List, Slot, Start, Alias): %+v vs %+v", va, vb)
 	}
 
 	childType := ca.Type(tree.language)
@@ -1526,7 +1537,7 @@ func TestOverlayHeapLeafLookahead(t *testing.T) {
 		defer tree.Release()
 		root := tree.RootNode()
 		leaf := root.Child(0).Child(0)
-		if root.HasError() || leaf == nil || leaf.EndByte() != 1 || leaf.value.H&1 != 0 {
+		if root.HasError() || leaf == nil || leaf.EndByte() != 1 || leaf.core().H&1 != 0 {
 			t.Fatal("expected a heap leaf ending at byte 1")
 		}
 		edit := InputEdit{StartByte: at, OldEndByte: at + 1, NewEndByte: at + 1,

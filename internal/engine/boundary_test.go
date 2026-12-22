@@ -265,8 +265,12 @@ func CcoreTestSparseOff() func() {
 	return engine.CcoreTestSparseOff()
 }
 
-func CcoreTestViewTable(t *gts.Tree) (small, large, repeated, pages int) {
+func CcoreTestViewTable(t *gts.Tree) (nodes int) {
 	return engine.CcoreTestViewTable(engTree(t))
+}
+
+func CcoreTestNodeValues(t *gts.Tree) (compared int, diff string) {
+	return engine.CcoreTestNodeValues(engTree(t))
 }
 
 func CcoreTestEager(t *gts.Tree) *gts.Tree {

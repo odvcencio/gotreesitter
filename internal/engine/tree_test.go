@@ -39,17 +39,17 @@ func TestNodeLayoutSizeBudget(t *testing.T) {
 	var fr cursorFrame
 	got := unsafe.Sizeof(n)
 	t.Logf(
-		"Node size=%d align=%d owner=%d parent=%d value=%d | Tree=%d TreeCursor=%d cursorFrame=%d",
+		"Node size=%d align=%d owner=%d parent=%d val=%d | Tree=%d TreeCursor=%d cursorFrame=%d",
 		got,
 		unsafe.Alignof(n),
 		unsafe.Offsetof(n.owner),
 		unsafe.Offsetof(n.parent),
-		unsafe.Offsetof(n.value),
+		unsafe.Offsetof(n.val),
 		unsafe.Sizeof(tr),
 		unsafe.Sizeof(cur),
 		unsafe.Sizeof(fr),
 	)
-	const wantNode = 64
+	const wantNode = 80
 	if got != wantNode {
 		t.Fatalf("Node size = %d, want %d", got, wantNode)
 	}

@@ -39,7 +39,7 @@ func cursorRootValue(node *Node) ccore.Node {
 	if node == nil {
 		return ccore.Node{}
 	}
-	return node.value
+	return *node.core()
 }
 
 // NewTreeCursor creates a cursor starting at the given node.
@@ -964,7 +964,7 @@ func (c *TreeCursor) Reset(node *Node) {
 	f := &c.stack[0]
 	f.exposed = node
 	if node != nil && node.owner != nil && node.owner.synthetic == nil {
-		f.value = node.value
+		f.value = *node.core()
 	} else {
 		f.value.Ordinal = 0
 	}

@@ -305,7 +305,7 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 	source := tree.Source()
 	cur.Exec(cq, rd, startVal)
 	if len(armPreds) > 0 {
-		installCoreValueArmPredFilter(cur, rd, q, armPreds, root, startVal, lang, source)
+		installCoreValueArmPredFilter(cur, rd, q, armPreds, root, lang, source)
 	}
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 	var tags []Tag
@@ -322,12 +322,12 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 		}
 		meta := &metaList[pi]
 		if meta.hasNonNodePredicates {
-			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, rd, source) {
+			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, source) {
 				continue
 			}
 		}
 		if meta.hasNodePredicates {
-			if !q.coreMatchesNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, cur, rd, root, startVal, lang) {
+			if !q.coreMatchesNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, cur, rd, root, lang) {
 				continue
 			}
 		}
@@ -349,11 +349,11 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 				switch {
 				case name == "name":
 					hasName = true
-					nameNode = c.Node
+					nameNode = cur.Kept(c.Node).Node
 				case len(name) > 11 && name[:11] == "definition." ||
 					len(name) > 10 && name[:10] == "reference.":
 					kind = name
-					defNode = c.Node
+					defNode = cur.Kept(c.Node).Node
 				}
 			}
 			if kind != "" {
@@ -373,7 +373,7 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 			for _, c := range nm.Captures {
 				caps = append(caps, queryValueCapture[ccore.Node]{
 					captureName: cq.CaptureNameForID(uint32(c.Index)),
-					Node:        c.Node,
+					Node:        cur.Kept(c.Node).Node,
 				})
 			}
 			if len(caps) > maxCoreCaps {

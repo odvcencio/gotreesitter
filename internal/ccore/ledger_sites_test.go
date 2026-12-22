@@ -29,6 +29,7 @@ var notServedFiles = map[string]string{
 	"tables.go":         "tables are built once per binding",
 	"trace.go":          "diagnostic switch",
 	"validate.go":       "validation of bound tables, once per binding",
+	"tree_walk.go":      "the walk of the query cursor: it runs when a caller queries a tree, after the request has ended",
 	"walk.go":           "tree walks used by tests and the conversion's read-only checks",
 
 	"scandiff_cursor_probe.go": "standalone scanner comparison built only with the C parity tag",

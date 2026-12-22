@@ -169,37 +169,6 @@ func DirectTreeRoot(t *Tree) (ccore.NodeReader, *Node, ccore.Node, bool) {
 	return directCoreTreeRoot(t)
 }
 
-// NodeCoreChain extracts the root-to-n ccore.Node chain into buf without
-// allocating public *Node headers, returning false if n is not live-core backed.
-func NodeCoreChain(n *Node, buf []ccore.Node) ([]ccore.Node, bool) {
-	if n == nil || n.value.H == 0 {
-		return nil, false
-	}
-	if n.parent == nil {
-		return append(buf[:0], n.value), true
-	}
-	chain := buf[:0]
-	for cur := n; cur != nil; cur = cur.parent {
-		if cur.owner != n.owner || cur.value.H == 0 {
-			return nil, false
-		}
-		chain = append(chain, cur.value)
-	}
-	for i, j := 0, len(chain)-1; i < j; i, j = i+1, j-1 {
-		chain[i], chain[j] = chain[j], chain[i]
-	}
-	return chain, true
-}
-
-// SameCoreOwnerValue reports whether p shares root's non-nil core owner and has
-// a live ccore.Node value, returning that value without interning headers.
-func SameCoreOwnerValue(root, p *Node) (ccore.Node, bool) {
-	if root == nil || p == nil || root.owner == nil || p.owner != root.owner || p.value.H == 0 {
-		return ccore.Node{}, false
-	}
-	return p.value, true
-}
-
 // CoreNodeType returns the grammar type string of n using rd and lang.
 func CoreNodeType(rd ccore.NodeReader, n ccore.Node, lang *Language) string {
 	return coreNodeType(rd, n, lang)

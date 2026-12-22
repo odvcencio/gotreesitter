@@ -428,7 +428,7 @@ func CcoreTestNodeCoreHandle(n *Node) (handle uint64, heap bool, ok bool) {
 	if n == nil || n.owner == nil || n.owner.synthetic != nil {
 		return 0, false, false
 	}
-	h := uint64(n.value.H)
+	h := uint64(n.core().H)
 	return h, h&1 == 0 && h != 0, h != 0
 }
 
@@ -466,23 +466,62 @@ func CcoreTestSparseOff() func() {
 	return func() { ccoreTestSparseOff.Store(prev) }
 }
 
-// CcoreTestViewTable reports what the occurrence table of t holds: nodes in small
-// slots and nodes in large child lists.
-func CcoreTestViewTable(t *Tree) (small, large, repeated, pages int) {
+// CcoreTestViewTable counts the nodes below the root that exist, by walking the
+// child lists that lead to them.
+func CcoreTestViewTable(t *Tree) (nodes int) {
 	o := t.ccoreOwnerOf()
 	if o == nil || !o.isLiveCore() {
-		return 0, 0, 0, 0
+		return 0
 	}
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-	for _, n := range o.occ {
-		if ccore.LargeSlot(n.value.List) {
-			large++
-		} else {
-			small++
+	work := []*Node{o.root}
+	for len(work) > 0 {
+		n := work[len(work)-1]
+		work = work[:len(work)-1]
+		if k := n.kids.Load(); k != nil {
+			for i := range k.slots {
+				if kid := k.slots[i].Load(); kid != nil {
+					nodes++
+					work = append(work, kid)
+				}
+			}
 		}
 	}
-	return small, large, 0, 0
+	return nodes
+}
+
+// CcoreTestNodeValues compares every node below the root that exists with what
+// the core gives for its place in the tree. It returns how many nodes it
+// compared and a description of the first one that differs.
+func CcoreTestNodeValues(t *Tree) (compared int, diff string) {
+	o := t.ccoreOwnerOf()
+	if o == nil || !o.isLiveCore() {
+		return 0, "the tree has no core"
+	}
+	work := []*Node{o.root}
+	for len(work) > 0 {
+		n := work[len(work)-1]
+		work = work[:len(work)-1]
+		k := n.kids.Load()
+		if k == nil {
+			continue
+		}
+		want := o.rd.Children(*n.core(), nil)
+		if len(want) != len(k.slots) {
+			return compared, fmt.Sprintf("a node with %d children has %d slots", len(want), len(k.slots))
+		}
+		for i := range k.slots {
+			kid := k.slots[i].Load()
+			if kid == nil {
+				continue
+			}
+			compared++
+			if got := *kid.core(); got != want[i] || kid.parent != n || kid.owner != o {
+				return compared, fmt.Sprintf("child %d of a node at byte %d: have %+v, the core gives %+v", i, n.StartByte(), got, want[i])
+			}
+			work = append(work, kid)
+		}
+	}
+	return compared, ""
 }
 
 // CcoreTestEager builds an independent synthetic snapshot of t directly from its
@@ -572,7 +611,7 @@ func CcoreTestEager(t *Tree) *Tree {
 		for i, kv := range kidsVal {
 			kn := makeNode(kv, false)
 			kn.parent = cur.n
-			kn.value.Ordinal = uint32(i)
+			kn.val.Ordinal = uint32(i)
 			kn.owner.synthetic.childIndex = int32(i)
 			kids[i] = kn
 			f := FieldID(kv.Field)

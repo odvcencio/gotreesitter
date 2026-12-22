@@ -125,7 +125,7 @@ func TestOverlayRootEditMarksAtEndPlusLookahead(t *testing.T) {
 				t.Fatal("setup: parsed tree has no root owner")
 			}
 			owner := root.owner
-			st := owner.baseOverlayNodeState(owner.root.value, true)
+			st := owner.baseOverlayNodeState(owner.root.val, true)
 			if st == nil {
 				t.Fatal("setup: baseOverlayNodeState returned nil")
 			}
@@ -208,7 +208,7 @@ func TestOverlayRootNoopPointsDifferWithZeroLookahead(t *testing.T) {
 				t.Fatal("setup: parsed tree has no root owner")
 			}
 			owner := root.owner
-			st := owner.baseOverlayNodeState(owner.root.value, true)
+			st := owner.baseOverlayNodeState(owner.root.val, true)
 			if st == nil {
 				t.Fatal("setup: baseOverlayNodeState returned nil")
 			}
