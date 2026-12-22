@@ -31,9 +31,6 @@ versioning.
 ### Fixed
 
 - After `Tree.Release`, `Node.Parent` returns nil, as the other methods of a node do. It used to return the old parent.
-
-### Fixed
-
 - Token-source lexer tables for `c`, `cpp`, `java`, `go`, `lua`, and `generic` are now cached on each `*Language` instead of in process-global `sync.Map`s, so `PurgeEmbeddedLanguageCache()`, `UnloadEmbeddedLanguage()`, size-limit eviction, and idle-TTL eviction release them cleanly instead of leaking ~3.7 MiB (C), ~18.5 MiB (C++), or ~2.2 MiB (Java) per reload cycle.
 
 ## [1.0.0-rc.4] - 2026-12-22

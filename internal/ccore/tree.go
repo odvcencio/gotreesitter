@@ -352,6 +352,13 @@ func (t *Tree) EditInPlace(e Edit) bool {
 	}
 	defer c.afterParse() // a Release that failed TryLock while this held the lease is looked at again
 	defer c.lease.Unlock()
+	if c.ended.Load() {
+		return false
+	}
+	if c.cells.Load() == 0 {
+		c.endLocked()
+		return false
+	}
 	if c.hasPending() {
 		v := c.view()
 		v.drain()

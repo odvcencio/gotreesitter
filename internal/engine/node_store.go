@@ -73,10 +73,11 @@ func (l *blockList[T]) take(n, limit int) (values []T, place uint32) {
 		if int(l.last) >= len(blocks) {
 			grown := make([][]T, 2*len(blocks)+4)
 			copy(grown, blocks)
+			grown[l.last] = block
 			l.blocks.Store(&grown)
-			blocks = grown
+		} else {
+			blocks[l.last] = block
 		}
-		blocks[l.last] = block
 		l.spare, l.next = block, l.last<<placeBits
 	}
 	values, place = l.spare[:n:n], l.next
@@ -322,6 +323,9 @@ func (n *Node) child(i uint32, of childList) *Node {
 		n.kids[of].Store(at)
 	}
 	kids := s.kids.run(at)[1:]
+	if place := kids[i].Load(); place != 0 {
+		return s.nodes.at(place)
+	}
 	place := uint32(0)
 	if i == 0 || kids[i-1].Load() != 0 {
 		walk := o.walkLocked(s)

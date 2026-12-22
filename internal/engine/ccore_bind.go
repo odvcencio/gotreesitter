@@ -1636,13 +1636,17 @@ func (st *ccoreLanguageTables) get(lang *Language) (*ccore.Parser, error) {
 }
 
 func (st *ccoreLanguageTables) getForStream(lang *Language) (*ccore.Parser, error) {
+	checked, err := st.checkedTables(lang, true)
+	if err != nil {
+		return nil, err
+	}
 	if st.streamBase == nil {
 		return st.get(lang)
 	}
 	if cp, ok := st.streamPool.Get().(*ccore.Parser); ok {
 		return cp, nil
 	}
-	return st.newParser(st.streamChecked)
+	return st.newParser(checked)
 }
 
 // ccoreLimits are the limits of one request: the soft memory budget, the hard

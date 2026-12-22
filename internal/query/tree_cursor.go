@@ -111,7 +111,11 @@ var _ TreeCursor[NodeRef] = (*ccoreTreeCursor)(nil)
 // reset is C ts_tree_cursor_init / ts_tree_cursor_reset (C/tree_cursor.c:168-186).
 func (tc *ccoreTreeCursor) reset(reader ccore.NodeReader, lang *Language, node ccore.Node) {
 	tc.walk.Reset(reader, node)
-	tc.reader, tc.lang, tc.rootMask, tc.backOn = reader, lang, node.Mask, false
+	if tc.backOn {
+		tc.back.Clear(cursorMaxRetainedLevels, 0)
+		tc.backOn = false
+	}
+	tc.reader, tc.lang, tc.rootMask = reader, lang, node.Mask
 	tc.public = nil
 	if lang != nil {
 		lang.ensureInit()
