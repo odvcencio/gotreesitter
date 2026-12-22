@@ -21,6 +21,7 @@ type cursorFrame struct {
 	value    ccore.Node
 	exposed  *Node
 	children []ccore.Node
+	steps    uint32 // sibling steps among the children that did not need the list
 }
 
 // TreeCursor provides stateful, O(1) amortized tree navigation.
@@ -85,6 +86,7 @@ func (c *TreeCursor) pushFrame(val ccore.Node, exposed *Node) {
 		f := &c.stack[idx]
 		f.value = val
 		f.exposed = exposed
+		f.steps = 0
 		if f.children != nil {
 			if cap(f.children) > maxCursorRetainedChildrenCap {
 				f.children = nil
@@ -113,6 +115,7 @@ func (c *TreeCursor) setTopFrame(val ccore.Node, exposed *Node) {
 	f := &c.stack[len(c.stack)-1]
 	f.value = val
 	f.exposed = exposed
+	f.steps = 0
 	if f.children != nil {
 		if cap(f.children) > maxCursorRetainedChildrenCap {
 			f.children = nil
@@ -133,6 +136,21 @@ func (c *TreeCursor) ensureChildren(o *treeOwner, frame *cursorFrame) []ccore.No
 		frame.children = o.rd.Children(frame.value, frame.children[:0])
 	}
 	return frame.children
+}
+
+// siblingAt returns the child at ord of the node that parent is on. A cursor that goes over
+// a long list needs all of it, and one that looks at a few siblings does not. So the first
+// steps look up one child each, up to a small part of the time that reading the list takes.
+func (c *TreeCursor) siblingAt(o *treeOwner, parent *cursorFrame, ord uint32) (ccore.Node, bool) {
+	if len(parent.children) == 0 && parent.steps < o.rd.ChildCount(parent.value)/cursorEagerChildrenThreshold {
+		parent.steps++
+		return o.rd.Child(parent.value, ord)
+	}
+	kids := c.ensureChildren(o, parent)
+	if uint64(ord) >= uint64(len(kids)) {
+		return ccore.Node{}, false
+	}
+	return kids[ord], true
 }
 
 // CurrentNode returns the node the cursor is currently pointing to.
@@ -272,14 +290,11 @@ func (c *TreeCursor) GotoNextSibling() bool {
 		return false
 	}
 	if o := c.coreOwner(); o != nil {
-		parent := &c.stack[len(c.stack)-2]
-		next := int(c.stack[len(c.stack)-1].value.Ordinal) + 1
-		kids := c.ensureChildren(o, parent)
-		if next >= len(kids) {
-			return false
+		next, ok := c.siblingAt(o, &c.stack[len(c.stack)-2], c.stack[len(c.stack)-1].value.Ordinal+1)
+		if ok {
+			c.setTopFrame(next, nil)
 		}
-		c.setTopFrame(kids[next], nil)
-		return true
+		return ok
 	}
 	parentNode := c.stack[len(c.stack)-2].exposed
 	if parentNode == nil || parentNode.owner == nil || parentNode.owner.synthetic == nil {
@@ -306,14 +321,11 @@ func (c *TreeCursor) GotoPrevSibling() bool {
 		if curOrd == 0 {
 			return false
 		}
-		parent := &c.stack[len(c.stack)-2]
-		prev := int(curOrd) - 1
-		kids := c.ensureChildren(o, parent)
-		if prev >= len(kids) {
-			return false
+		prev, ok := c.siblingAt(o, &c.stack[len(c.stack)-2], curOrd-1)
+		if ok {
+			c.setTopFrame(prev, nil)
 		}
-		c.setTopFrame(kids[prev], nil)
-		return true
+		return ok
 	}
 	parentNode := c.stack[len(c.stack)-2].exposed
 	if parentNode == nil || parentNode.owner == nil || parentNode.owner.synthetic == nil {
@@ -573,16 +585,16 @@ func (c *TreeCursor) GotoNextNamedSibling() bool {
 		return false
 	}
 	if o := c.coreOwner(); o != nil {
-		parent := &c.stack[len(c.stack)-2]
-		start := int(c.stack[len(c.stack)-1].value.Ordinal) + 1
-		kids := c.ensureChildren(o, parent)
-		for i := start; i < len(kids); i++ {
-			if o.rd.Named(kids[i]) {
-				c.setTopFrame(kids[i], nil)
+		for ord := c.stack[len(c.stack)-1].value.Ordinal + 1; ; ord++ {
+			next, ok := c.siblingAt(o, &c.stack[len(c.stack)-2], ord)
+			if !ok {
+				return false
+			}
+			if o.rd.Named(next) {
+				c.setTopFrame(next, nil)
 				return true
 			}
 		}
-		return false
 	}
 	parentNode := c.stack[len(c.stack)-2].exposed
 	if parentNode == nil {
@@ -607,16 +619,10 @@ func (c *TreeCursor) GotoPrevNamedSibling() bool {
 		return false
 	}
 	if o := c.coreOwner(); o != nil {
-		curOrd := c.stack[len(c.stack)-1].value.Ordinal
-		if curOrd == 0 {
-			return false
-		}
-		parent := &c.stack[len(c.stack)-2]
-		kids := c.ensureChildren(o, parent)
-		start := min(int(curOrd)-1, len(kids)-1)
-		for i := start; i >= 0; i-- {
-			if o.rd.Named(kids[i]) {
-				c.setTopFrame(kids[i], nil)
+		for ord := c.stack[len(c.stack)-1].value.Ordinal; ord > 0; ord-- {
+			prev, ok := c.siblingAt(o, &c.stack[len(c.stack)-2], ord-1)
+			if ok && o.rd.Named(prev) {
+				c.setTopFrame(prev, nil)
 				return true
 			}
 		}
@@ -965,7 +971,7 @@ func (c *TreeCursor) Reset(node *Node) {
 	c.stack = c.stack[:1]
 	f := &c.stack[0]
 	f.exposed = node
-	f.value = cursorRootValue(node)
+	f.value, f.steps = cursorRootValue(node), 0
 	if f.children != nil {
 		if cap(f.children) > maxCursorRetainedChildrenCap {
 			f.children = nil

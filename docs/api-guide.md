@@ -141,7 +141,12 @@ node := tree.NamedNodeAtByte(offset)
 ```
 
 The helpers return the smallest matching descendant and handle exact end-byte
-boundaries, so callers do not need to hand-roll a tree walk.
+boundaries, so callers do not need to hand-roll a tree walk. Their cost depends
+on the depth of the tree and not on the number of siblings.
+
+`DescendantForByteRange`, `DescendantForPointRange` and their named variants
+return the node that C's functions of the same name return. For an empty range
+that can be a larger node than `NodeAtByte` gives.
 
 ## Code-understanding helpers (moved to canopy)
 
@@ -673,7 +678,7 @@ canonical UTF-8 byte offsets. Use `DescendantForUTF16Range`, or convert with
 
 ## Tree cursor
 
-`TreeCursor` maintains an explicit `(node, childIndex)` frame stack. Parent, child, and sibling movement run in amortized O(1). The cursor builds each parent's child list once and allocates no public `*Node` until `CurrentNode` is called. Reuse one cursor with `Reset` or `ResetTree` to keep a traversal free of allocations.
+`TreeCursor` maintains an explicit `(node, childIndex)` frame stack. Parent, child, and sibling movement run in amortized O(1). The cursor builds a parent's child list once, when it goes over many of the children, and allocates no public `*Node` until `CurrentNode` is called. Reuse one cursor with `Reset` or `ResetTree` to keep a traversal free of allocations.
 
 ```go
 c := gotreesitter.NewTreeCursorFromTree(tree)
