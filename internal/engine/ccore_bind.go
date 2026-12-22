@@ -4878,8 +4878,8 @@ func (o *treeOwner) highlightMatches(
 	lang *Language,
 	source []byte,
 	cur *query.Cursor,
+	span highlightSpan,
 	tiers *highlightTiers,
-	patternBase int,
 ) (*query.Cursor, bool) {
 	if !o.canUseDirectCore() || o.lang != lang || root == nil || root.core().H == 0 {
 		return cur, false
@@ -4892,6 +4892,7 @@ func (o *treeOwner) highlightMatches(
 	if cur == nil {
 		cur = query.NewCursor()
 	}
+	cur.SetByteRange(span.start, span.end)
 	cur.Exec(cq, o.rd, startVal)
 
 	priorities := highlightPatternPriorities(q)
@@ -4934,7 +4935,7 @@ func (o *treeOwner) highlightMatches(
 					StartByte:    c.StartByte,
 					EndByte:      c.EndByte,
 					Capture:      name,
-					PatternIndex: patternBase + pi,
+					PatternIndex: pi,
 				})
 			}
 			continue
@@ -4960,7 +4961,7 @@ func (o *treeOwner) highlightMatches(
 				StartByte:    startByte,
 				EndByte:      endByte,
 				Capture:      c.CaptureName,
-				PatternIndex: patternBase + pi,
+				PatternIndex: pi,
 			})
 		}
 	}
@@ -5329,7 +5330,7 @@ func (c *QueryCursor) initCore() bool {
 
 	if o := c.coreOwner; o != nil && o.canUseDirectCore() && o.lang == c.lang && c.coreStartNode.core().H != 0 {
 		startVal := *c.coreStartNode.core()
-		cur := query.NewCursor()
+		cur := acquireCoreQueryCursor()
 		if c.hasByteRange {
 			cur.SetByteRangeExact(c.startByte, c.endByte)
 		}
@@ -5398,6 +5399,14 @@ func (c *QueryCursor) initCore() bool {
 	return true
 }
 
+// endCore gives the core cursor back after its last match, so that the next query need not
+// make its buffers again. The matches that were returned do not depend on it.
+func (c *QueryCursor) endCore() {
+	cur := c.coreCursor
+	c.coreCursor, c.coreNodes = nil, captureNodes{}
+	releaseCoreQueryCursor(cur)
+}
+
 func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 	if c.coreNodeCursor != nil {
 		return c.nextMatchCoreNode()
@@ -5419,6 +5428,7 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 				c.didExceedMatchLim = true
 			}
 			c.done = true
+			c.endCore()
 			return QueryMatch{}, false
 		}
 		pi := int(nm.PatternIndex)
@@ -5542,6 +5552,7 @@ func (c *QueryCursor) nextCaptureCore() (QueryCapture, uint32, bool, bool) {
 				c.didExceedMatchLim = true
 			}
 			c.done = true
+			c.endCore()
 			return QueryCapture{}, 0, false, false
 		}
 		pi := int(nm.PatternIndex)

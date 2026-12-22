@@ -141,7 +141,12 @@ node := tree.NamedNodeAtByte(offset)
 ```
 
 The helpers return the smallest matching descendant and handle exact end-byte
-boundaries, so callers do not need to hand-roll a tree walk.
+boundaries, so callers do not need to hand-roll a tree walk. Their cost depends
+on the depth of the tree and not on the number of siblings.
+
+`DescendantForByteRange`, `DescendantForPointRange` and their named variants
+return the node that C's functions of the same name return. For an empty range
+that can be a larger node than `NodeAtByte` gives.
 
 ## Code-understanding helpers (moved to canopy)
 
@@ -673,7 +678,7 @@ canonical UTF-8 byte offsets. Use `DescendantForUTF16Range`, or convert with
 
 ## Tree cursor
 
-`TreeCursor` maintains an explicit `(node, childIndex)` frame stack. Parent, child, and sibling movement run in amortized O(1). The cursor builds each parent's child list once and allocates no public `*Node` until `CurrentNode` is called. Reuse one cursor with `Reset` or `ResetTree` to keep a traversal free of allocations.
+`TreeCursor` maintains an explicit `(node, childIndex)` frame stack. Parent, child, and sibling movement run in amortized O(1). The cursor builds a parent's child list once, when it goes over many of the children, and allocates no public `*Node` until `CurrentNode` is called. Reuse one cursor with `Reset` or `ResetTree` to keep a traversal free of allocations.
 
 ```go
 c := gotreesitter.NewTreeCursorFromTree(tree)
@@ -711,6 +716,19 @@ import golang "github.com/odvcencio/gotreesitter/grammars/go"
 hl, _ := gotreesitter.NewHighlighter(golang.Language(), golang.HighlightQuery())
 tg, _ := gotreesitter.NewTagger(golang.Language(), golang.TagsQuery())
 ```
+
+An editor shows a small part of a file at a time. Keep the tree, and ask for the highlights of that part:
+
+```go
+parser := gotreesitter.NewParser(lang)
+tree, err := parser.Parse(src)
+if err != nil {
+    return err
+}
+visible := hl.HighlightTreeRange(tree, firstByte, endByte)
+```
+
+`HighlightTreeRange` returns what `Highlight` returns for the whole source, cut at both ends of the range. The query goes only through the nodes that touch the range, and only the injected documents that touch it are parsed, so the time depends on the size of the range and not on the size of the file. After an edit, update the tree as [Incremental reparsing](#incremental-reparsing) shows and ask again. `HighlightTreeRangeUTF16` takes and returns offsets in UTF-16 code units.
 
 `Highlight` returns a range only for a capture that names a color. It never returns query bookkeeping, but the names it does return come from each query, so keep a fallback style for names your theme does not know (for example `embedded`). It leaves out these captures, and predicates and directives still read them:
 

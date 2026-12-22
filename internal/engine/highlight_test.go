@@ -972,7 +972,7 @@ func TestHighlighterCapturePolicyOverlay(t *testing.T) {
 		if tiers.empty() {
 			t.Fatal("tiers with ranges are empty")
 		}
-		if got := withoutHighlightResets(tiers.resolve(nil)); got != nil {
+		if got := visibleHighlights(tiers.resolve(nil), wholeDocument); got != nil {
 			t.Fatalf("got %v, want nil", got)
 		}
 	})
@@ -1066,7 +1066,7 @@ func TestHighlighterCapturePolicyPainter(t *testing.T) {
 		base = tiers.base[:0]
 		resolved := tiers.resolve(scratch[:0])
 		scratch = resolved[:0]
-		got := withoutHighlightResets(resolved)
+		got := visibleHighlights(resolved, wholeDocument)
 		if gotText, wantText := formatHighlightRanges(got), formatHighlightRanges(want); gotText != wantText {
 			t.Fatalf("round %d\nadded: %+v\ngot  %s\nwant %s", round, added, gotText, wantText)
 		}

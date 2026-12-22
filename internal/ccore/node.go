@@ -24,6 +24,7 @@ package ccore
 // The functions port C/node.c: ts_node_child (:593) and ts_node_named_child
 // (:597) through ts_node__child (:139), the child iterator (:57, :80),
 // ts_node__is_relevant (:109), ts_node__relevant_child_count (:123),
+// ts_node__descendant_for_byte_range (:353) and _for_point_range (:399),
 // ts_node_field_name_for_child (:689) and ts_node_field_name_for_named_child
 // (:731) with ts_node__field_name_from_language (:673).
 
@@ -422,6 +423,52 @@ func (r NodeReader) childQ(self Node, target uint32, anon bool) (Node, bool, boo
 		if !descended {
 			return Node{}, false, quirk
 		}
+	}
+}
+
+// Descend goes from n into the child that side gives 0, from there into the next one, and
+// so on, through hidden nodes as well (C ts_node__descendant_for_byte_range, C/node.c:353,
+// and ts_node__descendant_for_point_range, :399). Of the children in order, side gives those
+// before the one to go into a negative number, and a positive number to one that is after the
+// place where it would be. Descend appends to path the visible nodes that it goes through, as
+// Child gives them, and ends with the last relevant one, which C returns. If there is none it
+// appends nothing, and C returns n.
+func (r NodeReader) Descend(n Node, anon bool, side func(start, end Length) int, path []Node) []Node {
+	relevant := len(path)
+	var in Inherited
+	var vis uint32
+	for {
+		it := r.iterate(n)
+		var child Node
+		for {
+			if !it.next(&child) {
+				return path[:relevant]
+			}
+			where := side(child.Start, it.pos)
+			if where > 0 {
+				return path[:relevant]
+			}
+			if where == 0 {
+				break
+			}
+			if r.relevant(&child, true) {
+				vis++
+			} else {
+				vis += r.S.VisibleChildCount(child.H)
+			}
+		}
+		if r.relevant(&child, true) {
+			child.Ordinal = vis
+			r.SetInherited(&child, in, it.prod, int(it.structural)-1)
+			path = append(path, child)
+			if anon || r.relevant(&child, false) {
+				relevant = len(path)
+			}
+			in, vis = Inherited{}, 0
+		} else {
+			in = r.PassHidden(in, it.prod, int(it.structural)-1, child.H)
+		}
+		n = child
 	}
 }
 

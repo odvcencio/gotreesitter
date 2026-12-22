@@ -183,13 +183,15 @@ func (n *Node) Children() []*Node {
 	return sliceCast[*engine.Node, *Node](r0)
 }
 
-// DescendantForByteRange returns the smallest descendant covering [startByte, endByte].
+// DescendantForByteRange returns the smallest descendant covering [startByte, endByte], as
+// C's ts_node_descendant_for_byte_range does. For an empty range that can be a larger node
+// than the one NodeAtByte returns.
 func (n *Node) DescendantForByteRange(startByte uint32, endByte uint32) *Node {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).DescendantForByteRange(startByte, endByte)
 	return (*Node)(unsafe.Pointer(r0))
 }
 
-// DescendantForPointRange returns the smallest descendant covering [startPoint, endPoint].
+// DescendantForPointRange is like DescendantForByteRange for the range [startPoint, endPoint].
 func (n *Node) DescendantForPointRange(startPoint Point, endPoint Point) *Node {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).DescendantForPointRange(valueCast[Point, engine.Point](startPoint), valueCast[Point, engine.Point](endPoint))
 	return (*Node)(unsafe.Pointer(r0))
@@ -277,13 +279,13 @@ func (n *Node) NamedChildCount() int {
 	return r0
 }
 
-// NamedDescendantForByteRange returns the smallest named descendant covering [startByte, endByte].
+// NamedDescendantForByteRange is like DescendantForByteRange for named nodes.
 func (n *Node) NamedDescendantForByteRange(startByte uint32, endByte uint32) *Node {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).NamedDescendantForByteRange(startByte, endByte)
 	return (*Node)(unsafe.Pointer(r0))
 }
 
-// NamedDescendantForPointRange returns the smallest named descendant covering [startPoint, endPoint].
+// NamedDescendantForPointRange is like DescendantForPointRange for named nodes.
 func (n *Node) NamedDescendantForPointRange(startPoint Point, endPoint Point) *Node {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).NamedDescendantForPointRange(valueCast[Point, engine.Point](startPoint), valueCast[Point, engine.Point](endPoint))
 	return (*Node)(unsafe.Pointer(r0))

@@ -190,3 +190,16 @@ func TestFreshParseCountsANodeTheTreeReachesTwice(t *testing.T) {
 		t.Error("the store did not end")
 	}
 }
+
+// A store has a page of each kind that it uses, so this is what the smallest tree costs.
+func TestSmallTreeHoldsSmallPages(t *testing.T) {
+	g := goldenNamed(t, "json-object")
+	tree, stop := mustParser(t, ccore.Config{Tables: g.Tables}).Parse(g.Src)
+	if tree == nil {
+		t.Fatal(stop)
+	}
+	defer tree.Release()
+	if got := tree.PageBytes(); got > 112<<10 {
+		t.Errorf("the tree of %d bytes of source holds %d KB of pages, want at most 112", len(g.Src), got>>10)
+	}
+}

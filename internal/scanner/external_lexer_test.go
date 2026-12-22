@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"math/rand/v2"
 	"reflect"
 	"testing"
 	"time"
@@ -815,5 +816,108 @@ func TestLexerAdvanceLineContentZeroWidthRangeCursorTerminates(t *testing.T) {
 				t.Fatalf("pos after AdvanceLineContent = %d, want %d", l.pos, tc.wantPos)
 			}
 		})
+	}
+}
+
+// The lexer keeps the character at its position, as C does. After every operation, what it
+// says about that character must be what the source and the included ranges say.
+func TestLexerKeepsTheCharacterAtItsPosition(t *testing.T) {
+	pieces := []string{"a", "b", " ", "  ", "\n", "\r\n", "\t", "é", "€", "😀", "\x00", "\xff", "\xe2\x82", "\xef\xbb\xbf"}
+	rng := rand.New(rand.NewPCG(1, 2))
+	seen := map[string]int{}
+	for round := range 4000 {
+		var src []byte
+		var starts []uint32 // where characters begin
+		for range rng.IntN(12) {
+			starts = append(starts, uint32(len(src)))
+			src = append(src, pieces[rng.IntN(len(pieces))]...)
+		}
+		pointAt := func(pos uint32) (p Point) {
+			for _, b := range src[:pos] {
+				if p.Column++; b == '\n' {
+					p.Row, p.Column = p.Row+1, 0
+				}
+			}
+			return p
+		}
+		start := uint32(0)
+		if len(starts) > 0 {
+			start = starts[rng.IntN(len(starts))]
+		}
+		var ranges []testRange
+		if len(starts) > 3 && round%2 == 1 {
+			a, b := starts[1], starts[2]
+			c := starts[len(starts)-1]
+			ranges = []testRange{{0, a, Point{}, pointAt(a)}, {b, c, pointAt(b), pointAt(c)}}
+			start = []uint32{0, b, c}[rng.IntN(3)] // c: at the end of the last range
+		}
+		l := &Lexer{}
+		resetAt := func(pos uint32, p Point) {
+			if ranges == nil {
+				l.Reset(src, int(pos), p.Row, p.Column)
+				return
+			}
+			l.ResetIncluded(src, int(pos), p.Row, p.Column, newFakeRangeCursor(src, ranges))
+		}
+		reset := func(pos uint32) { resetAt(pos, pointAt(pos)) }
+		reset(start)
+		var done []string
+		for step := range 14 {
+			if step > 0 {
+				skip := rng.IntN(2) == 0
+				op := []string{"Advance", "Advance", "AdvanceSpaces", "AdvanceUntilNewline", "AdvanceLineContent", "MarkEnd", "Column", "Reset", "Reset inside a character", "ClearSource"}[rng.IntN(10)]
+				switch op {
+				case "Advance":
+					l.Advance(skip)
+				case "AdvanceSpaces":
+					l.AdvanceSpaces(skip)
+				case "AdvanceUntilNewline":
+					l.AdvanceUntilNewline(skip)
+				case "AdvanceLineContent":
+					l.AdvanceLineContent(skip)
+				case "MarkEnd":
+					l.MarkEnd()
+				case "Column":
+					l.Column()
+				case "Reset":
+					reset(start)
+				case "Reset inside a character": // Column then moves to the character's end
+					if len(src) > 0 {
+						pos := uint32(rng.IntN(len(src)))
+						resetAt(pos, Point{Column: pos})
+						l.Column()
+					}
+				case "ClearSource":
+					l.ClearSource()
+					if got := l.Lookahead(); got != 0 || !l.EOF() || !l.AtEOF() || l.CLookahead() != 0 {
+						t.Fatalf("a cleared lexer has the character %U, at the end: %t", got, l.EOF())
+					}
+					reset(start)
+				}
+				done = append(done, op)
+				seen[op]++
+			}
+			pos := l.Snapshot().Pos
+			end := pos >= len(src) || ranges != nil && uint32(pos) >= ranges[len(ranges)-1].endByte
+			var want, wantC rune
+			frontier := uint32(pos) + 1
+			if !end {
+				r, size := utf8.DecodeRune(src[pos:])
+				want, wantC = r, r
+				if r == utf8.RuneError && size == 1 {
+					wantC, frontier = -1, frontier+4
+				}
+				seen["character"]++
+			}
+			if l.Lookahead() != want || l.CLookahead() != wantC || l.EOF() != end || l.AtEOF() != end || l.LookaheadEndByte() != frontier {
+				t.Fatalf("source %q, ranges %v, start %d, after %q at byte %d: character %U (C: %d), at the end %t, read to %d; want %U (C: %d), %t, %d",
+					src, ranges, start, done, pos, l.Lookahead(), l.CLookahead(), l.EOF(), l.LookaheadEndByte(), want, wantC, end, frontier)
+			}
+		}
+	}
+	for _, op := range []string{"Advance", "AdvanceSpaces", "AdvanceUntilNewline", "AdvanceLineContent", "Column", "Reset", "Reset inside a character", "ClearSource", "character"} {
+		if seen[op] < 1000 {
+			t.Errorf("%s ran %d times: too few to say anything", op, seen[op])
+		}
 	}
 }
