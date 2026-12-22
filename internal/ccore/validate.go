@@ -43,13 +43,40 @@ const maxInlineSymbol = 255
 // 65,534.
 const maxSymbols = 65534
 
+// CheckTables checks the tables of c. The config that it returns remembers the answer, so
+// that NewParser does not read those tables again: a language is checked once, and a parser
+// for it is made whenever the pool of the caller is empty. The tables must stay as they are.
+func (c Config) CheckTables() (Config, error) {
+	c.checked = nil
+	if c.Tables == nil {
+		return c, ErrNoTables
+	}
+	if err := c.Tables.validate(); err != nil {
+		return c, err
+	}
+	c.checked = c.Tables
+	return c, nil
+}
+
 // validate checks the configuration once. The parse loop reads the tables
 // without further checks of these facts. It changes nothing.
 func (c Config) validate() error {
-	t := c.Tables
-	if t == nil {
+	if c.Tables == nil {
 		return ErrNoTables
 	}
+	if c.checked != c.Tables {
+		if err := c.Tables.validate(); err != nil {
+			return err
+		}
+	}
+	if n := len(c.Tables.ExternalSymbols); n != 0 && c.Scanner == nil {
+		return fmt.Errorf("%w (%d external symbols)", ErrScannerMissing, n)
+	}
+	return nil
+}
+
+// validate checks everything that the tables say on their own.
+func (t *Tables) validate() error {
 	if t.InitialState != 1 {
 		// C tables start in state 1; state 0 is the error state. A hand-built
 		// table with initial state 0 would start in state 1 anyway.
@@ -106,9 +133,6 @@ func (c Config) validate() error {
 	}
 	if err := t.validateGotos(); err != nil {
 		return err
-	}
-	if len(t.ExternalSymbols) != 0 && c.Scanner == nil {
-		return fmt.Errorf("%w (%d external symbols)", ErrScannerMissing, len(t.ExternalSymbols))
 	}
 	// The scanner port reads the valid-symbol row of an external lex state by
 	// external token index (scanner.go passes rows[ExternalLexState]); a row

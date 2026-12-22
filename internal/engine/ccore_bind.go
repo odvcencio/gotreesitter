@@ -49,9 +49,11 @@ type ccoreLanguageTables struct {
 	err               error
 	bindOnce          sync.Once
 	bindErr           error
+	checked           ccore.Config // base and nodes; each parser gets its scanner for itself
 	streamBase        *ccore.Tables
 	streamPool        sync.Pool
 	streamBindErr     error
+	streamChecked     ccore.Config // the same for a token source: with streamBase, if there is one
 	scannerValidated  atomic.Bool
 	rootOnly          []string
 	pool              sync.Pool
@@ -635,18 +637,17 @@ func ccoreNodeTablesForLocked(lang *Language, c *ccoreLanguageTables) *ccore.Nod
 	return t
 }
 
-// ccoreBuildConfig constructs a ccore.Config with a fresh per-parser scanner
-// hook. When tables declare external symbols without an attached scanner, it
-// installs ccoreNoopScannerHook matching C tree-sitter (C/parser.c:653).
-func ccoreBuildConfig(tables *ccore.Tables, nodes *ccore.NodeTables, scanner ExternalScanner) (ccore.Config, error) {
-	cfg := ccore.Config{Tables: tables, Nodes: nodes}
+// ccoreWithScanner returns cfg with a fresh per-parser scanner hook. When its
+// tables declare external symbols without an attached scanner, it installs
+// ccoreNoopScannerHook matching C tree-sitter (C/parser.c:653).
+func ccoreWithScanner(cfg ccore.Config, scanner ExternalScanner) (ccore.Config, error) {
 	if scanner != nil {
 		sc, err := newCcoreExtScanner(scanner)
 		if err != nil {
 			return ccore.Config{}, err
 		}
 		cfg.Scanner = sc.hook()
-	} else if tables != nil && len(tables.ExternalSymbols) > 0 {
+	} else if cfg.Tables != nil && len(cfg.Tables.ExternalSymbols) > 0 {
 		cfg.Scanner = ccoreNoopScannerHook()
 	}
 	return cfg, nil
@@ -664,7 +665,7 @@ func ccoreConfig(lang *Language) (ccore.Config, error) {
 	if reason != "" {
 		return ccore.Config{}, errors.New(reason)
 	}
-	return ccoreBuildConfig(tables, nodes, scanner)
+	return ccoreWithScanner(ccore.Config{Tables: tables, Nodes: nodes}, scanner)
 }
 
 // ccoreBindConfig is bind.Adapter.Config.
@@ -1544,82 +1545,71 @@ func (st *ccoreLanguageTables) validateTables(lang *Language) {
 		st.bindErr = errCcoreBindNotReady
 		st.streamBindErr = errCcoreBindNotReady
 		nodes := ccoreNodeTablesForBinding(lang, st)
-		cfg := ccore.Config{Tables: st.base, Nodes: nodes}
-		if len(st.base.ExternalSymbols) > 0 {
-			cfg.Scanner = ccoreNoopScannerHook()
-		}
-		cp, err := ccore.NewParser(cfg)
+		checked, err := ccore.Config{Tables: st.base, Nodes: nodes}.CheckTables()
 		if err == nil {
-			st.bindErr = nil
-			st.streamBindErr = nil
-			if st.scanner == nil {
-				st.pool.Put(cp)
-			}
+			st.checked, st.bindErr = checked, nil
+			st.streamChecked, st.streamBindErr = checked, nil
 			return
 		}
 		st.bindErr = err
 		st.streamBindErr = err
-		if !errors.Is(err, ccore.ErrNoLexAutomaton) && !errors.Is(err, ccore.ErrLexModesShort) && !errors.Is(err, ccore.ErrScannerMissing) {
+		if !errors.Is(err, ccore.ErrNoLexAutomaton) && !errors.Is(err, ccore.ErrLexModesShort) {
 			return
 		}
 		sb := buildCcoreStreamFallbackTables(st.base, st.scanner == nil)
 		if sb == nil {
 			return
 		}
-		scfg := ccore.Config{Tables: sb, Nodes: nodes}
-		if len(sb.ExternalSymbols) > 0 {
-			scfg.Scanner = ccoreNoopScannerHook()
-		}
-		if scp, serr := ccore.NewParser(scfg); serr == nil {
+		if checked, err := (ccore.Config{Tables: sb, Nodes: nodes}).CheckTables(); err == nil {
 			st.streamBase = sb
-			st.streamBindErr = nil
-			if st.scanner == nil {
-				st.streamPool.Put(scp)
-			}
+			st.streamChecked, st.streamBindErr = checked, nil
 		}
 	})
 }
 
-// probeScanner runs the one-time user scanner probe outside bindOnce.Do with
-// panic recovery so a panicking Create/Destroy callback never escapes public
-// parse entry points (including pre-reparse unchanged checks and table-v1
-// classification) or poisons table initialization.
-func (st *ccoreLanguageTables) probeScanner(lang *Language, tables *ccore.Tables) (cp *ccore.Parser, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			cp = nil
-			err = fmt.Errorf("%w: %v", errCcoreScannerProbe, r)
-		}
-	}()
-	cfg, err := ccoreBuildConfig(tables, ccoreNodeTablesForBinding(lang, st), st.scanner)
+// checkedTables returns the configuration of the language without its scanner, or says why
+// the core cannot serve the language.
+func (st *ccoreLanguageTables) checkedTables(lang *Language, forStream bool) (ccore.Config, error) {
+	st.validateTables(lang)
+	if forStream {
+		return st.streamChecked, st.streamBindErr
+	}
+	return st.checked, st.bindErr
+}
+
+// newParser makes a core parser with a scanner hook of its own.
+func (st *ccoreLanguageTables) newParser(checked ccore.Config) (*ccore.Parser, error) {
+	cfg, err := ccoreWithScanner(checked, st.scanner)
 	if err != nil {
 		return nil, err
 	}
 	return ccore.NewParser(cfg)
 }
 
+// probeScanner runs the one-time user scanner probe outside bindOnce.Do with
+// panic recovery so a panicking Create/Destroy callback never escapes public
+// parse entry points (including pre-reparse unchanged checks and table-v1
+// classification) or poisons table initialization.
+func (st *ccoreLanguageTables) probeScanner(checked ccore.Config) (cp *ccore.Parser, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			cp = nil
+			err = fmt.Errorf("%w: %v", errCcoreScannerProbe, r)
+		}
+	}()
+	return st.newParser(checked)
+}
+
 // checkBind validates immutable tables once per language binding and probes
 // user external scanners outside bindOnce.Do so panics or synchronous re-entry
 // in scanner callbacks never poison or deadlock table initialization.
 func (st *ccoreLanguageTables) checkBind(lang *Language, forStream bool) error {
-	st.validateTables(lang)
-	var tables *ccore.Tables
-	if forStream {
-		if st.streamBindErr != nil {
-			return st.streamBindErr
-		}
-		tables = st.streamBase
-		if tables == nil {
-			tables = st.base
-		}
-	} else {
-		if st.bindErr != nil {
-			return st.bindErr
-		}
-		tables = st.base
+	checked, err := st.checkedTables(lang, forStream)
+	if err != nil {
+		return err
 	}
 	if st.scanner != nil && !st.scannerValidated.Load() {
-		cp, err := st.probeScanner(lang, tables)
+		cp, err := st.probeScanner(checked)
 		if err != nil {
 			return err
 		}
@@ -1633,18 +1623,18 @@ func (st *ccoreLanguageTables) checkBind(lang *Language, forStream bool) error {
 	return nil
 }
 
-// ccoreParser takes a core parser of the language from its pool. Each public
+// get takes a core parser of the language from its pool. Each public
 // Parser that runs gets a parser (and a scanner hook) of its own: a parser is
 // out of the pool while it parses.
 func (st *ccoreLanguageTables) get(lang *Language) (*ccore.Parser, error) {
 	if cp, ok := st.pool.Get().(*ccore.Parser); ok {
 		return cp, nil
 	}
-	cfg, err := ccoreBuildConfig(st.base, ccoreNodeTablesForBinding(lang, st), st.scanner)
+	checked, err := st.checkedTables(lang, false)
 	if err != nil {
 		return nil, err
 	}
-	return ccore.NewParser(cfg)
+	return st.newParser(checked)
 }
 
 func (st *ccoreLanguageTables) getForStream(lang *Language) (*ccore.Parser, error) {
@@ -1654,11 +1644,7 @@ func (st *ccoreLanguageTables) getForStream(lang *Language) (*ccore.Parser, erro
 	if cp, ok := st.streamPool.Get().(*ccore.Parser); ok {
 		return cp, nil
 	}
-	cfg, err := ccoreBuildConfig(st.streamBase, ccoreNodeTablesForBinding(lang, st), st.scanner)
-	if err != nil {
-		return nil, err
-	}
-	return ccore.NewParser(cfg)
+	return st.newParser(st.streamChecked)
 }
 
 // ccoreLimits are the limits of one request: the soft memory budget, the hard
