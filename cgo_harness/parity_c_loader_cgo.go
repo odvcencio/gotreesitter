@@ -74,6 +74,7 @@ type parityCRef struct {
 	raw        unsafe.Pointer // the TSLanguage the shared object returned
 	handle     unsafe.Pointer
 	soPath     string
+	symbol     string // the function in soPath that returns the TSLanguage
 	freshProof *COracleFreshSourceProof
 }
 
@@ -1727,7 +1728,24 @@ func loadParitySharedLanguage(soPath, symbol string) (*parityCRef, error) {
 		raw:    unsafe.Pointer(langPtr),
 		handle: handle,
 		soPath: soPath,
+		symbol: symbol,
 	}, nil
+}
+
+// cOracleGrammarLibrary returns the shared object that holds a C oracle grammar
+// and the function in it that returns the TSLanguage, for a program that loads
+// the same grammar outside this process.
+func cOracleGrammarLibrary(name string) (path, symbol string, err error) {
+	if _, err := COracleLanguage(name); err != nil {
+		return "", "", err
+	}
+	parityCRefState.mu.Lock()
+	defer parityCRefState.mu.Unlock()
+	ref := parityCRefState.refs[name]
+	if ref == nil {
+		return "", "", fmt.Errorf("C oracle %q has no loaded reference", name)
+	}
+	return ref.soPath, ref.symbol, nil
 }
 
 // cOracleRawLanguage returns the TSLanguage pointer of a loaded C oracle

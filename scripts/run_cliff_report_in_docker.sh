@@ -14,6 +14,8 @@ set -uo pipefail
 # Two files in harness_out/cliffs tell the workflow whether the run is whole:
 #   expected.txt          the fixtures this run measures, one per line
 #   fixture-table.FAILED  the output of TestCliffFixtureTable, only when it failed
+# A third file, summary.md, is for people: a table that puts gotreesitter next to
+# the CGo binding and plain C for each fixture.
 #
 # Use --self-test to verify that zero-match, skipped (including child subtests),
 # and failing go test outputs fail closed.
@@ -96,7 +98,7 @@ fi
 cd /workspace || exit 1
 mkdir -p harness_out/cliffs
 # Each file describes one run, so drop the last run's copies.
-rm -f harness_out/cliffs/expected.txt harness_out/cliffs/fixture-table.FAILED
+rm -f harness_out/cliffs/expected.txt harness_out/cliffs/fixture-table.FAILED harness_out/cliffs/summary.md
 failures=0
 # TestCliffFixtureTable checks every fixture against its three manifests in
 # about 0.02 s. A failure does not stop the measurement. It leaves a marker, and
@@ -161,4 +163,14 @@ for fixture in "${fixtures[@]}"; do
     failures=1
   fi
 done
+summary_out=$(cd cgo_harness && GOWORK=off GTS_CLIFF_SUMMARY_DIR=/workspace/harness_out/cliffs \
+  go test -tags treesitter_c_parity -run '^TestCliffSummary$' -count=1 -timeout 30m -v 2>&1)
+summary_status=$?
+if [[ "$summary_status" -eq 0 ]] && check_test_output TestCliffSummary "$summary_out"; then
+  cat harness_out/cliffs/summary.md
+else
+  echo "cannot summarize the cliff reports:" >&2
+  printf '%s\n' "$summary_out" >&2
+  failures=1
+fi
 exit "$failures"

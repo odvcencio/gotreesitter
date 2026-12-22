@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -140,7 +141,7 @@ func cliffInputs() []cliffInput {
 
 // loadCliffInput returns the fixture's bytes after it checks the size and the
 // SHA-256 digest. It stops the test when either differs.
-func loadCliffInput(t *testing.T, input cliffInput) []byte {
+func loadCliffInput(t testing.TB, input cliffInput) []byte {
 	t.Helper()
 	var source []byte
 	switch input.Kind {
@@ -180,6 +181,54 @@ func TestCliffFixtureNames(t *testing.T) {
 	}
 	for _, input := range cliffInputs() {
 		fmt.Printf("CLIFF_FIXTURE %s\n", input.Name)
+	}
+}
+
+// TestCliffSummary writes one Markdown table of the comparisons in the reports of
+// a run. scripts/run_cliff_report_in_docker.sh sets GTS_CLIFF_SUMMARY_DIR to the
+// folder that holds the reports and expected.txt, the names of the fixtures that
+// the run measured. The table goes into summary.md in that folder.
+func TestCliffSummary(t *testing.T) {
+	dir := os.Getenv("GTS_CLIFF_SUMMARY_DIR")
+	if dir == "" {
+		t.Skip("set GTS_CLIFF_SUMMARY_DIR to a folder of cliff reports")
+	}
+	names, err := os.ReadFile(filepath.Join(dir, "expected.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	measured := strings.Fields(string(names))
+	var compared []comparedFixture
+	for _, input := range cliffInputs() {
+		// The folder can still hold reports of an earlier run.
+		if !slices.Contains(measured, input.Name) {
+			continue
+		}
+		fixture := comparedFixture{
+			Name: input.Name, Bytes: input.Bytes,
+			// The three 32 KiB archives come from the generator too.
+			Generated: input.Kind == cliffGenerated || strings.Contains(input.Source, "_generated_"),
+		}
+		data, err := os.ReadFile(filepath.Join(dir, input.Name+".json"))
+		switch {
+		case os.IsNotExist(err):
+			fixture.Problem = "no report"
+		case err != nil:
+			t.Fatal(err)
+		default:
+			var report cliffReport
+			if err := json.Unmarshal(data, &report); err != nil {
+				t.Fatalf("%s: %v", input.Name, err)
+			}
+			fixture.Comparison, fixture.Problem = report.Comparison, report.ComparisonError
+		}
+		compared = append(compared, fixture)
+	}
+	if len(compared) == 0 {
+		t.Fatalf("%s holds no cliff report", dir)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "summary.md"), []byte(runtimeTable(compared)), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 

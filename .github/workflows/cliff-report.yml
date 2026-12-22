@@ -69,11 +69,23 @@ jobs:
           flock /tmp/gts-docker.lock bash cgo_harness/docker/run_parity_in_docker.sh \
             --wall-timeout 140m -- "GTS_CLIFF_REVISION=$GITHUB_SHA GTS_CLIFF_EVENT=$GITHUB_EVENT_NAME GTS_CLIFF_ON_DEFAULT_BRANCH=$GTS_CLIFF_ON_DEFAULT_BRANCH bash /workspace/scripts/run_cliff_report_in_docker.sh"
 
+      - name: Show gotreesitter next to the CGo binding and plain C
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -s harness_out/cliffs/summary.md ]]; then
+            cat harness_out/cliffs/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::The run wrote no summary table."
+          fi
+
       # A cliff-rule failure stays report-only, so the measure step cannot turn
-      # the run red. A missing report is different: the run did not measure what
-      # it should have. A nightly fails on it, so a partial nightly cannot pass
-      # for a good one. A pull request run or a manual run only warns.
-      - name: Check that every expected report exists
+      # the run red. A missing report, comparison or table is different: the run
+      # did not measure what it should have. A nightly fails on it, so a partial
+      # nightly cannot pass for a good one. A pull request run or a manual run
+      # only warns.
+      - name: Check that every expected report exists and is whole
         if: always()
         shell: bash
         env:
@@ -89,14 +101,19 @@ jobs:
             while IFS= read -r fixture || [[ -n "$fixture" ]]; do
               if [[ ! -s "$dir/$fixture.json" ]]; then
                 problems+=("Missing cliff report: $fixture")
+              elif ! grep -q '"comparison":' "$dir/$fixture.json"; then
+                problems+=("No comparison with C: $fixture. The report's comparison_error says why.")
               fi
             done < "$dir/expected.txt"
+          fi
+          if [[ ! -s "$dir/summary.md" ]]; then
+            problems+=("$dir/summary.md is missing. The measure step log has the output of TestCliffSummary.")
           fi
           if [[ -e "$dir/fixture-table.FAILED" ]]; then
             problems+=("TestCliffFixtureTable failed. The measure step log has its output.")
           fi
           if [[ ${#problems[@]} -eq 0 ]]; then
-            echo "Every expected cliff report exists."
+            echo "Every expected cliff report exists and has its comparison."
             exit 0
           fi
           level=warning
@@ -121,5 +138,7 @@ jobs:
           # env value is not visible here. For a pull request the commit is the
           # merge commit.
           name: cliff-report-${{ github.event_name == 'schedule' && 'nightly' || github.event_name == 'pull_request' && 'pr' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 'manual-main' || 'manual-branch' }}-${{ github.sha }}-${{ github.run_attempt }}
-          path: harness_out/cliffs/*.json
+          path: |
+            harness_out/cliffs/*.json
+            harness_out/cliffs/summary.md
           if-no-files-found: warn

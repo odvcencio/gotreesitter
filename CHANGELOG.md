@@ -13,6 +13,10 @@ versioning.
 
 - Incremental parsing no longer scans the grammar's tables on every edit. The scan came in with [#2021](https://github.com/odvcencio/gotreesitter/pull/2021), so `v1.0.0-rc.3` has it. It answers a question about the grammar alone, so it now runs once. The scan added a fixed time to each edit, about 0.13 ms for SQL and 0.03 ms for Rust, whatever the size of the file.
 
+### Added
+
+- A comparison with plain C on 38 files. The nightly cliff report compared gotreesitter only with C called through its Go binding (CGo), which takes about twice as long as a C program for the same parse. It now times a parse and a keystroke in gotreesitter, the CGo binding, and a plain C program. A keystroke is a one-byte edit of a tree that a highlight query has read, the reparse, and the highlight query on the new tree. `BenchmarkRuntimes` in `cgo_harness` does the same for one file. See [docs/benchmarks.md](docs/benchmarks.md#two-c-baselines).
+
 ### Changed
 
 - **`gotreesitter_no_copyleft` builds hold nothing of the four copyleft grammars**: the tag used to drop caddy, disassembly, jq, and nim from the registry and to leave out their scanners, but their compiled tables and highlight queries stayed in the binary, and so did the jq grammar source in `grammargen`. All of it is now left out, also with `grammar_set_core` and `grammar_subset`. Release binaries use this tag. Under the tag, `grammars.CaddyLanguage()`, `DisassemblyLanguage()`, `JqLanguage()`, and `NimLanguage()` now panic unless the program imports the standalone `grammars/<name>` package.
