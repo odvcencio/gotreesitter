@@ -13,7 +13,9 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "a1f77b09da2103d1fd1634fa5e13b243461de9393274c3808410de920d06640b"
 
-func init() { ; grammarruntime.RegisterBlob("promql", grammarblobs.Promql) }
+func init() {
+	grammarruntime.RegisterBlob("promql", grammarblobs.Promql)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("promql.bin") }

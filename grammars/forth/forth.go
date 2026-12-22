@@ -13,7 +13,9 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "2e12c35be5efd2a15d418684ddd46ade8c4b34bfa3bf94cd743c47ec6bb6d373"
 
-func init() { ; grammarruntime.RegisterBlob("forth", grammarblobs.Forth) }
+func init() {
+	grammarruntime.RegisterBlob("forth", grammarblobs.Forth)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("forth.bin") }

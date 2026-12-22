@@ -13,7 +13,9 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "fa554613483e424f9926550e8505c4cd0624e69e5569871ecbce64dd6f5bdc50"
 
-func init() { ; grammarruntime.RegisterBlob("cylc", grammarblobs.Cylc) }
+func init() {
+	grammarruntime.RegisterBlob("cylc", grammarblobs.Cylc)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("cylc.bin") }

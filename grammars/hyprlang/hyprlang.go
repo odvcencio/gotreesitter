@@ -13,7 +13,9 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "80a841b901b5b253ac6f35cb0177b91f1523883cb88126e4eb5d4b7648c84e3b"
 
-func init() { ; grammarruntime.RegisterBlob("hyprlang", grammarblobs.Hyprlang) }
+func init() {
+	grammarruntime.RegisterBlob("hyprlang", grammarblobs.Hyprlang)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("hyprlang.bin") }

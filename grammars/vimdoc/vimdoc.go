@@ -13,7 +13,9 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "f15ead48bc0a4e45ba3430aaa324c0b8f4b213dc6c530527c6d21c0c796cf18c"
 
-func init() { ; grammarruntime.RegisterBlob("vimdoc", grammarblobs.Vimdoc) }
+func init() {
+	grammarruntime.RegisterBlob("vimdoc", grammarblobs.Vimdoc)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("vimdoc.bin") }

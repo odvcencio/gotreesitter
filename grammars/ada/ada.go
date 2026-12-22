@@ -13,7 +13,9 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "0139dc6ed4ae89192a62e999ee07cbb69f1655b1339e414ca68fa6e2ab15b7a6"
 
-func init() { ; grammarruntime.RegisterBlob("ada", grammarblobs.Ada) }
+func init() {
+	grammarruntime.RegisterBlob("ada", grammarblobs.Ada)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("ada.bin") }

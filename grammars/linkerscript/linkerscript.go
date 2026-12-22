@@ -13,7 +13,9 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "af81f34edab15324c829416a905ea06f878cbda609fe7b41483c7e36f0065f0c"
 
-func init() { ; grammarruntime.RegisterBlob("linkerscript", grammarblobs.Linkerscript) }
+func init() {
+	grammarruntime.RegisterBlob("linkerscript", grammarblobs.Linkerscript)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("linkerscript.bin") }
