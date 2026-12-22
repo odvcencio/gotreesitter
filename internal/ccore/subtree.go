@@ -1075,9 +1075,7 @@ func (p *Parser) compareStack(stack []Handle) int {
 	for len(stack) > 0 {
 		right, left := stack[len(stack)-1], stack[len(stack)-2]
 		stack = stack[:len(stack)-2]
-		size := p.totalSize(left).bytes
 		if left == right {
-			p.notes.shapeAt += size
 			continue
 		}
 		ls, rs := p.symbol(left), p.symbol(right)
@@ -1087,15 +1085,15 @@ func (p *Parser) compareStack(stack []Handle) int {
 		if rs < ls {
 			return 1
 		}
-		p.notes.shapeEnd = min(p.notes.shapeEnd, p.notes.shapeAt+min(size, p.totalSize(right).bytes))
+		if p.local.on && (p.isBalanced(left) || p.isBalanced(right)) {
+			p.local.lost = true // a parse without an old tree has a chain here
+		}
 		lc, rc := p.childCount(left), p.childCount(right)
 		switch {
 		case lc < rc:
 			return -1
 		case rc < lc:
 			return 1
-		case lc == 0:
-			p.notes.shapeAt += size
 		}
 		for i := lc; i > 0; i-- {
 			if 2 > cap(stack)-len(stack) {

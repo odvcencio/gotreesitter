@@ -17,7 +17,11 @@ import (
 // after it, up to the reduction that takes children from both sides of it. So the places
 // after it are sure again, but the tree has only one of the ways that lead there.
 //
-// A tree keeps both kinds of places. Notes do not change once a tree has them.
+// That reduction prefers one of two trees. What changes in a part that both have in common
+// changes both. But an extra there can be a child of one node in one tree, and of another
+// node in the other tree. So it can matter how many extras there are.
+//
+// A tree keeps these three kinds of places. Notes do not change once a tree has them.
 
 // place is a moment of the parse. Each byte b has two: 2*b, before the parser reads the
 // token there, and 2*b+1, after the reductions that this token causes.
@@ -26,6 +30,8 @@ type place uint32
 const (
 	maxByte   = ^uint32(0)
 	lastPlace = ^place(0)
+
+	choiceDepth = 64 // the levels that noteChoice goes down
 )
 
 func placeAt(b uint32) place { return 2 * place(b) }
@@ -33,11 +39,16 @@ func placeAt(b uint32) place { return 2 * place(b) }
 // placeSpan is the places from from up to, but without, to.
 type placeSpan struct{ from, to place }
 
-// notes has two lists of spans. Each is in order, with other places between its spans.
-type notes struct {
-	unsure []placeSpan
-	met    []placeSpan // where versions had met between two children of a node
-}
+// notes has a list of spans for each kind of places. Each list is in order, with other
+// places between its spans.
+type notes [noteKinds][]placeSpan
+
+const (
+	unsurePlaces = iota
+	metPlaces    // where versions had met between two children of a node
+	extraPlaces  // where the parser may not stop if it has met an extra
+	noteKinds
+)
 
 var noNotes notes // of a tree without such places
 
@@ -45,7 +56,14 @@ func (n *notes) bytes() int64 {
 	if n == nil || n == &noNotes {
 		return 0
 	}
-	return int64(unsafe.Sizeof(*n)) + int64(cap(n.unsure)+cap(n.met))*int64(unsafe.Sizeof(placeSpan{}))
+	return int64(unsafe.Sizeof(*n)) + n.spanBytes()
+}
+
+func (n *notes) spanBytes() (b int64) {
+	for i := range n {
+		b += int64(cap(n[i])) * int64(unsafe.Sizeof(placeSpan{}))
+	}
+	return b
 }
 
 // byteEdit is an edit of the text, in bytes.
@@ -90,17 +108,17 @@ func (n *notes) edited(e *byteEdit) *notes {
 	if n == &noNotes {
 		return n
 	}
-	move := func(spans []placeSpan) []placeSpan {
+	moved := &notes{}
+	for i, spans := range n {
 		if len(spans) == 0 {
-			return nil
+			continue
 		}
-		moved := make([]placeSpan, 0, len(spans))
+		moved[i] = make([]placeSpan, 0, len(spans))
 		for _, s := range spans {
-			moved = joinSpan(moved, placeSpan{e.moveStart(s.from), e.moveEnd(s.to)})
+			moved[i] = joinSpan(moved[i], placeSpan{e.moveStart(s.from), e.moveEnd(s.to)})
 		}
-		return moved
 	}
-	return &notes{unsure: move(n.unsure), met: move(n.met)}
+	return moved
 }
 
 // joinSpan appends s, which does not start before the last span. The list has room for it.
@@ -124,39 +142,38 @@ func hasPlace(spans []placeSpan, x place) bool {
 
 // noteTaker takes the notes of a parse while it runs.
 type noteTaker struct {
-	on     bool // this parse takes notes
-	unsure []placeSpan
-	met    []placeSpan
+	on  bool  // this parse takes notes
+	now notes // the notes so far
 
 	several bool   // there are several versions
 	since   place  // from this place on
 	reach   uint32 // the byte up to which the lexer has looked since then
 
-	// for compareStack: how far it has come, and where the first node ends whose number of
-	// children it has looked at, in bytes from the start of the two trees
-	shapeAt, shapeEnd uint32
-
-	was       *notes   // of the old tree, or nil
-	edit      byteEdit // of the old tree after those notes
-	wasUnsure int      // the span of was.unsure that keepNotes looks at next
-	wasMet    int      // the same for was.met
-	end       place    // where the notes of a local reparse end, in the old text
+	was  *notes         // of the old tree, or nil
+	edit byteEdit       // of the old tree after those notes
+	next [noteKinds]int // the spans of was that keepNotes looks at next
+	end  place          // where the notes of a local reparse end, in the old text
 
 	made  *notes  // of the new tree
 	stack []int32 // scratch for noteMet
 }
 
-func (t *noteTaker) bytes() int {
-	return (cap(t.unsure)+cap(t.met))*int(unsafe.Sizeof(placeSpan{})) + cap(t.stack)*4
-}
+func (t *noteTaker) bytes() int { return int(t.now.spanBytes()) + cap(t.stack)*4 }
 
 // startNotes begins the notes of a parse that starts at byte at.
 func (p *Parser) startNotes(at uint32) {
 	t := &p.notes
-	t.several, t.unsure, t.met, t.end = false, t.unsure[:0], t.met[:0], lastPlace
-	if t.was != nil {
-		t.wasUnsure, t.wasMet = spanAfter(t.was.unsure, placeAt(at)), spanAfter(t.was.met, placeAt(at))
+	t.several, t.end = false, lastPlace
+	for i := range t.now {
+		if t.now[i] = t.now[i][:0]; t.was != nil {
+			t.next[i] = spanAfter(t.was[i], placeAt(at))
+		}
 	}
+}
+
+// note adds the places from from up to, but without, to.
+func (p *Parser) note(kind int, from, to place) {
+	p.notes.now[kind] = p.addSpan(p.notes.now[kind], from, to)
 }
 
 // addSpan puts a span into a list. Most come in the order of the text.
@@ -209,7 +226,7 @@ func (p *Parser) noteVersions() {
 	t := &p.notes
 	if t.several {
 		t.several = false
-		t.unsure = p.addSpan(t.unsure, t.since, placeAt(t.reach))
+		p.note(unsurePlaces, t.since, placeAt(t.reach))
 		return
 	}
 	at := maxByte
@@ -226,6 +243,21 @@ func (p *Parser) noteReach(at uint32, tok Handle) {
 	if tok != 0 {
 		p.notes.reach = max(p.notes.reach, at+p.totalSize(tok).bytes+p.lookaheadBytes(tok))
 	}
+}
+
+// noteWord notes that the parser had read the token at byte at as a keyword and has then
+// taken it as a word. The reductions before that are those of the keyword, which the tree
+// does not tell.
+func (p *Parser) noteWord(at uint32) {
+	if p.notes.on {
+		p.note(unsurePlaces, placeAt(at)+1, placeAt(at)+2)
+	}
+}
+
+// wasKeyword reports whether the old tree has that note for the unchanged token at byte at.
+func (p *Parser) wasKeyword(at uint32) bool {
+	t := &p.notes
+	return hasPlace(t.was[unsurePlaces], placeAt(at)+1-t.edit.shift(at >= t.edit.newEnd))
 }
 
 // noteMet notes the places between kids where versions had met. The parser has popped kids
@@ -251,7 +283,7 @@ func (p *Parser) noteMet(n int32, kids []Handle) {
 		for _, n := range stack {
 			if nd := &p.nodes[n]; nd.linkCount > 1 {
 				x := p.placeAfter(kids[:last], nd.position.bytes)
-				t.met = p.addSpan(t.met, x, x+1)
+				p.note(metPlaces, x, x+1)
 				break // they are all at the same byte
 			}
 		}
@@ -268,19 +300,117 @@ func has(nodes []int32, n int32) bool {
 	return false
 }
 
-// noteShape notes the places at which the shape of h, a new node at byte at, decides: the
-// parser has preferred h to another tree, and has compared the number of children of nodes
-// in both. If text in or after the first such node changes, the other tree can win.
-func (p *Parser) noteShape(h Handle, at uint32) {
-	from, end := at, at+p.notes.shapeEnd
-	for _, kid := range p.children(h) {
-		next := from + p.totalSize(kid).bytes
-		if next >= end {
+// noteChoice notes the places that have a say in which of two trees of the same text the
+// parser prefers. kids and others are their children, from byte at on.
+func (p *Parser) noteChoice(kids, others []Handle, at uint32) {
+	switch {
+	case !p.notes.on || p.dynPrecs(kids) != p.dynPrecs(others):
+		return // what changes in both trees adds the same to both sums
+	case len(kids) != len(others):
+		p.noteCount(kids, others, at)
+	default: // the parser goes by the shape of the nodes below
+		p.note(unsurePlaces, placeAt(at+p.inCommon(kids, others, false))+1, p.lastDifference(kids, others, at))
+	}
+}
+
+// noteCount notes the places at which an extra can change by how much the numbers of
+// children of two nodes at byte at differ.
+func (p *Parser) noteCount(kids, others []Handle, at uint32) {
+	if x := p.firstApart(kids, at, others, at); p.notes.on && x != maxByte {
+		p.note(extraPlaces, placeAt(x), p.lastDifference(kids, others, at))
+	}
+}
+
+// noteLinks notes the places at which an extra can change whether the parser takes two trees
+// at byte at for equivalent (addLink): it goes by their size and the number of their children.
+func (p *Parser) noteLinks(a, b Handle, at uint32) {
+	if a != b && a != 0 && b != 0 && p.symbol(a) == p.symbol(b) && p.childCount(a) != 0 && p.childCount(b) != 0 &&
+		p.totalSize(a).bytes == p.totalSize(b).bytes {
+		p.noteCount(p.children(a), p.children(b), at)
+	}
+}
+
+// noteOrder notes the places at which an extra can change the order of the versions after a
+// reduction that takes its children off the stack in several ways. The parser goes all ways
+// at once, one node at a time. With one more extra on it, a way takes longer.
+func (p *Parser) noteOrder(ways []stackSlice, end uint32) {
+	if !p.notes.on || len(ways) < 2 {
+		return
+	}
+	first, common := maxByte, end
+	kids := ways[0].subtrees
+	at := end - p.totalBytes(kids)
+	for i := range ways[1:] {
+		others := ways[i+1].subtrees
+		first = min(first, p.firstApart(kids, at, others, end-p.totalBytes(others)))
+		common = min(common, p.inCommon(kids, others, true))
+	}
+	if first != maxByte {
+		p.note(extraPlaces, placeAt(first), placeAt(end-common)+1)
+	}
+}
+
+// firstApart returns the first byte at which an extra would be a child in one of two lists
+// of children, but not in the other, or maxByte. kids start at byte a, and others at byte b.
+func (p *Parser) firstApart(kids []Handle, a uint32, others []Handle, b uint32) uint32 {
+	for i := 0; ; i++ {
+		switch {
+		case i == len(kids) && i == len(others):
+			return maxByte
+		case i == len(kids) || i == len(others): // one ends where the other goes on
+			return min(a, b)
+		}
+		a, b = a+p.totalSize(kids[i]).bytes, b+p.totalSize(others[i]).bytes
+		if a != b {
+			return min(a, b)
+		}
+	}
+}
+
+func (p *Parser) totalBytes(kids []Handle) (n uint32) {
+	for _, kid := range kids {
+		n += p.totalSize(kid).bytes
+	}
+	return n
+}
+
+func (p *Parser) dynPrecs(kids []Handle) (n int32) {
+	for _, kid := range kids {
+		n += p.dynPrec(kid)
+	}
+	return n
+}
+
+// lastDifference returns the first place after the last difference of two trees.
+func (p *Parser) lastDifference(kids, others []Handle, at uint32) place {
+	a, b := p.totalBytes(kids), p.totalBytes(others)
+	if a != b { // an extra at the end belongs to one of them
+		return placeAt(at+max(a, b)) + 1
+	}
+	return placeAt(at+a-p.inCommon(kids, others, true)) + 1
+}
+
+// inCommon returns how many bytes there are in the nodes that two lists of children share at
+// their start, or at their end. It goes down where they differ.
+func (p *Parser) inCommon(kids, others []Handle, end bool) (n uint32) {
+	for range choiceDepth {
+		i, last := 0, min(len(kids), len(others))
+		var a, b Handle
+		for ; i < last; i++ {
+			if a, b = kids[i], others[i]; end {
+				a, b = kids[len(kids)-1-i], others[len(others)-1-i]
+			}
+			if a != b {
+				break
+			}
+			n += p.totalSize(a).bytes
+		}
+		if i == last || p.childCount(a) == 0 || p.childCount(b) == 0 {
 			break
 		}
-		from = next
+		kids, others = p.children(a), p.children(b)
 	}
-	p.notes.unsure = p.addSpan(p.notes.unsure, placeAt(from)+1, placeAt(at+p.totalSize(h).bytes)+1)
+	return n
 }
 
 // keepNotes takes over the notes for the old node from byte at to byte end, which the
@@ -307,8 +437,9 @@ func (p *Parser) keepNotes(at, end uint32) {
 		}
 		return spans
 	}
-	t.unsure = keep(t.was.unsure, t.unsure, &t.wasUnsure)
-	t.met = keep(t.was.met, t.met, &t.wasMet)
+	for i := range t.now {
+		t.now[i] = keep(t.was[i], t.now[i], &t.next[i])
+	}
 }
 
 // placeAfter returns the first place at which the stack had kids, which end at byte b.
@@ -328,15 +459,12 @@ func (p *Parser) endsLate(h Handle) bool {
 	return p.childCount(h) != 0 || p.totalSize(h).bytes == 0
 }
 
-// unsureGap reports whether the place at byte b, before the child of the old node h at
-// slot, was unsure. after tells whether it is after the edit.
-func (p *Parser) unsureGap(h Handle, slot, b uint32, after bool) bool {
-	if slot == 0 {
-		return true
-	}
-	t := &p.notes
-	x := p.placeAfter(p.children(h)[:slot], b) - t.edit.shift(after)
-	return hasPlace(t.was.unsure, x) || p.isFold(h) && x&1 == 0 && hasPlace(t.was.unsure, x+1)
+// noted reports whether the old tree has a note of that kind for the place at byte b, before
+// the child of the node h at slot. after tells whether it is after the edit.
+func (p *Parser) noted(kind int, h Handle, slot, b uint32, after bool) bool {
+	spans := p.notes.was[kind]
+	x := p.placeAfter(p.children(h)[:slot], b) - p.notes.edit.shift(after)
+	return hasPlace(spans, x) || p.isFold(h) && x&1 == 0 && hasPlace(spans, x+1)
 }
 
 // takeNotes returns the notes for the new tree. A local reparse has made only those from
@@ -348,18 +476,22 @@ func (p *Parser) takeNotes() *notes {
 	}
 	if t.several {
 		t.several = false
-		t.unsure = p.addSpan(t.unsure, t.since, lastPlace)
+		p.note(unsurePlaces, t.since, lastPlace)
 	}
-	n := &notes{}
-	if p.local.done {
-		start := placeAt(p.local.start)
-		n.unsure, n.met = p.splice(t.was.unsure, t.unsure, start), p.splice(t.was.met, t.met, start+1)
-	} else {
-		n.unsure, n.met = mk[placeSpan](&p.led, len(t.unsure)), mk[placeSpan](&p.led, len(t.met))
-		copy(n.unsure, t.unsure)
-		copy(n.met, t.met)
+	n, some := &notes{}, false
+	for i, spans := range t.now {
+		switch start := placeAt(p.local.start); {
+		case !p.local.done:
+			n[i] = mk[placeSpan](&p.led, len(spans))
+			copy(n[i], spans)
+		case i == metPlaces:
+			n[i] = p.splice(t.was[i], spans, start+1)
+		default:
+			n[i] = p.splice(t.was[i], spans, start)
+		}
+		some = some || len(n[i]) != 0
 	}
-	if len(n.unsure)+len(n.met) == 0 {
+	if !some {
 		return &noNotes
 	}
 	return n
@@ -378,14 +510,16 @@ func (p *Parser) splice(old, spans []placeSpan, start place) []placeSpan {
 	if copy(made, old); i > 0 {
 		made[i-1].to = t.edit.moveEnd(made[i-1].to)
 	}
-	for _, s := range spans {
-		made = joinSpan(made, s)
+	for _, s := range spans { // a choice can begin before the place start
+		made = p.addSpan(made, s.from, s.to)
 	}
 	for _, s := range old[j:] {
-		if s.from += t.edit.shift(true); s.to != lastPlace {
-			s.to += t.edit.shift(true)
+		if s.from < t.end { // these places are sure, and s goes on after the end
+			s.from = t.edit.moveStart(s.from)
+		} else {
+			s.from += t.edit.shift(true)
 		}
-		made = joinSpan(made, s)
+		made = p.addSpan(made, s.from, t.edit.moveEnd(s.to))
 	}
 	return made
 }

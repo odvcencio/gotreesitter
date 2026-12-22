@@ -13,6 +13,16 @@ package ccore
 // isFold reports whether h joins two parts of a list.
 func (p *Parser) isFold(h Handle) bool { return p.childCount(h) >= 2 && p.repeatDepth(h) > 0 }
 
+// isBalanced reports whether h can be a list that is no chain: its last part can be a list
+// too. A list of two parts looks like a part with two children if they are no lists.
+func (p *Parser) isBalanced(h Handle) bool {
+	if !p.isFold(h) {
+		return false
+	}
+	_, _, r := p.foldParts(h)
+	return p.symbol(r) == p.symbol(h) && p.childCount(r) >= 2
+}
+
 // foldParts takes a fold apart.
 func (p *Parser) foldParts(h Handle) (l Handle, extras []Handle, r Handle) {
 	kids := p.children(h)

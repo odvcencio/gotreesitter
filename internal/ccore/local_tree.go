@@ -23,11 +23,44 @@ func (p *Parser) localDone() bool {
 		m--
 	}
 	path, parent, slot := rn[:m+1], rn[m-1].tree, rn[m].childIndex
-	if p.unsureGap(parent, slot, x, true) || !p.sameStack(path, k) {
+	at := p.placeAfter(p.children(parent)[:slot], x)
+	switch {
+	case slot == 0,
+		p.extra(rn[m].tree) && at != placeAt(x), // the old parser had yet to end the node before it
+		p.noted(unsurePlaces, parent, slot, x, true),
+		l.extras && p.noted(extraPlaces, parent, slot, x, true),
+		!p.oneWay(path),
+		!p.sameStack(path, k):
 		return false
 	}
-	p.notes.end = p.placeAfter(p.children(parent)[:slot], x) - p.notes.edit.shift(true)
+	p.notes.end = at - p.notes.edit.shift(true)
 	p.rejoin(path, k)
+	return true
+}
+
+// oneWay reports whether there is one way to the last node of path, on the stack and on that
+// of the old parser. If versions had met since the start, there are more until the parser
+// takes one of them.
+func (p *Parser) oneWay(path []reusableEntry) bool {
+	for n := p.heads[0].node; n != p.local.base; n = p.nodes[n].link0Node {
+		if p.nodes[n].linkCount > 1 {
+			return false
+		}
+	}
+	met, start := p.notes.was[metPlaces], p.local.start
+	i, b := len(path)-1, path[len(path)-1].byteOffset
+	if next := spanAfter(met, placeAt(start)); next == len(met) || met[next].from > placeAt(b)+1-p.notes.edit.shift(true) {
+		return true
+	}
+	for i--; i >= 0 && path[i+1].byteOffset > start; i-- {
+		h, b := path[i].tree, path[i+1].byteOffset
+		for slot := path[i+1].childIndex; slot > 0 && b > start; slot-- {
+			if p.noted(metPlaces, h, slot, b, b > p.notes.edit.start) {
+				return false
+			}
+			b -= p.totalSize(p.children(h)[slot-1]).bytes
+		}
+	}
 	return true
 }
 
@@ -59,7 +92,7 @@ func (p *Parser) sameStack(path []reusableEntry, k int) bool {
 				for p.onExtra(n) {
 					n = p.nodes[n].link0Node
 				}
-				if !p.onSymbol(n, sym) {
+				if !p.onSymbol(n, sym) || sym == p.symbol(h) && !p.foldsAt(sym, p.nodes[n].state, path[i+1].tree) {
 					return false
 				}
 				n = p.nodes[n].link0Node

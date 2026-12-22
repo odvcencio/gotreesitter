@@ -72,7 +72,7 @@ func TestNotesFollowAnEdit(t *testing.T) {
 		e.oldEnd = e.start + uint32(rng.Intn(size+1-int(e.start)))
 		e.newEnd = e.start + uint32(rng.Intn(5))
 		after := int(e.newEnd) - int(e.oldEnd)
-		moved := (&notes{unsure: spans}).edited(&e).unsure
+		moved := (&notes{unsurePlaces: spans}).edited(&e)[unsurePlaces]
 		got := placesOf(t, "edited", moved, 2*(size+after)+2)
 		changed := old.any(placeAt(e.start), placeAt(e.oldEnd))
 		for x := range got {
@@ -98,7 +98,7 @@ func TestNotesOfAKeptNode(t *testing.T) {
 		e := byteEdit{start: uint32(rng.Intn(size + 1))}
 		e.oldEnd = e.start + uint32(rng.Intn(size+1-int(e.start)))
 		e.newEnd = e.start + uint32(rng.Intn(5))
-		p.notes = noteTaker{was: &notes{unsure: spans}, edit: e}
+		p.notes = noteTaker{was: &notes{unsurePlaces: spans}, edit: e}
 		n := 2*(size+int(e.newEnd)-int(e.oldEnd)) + 2
 		least := make(places, n)
 		// The parser takes some nodes in the order of the text, none of them changed.
@@ -118,10 +118,10 @@ func TestNotesOfAKeptNode(t *testing.T) {
 			}
 			at = end
 		}
-		got := placesOf(t, "keepNotes", p.notes.unsure, n)
+		got := placesOf(t, "keepNotes", p.notes.now[unsurePlaces], n)
 		for x := range got {
 			if least[x] && !got[x] {
-				t.Fatalf("round %d: %v with the edit %v: the new notes %v lack the place %d", round, spans, e, p.notes.unsure, x)
+				t.Fatalf("round %d: %v with the edit %v: the new notes %v lack the place %d", round, spans, e, p.notes.now[unsurePlaces], x)
 			}
 		}
 	}
@@ -136,10 +136,12 @@ func TestNotesOfALocalReparse(t *testing.T) {
 		e := byteEdit{start: uint32(rng.Intn(size + 1))}
 		e.oldEnd = e.start + uint32(rng.Intn(size+1-int(e.start)))
 		e.newEnd = e.start + uint32(rng.Intn(5))
-		// The parser started and stopped at sure places, before and after the change.
+		// The parser started and stopped before and after the change. The spans of sure
+		// places can go on there.
 		start := place(rng.Intn(int(placeAt(e.start)) + 1))
 		end := placeAt(e.oldEnd) + place(rng.Intn(2*size+2-int(placeAt(e.oldEnd))))
-		if old[start] || old[end] || end < start {
+		across := old[start] || old[end]
+		if across && done%2 == 0 || end < start {
 			continue
 		}
 		done++
@@ -159,7 +161,11 @@ func TestNotesOfALocalReparse(t *testing.T) {
 		}
 		p.notes = noteTaker{edit: e, end: end}
 		joined := p.splice(spans, made, start)
-		if got := placesOf(t, "splice", joined, n); fmt.Sprint(got) != fmt.Sprint(want) {
+		got := placesOf(t, "splice", joined, n)
+		for x := start; across && x < max(end+shift, placeAt(e.newEnd)+2); x++ {
+			got[x] = got[x] && want[x] // it can have more in the new text
+		}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Fatalf("round %d: %v with the edit %v, new notes %v from place %d to %d of the old text: %v, want the places %v", round, spans, e, made, start, end, joined, want)
 		}
 	}

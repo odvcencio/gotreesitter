@@ -232,6 +232,9 @@ func (p *Parser) addLink(self int32, link stackLink) { // C/stack.c stack_node_a
 	}
 	for i := 0; i < int(p.nodes[self].linkCount); i++ {
 		existing := p.nodeLink(self, i)
+		if p.notes.on {
+			p.noteLinks(existing.sub, link.sub, p.nodes[link.node].position.bytes)
+		}
 		if p.subtreeEquivalent(existing.sub, link.sub) {
 			if existing.node == link.node {
 				if p.dynPrec(link.sub) > p.dynPrec(existing.sub) {
