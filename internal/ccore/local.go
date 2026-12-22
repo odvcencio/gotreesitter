@@ -16,8 +16,8 @@ import "unsafe"
 // of the old tree is what it would build next. rejoin (local_tree.go) then copies the nodes
 // on the way down to the changed text. The new tree shares all others with the old one.
 //
-// The new tree has to be the one that a parse without an old tree makes. Four rules see to
-// that:
+// The new tree has to be the one that a parse without an old tree makes. These rules see to
+// that. internal/engine/local_grammar_test.go has examples for them.
 //
 //   - The parser starts and stops only at sure places (local_notes.go): no text after them
 //     had a say in how the old parser came there.
@@ -26,6 +26,10 @@ import "unsafe"
 //   - The parser takes an inner node only if a parse without an old tree makes it
 //     (takesWhole). C takes more.
 //   - The parser takes a token only if the lexer would read it in the same mode.
+//   - The parser stops only at a place that one way leads to, for it and for the old parser.
+//     If it has met an extra, such as a comment, it does not stop where one had a say.
+//   - A list can be split and joined again only if all its folds come from one production,
+//     and no choice between two trees may look at the order of the folds (local_list.go).
 //
 // In all other cases the parser goes C's way through the whole text (parseWith): if the old
 // tree or the new text has an error, if there are included ranges, a logger or a source of
@@ -208,11 +212,10 @@ func (p *Parser) kidInList(node Handle, before bool, kid Handle) bool {
 // the stack.
 func (p *Parser) foldsAt(list Symbol, state uint16, next Handle) bool {
 	tok := p.symbol(p.firstLeaf(next))
-	two := p.nextState(state, list)
-	if two == 0 || uint32(tok) >= p.t.TokenCount {
-		return true // this is no list
+	if uint32(tok) >= p.t.TokenCount {
+		return true
 	}
-	for _, a := range p.tableEntry(two, tok).Actions {
+	for _, a := range p.tableEntry(p.nextState(state, list), tok).Actions {
 		if a.Type == ActionReduce && a.Symbol == list && a.ChildCount == 2 {
 			return true
 		}
@@ -402,7 +405,7 @@ func (p *Parser) replaceToken(steps []localStep, tok Handle) bool {
 	old, b := first.h, first.at.bytes
 	if l.empty || b+p.totalSize(old).bytes != l.from || p.totalSize(tok).bytes != p.totalSize(old).bytes ||
 		p.hasExternalTokens(tok) != p.hasExternalTokens(old) || !p.extStateEq(tok, old) ||
-		hasPlace(p.notes.was[unsurePlaces], placeAt(b)) || hasPlace(p.notes.was[unsurePlaces], placeAt(b)+1) {
+		hasSpan(p.notes.was[unsurePlaces], placeAt(b), placeAt(b)+1) {
 		return false
 	}
 	if p.extra(old) {
@@ -533,10 +536,6 @@ func (p *Parser) growStack() bool {
 	kids := l.kids[:0]
 	if st := &steps[top]; p.isFold(st.h) || st.list && p.isPair(st.h, st.state) {
 		// The parser had folded the parts of the list before the bottom into one node.
-		if p.t.hasNonZeroAlias(p.recMeta(steps[top].h).productionID) {
-			l.lost = true
-			return false
-		}
 		for top > 0 && p.height(p.symbol(steps[top].h), steps[top-1].h) != 0 {
 			top--
 		}
@@ -593,9 +592,7 @@ func (p *Parser) takesWhole() bool {
 	}
 	end := last.byteOffset + size
 	shift := t.edit.shift(end > t.edit.start)
-	unsure := t.was[unsurePlaces]
-	i := spanAfter(unsure, placeAt(last.byteOffset)+1-shift)
-	return (i == len(unsure) || unsure[i].from > placeAt(end)+1-shift) && p.nextKept()
+	return !hasSpan(t.was[unsurePlaces], placeAt(last.byteOffset)+1-shift, placeAt(end)+1-shift) && p.nextKept()
 }
 
 // nextKept reports whether the first token after the node that the reuse cursor is at has

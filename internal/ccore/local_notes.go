@@ -19,7 +19,9 @@ import (
 //
 // That reduction prefers one of two trees. What changes in a part that both have in common
 // changes both. But an extra there can be a child of one node in one tree, and of another
-// node in the other tree. So it can matter how many extras there are.
+// node in the other tree. So it can matter how many extras there are. An extra can also
+// change the order of the versions, which decides between two equal trees, and whether two
+// trees count as one when versions meet.
 //
 // A tree keeps these three kinds of places. Notes do not change once a tree has them.
 
@@ -135,9 +137,12 @@ func spanAfter(spans []placeSpan, x place) int {
 	return sort.Search(len(spans), func(i int) bool { return spans[i].to > x })
 }
 
-func hasPlace(spans []placeSpan, x place) bool {
-	i := spanAfter(spans, x)
-	return i < len(spans) && spans[i].from <= x
+func hasPlace(spans []placeSpan, x place) bool { return hasSpan(spans, x, x) }
+
+// hasSpan reports whether there is one of the places from from to to, both included.
+func hasSpan(spans []placeSpan, from, to place) bool {
+	i := spanAfter(spans, from)
+	return i < len(spans) && spans[i].from <= to
 }
 
 // noteTaker takes the notes of a parse while it runs.

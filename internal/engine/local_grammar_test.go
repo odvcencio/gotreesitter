@@ -1,0 +1,549 @@
+package engine_test
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"math/rand"
+	"strings"
+	"testing"
+
+	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammargen"
+	_ "github.com/odvcencio/gotreesitter/grammargen/grammarjs"
+)
+
+// Small ambiguous grammars for the local reparse (internal/ccore/local.go). A real grammar
+// keeps few versions of the parser alive, so it does not show most of what can go wrong.
+
+// localGrammar generates the language of some rules of a grammar.js. Blanks and comments
+// (#a) are extras, id is the word token, and every set of the rules is a declared conflict.
+// The tables are the ones of tree-sitter's generator, or if old is set, the ones of
+// grammargen's own passes.
+func localGrammar(rules string, old bool) (*gts.Language, error) {
+	src := "module.exports = grammar({\n name: 'local',\n rules: {\n" + rules + "\n note: $ => /#[a-z]*/,\n"
+	if strings.Contains(rules, "$.id") {
+		src += " id: $ => /[a-z]+/,\n"
+	}
+	g, err := grammargen.ImportGrammarJS([]byte(src + "},\n});\n"))
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, name := range g.RuleOrder {
+		if name != "note" && name != "id" {
+			names = append(names, name)
+		}
+	}
+	var conflicts [][]string
+	for set := 1; set < 1<<len(names); set++ {
+		var conflict []string
+		for i, name := range names {
+			if set>>i&1 != 0 {
+				conflict = append(conflict, name)
+			}
+		}
+		conflicts = append(conflicts, conflict)
+	}
+	g.SetConflicts(conflicts...)
+	g.SetExtras(grammargen.Pat(`[ \n]`), grammargen.Sym("note"))
+	if g.Rules["id"] != nil {
+		g.SetWord("id")
+	}
+	if old {
+		g.BinaryRepeatMode = true
+	} else {
+		g.TableBuilder = grammargen.TableBuilderTreeSitter
+	}
+	lang, err := grammargen.GenerateLanguage(g)
+	if err == nil {
+		CcoreTestSetBlob(lang, sha256.Sum256([]byte(fmt.Sprint(old, src))))
+	}
+	return lang, err
+}
+
+// localRules has an example for each rule that keeps a local reparse from a wrong tree, or
+// from more work than it needs. Every example fails if its rule is taken out.
+var localRules = []struct {
+	rule string
+	lang string // the name of a language, or the rules of a small grammar
+	old  bool   // the tables of grammargen's own passes
+	text string // ⟦a→b⟧ is an edit before the first reparse, ⟪a→b⟫ one before the second
+	far  bool   // the last reparse is not a local one
+}{
+	{rule: "no start or stop where several versions of the parser were alive", text: "--⟪→,⟫", lang: `
+		root: $ => repeat(choice($.n2, $.n1)),
+		n1: $ => seq(repeat($.n2), $.n2, ','),
+		n2: $ => seq(optional(','), '-'),`},
+	{rule: "nor where the lexer had read on for a version that is gone", text: "(,ab⟦x→c⟧(,abx", lang: `
+		root: $ => repeat($.n1),
+		n1: $ => choice(seq($.n3, ',', 'a', 'b', $.n4), prec.dynamic(1, seq($.n2, ',', 'abc'))),
+		n2: $ => '(',
+		n3: $ => '(',
+		n4: $ => choice('x', 'c'),`},
+	{rule: "nor where a choice was made by the shape of nodes further down", text: "b#⟦→#⟧+++", old: true, lang: `
+		root: $ => $._n1,
+		_n1: $ => choice(seq('b', $._n1), seq(repeat(seq('b', $._n1)), '+', field('f', $._n1)), '+'),`},
+	{rule: "nor before a token that was read as a keyword first", text: "a a⟦→a⟧", far: true, lang: `
+		root: $ => repeat($.n2),
+		n1: $ => $.n2,
+		n2: $ => choice('+', prec.right(1, seq($.id, $.n1, 'a')), $.id),`},
+	{rule: "nor where an extra decided which version comes first", text: "-a⟦→#⟧ c b c-ab ab-", lang: `
+		root: $ => repeat($._n1),
+		_n1: $ => choice(seq($.id, $._n1, optional('ab')), '-'),`},
+	{rule: "nor where an extra counted as a child in a choice", text: "+⟦→#⟧))+", old: true, lang: `
+		root: $ => repeat($.n4),
+		n4: $ => choice(seq(')', optional(')')), '+'),`},
+	{rule: "the stack does not grow past a place where versions met", text: "+-c+++c++++--⟦→-⟧", lang: `
+		root: $ => repeat($.n1),
+		n1: $ => choice(seq(optional($.n2), $.n1, '-'), '+'),
+		n2: $ => choice(seq('c', $.n1, $.n1, '+'), '-'),`},
+	{rule: "the token after the extras ends a node", text: "-#,-,,)----,),-⟪→ ⟫-),,,⟦-→-,-⟧))-", lang: `
+		root: $ => repeat($._n2),
+		n1: $ => choice(seq('-', $.n1, ')', ')'), prec.dynamic(-1, $._n2), seq('-', $.n1, repeat(seq(')', ',')), $.n1, repeat($.n1)), ','),
+		_n2: $ => choice(seq(repeat(')'), '-'), seq($.n1, '-'), seq(optional($._n2), ',', $.n1)),`},
+	{rule: "so there is no start in a node with an extra after it", text: "(#⟪→(⟫", lang: `
+		root: $ => repeat($.n1),
+		n1: $ => seq('(', optional('(')),`},
+	{rule: "the first token is read in the state after the token before it", text: "⟦→)⟧a⟪→ ⟫a", lang: `
+		root: $ => repeat(choice($.n5, $.n3)),
+		n3: $ => seq(')', repeat('a')),
+		n5: $ => $.id,`},
+	{rule: "and starts the parser only if it is the same symbol", text: "⟦→,⟧", far: true, lang: `
+		root: $ => repeat($.n2),
+		n2: $ => 'c',`},
+	{rule: "a new token replaces the old one only if no other has changed", text: "(⟦ →,⟧", far: true, lang: `
+		root: $ => $.n2,
+		n2: $ => '(',`},
+	{rule: "and no version is gone that could have taken it", text: "(,a⟦c→b⟧(,z", lang: `
+		root: $ => repeat(choice($.n1, $.n3)),
+		n1: $ => seq($.n2, ',', $.id),
+		n2: $ => '(',
+		n3: $ => prec.dynamic(1, seq($.n4, ',', 'ab')),
+		n4: $ => '(',`},
+	{rule: "and leaves the scanner in the same state", text: "⟦→ ⟧:\n:", far: true, lang: "yaml"},
+	{rule: "an old token counts only in the lexer mode that it was read in", text: "[]\n[[⟦graph→⟧]]\n1 =\n", lang: "cylc"},
+	{rule: "no old node is taken whole while there are several versions", text: "b))))))b)))b⟦b→⟧))bb))))", lang: `
+		root: $ => $.n5,
+		n1: $ => seq(')', optional($.n4), repeat(')')),
+		n2: $ => choice(seq($.n1, $.id), seq($.n1, repeat(seq($.n4, 'b'))), prec.dynamic(2, $.id)),
+		n4: $ => choice(prec.right(1, seq($.n4, 'b', repeat(seq($.n1, repeat('b'))))), seq(')', $.n2, ')', ')'), prec.dynamic(2, ')')),
+		n5: $ => seq('b', ')', ')', $.n1),`},
+	{rule: "nor if the token after it has changed", text: "//⟦→d⟧\ne\n//\r⟦→;⟧", lang: "typescript"},
+	{rule: "nodes under the stack bring their precedence", text: "+c,⟪→+⟫c", lang: `
+		root: $ => repeat(choice($.n1, $.n2)),
+		n1: $ => choice(seq(optional($.n2), ','), prec.dynamic(1, '+')),
+		n2: $ => 'c',`},
+	{rule: "the versions that are alive at the end leave the same notes", text: "bbbbb⟦→bbb⟧", lang: `
+		root: $ => $._n1,
+		_n1: $ => choice(prec.dynamic(1, seq($._n1, 'b', $.n4)), 'b'),
+		_n2: $ => choice(seq($.n4, 'b'), prec.dynamic(1, 'b')),
+		n4: $ => seq('b', repeat($._n2)),`},
+	{rule: "one action too many does not make the place before a token unsure", text: "((c(-⟦→(⟧(", lang: `
+		root: $ => repeat($.n3),
+		_n2: $ => choice($.id, field('f', $.id)),
+		n3: $ => choice(seq('-', $.n3, optional($.n3)), $._n2, '('),`},
+	{rule: "the parser starts in the state of the old one if the token before has not changed", text: "[]\ns =T⟦rue→⟧\n", lang: "cylc"},
+	{rule: "and reads on in the state of the old one after a whole node", text: "⟦→l⟧<%r %>", lang: "eex"},
+	{rule: "no stop at a place that is not sure", text: "-b⟦→b⟧-b-b", lang: `
+		root: $ => repeat($._n2),
+		_n2: $ => choice(seq('-', $._n2, optional(alias('-', $.y))), 'b'),`},
+	{rule: "nor before an extra that comes after an open node", text: "c⟦b→⟧# b(a(a(", far: true, lang: `
+		root: $ => repeat($._n2),
+		n1: $ => $._n2,
+		_n2: $ => choice($.id, 'c', seq($.id, optional($.n1), $.n3), '('),
+		n3: $ => choice(seq(repeat($.n1), repeat('('), $._n2, 'b'), seq($.id, $.id)),`},
+	{rule: "nor while there are several ways to the place", text: "..⟦→c⟧((⟪→(⟫cc.++.((", old: true, lang: `
+		root: $ => repeat($.n1),
+		n1: $ => choice(seq('c', $.n1, $.n1), $._n2, seq('+', optional($.n1)), '('),
+		_n2: $ => choice(seq($._n2, $._n2, $.n1), seq($.n1, '+', $.n1), '.'),`},
+	{rule: "the parts of a list before the start are one node", text: "bb,),⟦→b⟧", old: true, lang: `
+		root: $ => repeat($.n3),
+		n2: $ => ',',
+		n3: $ => choice('b', prec.right(2, seq(optional($.n2), ')')), ','),`},
+	{rule: "and so are the two of a pair", text: "))---⟦-→⟧a z", lang: `
+		root: $ => repeat(choice($.n2, $.n1)),
+		n1: $ => $.id,
+		n2: $ => choice(seq(')', repeat(seq($.n2, repeat('-'))), $.id), '-'),`},
+	{rule: "also when the stack grows", text: ",,,a⟪→a⟫,a", lang: `
+		root: $ => repeat($.n1),
+		n1: $ => choice(seq(repeat('a'), ','), 'a'),`},
+	{rule: "the state after a part of a list is the one after the list", text: ".aaa ⟦a→a ⟧.", lang: `
+		root: $ => repeat($.n2),
+		n2: $ => choice(prec.right(0, seq('.', repeat($.n2))), 'a'),`},
+	{rule: "but tables can leave two parts open before the start", text: "b⟦→bb+⟧+++⟪→ ⟫", old: true, lang: `
+		root: $ => repeat(choice($.n2, $.n1)),
+		n1: $ => '+',
+		n2: $ => choice(prec.right(2, seq($.n2, $.n1, '+', $.n1)), 'b'),`},
+	{rule: "and before the stop", text: "⟪a→⟫-z-⟦→a⟧", old: true, lang: `
+		root: $ => repeat(choice($.n2, $.n3)),
+		n2: $ => choice(seq($.id, optional($.n3)), 'a'),
+		n3: $ => choice(prec.right(2, $.n2), '-'),`},
+	{rule: "no choice looks into a balanced list", text: "+,a#+,,a⟦b→⟧", far: true, lang: `
+		root: $ => repeat($._n4),
+		n2: $ => seq(optional($._n3), 'a'),
+		_n3: $ => $._n4,
+		_n4: $ => choice('+', $.n2, 'ab', ','),`},
+	{rule: "a keyword that begins an old node can be a word", text: ",a⟦→ a⟧,a b", lang: `
+		root: $ => repeat($.n1),
+		n1: $ => choice(seq(',', $.id), $._n2, 'b'),
+		_n2: $ => seq(repeat($._n2), $.n1, $.id),`},
+}
+
+// localSteps reads the edits of an example: the text before them, and the edits before each
+// reparse.
+func localSteps(marked string) (src string, steps [][]func(string) (string, gts.InputEdit)) {
+	steps = make([][]func(string) (string, gts.InputEdit), 1, 2)
+	if strings.Contains(marked, "⟪") {
+		steps = steps[:2]
+	}
+	// where the edits of the second reparse are depends on those of the first
+	shift := 0
+	for rest := marked; ; {
+		i := strings.IndexAny(rest, "⟦⟪")
+		if i < 0 {
+			return src + rest, steps
+		}
+		src += rest[:i]
+		step, end := 0, "⟧"
+		if strings.HasPrefix(rest[i:], "⟪") {
+			step, end = 1, "⟫"
+		}
+		edit, after, _ := strings.Cut(rest[i+len("⟦"):], end)
+		was, now, _ := strings.Cut(edit, "→")
+		at := len(src)
+		if step == 1 || len(steps) == 1 {
+			at += shift
+		}
+		if step == 0 {
+			shift += len(now) - len(was)
+		}
+		steps[step] = append(steps[step], func(text string) (string, gts.InputEdit) {
+			return localEdit(text, at, at+len(was), now)
+		})
+		src, rest = src+was, after
+	}
+}
+
+// TestLocalReparseRules parses the examples again after their edits.
+func TestLocalReparseRules(t *testing.T) {
+	defer CcoreTestLocal(true)()
+	for _, c := range localRules {
+		lt := &localTester{t: t, name: c.rule}
+		if strings.Contains(c.lang, "=>") {
+			restore := ccoreCertifyIncr()
+			defer restore()
+			lang, err := localGrammar(c.lang, c.old)
+			if err != nil {
+				t.Fatalf("%s: %v", c.rule, err)
+			}
+			lt.lang, lt.parser = lang, gts.NewParser(lang)
+		} else {
+			real := newLocalTester(t, c.lang)
+			lt.lang, lt.parser = real.lang, real.parser
+		}
+		src, steps := localSteps(c.text)
+		tree, local := lt.parse(src), false
+		for _, edits := range steps {
+			next := src
+			for _, edit := range edits {
+				var e gts.InputEdit
+				next, e = edit(next)
+				tree.Edit(e)
+			}
+			var got *gts.Tree
+			got, local = lt.reparse(next, tree)
+			fresh := lt.parse(next)
+			if g, w := lt.text(got), lt.text(fresh); g != w {
+				t.Errorf("%s: %q -> %q: the reparse (local: %v) gives\n%s\nwant\n%s", c.rule, src, next, local, g, w)
+			}
+			tree.Release()
+			fresh.Release()
+			tree, src = got, next
+		}
+		tree.Release()
+		if local == c.far {
+			t.Errorf("%s: %q: local reparse %v, want %v", c.rule, c.text, local, !c.far)
+		}
+	}
+}
+
+// randomGrammar is a small random grammar in the notation of a grammar.js.
+type randomGrammar struct {
+	*rand.Rand
+	names  []string // of the rules; the first is the root
+	tokens []string
+	word   bool // it has the word token id
+	rules  map[string]randomRule
+}
+
+// randomRule is a rule and a way to write a text of it.
+type randomRule struct {
+	js    string
+	empty bool // it can match no token
+	sure  bool // it always has a token of its own
+	write func(b *strings.Builder, depth int)
+}
+
+func newRandomGrammar(seed int64) *randomGrammar {
+	g := &randomGrammar{Rand: rand.New(rand.NewSource(seed)), names: []string{"root"}, rules: map[string]randomRule{}}
+	for i := 2 + g.Intn(4); i > 0; i-- {
+		g.names = append(g.names, g.pick("", "", "_")+"n"+fmt.Sprint(i))
+	}
+	g.tokens = []string{"a", "b", "c", "ab", "(", ")", ",", "+", "-", "."}
+	g.Shuffle(len(g.tokens), func(i, k int) { g.tokens[i], g.tokens[k] = g.tokens[k], g.tokens[i] })
+	g.tokens = g.tokens[:2+g.Intn(5)]
+	g.word = g.Intn(4) == 0
+	root := g.symbol(1)
+	if g.Intn(4) != 0 {
+		root = g.repeat(root)
+	}
+	g.rules["root"] = root
+	for i := range g.names[1:] {
+		g.rules[g.names[i+1]] = g.body(i + 1)
+	}
+	return g
+}
+
+func (g *randomGrammar) pick(of ...string) string { return of[g.Intn(len(of))] }
+
+func (g *randomGrammar) js() string {
+	var b strings.Builder
+	for _, name := range g.names {
+		fmt.Fprintf(&b, "%s: $ => %s,\n", name, g.rules[name].js)
+	}
+	return b.String()
+}
+
+// text writes a text of the grammar.
+func (g *randomGrammar) text() string {
+	var b strings.Builder
+	g.rules["root"].write(&b, 0)
+	return b.String()
+}
+
+// blank writes what may stand between two tokens.
+func (g *randomGrammar) blank(b *strings.Builder) {
+	b.WriteString(g.pick("", "", "", "", "", "", "", " ", " ", " ", "\n", " #a\n"))
+}
+
+func (g *randomGrammar) token() randomRule {
+	if g.word && g.Intn(3) == 0 {
+		return randomRule{js: "$.id", sure: true, write: func(b *strings.Builder, _ int) {
+			b.WriteString(g.pick("a", "b", "ab", "ac", "z") + g.pick("", " "))
+			g.blank(b)
+		}}
+	}
+	tok := g.pick(g.tokens...)
+	return randomRule{js: "'" + tok + "'", sure: true, write: func(b *strings.Builder, _ int) {
+		b.WriteString(tok)
+		g.blank(b)
+	}}
+}
+
+func (g *randomGrammar) symbol(from int) randomRule {
+	name := g.names[from+g.Intn(len(g.names)-from)]
+	return randomRule{js: "$." + name, write: func(b *strings.Builder, depth int) { g.rules[name].write(b, depth+1) }}
+}
+
+func (g *randomGrammar) repeat(r randomRule) randomRule {
+	return randomRule{js: "repeat(" + r.js + ")", empty: true, write: func(b *strings.Builder, depth int) {
+		most := 4
+		if depth == 0 {
+			most = 9
+		} else if depth > 6 || b.Len() > 80 {
+			most = 1
+		}
+		for n := g.Intn(most); n > 0; n-- {
+			r.write(b, depth+1)
+		}
+	}}
+}
+
+func (g *randomGrammar) optional(r randomRule) randomRule {
+	return randomRule{js: "optional(" + r.js + ")", empty: true, write: func(b *strings.Builder, depth int) {
+		if depth < 7 && g.Intn(2) == 0 {
+			r.write(b, depth+1)
+		}
+	}}
+}
+
+func (g *randomGrammar) seq(kids ...randomRule) randomRule {
+	if len(kids) == 1 {
+		return kids[0]
+	}
+	all := randomRule{empty: true, write: func(b *strings.Builder, depth int) {
+		for _, k := range kids {
+			k.write(b, depth)
+		}
+	}}
+	var js []string
+	for _, k := range kids {
+		js = append(js, k.js)
+		all.empty = all.empty && k.empty
+		all.sure = all.sure || k.sure
+	}
+	all.js = "seq(" + strings.Join(js, ", ") + ")"
+	return all
+}
+
+// part makes a part of a sequence.
+func (g *randomGrammar) part(depth int) randomRule {
+	full := func() (r randomRule) { // one that cannot be empty
+		for r = g.part(depth + 1); r.empty; r = g.part(depth + 1) {
+		}
+		return r
+	}
+	switch k := g.Intn(12); {
+	case k < 4 || depth > 1 && k%2 == 0:
+		return g.token()
+	case k < 8 || depth > 1:
+		return g.symbol(1)
+	case k < 10:
+		r := full()
+		if g.Intn(3) == 0 {
+			r = g.seq(r, g.part(depth+1))
+		}
+		return g.repeat(r)
+	case k == 10:
+		return g.optional(full())
+	}
+	r := g.token()
+	if g.Intn(2) == 0 {
+		r = g.symbol(1)
+	}
+	r.js = "alias(" + r.js + ", " + g.pick("$.x", "$.y", "'x'") + ")"
+	return r
+}
+
+// body makes the rule of the i-th name.
+func (g *randomGrammar) body(i int) randomRule {
+	var ways []randomRule
+	for last := false; !last; {
+		var kids []randomRule
+		if last = len(ways) == 3 || len(ways) > 0 && g.Intn(3) == 0; last { // the text ends somewhere
+			kids = append(kids, g.token())
+		}
+		for n := g.Intn(4); n >= 0 && !last; n-- {
+			kids = append(kids, g.part(0))
+		}
+		if !g.seq(kids...).sure { // no way from a rule to itself without a token
+			if i+1 < len(g.names) && g.Intn(3) == 0 {
+				kids = []randomRule{g.symbol(i + 1)}
+			} else {
+				at := g.Intn(len(kids) + 1)
+				kids = append(kids[:at:at], append([]randomRule{g.token()}, kids[at:]...)...)
+			}
+		}
+		if k := g.Intn(len(kids)); g.Intn(4) == 0 && !kids[k].empty {
+			kids[k].js = "field('f', " + kids[k].js + ")"
+		}
+		way := g.seq(kids...)
+		switch g.Intn(8) {
+		case 0, 1:
+			way.js = fmt.Sprintf("prec.dynamic(%d, %s)", g.Intn(5)-2, way.js)
+		case 2:
+			way.js = fmt.Sprintf("prec.left(%d, %s)", g.Intn(3), way.js)
+		case 3:
+			way.js = fmt.Sprintf("prec.right(%d, %s)", g.Intn(3), way.js)
+		}
+		ways = append(ways, way)
+	}
+	var js []string
+	for _, w := range ways {
+		js = append(js, w.js)
+	}
+	return randomRule{js: "choice(" + strings.Join(js, ", ") + ")", write: func(b *strings.Builder, depth int) {
+		k := g.Intn(len(ways))
+		if depth > 6 || b.Len() > 80 {
+			k = len(ways) - 1
+		}
+		ways[k].write(b, depth)
+	}}
+}
+
+// randomReparses edits texts of the random grammar that the seed makes. Whenever the old tree
+// was right, a local reparse must give the tree of a fresh parse. It returns the number of
+// local reparses.
+func randomReparses(t *testing.T, seed int64) (local int) {
+	g := newRandomGrammar(seed)
+	old := g.Intn(2) == 0
+	lang, err := localGrammar(g.js(), old)
+	if err != nil {
+		t.Fatalf("seed %d: %v in\n%s", seed, err, g.js())
+	}
+	lt := &localTester{t: t, name: "local", lang: lang, parser: gts.NewParser(lang)}
+	for texts := 3; texts > 0; texts-- {
+		src := g.text()
+		tree := lt.parse(src)
+		if tree.RootNode().HasError() {
+			tree.Release()
+			continue
+		}
+		for step := 0; step < 16; step++ {
+			next := src
+			for edits := 1 + g.Intn(5)/4; edits > 0; edits-- {
+				start, end := g.Intn(len(next)+1), 0
+				if end = start + g.Intn(3); g.Intn(2) == 0 || end > len(next) {
+					end = start
+				}
+				var b strings.Builder
+				switch g.Intn(4) {
+				case 0, 1:
+					g.token().write(&b, 0)
+				case 2:
+					g.rules[g.names[1+g.Intn(len(g.names)-1)]].write(&b, 5)
+				}
+				var e gts.InputEdit
+				next, e = localEdit(next, start, end, b.String())
+				tree.Edit(e)
+			}
+			got, quick := lt.reparse(next, tree)
+			fresh := lt.parse(next)
+			tree.Release()
+			if quick {
+				local++
+				if lt.text(got) != lt.text(fresh) {
+					t.Fatalf("seed %d, tables of grammargen %v: %q -> %q: the local reparse gives\n%s\nwant\n%s\nwith\n%s", seed, old, src, next, lt.text(got), lt.text(fresh), g.js())
+				}
+				fresh.Release()
+			} else { // a reparse through the whole text can be wrong, as in C
+				got.Release()
+				got = fresh
+			}
+			if tree = got; tree.RootNode().HasError() || len(next) > 200 {
+				tree.Release()
+				tree = lt.parse(src)
+				continue
+			}
+			src = next
+		}
+		tree.Release()
+	}
+	return local
+}
+
+// TestLocalReparseInRandomGrammars looks for a local reparse that goes wrong.
+func TestLocalReparseInRandomGrammars(t *testing.T) {
+	defer CcoreTestLocal(true)()
+	defer ccoreCertifyIncr()()
+	grammars, local := 150, 0
+	if raceEnabled {
+		grammars = 30
+	}
+	for seed := 0; seed < grammars; seed++ {
+		local += randomReparses(t, int64(seed))
+	}
+	if t.Logf("%d grammars, %d local reparses", grammars, local); local < 10*grammars {
+		t.Errorf("%d local reparses in %d grammars: the test compares too little", local, grammars)
+	}
+}
+
+// FuzzLocalReparse does the same for other seeds.
+func FuzzLocalReparse(f *testing.F) {
+	f.Add(int64(-1))
+	f.Fuzz(func(t *testing.T, seed int64) {
+		defer CcoreTestLocal(true)()
+		defer ccoreCertifyIncr()()
+		randomReparses(t, seed)
+	})
+}
