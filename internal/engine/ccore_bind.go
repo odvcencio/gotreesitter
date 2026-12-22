@@ -4878,8 +4878,8 @@ func (o *treeOwner) highlightMatches(
 	lang *Language,
 	source []byte,
 	cur *query.Cursor,
+	span highlightSpan,
 	tiers *highlightTiers,
-	patternBase int,
 ) (*query.Cursor, bool) {
 	if !o.canUseDirectCore() || o.lang != lang || root == nil || root.core().H == 0 {
 		return cur, false
@@ -4892,6 +4892,7 @@ func (o *treeOwner) highlightMatches(
 	if cur == nil {
 		cur = query.NewCursor()
 	}
+	cur.SetByteRange(span.start, span.end)
 	cur.Exec(cq, o.rd, startVal)
 
 	priorities := highlightPatternPriorities(q)
@@ -4934,7 +4935,7 @@ func (o *treeOwner) highlightMatches(
 					StartByte:    c.StartByte,
 					EndByte:      c.EndByte,
 					Capture:      name,
-					PatternIndex: patternBase + pi,
+					PatternIndex: pi,
 				})
 			}
 			continue
@@ -4960,7 +4961,7 @@ func (o *treeOwner) highlightMatches(
 				StartByte:    startByte,
 				EndByte:      endByte,
 				Capture:      c.CaptureName,
-				PatternIndex: patternBase + pi,
+				PatternIndex: pi,
 			})
 		}
 	}

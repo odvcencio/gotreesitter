@@ -24,6 +24,7 @@ versioning.
 
 ### Added
 
+- `Highlighter.HighlightTreeRange` and `HighlightTreeRangeUTF16` highlight a part of a parsed tree, such as the lines that an editor shows. The result is that of the whole document, cut at both ends of the range. For 8 KB in the middle of a 177 KB Go file they take 0.4 ms, where the whole file takes 9 ms.
 - A comparison with plain C on 38 files. The nightly cliff report compared gotreesitter only with C called through its Go binding (CGo), which takes about twice as long as a C program for the same parse. It now times a parse and a keystroke in gotreesitter, the CGo binding, and a plain C program. A keystroke is a one-byte edit of a tree that a highlight query has read, the reparse, and the highlight query on the new tree. `BenchmarkRuntimes` in `cgo_harness` does the same for one file. See [docs/benchmarks.md](docs/benchmarks.md#two-c-baselines).
 
 ### Changed

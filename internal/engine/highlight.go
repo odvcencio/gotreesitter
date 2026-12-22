@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -163,7 +164,7 @@ func (h *Highlighter) HighlightIncrementalStrict(source []byte, oldTree *Tree) (
 		return nil, tree, nil
 	}
 
-	ranges, err := h.highlightTreeRanges(tree, source, true)
+	ranges, err := h.highlightTreeRanges(tree, source, wholeDocument, true)
 	return ranges, tree, err
 }
 
@@ -246,6 +247,37 @@ func (h *Highlighter) HighlightTreeUTF16(tree *Tree) []UTF16HighlightRange {
 	return h.highlightTreeUTF16(tree)
 }
 
+// HighlightTreeRange highlights the bytes from startByte up to endByte of a tree that is
+// already parsed, for example the lines that an editor shows. It returns what Highlight
+// returns for the whole source, cut at both ends of the range. The query goes only
+// through the nodes that touch the range, and only the injected documents that touch it
+// are parsed.
+func (h *Highlighter) HighlightTreeRange(tree *Tree, startByte, endByte uint32) []HighlightRange {
+	if tree == nil || startByte >= endByte || tree.RootNode() == nil {
+		return nil
+	}
+	ranges, _ := h.highlightTreeRanges(tree, tree.Source(), highlightSpan{startByte, endByte}, false)
+	return ranges
+}
+
+// HighlightTreeRangeUTF16 is like HighlightTreeRange for a UTF-16 tree and a range in
+// code units. A range that ends inside a surrogate pair includes the pair.
+func (h *Highlighter) HighlightTreeRangeUTF16(tree *Tree, startCodeUnit, endCodeUnit uint32) []UTF16HighlightRange {
+	if tree == nil || startCodeUnit >= endCodeUnit {
+		return nil
+	}
+	units := uint32(len(tree.SourceUTF16()))
+	startByte, ok := tree.UTF8ByteForUTF16Offset(min(startCodeUnit, units))
+	if !ok {
+		startByte, _ = tree.UTF8ByteForUTF16Offset(startCodeUnit - 1)
+	}
+	endByte, ok := tree.UTF8ByteForUTF16Offset(min(endCodeUnit, units))
+	if !ok {
+		endByte, _ = tree.UTF8ByteForUTF16Offset(endCodeUnit + 1)
+	}
+	return highlightRangesToUTF16(tree, h.HighlightTreeRange(tree, startByte, endByte))
+}
+
 // HighlightUTF16Bytes is like HighlightUTF16 for endian-specific UTF-16 bytes.
 func (h *Highlighter) HighlightUTF16Bytes(source []byte, order UTF16ByteOrder) ([]UTF16HighlightRange, error) {
 	units, err := DecodeUTF16Bytes(source, order)
@@ -290,15 +322,27 @@ func highlightRangesToUTF16(tree *Tree, ranges []HighlightRange) []UTF16Highligh
 }
 
 func (h *Highlighter) highlightTree(tree *Tree, source []byte) []HighlightRange {
-	ranges, _ := h.highlightTreeRanges(tree, source, false)
+	ranges, _ := h.highlightTreeRanges(tree, source, wholeDocument, false)
 	return ranges
 }
 
-func (h *Highlighter) highlightTreeRanges(tree *Tree, source []byte, strict bool) ([]HighlightRange, error) {
+// highlightSpan is the part of a document to highlight: the bytes from start up to end.
+type highlightSpan struct{ start, end uint32 }
+
+var wholeDocument = highlightSpan{0, math.MaxUint32}
+
+// inside returns the part of the span that lies in a document of size bytes that begins
+// at offset, in the coordinates of that document. The part is empty if they do not touch.
+func (s highlightSpan) inside(offset, size uint32) highlightSpan {
+	start, end := max(s.start, offset), min(s.end, offset+size)
+	return highlightSpan{start - offset, max(start, end) - offset}
+}
+
+func (h *Highlighter) highlightTreeRanges(tree *Tree, source []byte, span highlightSpan, strict bool) ([]HighlightRange, error) {
 	tiers := highlightTiers{base: h.rangeBuffer[:0]}
 	usedCore := false
 	if o := ccoreDirectOwnerOf(tree.RootNode()); o != nil {
-		if h.execBuffer.coreCursor, usedCore = o.highlightMatches(h.query, tree.RootNode(), tree.Language(), source, h.execBuffer.coreCursor, &tiers, 0); usedCore {
+		if h.execBuffer.coreCursor, usedCore = o.highlightMatches(h.query, tree.RootNode(), tree.Language(), source, h.execBuffer.coreCursor, span, &tiers); usedCore {
 			if tiers.empty() && h.injectionQuery == nil {
 				h.rangeBuffer = tiers.base[:0]
 				return nil, nil
@@ -317,7 +361,7 @@ func (h *Highlighter) highlightTreeRanges(tree *Tree, source []byte, strict bool
 		}
 		tiers.addMatches(h.query, matches, 0)
 	}
-	err := h.appendInjectedRanges(tree, source, &tiers, strict)
+	err := h.appendInjectedRanges(tree, source, span, &tiers, strict)
 	h.rangeBuffer = tiers.base[:0]
 
 	if err != nil || tiers.empty() {
@@ -326,16 +370,17 @@ func (h *Highlighter) highlightTreeRanges(tree *Tree, source []byte, strict bool
 	resolved := tiers.resolve(h.resolvedBuffer[:0])
 	h.resolvedBuffer = resolved[:0]
 
-	return withoutHighlightResets(resolved), nil
+	return visibleHighlights(resolved, span), nil
 }
 
-// withoutHighlightResets copies ranges and leaves out the reset captures, which
-// clear the colors beneath them but are not colors. It returns nil when no range
-// is left.
-func withoutHighlightResets(ranges []HighlightRange) []HighlightRange {
+// visibleHighlights copies the parts of ranges that lie in span. It leaves out the reset
+// captures, which clear the colors beneath them but are not colors. It returns nil when
+// no range is left.
+func visibleHighlights(ranges []HighlightRange, span highlightSpan) []HighlightRange {
 	out := make([]HighlightRange, 0, len(ranges))
 	for _, r := range ranges {
-		if r.Capture != highlightResetCapture {
+		r.StartByte, r.EndByte = max(r.StartByte, span.start), min(r.EndByte, span.end)
+		if r.StartByte < r.EndByte && r.Capture != highlightResetCapture {
 			out = append(out, r)
 		}
 	}

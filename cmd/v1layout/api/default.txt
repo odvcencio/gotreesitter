@@ -65,6 +65,8 @@ func *Highlighter.HighlightIncremental(source []byte, oldTree *Tree) ([]Highligh
 func *Highlighter.HighlightIncrementalStrict(source []byte, oldTree *Tree) ([]HighlightRange, *Tree, error)
 func *Highlighter.HighlightIncrementalUTF16(source []uint16, oldTree *Tree) ([]UTF16HighlightRange, *Tree)
 func *Highlighter.HighlightIncrementalUTF16Bytes(source []byte, oldTree *Tree, order UTF16ByteOrder) ([]UTF16HighlightRange, *Tree, error)
+func *Highlighter.HighlightTreeRange(tree *Tree, startByte uint32, endByte uint32) []HighlightRange
+func *Highlighter.HighlightTreeRangeUTF16(tree *Tree, startCodeUnit uint32, endCodeUnit uint32) []UTF16HighlightRange
 func *Highlighter.HighlightTreeUTF16(tree *Tree) []UTF16HighlightRange
 func *Highlighter.HighlightUTF16(source []uint16) []UTF16HighlightRange
 func *Highlighter.HighlightUTF16Bytes(source []byte, order UTF16ByteOrder) ([]UTF16HighlightRange, error)

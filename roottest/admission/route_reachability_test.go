@@ -109,6 +109,8 @@ var routeWaivers = map[string]string{
 	"Highlighter.HighlightIncrementalUTF16":                   "not measured yet: UTF-16 highlight reparse",
 	"Highlighter.HighlightIncrementalUTF16Bytes":              "not measured yet: UTF-16 byte highlight reparse",
 	"Highlighter.HighlightUTF16":                              "not measured yet: UTF-16 highlight",
+	"Highlighter.HighlightTreeRange":                          "takes a finished tree; it parses only injected documents, as HighlightIncremental does",
+	"Highlighter.HighlightTreeRangeUTF16":                     "calls HighlightTreeRange",
 	"Highlighter.HighlightTreeUTF16":                          "takes a finished tree; it parses nothing",
 	"Highlighter.HighlightUTF16Bytes":                         "not measured yet: UTF-16 byte highlight",
 }

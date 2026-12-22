@@ -712,6 +712,19 @@ hl, _ := gotreesitter.NewHighlighter(golang.Language(), golang.HighlightQuery())
 tg, _ := gotreesitter.NewTagger(golang.Language(), golang.TagsQuery())
 ```
 
+An editor shows a small part of a file at a time. Keep the tree, and ask for the highlights of that part:
+
+```go
+parser := gotreesitter.NewParser(lang)
+tree, err := parser.Parse(src)
+if err != nil {
+    return err
+}
+visible := hl.HighlightTreeRange(tree, firstByte, endByte)
+```
+
+`HighlightTreeRange` returns what `Highlight` returns for the whole source, cut at both ends of the range. The query goes only through the nodes that touch the range, and only the injected documents that touch it are parsed, so the time depends on the size of the range and not on the size of the file. After an edit, update the tree as [Incremental reparsing](#incremental-reparsing) shows and ask again. `HighlightTreeRangeUTF16` takes and returns offsets in UTF-16 code units.
+
 `Highlight` returns a range only for a capture that names a color. It never returns query bookkeeping, but the names it does return come from each query, so keep a fallback style for names your theme does not know (for example `embedded`). It leaves out these captures, and predicates and directives still read them:
 
 - private captures, whose names start with `_`;
