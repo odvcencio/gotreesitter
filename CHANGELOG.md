@@ -21,6 +21,7 @@ versioning.
 - Programs that import `grammars` start with less. They allocate 508 KiB in 1,960 allocations at start instead of 1,155 KiB in 4,125, keep 377 KiB instead of 879 KiB, and are 512 KB smaller. The WASM runtime is 629 KB smaller. Each grammar registered a record of its C lexer that no parse ever read; the records are gone.
 - A highlight query after an edit takes 20 to 39% less time (median 27%) and 13 to 41% less memory on the ten files measured. `Highlighter.HighlightTree` takes 18 to 36% less time on the same files (median 23%). A pattern that looks at one node only, such as `(identifier) @variable`, no longer keeps a match state, and the query looks up the position of such a node without a copy. A `Node` takes 64 bytes instead of 80.
 - `InjectionParser.ParseIncremental` needs memory in proportion to the depth of nested injections, and no longer to its square. At a depth of 200 it allocates 0.96 MB instead of 5.1 MB.
+- An edit no longer checks the tables of the grammar again when it finds no pooled parser. Go drops pooled parsers after two garbage collections, so this could hit any keystroke. Such an edit now takes 0.06 ms instead of 0.93 ms in C++, 0.09 instead of 1.22 ms in SQL, 0.08 instead of 0.81 ms in Swift and 0.04 instead of 0.29 ms in TypeScript.
 
 ### Fixed
 

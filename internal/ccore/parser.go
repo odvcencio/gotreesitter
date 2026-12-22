@@ -7,6 +7,7 @@ type Config struct {
 	Tables  *Tables
 	Scanner ExtScanner  // nil when the language has no external scanner
 	Nodes   *NodeTables // data for the node readers (node.go); nil when the adapter gives none
+	checked *Tables     // the tables that CheckTables found good
 }
 
 // Parser is one parsing context (C TSParser).
@@ -131,8 +132,9 @@ type Parser struct {
 }
 
 // NewParser returns a parser for the language described by c, or an error
-// that says why the core cannot serve it (validate.go). It checks the tables
-// and hooks once; parsing does not repeat the checks.
+// that says why the core cannot serve it (validate.go). It checks the tables,
+// unless c comes from CheckTables, and the hooks once; parsing does not repeat
+// the checks.
 func NewParser(c Config) (*Parser, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
