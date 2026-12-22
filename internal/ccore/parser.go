@@ -159,6 +159,9 @@ func (p *Parser) shift(version int, state uint16, lookahead Handle, extra bool) 
 	if isLeaf && extra != p.extra(lookahead) {
 		sub = p.setExtra(lookahead, extra)
 	}
+	if extra {
+		p.local.extras = true
+	}
 	p.push(version, sub, !isLeaf, state)
 	p.extShift(version, sub)
 	if p.streamProv != nil && p.symbol(lookahead) != 0 {
@@ -244,7 +247,6 @@ func (p *Parser) selectWith(left, right Handle, cand *rec, kids []Handle) bool {
 	if le > 0 {
 		return true
 	}
-	p.notes.shapeAt = 0
 	var c int
 	if cand != nil {
 		c = p.compareCandidate(left, rsym, kids)
@@ -279,6 +281,7 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 		}
 	}
 	pop := p.iter(version, popCount, count)
+	p.noteOrder(pop, p.nodes[p.heads[version].node].position.bytes)
 	removed := 0
 	halted := p.haltedCount()
 	vcap := p.t.maxVersions()
@@ -313,7 +316,6 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 			continue
 		}
 		parent := p.newNode(sym, children, productionID)
-		p.notes.shapeEnd = maxByte
 		if len(pop) > 1 {
 			p.noteMet(p.heads[version].node, slice.subtrees)
 		}
@@ -326,6 +328,7 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 			i++
 			var nextChildren []Handle
 			nextChildren, p.trail2 = p.removeTrailingExtras(next.subtrees, p.trail2)
+			p.noteChoice(p.children(parent), nextChildren, p.nodes[p.heads[sliceVersion].node].position.bytes)
 			if p.selectChildren(parent, nextChildren) {
 				p.trailing, p.trail2 = p.trail2, p.trailing
 				parent = p.newNode(sym, nextChildren, productionID)
@@ -338,6 +341,7 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 		r := p.rec(parent)
 		if endOfNonTerminalExtra && next == state {
 			r.flags |= heapExtra
+			p.local.extras = true
 		}
 		if isFragile || len(pop) > 1 || initialCount > 1 {
 			r.flags |= heapFragileLeft | heapFragileRight
@@ -346,9 +350,6 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 			r.parseState = state
 		}
 		r.dynamicPrecedence += dynPrec
-		if p.notes.on && p.notes.shapeEnd < r.padding.bytes+r.size.bytes {
-			p.noteShape(parent, p.nodes[p.heads[sliceVersion].node].position.bytes)
-		}
 		p.push(sliceVersion, parent, false, next)
 		for _, t := range p.trailing {
 			p.push(sliceVersion, t, false, next)
@@ -441,6 +442,7 @@ func (p *Parser) accept(version int, lookahead Handle) {
 	for p.local.on && p.growStack() {
 	}
 	pop := p.iter(version, popAll, 0)
+	p.noteOrder(pop, p.nodes[p.heads[version].node].position.bytes)
 	for i := range pop {
 		trees := pop[i].subtrees
 		var root Handle
@@ -491,12 +493,9 @@ func (p *Parser) accept(version int, lookahead Handle) {
 			if rootBytes > finBytes {
 				p.finished = root
 			} else if rootBytes == finBytes {
-				p.notes.shapeEnd = maxByte
+				p.noteChoice(p.children(p.finished), p.children(root), 0)
 				if p.selectTree(p.finished, root) {
 					p.finished = root
-				}
-				if p.notes.on && p.notes.shapeEnd < rootBytes {
-					p.noteShape(p.finished, 0)
 				}
 			}
 		} else {
@@ -808,6 +807,11 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 			p.heads[version].status = headHalted
 			return true
 		}
+		if p.local.on && p.childCount(lookahead) > 0 { // C gives up here, but the first token can be a keyword
+			for p.rnDescend() {
+			}
+			lookahead = p.rnTree()
+		}
 		if p.isKeyword(lookahead) && p.symbol(lookahead) != p.t.KeywordCapture && !p.isReserved(state, p.symbol(lookahead)) {
 			entry = p.tableEntry(state, p.t.KeywordCapture)
 			if len(entry.Actions) > 0 {
@@ -816,6 +820,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				}
 				lookahead = p.setSymbol(lookahead, p.t.KeywordCapture)
 				laSym = p.t.KeywordCapture
+				p.noteWord(position)
 				continue
 			}
 		}

@@ -43,6 +43,7 @@ type localRun struct {
 	done    bool // the last parse was one
 	lost    bool // the stack could not grow
 	empty   bool // the last changed token is empty
+	extras  bool // the parser has met an extra in the old tree or in the new text
 
 	why   string // what stood against it
 	limit int    // the number of parser steps at which it gives up
@@ -161,7 +162,8 @@ func (p *Parser) clearCounts() {
 //
 // An extra does not end what is before it: the parser does that when it reads the next
 // token that is not an extra. So if an extra comes after an inner node, there is no place
-// in it where the stack had what the tree has. The step into it is late.
+// in it where the stack had what the tree has. The step into it is late. The same goes for a
+// part of a list if the parser has not folded the parts before it yet.
 func (p *Parser) enter(st *localStep, slot int) (kid localStep, ok bool) {
 	kid.at, kid.ext, kid.state, kid.late = st.at, st.ext, st.state, st.late
 	st.last = tokenPlace{}
@@ -173,7 +175,10 @@ func (p *Parser) enter(st *localStep, slot int) (kid localStep, ok bool) {
 			}
 			st.slot = uint32(i)
 			kid.h, kid.list = h, p.kidInList(st.h, st.list || left != 0, h)
-			kid.late = kid.late || left != 0 && p.extra(h) && p.endsLate(left)
+			if left != 0 {
+				parts := st.list || p.height(p.symbol(st.h), left) != 0 // there are two or more before h
+				kid.late = kid.late || p.extra(h) && p.endsLate(left) || parts && !p.foldsAt(p.symbol(st.h), kid.state, h)
+			}
 			return kid, true
 		}
 		kid.at = lenAdd(kid.at, p.totalSize(h))
@@ -195,6 +200,24 @@ func (p *Parser) enter(st *localStep, slot int) (kid localStep, ok bool) {
 // when it came to kid.
 func (p *Parser) kidInList(node Handle, before bool, kid Handle) bool {
 	return before && p.symbol(kid) == p.symbol(node) && p.childCount(kid) != 0 && !p.visible(node) && !p.named(node)
+}
+
+// foldsAt reports whether the parser folds two parts of a list into one node when it has read
+// the first token of the node next. state is the one after a part of the list. The tables of
+// tree-sitter fold them at once. Those of grammargen's older table builder can leave both on
+// the stack.
+func (p *Parser) foldsAt(list Symbol, state uint16, next Handle) bool {
+	tok := p.symbol(p.firstLeaf(next))
+	two := p.nextState(state, list)
+	if two == 0 || uint32(tok) >= p.t.TokenCount {
+		return true // this is no list
+	}
+	for _, a := range p.tableEntry(two, tok).Actions {
+		if a.Type == ActionReduce && a.Symbol == list && a.ChildCount == 2 {
+			return true
+		}
+	}
+	return false
 }
 
 // stateAfterKid is the parser state after kid, a child of node that is not an extra. state
@@ -236,6 +259,21 @@ func (p *Parser) holdsToken(h Handle) bool {
 	for _, kid := range p.children(h) {
 		if p.holdsToken(kid) {
 			return true
+		}
+	}
+	return false
+}
+
+// hasExtra reports whether h or a node in it is an extra.
+func (p *Parser) hasExtra(h Handle) bool {
+	if p.extra(h) {
+		return true
+	}
+	if p.childCount(h) != 0 {
+		for _, kid := range p.children(h) {
+			if p.hasExtra(kid) {
+				return true
+			}
 		}
 	}
 	return false
@@ -300,7 +338,7 @@ func (p *Parser) sureStep(steps []localStep, i int) bool {
 	for i > 0 && steps[i-1].slot == 0 {
 		i--
 	}
-	return i == 0 || !p.unsureGap(steps[i-1].h, steps[i-1].slot, steps[i].at.bytes, false)
+	return i == 0 || !p.noted(unsurePlaces, steps[i-1].h, steps[i-1].slot, steps[i].at.bytes, false)
 }
 
 // sureSteps turns the way down to a step into the way to the last sure place that is not
@@ -349,7 +387,7 @@ func (p *Parser) firstToken(steps []localStep) Handle {
 	p.tokens++
 	tok, ok := p.lex(0, state)
 	was := p.firstLeaf(first.h)
-	if !ok || tok == 0 || p.stop != "" || p.symbol(tok) != p.symbol(was) || p.isKeyword(tok) != p.isKeyword(was) {
+	if !ok || tok == 0 || p.stop != "" || p.symbol(tok) != p.symbol(was) {
 		return 0
 	}
 	return tok
@@ -364,7 +402,7 @@ func (p *Parser) replaceToken(steps []localStep, tok Handle) bool {
 	old, b := first.h, first.at.bytes
 	if l.empty || b+p.totalSize(old).bytes != l.from || p.totalSize(tok).bytes != p.totalSize(old).bytes ||
 		p.hasExternalTokens(tok) != p.hasExternalTokens(old) || !p.extStateEq(tok, old) ||
-		hasPlace(p.notes.was.unsure, placeAt(b)) || hasPlace(p.notes.was.unsure, placeAt(b)+1) {
+		hasPlace(p.notes.was[unsurePlaces], placeAt(b)) || hasPlace(p.notes.was[unsurePlaces], placeAt(b)+1) {
 		return false
 	}
 	if p.extra(old) {
@@ -387,7 +425,7 @@ func (p *Parser) runLocal(steps []localStep, tok Handle) bool {
 	first := &steps[last]
 	at := first.at.bytes
 	l.steps, l.up, l.level, l.start = steps, last, last, at
-	l.first, l.known, l.made, l.lost, l.met = 0, maxByte, 0, false, -1
+	l.first, l.known, l.made, l.lost, l.extras, l.met = 0, maxByte, 0, false, false, -1
 	if tok == 0 && p.tokens != 0 {
 		p.extFinish() // the scanner has read ahead, and some do not forget what they have seen
 	}
@@ -493,7 +531,7 @@ func (p *Parser) growStack() bool {
 	}
 	steps, top := l.steps, l.up-1
 	kids := l.kids[:0]
-	if p.isFold(steps[top].h) {
+	if st := &steps[top]; p.isFold(st.h) || st.list && p.isPair(st.h, st.state) {
 		// The parser had folded the parts of the list before the bottom into one node.
 		if p.t.hasNonZeroAlias(p.recMeta(steps[top].h).productionID) {
 			l.lost = true
@@ -511,10 +549,11 @@ func (p *Parser) growStack() bool {
 	at := steps[top].at.bytes
 	for i, kid := range kids {
 		at += p.totalSize(kid).bytes
-		if hasPlace(p.notes.was.met, p.placeAfter(kids[:i+1], at)) {
+		if hasPlace(p.notes.was[metPlaces], p.placeAfter(kids[:i+1], at)) {
 			l.lost, l.met = true, top
 			return false
 		}
+		l.extras = l.extras || p.extra(kid)
 	}
 	bottom := p.bottomNode(&steps[top])
 	n, state := bottom, steps[top].state
@@ -554,8 +593,9 @@ func (p *Parser) takesWhole() bool {
 	}
 	end := last.byteOffset + size
 	shift := t.edit.shift(end > t.edit.start)
-	i := spanAfter(t.was.unsure, placeAt(last.byteOffset)+1-shift)
-	return (i == len(t.was.unsure) || t.was.unsure[i].from > placeAt(end)+1-shift) && p.nextKept()
+	unsure := t.was[unsurePlaces]
+	i := spanAfter(unsure, placeAt(last.byteOffset)+1-shift)
+	return (i == len(unsure) || unsure[i].from > placeAt(end)+1-shift) && p.nextKept()
 }
 
 // nextKept reports whether the first token after the node that the reuse cursor is at has

@@ -61,6 +61,7 @@ func (p *Parser) reduceLinear(version int, sym Symbol, count uint32, dynPrec int
 	r := p.rec(parent)
 	if endOfNonTerminalExtra && next == state {
 		r.flags |= heapExtra
+		p.local.extras = true
 	}
 	if isFragile {
 		r.flags |= heapFragileLeft | heapFragileRight
@@ -155,6 +156,7 @@ func (p *Parser) reduceLinearInPlace(sym Symbol, count uint32, dynPrec int32, pr
 	next := p.nextState(state, sym)
 	if endOfNonTerminalExtra && next == state {
 		r.flags |= heapExtra
+		p.local.extras = true
 	}
 	if isFragile {
 		r.flags |= heapFragileLeft | heapFragileRight
