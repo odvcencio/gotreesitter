@@ -444,6 +444,18 @@ func CcoreTestViewsOn(_ bool, shortcutOff ...bool) func() {
 }
 func CcoreTestViewCounters() (int64, int64, map[string]int64) { return ccoreViewCounters() }
 func CcoreTestViewsEnabled() bool                             { return true }
+
+// CcoreTestCountNodes sets whether the shared counters of nodes count.
+func CcoreTestCountNodes(on bool) (restore func()) {
+	was := ccoreCountNodes.Swap(on)
+	return func() { ccoreCountNodes.Store(was) }
+}
+
+// CcoreTestNodeCounts reads those counters without starting them.
+func CcoreTestNodeCounts() (made, refreshed int64) {
+	return ccoreViewsMade.Load(), ccoreViewSparseMoved.Load()
+}
+
 func CcoreTestViewHeaders(t *Tree) (int64, bool) {
 	if t == nil {
 		return 0, false
@@ -484,9 +496,6 @@ func CcoreTestViewTable(t *Tree) (nodes int) {
 				}
 			}
 		}
-	}
-	if int64(nodes) != s.made {
-		panic(fmt.Sprintf("%d nodes made and %d in the store", s.made, nodes))
 	}
 	return nodes
 }

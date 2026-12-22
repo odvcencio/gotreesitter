@@ -228,6 +228,9 @@ func CcoreTestViewCounters() (int64, int64, map[string]int64) {
 	return engine.CcoreTestViewCounters()
 }
 
+func CcoreTestCountNodes(on bool) (restore func()) { return engine.CcoreTestCountNodes(on) }
+func CcoreTestNodeCounts() (made, refreshed int64) { return engine.CcoreTestNodeCounts() }
+
 func CcoreTestViewsEnabled() bool {
 	return engine.CcoreTestViewsEnabled()
 }

@@ -2847,7 +2847,20 @@ var (
 	ccoreViewSparseEdits atomic.Int64 // Tree.Edit calls that left nodes below the root stale
 	ccoreViewSparseMoved atomic.Int64 // stale nodes that a read brought up to date
 	ccoreTestSparseOff   atomic.Bool  // tests: Tree.Edit with nodes below the root takes the overlay
+
+	// ccoreCountNodes turns ccoreViewsMade and ccoreViewSparseMoved on. They change with every
+	// few nodes that a program reads, and all trees share them: programs that read trees on
+	// many processors at once would wait for each other. Only ccoreViewCounters reads them, and
+	// it starts them, so a caller that wants to count calls it before and after.
+	ccoreCountNodes atomic.Bool
 )
+
+// ccoreCount adds to a counter that ccoreCountNodes turns on.
+func ccoreCount(counter *atomic.Int64, n int64) {
+	if n != 0 && ccoreCountNodes.Load() {
+		counter.Add(n)
+	}
+}
 
 // ccorePublishTree publishes a core parse result as a lean Tree whose root is
 // a single Node backed directly by ct, without converting the tree.
@@ -2898,7 +2911,7 @@ func ccorePublishTree(ct *ccore.Tree, src []byte, lang *Language, st *ccoreLangu
 	t.parseRuntime.NodesAllocated = 1
 	t.parseRuntime.ArenaBytesAllocated = ccorePublishBaseBytes
 	ccoreViewTrees.Add(1)
-	ccoreViewsMade.Add(1)
+	ccoreCount(&ccoreViewsMade, 1)
 	return t
 }
 
@@ -2972,7 +2985,7 @@ func (o *treeOwner) copyForTree(t *Tree) *Tree {
 		copy(out.edits, t.edits)
 	}
 	ccoreViewTrees.Add(1)
-	ccoreViewsMade.Add(1)
+	ccoreCount(&ccoreViewsMade, 1)
 	return out
 }
 
@@ -3062,7 +3075,7 @@ func (o *treeOwner) copyForBorrowedTree(t *Tree) *Tree {
 		copy(out.edits, t.edits)
 	}
 	ccoreViewTrees.Add(1)
-	ccoreViewsMade.Add(1)
+	ccoreCount(&ccoreViewsMade, 1)
 	return out
 }
 
@@ -3281,8 +3294,10 @@ func ccoreDirectOwnerOf(n *Node) *treeOwner {
 // always enabled after eager conversion removal.
 func ccoreSetViewsOn(_ bool) (prev bool) { return true }
 
-// ccoreViewCounters is bind.Adapter.ViewCounters.
+// ccoreViewCounters is bind.Adapter.ViewCounters. The first call starts the counters of
+// nodes: see ccoreCountNodes.
 func ccoreViewCounters() (trees, made int64, conversions map[string]int64) {
+	ccoreCountNodes.Store(true)
 	conversions = map[string]int64{}
 	for i := range ccoreViewConversions {
 		if v := ccoreViewConversions[i].Load(); v != 0 {
