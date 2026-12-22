@@ -2,7 +2,6 @@ package engine
 
 import (
 	"bytes"
-	"cmp"
 	"compress/gzip"
 	"encoding/binary"
 	"fmt"
@@ -1890,19 +1889,74 @@ func encodeLexStatesStructuredV3(states []LexState) []byte {
 type v3LexGroup struct {
 	next   int
 	skip   bool
+	sorted bool
 	ranges []v3RuneRange
 }
 
+func lexTransLess(a, b LexTransition) bool {
+	return a.Lo < b.Lo || (a.Lo == b.Lo && a.Hi < b.Hi)
+}
+
 func compareLexTransitions(a, b LexTransition) int {
-	return cmp.Or(cmp.Compare(a.Lo, b.Lo), cmp.Compare(a.Hi, b.Hi))
+	if a.Lo < b.Lo {
+		return -1
+	}
+	if a.Lo > b.Lo {
+		return 1
+	}
+	if a.Hi < b.Hi {
+		return -1
+	}
+	if a.Hi > b.Hi {
+		return 1
+	}
+	return 0
 }
 
 // joinLexGroupsV3 returns the transitions of the groups in order. A list is mostly one
 // long group, such as the letters of an identifier, and a few short ones: it sorts the
 // short ones, in the scratch slice, and merges them into the long one.
 func joinLexGroupsV3(groups []v3LexGroup, total int, short []LexTransition) (list, scratch []LexTransition) {
-	list = make([]LexTransition, 0, total)
-	if len(groups) == 0 {
+	if len(groups) == 0 || total == 0 {
+		return make([]LexTransition, 0, total), short
+	}
+	list = make([]LexTransition, total)
+	if len(groups) == 1 {
+		g := groups[0]
+		next, skip := g.next, g.skip
+		for k, r := range g.ranges {
+			list[k] = LexTransition{Lo: r.lo, Hi: r.hi, NextState: next, Skip: skip}
+		}
+		return list, short
+	}
+	if len(groups) == 2 && groups[0].sorted && groups[1].sorted {
+		g0, g1 := groups[0], groups[1]
+		if len(g1.ranges) > len(g0.ranges) {
+			g0, g1 = g1, g0
+		}
+		r0, r1 := g0.ranges, g1.ranges
+		n0, s0 := g0.next, g0.skip
+		n1, s1 := g1.next, g1.skip
+		i, j, k := 0, 0, 0
+		for i < len(r0) && j < len(r1) {
+			a, b := r0[i], r1[j]
+			if b.lo < a.lo || (b.lo == a.lo && b.hi < a.hi) {
+				list[k] = LexTransition{Lo: b.lo, Hi: b.hi, NextState: n1, Skip: s1}
+				j++
+			} else {
+				list[k] = LexTransition{Lo: a.lo, Hi: a.hi, NextState: n0, Skip: s0}
+				i++
+			}
+			k++
+		}
+		for ; i < len(r0); i++ {
+			list[k] = LexTransition{Lo: r0[i].lo, Hi: r0[i].hi, NextState: n0, Skip: s0}
+			k++
+		}
+		for ; j < len(r1); j++ {
+			list[k] = LexTransition{Lo: r1[j].lo, Hi: r1[j].hi, NextState: n1, Skip: s1}
+			k++
+		}
 		return list, short
 	}
 	long := 0
@@ -1920,18 +1974,24 @@ func joinLexGroupsV3(groups []v3LexGroup, total int, short []LexTransition) (lis
 			short = append(short, LexTransition{Lo: r.lo, Hi: r.hi, NextState: g.next, Skip: g.skip})
 		}
 	}
-	slices.SortFunc(short, compareLexTransitions)
-	next := 0
+	if len(short) > 1 {
+		slices.SortFunc(short, compareLexTransitions)
+	}
+	next, k := 0, 0
 	g := groups[long]
+	gNext, gSkip := g.next, g.skip
 	for _, r := range g.ranges {
-		tr := LexTransition{Lo: r.lo, Hi: r.hi, NextState: g.next, Skip: g.skip}
-		for next < len(short) && compareLexTransitions(short[next], tr) < 0 {
-			list = append(list, short[next])
+		tr := LexTransition{Lo: r.lo, Hi: r.hi, NextState: gNext, Skip: gSkip}
+		for next < len(short) && lexTransLess(short[next], tr) {
+			list[k] = short[next]
+			k++
 			next++
 		}
-		list = append(list, tr)
+		list[k] = tr
+		k++
 	}
-	return append(list, short[next:]...), short
+	copy(list[k:], short[next:])
+	return list, short
 }
 
 // decodeLexStatesStructuredV3 returns lexer states that share the transition lists that
@@ -1975,14 +2035,26 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 	if !rsLenS.reserve(nRS, 24) {
 		return nil, rsLenS.err
 	}
-	rangeSets := make([][]v3RuneRange, nRS)
+	type v3RangeSpan struct {
+		start  int
+		length int
+	}
+	rangeSpans := make([]v3RangeSpan, nRS)
+	rsSorted := make([]bool, nRS)
+	rangePoolCap := rsSpanS.varints()
+	if rangePoolCap > 1<<20 {
+		rangePoolCap = 1 << 20
+	}
+	rangePool := make([]v3RuneRange, 0, rangePoolCap)
 	for i := 0; i < nRS; i++ {
 		m := rsLenS.uIntBounded(0x110000 + 1)
 		if !rsLenS.reserve(m, 8) {
 			return nil, rsLenS.err
 		}
-		rs := make([]v3RuneRange, m)
+		start := len(rangePool)
+		sorted := true
 		var prevHi int64 = -1
+		var prevLo int64
 		for k := 0; k < m; k++ {
 			lo64 := prevHi + 1 + rsLoS.s()
 			span64 := rsSpanS.u()
@@ -1999,10 +2071,15 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 			if hi64 > 0x7FFFFFFF {
 				return nil, fmt.Errorf("lex_states: range hi %d overflows int32", hi64)
 			}
+			if k > 0 && (lo64 < prevLo || (lo64 == prevLo && hi64 < prevHi)) {
+				sorted = false
+			}
+			prevLo = lo64
 			prevHi = hi64
-			rs[k] = v3RuneRange{lo: rune(lo64), hi: rune(hi64)}
+			rangePool = append(rangePool, v3RuneRange{lo: rune(lo64), hi: rune(hi64)})
 		}
-		rangeSets[i] = rs
+		rangeSpans[i] = v3RangeSpan{start: start, length: m}
+		rsSorted[i] = sorted
 	}
 	if err := rsLenS.done("lex_states rsLen"); err != nil {
 		return nil, err
@@ -2012,6 +2089,10 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 	}
 	if err := rsSpanS.done("lex_states rsSpan"); err != nil {
 		return nil, err
+	}
+	rangeSets := make([][]v3RuneRange, nRS)
+	for i, sp := range rangeSpans {
+		rangeSets[i] = rangePool[sp.start : sp.start+sp.length]
 	}
 
 	nUL := ulCntS.uIntBounded(maxSaneLanguageTableCount)
@@ -2057,7 +2138,7 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 			if !ulCntS.reserve(len(rangeSets[rsID]), 24) {
 				return nil, ulCntS.err
 			}
-			groups = append(groups, v3LexGroup{next: int(next64), skip: skip, ranges: rangeSets[rsID]})
+			groups = append(groups, v3LexGroup{next: int(next64), skip: skip, sorted: rsSorted[rsID], ranges: rangeSets[rsID]})
 			total += len(rangeSets[rsID])
 		}
 		uniqueTransitions[i], short = joinLexGroupsV3(groups, total, short)

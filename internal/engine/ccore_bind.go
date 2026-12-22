@@ -146,16 +146,34 @@ var (
 
 // ccoreLexStates converts the root's lex states once per language, packing
 // all transitions into one contiguous slab.
+type lexTransKey struct {
+	ptr *LexTransition
+	n   int
+}
+
 func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
 	out := make([]ccore.LexDFAState, len(in))
+	if len(in) == 0 {
+		return out
+	}
+	seenCount := make(map[lexTransKey]struct{}, min(len(in), 64))
 	totalTrans := 0
 	for i := range in {
-		totalTrans += len(in[i].Transitions)
+		ts := in[i].Transitions
+		if len(ts) == 0 {
+			continue
+		}
+		key := lexTransKey{ptr: &ts[0], n: len(ts)}
+		if _, ok := seenCount[key]; !ok {
+			seenCount[key] = struct{}{}
+			totalTrans += len(ts)
+		}
 	}
 	var pool []ccore.LexTrans
 	if totalTrans > 0 {
 		pool = make([]ccore.LexTrans, 0, totalTrans)
 	}
+	converted := make(map[lexTransKey][]ccore.LexTrans, len(seenCount))
 	for i := range in {
 		st := &in[i]
 		o := ccore.LexDFAState{
@@ -163,12 +181,19 @@ func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
 			Skip: st.Skip, AcceptEOF: st.AcceptEOF, Default: int32(st.Default), EOF: int32(st.EOF),
 		}
 		o.AcceptEnd = i < len(endStates) && endStates[i]
-		if len(st.Transitions) != 0 {
-			start := len(pool)
-			for _, tr := range st.Transitions {
-				pool = append(pool, ccore.LexTrans{Lo: tr.Lo, Hi: tr.Hi, Next: int32(tr.NextState), Skip: tr.Skip})
+		if ts := st.Transitions; len(ts) != 0 {
+			key := lexTransKey{ptr: &ts[0], n: len(ts)}
+			if shared, ok := converted[key]; ok {
+				o.Trans = shared
+			} else {
+				start := len(pool)
+				for _, tr := range ts {
+					pool = append(pool, ccore.LexTrans{Lo: tr.Lo, Hi: tr.Hi, Next: int32(tr.NextState), Skip: tr.Skip})
+				}
+				shared = pool[start:len(pool):len(pool)]
+				converted[key] = shared
+				o.Trans = shared
 			}
-			o.Trans = pool[start:len(pool)]
 		}
 		out[i] = o
 	}

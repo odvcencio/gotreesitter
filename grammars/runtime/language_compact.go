@@ -84,10 +84,17 @@ func internGrammarStringLocked(s string) string {
 // same state. The blob decoder shares a list among the states that have it, and they
 // still share it afterwards.
 func compactLexStates(states []gotreesitter.LexState) {
-	merged := make(map[*gotreesitter.LexTransition][]gotreesitter.LexTransition, len(states))
+	if len(states) == 0 {
+		return
+	}
+	merged := make(map[*gotreesitter.LexTransition][]gotreesitter.LexTransition, min(len(states), 64))
 	for i := range states {
 		ts := states[i].Transitions
 		if len(ts) == 0 {
+			continue
+		}
+		if len(ts) == 1 {
+			states[i].Transitions = ts[:1:1]
 			continue
 		}
 		list, done := merged[&ts[0]]
@@ -101,9 +108,22 @@ func compactLexStates(states []gotreesitter.LexState) {
 
 // mergeTransitions merges adjacent ranges with the same target in place.
 func mergeTransitions(ts []gotreesitter.LexTransition) []gotreesitter.LexTransition {
-	n := 1
-	for _, tr := range ts[1:] {
-		if last := &ts[n-1]; last.NextState == tr.NextState && last.Skip == tr.Skip && last.Hi < tr.Lo && last.Hi+1 == tr.Lo {
+	firstMerge := -1
+	for i := 1; i < len(ts); i++ {
+		prev := &ts[i-1]
+		tr := &ts[i]
+		if prev.Hi < tr.Lo && prev.Hi+1 == tr.Lo && prev.NextState == tr.NextState && prev.Skip == tr.Skip {
+			firstMerge = i
+			break
+		}
+	}
+	if firstMerge < 0 {
+		return ts[:len(ts):len(ts)]
+	}
+	n := firstMerge
+	ts[n-1].Hi = ts[firstMerge].Hi
+	for _, tr := range ts[firstMerge+1:] {
+		if last := &ts[n-1]; last.Hi < tr.Lo && last.Hi+1 == tr.Lo && last.NextState == tr.NextState && last.Skip == tr.Skip {
 			last.Hi = tr.Hi
 			continue
 		}

@@ -77,19 +77,26 @@ type lexState struct {
 // ASCII bytes except at most 2 non-NUL ASCII stop bytes (plus optional 0x00).
 // Matches scanDFA16's exact transition precedence (Trans in order, ccInvalidNext
 // for -1, then Default).
-func computeLexWideSelfLoop(stateIdx int32, st *LexDFAState) (wf uint8, stop0, stop1 byte) {
-	// 1. Check lookahead -1 (invalid UTF-8 byte).
-	invNext, invSkip := int32(-1), false
-	for i := range st.Trans {
-		tr := &st.Trans[i]
+func lexInvalidTransition(trans []LexTrans) (int32, bool) {
+	for i := range trans {
+		tr := &trans[i]
 		if -1 >= tr.Lo && -1 <= tr.Hi {
-			invNext, invSkip = tr.Next, tr.Skip
+			if tr.Next >= 0 {
+				return tr.Next, tr.Skip
+			}
 			break
 		}
 	}
-	if invNext < 0 {
-		invNext, invSkip = ccInvalidNextTrans(st.Trans)
-	}
+	return ccInvalidNextTrans(trans)
+}
+
+func computeLexWideSelfLoop(stateIdx int32, st *LexDFAState) (wf uint8, stop0, stop1 byte) {
+	invNext, invSkip := lexInvalidTransition(st.Trans)
+	return computeLexWideSelfLoopWithInv(stateIdx, st, invNext, invSkip)
+}
+
+func computeLexWideSelfLoopWithInv(stateIdx int32, st *LexDFAState, invNext int32, invSkip bool) (wf uint8, stop0, stop1 byte) {
+	// 1. Check lookahead -1 (invalid UTF-8 byte).
 	invSkip = invSkip && invNext >= 0
 	if invNext < 0 && st.Default >= 0 {
 		invNext, invSkip = st.Default, false
@@ -315,38 +322,81 @@ func scanWideSelfRun(tail []byte, wf uint8, stop0, stop1 byte) int {
 // flag in bit 31), or LexAsciiNoMatch. It is what the root package's
 // buildLexAsciiTable gives for the same states.
 func BuildLexAscii(states []LexDFAState) [][128]int32 {
+	if len(states) == 0 {
+		return make([][128]int32, 0)
+	}
+	var emptyRow [128]int32
+	for c := range emptyRow {
+		emptyRow[c] = LexAsciiNoMatch
+	}
 	tbl := make([][128]int32, len(states))
+	var rowByKey map[transSliceKey]int
 	for si := range states {
-		row := &tbl[si]
-		for c := range row {
-			row[c] = LexAsciiNoMatch
+		ts := states[si].Trans
+		if len(ts) == 0 {
+			tbl[si] = emptyRow
+			continue
 		}
-		remaining := 128
-		for ti := range states[si].Trans {
-			if remaining == 0 {
-				break
+		if len(ts) > 1 {
+			if rowByKey == nil {
+				rowByKey = make(map[transSliceKey]int, min(len(states), 64))
 			}
-			tr := &states[si].Trans[ti]
-			if tr.Hi < 0 || tr.Lo >= 128 {
+			key := transSliceKey{ptr: &ts[0], n: len(ts)}
+			if prev, ok := rowByKey[key]; ok {
+				tbl[si] = tbl[prev]
 				continue
 			}
-			lo, hi := tr.Lo, tr.Hi
-			if lo < 0 {
-				lo = 0
-			}
-			if hi > 127 {
-				hi = 127
-			}
-			v := tr.Next
-			if tr.Skip {
-				v |= LexAsciiSkipBit
-			}
-			for c := int(lo); c <= int(hi); c++ {
-				if row[c] == LexAsciiNoMatch {
-					row[c] = v
-					remaining--
+			row := &tbl[si]
+			*row = emptyRow
+			remaining := 128
+			for ti := range ts {
+				if remaining == 0 {
+					break
+				}
+				tr := &ts[ti]
+				if tr.Hi < 0 || tr.Lo >= 128 {
+					continue
+				}
+				lo, hi := tr.Lo, tr.Hi
+				if lo < 0 {
+					lo = 0
+				}
+				if hi > 127 {
+					hi = 127
+				}
+				v := tr.Next
+				if tr.Skip {
+					v |= LexAsciiSkipBit
+				}
+				for c := int(lo); c <= int(hi); c++ {
+					if row[c] == LexAsciiNoMatch {
+						row[c] = v
+						remaining--
+					}
 				}
 			}
+			rowByKey[key] = si
+			continue
+		}
+		row := &tbl[si]
+		*row = emptyRow
+		tr := &ts[0]
+		if tr.Hi < 0 || tr.Lo >= 128 {
+			continue
+		}
+		lo, hi := tr.Lo, tr.Hi
+		if lo < 0 {
+			lo = 0
+		}
+		if hi > 127 {
+			hi = 127
+		}
+		v := tr.Next
+		if tr.Skip {
+			v |= LexAsciiSkipBit
+		}
+		for c := int(lo); c <= int(hi); c++ {
+			row[c] = v
 		}
 	}
 	return tbl

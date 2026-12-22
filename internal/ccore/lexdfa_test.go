@@ -655,3 +655,57 @@ func TestScanKeywordAscii16MatchesScanDFA16(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedLexTransPrefixDistinctLengths(t *testing.T) {
+	backing := []LexTrans{
+		{Lo: 'a', Hi: 'z', Next: 1},
+		{Lo: '0', Hi: '9', Next: 2},
+		{Lo: 0x80, Hi: 0x10FFFF, Next: 1},
+		{Lo: '_', Hi: '_', Next: 0},
+	}
+	shared := []LexDFAState{
+		{Default: -1, EOF: -1, Trans: backing[:2]},
+		{Default: -1, EOF: -1, Trans: backing[:2]}, // exact duplicate
+		{Default: -1, EOF: -1, Trans: backing[:4]}, // same &backing[0], longer len
+		{Default: -1, EOF: -1, Trans: backing[:1]}, // same &backing[0], shorter len
+	}
+	unshared := make([]LexDFAState, len(shared))
+	for i := range shared {
+		cp := make([]LexTrans, len(shared[i].Trans))
+		copy(cp, shared[i].Trans)
+		unshared[i] = shared[i]
+		unshared[i].Trans = cp
+	}
+
+	fs, fp := flattenLexStates(shared)
+	fu, fup := flattenLexStates(unshared)
+	if fs[0].transStart != fs[1].transStart || fs[0].transLen != fs[1].transLen {
+		t.Fatalf("duplicate states did not share trans span: %+v vs %+v", fs[0], fs[1])
+	}
+	for i := range fs {
+		got := fp[fs[i].transStart : fs[i].transStart+fs[i].transLen]
+		want := fup[fu[i].transStart : fu[i].transStart+fu[i].transLen]
+		if len(got) != len(want) {
+			t.Fatalf("state %d len=%d, want %d", i, len(got), len(want))
+		}
+		for j := range got {
+			if got[j] != want[j] {
+				t.Fatalf("state %d[%d]=%+v, want %+v", i, j, got[j], want[j])
+			}
+		}
+		if fs[i].wideFlags != fu[i].wideFlags || fs[i].wideStop0 != fu[i].wideStop0 || fs[i].wideStop1 != fu[i].wideStop1 {
+			t.Fatalf("state %d wide loop mismatch: %+v vs %+v", i, fs[i], fu[i])
+		}
+	}
+
+	a16s, a16u := BuildLexAscii16(shared), BuildLexAscii16(unshared)
+	a32s, a32u := BuildLexAscii(shared), BuildLexAscii(unshared)
+	for i := range shared {
+		if a16s[i] != a16u[i] {
+			t.Fatalf("BuildLexAscii16 state %d mismatch", i)
+		}
+		if a32s[i] != a32u[i] {
+			t.Fatalf("BuildLexAscii state %d mismatch", i)
+		}
+	}
+}

@@ -440,3 +440,48 @@ func TestDecodeV3TransitionOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestCcoreLexStatesShareSlicesAndRespectLengths(t *testing.T) {
+	backing := []LexTransition{
+		{Lo: 'a', Hi: 'z', NextState: 1},
+		{Lo: '0', Hi: '9', NextState: 2},
+		{Lo: '_', Hi: '_', NextState: 3},
+	}
+	in := []LexState{
+		{Default: -1, EOF: -1, Transitions: backing[:2]},
+		{Default: -1, EOF: -1, Transitions: backing[:2]},
+		{Default: -1, EOF: -1, Transitions: backing[:3]},
+	}
+	out := ccoreLexStates(in, nil)
+	if len(out[0].Trans) != 2 || len(out[1].Trans) != 2 || len(out[2].Trans) != 3 {
+		t.Fatalf("unexpected lengths: %d %d %d", len(out[0].Trans), len(out[1].Trans), len(out[2].Trans))
+	}
+	if &out[0].Trans[0] != &out[1].Trans[0] {
+		t.Fatal("equal transition slices should share backing storage")
+	}
+	if out[2].Trans[2].Next != 3 {
+		t.Fatalf("longer slice sharing prefix was truncated: %+v", out[2].Trans)
+	}
+	if cap(out[0].Trans) != len(out[0].Trans) {
+		t.Fatalf("shared slice cap %d != len %d", cap(out[0].Trans), len(out[0].Trans))
+	}
+}
+
+func TestValidateLexStatesPrefixDistinctLengths(t *testing.T) {
+	backing := []LexTransition{
+		{Lo: 'a', Hi: 'a', NextState: 0},
+		{Lo: 'b', Hi: 'b', NextState: 0},
+		{Lo: 'c', Hi: 'c', NextState: 0},
+		{Lo: 'd', Hi: 'd', NextState: 99}, // out of range only in longer slice
+	}
+	lang := NewLanguage(&LanguageFields{
+		SymbolCount: 2,
+		LexStates: []LexState{
+			{Default: -1, EOF: -1, Transitions: backing[:3]},
+			{Default: -1, EOF: -1, Transitions: backing[:4]},
+		},
+	})
+	if err := validateDecodedLanguage(lang); err == nil {
+		t.Fatal("expected error for out-of-range NextState in longer slice sharing prefix")
+	}
+}

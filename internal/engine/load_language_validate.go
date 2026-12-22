@@ -156,9 +156,14 @@ func validateLanguageLexTables(lang *Language) error {
 		}
 	}
 
+	type lexTransKey struct {
+		ptr *LexTransition
+		n   int
+	}
 	symbolCount := uint64(lang.symbolCount())
 	validateLexStateSlice := func(label string, states []LexState) error {
 		n := len(states)
+		var validated map[lexTransKey]struct{}
 		for i, ls := range states {
 			if symbolCount > 0 && ls.AcceptToken != 0 && uint64(ls.AcceptToken) >= symbolCount {
 				return fmt.Errorf("validate language: %s[%d].AcceptToken %d is outside SymbolCount %d", label, i, ls.AcceptToken, symbolCount)
@@ -168,6 +173,22 @@ func validateLanguageLexTables(lang *Language) error {
 			}
 			if ls.EOF >= 0 && ls.EOF >= n {
 				return fmt.Errorf("validate language: %s[%d].EOF %d is outside %s (len %d)", label, i, ls.EOF, label, n)
+			}
+			if len(ls.Transitions) > 2 {
+				if validated == nil {
+					validated = make(map[lexTransKey]struct{}, min(n, 64))
+				}
+				key := lexTransKey{ptr: &ls.Transitions[0], n: len(ls.Transitions)}
+				if _, ok := validated[key]; ok {
+					continue
+				}
+				for j, tr := range ls.Transitions {
+					if tr.NextState >= 0 && tr.NextState >= n {
+						return fmt.Errorf("validate language: %s[%d].Transitions[%d].NextState %d is outside %s (len %d)", label, i, j, tr.NextState, label, n)
+					}
+				}
+				validated[key] = struct{}{}
+				continue
 			}
 			for j, tr := range ls.Transitions {
 				if tr.NextState >= 0 && tr.NextState >= n {
