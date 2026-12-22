@@ -20,8 +20,7 @@ type nodeStore struct {
 	used  int // how many pages there are, spare ones included
 	nodes blockList[Node]
 	kids  blockList[atomic.Uint32] // see Node.kids and childList
-	made  int64                    // how many Nodes there are
-	told  int64                    // how many of them ccoreViewsMade has
+	made  int64                    // how many Nodes are new since the last unlockNodes
 
 	walk      *ccore.Walk // finds nodes of the core by Index
 	walkEdits uint32      // treeOwner.nodeEdits of the tree that walk is in
@@ -143,12 +142,10 @@ func (o *treeOwner) lockNodes() *nodeStore {
 }
 
 func (o *treeOwner) unlockNodes(s *nodeStore) {
-	made := s.made - s.told
-	s.told = s.made
+	made := s.made
+	s.made = 0
 	o.mu.Unlock()
-	if made != 0 {
-		ccoreViewsMade.Add(made)
-	}
+	ccoreCount(&ccoreViewsMade, made)
 }
 
 // newLocked returns a new Node and its place. The caller fills in val and up, and then
@@ -436,7 +433,7 @@ func (o *treeOwner) refresh(n *Node) {
 				refreshed++
 			}
 		})
-		ccoreViewSparseMoved.Add(refreshed)
+		ccoreCount(&ccoreViewSparseMoved, refreshed)
 	}
 	if n.edits != o.nodeEdits { // a copy that the caller made of a Node
 		n.val.H, n.val.Start = h, start

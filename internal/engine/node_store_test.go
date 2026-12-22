@@ -401,6 +401,44 @@ func TestLongListsInOneWalk(t *testing.T) {
 	}
 }
 
+// TestNodesAreCountedOnDemand: all trees share the count of Nodes, so a program that reads
+// trees on many processors must not change it. It starts when a test asks for it.
+func TestNodesAreCountedOnDemand(t *testing.T) {
+	restore := CcoreTestCountNodes(false)
+	defer restore()
+	lang := ccoreRouteLang(t, "json")
+	tree, err := ccoreRouteParser(lang).Parse(ccoreJSONSource(20))
+	if err != nil || tree == nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	read := func(tree *gts.Tree) int64 { // what this makes and brings up to date
+		all := ccoreSparseAll(tree)
+		tree.Edit(gts.InputEdit{NewEndByte: 1, NewEndPoint: gts.Point{Column: 1}})
+		for _, n := range all {
+			n.StartByte()
+		}
+		return int64(len(all))
+	}
+	before, refreshed := CcoreTestNodeCounts()
+	read(tree)
+	if made, now := CcoreTestNodeCounts(); made != before || now != refreshed {
+		t.Fatalf("counted %d nodes made and %d brought up to date before anybody asked", made-before, now-refreshed)
+	}
+	_, before, counters := CcoreTestViewCounters() // from here on they count
+	refreshed = counters["sparse_refreshed"]
+	other := tree.Copy()
+	defer other.Release()
+	want := read(other)
+	_, made, counters := CcoreTestViewCounters()
+	if made -= before; made != want {
+		t.Errorf("counted %d nodes, want the %d of the copy, its root included", made, want)
+	}
+	if now := counters["sparse_refreshed"] - refreshed; now != want-1 {
+		t.Errorf("counted %d nodes brought up to date, want the %d below the root", now, want-1)
+	}
+}
+
 // TestHeldNodeKeepsOneBlock: a node that the caller holds after Release keeps the few nodes
 // in memory that share a block with it, and not the rest of the tree.
 func TestHeldNodeKeepsOneBlock(t *testing.T) {

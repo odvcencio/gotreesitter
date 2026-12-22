@@ -24,6 +24,7 @@ versioning.
 - An edit no longer checks the tables of the grammar again when it finds no pooled parser. Go drops pooled parsers after two garbage collections, so this could hit any keystroke. Such an edit now takes 0.06 ms instead of 0.93 ms in C++, 0.09 instead of 1.22 ms in SQL, 0.08 instead of 0.81 ms in Swift and 0.04 instead of 0.29 ms in TypeScript.
 - A query makes a `Node` for what it captures and for nothing else. It used to make the parents of each captured node and their other children too. On the same ten files this takes another 8 to 41% off the highlight query after an edit (median 23%), 4 to 37% off the edit (median 12%) and 14 to 79% off the memory that both allocate.
 - Loops over the children of a node are faster. The first pass through a tree with `Child` or `NamedChild` takes about 40% less time and one with `NextSibling` 55% less (median of six files). When the nodes exist already, `NamedChild` takes a tenth of the time, `Children` 30% and `NextSibling` 40%. In a long list without hidden nodes, such as the children of an `ERROR` node, each call used to start at the first child: a loop over 20,000 children took 3 s and takes 1.3 ms now.
+- Queries on different trees no longer slow each other down through a shared counter. With eight goroutines that each run a highlight query on a tree of their own, a query takes 12 to 25% less time (two runs, under different load).
 
 ### Fixed
 
