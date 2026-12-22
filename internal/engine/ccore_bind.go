@@ -5330,7 +5330,7 @@ func (c *QueryCursor) initCore() bool {
 
 	if o := c.coreOwner; o != nil && o.canUseDirectCore() && o.lang == c.lang && c.coreStartNode.core().H != 0 {
 		startVal := *c.coreStartNode.core()
-		cur := query.NewCursor()
+		cur := acquireCoreQueryCursor()
 		if c.hasByteRange {
 			cur.SetByteRangeExact(c.startByte, c.endByte)
 		}
@@ -5399,6 +5399,14 @@ func (c *QueryCursor) initCore() bool {
 	return true
 }
 
+// endCore gives the core cursor back after its last match, so that the next query need not
+// make its buffers again. The matches that were returned do not depend on it.
+func (c *QueryCursor) endCore() {
+	cur := c.coreCursor
+	c.coreCursor, c.coreNodes = nil, captureNodes{}
+	releaseCoreQueryCursor(cur)
+}
+
 func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 	if c.coreNodeCursor != nil {
 		return c.nextMatchCoreNode()
@@ -5420,6 +5428,7 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 				c.didExceedMatchLim = true
 			}
 			c.done = true
+			c.endCore()
 			return QueryMatch{}, false
 		}
 		pi := int(nm.PatternIndex)
@@ -5543,6 +5552,7 @@ func (c *QueryCursor) nextCaptureCore() (QueryCapture, uint32, bool, bool) {
 				c.didExceedMatchLim = true
 			}
 			c.done = true
+			c.endCore()
 			return QueryCapture{}, 0, false, false
 		}
 		pi := int(nm.PatternIndex)
