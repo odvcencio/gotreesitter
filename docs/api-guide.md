@@ -650,6 +650,11 @@ if err != nil {
 defer tree2.Release()
 ```
 
+The tree keeps the slice you parse. Pass a new slice for each version of the text and
+record every change with `EditUTF16`: then `ParseIncrementalUTF16` converts only the
+changed part to UTF-8. You can also change one buffer in place. The trees are the same,
+but each parse converts the whole text.
+
 UTF-16 byte input states its byte order explicitly:
 
 ```go

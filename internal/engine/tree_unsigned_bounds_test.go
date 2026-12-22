@@ -68,7 +68,7 @@ func TestTreeUnsignedBounds(t *testing.T) {
 		utf16Map: &utf16SourceMap{
 			source:         []uint16{'1'},
 			utf8:           []byte("1"),
-			wide:           []utf16WideRun{{unit: 1, count: 1, width: 1}}, // byte 1 becomes code unit 2
+			runs:           utf16Runs{bytes: []uint32{0}, units: []uint32{1}, widths: []uint8{1}}, // byte 1 becomes code unit 2
 			lineStartUnits: []uint32{0},
 			lineStartBytes: []uint32{0},
 		},
@@ -76,7 +76,7 @@ func TestTreeUnsignedBounds(t *testing.T) {
 	if got, ok := utf16Tree.UTF16SourceForNode(small); ok || got != nil {
 		t.Fatalf("inconsistent UTF16SourceForNode = %v, %t; want nil, false", got, ok)
 	}
-	utf16Tree.utf16Map.wide = nil
+	utf16Tree.utf16Map.runs = utf16Runs{}
 	if got, ok := utf16Tree.UTF16SourceForNode(small); !ok || len(got) != 1 || got[0] != '1' {
 		t.Fatalf("consistent UTF16SourceForNode = %v, %t; want ['1'], true", got, ok)
 	}

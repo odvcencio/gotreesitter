@@ -304,8 +304,9 @@ func highlightRangesToUTF16(tree *Tree, ranges []HighlightRange) []UTF16Highligh
 		return nil
 	}
 	out := make([]UTF16HighlightRange, 0, len(ranges))
+	cursor := utf16Cursor{m: tree.utf16CurrentMap()}
 	for _, r := range ranges {
-		utf16Range, ok := tree.UTF16RangeForByteRange(r.StartByte, r.EndByte)
+		utf16Range, ok := cursor.rangeForByteRange(r.StartByte, r.EndByte)
 		if !ok {
 			continue
 		}

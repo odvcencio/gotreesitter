@@ -2,6 +2,8 @@ package engine
 
 import (
 	"math/rand"
+	"slices"
+	"strings"
 	"testing"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -98,10 +100,115 @@ func TestUTF16MapOfRandomTexts(t *testing.T) {
 			edits++
 			text = next
 			checkUTF16Map(t, text, tree.utf16CurrentMap())
+			m = checkUTF16Edited(t, text, m)
 		}
 	}
 	if edits < 3000 {
 		t.Errorf("only %d edits", edits)
+	}
+}
+
+// checkUTF16Edited requires that the map made from the map of an earlier text equals the
+// map made from the text alone.
+func checkUTF16Edited(t *testing.T, text []uint16, old *utf16SourceMap) *utf16SourceMap {
+	t.Helper()
+	text = slices.Clone(text) // the same memory is not compared
+	_, want, err := encodeUTF16ToUTF8WithMapChecked(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The edit says nothing: the texts themselves must show the difference.
+	got := spliceUTF16Map(text, old, []InputEdit{{StartByte: uint32(len(old.utf8)), OldEndByte: 0, NewEndByte: 0}})
+	if got == nil {
+		t.Fatalf("%x -> %x: no map", old.source, text)
+	}
+	if string(got.utf8) != string(want.utf8) || !slices.Equal(got.source, text) ||
+		!slices.Equal(got.runs.bytes, want.runs.bytes) || !slices.Equal(got.runs.units, want.runs.units) || !slices.Equal(got.runs.widths, want.runs.widths) ||
+		!slices.Equal(got.lineStartBytes, want.lineStartBytes) || !slices.Equal(got.lineStartUnits, want.lineStartUnits) {
+		t.Fatalf("%x -> %x: %+v, want %+v", old.source, text, got, want)
+	}
+	return got
+}
+
+// TestUTF16MapOfEditedTexts changes long texts, where the comparison takes many units at a
+// time, at every kind of place.
+func TestUTF16MapOfEditedTexts(t *testing.T) {
+	long := utf16.Encode([]rune(strings.Repeat("a = 1; // é 漢字 😀\nb = 2\n", 60)))
+	for _, text := range [][]uint16{nil, {0xd83d}, {0xde00}, {'a'}, long, long[1:], long[:len(long)-1], utf16.Encode([]rune(strings.Repeat("x = 1\n", 300)))} {
+		_, m, err := encodeUTF16ToUTF8WithMapChecked(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkUTF16Edited(t, text, m)
+		checkUTF16Edited(t, nil, m)
+		checkUTF16Edited(t, append(slices.Clone(text), text...), m)
+		for at := 0; at <= len(text); at += 1 + len(text)/400 {
+			for _, insert := range [][]uint16{nil, {'a'}, {'\n'}, {'é'}, {0xd83d}, {0xde00}, {0xd83d, 0xde00}, {0xd83d, 0xde01}} {
+				for _, remove := range []int{0, 1, 2, 300} {
+					end := min(at+remove, len(text))
+					checkUTF16Edited(t, append(append(slices.Clone(text[:at]), insert...), text[end:]...), m)
+				}
+			}
+		}
+	}
+}
+
+// The caller has changed the old text, so it has equal parts that the map does not have.
+func TestUTF16MapOfChangedOldText(t *testing.T) {
+	_, m, err := encodeUTF16ToUTF8WithMapChecked([]uint16{0xd83d, 0xde00, 'x'})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.source[0], m.source[1] = 'a', 'b' // the first unit is half a character in the map
+	nowhere := []InputEdit{{StartByte: 5, OldEndByte: 0, NewEndByte: 0}}
+	for _, text := range [][]uint16{{'a', 'c', 'x'}, {'c', 'b', 'x'}} {
+		if got := spliceUTF16Map(text, m, nowhere); got != nil {
+			t.Errorf("%x: the map has the text %q", text, got.utf8)
+		}
+	}
+}
+
+// A cursor gives what the single lookups give, whether the ranges go forward or back.
+func TestUTF16CursorEqualsLookups(t *testing.T) {
+	text := utf16.Encode([]rune(strings.Repeat("a = 1; // é 漢字 😀\nb = 2\n", 40)))
+	_, m, err := encodeUTF16ToUTF8WithMapChecked(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := &Tree{sourceEncoding: InputEncodingUTF16, utf16Map: m}
+	rng := rand.New(rand.NewSource(1))
+	inside := 0
+	for round := range 400 {
+		if round == 200 { // the second half looks things up in a layered map
+			if !tree.EditUTF16(UTF16Edit{36, 37, 39}, slices.Replace(slices.Clone(text), 36, 37, 'é', 'x', '\n')) {
+				t.Fatal("no edit")
+			}
+		}
+		m := tree.utf16CurrentMap()
+		cursor, start := utf16Cursor{m: m}, uint32(0)
+		for range 30 {
+			start += uint32(rng.Intn(60)) - uint32(rng.Intn(2)*rng.Intn(80)) // may wrap: far behind the end
+			end := start + uint32(rng.Intn(40))
+			got, ok := cursor.rangeForByteRange(start, end)
+			startUnit, startOK := m.byteToUTF16Unit(start)
+			endUnit, endOK := m.byteToUTF16Unit(end)
+			if ok != (startOK && endOK && start <= end) {
+				t.Fatalf("bytes %d to %d: %t, want %t and %t", start, end, ok, startOK, endOK)
+			}
+			if !ok {
+				start = uint32(rng.Intn(len(m.utf8) + 1))
+				continue
+			}
+			inside++
+			startPoint, _ := m.pointForUnit(startUnit)
+			endPoint, _ := m.pointForUnit(endUnit)
+			if want := (UTF16Range{startUnit, endUnit, startPoint, endPoint}); got != want {
+				t.Fatalf("bytes %d to %d: %+v, want %+v", start, end, got, want)
+			}
+		}
+	}
+	if inside < 2000 {
+		t.Errorf("only %d ranges", inside)
 	}
 }
 
@@ -113,7 +220,8 @@ func TestUTF16MapOfASCIIText(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkUTF16Map(t, text, m)
-	if len(m.wide) != 0 || &m.lineStartUnits[0] != &m.lineStartBytes[0] {
-		t.Errorf("%d runs of wide characters, two tables of line starts: %t", len(m.wide), &m.lineStartUnits[0] != &m.lineStartBytes[0])
+	m = checkUTF16Edited(t, text[2:], m)
+	if len(m.runs.widths) != 0 || &m.lineStartUnits[0] != &m.lineStartBytes[0] {
+		t.Errorf("%d runs, two tables of line starts: %t", len(m.runs.widths), &m.lineStartUnits[0] != &m.lineStartBytes[0])
 	}
 }

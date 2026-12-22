@@ -3,6 +3,7 @@ package engine_test
 import (
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -109,5 +110,81 @@ func TestIncrementalUTF16KeepsTheOldSource(t *testing.T) {
 	}
 	if got := next.SourceUTF16()[1]; got != second[1] {
 		t.Errorf("the new tree has the source of the old one: %x", got)
+	}
+}
+
+// smallestEdit returns the edit that a comparison of bytes finds. It may start or end inside
+// a character.
+func smallestEdit(old, now []byte) gts.InputEdit {
+	head, tail, size := 0, 0, min(len(old), len(now))
+	for head < size && old[head] == now[head] {
+		head++
+	}
+	for tail < size-head && old[len(old)-tail-1] == now[len(now)-tail-1] {
+		tail++
+	}
+	return gts.InputEdit{
+		StartByte: uint32(head), OldEndByte: uint32(len(old) - tail), NewEndByte: uint32(len(now) - tail),
+		StartPoint: ccorePoint(old, head), OldEndPoint: ccorePoint(old, len(old)-tail), NewEndPoint: ccorePoint(now, len(now)-tail),
+	}
+}
+
+// An editor may keep its text in one buffer and change it in place. When the next parse runs,
+// the buffer no longer holds the text of the old tree. The new tree must be the one of the new
+// text, also when the editor did not record the change or recorded another one.
+func TestIncrementalUTF16OfBufferChangedInPlace(t *testing.T) {
+	parser := gts.NewParser(grammars.DetectLanguageByName("json").Language())
+	text := utf16.Encode([]rune(`["é", 1, {"a": "😀 b"}, 22]`))
+	for _, change := range []struct {
+		start, end int
+		insert     string
+	}{{6, 6, "33"}, {6, 7, ""}, {6, 7, "9"}, {2, 3, "ab"}, {2, 3, "ĩ"}, {16, 18, "漢"}, {0, 0, " "}, {len(text), len(text), "\n"}} {
+		insert := utf16.Encode([]rune(change.insert))
+		want := slices.Replace(slices.Clone(text), change.start, change.end, insert...)
+		fresh, err := parser.ParseUTF16(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		edit := gts.UTF16Edit{StartCodeUnit: uint32(change.start), OldEndCodeUnit: uint32(change.end), NewEndCodeUnit: uint32(change.start + len(insert))}
+		for _, c := range []struct {
+			name     string
+			edit     func(old *gts.Tree) bool
+			snapshot bool // the new text is a copy of the buffer
+		}{
+			{"right edit", func(old *gts.Tree) bool { return old.EditUTF16(edit, want) }, false},
+			{"right edit, copy", func(old *gts.Tree) bool { return old.EditUTF16(edit, want) }, true},
+			{"edit of bytes, copy", func(old *gts.Tree) bool { old.Edit(smallestEdit(old.Source(), fresh.Source())); return true }, true},
+			{"no edit", nil, false},
+			{"no edit, copy", nil, true},
+			{"wrong edit", func(old *gts.Tree) bool {
+				return old.EditUTF16(gts.UTF16Edit{StartCodeUnit: 10, OldEndCodeUnit: 11, NewEndCodeUnit: 11}, want)
+			}, false},
+		} {
+			buf := append(make([]uint16, 0, 2*len(text)), text...)
+			old, err := parser.ParseUTF16(buf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.edit != nil && !c.edit(old) {
+				t.Fatalf("%q: %s refused", fresh.Source(), c.name)
+			}
+			next := slices.Replace(buf, change.start, change.end, insert...)
+			if &next[0] != &buf[0] {
+				t.Fatal("the change is not in place")
+			}
+			if c.snapshot {
+				next = slices.Clone(next)
+			}
+			got, err := parser.ParseIncrementalUTF16(next, old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got.Source()) != string(fresh.Source()) || describeUTF16Tree(got) != describeUTF16Tree(fresh) {
+				t.Errorf("%s: the tree is the one of %q, want %q", c.name, got.Source(), fresh.Source())
+			}
+			old.Release()
+			got.Release()
+		}
+		fresh.Release()
 	}
 }
