@@ -1,38 +1,27 @@
 package query
 
 import (
-	"math"
-
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
 // TreeStep mirrors C TreeCursorStep (C/tree_cursor.h).
-type TreeStep uint8
+type TreeStep = ccore.WalkStep
 
 const (
-	TreeStepNone TreeStep = iota
-	TreeStepHidden
-	TreeStepVisible
+	TreeStepNone    = ccore.WalkNone    // the start node has no sibling, or a node nothing below it
+	TreeStepHidden  = ccore.WalkHidden  // a hidden node with visible nodes below it
+	TreeStepVisible = ccore.WalkVisible // a visible node
+	TreeStepParent  = ccore.WalkParent  // no later sibling: the visible parent
 )
 
-// treeCursorEntry mirrors C TreeCursorEntry (C/tree_cursor.h) over ccore handles.
-type treeCursorEntry struct {
-	h                    ccore.Handle
-	pos                  ccore.Length
-	list                 uint32
-	slot                 uint32
-	childIndex           uint32
-	structuralChildIndex uint32
-	visOrdinal           uint32
-	occID                uint32
-}
+// NodeView is what the matching loop tests about every node. Its Symbol is the
+// public symbol of a visible node, and the symbol of the record of a hidden one.
+type NodeView = ccore.View
 
-// occStep records one visible-child link in the occurrence ancestry arena of a
-// ccoreTreeCursor so captures can be resolved back to exact (parent, ordinal)
-// occurrences even when shared zero-width parent records repeat at the same byte.
-type occStep struct {
-	parent uint32
-	ord    uint32
+// NodeRange is where a node starts and ends.
+type NodeRange struct {
+	StartPoint, EndPoint Point
+	StartByte, EndByte   uint32
 }
 
 // NodeStatus holds the facts C ts_tree_cursor_current_status computes
@@ -42,523 +31,210 @@ type NodeStatus struct {
 	HasLaterSiblings                  bool
 	HasLaterNamedSiblings             bool
 	CanHaveLaterSiblingsWithThisField bool
-	Supertypes                        [8]uint16
-	SupertypeCount                    uint8
-	ExtraSupertypes                   []uint16
-}
-
-// AddSupertype records a supertype symbol on s without truncating past 8 entries.
-func (s *NodeStatus) AddSupertype(sym uint16) {
-	if int(s.SupertypeCount) < len(s.Supertypes) {
-		s.Supertypes[s.SupertypeCount] = sym
-		s.SupertypeCount++
-		return
-	}
-	s.ExtraSupertypes = append(s.ExtraSupertypes, sym)
-}
-
-// HasAnySupertype reports whether s carries at least one supertype symbol.
-func (s *NodeStatus) HasAnySupertype() bool {
-	return s.SupertypeCount > 0 || len(s.ExtraSupertypes) > 0
+	Supertypes                        []uint16
 }
 
 // HasSupertype reports whether sym is among the recorded supertypes on s.
 func (s *NodeStatus) HasSupertype(sym uint16) bool {
-	for k := uint8(0); k < s.SupertypeCount; k++ {
-		if s.Supertypes[k] == sym {
-			return true
-		}
-	}
-	for _, extra := range s.ExtraSupertypes {
-		if extra == sym {
+	for _, have := range s.Supertypes {
+		if have == sym {
 			return true
 		}
 	}
 	return false
 }
 
-// TreeCursor is the store-agnostic cursor contract driven by GenericCursor.
-// Implementations operate on value or pointer node types N without boxing.
+// TreeCursor walks a tree for GenericCursor, in the order of C's tree cursor
+// (C/tree_cursor.c). N is a node as a capture keeps it.
+//
+// The matching loop calls a TreeCursor through the type parameter, which the
+// compiler cannot inline. So one call does all that every node needs, and the rest
+// is asked only when a step of the query depends on it.
 type TreeCursor[N comparable] interface {
-	GotoFirstChildInternal() TreeStep
-	GotoNextSiblingInternal() TreeStep
-	GotoParent() bool
-	CurrentNode() N
-	ParentNode() N
-	IsNull(N) bool
-	CurrentSubtreeIsRepetition() (uint16, bool)
-	CurrentStatus() NodeStatus
-	NodeSymbol(N) uint16
-	NodeType(N) string
-	NodeIsNamed(N) bool
-	NodeIsMissing(N) bool
-	NodeStartByte(N) uint32
-	NodeEndByte(N) uint32
+	// Start reports the start node, Down goes to the first child, and Next to the
+	// next sibling, or else to the visible parent. Each reports where it arrives.
+	Start(*NodeView)
+	Down(*NodeView) TreeStep
+	Next(*NodeView) TreeStep
+
+	// AtStart, Status, Ranges, ParentIsError and HasChildWithField answer for the
+	// current node. Status fills in the supertypes only on request. Ranges reports
+	// whether there is a visible parent.
+	AtStart() bool
+	Status(status *NodeStatus, supertypes bool)
+	Ranges(node, parent *NodeRange) bool
+	ParentIsError() bool
+	HasChildWithField(fieldID uint16) bool
+
+	// Capture returns the current node, and CaptureParent its visible parent with
+	// the bytes where that starts and ends.
+	Capture() N
+	CaptureParent() (n N, startByte, endByte uint32)
+	// Forget says that live holds the only captures still in use. It can change the
+	// form of their nodes. It returns how many nodes the cursor still keeps.
+	Forget(live [][]GenericCapture[N]) int
+
+	SameNode(a, b N) bool
 	NodeStartPoint(N) Point
 	NodeEndPoint(N) Point
-	HasChildWithField(N, uint16) bool
-	SameNode(a, b N) bool
+	NodeType(N) string
+	NodeIsNamed(N) bool
 }
 
-// ccoreTreeCursor walks a ccore.NodeReader tree in exact C TSTreeCursor order
-// (C/tree_cursor.c) with zero heap node allocations.
+// NodeRef names a node that a Cursor captured: Cursor.Kept gives it. A NodeRef is
+// valid until the next call of NextMatch, NextCapture, RemoveMatch or Exec, as the
+// captures of a match are, and not after ClearTree. The start node of Exec is 0.
+type NodeRef uint32
+
+// ccoreTreeCursor walks a tree of the core without making a node on the heap.
 type ccoreTreeCursor struct {
-	reader    ccore.NodeReader
-	lang      *Language
-	rootAlias ccore.Symbol
-	rootMask  uint32
-	stack     []treeCursorEntry
-	occNodes  []occStep
+	walk     ccore.Walk
+	reader   ccore.NodeReader
+	lang     *Language
+	public   []uint16 // C ts_language_public_symbol
+	rootMask uint32   // the supertypes of the start node, which has no hidden nodes above it
+	symbols  []ccore.Symbol
 }
 
-var _ TreeCursor[ccore.Node] = (*ccoreTreeCursor)(nil)
-
-type cursorChildIter struct {
-	s          *ccore.Store
-	lang       *Language
-	list       uint32
-	count      uint32
-	prod       uint16
-	pos        ccore.Length
-	childIdx   uint32
-	structIdx  uint32
-}
+var _ TreeCursor[NodeRef] = (*ccoreTreeCursor)(nil)
 
 // reset is C ts_tree_cursor_init / ts_tree_cursor_reset (C/tree_cursor.c:168-186).
 func (tc *ccoreTreeCursor) reset(reader ccore.NodeReader, lang *Language, node ccore.Node) {
-	tc.reader = reader
-	tc.lang = lang
-	tc.rootAlias = node.Alias
-	tc.rootMask = node.Mask
-	if cap(tc.stack) < 64 {
-		tc.stack = make([]treeCursorEntry, 0, 64)
-	} else {
-		tc.stack = tc.stack[:0]
-	}
-	if cap(tc.occNodes) < 64 {
-		tc.occNodes = make([]occStep, 1, 64)
-	} else {
-		tc.occNodes = tc.occNodes[:1]
-		tc.occNodes[0] = occStep{}
-	}
-	if node.H != 0 {
-		tc.stack = append(tc.stack, treeCursorEntry{
-			h:    node.H,
-			pos:  node.Start,
-			list: node.List,
-			slot: node.Slot,
-		})
+	tc.walk.Reset(reader, node)
+	tc.reader, tc.lang, tc.rootMask = reader, lang, node.Mask
+	tc.public = nil
+	if lang != nil {
+		lang.ensureInit()
+		tc.public = lang.publicMap
 	}
 }
 
-// isEntryVisible is C ts_tree_cursor_is_entry_visible (C/tree_cursor.c:23-37).
-func (tc *ccoreTreeCursor) isEntryVisible(index int) bool {
-	entry := &tc.stack[index]
-	if index == 0 || tc.reader.S.Visible(entry.h) {
-		return true
-	}
-	if !tc.reader.S.Extra(entry.h) {
-		parent := &tc.stack[index-1]
-		prod := tc.reader.S.ProductionID(parent.h)
-		return tc.lang.aliasAt(prod, entry.structuralChildIndex) != 0
-	}
-	return false
-}
-
-// iterateChildren is C ts_tree_cursor_iterate_children (C/tree_cursor.c:39-63).
-func (tc *ccoreTreeCursor) iterateChildren() cursorChildIter {
-	top := &tc.stack[len(tc.stack)-1]
-	list, count := tc.reader.S.ChildSlots(top.h)
-	if count == 0 {
-		return cursorChildIter{}
-	}
-	return cursorChildIter{
-		s:     tc.reader.S,
-		lang:  tc.lang,
-		list:  list,
-		count: count,
-		prod:  tc.reader.S.ProductionID(top.h),
-		pos:   top.pos,
+func (tc *ccoreTreeCursor) publish(v *NodeView) {
+	if int(v.Symbol) < len(tc.public) {
+		v.Symbol = ccore.Symbol(tc.public[v.Symbol])
 	}
 }
 
-// next is C ts_tree_cursor_child_iterator_next (C/tree_cursor.c:65-102).
-func (it *cursorChildIter) next(out *treeCursorEntry, visible *bool) bool {
-	if it.childIdx >= it.count {
-		return false
-	}
-	s := it.s
-	child := s.ChildHandle(it.list, it.count, it.childIdx)
-	slot := it.childIdx
-	if !ccore.LargeSlot(it.list) {
-		slot = it.list + it.childIdx
-	}
-	*out = treeCursorEntry{
-		h:                    child,
-		pos:                  it.pos,
-		list:                 it.list,
-		slot:                 slot,
-		childIndex:           it.childIdx,
-		structuralChildIndex: it.structIdx,
-	}
-	vis := s.Visible(child)
-	if !s.Extra(child) {
-		if it.lang.aliasAt(it.prod, it.structIdx) != 0 {
-			vis = true
-		}
-		it.structIdx++
-	}
-	*visible = vis
-
-	it.pos = it.pos.Add(s.Size(child))
-	it.childIdx++
-	if it.childIdx < it.count {
-		nextChild := s.ChildHandle(it.list, it.count, it.childIdx)
-		it.pos = it.pos.Add(s.Padding(nextChild))
-	}
-	return true
+func (tc *ccoreTreeCursor) Start(v *NodeView) {
+	tc.walk.Start(v)
+	tc.publish(v)
 }
 
-// GotoFirstChildInternal is C ts_tree_cursor_goto_first_child_internal
-// (C/tree_cursor.c:195-211).
-func (tc *ccoreTreeCursor) GotoFirstChildInternal() TreeStep {
-	vis := uint32(0)
-	if len(tc.stack) > 0 && !tc.isEntryVisible(len(tc.stack)-1) {
-		vis = tc.stack[len(tc.stack)-1].visOrdinal
+func (tc *ccoreTreeCursor) Down(v *NodeView) TreeStep {
+	step := tc.walk.Down(v)
+	if step == TreeStepVisible {
+		tc.publish(v)
 	}
-	it := tc.iterateChildren()
-	var entry treeCursorEntry
-	var visible bool
-	for it.next(&entry, &visible) {
-		if visible {
-			entry.visOrdinal = vis
-			tc.stack = append(tc.stack, entry)
-			return TreeStepVisible
-		}
-		if tc.reader.S.VisibleChildCount(entry.h) > 0 {
-			entry.visOrdinal = vis
-			tc.stack = append(tc.stack, entry)
-			return TreeStepHidden
-		}
-	}
-	return TreeStepNone
+	return step
 }
 
-// GotoNextSiblingInternal is C ts_tree_cursor_goto_next_sibling_internal /
-// ts_tree_cursor_goto_sibling_internal (C/tree_cursor.c:316-354).
-func (tc *ccoreTreeCursor) GotoNextSiblingInternal() TreeStep {
-	initialSize := len(tc.stack)
-	for len(tc.stack) > 1 {
-		entry := tc.stack[len(tc.stack)-1]
-		tc.stack = tc.stack[:len(tc.stack)-1]
-		vis := entry.visOrdinal
-
-		it := tc.iterateChildren()
-		it.childIdx = entry.childIndex
-		it.structIdx = entry.structuralChildIndex
-		it.pos = entry.pos
-
-		var visible bool
-		it.next(&entry, &visible)
-		if visible && len(tc.stack)+1 < initialSize {
-			break
-		}
-		if visible {
-			vis++
-		} else {
-			vis += tc.reader.S.VisibleChildCount(entry.h)
-		}
-
-		for it.next(&entry, &visible) {
-			if visible {
-				entry.visOrdinal = vis
-				tc.stack = append(tc.stack, entry)
-				return TreeStepVisible
-			}
-			if tc.reader.S.VisibleChildCount(entry.h) > 0 {
-				entry.visOrdinal = vis
-				tc.stack = append(tc.stack, entry)
-				return TreeStepHidden
-			}
-		}
+func (tc *ccoreTreeCursor) Next(v *NodeView) TreeStep {
+	step := tc.walk.Next(v)
+	if step == TreeStepVisible {
+		tc.publish(v)
 	}
-	tc.stack = tc.stack[:initialSize]
-	return TreeStepNone
+	return step
 }
 
-// GotoParent is C ts_tree_cursor_goto_parent (C/tree_cursor.c:415-424).
-func (tc *ccoreTreeCursor) GotoParent() bool {
-	for i := len(tc.stack) - 2; i >= 0; i-- {
-		if tc.isEntryVisible(i) {
-			tc.stack = tc.stack[:i+1]
-			return true
-		}
-	}
-	return false
-}
+func (tc *ccoreTreeCursor) AtStart() bool { return tc.walk.AtStart() }
 
-func (tc *ccoreTreeCursor) ensureVisibleOccID(idx int) uint32 {
-	if idx <= 0 {
-		return 0
-	}
-	if id := tc.stack[idx].occID; id != 0 {
-		return id
-	}
-	pIdx := idx - 1
-	for pIdx > 0 && !tc.isEntryVisible(pIdx) {
-		pIdx--
-	}
-	parentOcc := tc.ensureVisibleOccID(pIdx)
-	if uint64(len(tc.occNodes)) >= math.MaxUint32 {
-		return 0
-	}
-	id := uint32(len(tc.occNodes))
-	tc.occNodes = append(tc.occNodes, occStep{
-		parent: parentOcc,
-		ord:    tc.stack[idx].visOrdinal,
-	})
-	tc.stack[idx].occID = id
-	return id
-}
+func (tc *ccoreTreeCursor) ParentIsError() bool { return tc.walk.ParentIsError() }
 
-// CurrentNode is C ts_tree_cursor_current_node (C/tree_cursor.c:483-502).
-func (tc *ccoreTreeCursor) CurrentNode() ccore.Node {
-	top := len(tc.stack) - 1
-	last := &tc.stack[top]
-	isExtra := tc.reader.S.Extra(last.h)
-	var alias ccore.Symbol
-	if !isExtra {
-		if top > 0 {
-			parent := &tc.stack[top-1]
-			prod := tc.reader.S.ProductionID(parent.h)
-			alias = ccore.Symbol(tc.lang.aliasAt(prod, last.structuralChildIndex))
-		} else {
-			alias = tc.rootAlias
-		}
+// Status is C ts_tree_cursor_current_status (C/tree_cursor.c:506-624).
+func (tc *ccoreTreeCursor) Status(status *NodeStatus, supertypes bool) {
+	status.FieldID, status.CanHaveLaterSiblingsWithThisField = tc.walk.Field()
+	status.HasLaterSiblings, status.HasLaterNamedSiblings = tc.walk.LaterSiblings()
+	status.Supertypes = status.Supertypes[:0]
+	if !supertypes {
+		return
 	}
-	var occID uint32
-	if top > 0 && (alias != 0 || tc.reader.S.Visible(last.h)) {
-		occID = tc.ensureVisibleOccID(top)
-	}
-	return ccore.Node{
-		H:       last.h,
-		List:    last.list,
-		Slot:    last.slot,
-		Start:   last.pos,
-		Alias:   alias,
-		Ordinal: occID,
-	}
-}
-
-// ParentNode is C ts_tree_cursor_parent_node (C/tree_cursor.c:637-662).
-func (tc *ccoreTreeCursor) ParentNode() ccore.Node {
-	for i := len(tc.stack) - 2; i >= 0; i-- {
-		entry := &tc.stack[i]
-		isVisible := true
-		var alias ccore.Symbol
-		if i > 0 {
-			if !tc.reader.S.Extra(entry.h) {
-				parent := &tc.stack[i-1]
-				prod := tc.reader.S.ProductionID(parent.h)
-				alias = ccore.Symbol(tc.lang.aliasAt(prod, entry.structuralChildIndex))
-			}
-			isVisible = alias != 0 || tc.reader.S.Visible(entry.h)
-		} else if !tc.reader.S.Extra(entry.h) {
-			alias = tc.rootAlias
-		}
-		if isVisible {
-			var occID uint32
-			if i > 0 {
-				occID = tc.ensureVisibleOccID(i)
-			}
-			return ccore.Node{
-				H:       entry.h,
-				List:    entry.list,
-				Slot:    entry.slot,
-				Start:   entry.pos,
-				Alias:   alias,
-				Ordinal: occID,
-			}
-		}
-	}
-	return ccore.Node{}
-}
-
-// IsNull reports whether n is the zero/null ccore.Node.
-func (tc *ccoreTreeCursor) IsNull(n ccore.Node) bool {
-	return n.Null()
-}
-
-// CurrentSubtreeIsRepetition is C ts_subtree_is_repetition on
-// ts_tree_cursor_current_subtree (C/subtree.h:315-319, C/query.c:3985-3986).
-func (tc *ccoreTreeCursor) CurrentSubtreeIsRepetition() (uint16, bool) {
-	h := tc.stack[len(tc.stack)-1].h
-	s := tc.reader.S
-	if !s.Named(h) && !s.Visible(h) && s.ChildCount(h) != 0 {
-		return uint16(s.Symbol(h)), true
-	}
-	return 0, false
-}
-
-// CurrentStatus is C ts_tree_cursor_current_status (C/tree_cursor.c:506-624).
-func (tc *ccoreTreeCursor) CurrentStatus() NodeStatus {
-	var status NodeStatus
-	s := tc.reader.S
-	lang := tc.lang
-
-	if len(tc.stack) == 1 && tc.rootMask != 0 && tc.reader.T != nil {
-		for sym, bit := range tc.reader.T.SuperBit {
-			if bit != 0 && (tc.rootMask&bit) != 0 {
-				status.AddSupertype(lang.publicSymbol(uint16(sym)))
-			}
-		}
-		return status
-	}
-
-	for i := len(tc.stack) - 1; i > 0; i-- {
-		entry := &tc.stack[i]
-		parent := &tc.stack[i-1]
-		parentProd := s.ProductionID(parent.h)
-
-		var entryAlias uint16
-		if !s.Extra(entry.h) {
-			entryAlias = lang.aliasAt(parentProd, entry.structuralChildIndex)
-		}
-		entrySym := entryAlias
-		if entrySym == 0 {
-			entrySym = uint16(s.Symbol(entry.h))
-		}
-		entryMeta := lang.symbolMetadata(entrySym)
-		entryVisible := s.Visible(entry.h)
-		if entryAlias != 0 {
-			entryVisible = entryMeta.Visible
-		}
-		if i != len(tc.stack)-1 && entryVisible {
-			break
-		}
-
-		if entryMeta.Supertype {
-			status.AddSupertype(entrySym)
-		}
-
-		if !status.HasLaterNamedSiblings {
-			list, sibCount := s.ChildSlots(parent.h)
-			structIdx := entry.structuralChildIndex
-			if !s.Extra(entry.h) {
-				structIdx++
-			}
-			for j := entry.childIndex + 1; j < sibCount; j++ {
-				sib := s.ChildHandle(list, sibCount, j)
-				var sibAlias uint16
-				if !s.Extra(sib) {
-					sibAlias = lang.aliasAt(parentProd, structIdx)
-				}
-				sibVisible := s.Visible(sib)
-				sibNamed := s.Named(sib)
-				if sibAlias != 0 {
-					sibMeta := lang.symbolMetadata(sibAlias)
-					sibVisible = sibMeta.Visible
-					sibNamed = sibMeta.Named
-				}
-				if sibVisible {
-					status.HasLaterSiblings = true
-					if sibNamed {
-						status.HasLaterNamedSiblings = true
-						break
-					}
-				} else if s.VisibleChildCount(sib) > 0 {
-					status.HasLaterSiblings = true
-					if s.NamedChildCount(sib) > 0 {
-						status.HasLaterNamedSiblings = true
-						break
-					}
-				}
-				if !s.Extra(sib) {
-					structIdx++
+	if tc.walk.AtStart() {
+		if tc.rootMask != 0 && tc.reader.T != nil {
+			for sym, bit := range tc.reader.T.SuperBit {
+				if tc.rootMask&bit != 0 {
+					status.Supertypes = append(status.Supertypes, tc.lang.publicSymbol(uint16(sym)))
 				}
 			}
 		}
-
-		if !s.Extra(entry.h) {
-			fmap := lang.fieldMap(parentProd)
-			if status.FieldID == 0 {
-				for _, m := range fmap {
-					if !m.Inherited && uint32(m.ChildIndex) == entry.structuralChildIndex {
-						status.FieldID = m.FieldID
-						break
-					}
-				}
-			}
-			if status.FieldID != 0 {
-				for _, m := range fmap {
-					if m.FieldID == status.FieldID && uint32(m.ChildIndex) > entry.structuralChildIndex {
-						status.CanHaveLaterSiblingsWithThisField = true
-						break
-					}
-				}
-			}
+		return
+	}
+	tc.symbols = tc.walk.HiddenSymbols(tc.symbols[:0])
+	for _, sym := range tc.symbols {
+		if tc.lang.symbolMetadata(uint16(sym)).Supertype {
+			status.Supertypes = append(status.Supertypes, uint16(sym))
 		}
 	}
-	return status
 }
 
-// NodeSymbol is C ts_node_symbol (C/node.c:457-461): alias if present else
-// record symbol, mapped through ts_language_public_symbol.
-func (tc *ccoreTreeCursor) NodeSymbol(n ccore.Node) uint16 {
-	sym := uint16(n.Alias)
-	if sym == 0 {
-		sym = uint16(tc.reader.S.Symbol(n.H))
+func nodeRange(start, end ccore.Length) NodeRange {
+	return NodeRange{
+		StartPoint: Point{Row: start.Row(), Column: start.Col()}, EndPoint: Point{Row: end.Row(), Column: end.Col()},
+		StartByte: start.Bytes(), EndByte: end.Bytes(),
 	}
-	return tc.lang.publicSymbol(sym)
 }
 
-// NodeType is C ts_node_type (C/node.c:463-467).
-func (tc *ccoreTreeCursor) NodeType(n ccore.Node) string {
-	sym := uint16(n.Alias)
-	if sym == 0 {
-		sym = uint16(tc.reader.S.Symbol(n.H))
+func (tc *ccoreTreeCursor) Ranges(node, parent *NodeRange) bool {
+	*node = nodeRange(tc.walk.Range())
+	start, end, ok := tc.walk.ParentRange()
+	*parent = nodeRange(start, end)
+	return ok
+}
+
+func (tc *ccoreTreeCursor) Capture() NodeRef { return NodeRef(tc.walk.Keep()) }
+
+func (tc *ccoreTreeCursor) CaptureParent() (n NodeRef, startByte, endByte uint32) {
+	start, end, _ := tc.walk.ParentRange()
+	return NodeRef(tc.walk.KeepParent()), start.Bytes(), end.Bytes()
+}
+
+func (tc *ccoreTreeCursor) Forget(live [][]NodeCapture) int {
+	tc.walk.MarkPath()
+	for _, captures := range live {
+		for _, c := range captures {
+			tc.walk.Mark(uint32(c.Node))
+		}
 	}
-	return tc.lang.symbolName(sym)
-}
-
-// NodeIsNamed is C ts_node_is_named (C/node.c:505-510).
-func (tc *ccoreTreeCursor) NodeIsNamed(n ccore.Node) bool {
-	if n.Alias != 0 {
-		return tc.lang.symbolMetadata(uint16(n.Alias)).Named
+	tc.walk.Forget()
+	for _, captures := range live {
+		for i := range captures {
+			captures[i].Node = NodeRef(tc.walk.Moved(uint32(captures[i].Node)))
+		}
 	}
-	return tc.reader.S.Named(n.H)
+	return tc.walk.KeptCount()
 }
 
-// NodeIsMissing is C ts_node_is_missing (C/node.c:512-514).
-func (tc *ccoreTreeCursor) NodeIsMissing(n ccore.Node) bool {
-	return tc.reader.S.Missing(n.H)
+func (tc *ccoreTreeCursor) node(n NodeRef) ccore.Node { return tc.walk.Kept(uint32(n)).Node }
+
+// SameNode compares what C compares as the id of a node (`left.id == right.id`,
+// C/query.c:3671 and :3708). A record that a tree shares gives its children the same
+// id in both places, so two kept nodes can be the same.
+func (tc *ccoreTreeCursor) SameNode(a, b NodeRef) bool {
+	x, y := tc.node(a), tc.node(b)
+	return x.H == y.H && x.List == y.List && x.Slot == y.Slot && x.Start == y.Start && x.Alias == y.Alias
 }
 
-// NodeStartByte is C ts_node_start_byte (C/node.c:39).
-func (tc *ccoreTreeCursor) NodeStartByte(n ccore.Node) uint32 {
-	return n.Start.Bytes()
+func (tc *ccoreTreeCursor) NodeStartPoint(n NodeRef) Point {
+	row, col := tc.reader.StartPoint(tc.node(n))
+	return Point{Row: row, Column: col}
 }
 
-// NodeEndByte is C ts_node_end_byte (C/node.c:449).
-func (tc *ccoreTreeCursor) NodeEndByte(n ccore.Node) uint32 {
-	return n.Start.Bytes() + tc.reader.S.Size(n.H).Bytes()
-}
-
-// NodeStartPoint is C ts_node_start_point (C/node.c:43).
-func (tc *ccoreTreeCursor) NodeStartPoint(n ccore.Node) Point {
-	return Point{Row: n.Start.Row(), Column: n.Start.Col()}
-}
-
-// NodeEndPoint is C ts_node_end_point (C/node.c:453).
-func (tc *ccoreTreeCursor) NodeEndPoint(n ccore.Node) Point {
-	end := n.Start.Add(tc.reader.S.Size(n.H))
+func (tc *ccoreTreeCursor) NodeEndPoint(n NodeRef) Point {
+	end := tc.reader.End(tc.node(n))
 	return Point{Row: end.Row(), Column: end.Col()}
 }
 
-// HasChildWithField reports whether C ts_node_child_by_field_id(n, fieldID)
+// NodeType is C ts_node_type (C/node.c:463-467).
+func (tc *ccoreTreeCursor) NodeType(n NodeRef) string {
+	return tc.lang.symbolName(uint16(tc.reader.Symbol(tc.node(n))))
+}
+
+// NodeIsNamed is C ts_node_is_named (C/node.c:505-510).
+func (tc *ccoreTreeCursor) NodeIsNamed(n NodeRef) bool { return tc.reader.Named(tc.node(n)) }
+
+// HasChildWithField reports whether C ts_node_child_by_field_id(node, fieldID)
 // returns a non-null node (C/node.c:601-671, called at C/query.c:4312).
-func (tc *ccoreTreeCursor) HasChildWithField(n ccore.Node, fieldID uint16) bool {
-	return tc.hasChildWithField(n.H, fieldID)
+func (tc *ccoreTreeCursor) HasChildWithField(fieldID uint16) bool {
+	return tc.hasChildWithField(tc.walk.Handle(), fieldID)
 }
 
 // hasChildWithField mirrors C ts_node_child_by_field_id (C/node.c:601-671)
@@ -623,10 +299,4 @@ recur:
 		}
 	}
 	return false
-}
-
-// SameNode reports whether a and b refer to the exact same node occurrence in
-// the tree (mirroring C `left.id == right.id` in query.c:3671, :3708).
-func (tc *ccoreTreeCursor) SameNode(a, b ccore.Node) bool {
-	return a.H == b.H && a.List == b.List && a.Slot == b.Slot && a.Start == b.Start && a.Alias == b.Alias
 }

@@ -244,6 +244,10 @@ func CcoreTestNodeCoreHandle(n *gts.Node) (uint64, bool, bool) {
 	return engine.CcoreTestNodeCoreHandle((*engine.Node)(unsafe.Pointer(n)))
 }
 
+func NodeOutOfDate(n *gts.Node) bool {
+	return engine.NodeOutOfDate((*engine.Node)(unsafe.Pointer(n)))
+}
+
 func ParseWithExpiredDeadlineForTests(p *gts.Parser, source []byte) (*gts.Tree, error) {
 	et, err := engine.ParseWithExpiredDeadlineForTests(engParser(p), source)
 	return pubTree(et), err
@@ -265,8 +269,12 @@ func CcoreTestSparseOff() func() {
 	return engine.CcoreTestSparseOff()
 }
 
-func CcoreTestViewTable(t *gts.Tree) (small, large, repeated, pages int) {
+func CcoreTestViewTable(t *gts.Tree) (nodes int) {
 	return engine.CcoreTestViewTable(engTree(t))
+}
+
+func CcoreTestNodeValues(t *gts.Tree) (compared int, diff string) {
+	return engine.CcoreTestNodeValues(engTree(t))
 }
 
 func CcoreTestEager(t *gts.Tree) *gts.Tree {

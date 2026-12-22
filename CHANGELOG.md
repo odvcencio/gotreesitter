@@ -9,8 +9,14 @@ versioning.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **`Node` must not be copied by value.** A `Node` now holds an atomic pointer to its children, so `go vet` reports code such as `n := *node`. Keep the `*Node` that the API returns.
+
 ### Performance
 
+- A highlight query after an edit runs 3.0 to 4.6 times faster on the four files measured. On a 140 KB Go file, one keystroke (the edit, the reparse and the highlight query) takes 4.5 ms instead of 20 ms and makes 546 allocations instead of 37,481; on a 32 KB Elixir file it takes 6 ms instead of 18 ms. The query cursor now goes through the tree in one walk and works out a node's field, siblings and position only when a pattern asks for them. Results, their order and the work counters are unchanged.
+- `Tree.Edit` no longer visits the nodes that a caller has read. A node is brought up to date when it is next read. On the Elixir file, an edit after a highlight query takes 0.01 ms instead of 0.55 ms.
 - Incremental parsing no longer scans the grammar's tables on every edit. The scan came in with [#2021](https://github.com/odvcencio/gotreesitter/pull/2021), so `v1.0.0-rc.3` has it. It answers a question about the grammar alone, so it now runs once. The scan added a fixed time to each edit, about 0.13 ms for SQL and 0.03 ms for Rust, whatever the size of the file.
 
 ### Added

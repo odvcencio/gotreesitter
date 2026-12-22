@@ -124,6 +124,7 @@ type Tables struct {
 	// Precomputed compact views built by Prepare/BuildAscii (json:"-").
 	extraNonterminals  []bool      `json:"-"` // nonterminal symbols reduced with Action.Extra (grammargen extra chains)
 	prodHasAlias       []bool      `json:"-"` // productionID has at least one non-zero symbol in Alias[productionID]
+	hiddenAlias        bool        `json:"-"` // an alias in Alias is a symbol that is not visible (no generated grammar has one)
 	versionCap         int         `json:"-"` // max live GLR versions in condense (C maxVersionCount=6; wider only for grammargen multi-shift entries)
 	flatTable          []uint16    `json:"-"` // flat [state*flatCols+sym] when StateCount*cols <= flatTableMaxEntries
 	flatStates         uint32      `json:"-"`
@@ -206,6 +207,7 @@ func (t *Tables) findLexLayoutSensitive() bool {
 func (t *Tables) prepareActions() {
 	var extraNT []bool
 	var prodHasAlias []bool
+	hiddenAlias := false
 	for pid := 1; pid < len(t.Alias); pid++ {
 		for _, sym := range t.Alias[pid] {
 			if sym != 0 {
@@ -213,11 +215,13 @@ func (t *Tables) prepareActions() {
 					prodHasAlias = make([]bool, len(t.Alias))
 				}
 				prodHasAlias[pid] = true
-				break
+				if sym != symError && (int(sym) >= len(t.Meta) || !t.Meta[sym].Visible) {
+					hiddenAlias = true
+				}
 			}
 		}
 	}
-	t.prodHasAlias = prodHasAlias
+	t.prodHasAlias, t.hiddenAlias = prodHasAlias, hiddenAlias
 	maxEntryShifts := 0
 	for i := range t.Actions {
 		e := &t.Actions[i]

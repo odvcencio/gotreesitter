@@ -6,7 +6,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/query"
 )
 
@@ -352,13 +351,12 @@ type QueryCursor struct {
 
 	coreOwner      *treeOwner
 	coreStartNode  *Node
-	coreStartVal   ccore.Node
 	coreQuery      *query.Query
 	coreMeta       []corePatternMeta
 	coreArmPreds   []coreArmPredGroup
 	coreCursor     *query.Cursor
 	coreNodeCursor *rootNodeQueryCursor
-	coreCache      ccoreNodeResolveCache
+	coreNodes      captureNodes
 	coreCapSlab    []QueryCapture
 	coreInitDone   bool
 	coreActive     bool

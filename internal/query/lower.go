@@ -246,6 +246,7 @@ func buildFromAST(lang *Language, captures []string, patterns []LowerPattern, fi
 	if lang != nil {
 		q.analyzePatterns(true)
 	}
+	q.indexPatterns()
 	return q, cycles
 }
 

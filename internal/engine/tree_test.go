@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"unsafe"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
 // testLanguage returns a minimal Language for use in tree tests.
@@ -32,6 +34,14 @@ func TestErrorRootReportsHasError(t *testing.T) {
 	}
 }
 
+// TestSupertypeMaskAfterRelease: it answers zero, like the public readers.
+func TestSupertypeMaskAfterRelease(t *testing.T) {
+	n := &Node{owner: &treeOwner{}, val: ccore.Node{H: 1, Mask: 1}} // the owner has no core tree any more
+	if mask := n.supertypeMask(); mask != 0 {
+		t.Fatalf("mask = %#x, want 0", mask)
+	}
+}
+
 func TestNodeLayoutSizeBudget(t *testing.T) {
 	var n Node
 	var tr Tree
@@ -39,17 +49,17 @@ func TestNodeLayoutSizeBudget(t *testing.T) {
 	var fr cursorFrame
 	got := unsafe.Sizeof(n)
 	t.Logf(
-		"Node size=%d align=%d owner=%d parent=%d value=%d | Tree=%d TreeCursor=%d cursorFrame=%d",
+		"Node size=%d align=%d owner=%d parent=%d val=%d | Tree=%d TreeCursor=%d cursorFrame=%d",
 		got,
 		unsafe.Alignof(n),
 		unsafe.Offsetof(n.owner),
 		unsafe.Offsetof(n.parent),
-		unsafe.Offsetof(n.value),
+		unsafe.Offsetof(n.val),
 		unsafe.Sizeof(tr),
 		unsafe.Sizeof(cur),
 		unsafe.Sizeof(fr),
 	)
-	const wantNode = 64
+	const wantNode = 80
 	if got != wantNode {
 		t.Fatalf("Node size = %d, want %d", got, wantNode)
 	}

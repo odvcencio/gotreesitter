@@ -192,6 +192,8 @@ type Query struct {
 	language                          *Language
 	wildcardRootPatternCount          uint16
 	hasSkippedWildcardRoot            bool
+	hasSupertypeStep                  bool     // a step asks for a supertype
+	firstPattern                      []uint32 // [symbol] -> 1 + the first index in patternMap for it, 0 for none; see indexPatterns
 	// Compile-time scratch, cleared when compilation ends; none of it is
 	// part of the compiled plan, and queryStep keeps C's 32-byte width.
 	// repeatSteps lists the repeat pass-through steps of the pattern being
@@ -540,6 +542,46 @@ func (q *Query) patternMapSearch(needle uint16) (uint32, bool) {
 		}
 	}
 	return baseIndex, needle == symbol
+}
+
+// indexPatterns prepares what the matching loop reads for every node. It must run
+// after the last change to steps and patternMap.
+func (q *Query) indexPatterns() {
+	q.hasSupertypeStep = false
+	for i := range q.steps {
+		if q.steps[i].supertypeSymbol != 0 {
+			q.hasSupertypeStep = true
+			break
+		}
+	}
+	q.firstPattern = nil
+	bySymbol := q.patternMap[min(int(q.wildcardRootPatternCount), len(q.patternMap)):]
+	symbols := 0 // without the sentinels at the top of the range, which patternMapSearch finds
+	for _, entry := range bySymbol {
+		if symbol := q.steps[entry.stepIndex].symbol; symbol < SymNeverMatch {
+			symbols = max(symbols, int(symbol)+1)
+		}
+	}
+	first := make([]uint32, symbols)
+	for i, entry := range bySymbol {
+		if symbol := int(q.steps[entry.stepIndex].symbol); symbol < symbols && first[symbol] == 0 {
+			first[symbol] = uint32(q.wildcardRootPatternCount) + uint32(i) + 1
+		}
+	}
+	q.firstPattern = first
+}
+
+// firstPatternFor returns the index in patternMap of the first pattern whose root
+// step has symbol.
+func (q *Query) firstPatternFor(symbol uint16) (uint32, bool) {
+	if int(symbol) < len(q.firstPattern) {
+		index := q.firstPattern[symbol]
+		return index - 1, index != 0
+	}
+	if symbol < SymNeverMatch && q.firstPattern != nil {
+		return 0, false
+	}
+	return q.patternMapSearch(symbol)
 }
 
 // patternMapInsert is C ts_query__pattern_map_insert (C/query.c:1281-1306).
@@ -1705,6 +1747,7 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 		return nil, &CompileError{Kind: ErrorStructure, Offset: errOffset}, false
 	}
 	q.compileTextPredicates()
+	q.indexPatterns()
 	return q, nil, false
 }
 
@@ -1833,6 +1876,7 @@ func (q *Query) DisablePattern(patternIndex uint32) {
 		w++
 	}
 	q.patternMap = q.patternMap[:w]
+	q.indexPatterns()
 }
 
 /*******************

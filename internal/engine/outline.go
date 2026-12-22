@@ -266,9 +266,9 @@ func (o *Outliner) OutlineTree(tree *Tree) ([]OutlineSymbol, OutlineReport) {
 	report.TreeHasError = root.HasError()
 
 	source := tree.Source()
-	if owner := ccoreDirectOwnerOf(root); owner != nil && owner.lang == o.lang && root.value.H != 0 {
+	if owner := ccoreDirectOwnerOf(root); owner != nil && owner.lang == o.lang && root.core().H != 0 {
 		if cq, metaList, armPreds, ok := o.query.ensureCorePlan(o.lang); ok {
-			candidates, truncated := o.collectOutlineCandidatesCore(owner.rd, cq, metaList, armPreds, root, root.value, source, &report)
+			candidates, truncated := o.collectOutlineCandidatesCore(owner.rd, cq, metaList, armPreds, root, *root.core(), source, &report)
 			report.Truncated = truncated
 
 			kept := filterOutlineCandidates(candidates, &report)
@@ -452,7 +452,7 @@ func (o *Outliner) collectOutlineCandidatesCore(
 	}
 	cur.Exec(cq, rd, startVal)
 	if len(armPreds) > 0 {
-		installCoreValueArmPredFilter(cur, rd, o.query, armPreds, startNode, startVal, o.lang, source)
+		installCoreValueArmPredFilter(cur, rd, o.query, armPreds, startNode, o.lang, source)
 	}
 
 	q := o.query
@@ -477,12 +477,12 @@ func (o *Outliner) collectOutlineCandidatesCore(
 		}
 		meta := &metaList[pi]
 		if meta.hasNonNodePredicates {
-			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, rd, source) {
+			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, source) {
 				continue
 			}
 		}
 		if meta.hasNodePredicates {
-			if !q.coreMatchesNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, cur, rd, startNode, startVal, o.lang) {
+			if !q.coreMatchesNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, cur, rd, startNode, o.lang) {
 				continue
 			}
 		}
@@ -507,9 +507,6 @@ func (o *Outliner) collectOutlineCandidatesCore(
 		if !meta.hasDirectives {
 			var nameNode ccore.Node
 			for _, c := range nm.Captures {
-				if c.Node.Null() {
-					continue
-				}
 				name := cq.CaptureNameForID(uint32(c.Index))
 				if hasDisabledCaps && q.isCaptureDisabled(name) {
 					continue
@@ -517,10 +514,10 @@ func (o *Outliner) collectOutlineCandidatesCore(
 				switch {
 				case name == outlineNameCapture:
 					hasName = true
-					nameNode = c.Node
+					nameNode = cur.Kept(c.Node).Node
 				case isOutlineDefinitionCapture(name):
 					defCapture = name
-					defNode = c.Node
+					defNode = cur.Kept(c.Node).Node
 					defCount++
 				}
 			}
@@ -541,7 +538,7 @@ func (o *Outliner) collectOutlineCandidatesCore(
 			for _, c := range nm.Captures {
 				caps = append(caps, queryValueCapture[ccore.Node]{
 					captureName: cq.CaptureNameForID(uint32(c.Index)),
-					Node: c.Node,
+					Node: cur.Kept(c.Node).Node,
 				})
 			}
 			caps = coreApplyDirectives(q.patterns[pi].predicates, caps, rd, source)

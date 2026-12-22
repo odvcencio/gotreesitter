@@ -210,10 +210,10 @@ func TestCursorRangesAndLimitsValidation(t *testing.T) {
 	if cur.SetByteRange(10, 5) {
 		t.Fatal("SetByteRange(10, 5) should fail")
 	}
-	if !cur.SetByteRange(5, 0) || cur.includedRange.endByte != math.MaxUint32 {
+	if !cur.SetByteRange(5, 0) || cur.includedRange.EndByte != math.MaxUint32 {
 		t.Fatal("SetByteRange(5, 0) should set endByte=MaxUint32")
 	}
-	if !cur.SetByteRangeExact(0, 0) || cur.includedRange.startByte != 0 || cur.includedRange.endByte != 0 {
+	if !cur.SetByteRangeExact(0, 0) || cur.includedRange.StartByte != 0 || cur.includedRange.EndByte != 0 {
 		t.Fatal("SetByteRangeExact(0, 0) should preserve exact empty range [0,0)")
 	}
 	if cur.SetByteRangeExact(5, 4) {
@@ -226,7 +226,7 @@ func TestCursorRangesAndLimitsValidation(t *testing.T) {
 	if cur.SetPointRange(Point{2, 0}, Point{1, 5}) {
 		t.Fatal("SetPointRange(2:0, 1:5) should fail")
 	}
-	if !cur.SetPointRange(Point{1, 0}, Point{0, 0}) || cur.includedRange.endPoint != pointMax {
+	if !cur.SetPointRange(Point{1, 0}, Point{0, 0}) || cur.includedRange.EndPoint != pointMax {
 		t.Fatal("SetPointRange(1:0, 0:0) should set endPoint=pointMax")
 	}
 	if cur.SetContainingByteRange(8, 3) {
@@ -311,8 +311,6 @@ func TestCursorClearTreeDropsOversizedScratchAndRetainsNormal(t *testing.T) {
 	cur := NewCursor()
 
 	// Normal-sized scratch capacities must stay retained across ClearTree.
-	cur.tc.occNodes = make([]occStep, 32, 128)
-	cur.tc.stack = make([]treeCursorEntry, 8, 64)
 	cur.states = make([]queryState, 4, 32)
 	cur.finishedStates = make([]queryState, 2, 16)
 	cur.finishedStatesHeapSize = 2
@@ -320,7 +318,7 @@ func TestCursorClearTreeDropsOversizedScratchAndRetainsNormal(t *testing.T) {
 	cur.patternLiveStates = make([]uint32, 8, 32)
 	cur.pool.lists = make([][]NodeCapture, 4, 8)
 	cur.pool.lists[0] = make([]NodeCapture, 3, 16)
-	wantCap := NodeCapture{Node: ccore.Node{H: 42, Ordinal: 7}, Index: 1}
+	wantCap := NodeCapture{Node: 42, StartByte: 7, EndByte: 9, Index: 1}
 	cur.pool.lists[0][0] = wantCap
 	savedCap := cur.pool.lists[0][:1]
 	cur.pool.slots = make([]captureListSlot, 4, 8)
@@ -333,12 +331,6 @@ func TestCursorClearTreeDropsOversizedScratchAndRetainsNormal(t *testing.T) {
 		t.Fatalf("ClearTree zeroed caller-held normal capture: got %+v, want %+v", savedCap[0], wantCap)
 	}
 
-	if len(cur.tc.occNodes) != 0 || cap(cur.tc.occNodes) != 128 {
-		t.Fatalf("normal occNodes = len %d cap %d, want 0/128", len(cur.tc.occNodes), cap(cur.tc.occNodes))
-	}
-	if len(cur.tc.stack) != 0 || cap(cur.tc.stack) != 64 {
-		t.Fatalf("normal stack = len %d cap %d, want 0/64", len(cur.tc.stack), cap(cur.tc.stack))
-	}
 	if len(cur.states) != 0 || cap(cur.states) != 32 {
 		t.Fatalf("normal states = len %d cap %d, want 0/32", len(cur.states), cap(cur.states))
 	}
@@ -366,8 +358,6 @@ func TestCursorClearTreeDropsOversizedScratchAndRetainsNormal(t *testing.T) {
 	}
 
 	// Oversized cursor scratch buffers must all be dropped on ClearTree.
-	cur.tc.occNodes = make([]occStep, 1, cursorMaxRetainedOccNodes+1)
-	cur.tc.stack = make([]treeCursorEntry, 1, cursorMaxRetainedStack+1)
 	cur.states = make([]queryState, 1, cursorMaxRetainedStates+1)
 	cur.finishedStates = make([]queryState, 1, cursorMaxRetainedStates+1)
 	cur.patternAttemptWork = make([]uint64, 1, cursorMaxRetainedPatterns+1)
@@ -378,12 +368,6 @@ func TestCursorClearTreeDropsOversizedScratchAndRetainsNormal(t *testing.T) {
 
 	cur.ClearTree()
 
-	if cap(cur.tc.occNodes) != 0 {
-		t.Fatalf("oversized occNodes retained cap=%d", cap(cur.tc.occNodes))
-	}
-	if cap(cur.tc.stack) != 0 {
-		t.Fatalf("oversized stack retained cap=%d", cap(cur.tc.stack))
-	}
 	if cap(cur.states) != 0 || cap(cur.finishedStates) != 0 {
 		t.Fatalf("oversized states retained caps=%d/%d", cap(cur.states), cap(cur.finishedStates))
 	}
@@ -472,19 +456,23 @@ func TestCursorClearTreePreservesReturnedMatchCaptures(t *testing.T) {
 		t.Fatalf("NextMatch = (%+v, %v), want 1 capture", m, ok)
 	}
 	want := m.Captures[0]
-	if want.Node.Null() || rd.Symbol(want.Node) != 1 {
-		t.Fatalf("capture before ClearTree = %+v (sym=%d), want non-null number", want, rd.Symbol(want.Node))
+	kept := cur.Kept(want.Node)
+	if kept.Node.Null() || rd.Symbol(kept.Node) != 1 || kept.Parent != 0 {
+		t.Fatalf("capture before ClearTree = %+v (sym=%d), want a number below the start node", kept, rd.Symbol(kept.Node))
+	}
+	if want.StartByte != 0 || want.EndByte != 2 {
+		t.Fatalf("capture = %+v, want bytes [0,2)", want)
 	}
 
-	// Clearing the cursor while the tree is still live must preserve previously
-	// returned match captures until the next NextMatch/NextCapture/RemoveMatch/Exec.
+	// Clearing the cursor drops the tree, but the captures that it returned keep their
+	// bytes and index until the next NextMatch/NextCapture/RemoveMatch/Exec.
 	cur.ClearTree()
 
 	if m.Captures[0] != want {
 		t.Fatalf("capture after ClearTree = %+v, want %+v", m.Captures[0], want)
 	}
-	if m.Captures[0].Node.Null() || rd.Symbol(m.Captures[0].Node) != 1 {
-		t.Fatalf("capture node corrupted after ClearTree: %+v (sym=%d)", m.Captures[0], rd.Symbol(m.Captures[0].Node))
+	if n := cur.tc.walk.KeptCount(); n != 0 || cur.tc.reader != (ccore.NodeReader{}) {
+		t.Fatalf("ClearTree left %d nodes of the tree and the reader %+v", n, cur.tc.reader)
 	}
 }
 

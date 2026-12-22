@@ -1628,15 +1628,14 @@ func BenchmarkCcoreEditorLoop(b *testing.B) {
 	}
 }
 
-// ---- The sparse rebind of Tree.Edit (issue #454) ----
+// ---- Tree.Edit on a tree whose nodes were read (issue #454) ----
 //
-// Tree.Edit on a view tree with views below the root refreshes the headers that
-// exist from the edited core tree and makes none (ccoreEditSparse). The tests
-// below hold it to three things: no new header in the edit, the held nodes equal
-// to those of the path it replaces (the conversion, then the walk over Go
-// nodes), and the tree after the edit equal to the eager conversion of the
-// edited core tree. The reparse must be served incrementally and equal a fresh
-// parse, with the same highlight.
+// Tree.Edit changes the core tree and makes no Node; a Node that a caller holds
+// is brought up to date when it is read. The tests below hold it to three things:
+// no new Node in the edit, the held nodes equal to those of the conversion and
+// the walk over Go nodes, and the tree after the edit equal to the eager
+// conversion of the edited core tree. The reparse must be served incrementally
+// and equal a fresh parse, with the same highlight.
 
 // ccoreSparseSig is what an edit must keep right about a node.
 type ccoreSparseSig struct {
@@ -1743,17 +1742,14 @@ type ccoreSparseCounts struct {
 	convert int64 // whole-tree conversions
 	sparse  int64
 	rootly  int64
-	stops   int64
 }
 
 func ccoreSparseCountsNow() ccoreSparseCounts {
 	_, made, m := CcoreTestViewCounters()
 	c := ccoreSparseCounts{made: made, sparse: m["sparse_edits"], rootly: m["root_only_edits"]}
 	for k, v := range m {
-		switch {
-		case strings.HasPrefix(k, "sparse_stop_"):
-			c.stops += v
-		case k == "sparse_edits" || k == "sparse_refreshed" || k == "root_only_edits" || k == "shortcut_reparses":
+		switch k {
+		case "sparse_edits", "sparse_refreshed", "root_only_edits", "shortcut_reparses":
 		default:
 			c.convert += v
 		}
@@ -1784,13 +1780,12 @@ func ccoreSparseEdit(t *testing.T, what string, tree *gts.Tree, edit gts.InputEd
 	if madeBefore <= 1 {
 		wantSparse, wantRoot = 0, 1
 	}
-	if c1.convert != c0.convert || c1.stops != c0.stops || c1.sparse-c0.sparse != wantSparse || c1.rootly-c0.rootly != wantRoot {
-		t.Fatalf("%s: conversions %d, sparse stops %d, sparse edits %d, root-only edits %d; want 0, 0, %d, %d",
-			what, c1.convert-c0.convert, c1.stops-c0.stops, c1.sparse-c0.sparse, c1.rootly-c0.rootly, wantSparse, wantRoot)
+	if c1.convert != c0.convert || c1.sparse-c0.sparse != wantSparse || c1.rootly-c0.rootly != wantRoot {
+		t.Fatalf("%s: conversions %d, sparse edits %d, root-only edits %d; want 0, %d, %d",
+			what, c1.convert-c0.convert, c1.sparse-c0.sparse, c1.rootly-c0.rootly, wantSparse, wantRoot)
 	}
-	small, large, repeated, _ := CcoreTestViewTable(tree)
-	if int64(small+large+repeated) != madeAfter-1 {
-		t.Fatalf("%s: the view table holds %d+%d+%d views for %d headers below the root", what, small, large, repeated, madeAfter-1)
+	if nodes := CcoreTestViewTable(tree); int64(nodes) != madeAfter-1 {
+		t.Fatalf("%s: the child lists hold %d nodes for %d headers below the root", what, nodes, madeAfter-1)
 	}
 }
 
@@ -2102,7 +2097,7 @@ func TestCcoreSparseRebindSessions(t *testing.T) {
 		served++
 		o := &ccoreOracle{t: t, lang: lang, name: name + "/sparse-session"}
 		var held, refreshed int64
-		steps, repeated, differs, boundary := 0, 0, 0, 0
+		steps, differs, boundary := 0, 0, 0
 		_, _, m0 := CcoreTestViewCounters()
 		for i, step := range benchfixtures.EditingSession(src) {
 			steps++
@@ -2113,9 +2108,6 @@ func TestCcoreSparseRebindSessions(t *testing.T) {
 				t.Fatalf("%s: %d held nodes, %d in the twin", what, len(a), len(b))
 			}
 			held += int64(len(a))
-			if _, _, r, _ := CcoreTestViewTable(tree); r != 0 {
-				repeated++
-			}
 			ccoreSparseEdit(t, what, tree, step.Edit)
 			ccoreSparseTwinEdit(t, what, twin, step.Edit)
 			diffs, known, first := ccoreSparseHeldDiffs(a, b, step.Edit)
@@ -2154,8 +2146,8 @@ func TestCcoreSparseRebindSessions(t *testing.T) {
 		tree.Release()
 		_, _, m1 := CcoreTestViewCounters()
 		refreshed = m1["sparse_refreshed"] - m0["sparse_refreshed"]
-		fmt.Printf("SPARSESESSION lang=%s steps=%d sparse_edits=%d held_nodes=%d refreshed=%d trees_with_repeated_slots=%d differ_from_conversion_path=0 go_walk_boundary_spans=%d oracle_checks=%d differences=%d reparse_differs=%d\n",
-			name, steps, m1["sparse_edits"]-m0["sparse_edits"], held, refreshed, repeated, boundary, o.checks, o.diffs, differs)
+		fmt.Printf("SPARSESESSION lang=%s steps=%d sparse_edits=%d held_nodes=%d refreshed=%d differ_from_conversion_path=0 go_walk_boundary_spans=%d oracle_checks=%d differences=%d reparse_differs=%d\n",
+			name, steps, m1["sparse_edits"]-m0["sparse_edits"], held, refreshed, boundary, o.checks, o.diffs, differs)
 		if o.diffs != 0 || o.checks == 0 {
 			t.Errorf("%s: %d differences from the eager conversion in %d checks", name, o.diffs, o.checks)
 		}
@@ -2166,10 +2158,10 @@ func TestCcoreSparseRebindSessions(t *testing.T) {
 }
 
 // TestCcoreSparseRebindLargeList: a record with more children than a child page
-// holds (4,096 handles) has a list of its own, and the views of its children are
-// in the map of large lists. Recovery makes such a record from thousands of
-// unclosed brackets. The edit copies the record with a new list; every view
-// must move to it. The test parses once: a parse of this input takes seconds.
+// holds (4,096 handles) has a list of its own. Recovery makes such a record from
+// thousands of unclosed brackets. The edit copies the record with a new list;
+// every node must move to it. The test parses once: a parse of this input takes
+// seconds.
 func TestCcoreSparseRebindLargeList(t *testing.T) {
 	defer ccoreCertifyAll()()
 	defer CcoreTestViewsOn(true)()
@@ -2187,9 +2179,8 @@ func TestCcoreSparseRebindLargeList(t *testing.T) {
 	twin := tree.Copy()
 	defer twin.Release()
 	held, twinHeld := ccoreSparseAll(tree), ccoreSparseAll(twin)
-	_, large, _, _ := CcoreTestViewTable(tree)
-	if large <= 4096 {
-		t.Fatalf("%d views in large lists: the input no longer gives a large list", large)
+	if n := widestChildList(tree.RootNode()); n <= 4096 {
+		t.Fatalf("the longest child list has %d nodes: the input no longer gives a large list", n)
 	}
 	// The last offset first, so the earlier offsets still hold and no edit
 	// touches text another wrote.
@@ -2202,9 +2193,6 @@ func TestCcoreSparseRebindLargeList(t *testing.T) {
 		next, edit := ccoreInsert(src, at, b)
 		ccoreSparseEdit(t, what, tree, edit)
 		ccoreSparseTwinEdit(t, what, twin, edit)
-		if _, after, _, _ := CcoreTestViewTable(tree); after != large {
-			t.Fatalf("%s: %d views in large lists after the edit, %d before", what, after, large)
-		}
 		if diffs, _, first := ccoreSparseHeldDiffs(held, twinHeld, edit); diffs != 0 {
 			t.Fatalf("%s: %d of %d held nodes differ from the conversion path; %s", what, diffs, len(held), first)
 		}
@@ -2222,10 +2210,18 @@ func TestCcoreSparseRebindLargeList(t *testing.T) {
 	}
 }
 
+func widestChildList(root *gts.Node) int {
+	widest := 0
+	gts.Walk(root, func(n *gts.Node, _ int) gts.WalkAction {
+		widest = max(widest, n.ChildCount())
+		return gts.WalkContinue
+	})
+	return widest
+}
+
 // TestCcoreSparseRebindRefusedEdit: when the budget of the tree refuses the
-// staged edit, Tree.Edit converts the tree as before the sparse rebind: the
-// held nodes move with the edit, the link is broken, and the reparse is a fresh
-// parse by the core.
+// edit, Tree.Edit goes to the edit overlay: the held nodes move with the edit,
+// the link is broken, and the reparse is a fresh parse by the core.
 func TestCcoreSparseRebindRefusedEdit(t *testing.T) {
 	defer ccoreCertifyAll()()
 	defer CcoreTestViewsOn(true)()
@@ -2245,9 +2241,8 @@ func TestCcoreSparseRebindRefusedEdit(t *testing.T) {
 	out, edit := ccoreInsert(src, 3, ' ')
 	tree.Edit(edit)
 	_, _, after := CcoreTestViewCounters()
-	if after["sparse_stop_refused"] != before["sparse_stop_refused"]+1 || after["tree_edit_with_views"] != before["tree_edit_with_views"]+1 ||
-		after["sparse_edits"] != before["sparse_edits"] {
-		t.Fatalf("counters before %v, after %v; want one refused sparse edit and one conversion", before, after)
+	if after["tree_edit_with_views"] != before["tree_edit_with_views"]+1 || after["sparse_edits"] != before["sparse_edits"] {
+		t.Fatalf("counters before %v, after %v; want one conversion and no sparse edit", before, after)
 	}
 	if has, _, broken := CcoreTestLink(tree); !has || !broken {
 		t.Fatalf("link: has %v, broken %v; want a broken link", has, broken)

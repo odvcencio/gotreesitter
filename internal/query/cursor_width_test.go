@@ -108,7 +108,7 @@ func captureConsumptionCursor(lang *Language, n int) (*GenericCursor[*synthNode,
 	id := cur.pool.acquire(&alloc)
 	caps := make([]GenericCapture[*synthNode], n)
 	for i := range caps {
-		caps[i] = GenericCapture[*synthNode]{Node: node, Index: 0}
+		caps[i] = synthCapture(node, 0)
 	}
 	cur.pool.lists[id] = caps
 	cur.halted = true
@@ -285,7 +285,7 @@ func TestCaptureNodeOverflowReleasesPoolSlot(t *testing.T) {
 		id := cur.pool.acquire(&alloc)
 		caps := make([]GenericCapture[*synthNode], n)
 		for i := range caps {
-			caps[i] = GenericCapture[*synthNode]{Node: node, Index: 0}
+			caps[i] = synthCapture(node, 0)
 		}
 		cur.pool.lists[id] = caps
 		cur.states = []queryState{{id: 0, captureListID: id}}
@@ -295,7 +295,7 @@ func TestCaptureNodeOverflowReleasesPoolSlot(t *testing.T) {
 	// At the bound: the capture is accepted and the list is retained.
 	{
 		cur, id, node := makeCursor(2)
-		cur.captureNodeWithMaxCaptures(0, step, node, 5)
+		cur.captureNodeWithMaxCaptures(0, step, synthCapture(node, 0), 5)
 		if cur.states[0].dead || cur.didExceedMatchLimit {
 			t.Fatalf("at-bound: dead=%v didExceedMatchLimit=%v, want false/false", cur.states[0].dead, cur.didExceedMatchLimit)
 		}
@@ -310,7 +310,7 @@ func TestCaptureNodeOverflowReleasesPoolSlot(t *testing.T) {
 	// Over the bound: rejected, the slot is released, then reused.
 	{
 		cur, id, node := makeCursor(3)
-		cur.captureNodeWithMaxCaptures(0, step, node, 5)
+		cur.captureNodeWithMaxCaptures(0, step, synthCapture(node, 0), 5)
 		if !cur.didExceedMatchLimit {
 			t.Fatal("overflow: didExceedMatchLimit = false, want true")
 		}
@@ -330,7 +330,7 @@ func TestCaptureNodeOverflowReleasesPoolSlot(t *testing.T) {
 		// Subsequent slot reuse: a fresh state acquires the released slot.
 		cur.states = append(cur.states, queryState{id: 1, captureListID: captureListNone})
 		cur.didExceedMatchLimit = false
-		cur.captureNodeWithMaxCaptures(1, step, node, math.MaxUint32)
+		cur.captureNodeWithMaxCaptures(1, step, synthCapture(node, 0), math.MaxUint32)
 		if cur.states[1].dead || cur.states[1].captureListID != id {
 			t.Fatalf("reuse: new state dead=%v captureListID=%d, want false/%d", cur.states[1].dead, cur.states[1].captureListID, id)
 		}

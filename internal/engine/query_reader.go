@@ -136,10 +136,10 @@ func queryChildCanHaveLaterSiblingsWithField(parent *Node, index int) bool {
 		}
 		return true
 	}
-	if !o.isLiveCore() || parent.value.H == 0 || uint64(index) >= 1<<32 {
+	if !o.isLiveCore() || parent.core().H == 0 || uint64(index) >= 1<<32 {
 		return true
 	}
-	later, ok := o.rd.CanHaveLaterSiblingsWithThisField(parent.value, uint32(index))
+	later, ok := o.rd.CanHaveLaterSiblingsWithThisField(*parent.core(), uint32(index))
 	return !ok || later
 }
 

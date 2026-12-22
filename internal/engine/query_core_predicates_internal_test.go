@@ -6,48 +6,61 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/query"
 )
 
-// TestCoreNodePredicatesUnresolvedCaptureMatchesPublic checks that a
-// capture whose node path does not resolve from the start node fails
-// every node predicate in the core evaluator, as it does in the public
-// evaluator on the capture materializeCaptures would build. A negated
-// predicate must not pass on an unresolved capture. It is an internal
-// test because the core evaluator and the capture types it reads are
-// not exported.
-func TestCoreNodePredicatesUnresolvedCaptureMatchesPublic(t *testing.T) {
+// TestCoreNodePredicatesMatchPublic compares the two evaluators of the node predicates,
+// the one on the nodes that the query cursor kept and the one on public nodes, for
+// every capture of a query. The query starts at the root and at each node below it,
+// because the nodes above the start node count as ancestors too. It is an internal test
+// because the core evaluator and the captures it reads are not exported.
+func TestCoreNodePredicatesMatchPublic(t *testing.T) {
 	lang := buildArithmeticLanguage()
-	src := []byte("1+2")
+	src := []byte("1+2+3")
 	tree, err := NewParser(lang).Parse(src)
 	if err != nil || tree == nil {
 		t.Fatal(err)
 	}
 	defer tree.Release()
-	root := tree.RootNode()
-	if root.ChildCount() < 3 {
-		t.Fatalf("root has %d children", root.ChildCount())
+	o := tree.RootNode().owner
+
+	var starts []*Node
+	types := map[string]bool{"nonexistent_type": true}
+	Walk(tree.RootNode(), func(n *Node, _ int) WalkAction {
+		starts = append(starts, n)
+		types[n.Type(lang)] = true
+		return WalkContinue
+	})
+
+	results := map[bool]int{}
+	for _, kind := range []string{"has-parent?", "not-has-parent?", "has-ancestor?", "not-has-ancestor?"} {
+		for typ := range types {
+			q, err := NewQuery(`((_) @n (#`+kind+` @n "`+typ+`"))`, lang)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cq, meta, _, ok := q.ensureCorePlan(lang)
+			if !ok {
+				t.Fatal("no core plan")
+			}
+			preds, ids := q.patterns[0].predicates, meta[0].predCaptureIDs
+			for i, start := range starts {
+				cur := query.NewCursor()
+				cur.Exec(cq, o.rd, *start.core())
+				nodes := captureNodes{o: o, cur: cur, start: start}
+				for {
+					m, ok := cur.NextMatch()
+					if !ok {
+						break
+					}
+					core := q.coreMatchesNodePredicatesList(preds, ids, m.Captures, cur, o.rd, start, lang)
+					public := q.matchesPredicates(preds, nodes.appendTo(nil, cq, m.Captures), lang, src)
+					if core != public {
+						t.Errorf("#%s %q from node %d, capture %+v: core = %t, public = %t", kind, typ, i, m.Captures[0], core, public)
+					}
+					results[core]++
+				}
+			}
+		}
 	}
-	start := root.Child(0)
-	outside := root.Child(2)
-	o := root.owner
-	for _, kind := range []string{"not-has-parent?", "not-has-ancestor?", "has-parent?", "has-ancestor?"} {
-		q, err := NewQuery(`((_) @n (#`+kind+` @n "nonexistent_type"))`, lang)
-		if err != nil {
-			t.Fatal(err)
-		}
-		preds := q.patterns[0].predicates
-		ids := make([][2]uint16, len(preds))
-		for i := range ids {
-			ids[i] = [2]uint16{0, 0xffff}
-		}
-		caps := []query.NodeCapture{{Index: 0, Node: outside.value}}
-		cur := query.NewCursor()
-		core := q.coreMatchesNodePredicatesList(preds, ids, caps, cur, o.rd, start, start.value, lang)
-		resolved := o.resolveNode(cur, start, start.value, outside.value, nil)
-		pub := q.matchesPredicates(preds, []QueryCapture{{CaptureName: "n", Node: resolved}}, lang, src)
-		if core != pub {
-			t.Errorf("#%s on an unresolved capture: core = %t, public = %t", kind, core, pub)
-		}
-		if core {
-			t.Errorf("#%s on an unresolved capture: core = true, want false", kind)
-		}
+	if results[true] == 0 || results[false] == 0 {
+		t.Fatalf("%d predicates hold and %d do not: the test compares nothing", results[true], results[false])
 	}
 }

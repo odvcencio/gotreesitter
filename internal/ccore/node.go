@@ -321,6 +321,45 @@ func (r NodeReader) superBit(h Handle) uint32 {
 	return 0
 }
 
+// Inherited holds what the hidden nodes on a descent pass to the visible node
+// below them. The zero value belongs to the children of a visible node.
+type Inherited struct {
+	field, cField uint16
+	mask          uint32
+}
+
+// PassHidden returns in after the descent goes through hidden, the child at index
+// structural of a node with production prod. Field inheritance is that of
+// ts_node_field_name_for_child (C/node.c:689) and, for the cursor field, of
+// C/tree_cursor.c:664.
+func (r NodeReader) PassHidden(in Inherited, prod uint16, structural int, hidden Handle) Inherited {
+	f := r.ownField(prod, structural)
+	if f != 0 {
+		in.field = f
+	}
+	if r.S.extra(hidden) {
+		in.cField = 0
+	} else if f != 0 {
+		in.cField = f
+	}
+	in.mask |= r.superBit(hidden)
+	return in
+}
+
+// SetInherited sets Field, CField and Mask of n, the child at index structural
+// of a node with production prod, to what Child gives.
+func (r NodeReader) SetInherited(n *Node, in Inherited, prod uint16, structural int) {
+	n.Mask = in.mask
+	if r.S.extra(n.H) {
+		return
+	}
+	f := r.ownField(prod, structural)
+	n.Field, n.CField = f, f
+	if f == 0 {
+		n.Field, n.CField = in.field, in.cField
+	}
+}
+
 // child is C ts_node__child (C/node.c:139) with the field, cursor field, mask and
 // ordinal the descent finds. The field of ts_node_field_name_for_child (:689) and
 // _for_named_child (:731) keeps its inheritance across any descent. The cursor
@@ -339,8 +378,8 @@ func (r NodeReader) child(self Node, target uint32, anon bool) (Node, bool) {
 func (r NodeReader) childQ(self Node, target uint32, anon bool) (Node, bool, bool) {
 	quirk := false
 	cur := self
-	var inherited, curInh uint16
-	var mask, vis uint32
+	var in Inherited
+	var vis uint32
 	for {
 		it := r.iterate(cur)
 		var child Node
@@ -350,15 +389,8 @@ func (r NodeReader) childQ(self Node, target uint32, anon bool) (Node, bool, boo
 			relA := r.relevant(&child, true)
 			if r.relevant(&child, anon) {
 				if index == target {
-					child.Mask = mask
 					child.Ordinal = vis
-					if !r.S.extra(child.H) {
-						f := r.ownField(it.prod, int(it.structural)-1)
-						child.Field, child.CField = f, f
-						if f == 0 {
-							child.Field, child.CField = inherited, curInh
-						}
-					}
+					r.SetInherited(&child, in, it.prod, int(it.structural)-1)
 					return child, true, quirk
 				}
 				index++
@@ -371,19 +403,9 @@ func (r NodeReader) childQ(self Node, target uint32, anon bool) (Node, bool, boo
 				quirk = true
 			}
 			if gi < gc {
-				f := r.ownField(it.prod, int(it.structural)-1)
-				if f != 0 {
-					inherited = f
-				}
+				in = r.PassHidden(in, it.prod, int(it.structural)-1, child.H)
 				if relA { // a visible node: it is the visible parent of what follows
-					curInh, mask, vis = 0, 0, 0
-				} else {
-					if r.S.extra(child.H) {
-						curInh = 0
-					} else if f != 0 {
-						curInh = f
-					}
-					mask |= r.superBit(child.H)
+					in.cField, in.mask, vis = 0, 0, 0
 				}
 				cur = child
 				target = gi
