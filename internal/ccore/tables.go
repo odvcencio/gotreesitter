@@ -407,13 +407,23 @@ func (t *Tables) flattenParseTables() {
 	t.rowTableComplete = complete
 
 	if len(t.SmallLookup) > 0 {
+		type pairSliceKey struct {
+			ptr *SmallPair
+			n   int
+		}
 		var base []SmallPair
 		contiguous := true
 		totalPairs := 0
+		spanByKey := make(map[pairSliceKey][2]uint32, min(len(t.SmallLookup), 64))
 		for _, pairs := range t.SmallLookup {
 			if len(pairs) == 0 {
 				continue
 			}
+			key := pairSliceKey{ptr: &pairs[0], n: len(pairs)}
+			if _, dup := spanByKey[key]; dup {
+				continue
+			}
+			spanByKey[key] = [2]uint32{}
 			if base == nil {
 				base = pairs
 			} else if contiguous && (totalPairs+len(pairs) > cap(base) ||
@@ -423,6 +433,8 @@ func (t *Tables) flattenParseTables() {
 			totalPairs += len(pairs)
 		}
 		if totalPairs > 0 {
+			uniqueCount := len(spanByKey)
+			clear(spanByKey)
 			var flat []SmallPair
 			if contiguous && base != nil {
 				flat = base[:totalPairs]
@@ -436,8 +448,10 @@ func (t *Tables) flattenParseTables() {
 			if len(t.SmallMap) < gotoLen {
 				gotoLen = len(t.SmallMap)
 			}
+			var gotoByKey map[pairSliceKey][2]uint32
 			if wantGoto {
 				gotoSpans = make([][2]uint32, gotoLen)
+				gotoByKey = make(map[pairSliceKey][2]uint32, uniqueCount)
 			}
 			tokLimit := uint16(t.TokenCount)
 			off := uint32(0)
@@ -446,11 +460,21 @@ func (t *Tables) flattenParseTables() {
 				if n == 0 {
 					continue
 				}
+				key := pairSliceKey{ptr: &pairs[0], n: len(pairs)}
+				if cached, ok := spanByKey[key]; ok {
+					spans[i] = cached
+					if wantGoto && i < gotoLen {
+						gotoSpans[i] = gotoByKey[key]
+					}
+					continue
+				}
 				if !contiguous {
 					flat = append(flat, pairs...)
 				}
-				spans[i] = [2]uint32{off, n}
-				if wantGoto && i < gotoLen {
+				sp := [2]uint32{off, n}
+				spanByKey[key] = sp
+				spans[i] = sp
+				if wantGoto {
 					// pairs is sorted by Sym (lookupSmallPairs requires it);
 					// find the contiguous suffix with Sym >= TokenCount.
 					first := len(pairs)
@@ -460,8 +484,13 @@ func (t *Tables) flattenParseTables() {
 							break
 						}
 					}
+					var gsp [2]uint32
 					if first < len(pairs) {
-						gotoSpans[i] = [2]uint32{off + uint32(first), n - uint32(first)}
+						gsp = [2]uint32{off + uint32(first), n - uint32(first)}
+					}
+					gotoByKey[key] = gsp
+					if i < gotoLen {
+						gotoSpans[i] = gsp
 					}
 				}
 				off += n

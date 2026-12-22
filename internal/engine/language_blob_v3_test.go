@@ -485,3 +485,49 @@ func TestValidateLexStatesPrefixDistinctLengths(t *testing.T) {
 		t.Fatal("expected error for out-of-range NextState in longer slice sharing prefix")
 	}
 }
+
+func TestBuildCcoreSmallTablesSharedOffsetsAndModes(t *testing.T) {
+	// Section 0: 10 terminal symbols (exceeds threshold 8) + 1 nonterminal (unsorted order).
+	// Section 1: 2 symbols (below threshold 8, unsorted order).
+	// Section 2: truncated group header.
+	spt := []uint16{
+		// section 0 at offset 0: group(val=2, 11 syms)
+		1, 2, 11, 25, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1,
+		// section 1 at offset 14: group(val=3, 2 syms: 9, 2)
+		1, 3, 2, 9, 2,
+		// section 2 at offset 19: claims 1 group, header truncated
+		1, 5,
+	}
+	lang := NewLanguage(&LanguageFields{
+		SymbolCount:        30,
+		TokenCount:         20,
+		StateCount:         5,
+		SmallParseTable:    spt,
+		SmallParseTableMap: []uint32{0, 0, 14, 14, 19},
+	})
+	toks, pairs := buildCcoreSmallTables(lang)
+	if len(toks[0]) != 20 || len(toks[1]) != 20 || &toks[0][0] != &toks[1][0] {
+		t.Fatalf("duplicate dense small offsets did not share backing slice")
+	}
+	if toks[0][1] != 2 || toks[0][10] != 2 || toks[0][11] != 0 {
+		t.Fatalf("unexpected dense row values: [1]=%d [10]=%d [11]=%d", toks[0][1], toks[0][10], toks[0][11])
+	}
+	if len(pairs[0]) != 1 || pairs[0][0].Sym != 25 || pairs[0][0].Val != 2 {
+		t.Fatalf("unexpected overflow pairs[0]: %+v", pairs[0])
+	}
+	if &pairs[0][0] != &pairs[1][0] {
+		t.Fatalf("duplicate overflow pairs did not share backing slice")
+	}
+	if len(toks[2]) != 0 || len(pairs[2]) != 2 || pairs[2][0].Sym != 2 || pairs[2][1].Sym != 9 {
+		t.Fatalf("unexpected sparse state[2]: toks=%v pairs=%+v", toks[2], pairs[2])
+	}
+	if &pairs[2][0] != &pairs[3][0] {
+		t.Fatalf("duplicate sparse pairs did not share backing slice")
+	}
+	if len(toks[4]) != 0 || len(pairs[4]) != 0 {
+		t.Fatalf("truncated state should have no overflow pairs: toks=%v pairs=%+v", toks[4], pairs[4])
+	}
+	if cap(pairs[0]) != len(pairs[0]) || cap(toks[0]) != len(toks[0]) {
+		t.Fatalf("expected capped 3-index slices")
+	}
+}

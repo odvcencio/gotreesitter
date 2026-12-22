@@ -224,6 +224,43 @@ func ccoreSmallDenseLookupSymbolLimit(lang *Language) int {
 	return limit
 }
 
+func sortSmallPairs(pairs []ccore.SmallPair) {
+	if len(pairs) <= 1 {
+		return
+	}
+	sorted := true
+	for i := 1; i < len(pairs); i++ {
+		if pairs[i].Sym < pairs[i-1].Sym {
+			sorted = false
+			break
+		}
+	}
+	if sorted {
+		return
+	}
+	if len(pairs) <= 24 {
+		for i := 1; i < len(pairs); i++ {
+			cur := pairs[i]
+			j := i - 1
+			for j >= 0 && pairs[j].Sym > cur.Sym {
+				pairs[j+1] = pairs[j]
+				j--
+			}
+			pairs[j+1] = cur
+		}
+		return
+	}
+	slices.SortStableFunc(pairs, func(a, b ccore.SmallPair) int {
+		if a.Sym < b.Sym {
+			return -1
+		}
+		if a.Sym > b.Sym {
+			return 1
+		}
+		return 0
+	})
+}
+
 // buildCcoreSmallTables derives dense token rows and sorted overflow pairs for
 // small parse states directly from lang's compressed table without constructing
 // a legacy Parser or branching on lang.Name (D6).
@@ -231,27 +268,82 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 	if lang == nil || len(lang.smallParseTableMap()) == 0 || len(lang.smallParseTable()) == 0 {
 		return nil, nil
 	}
-	if lang.tokenCount() > 0 {
-		smallTokenLookup = buildCcoreSmallTokenLookup(lang)
-	}
-	smallLookup = buildCcoreSmallLookup(lang, smallTokenLookup)
-	return smallTokenLookup, smallLookup
-}
-
-func buildCcoreSmallTokenLookup(lang *Language) [][]uint16 {
+	sptMap := lang.smallParseTableMap()
 	table := lang.smallParseTable()
-	out := make([][]uint16, len(lang.smallParseTableMap()))
-	if int(lang.tokenCount()) > ccoreCompactSmallTokenMinTokens {
+	nStates := len(sptMap)
+	hasTokens := lang.tokenCount() > 0
+
+	tokenSpans := make([][2]int, nStates)
+	pairSpans := make([][2]int, nStates)
+	var tokenSlab []uint16
+	var pairPool []ccore.SmallPair
+	var statePairs []ccore.SmallPair
+	seenOffset := make(map[uint32]int, min(nStates, 256))
+
+	appendStatePairs := func(smallIdx int, pairs []ccore.SmallPair) {
+		if len(pairs) == 0 {
+			return
+		}
+		sortSmallPairs(pairs)
+		start := len(pairPool)
+		pairPool = append(pairPool, pairs...)
+		pairSpans[smallIdx] = [2]int{start, len(pairs)}
+	}
+
+	collectAllPairs := func(offset uint32) ([]ccore.SmallPair, bool) {
+		statePairs = statePairs[:0]
+		pos := int(offset)
+		groupCount := table[pos]
+		pos++
+		for i := uint16(0); i < groupCount; i++ {
+			if pos+1 >= len(table) {
+				return nil, true
+			}
+			val := table[pos]
+			symbolCount := table[pos+1]
+			pos += 2
+			for j := uint16(0); j < symbolCount; j++ {
+				if pos >= len(table) {
+					break
+				}
+				statePairs = append(statePairs, ccore.SmallPair{Sym: table[pos], Val: val})
+				pos++
+			}
+		}
+		return statePairs, false
+	}
+
+	if !hasTokens {
+		for smallIdx, offset := range sptMap {
+			if uint64(offset) >= uint64(len(table)) {
+				continue
+			}
+			if prev, ok := seenOffset[offset]; ok {
+				pairSpans[smallIdx] = pairSpans[prev]
+				continue
+			}
+			seenOffset[offset] = smallIdx
+			if pairs, truncated := collectAllPairs(offset); !truncated {
+				appendStatePairs(smallIdx, pairs)
+			}
+		}
+	} else if int(lang.tokenCount()) > ccoreCompactSmallTokenMinTokens {
 		// Compact dense rows (trimmed to maxSym+1) keep memory bounded for
 		// high-token-count grammars without inspecting lang.Name.
 		tokenCount := int(lang.tokenCount())
 		threshold := ccoreCompactSmallTokenThreshold
 		seen := make([]int, tokenCount)
-		for smallIdx, offset := range lang.smallParseTableMap() {
+		for smallIdx, offset := range sptMap {
 			// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
 			if uint64(offset) >= uint64(len(table)) {
 				continue
 			}
+			if prev, ok := seenOffset[offset]; ok {
+				tokenSpans[smallIdx] = tokenSpans[prev]
+				pairSpans[smallIdx] = pairSpans[prev]
+				continue
+			}
+			seenOffset[offset] = smallIdx
 			pos := int(offset)
 			groupCount := table[pos]
 			pos++
@@ -259,8 +351,10 @@ func buildCcoreSmallTokenLookup(lang *Language) [][]uint16 {
 			maxSym := -1
 			seenStamp := smallIdx + 1
 			countPos := pos
+			truncated := false
 			for i := uint16(0); i < groupCount; i++ {
 				if countPos+1 >= len(table) {
+					truncated = true
 					break
 				}
 				symbolCount := table[countPos+1]
@@ -270,20 +364,33 @@ func buildCcoreSmallTokenLookup(lang *Language) [][]uint16 {
 						break
 					}
 					sym := int(table[countPos])
-					if sym >= 0 && sym < tokenCount {
-						if seen[sym] != seenStamp {
-							seen[sym] = seenStamp
-							used++
-							if sym > maxSym {
-								maxSym = sym
-							}
+					if sym >= 0 && sym < tokenCount && seen[sym] != seenStamp {
+						seen[sym] = seenStamp
+						used++
+						if sym > maxSym {
+							maxSym = sym
 						}
 					}
 					countPos++
 				}
 			}
 			if used > threshold {
-				row := make([]uint16, maxSym+1)
+				rowLen := maxSym + 1
+				rowStart := len(tokenSlab)
+				if cap(tokenSlab)-rowStart < rowLen {
+					newCap := cap(tokenSlab) * 2
+					if newCap < rowStart+rowLen {
+						newCap = max(rowStart+rowLen, 4096)
+					}
+					grown := make([]uint16, rowStart+rowLen, newCap)
+					copy(grown, tokenSlab)
+					tokenSlab = grown
+				} else {
+					tokenSlab = tokenSlab[:rowStart+rowLen]
+				}
+				row := tokenSlab[rowStart : rowStart+rowLen]
+				tokenSpans[smallIdx] = [2]int{rowStart, rowLen}
+				statePairs = statePairs[:0]
 				for i := uint16(0); i < groupCount; i++ {
 					if pos+1 >= len(table) {
 						break
@@ -295,164 +402,151 @@ func buildCcoreSmallTokenLookup(lang *Language) [][]uint16 {
 						if pos >= len(table) {
 							break
 						}
-						sym := int(table[pos])
-						if sym >= 0 && sym < len(row) {
+						sym := table[pos]
+						if int(sym) < rowLen {
 							row[sym] = val
+						} else if !truncated {
+							statePairs = append(statePairs, ccore.SmallPair{Sym: sym, Val: val})
 						}
 						pos++
 					}
 				}
-				out[smallIdx] = row
-			}
-		}
-		return out
-	}
-
-	threshold := ccoreSmallTokenDenseThreshold
-	if lang.generatedByGrammargen() {
-		threshold = 0
-	}
-	symbolLimit := ccoreSmallDenseLookupSymbolLimit(lang)
-	if symbolLimit <= 0 {
-		return out
-	}
-	scratch := make([]uint16, symbolLimit)
-	for smallIdx, offset := range lang.smallParseTableMap() {
-		// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
-		if uint64(offset) >= uint64(len(table)) {
-			continue
-		}
-		pos := int(offset)
-		groupCount := table[pos]
-		pos++
-		used := 0
-		for i := uint16(0); i < groupCount; i++ {
-			if pos+1 >= len(table) {
-				break
-			}
-			val := table[pos]
-			symbolCount := table[pos+1]
-			pos += 2
-			for j := uint16(0); j < symbolCount; j++ {
-				if pos >= len(table) {
-					break
+				if !truncated {
+					appendStatePairs(smallIdx, statePairs)
 				}
-				sym := int(table[pos])
-				if sym >= 0 && sym < symbolLimit {
-					if scratch[sym] == 0 {
-						used++
+			} else if !truncated {
+				statePairs = statePairs[:0]
+				for i := uint16(0); i < groupCount; i++ {
+					if pos+1 >= len(table) {
+						break
 					}
-					scratch[sym] = val
+					val := table[pos]
+					symbolCount := table[pos+1]
+					pos += 2
+					for j := uint16(0); j < symbolCount; j++ {
+						if pos >= len(table) {
+							break
+						}
+						statePairs = append(statePairs, ccore.SmallPair{Sym: table[pos], Val: val})
+						pos++
+					}
 				}
-				pos++
+				appendStatePairs(smallIdx, statePairs)
 			}
 		}
-		if used > threshold {
-			row := make([]uint16, symbolLimit)
-			copy(row, scratch)
-			out[smallIdx] = row
+	} else {
+		threshold := ccoreSmallTokenDenseThreshold
+		if lang.generatedByGrammargen() {
+			threshold = 0
 		}
-		clear(scratch)
+		symbolLimit := ccoreSmallDenseLookupSymbolLimit(lang)
+		if symbolLimit <= 0 {
+			for smallIdx, offset := range sptMap {
+				if uint64(offset) >= uint64(len(table)) {
+					continue
+				}
+				if prev, ok := seenOffset[offset]; ok {
+					pairSpans[smallIdx] = pairSpans[prev]
+					continue
+				}
+				seenOffset[offset] = smallIdx
+				if pairs, truncated := collectAllPairs(offset); !truncated {
+					appendStatePairs(smallIdx, pairs)
+				}
+			}
+		} else {
+			scratch := make([]uint16, symbolLimit)
+			touched := make([]int, 0, 64)
+			for smallIdx, offset := range sptMap {
+				// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
+				if uint64(offset) >= uint64(len(table)) {
+					continue
+				}
+				if prev, ok := seenOffset[offset]; ok {
+					tokenSpans[smallIdx] = tokenSpans[prev]
+					pairSpans[smallIdx] = pairSpans[prev]
+					continue
+				}
+				seenOffset[offset] = smallIdx
+				pos := int(offset)
+				groupCount := table[pos]
+				pos++
+				used := 0
+				truncated := false
+				touched = touched[:0]
+				statePairs = statePairs[:0]
+				for i := uint16(0); i < groupCount; i++ {
+					if pos+1 >= len(table) {
+						truncated = true
+						break
+					}
+					val := table[pos]
+					symbolCount := table[pos+1]
+					pos += 2
+					for j := uint16(0); j < symbolCount; j++ {
+						if pos >= len(table) {
+							break
+						}
+						sym := table[pos]
+						if int(sym) < symbolLimit {
+							if scratch[sym] == 0 {
+								used++
+								if val != 0 {
+									touched = append(touched, int(sym))
+								}
+							}
+							scratch[sym] = val
+						} else {
+							statePairs = append(statePairs, ccore.SmallPair{Sym: sym, Val: val})
+						}
+						pos++
+					}
+				}
+				if used > threshold {
+					rowStart := len(tokenSlab)
+					if cap(tokenSlab)-rowStart < symbolLimit {
+						newCap := cap(tokenSlab) * 2
+						if newCap < rowStart+symbolLimit {
+							newCap = max(rowStart+symbolLimit, 4096)
+						}
+						grown := make([]uint16, rowStart+symbolLimit, newCap)
+						copy(grown, tokenSlab)
+						tokenSlab = grown
+					} else {
+						tokenSlab = tokenSlab[:rowStart+symbolLimit]
+					}
+					copy(tokenSlab[rowStart:rowStart+symbolLimit], scratch)
+					tokenSpans[smallIdx] = [2]int{rowStart, symbolLimit}
+					if !truncated {
+						appendStatePairs(smallIdx, statePairs)
+					}
+				} else if !truncated {
+					if pairs, _ := collectAllPairs(offset); len(pairs) > 0 {
+						appendStatePairs(smallIdx, pairs)
+					}
+				}
+				for _, idx := range touched {
+					scratch[idx] = 0
+				}
+			}
+		}
 	}
-	return out
-}
 
-func buildCcoreSmallLookup(lang *Language, smallTokenLookup [][]uint16) [][]ccore.SmallPair {
-	out := make([][]ccore.SmallPair, len(lang.smallParseTableMap()))
-	table := lang.smallParseTable()
-	counts := make([]int, len(lang.smallParseTableMap()))
-	totalPairs := 0
-	for smallIdx, offset := range lang.smallParseTableMap() {
-		// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
-		if uint64(offset) >= uint64(len(table)) {
-			continue
-		}
-		pos := int(offset)
-		groupCount := table[pos]
-		pos++
-		total := 0
-		countPos := pos
-		denseLookupLimit := 0
-		if smallIdx < len(smallTokenLookup) {
-			denseLookupLimit = len(smallTokenLookup[smallIdx])
-		}
-		for i := uint16(0); i < groupCount; i++ {
-			if countPos+1 >= len(table) {
-				total = 0
-				break
-			}
-			symbolCount := int(table[countPos+1])
-			countPos += 2
-			if denseLookupLimit == 0 {
-				total += symbolCount
-				countPos += symbolCount
-				continue
-			}
-			for j := 0; j < symbolCount; j++ {
-				if countPos >= len(table) {
-					break
-				}
-				sym := int(table[countPos])
-				if sym >= denseLookupLimit {
-					total++
-				}
-				countPos++
+	if hasTokens {
+		smallTokenLookup = make([][]uint16, nStates)
+		for i, sp := range tokenSpans {
+			if sp[1] > 0 {
+				smallTokenLookup[i] = tokenSlab[sp[0] : sp[0]+sp[1] : sp[0]+sp[1]]
 			}
 		}
-		counts[smallIdx] = total
-		totalPairs += total
 	}
-	if totalPairs == 0 {
-		return out
+	smallLookup = make([][]ccore.SmallPair, nStates)
+	for i, sp := range pairSpans {
+		if sp[1] > 0 {
+			smallLookup[i] = pairPool[sp[0] : sp[0]+sp[1] : sp[0]+sp[1]]
+		}
 	}
-	pairPool := make([]ccore.SmallPair, 0, totalPairs)
-	for smallIdx, offset := range lang.smallParseTableMap() {
-		if counts[smallIdx] == 0 {
-			continue
-		}
-		// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
-		if uint64(offset) >= uint64(len(table)) {
-			continue
-		}
-		pos := int(offset)
-		groupCount := table[pos]
-		pos++
-		denseLookupLimit := 0
-		if smallIdx < len(smallTokenLookup) {
-			denseLookupLimit = len(smallTokenLookup[smallIdx])
-		}
-		start := len(pairPool)
-		for i := uint16(0); i < groupCount; i++ {
-			if pos+1 >= len(table) {
-				break
-			}
-			val := table[pos]
-			symbolCount := table[pos+1]
-			pos += 2
-			for j := uint16(0); j < symbolCount; j++ {
-				if pos >= len(table) {
-					break
-				}
-				sym := table[pos]
-				if denseLookupLimit == 0 || int(sym) >= denseLookupLimit {
-					pairPool = append(pairPool, ccore.SmallPair{Sym: sym, Val: val})
-				}
-				pos++
-			}
-		}
-		pairs := pairPool[start:len(pairPool)]
-		slices.SortStableFunc(pairs, func(a, b ccore.SmallPair) int {
-			if a.Sym < b.Sym {
-				return -1
-			}
-			if a.Sym > b.Sym {
-				return 1
-			}
-			return 0
-		})
-		out[smallIdx] = pairs
-	}
-	return out
+	return smallTokenLookup, smallLookup
 }
 
 func buildCcoreTables(lang *Language) *ccore.Tables {

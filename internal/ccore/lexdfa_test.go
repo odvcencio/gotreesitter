@@ -709,3 +709,52 @@ func TestSharedLexTransPrefixDistinctLengths(t *testing.T) {
 		}
 	}
 }
+
+func TestFlattenParseTablesSharedSmallLookupPrefixLengths(t *testing.T) {
+	backing := []SmallPair{
+		{Sym: 1, Val: 10},
+		{Sym: 4, Val: 20},
+		{Sym: 5, Val: 30},
+	}
+	mk := func(share bool) *Tables {
+		var s0, s1, s2 []SmallPair
+		if share {
+			s0, s1, s2 = backing[:2], backing[:2], backing[:3]
+		} else {
+			s0 = append([]SmallPair(nil), backing[:2]...)
+			s1 = append([]SmallPair(nil), backing[:2]...)
+			s2 = append([]SmallPair(nil), backing[:3]...)
+		}
+		tbl := &Tables{
+			TokenCount:  3,
+			StateCount:  3,
+			SmallBase:   0,
+			SmallMap:    []uint32{0, 0, 0},
+			SmallLookup: [][]SmallPair{s0, s1, s2},
+		}
+		tbl.flattenParseTables()
+		return tbl
+	}
+	got, want := mk(true), mk(false)
+	if got.smallPairSpan[0] != got.smallPairSpan[1] {
+		t.Fatalf("duplicate SmallLookup slices did not share span: %+v vs %+v", got.smallPairSpan[0], got.smallPairSpan[1])
+	}
+	if len(got.smallPairFlat) >= len(want.smallPairFlat) {
+		t.Fatalf("expected smaller smallPairFlat: got %d, want < %d", len(got.smallPairFlat), len(want.smallPairFlat))
+	}
+	for i := range 3 {
+		if got.smallGotoSpan[i][1] != want.smallGotoSpan[i][1] {
+			t.Fatalf("state %d goto span len=%d, want %d", i, got.smallGotoSpan[i][1], want.smallGotoSpan[i][1])
+		}
+		gp := got.smallPairFlat[got.smallPairSpan[i][0] : got.smallPairSpan[i][0]+got.smallPairSpan[i][1]]
+		wp := want.smallPairFlat[want.smallPairSpan[i][0] : want.smallPairSpan[i][0]+want.smallPairSpan[i][1]]
+		if len(gp) != len(wp) {
+			t.Fatalf("state %d pair len=%d, want %d", i, len(gp), len(wp))
+		}
+		for j := range gp {
+			if gp[j] != wp[j] {
+				t.Fatalf("state %d[%d]=%+v, want %+v", i, j, gp[j], wp[j])
+			}
+		}
+	}
+}
