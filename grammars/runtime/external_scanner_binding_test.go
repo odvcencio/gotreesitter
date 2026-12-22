@@ -129,8 +129,8 @@ func TestExternalScannerBindingBindsPositionally(t *testing.T) {
 
 	// External index i binds to token i; empty and mismatched Language names do
 	// not change the mapping.
-	if got, want := externalToToken, []int{0, 1, 2}; !slices.Equal(got, want) {
-		t.Fatalf("externalToToken = %v, want %v", got, want)
+	if got := externalToToken; got != nil {
+		t.Fatalf("externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := symbols[0], gotreesitter.Symbol(1); got != want {
 		t.Fatalf("token 0 symbol = %d, want %d", got, want)
@@ -166,8 +166,8 @@ func TestExternalScannerBindingPositionalRecordsNameDrift(t *testing.T) {
 	})
 	drift := externalBindingDriftEndCapture()
 
-	if got, want := externalToToken, []int{0, 1, 2}; !slices.Equal(got, want) {
-		t.Fatalf("externalToToken = %v, want %v", got, want)
+	if got := externalToToken; got != nil {
+		t.Fatalf("externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := symbols[0], gotreesitter.Symbol(1); got != want {
 		t.Fatalf("token 0 symbol = %d, want %d", got, want)

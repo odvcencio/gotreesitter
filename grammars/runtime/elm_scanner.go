@@ -251,19 +251,7 @@ func (ElmExternalScanner) Deserialize(payload any, buf []byte) {
 func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*elmState)
 
-	if len(s.externalToToken) > 0 {
-		var semanticValid [elmTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < elmTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, elmTokenCount)
 	syms := s.symbolTable()
 
 	isValid := func(idx int) bool {
@@ -340,7 +328,7 @@ func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 			state.indentLength = lexer.Column()
 		} else if !isValid(elmTokBlockCommentBody) && ch == '-' {
 			lexer.Advance(false)
-			la := scanmode.CLookahead(lexer) // C/src/scanner.c:246 (int32_t lookahead: -1 on invalid UTF-8)
+			la := cLookahead(lexer) // C/src/scanner.c:246 (int32_t lookahead: -1 on invalid UTF-8)
 
 			// Minus without trailing whitespace (negation)
 			if isValid(elmTokOperatorIdent) &&

@@ -14,7 +14,7 @@ import (
 // lines of that file.
 //
 // Two notes on the lexer:
-//   - C's lexer->eof(lexer) is scanmode.AtEOF. The public Lookahead returns 0
+//   - C's lexer->eof(lexer) is ExternalLexer.EOF. The public Lookahead returns 0
 //     both at the end and at a NUL byte; C tells them apart, so this port does too.
 //   - C's lexer->lookahead is -1 for a byte that is not valid UTF-8, where
 //     Lookahead returns U+FFFD. The scanner compares the lookahead only with
@@ -251,19 +251,7 @@ func (FsharpExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 func (sc FsharpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	var valid [fsTokenCount]bool
-	if len(sc.externalToToken) > 0 {
-		for externalIdx, ok := range validSymbols {
-			if !ok || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			if tokenIdx := sc.externalToToken[externalIdx]; tokenIdx >= 0 && tokenIdx < fsTokenCount {
-				valid[tokenIdx] = true
-			}
-		}
-	} else {
-		copy(valid[:], validSymbols)
-	}
+	valid := [fsTokenCount]bool(validByToken(validSymbols, sc.externalToToken, fsTokenCount))
 	return fsScan(payload.(*fsState), lexer, &valid, sc.symbolTable())
 }
 
@@ -272,7 +260,7 @@ func fsAdvance(lexer *gotreesitter.ExternalLexer) { lexer.Advance(false) }
 func fsSkip(lexer *gotreesitter.ExternalLexer) { lexer.Advance(true) }
 
 // fsEOF is C's lexer->eof(lexer).
-func fsEOF(lexer *gotreesitter.ExternalLexer) bool { return scanmode.AtEOF(lexer) }
+func fsEOF(lexer *gotreesitter.ExternalLexer) bool { return lexer.EOF() }
 
 func fsResult(lexer *gotreesitter.ExternalLexer, syms *[fsTokenCount]gotreesitter.Symbol, tok int) {
 	lexer.SetResultSymbol(syms[tok])

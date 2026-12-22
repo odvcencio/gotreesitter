@@ -177,19 +177,7 @@ func (AgdaExternalScanner) Deserialize(payload any, buf []byte) {
 func (sc AgdaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*agdaState)
 
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [agdaTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < agdaTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, agdaTokenCount)
 	return agdaScanC(s, lexer, validSymbols, sc.symbolTable())
 }
 
@@ -215,7 +203,7 @@ func agdaScanC(s *agdaState, lexer *gotreesitter.ExternalLexer, validSymbols []b
 				}
 			}
 
-			if scanmode.AtEOF(lexer) { // :166-173
+			if lexer.EOF() { // :166-173
 				if agdaValid(validSymbols, agdaTokDedent) && len(s.indents) > 1 {
 					s.indents = s.indents[:len(s.indents)-1]
 					s.tokens = append(s.tokens, agdaTokDedent, agdaTokNewline)
@@ -275,7 +263,7 @@ func agdaScanC(s *agdaState, lexer *gotreesitter.ExternalLexer, validSymbols []b
 		return false
 	}
 	tok := s.tokens[0]
-	s.tokens = s.tokens[1:]
+	s.tokens = s.tokens[:copy(s.tokens, s.tokens[1:])] // keeps the memory
 	lexer.SetResultSymbol(syms[tok]) // :227-229
 	return true
 }

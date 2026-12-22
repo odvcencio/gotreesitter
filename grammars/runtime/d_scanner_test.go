@@ -32,12 +32,8 @@ func TestDExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 	if !ok {
 		t.Fatalf("DExternalScanner binding type = %T, want DExternalScanner", bound)
 	}
-	want := make([]int, dTokenCount)
-	for i := range want {
-		want[i] = i
-	}
-	if got := scanner.externalToToken; !slices.Equal(got, want) {
-		t.Fatalf("d externalToToken = %v, want %v", got, want)
+	if got := scanner.externalToToken; got != nil {
+		t.Fatalf("d externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	for i := 0; i < int(dTokenCount); i++ {
 		if got, want := scanner.symbols[i], gotreesitter.Symbol(i+1); got != want {

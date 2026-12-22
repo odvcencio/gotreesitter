@@ -137,19 +137,7 @@ func (FennelExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (FennelExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (sc FennelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [fennelTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < fennelTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, fennelTokenCount)
 	syms := sc.symbolTable()
 
 	// Error recovery guard: if the error sentinel is valid, bail out.
@@ -172,7 +160,7 @@ func (sc FennelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 			if lexer.Lookahead() == '!' {
 				skippedHashfn = false
 				lexer.Advance(false)
-				for lexer.Lookahead() != '\n' && !scanmode.AtEOF(lexer) {
+				for lexer.Lookahead() != '\n' && !lexer.EOF() {
 					lexer.Advance(false)
 				}
 				lexer.MarkEnd()
@@ -187,7 +175,7 @@ func (sc FennelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		if skippedHashfn {
 			// Already consumed '#', check position validity
 			ch := lexer.Lookahead()
-			if !cIsSpace(ch) && !fennelIsCloseBracket(ch) && !scanmode.AtEOF(lexer) {
+			if !cIsSpace(ch) && !fennelIsCloseBracket(ch) && !lexer.EOF() {
 				lexer.MarkEnd()
 				lexer.SetResultSymbol(syms[fennelTokHashfn])
 				return true
@@ -198,7 +186,7 @@ func (sc FennelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 			if lexer.Lookahead() == fennelReaderMacroChars[i] {
 				lexer.Advance(false)
 				ch := lexer.Lookahead()
-				if !cIsSpace(ch) && !fennelIsCloseBracket(ch) && !scanmode.AtEOF(lexer) {
+				if !cIsSpace(ch) && !fennelIsCloseBracket(ch) && !lexer.EOF() {
 					lexer.MarkEnd()
 					lexer.SetResultSymbol(syms[i])
 					return true

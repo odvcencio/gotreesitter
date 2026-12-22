@@ -130,19 +130,7 @@ func (CppExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 func (CppExternalScanner) SupportsIncrementalReuseFromErrorTree() bool { return false }
 
 func (s CppExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [cppTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < cppTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, cppTokenCount)
 	syms := s.symbolTable()
 	return rawStringScanPinnedC(&payload.(*cppState).rawStringState, lexer, validSymbols,
 		cppTokRawStringDelimiter, cppTokRawStringContent,

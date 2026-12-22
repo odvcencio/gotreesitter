@@ -113,19 +113,7 @@ func (ErlangExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (ErlangExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (s ErlangExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [erlangTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < erlangTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, erlangTokenCount)
 	syms := s.symbolTable()
 
 	if !erlangValid(validSymbols, erlangTokTQString) && !erlangValid(validSymbols, erlangTokTQSigilString) {
@@ -208,7 +196,7 @@ func (s ErlangExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 				}
 				return true
 			}
-		} else if scanmode.AtEOF(lexer) {
+		} else if lexer.EOF() {
 			return false
 		} else {
 			lexer.Advance(false)

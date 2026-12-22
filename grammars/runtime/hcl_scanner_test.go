@@ -36,8 +36,7 @@ func TestHclExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 	}
 
 	validExternal := []bool{false, false, false, true, false}
-	var semanticValid [hclTokenCount]bool
-	validSemantic := scanner.remapValidSymbols(validExternal, &semanticValid)
+	validSemantic := validByToken(validExternal, scanner.externalToToken, hclTokenCount)
 	if !validSemantic[hclTokTemplateInterpolationStart] {
 		t.Fatalf("external index 3 did not become valid semantic token 3 (interpolation start): %v", validSemantic)
 	}
@@ -70,8 +69,8 @@ func TestHclLanguageExternalBindingTableIsIdentityOnCurrentBlob(t *testing.T) {
 	if !ok {
 		t.Fatalf("HclExternalScanner binding type = %T, want HclExternalScanner", HclExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
-	if got, want := scanner.externalToToken, []int{0, 1, 2, 3, 4, 5, 6, 7}; !slices.Equal(got, want) {
-		t.Fatalf("hcl externalToToken = %v, want %v (identity on the current blob)", got, want)
+	if got := scanner.externalToToken; got != nil {
+		t.Fatalf("hcl externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := scanner.symbols, hclDefaultSymTable; got != want {
 		t.Fatalf("hcl post-bind symbols = %v, want default table %v", got, want)

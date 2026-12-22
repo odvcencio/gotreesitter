@@ -147,32 +147,8 @@ func (s JavaScriptExternalScanner) symbolTable() *[jsTokenCount]gotreesitter.Sym
 	return &s.symbols
 }
 
-// remapValidSymbols translates a Language-external-indexed validSymbols
-// slice into scanner-token-indexed space via s.externalToToken. When the
-// Language's external count and order agree with jsExternalScannerSpec.Externals (the
-// common case), externalToToken is the identity permutation and this is a
-// copy; it only diverges when a future grammar version adds, removes, or
-// reorders an external token relative to jsExternalScannerSpec.Externals.
-func (s JavaScriptExternalScanner) remapValidSymbols(validSymbols []bool, semanticValid *[jsTokenCount]bool) []bool {
-	if len(s.externalToToken) == 0 {
-		return validSymbols
-	}
-	*semanticValid = [jsTokenCount]bool{}
-	for externalIdx, valid := range validSymbols {
-		if !valid || externalIdx >= len(s.externalToToken) {
-			continue
-		}
-		tokenIdx := s.externalToToken[externalIdx]
-		if tokenIdx >= 0 && tokenIdx < jsTokenCount {
-			semanticValid[tokenIdx] = true
-		}
-	}
-	return semanticValid[:]
-}
-
 func (s JavaScriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	var semanticValid [jsTokenCount]bool
-	validSymbols = s.remapValidSymbols(validSymbols, &semanticValid)
+	validSymbols = validByToken(validSymbols, s.externalToToken, jsTokenCount)
 	symbols := s.symbolTable()
 
 	if jsValid(validSymbols, jsTokTemplateChars) {
@@ -453,7 +429,7 @@ func jsScanAutoSemicolonC(lexer *gotreesitter.ExternalLexer, commentCondition bo
 			return true
 		}
 		// scanner.c:133-135: an automatic semicolon at the first byte of an included range.
-		if scanmode.AtRangeStart(lexer) {
+		if cAtRangeStart(lexer) {
 			return true
 		}
 		if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0x2028 || lexer.Lookahead() == 0x2029 {

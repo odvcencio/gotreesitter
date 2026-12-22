@@ -22,8 +22,8 @@ func TestEditorconfigExternalScannerBindsExternalSymbolsPositionally(t *testing.
 	if !ok {
 		t.Fatalf("EditorconfigExternalScanner binding type = %T, want EditorconfigExternalScanner", bound)
 	}
-	if got, want := scanner.externalToToken, []int{0, 1}; !slices.Equal(got, want) {
-		t.Fatalf("editorconfig externalToToken = %v, want %v", got, want)
+	if got := scanner.externalToToken; got != nil {
+		t.Fatalf("editorconfig externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := scanner.symbols[editorconfigTokEndOfFile], gotreesitter.Symbol(1); got != want {
 		t.Fatalf("token 0 (end-of-file) result symbol = %d, want %d", got, want)

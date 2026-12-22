@@ -4,7 +4,6 @@ package grammarruntime
 
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // Line-by-line port of the pinned C vue scanner (tree-sitter-vue src/scanner.c
@@ -20,10 +19,11 @@ type vueC struct {
 	vs   []bool
 	syms *[vueTokenCount]gotreesitter.Symbol
 	tags *[]htmlCTag
+	name htmlCNameBuffer // the name that scanTagName returned last
 }
 
-func (c *vueC) la() int32   { return scanmode.CLookahead(c.lx) }
-func (c *vueC) eof() bool   { return scanmode.AtEOF(c.lx) }
+func (c *vueC) la() int32   { return cLookahead(c.lx) }
+func (c *vueC) eof() bool   { return c.lx.EOF() }
 func (c *vueC) adv()        { c.lx.Advance(false) }
 func (c *vueC) skip()       { c.lx.Advance(true) }
 func (c *vueC) mark()       { c.lx.MarkEnd() }
@@ -35,7 +35,7 @@ func (c *vueC) pop() { *c.tags = (*c.tags)[:len(*c.tags)-1] }
 
 // scanTagName is scan_tag_name (scanner.c:118-125).
 func (c *vueC) scanTagName() []byte {
-	var name []byte
+	name := c.name[:0]
 	for cIsAlnum(rune(c.la())) || c.la() == '-' || c.la() == ':' {
 		name = append(name, byte(htmlCUpper(c.la())))
 		c.adv()
@@ -150,7 +150,7 @@ func (c *vueC) scanStartTagName() bool {
 		return false
 	}
 	tag := htmlCTagForName(name)
-	*c.tags = append(*c.tags, tag)
+	*c.tags = htmlCPush(*c.tags, tag)
 	switch tag.typ {
 	case htmlCTemplate:
 		c.res(vueTokTemplateStartTagName)

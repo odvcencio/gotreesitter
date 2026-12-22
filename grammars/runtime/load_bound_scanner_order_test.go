@@ -42,12 +42,8 @@ func TestCSharpExternalScannerBindsPositionally(t *testing.T) {
 	if !ok {
 		t.Fatalf("CSharpExternalScanner binding type = %T, want CSharpExternalScanner", CSharpExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
-	want := make([]int, csTokenCount)
-	for i := range want {
-		want[i] = i
-	}
-	if got := scanner.externalToToken; !slices.Equal(got, want) {
-		t.Fatalf("c_sharp externalToToken = %v, want %v (all %d externals must bind)", got, want, csTokenCount)
+	if got := scanner.externalToToken; got != nil {
+		t.Fatalf("c_sharp externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := scanner.symbols, csDefaultSymTable; got != want {
 		t.Fatalf("c_sharp post-bind symbols = %v, want default table %v", got, want)
@@ -76,12 +72,8 @@ func TestScalaExternalScannerBindsPositionally(t *testing.T) {
 	if !ok {
 		t.Fatalf("ScalaExternalScanner binding type = %T, want ScalaExternalScanner", ScalaExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
-	want := make([]int, scaTokenCount)
-	for i := range want {
-		want[i] = i
-	}
-	if got := scanner.externalToToken; !slices.Equal(got, want) {
-		t.Fatalf("scala externalToToken = %v, want %v (all %d externals must bind)", got, want, scaTokenCount)
+	if got := scanner.externalToToken; got != nil {
+		t.Fatalf("scala externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := scanner.symbols, scaCurrentSymTable; got != want {
 		t.Fatalf("scala post-bind symbols = %v, want recorded table %v (a reordered or renumbered externals array would land here)", got, want)
@@ -106,12 +98,8 @@ func TestErlangExternalScannerBindsPositionally(t *testing.T) {
 	if !ok {
 		t.Fatalf("ErlangExternalScanner binding type = %T, want ErlangExternalScanner", ErlangExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
-	want := make([]int, erlangTokenCount)
-	for i := range want {
-		want[i] = i
-	}
-	if got := scanner.externalToToken; !slices.Equal(got, want) {
-		t.Fatalf("erlang externalToToken = %v, want %v (all %d externals must bind)", got, want, erlangTokenCount)
+	if got := scanner.externalToToken; got != nil {
+		t.Fatalf("erlang externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := scanner.symbols, erlangCurrentSymTable; got != want {
 		t.Fatalf("erlang post-bind symbols = %v, want recorded table %v (a reordered or renumbered externals array would land here)", got, want)
@@ -170,12 +158,8 @@ func TestBeancountExternalScannerBindsPositionally(t *testing.T) {
 	if !ok {
 		t.Fatalf("BeancountExternalScanner binding type = %T, want BeancountExternalScanner", BeancountExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
-	want := make([]int, beancountTokenCount)
-	for i := range want {
-		want[i] = i
-	}
-	if got := scanner.externalToToken; !slices.Equal(got, want) {
-		t.Fatalf("beancount externalToToken = %v, want %v (all %d externals must bind)", got, want, beancountTokenCount)
+	if got := scanner.externalToToken; got != nil {
+		t.Fatalf("beancount externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := scanner.symbols, beancountDefaultSymTable; got != want {
 		t.Fatalf("beancount post-bind symbols = %v, want default table %v", got, want)
@@ -254,12 +238,8 @@ func checkScannerSpecMatchesBlob(t *testing.T, c scannerSpecCase) {
 	if bound.err != "" {
 		t.Fatal(bound.err)
 	}
-	want := make([]int, c.tokenCount)
-	for i := range want {
-		want[i] = i
-	}
-	if got := bound.externalToToken; !slices.Equal(got, want) {
-		t.Fatalf("%s externalToToken = %v, want %v (all %d externals must bind)", c.lang, got, want, c.tokenCount)
+	if got := bound.externalToToken; got != nil {
+		t.Fatalf("%s externalToToken = %v, want nil (every external is the token of the same index)", c.lang, got)
 	}
 	if c.defaultSymbols != nil {
 		if got, want := bound.symbols, c.defaultSymbols; got != want {

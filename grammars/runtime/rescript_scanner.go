@@ -198,19 +198,7 @@ func (RescriptExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 func (sc RescriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [rescriptTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < rescriptTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, rescriptTokenCount)
 	syms := sc.symbolTable()
 
 	s := payload.(*rescriptState)
@@ -235,7 +223,7 @@ func (sc RescriptExternalScanner) Scan(payload any, lexer *gotreesitter.External
 				return false
 			case '$':
 				lexer.Advance(false)
-				ch := scanmode.CLookahead(lexer)
+				ch := cLookahead(lexer)
 				if ch == '{' || rescriptIsIdentifierStart(ch) {
 					return hasContent
 				}
@@ -250,7 +238,7 @@ func (sc RescriptExternalScanner) Scan(payload any, lexer *gotreesitter.External
 
 	// EOF newline: if a source file is missing EOL at EOF, report a synthetic
 	// newline once so the last statement can terminate (src/scanner.c:192-196).
-	if rescriptValid(validSymbols, rescriptTokNewline) && scanmode.AtEOF(lexer) && s.eofReported == 0 {
+	if rescriptValid(validSymbols, rescriptTokNewline) && lexer.EOF() && s.eofReported == 0 {
 		lexer.SetResultSymbol(syms[rescriptTokNewline])
 		s.eofReported = 1
 		return true
@@ -432,7 +420,7 @@ func (sc RescriptExternalScanner) Scan(payload any, lexer *gotreesitter.External
 			lexer.Advance(false)
 		}
 
-		if rescriptIsDecoratorStart(scanmode.CLookahead(lexer)) {
+		if rescriptIsDecoratorStart(cLookahead(lexer)) {
 			lexer.Advance(false)
 
 			// Check for quoted decorator: @foo"..." (src/scanner.c:378-398).
@@ -440,12 +428,12 @@ func (sc RescriptExternalScanner) Scan(payload any, lexer *gotreesitter.External
 				lexer.Advance(false)
 				for lexer.Lookahead() != '"' {
 					lexer.Advance(false)
-					if scanmode.AtEOF(lexer) {
+					if lexer.EOF() {
 						return false
 					}
 				}
 				lexer.Advance(false)
-				if rescriptIsWhitespace(scanmode.CLookahead(lexer)) {
+				if rescriptIsWhitespace(cLookahead(lexer)) {
 					lexer.SetResultSymbol(syms[rescriptTokDecoratorInline])
 					lexer.MarkEnd()
 					return true
@@ -459,14 +447,14 @@ func (sc RescriptExternalScanner) Scan(payload any, lexer *gotreesitter.External
 			}
 
 			// Non-quoted decorator identifier (src/scanner.c:400-417).
-			for rescriptIsDecoratorIdentifier(scanmode.CLookahead(lexer)) {
+			for rescriptIsDecoratorIdentifier(cLookahead(lexer)) {
 				lexer.Advance(false)
-				if scanmode.AtEOF(lexer) {
+				if lexer.EOF() {
 					return false
 				}
 			}
 
-			if rescriptIsWhitespace(scanmode.CLookahead(lexer)) {
+			if rescriptIsWhitespace(cLookahead(lexer)) {
 				lexer.SetResultSymbol(syms[rescriptTokDecoratorInline])
 				lexer.MarkEnd()
 				return true
@@ -495,7 +483,7 @@ func (sc RescriptExternalScanner) Scan(payload any, lexer *gotreesitter.External
 func rescriptScanMultilineComment(lexer *gotreesitter.ExternalLexer) {
 	level := 1
 	lexer.Advance(false) // consume '*'
-	for level > 0 && !scanmode.AtEOF(lexer) {
+	for level > 0 && !lexer.EOF() {
 		switch lexer.Lookahead() {
 		case '/':
 			lexer.Advance(false)
@@ -530,7 +518,7 @@ func rescriptScanComment(lexer *gotreesitter.ExternalLexer) bool {
 		// Single-line comment (src/scanner.c:115-117).
 		for {
 			lexer.Advance(false)
-			if lexer.Lookahead() == '\n' || scanmode.AtEOF(lexer) {
+			if lexer.Lookahead() == '\n' || lexer.EOF() {
 				break
 			}
 		}
@@ -546,7 +534,7 @@ func rescriptScanComment(lexer *gotreesitter.ExternalLexer) bool {
 
 // rescriptScanWhitespace consumes C-locale whitespace (src/scanner.c:73-77).
 func rescriptScanWhitespace(lexer *gotreesitter.ExternalLexer, skip bool) {
-	for cIsSpace(lexer.Lookahead()) && !scanmode.AtEOF(lexer) {
+	for cIsSpace(lexer.Lookahead()) && !lexer.EOF() {
 		lexer.Advance(skip)
 	}
 }
@@ -554,7 +542,7 @@ func rescriptScanWhitespace(lexer *gotreesitter.ExternalLexer, skip bool) {
 // rescriptScanWhitespaceAndComments skips whitespace and comments (src/scanner.c:131-147).
 func rescriptScanWhitespaceAndComments(lexer *gotreesitter.ExternalLexer) bool {
 	hasComments := false
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		// Once a comment is found, the subsequent whitespace should not be
 		// marked as skipped to keep the correct range of the comment node.
 		skipWhitespace := !hasComments

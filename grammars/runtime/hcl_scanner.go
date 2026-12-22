@@ -169,23 +169,6 @@ func (scanner HclExternalScanner) symbolTable() *[hclTokenCount]gotreesitter.Sym
 	return &scanner.symbols
 }
 
-func (scanner HclExternalScanner) remapValidSymbols(validSymbols []bool, semanticValid *[hclTokenCount]bool) []bool {
-	if len(scanner.externalToToken) == 0 {
-		return validSymbols
-	}
-	*semanticValid = [hclTokenCount]bool{}
-	for externalIdx, valid := range validSymbols {
-		if !valid || externalIdx >= len(scanner.externalToToken) {
-			continue
-		}
-		tokenIdx := scanner.externalToToken[externalIdx]
-		if tokenIdx >= 0 && tokenIdx < hclTokenCount {
-			semanticValid[tokenIdx] = true
-		}
-	}
-	return semanticValid[:]
-}
-
 // hclCharMax is CHAR_MAX of a signed char: 127. The C scanner tests context counts and
 // identifier lengths against CHAR_MAX (tree-sitter-hcl src/scanner.c:126 and :137). Under the
 // mode the reference is the C scanner compiled with signed char (see internal/scanmode), so
@@ -286,8 +269,7 @@ func (HclExternalScanner) Deserialize(payload any, buf []byte) {
 func (scanner HclExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*hclState)
 
-	var semanticValid [hclTokenCount]bool
-	validSymbols = scanner.remapValidSymbols(validSymbols, &semanticValid)
+	validSymbols = validByToken(validSymbols, scanner.externalToToken, hclTokenCount)
 	symbols := scanner.symbolTable()
 
 	// Skip whitespace, tracking whether a newline was seen.

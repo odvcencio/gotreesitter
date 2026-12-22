@@ -613,14 +613,14 @@ func norgIsPunct(ch rune) bool {
 // C/src/scanner.cc:786-791: advance records the raw int32 lookahead (including -1 on invalid UTF-8).
 func norgAdvance(s *norgState, lexer *gotreesitter.ExternalLexer) {
 	s.previous = s.current
-	s.current = rune(scanmode.CLookahead(lexer))
+	s.current = rune(cLookahead(lexer))
 	lexer.Advance(false)
 }
 
 // C/src/scanner.cc:777-782: skip records the raw int32 lookahead (including -1 on invalid UTF-8).
 func norgSkip(s *norgState, lexer *gotreesitter.ExternalLexer) {
 	s.previous = s.current
-	s.current = rune(scanmode.CLookahead(lexer))
+	s.current = rune(cLookahead(lexer))
 	lexer.Advance(true)
 }
 
@@ -686,7 +686,7 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 	lexer.SetResultSymbol(norgSym(norgNONE, syms))
 
 	// EOF check
-	if scanmode.AtEOF(lexer) || lexer.Lookahead() == 0 {
+	if lexer.EOF() || lexer.Lookahead() == 0 {
 		s.resetMods()
 		return false
 	}
@@ -700,7 +700,7 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 		norgAdvance(s, lexer)
 		norgSetResult(s, lexer, norgLINE_BREAK, syms)
 
-		if scanmode.AtEOF(lexer) || lexer.Lookahead() == 0 {
+		if lexer.EOF() || lexer.Lookahead() == 0 {
 			s.resetMods()
 			return true
 		}
@@ -894,7 +894,7 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 			return true
 		} else if norgIsNewline(lexer.Lookahead()) && s.parsedChars == 1 {
 			// C/src/scanner.cc:570-577
-			if scanmode.AtEOF(lexer) {
+			if lexer.EOF() {
 				s.resetMods()
 				return false
 			}
@@ -945,7 +945,7 @@ func norgScan(s *norgState, lexer *gotreesitter.ExternalLexer, valid []bool, sym
 		lexer.MarkEnd()
 		if norgIsNewline(lexer.Lookahead()) {
 			norgAdvance(s, lexer)
-			if scanmode.AtEOF(lexer) {
+			if lexer.EOF() {
 				s.resetMods()
 				return false
 			}

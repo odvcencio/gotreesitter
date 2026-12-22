@@ -240,19 +240,7 @@ func (sc GdscriptExternalScanner) Scan(payload any, lexer *gotreesitter.External
 		s.indents = append(s.indents, 0)
 	}
 
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [gdsTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < gdsTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, gdsTokenCount)
 	syms := sc.symbolTable()
 
 	isValid := func(idx int) bool {

@@ -3,7 +3,6 @@
 package grammarruntime
 
 import (
-	"slices"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -118,48 +117,40 @@ func TestDartAndRustScannerWitnessesParseClean(t *testing.T) {
 // Python's equivalent check lives with its shared scanner implementation.
 func TestRealLanguageExternalBindingTablesArePositional(t *testing.T) {
 	kotlin := KotlinExternalScanner{}.ExternalScannerForLanguage(KotlinLanguage()).(KotlinExternalScanner)
-	if got, want := kotlin.externalToToken, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}; !slices.Equal(got, want) {
-		t.Fatalf("kotlin externalToToken = %v, want %v (all ten 2.1 externals must bind)", got, want)
+	if got := kotlin.externalToToken; got != nil {
+		t.Fatalf("kotlin externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := kotlin.symbols, kotlinDefaultSymTable; got != want {
 		t.Fatalf("kotlin post-bind symbols = %v, want default table %v (an ExternalSymbols reorder would still pass the externalToToken check above)", got, want)
 	}
 
 	swift := SwiftExternalScanner{}.ExternalScannerForLanguage(SwiftLanguage()).(SwiftExternalScanner)
-	wantSwift := make([]int, swtTokenCount)
-	for i := range wantSwift {
-		wantSwift[i] = i
-	}
-	if got := swift.externalToToken; !slices.Equal(got, wantSwift) {
-		t.Fatalf("swift externalToToken = %v, want %v", got, wantSwift)
+	if got := swift.externalToToken; got != nil {
+		t.Fatalf("swift externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := swift.symbols, swtDefaultSymTable; got != want {
 		t.Fatalf("swift post-bind symbols = %v, want default table %v", got, want)
 	}
 
 	dart := DartExternalScanner{}.ExternalScannerForLanguage(DartLanguage()).(DartExternalScanner)
-	if got, want := dart.externalToToken, []int{0, 1, 2, 3, 4, 5, 6}; !slices.Equal(got, want) {
-		t.Fatalf("dart externalToToken = %v, want %v", got, want)
+	if got := dart.externalToToken; got != nil {
+		t.Fatalf("dart externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := dart.symbols, dartDefaultSymTable; got != want {
 		t.Fatalf("dart post-bind symbols = %v, want default table %v", got, want)
 	}
 
 	rust := RustExternalScanner{}.ExternalScannerForLanguage(RustLanguage()).(RustExternalScanner)
-	if got, want := rust.externalToToken, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}; !slices.Equal(got, want) {
-		t.Fatalf("rust externalToToken = %v, want %v", got, want)
+	if got := rust.externalToToken; got != nil {
+		t.Fatalf("rust externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := rust.symbols, rustDefaultSymTable; got != want {
 		t.Fatalf("rust post-bind symbols = %v, want default table %v", got, want)
 	}
 
 	r := RExternalScanner{}.ExternalScannerForLanguage(RLanguage()).(RExternalScanner)
-	wantR := make([]int, rTokenCount)
-	for i := range wantR {
-		wantR[i] = i
-	}
-	if got := r.externalToToken; !slices.Equal(got, wantR) {
-		t.Fatalf("r externalToToken = %v, want %v (all sixteen 58a22794466c externals must bind)", got, wantR)
+	if got := r.externalToToken; got != nil {
+		t.Fatalf("r externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := r.symbols, rDefaultSymTable; got != want {
 		t.Fatalf("r post-bind symbols = %v, want default table %v (an ExternalSymbols reorder would still pass the externalToToken check above)", got, want)
@@ -179,8 +170,8 @@ func TestRealLanguageExternalBindingTablesArePositional(t *testing.T) {
 	// end-to-end correctness -- this test only guards the shipped blob's
 	// binding, not a hypothetical regenerated one.
 	javascript := JavaScriptExternalScanner{}.ExternalScannerForLanguage(JavascriptLanguage()).(JavaScriptExternalScanner)
-	if got, want := javascript.externalToToken, []int{0, 1, 2, 3, 4, 5, 6, 7}; !slices.Equal(got, want) {
-		t.Fatalf("javascript externalToToken = %v, want %v", got, want)
+	if got := javascript.externalToToken; got != nil {
+		t.Fatalf("javascript externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := javascript.symbols, jsDefaultSymTable; got != want {
 		t.Fatalf("javascript post-bind symbols = %v, want default table %v", got, want)
@@ -195,16 +186,16 @@ func TestRealLanguageExternalBindingTablesArePositional(t *testing.T) {
 	// value-based) but would only pass the symbols equality below if the
 	// external declaration order is unchanged.
 	typescript := TypeScriptExternalScanner{}.ExternalScannerForLanguage(TypescriptLanguage()).(TypeScriptExternalScanner)
-	if got, want := typescript.externalToToken, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}; !slices.Equal(got, want) {
-		t.Fatalf("typescript externalToToken = %v, want %v", got, want)
+	if got := typescript.externalToToken; got != nil {
+		t.Fatalf("typescript externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := typescript.symbols, tsDefaultSymTable; got != want {
 		t.Fatalf("typescript post-bind symbols = %v, want default table %v", got, want)
 	}
 
 	tsx := TsxExternalScanner{}.ExternalScannerForLanguage(TsxLanguage()).(TsxExternalScanner)
-	if got, want := tsx.externalToToken, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}; !slices.Equal(got, want) {
-		t.Fatalf("tsx externalToToken = %v, want %v", got, want)
+	if got := tsx.externalToToken; got != nil {
+		t.Fatalf("tsx externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	if got, want := tsx.symbols, tsxDefaultSymTable; got != want {
 		t.Fatalf("tsx post-bind symbols = %v, want default table %v", got, want)

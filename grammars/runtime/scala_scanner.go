@@ -239,26 +239,6 @@ func (s ScalaExternalScanner) symbolTable() *[scaTokenCount]gotreesitter.Symbol 
 	return &s.symbols
 }
 
-func (s ScalaExternalScanner) remapValidSymbols(
-	validSymbols []bool,
-	semanticValid *[scaTokenCount]bool,
-) []bool {
-	if len(s.externalToToken) == 0 {
-		return validSymbols
-	}
-	*semanticValid = [scaTokenCount]bool{}
-	for externalIndex, valid := range validSymbols {
-		if !valid || externalIndex >= len(s.externalToToken) {
-			continue
-		}
-		tokenIndex := s.externalToToken[externalIndex]
-		if tokenIndex >= 0 && tokenIndex < scaTokenCount {
-			semanticValid[tokenIndex] = true
-		}
-	}
-	return semanticValid[:]
-}
-
 func (ScalaExternalScanner) Create() any {
 	return &scalaState{
 		lastIndentationSize: -1,
@@ -339,10 +319,7 @@ func (ScalaExternalScanner) Deserialize(payload any, buf []byte) {
 func (scanner ScalaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*scalaState)
 	symbols := scanner.symbolTable()
-	if len(scanner.externalToToken) > 0 {
-		var semanticValid [scaTokenCount]bool
-		validSymbols = scanner.remapValidSymbols(validSymbols, &semanticValid)
-	}
+	validSymbols = validByToken(validSymbols, scanner.externalToToken, scaTokenCount)
 	isValid := func(idx int) bool {
 		return idx >= 0 && idx < len(validSymbols) && validSymbols[idx]
 	}
@@ -385,7 +362,7 @@ func scaIsWordStart(c rune) bool {
 // scaIsEOF is C's lexer->eof(lexer): true only at the end of the input, not at a
 // NUL byte (C/src/scanner.c:385 and 18 other sites).
 func scaIsEOF(lexer *gotreesitter.ExternalLexer) bool {
-	return scanmode.AtEOF(lexer)
+	return lexer.EOF()
 }
 
 func scaAdvancePastBlanks(lexer *gotreesitter.ExternalLexer) bool {
@@ -618,19 +595,18 @@ func scaScanWord(lexer *gotreesitter.ExternalLexer, word string) bool {
 	return !(scaIsAlnum(la) || la == '_' || la == '$')
 }
 
-// scaReadWord reads one identifier-like word. It returns length -1 when the
-// word cannot be an ASCII keyword (too long for capacity, or non-ASCII). The
-// whole word is always consumed, so a failed keyword check never leaves the
-// lexer mid-identifier. underscoreTail reports a final `_` that is not the
-// whole word.
-func scaReadWord(lexer *gotreesitter.ExternalLexer, capacity int) (word string, length int, underscoreTail bool) {
-	var buf []byte
+// scaReadWord reads one identifier-like word into buf, which is empty. It
+// returns length -1 when the word cannot be an ASCII keyword (too long for the
+// capacity of buf, or non-ASCII). The whole word is always consumed, so a failed
+// keyword check never leaves the lexer mid-identifier. underscoreTail reports a
+// final `_` that is not the whole word.
+func scaReadWord(lexer *gotreesitter.ExternalLexer, buf []byte) (word []byte, length int, underscoreTail bool) {
 	count := 0
 	notKeyword := false
 	var last rune
 	for scaIsAlnum(lexer.Lookahead()) || lexer.Lookahead() == '_' || lexer.Lookahead() == '$' {
 		c := lexer.Lookahead()
-		if c > 127 || len(buf) >= capacity-1 {
+		if c > 127 || len(buf) >= cap(buf)-1 {
 			notKeyword = true
 		} else {
 			buf = append(buf, byte(c))
@@ -641,14 +617,14 @@ func scaReadWord(lexer *gotreesitter.ExternalLexer, capacity int) (word string, 
 	}
 	underscoreTail = count > 1 && last == '_'
 	if notKeyword {
-		return string(buf), -1, underscoreTail
+		return buf, -1, underscoreTail
 	}
-	return string(buf), len(buf), underscoreTail
+	return buf, len(buf), underscoreTail
 }
 
-func scaWordIn(word string, words []string) bool {
+func scaWordIn[T string | []byte](word T, words []string) bool {
 	for _, w := range words {
-		if word == w {
+		if string(word) == w {
 			return true
 		}
 	}
@@ -678,7 +654,7 @@ func scaNameFollowsWord(lexer *gotreesitter.ExternalLexer) bool {
 	scaSkipBlanksAndBlockComments(lexer)
 	// C/src/scanner.c:516-520 compares decoded lookahead to 127. Its lexer
 	// reports a decoding error as -1 and a valid U+FFFD as its code point.
-	la := scanmode.CLookahead(lexer)
+	la := cLookahead(lexer)
 	return scaIsAlpha(la) || la == '_' || la == '$' || la == '`' || la > 127
 }
 
@@ -691,7 +667,7 @@ var scaExpressionTails = []string{
 }
 
 func scaWordIsExpressionTail(lexer *gotreesitter.ExternalLexer) bool {
-	word, length, _ := scaReadWord(lexer, 8) // sizeof "finally"
+	word, length, _ := scaReadWord(lexer, make([]byte, 0, 8)) // sizeof "finally"
 	return length > 0 && scaWordIn(word, scaExpressionTails)
 }
 
@@ -739,7 +715,7 @@ func scaInlineModifierFollows(lexer *gotreesitter.ExternalLexer) bool {
 	for scaIsSpace(lexer.Lookahead()) {
 		lexer.Advance(false)
 	}
-	word, length, _ := scaReadWord(lexer, 12) // sizeof "transparent"
+	word, length, _ := scaReadWord(lexer, make([]byte, 0, 12)) // sizeof "transparent"
 	return length > 0 && scaWordIn(word, scaDefinitionStarts)
 }
 
@@ -747,8 +723,8 @@ func scaInlineModifierFollows(lexer *gotreesitter.ExternalLexer) bool {
 // `case`, marking a definition not a clause. Advances the lexer.
 func scaIsCaseDefinitionWord(lexer *gotreesitter.ExternalLexer) bool {
 	scaAdvancePastBlanks(lexer)
-	word, length, _ := scaReadWord(lexer, 7) // sizeof "object"
-	return length > 0 && (word == "class" || word == "object")
+	word, length, _ := scaReadWord(lexer, make([]byte, 0, 7)) // sizeof "object"
+	return length > 0 && (string(word) == "class" || string(word) == "object")
 }
 
 // scaIsCaseClauseIntro reports whether the line starts a `case` clause and
@@ -1084,8 +1060,8 @@ func scaScanRestOfLine(lexer *gotreesitter.ExternalLexer) scaLineScan {
 			}
 			r.endsConditional = false
 		case scaIsWordStart(c):
-			word, length, _ := scaReadWord(lexer, 5) // sizeof "then"
-			r.endsConditional = depth == 0 && length > 0 && (word == "then" || word == "do")
+			word, length, _ := scaReadWord(lexer, make([]byte, 0, 5)) // sizeof "then"
+			r.endsConditional = depth == 0 && length > 0 && (string(word) == "then" || string(word) == "do")
 		default:
 			r.endsConditional = false
 			lexer.Advance(false)
@@ -1409,7 +1385,7 @@ func scaScanImpl(
 		entry := indentationSize
 		switch lexer.Lookahead() {
 		case 'e', 'c', 'f', 'y', 'd':
-			word, length, _ := scaReadWord(lexer, 8) // sizeof "finally"
+			word, length, _ := scaReadWord(lexer, make([]byte, 0, 8)) // sizeof "finally"
 			if length > 0 && scaWordIn(word, scaBlockOpeningStoppers) {
 				// The keyword belongs to an enclosing construct. Where its
 				// gate is valid and the word is a gated one, emit it
@@ -1424,7 +1400,7 @@ func scaScanImpl(
 			// At top level the stack is empty, so the same-width `case`
 			// close at the bottom never sees a width-0 `match`/`case`.
 			// Flag the region here instead.
-			if len(scanner.indents) == 0 && length == 4 && word == "case" &&
+			if len(scanner.indents) == 0 && length == 4 && string(word) == "case" &&
 				!scaIsCaseDefinitionWord(lexer) && scaScanRestOfLine(lexer).hasCaseArrow {
 				entry |= scaCaseIndentFlag
 			}
@@ -1638,7 +1614,7 @@ func scaScanImpl(
 		// A keyword that continues the enclosing expression suppresses the
 		// semicolon, even when several are valid at once.
 		if scaIsWordStart(lexer.Lookahead()) {
-			word, length, underscoreTail := scaReadWord(lexer, 8) // sizeof "finally"
+			word, length, underscoreTail := scaReadWord(lexer, make([]byte, 0, 8)) // sizeof "finally"
 			// A name whose last characters are operator ones is an
 			// operator too, so a line starting with it continues the line
 			// above.
@@ -1658,7 +1634,7 @@ func scaScanImpl(
 			}
 			for _, cw := range scaContinuingWords {
 				gate := cw.gated && isValid(scaTokControlTailGate)
-				if (!gate && !isValid(cw.tok)) || word != cw.word {
+				if (!gate && !isValid(cw.tok)) || string(word) != cw.word {
 					continue
 				}
 				if gate {
@@ -1670,7 +1646,7 @@ func scaScanImpl(
 			// A case clause line needs no separator; a case definition
 			// keeps its separator, as does a clause line that closes an
 			// enclosing bracket.
-			if word == "case" && !scaIsCaseDefinitionWord(lexer) {
+			if string(word) == "case" && !scaIsCaseDefinitionWord(lexer) {
 				line := scaScanRestOfLine(lexer)
 				if line.hasCaseArrow && !line.closesBracket {
 					return false, -1
@@ -1680,7 +1656,7 @@ func scaScanImpl(
 			}
 			// `match` is a reserved word that never starts a statement, so
 			// it always continues the previous expression.
-			if word == "match" {
+			if string(word) == "match" {
 				return false, -1
 			}
 		}
@@ -1718,9 +1694,9 @@ func scaScanImpl(
 			lexer.MarkEnd()
 		}
 		// Sized for the longest word above.
-		word, length, _ := scaReadWord(lexer, 12) // sizeof "transparent"
+		word, length, _ := scaReadWord(lexer, make([]byte, 0, 12)) // sizeof "transparent"
 		if length > 0 {
-			if caseDefinitionArm && word == "case" {
+			if caseDefinitionArm && string(word) == "case" {
 				lexer.MarkEnd()
 				if scaIsCaseDefinitionWord(lexer) {
 					lexer.SetResultSymbol(symbols[scaTokCaseDefinitionKeyword])
@@ -1730,7 +1706,7 @@ func scaScanImpl(
 			}
 			modifier := -1
 			for _, m := range scaSoftModifiers {
-				if isValid(m.tok) && word == m.word {
+				if isValid(m.tok) && string(word) == m.word {
 					modifier = m.tok
 					break
 				}
@@ -1902,7 +1878,7 @@ func scaScanImpl(
 		// A next line starting with a definition or modifier keyword
 		// begins a new statement, so the operator was postfix.
 		if lexer.Lookahead() >= 'a' && lexer.Lookahead() <= 'z' {
-			word, length, _ := scaReadWord(lexer, 10) // sizeof "protected"
+			word, length, _ := scaReadWord(lexer, make([]byte, 0, 10)) // sizeof "protected"
 			if length > 0 && scaWordIn(word, scaDefinitionWords) {
 				lexer.SetResultSymbol(symbols[postfixSym])
 				return true, postfixSym
@@ -2025,7 +2001,7 @@ func scaScanImpl(
 		switch lexer.Lookahead() {
 		case 'c', 'e', 'f', 't', 'y':
 			lexer.MarkEnd()
-			word, length, _ := scaReadWord(lexer, 8) // sizeof "finally"
+			word, length, _ := scaReadWord(lexer, make([]byte, 0, 8)) // sizeof "finally"
 			if length > 0 && scaWordIn(word, scaTailWords) {
 				lexer.SetResultSymbol(symbols[scaTokControlTailGate])
 				return true, scaTokControlTailGate

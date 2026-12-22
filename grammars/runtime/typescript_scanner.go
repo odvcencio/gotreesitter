@@ -146,32 +146,8 @@ func (s TypeScriptExternalScanner) symbolTable() *[tsTokenCount]gotreesitter.Sym
 	return &s.symbols
 }
 
-// remapValidSymbols translates a Language-external-indexed validSymbols
-// slice into scanner-token-indexed space via s.externalToToken. When the
-// Language's external count and order agree with tsExternalScannerSpec.Externals (the
-// common case), externalToToken is the identity permutation and this is a
-// copy; it only diverges when a future grammar version adds, removes, or
-// reorders an external token relative to tsExternalScannerSpec.Externals.
-func (s TypeScriptExternalScanner) remapValidSymbols(validSymbols []bool, semanticValid *[tsTokenCount]bool) []bool {
-	if len(s.externalToToken) == 0 {
-		return validSymbols
-	}
-	*semanticValid = [tsTokenCount]bool{}
-	for externalIdx, valid := range validSymbols {
-		if !valid || externalIdx >= len(s.externalToToken) {
-			continue
-		}
-		tokenIdx := s.externalToToken[externalIdx]
-		if tokenIdx >= 0 && tokenIdx < tsTokenCount {
-			semanticValid[tokenIdx] = true
-		}
-	}
-	return semanticValid[:]
-}
-
 func (s TypeScriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	var semanticValid [tsTokenCount]bool
-	validSymbols = s.remapValidSymbols(validSymbols, &semanticValid)
+	validSymbols = validByToken(validSymbols, s.externalToToken, tsTokenCount)
 	return s.scanC(lexer, validSymbols, s.symbolTable())
 }
 

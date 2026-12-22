@@ -146,25 +146,13 @@ func (AngularExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (AngularExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*angularState)
-	s.exactTags = angularDeserializeExact(buf)
+	s.exactTags = angularDeserializeExact(s.exactTags, buf)
 }
 
 func (s AngularExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	st := payload.(*angularState)
 
-	if len(s.externalToToken) > 0 {
-		var semanticValid [angularTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < angularTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, angularTokenCount)
 	return angularScanExact(&st.exactTags, lexer, validSymbols, s.symbolTable())
 }
 

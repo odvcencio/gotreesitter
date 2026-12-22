@@ -168,18 +168,7 @@ func (sc MojoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	// The valid-symbol mask is in external-index order of the bound language;
 	// map it to the scanner's token order, as the python and starlark ports do
 	// (docs/external-scanners.md).
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [mojoTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			if tokenIdx := sc.externalToToken[externalIdx]; tokenIdx >= 0 && tokenIdx < mojoTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, mojoTokenCount)
 	syms := sc.symbolTable()
 
 	s := payload.(*pythonScannerState)
@@ -344,13 +333,13 @@ func (sc MojoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 			if lexer.Lookahead() == '\r' {
 				lexer.Advance(true)
 			}
-			if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 && scanmode.AtEOF(lexer) {
+			if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 && lexer.EOF() {
 				lexer.Advance(true)
 			} else {
 				return false
 			}
 		case 0:
-			if !scanmode.AtEOF(lexer) {
+			if !lexer.EOF() {
 				goto afterIndentLoop // a NUL byte is not the end of the input (lexer->eof)
 			}
 			indentLength = 0

@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // C-faithful Blade tag constants extending html_tags_c.go with X_SLOT
@@ -103,8 +102,8 @@ func bladeSerializeC(tags []htmlCTag, buf []byte) (int, bool) {
 }
 
 // bladeDeserializeC matches deserialize (C/src/scanner.c:67-106).
-func bladeDeserializeC(buf []byte) []htmlCTag {
-	var tags []htmlCTag
+func bladeDeserializeC(tags []htmlCTag, buf []byte) []htmlCTag {
+	tags = tags[:0]
 	if len(buf) == 0 {
 		return tags
 	}
@@ -120,7 +119,8 @@ func bladeDeserializeC(buf []byte) []htmlCTag {
 	if tagCount > 0 {
 		iter := 0
 		for ; iter < serialized; iter++ {
-			tag := htmlCTag{typ: uint32(int32(int8(at(size))))}
+			tags = htmlCPush(tags, htmlCTag{typ: uint32(int32(int8(at(size))))})
+			tag := &tags[len(tags)-1]
 			size++
 			if tag.typ == bladeCCustom || tag.typ == bladeCXSlot {
 				n := int(at(size))
@@ -130,10 +130,9 @@ func bladeDeserializeC(buf []byte) []htmlCTag {
 				}
 				size += n
 			}
-			tags = append(tags, tag)
 		}
 		for ; iter < tagCount; iter++ {
-			tags = append(tags, htmlCTag{typ: bladeCEnd})
+			tags = htmlCPush(tags, htmlCTag{typ: bladeCEnd})
 		}
 	}
 	return tags
@@ -144,10 +143,11 @@ type bladeC struct {
 	vs   []bool
 	syms *[bladeTokenCount]gotreesitter.Symbol
 	s    *bladeState
+	name htmlCNameBuffer // the name that scanTagName returned last
 }
 
-func (c *bladeC) la() int32   { return scanmode.CLookahead(c.lx) }
-func (c *bladeC) eof() bool   { return scanmode.AtEOF(c.lx) }
+func (c *bladeC) la() int32   { return cLookahead(c.lx) }
+func (c *bladeC) eof() bool   { return c.lx.EOF() }
 func (c *bladeC) adv()        { c.lx.Advance(false) }
 func (c *bladeC) skip()       { c.lx.Advance(true) }
 func (c *bladeC) mark()       { c.lx.MarkEnd() }
@@ -159,7 +159,7 @@ func (c *bladeC) pop() { c.s.ctags = c.s.ctags[:len(c.s.ctags)-1] }
 
 // scanTagName matches scan_tag_name (C/src/scanner.c:108-115).
 func (c *bladeC) scanTagName() []byte {
-	var name []byte
+	name := c.name[:0]
 	for cIsAlnum(rune(c.la())) || c.la() == '-' || c.la() == ':' || c.la() == '.' {
 		name = append(name, byte(htmlCUpper(c.la())))
 		c.adv()
@@ -274,7 +274,7 @@ func (c *bladeC) scanStartTagName() bool {
 		return false
 	}
 	tag := bladeCTagForName(name)
-	c.s.ctags = append(c.s.ctags, tag)
+	c.s.ctags = htmlCPush(c.s.ctags, tag)
 	switch tag.typ {
 	case htmlCScript:
 		c.res(bladeTokScriptStartTagName)

@@ -104,8 +104,7 @@ func (DartExternalScanner) Deserialize(payload any, buf []byte)   {}
 func (DartExternalScanner) SupportsIncrementalReuse() bool        { return true }
 
 func (s DartExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	var semanticValid [dartTokenCount]bool
-	validSymbols = s.remapValidSymbols(validSymbols, &semanticValid)
+	validSymbols = validByToken(validSymbols, s.externalToToken, dartTokenCount)
 	symbols := s.symbolTable()
 
 	// Template/string content takes priority.
@@ -133,23 +132,6 @@ func (s DartExternalScanner) symbolTable() *[dartTokenCount]gotreesitter.Symbol 
 		return &dartDefaultSymTable
 	}
 	return &s.symbols
-}
-
-func (s DartExternalScanner) remapValidSymbols(validSymbols []bool, semanticValid *[dartTokenCount]bool) []bool {
-	if len(s.externalToToken) == 0 {
-		return validSymbols
-	}
-	*semanticValid = [dartTokenCount]bool{}
-	for externalIdx, valid := range validSymbols {
-		if !valid || externalIdx >= len(s.externalToToken) {
-			continue
-		}
-		tokenIdx := s.externalToToken[externalIdx]
-		if tokenIdx >= 0 && tokenIdx < dartTokenCount {
-			semanticValid[tokenIdx] = true
-		}
-	}
-	return semanticValid[:]
 }
 
 // dartScanTemplates scans string literal content, stopping before

@@ -141,7 +141,7 @@ func (VueExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (VueExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*vueState)
-	s.ctags = htmlDeserializeC(buf)
+	s.ctags = htmlDeserializeC(s.ctags, buf)
 }
 
 // SupportsIncrementalReuse certifies the scanner's state for changed edits: the saved state is
@@ -165,19 +165,7 @@ func (VueExternalScanner) SupportsCheckpointedNonLeafReuse() bool { return false
 func (VueExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (sc VueExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [vueTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < vueTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, vueTokenCount)
 	s := payload.(*vueState)
 	return vueScanC(&s.ctags, lexer, validSymbols, sc.symbolTable())
 }

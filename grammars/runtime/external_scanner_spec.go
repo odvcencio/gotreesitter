@@ -78,11 +78,20 @@ func normalizeExternalScannerSpecName(name string) string {
 	return strings.ToLower(strings.TrimSpace(name))
 }
 
-// scannerKey encodes both scanner tables with their lengths.
+// scannerKey encodes both scanner tables with their lengths. Certificates hold a
+// checksum of it, so it describes the mapping and not how a scanner stores it: a
+// nil externalToToken has the key of the identity list that it stands for.
 func scannerKey(symbols []gotreesitter.Symbol, externalToToken []int) []byte {
 	b := binary.AppendUvarint(nil, uint64(len(symbols)))
 	for _, symbol := range symbols {
 		b = binary.AppendUvarint(b, uint64(symbol))
+	}
+	if externalToToken == nil {
+		b = binary.AppendUvarint(b, uint64(len(symbols)))
+		for token := range symbols {
+			b = binary.AppendVarint(b, int64(token))
+		}
+		return b
 	}
 	b = binary.AppendUvarint(b, uint64(len(externalToToken)))
 	for _, token := range externalToToken {

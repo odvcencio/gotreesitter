@@ -233,19 +233,7 @@ func (BashExternalScanner) Deserialize(payload any, buf []byte) {
 
 func (s BashExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*bshState)
-	if len(s.externalToToken) > 0 {
-		var semanticValid [bshTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < bshTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, bshTokenCount)
 	return bshScanC(state, lexer, validSymbols, s.symbolTable())
 }
 

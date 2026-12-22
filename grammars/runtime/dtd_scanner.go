@@ -113,19 +113,7 @@ func (DtdExternalScanner) SupportsIncrementalReuse() bool        { return true }
 func (DtdExternalScanner) ExternalScannerIsStateless() bool      { return true }
 
 func (s DtdExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [dtdTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < dtdTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, dtdTokenCount)
 	syms := s.symbolTable()
 
 	// Error recovery
@@ -197,7 +185,7 @@ func dtdScanPITarget(lexer *gotreesitter.ExternalLexer, piTargetSym gotreesitter
 
 func dtdScanPIContent(lexer *gotreesitter.ExternalLexer, piContentSym gotreesitter.Symbol) bool {
 	// The loop tests lexer->eof, so a NUL byte does not stop it (common/scanner.h:109).
-	for !scanmode.AtEOF(lexer) && lexer.Lookahead() != '\n' && lexer.Lookahead() != '?' {
+	for !lexer.EOF() && lexer.Lookahead() != '\n' && lexer.Lookahead() != '?' {
 		lexer.Advance(false)
 	}
 	if lexer.Lookahead() != '?' {
@@ -240,7 +228,7 @@ func dtdScanComment(lexer *gotreesitter.ExternalLexer, commentSym gotreesitter.S
 	lexer.Advance(false)
 
 	// The loop tests lexer->eof, so a NUL byte does not stop it (common/scanner.h:135).
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		if lexer.Lookahead() == '-' {
 			lexer.Advance(false)
 			if lexer.Lookahead() == '-' {

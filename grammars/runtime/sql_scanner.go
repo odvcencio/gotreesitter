@@ -203,11 +203,11 @@ func (SqlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, v
 func scanSqlDollarTag(lexer *gotreesitter.ExternalLexer, skipWhitespace bool) (string, bool) {
 	if skipWhitespace {
 		// scanner.cc:71
-		for sqlIsScannerWhitespace(scanmode.CLookahead(lexer)) {
+		for sqlIsScannerWhitespace(cLookahead(lexer)) {
 			lexer.Advance(true)
 		}
 	}
-	if scanmode.CLookahead(lexer) != '$' {
+	if cLookahead(lexer) != '$' {
 		return "", false
 	}
 	lexer.Advance(false)
@@ -215,7 +215,7 @@ func scanSqlDollarTag(lexer *gotreesitter.ExternalLexer, skipWhitespace bool) (s
 	tag := []byte{'$'}
 	// scanner.cc:81: ASCII letters only.
 	for {
-		ch := scanmode.CLookahead(lexer)
+		ch := cLookahead(lexer)
 		if !isSqlASCIILetter(ch) {
 			break
 		}
@@ -224,7 +224,7 @@ func scanSqlDollarTag(lexer *gotreesitter.ExternalLexer, skipWhitespace bool) (s
 	}
 
 	// scanner.cc:86
-	if scanmode.CLookahead(lexer) != '$' {
+	if cLookahead(lexer) != '$' {
 		return "", false
 	}
 	lexer.Advance(false)
@@ -242,7 +242,7 @@ func scanSqlDollarContent(lexer *gotreesitter.ExternalLexer, tag string, content
 	lexer.SetResultSymbol(contentSym)
 	lexer.MarkEnd()
 	for {
-		ch := scanmode.CLookahead(lexer)
+		ch := cLookahead(lexer)
 		if ch == 0 {
 			return false
 		}
@@ -273,7 +273,7 @@ func scanSqlDollarContent(lexer *gotreesitter.ExternalLexer, tag string, content
 func scanSqlDollarEndTag(lexer *gotreesitter.ExternalLexer, tag string) bool {
 	word := make([]byte, 0, len(tag))
 	for {
-		ch := scanmode.CLookahead(lexer)
+		ch := cLookahead(lexer)
 		if ch == 0 || len(word) >= len(tag) {
 			break
 		}

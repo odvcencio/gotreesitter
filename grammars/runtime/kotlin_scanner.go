@@ -189,19 +189,7 @@ func (KotlinExternalScanner) Deserialize(payload any, buf []byte) {
 func (k KotlinExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*kotlinScannerState)
 	symbols := k.symbolTable()
-	if len(k.externalToToken) > 0 {
-		var semanticValid [kotlinTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(k.externalToToken) {
-				continue
-			}
-			tokenIdx := k.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < kotlinTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, k.externalToToken, kotlinTokenCount)
 
 	// ASI (automatic semicolon insertion).
 	if kotlinValid(validSymbols, kotlinTokAutoSemicolon) {
@@ -328,7 +316,7 @@ func kotlinScanStringContent(s *kotlinScannerState, lexer *gotreesitter.External
 
 		// C src/scanner.c:107-117 consumes embedded NUL as content.
 		if la == 0 {
-			if scanmode.AtEOF(lexer) {
+			if lexer.EOF() {
 				break
 			}
 			lexer.Advance(false)
@@ -498,7 +486,7 @@ func kotlinScanMultilineComment(lexer *gotreesitter.ExternalLexer, symbols *[kot
 			}
 		case 0:
 			// C src/scanner.c:299-317 distinguishes NUL from EOF.
-			if scanmode.AtEOF(lexer) {
+			if lexer.EOF() {
 				lexer.MarkEnd()
 				lexer.SetResultSymbol(symbols[kotlinTokMultilineComment])
 				return true
@@ -529,7 +517,7 @@ func kotlinSkipWhitespaceAndComments(lexer *gotreesitter.ExternalLexer) bool {
 			lexer.Advance(true)
 			for {
 				la := lexer.Lookahead()
-				if la == '\n' || la == '\r' || scanmode.AtEOF(lexer) {
+				if la == '\n' || la == '\r' || lexer.EOF() {
 					break
 				}
 				lexer.Advance(true)
@@ -539,7 +527,7 @@ func kotlinSkipWhitespaceAndComments(lexer *gotreesitter.ExternalLexer) bool {
 			depth := 1
 			for depth > 0 {
 				la := lexer.Lookahead()
-				if scanmode.AtEOF(lexer) {
+				if lexer.EOF() {
 					break
 				}
 				switch la {
@@ -591,7 +579,7 @@ func kotlinScanAutoSemicolon(lexer *gotreesitter.ExternalLexer, validSymbols []b
 	sameLine := true
 	for {
 		ch := lexer.Lookahead()
-		if scanmode.AtEOF(lexer) { // C src/scanner.c:486
+		if lexer.EOF() { // C src/scanner.c:486
 			return true
 		}
 		if ch == ';' {
@@ -685,7 +673,7 @@ func kotlinScanAutoSemicolon(lexer *gotreesitter.ExternalLexer, validSymbols []b
 			lexer.Advance(false)
 			nestingDepth := 1
 			afterStar := false
-			for nestingDepth > 0 && !scanmode.AtEOF(lexer) {
+			for nestingDepth > 0 && !lexer.EOF() {
 				la := lexer.Lookahead()
 				switch la {
 				case '*':

@@ -126,25 +126,13 @@ func (BladeExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (BladeExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*bladeState)
-	s.ctags = bladeDeserializeC(buf)
+	s.ctags = bladeDeserializeC(s.ctags, buf)
 }
 
 func (s BladeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	st := payload.(*bladeState)
 
-	if len(s.externalToToken) > 0 {
-		var semanticValid [bladeTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < bladeTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, bladeTokenCount)
 	return bladeScanC(st, lexer, validSymbols, s.symbolTable())
 }
 

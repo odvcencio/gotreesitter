@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // Exact port of the pinned tree-sitter-astro C scanner (C/src/scanner.c and
@@ -86,10 +85,7 @@ var (
 )
 
 // astroExactTag mirrors Tag in C/src/tag.h:152-155.
-type astroExactTag struct {
-	typ  uint32
-	name []byte
-}
+type astroExactTag = htmlCTag
 
 // astroExactTypeForName ports tag_type_for_name (C/src/tag.h:293-304).
 // Note: TAG_TYPES_BY_TAG_NAME[126] has 124 initialized entries, so slots 124-125
@@ -227,8 +223,8 @@ func astroSerializeExact(tags []astroExactTag, buf []byte) (int, bool) {
 }
 
 // astroDeserializeExact ports deserialize (C/src/scanner.c:71-110).
-func astroDeserializeExact(buf []byte) []astroExactTag {
-	var tags []astroExactTag
+func astroDeserializeExact(tags []htmlCTag, buf []byte) []htmlCTag {
+	tags = tags[:0]
 	if len(buf) == 0 {
 		return tags
 	}
@@ -244,23 +240,20 @@ func astroDeserializeExact(buf []byte) []astroExactTag {
 	if tagCount > 0 {
 		iter := 0
 		for ; iter < serialized; iter++ {
-			tag := astroExactTag{typ: uint32(int32(int8(at(size))))}
+			tags = htmlCPush(tags, htmlCTag{typ: uint32(int32(int8(at(size))))})
+			tag := &tags[len(tags)-1]
 			size++
 			if tag.typ == astroExactCustom {
 				n := int(at(size))
 				size++
-				if n > 0 {
-					tag.name = make([]byte, n)
-					for j := 0; j < n; j++ {
-						tag.name[j] = at(size + j)
-					}
-					size += n
+				for j := 0; j < n; j++ {
+					tag.name = append(tag.name, at(size+j))
 				}
+				size += n
 			}
-			tags = append(tags, tag)
 		}
 		for ; iter < tagCount; iter++ {
-			tags = append(tags, astroExactTag{typ: astroExactEnd})
+			tags = htmlCPush(tags, htmlCTag{typ: astroExactEnd})
 		}
 	}
 	return tags
@@ -271,10 +264,11 @@ type astroExactScan struct {
 	vs   []bool
 	syms *[astroTokenCount]gotreesitter.Symbol
 	tags *[]astroExactTag
+	name htmlCNameBuffer // the name that scanTagName returned last
 }
 
-func (a *astroExactScan) la() int32          { return scanmode.CLookahead(a.lx) }
-func (a *astroExactScan) eof() bool          { return scanmode.AtEOF(a.lx) }
+func (a *astroExactScan) la() int32          { return cLookahead(a.lx) }
+func (a *astroExactScan) eof() bool          { return a.lx.EOF() }
 func (a *astroExactScan) adv()               { a.lx.Advance(false) }
 func (a *astroExactScan) skip()              { a.lx.Advance(true) }
 func (a *astroExactScan) mark()              { a.lx.MarkEnd() }
@@ -284,7 +278,7 @@ func (a *astroExactScan) pop()               { *a.tags = (*a.tags)[:len(*a.tags)
 
 // scanTagName ports scan_tag_name (C/src/scanner.c:112-121).
 func (a *astroExactScan) scanTagName() []byte {
-	var name []byte
+	name := a.name[:0]
 	for cIsAlnum(rune(a.la())) || a.la() == '-' || a.la() == ':' || a.la() == '.' {
 		name = append(name, byte(a.la()))
 		a.adv()
@@ -604,14 +598,14 @@ func (a *astroExactScan) scanStartTagName() bool {
 	if len(name) == 0 {
 		if a.la() == '>' {
 			a.adv()
-			*a.tags = append(*a.tags, astroExactTag{typ: astroExactFragment})
+			*a.tags = htmlCPush(*a.tags, astroExactTag{typ: astroExactFragment})
 			a.res(astroTokFragmentTagDelim)
 			return true
 		}
 		return false
 	}
 	tag := astroExactTagForName(name)
-	*a.tags = append(*a.tags, tag)
+	*a.tags = htmlCPush(*a.tags, tag)
 	switch tag.typ {
 	case astroExactScript:
 		a.res(astroTokScriptStartTagName)
@@ -780,7 +774,7 @@ func astroScanExact(tags *[]astroExactTag, lexer *gotreesitter.ExternalLexer, va
 	case '{':
 		if a.valid(astroTokInterpolationStart) {
 			a.adv()
-			*a.tags = append(*a.tags, astroExactTag{typ: astroExactInterpolation})
+			*a.tags = htmlCPush(*a.tags, astroExactTag{typ: astroExactInterpolation})
 			a.res(astroTokInterpolationStart)
 			return true
 		}

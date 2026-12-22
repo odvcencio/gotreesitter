@@ -106,19 +106,7 @@ func (TclExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (TclExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (sc TclExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [tclTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < tclTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, tclTokenCount)
 	syms := sc.symbolTable()
 
 	ch := lexer.Lookahead()

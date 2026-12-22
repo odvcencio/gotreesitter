@@ -110,19 +110,7 @@ func (YuckExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (YuckExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (sc YuckExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [yuckTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < yuckTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, yuckTokenCount)
 	syms := sc.symbolTable()
 
 	if yuckValid(validSymbols, yuckTokUnescapedDoubleQuote) {

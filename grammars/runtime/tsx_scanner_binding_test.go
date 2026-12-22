@@ -3,7 +3,6 @@
 package grammarruntime
 
 import (
-	"slices"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -45,8 +44,8 @@ func TestTsxExternalScannerBindsPositionally(t *testing.T) {
 	if !ok {
 		t.Fatalf("TsxExternalScanner binding type = %T, want TsxExternalScanner", TsxExternalScanner{}.ExternalScannerForLanguage(tsxLang))
 	}
-	if got, want := tsxScanner.externalToToken, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}; !slices.Equal(got, want) {
-		t.Fatalf("tsx externalToToken = %v, want %v", got, want)
+	if got := tsxScanner.externalToToken; got != nil {
+		t.Fatalf("tsx externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	// externalBindingTestLanguage assigns ExternalSymbols[i] = Symbol(i+1), which
 	// deliberately does not match any tsxSym* default (166, 167, 168, 169, 81,

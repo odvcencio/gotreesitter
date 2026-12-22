@@ -4,13 +4,11 @@ package grammarruntime
 
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // scanC follows tree-sitter-rust src/scanner.c:335 at commit 77a3747266f4.
 func (scanner RustExternalScanner) scanC(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	var semanticValid [rustTokenCount]bool
-	validSymbols = scanner.remapValidSymbols(validSymbols, &semanticValid)
+	validSymbols = validByToken(validSymbols, scanner.externalToToken, rustTokenCount)
 	symbols := scanner.symbolTable()
 	// If the error sentinel is valid, tree-sitter is in error recovery mode.
 	// We cannot help recover, so bail out.
@@ -96,7 +94,7 @@ func rustProcessStringC(lexer *gotreesitter.ExternalLexer, symbols *[rustTokenCo
 		if ch == '"' || ch == '\\' {
 			break
 		}
-		if scanmode.AtEOF(lexer) { // C distinguishes embedded NUL from EOF
+		if lexer.EOF() { // C distinguishes embedded NUL from EOF
 			return false
 		}
 		hasContent = true
@@ -141,7 +139,7 @@ func rustScanRawStringStartC(s *rustScannerState, lexer *gotreesitter.ExternalLe
 // rustScanRawStringContentC follows tree-sitter-rust src/scanner.c:91.
 func rustScanRawStringContentC(s *rustScannerState, lexer *gotreesitter.ExternalLexer, symbols *[rustTokenCount]gotreesitter.Symbol) bool {
 	for {
-		if scanmode.AtEOF(lexer) { // C distinguishes embedded NUL from EOF
+		if lexer.EOF() { // C distinguishes embedded NUL from EOF
 			return false
 		}
 		if lexer.Lookahead() == '"' {
@@ -253,7 +251,7 @@ func rustProcessFloatLiteralC(lexer *gotreesitter.ExternalLexer, symbols *[rustT
 func rustProcessLineDocContentC(lexer *gotreesitter.ExternalLexer, symbols *[rustTokenCount]gotreesitter.Symbol) bool {
 	lexer.SetResultSymbol(symbols[rustTokDocComment])
 	for {
-		if scanmode.AtEOF(lexer) { // C distinguishes embedded NUL from EOF
+		if lexer.EOF() { // C distinguishes embedded NUL from EOF
 			return true
 		}
 		if lexer.Lookahead() == '\n' {
@@ -272,7 +270,7 @@ func rustProcessLineDocContentC(lexer *gotreesitter.ExternalLexer, symbols *[rus
 
 // rustProcessBlockCommentC follows tree-sitter-rust src/scanner.c:247.
 func rustProcessBlockCommentC(lexer *gotreesitter.ExternalLexer, validSymbols []bool, symbols *[rustTokenCount]gotreesitter.Symbol) bool {
-	first := rune(byte(scanmode.CLookahead(lexer)))
+	first := rune(byte(cLookahead(lexer)))
 
 	// The first character is stored so we can safely advance inside
 	// these if blocks. However, because we only store one, we can only
@@ -327,11 +325,11 @@ func rustProcessBlockCommentC(lexer *gotreesitter.ExternalLexer, validSymbols []
 		// this should be considered successful as otherwise you are not able
 		// to syntax highlight a block of code prior to closing the
 		// block comment.
-		for !scanmode.AtEOF(lexer) && nestingDepth != 0 {
+		for !lexer.EOF() && nestingDepth != 0 {
 			// Set first to the current lookahead as that is the second character
 			// as we force an advance in the above code when we are checking if we
 			// need to handle a block comment inner or outer doc comment signifier node.
-			current := rune(byte(scanmode.CLookahead(lexer)))
+			current := rune(byte(cLookahead(lexer)))
 			switch state {
 			case bcLeftForwardSlash:
 				if current == '*' {

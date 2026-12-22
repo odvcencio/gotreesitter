@@ -189,19 +189,7 @@ func (HackExternalScanner) Deserialize(payload any, buf []byte) {
 func (sc HackExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*hackState)
 
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [hackTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < hackTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, hackTokenCount)
 	syms := sc.symbolTable()
 
 	if (hackValid(validSymbols, hackTokHeredocBody) || hackValid(validSymbols, hackTokHeredocEnd) ||
@@ -372,7 +360,7 @@ func hackScanBody(s *hackState, lexer *gotreesitter.ExternalLexer, validSymbols 
 // signed char delimiter bytes against lexer->lookahead.
 func hackMatchDelimiter(s *hackState, lexer *gotreesitter.ExternalLexer) bool {
 	for i := 0; i < len(s.delimiter); i++ {
-		if int32(int8(s.delimiter[i])) == scanmode.CLookahead(lexer) {
+		if int32(int8(s.delimiter[i])) == cLookahead(lexer) {
 			lexer.Advance(false)
 		} else {
 			return false

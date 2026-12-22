@@ -159,19 +159,7 @@ func (FirrtlExternalScanner) Deserialize(payload any, buf []byte) {
 func (sc FirrtlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*firrtlState)
 
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [firrtlTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < firrtlTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, firrtlTokenCount)
 	syms := sc.symbolTable()
 
 	lexer.MarkEnd()
@@ -208,12 +196,12 @@ func (sc FirrtlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 				lexer.Advance(true)
 			}
 			// C/src/scanner.c:88 checks lexer->eof(lexer), not lookahead == 0.
-			if lexer.Lookahead() == '\n' || scanmode.AtEOF(lexer) {
+			if lexer.Lookahead() == '\n' || lexer.EOF() {
 				lexer.Advance(true)
 			} else {
 				return false
 			}
-		case scanmode.AtEOF(lexer):
+		case lexer.EOF():
 			// C/src/scanner.c:93 checks lexer->eof(lexer); embedded NUL breaks out
 			// without setting found_end_of_line.
 			indentLen = 0

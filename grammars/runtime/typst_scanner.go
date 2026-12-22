@@ -4,6 +4,7 @@ package grammarruntime
 
 import (
 	"encoding/binary"
+	"slices"
 	"unsafe"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -477,13 +478,13 @@ func (TypstExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 
 	read := 0
-	indent, n, ok := typstDeserializeVecU32(buf[read:])
+	indent, n, ok := typstDeserializeVecU32(s.indentation, buf[read:])
 	if !ok {
 		return
 	}
 	read += n
 
-	containers, n, ok := typstDeserializeVecU32(buf[read:])
+	containers, n, ok := typstDeserializeVecU32(s.containers, buf[read:])
 	if !ok {
 		return
 	}
@@ -526,8 +527,8 @@ func typstSerializeVecU32(vec []uint32, buf []byte) int {
 }
 
 // typstDeserializeVecU32 ports vec_u32_deserialize (C/src/scanner.c:190-205)
-// with bounds checking.
-func typstDeserializeVecU32(buf []byte) ([]uint32, int, bool) {
+// with bounds checking. It reuses the memory of vec.
+func typstDeserializeVecU32(vec []uint32, buf []byte) ([]uint32, int, bool) {
 	if len(buf) < typstSizeTBytes {
 		return nil, 0, false
 	}
@@ -541,7 +542,7 @@ func typstDeserializeVecU32(buf []byte) ([]uint32, int, bool) {
 	if l > uint64(len(buf)-read)/4 {
 		return nil, 0, false
 	}
-	vec := make([]uint32, int(l))
+	vec = slices.Grow(vec[:0], int(l))[:l]
 	for i := range vec {
 		vec[i] = binary.NativeEndian.Uint32(buf[read : read+4])
 		read += 4
@@ -672,19 +673,7 @@ func typstParseSpace(s *typstScannerState, lexer *gotreesitter.ExternalLexer, sy
 // ---------------------------------------------------------------------------
 
 func (sc TypstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [typstTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < typstTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, typstTokenCount)
 	syms := sc.symbolTable()
 
 	s := payload.(*typstScannerState)

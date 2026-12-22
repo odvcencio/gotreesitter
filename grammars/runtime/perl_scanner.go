@@ -501,19 +501,7 @@ func (PerlExternalScanner) Deserialize(payload any, buf []byte) {
 // Scan remaps the grammar's external-index validSymbols into scanner
 // token-index order, then defers to plScan for the actual lexing.
 func (s PerlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [plTokenCount]bool
-		for externalIdx, ok := range validSymbols {
-			if !ok || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < plTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, plTokenCount)
 	return plScan(payload, lexer, validSymbols, s.symbolTable())
 }
 
@@ -536,11 +524,11 @@ type plLex struct {
 // advanceC is ADVANCE_C (C/src/scanner.c:128-137).
 func (x *plLex) advanceC() {
 	x.l.Advance(false)
-	x.c = scanmode.CLookahead(x.l)
+	x.c = cLookahead(x.l)
 }
 
 // eof is lexer->eof(lexer): the end of the input, not a NUL byte.
-func (x *plLex) eof() bool { return scanmode.AtEOF(x.l) }
+func (x *plLex) eof() bool { return x.l.EOF() }
 
 // plIsTSPWhitespace, plIsIDFirstC and plIsIDContC are is_tsp_whitespace, isidfirst
 // and isidcont (C/src/tsp_unicode.h:1224, scanner.c:300-302).
@@ -571,7 +559,7 @@ func plInterpolationEscape(c int32) bool { return c < 256 && plStrchr("$@-[{\\",
 // plSkipWhitespaceC is skip_whitespace (C/src/scanner.c:231-239).
 func plSkipWhitespaceC(l *gotreesitter.ExternalLexer) {
 	for {
-		c := scanmode.CLookahead(l)
+		c := cLookahead(l)
 		if c == 0 {
 			return
 		}
@@ -586,7 +574,7 @@ func plSkipWhitespaceC(l *gotreesitter.ExternalLexer) {
 // plSkipWSToEOLC is skip_ws_to_eol (C/src/scanner.c:241-254).
 func plSkipWSToEOLC(l *gotreesitter.ExternalLexer) {
 	for {
-		c := scanmode.CLookahead(l)
+		c := cLookahead(l)
 		if c == 0 {
 			return
 		}
@@ -644,7 +632,7 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 
 	isError := valid(plTokError)
 	skippedWhitespace := false
-	x.c = scanmode.CLookahead(lexer)
+	x.c = cLookahead(lexer)
 
 	// C/src/scanner.c:365-369
 	if !isError && valid(plTokGobbledContent) {
@@ -669,7 +657,7 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 				sawEscape := false
 				if isValidStartPos && state.heredocIndents {
 					plSkipWhitespaceC(lexer)
-					x.c = scanmode.CLookahead(lexer)
+					x.c = cLookahead(lexer)
 				}
 				lexer.MarkEnd()
 				for x.c != '\n' && !x.eof() {
@@ -765,7 +753,7 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 	if plIsTSPWhitespace(x.c) {
 		skippedWhitespace = true
 		plSkipWhitespaceC(lexer)
-		x.c = scanmode.CLookahead(lexer)
+		x.c = cLookahead(lexer)
 	}
 
 	// C/src/scanner.c:495
@@ -937,7 +925,7 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 		}
 		if shouldIndent {
 			plSkipWhitespaceC(lexer)
-			x.c = scanmode.CLookahead(lexer)
+			x.c = cLookahead(lexer)
 		}
 		if shouldInterpolate && (x.c == '\'' || x.c == '"' || x.c == '`') {
 			delimOpen := x.c
@@ -1144,7 +1132,7 @@ func plScan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool,
 				return false
 			}
 		}
-		c1 = scanmode.CLookahead(lexer)
+		c1 = cLookahead(lexer)
 		x.advanceC()
 		if valid(plTokFatCommaAutoquoted) {
 			if c1 == '=' && x.c == '>' {
@@ -1187,7 +1175,7 @@ func plHeredocTokenHandling(x *plLex, token func(int) bool) bool {
 		return token(plTokPerlyHeredoc)
 	}
 	plSkipWhitespaceC(x.l)
-	x.c = scanmode.CLookahead(x.l)
+	x.c = cLookahead(x.l)
 	if x.c == '\'' || x.c == '"' || x.c == '`' {
 		return token(plTokPerlyHeredoc)
 	}

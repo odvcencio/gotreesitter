@@ -1,15 +1,17 @@
-//go:build !grammar_subset || grammar_subset_html || grammar_subset_vue || grammar_subset_svelte || grammar_subset_blade
+//go:build !grammar_subset || grammar_subset_angular || grammar_subset_astro || grammar_subset_blade || grammar_subset_html || grammar_subset_svelte || grammar_subset_vue
 
 package grammarruntime
 
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 )
 
 // Line-by-line port of the pinned C HTML tag table and state serializer
 // (tree-sitter-html src/scanner.c and src/tag.h), shared by the html, blade,
-// svelte, and vue scanners.
+// svelte, and vue scanners. The angular and astro scanners use its tag and its
+// stack of tags.
 //
 // Byte order: the pinned C scanner copies the two uint16_t counts of its saved state in native
 // byte order (scanner.c:33-34, :58, :73-77): with one AREA tag it writes 01 00 01 00 00 on a
@@ -72,6 +74,20 @@ var (
 type htmlCTag struct {
 	typ  uint32
 	name []byte // custom_tag_name, for CUSTOM only
+}
+
+// htmlCNameBuffer is the memory for a tag name in the state of one scan. A longer name moves to the
+// heap.
+type htmlCNameBuffer [64]byte
+
+// htmlCPush adds a copy of tag to tags. It writes the name into the memory of the tag that was in the
+// slot before, so a scanner allocates only when its stack grows deeper than ever, or a name longer.
+func htmlCPush(tags []htmlCTag, tag htmlCTag) []htmlCTag {
+	tags = slices.Grow(tags, 1)
+	tags = tags[:len(tags)+1]
+	slot := &tags[len(tags)-1]
+	slot.typ, slot.name = tag.typ, append(slot.name[:0], tag.name...)
+	return tags
 }
 
 // htmlCTypeForName is tag_type_for_name (tag.h:287-298).
@@ -173,9 +189,9 @@ func htmlSerializeC(tags []htmlCTag, buf []byte) (int, bool) {
 }
 
 // htmlDeserializeC is deserialize (scanner.c:62-101). Tags that the buffer had no room for come
-// back as END_ tags.
-func htmlDeserializeC(buf []byte) []htmlCTag {
-	var tags []htmlCTag
+// back as END_ tags. It reuses the memory of tags.
+func htmlDeserializeC(tags []htmlCTag, buf []byte) []htmlCTag {
+	tags = tags[:0]
 	if len(buf) == 0 {
 		return tags
 	}
@@ -191,7 +207,8 @@ func htmlDeserializeC(buf []byte) []htmlCTag {
 	if tagCount > 0 {
 		iter := 0
 		for ; iter < serialized; iter++ {
-			tag := htmlCTag{typ: uint32(int32(int8(at(size))))}
+			tags = htmlCPush(tags, htmlCTag{typ: uint32(int32(int8(at(size))))})
+			tag := &tags[len(tags)-1]
 			size++
 			if tag.typ == htmlCCustom {
 				n := int(at(size))
@@ -201,10 +218,9 @@ func htmlDeserializeC(buf []byte) []htmlCTag {
 				}
 				size += n
 			}
-			tags = append(tags, tag)
 		}
 		for ; iter < tagCount; iter++ {
-			tags = append(tags, htmlCTag{typ: htmlCEnd})
+			tags = htmlCPush(tags, htmlCTag{typ: htmlCEnd})
 		}
 	}
 	return tags

@@ -106,63 +106,6 @@ func TestYAMLScannerSharesImmutableBindingAndKeepsPayloadsIndependent(t *testing
 	}
 }
 
-func TestYAMLPreparedValidityPreservesGeneralMapping(t *testing.T) {
-	identity := make([]int, yTokCount)
-	reversed := make([]int, yTokCount)
-	for i := range identity {
-		identity[i], reversed[i] = i, yTokCount-1-i
-	}
-	for _, tc := range []struct {
-		name          string
-		mapping       []int
-		maskLength    int
-		enabled, want []int
-		wantLength    int
-	}{
-		{"identity", identity, yTokCount, []int{0, 3, yTokCount - 1}, []int{0, 3, yTokCount - 1}, yTokCount},
-		{"empty", identity, 0, nil, nil, yTokCount},
-		{"identity-short", identity, 4, []int{0, 3}, []int{0, 3}, yTokCount},
-		{"identity-long", identity, yTokCount + 1, []int{0, yTokCount}, []int{0}, yTokCount},
-		{"reversed", reversed, yTokCount, []int{0, 3}, []int{yTokCount - 1, yTokCount - 4}, yTokCount},
-		{"reversed-short", reversed, 4, []int{0, 3}, []int{yTokCount - 1, yTokCount - 4}, yTokCount},
-		{"sparse-duplicates", []int{2, -1, 2, 0, yTokCount}, 6, []int{0, 1, 2, 3, 4, 5}, []int{0, 2}, yTokCount},
-		{"unbound", nil, 4, []int{0, 3}, []int{0, 3}, 4},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			binding := &yamlExternalScannerBinding{externalToToken: append([]int(nil), tc.mapping...)}
-			binding.prepare()
-			scanner := YamlExternalScanner{binding: binding}
-			mask := make([]bool, tc.maskLength)
-			for _, index := range tc.enabled {
-				mask[index] = true
-			}
-			before := make([]bool, len(mask))
-			copy(before, mask)
-			want := make([]bool, tc.wantLength)
-			for _, token := range tc.want {
-				want[token] = true
-			}
-			var scratch [yTokCount]bool
-			for i := range scratch {
-				scratch[i] = true
-			}
-			got := scanner.semanticValidity(mask, &scratch)
-			if !reflect.DeepEqual(got, want) || !reflect.DeepEqual(mask, before) {
-				t.Fatalf("mapped=%v want=%v; input changed=%t", got, want, !reflect.DeepEqual(mask, before))
-			}
-			clear(mask)
-			for _, enabled := range scanner.semanticValidity(mask, &scratch) {
-				if enabled {
-					t.Fatal("a later scan retained an earlier enabled token")
-				}
-			}
-			if n := testing.AllocsPerRun(100, func() { scanner.semanticValidity(mask, &scratch) }); n != 0 {
-				t.Fatalf("validity mapping allocated %g times", n)
-			}
-		})
-	}
-}
-
 func TestYAMLIndentFramesKeepPairsAcrossGrowthAndRestore(t *testing.T) {
 	scanner := YamlExternalScanner{}
 	first := scanner.Create().(*yamlPayload)

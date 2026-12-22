@@ -163,19 +163,7 @@ func (sc BitbakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 		s.Indents = append(s.Indents, 0)
 	}
 
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [bbTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < bbTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, bbTokenCount)
 	syms := sc.symbolTable()
 
 	isValid := func(idx int) bool {
@@ -340,12 +328,12 @@ func (sc BitbakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 			if lexer.Lookahead() == '\r' {
 				lexer.Advance(true)
 			}
-			if lexer.Lookahead() == '\n' || scanmode.AtEOF(lexer) {
+			if lexer.Lookahead() == '\n' || lexer.EOF() {
 				lexer.Advance(true)
 			} else {
 				return false
 			}
-		} else if scanmode.AtEOF(lexer) {
+		} else if lexer.EOF() {
 			indentLength = 0
 			foundEndOfLine = true
 			break
@@ -461,7 +449,7 @@ func (sc BitbakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 		var braceDepth uint8
 		var startQuote rune
 
-		for !scanmode.AtEOF(lexer) && lexer.Lookahead() != '\n' {
+		for !lexer.EOF() && lexer.Lookahead() != '\n' {
 			switch lexer.Lookahead() {
 			case '\'', '"':
 				if startQuote == 0 {

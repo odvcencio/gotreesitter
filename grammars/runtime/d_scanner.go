@@ -114,30 +114,8 @@ func (s DExternalScanner) symbolTable() *[dTokenCount]gotreesitter.Symbol {
 	return &s.symbols
 }
 
-// remapValidSymbols translates the parser's external-index-space validSymbols
-// slice into this scanner's token-index space via externalToToken, matching
-// the pattern used by the other positionally bound scanners in this package
-// (see ocaml_scanner.go, csharp_scanner.go).
-func (s DExternalScanner) remapValidSymbols(validSymbols []bool, semanticValid *[dTokenCount]bool) []bool {
-	if len(s.externalToToken) == 0 {
-		return validSymbols
-	}
-	*semanticValid = [dTokenCount]bool{}
-	for externalIdx, valid := range validSymbols {
-		if !valid || externalIdx >= len(s.externalToToken) {
-			continue
-		}
-		tokenIdx := s.externalToToken[externalIdx]
-		if tokenIdx >= 0 && tokenIdx < dTokenCount {
-			semanticValid[tokenIdx] = true
-		}
-	}
-	return semanticValid[:]
-}
-
 func (s DExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	var semanticValid [dTokenCount]bool
-	validSymbols = s.remapValidSymbols(validSymbols, &semanticValid)
+	validSymbols = validByToken(validSymbols, s.externalToToken, dTokenCount)
 	symbols := s.symbolTable()
 
 	c := lexer.Lookahead()
@@ -231,7 +209,7 @@ func dMatchDirective(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[
 // tree-sitter-d src/scanner.c:380-391 distinguishes a decoder error from
 // a decoded replacement character when choosing a numeric suffix.
 func dNumberLookahead(lexer *gotreesitter.ExternalLexer) rune {
-	return rune(scanmode.CLookahead(lexer))
+	return rune(cLookahead(lexer))
 }
 
 func dMatchNumber(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dTokenCount]gotreesitter.Symbol) bool {
@@ -442,7 +420,7 @@ func dMatchNotInIs(lexer *gotreesitter.ExternalLexer, valid []bool, symbols *[dT
 	// a malformed byte is -1 (TS_DECODE_ERROR), not U+FFFD, so it fails
 	// both conditions below, while a valid U+FFFD is > 0x7f and rejected.
 	// C/src/scanner.c:466-470; see also dNumberLookahead.
-	c := rune(scanmode.CLookahead(lexer))
+	c := rune(cLookahead(lexer))
 	if dIsAlphaNum(c) || (c > 0x7f && !dIsEOL(c)) {
 		return false
 	}
@@ -462,7 +440,7 @@ func dMatchQString(lexer *gotreesitter.ExternalLexer, symbols *[dTokenCount]gotr
 		return false
 	}
 	lexer.Advance(false)
-	switch opener := rune(scanmode.CLookahead(lexer)); opener {
+	switch opener := rune(cLookahead(lexer)); opener {
 	case '(':
 		return dMatchDelimitedString(lexer, '(', ')', symbols)
 	case '[':
@@ -500,7 +478,7 @@ func dMatchDelimitedString(lexer *gotreesitter.ExternalLexer, start, end rune, s
 	nest := 0
 	first := true
 	lexer.Advance(false) // skip opener
-	for c := rune(scanmode.CLookahead(lexer)); c != 0; c = rune(scanmode.CLookahead(lexer)) {
+	for c := rune(cLookahead(lexer)); c != 0; c = rune(cLookahead(lexer)) {
 		if c == start && start != 0 {
 			nest++
 		}
@@ -509,7 +487,7 @@ func dMatchDelimitedString(lexer *gotreesitter.ExternalLexer, start, end rune, s
 				nest--
 			} else if !first {
 				lexer.Advance(false)
-				if rune(scanmode.CLookahead(lexer)) != '"' {
+				if rune(cLookahead(lexer)) != '"' {
 					continue
 				}
 				lexer.Advance(false)

@@ -267,7 +267,7 @@ newline:
 				if cIsSpace(lexer.Lookahead()) {
 					break
 				}
-				nextWord[wordLen] = byte(scanmode.CLookahead(lexer))
+				nextWord[wordLen] = byte(cLookahead(lexer))
 				wordLen++
 				lexer.Advance(false)
 			}

@@ -165,19 +165,7 @@ func (JuliaExternalScanner) ExternalScannerASCIIEquivalenceClass(b byte) uint8 {
 func (JuliaExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (s JuliaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [juliaTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < juliaTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, juliaTokenCount)
 	syms := s.symbolTable()
 
 	// Immediate tokens: no whitespace consumed, just check current char.

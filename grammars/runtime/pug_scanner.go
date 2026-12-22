@@ -157,19 +157,7 @@ func (PugExternalScanner) Deserialize(payload any, buf []byte) {
 
 // Scan mirrors tree-sitter-pug src/scanner.c:98-143.
 func (sc PugExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [pugTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < pugTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, pugTokenCount)
 	syms := sc.symbolTable()
 
 	s := payload.(*pugState)

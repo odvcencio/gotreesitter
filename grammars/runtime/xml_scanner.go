@@ -3,7 +3,9 @@
 package grammarruntime
 
 import (
+	"bytes"
 	"encoding/binary"
+	"slices"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
@@ -102,7 +104,7 @@ func registerXmlScanner() {
 // xmlScannerState holds a stack of tag name strings, mirroring the C
 // scanner's Vector(String) structure.
 type xmlScannerState struct {
-	tags                    []string
+	tags                    [][]byte
 	serializationIncomplete bool
 }
 
@@ -243,47 +245,29 @@ func (XMLExternalScanner) Deserialize(payload any, buf []byte) {
 	if tagCount > 0xFFFF || serializedTagCount > 0xFFFF {
 		return
 	}
-	s.tags = make([]string, 0, tagCount)
-
 	var i uint32
 	for i = 0; i < serializedTagCount; i++ {
 		// scanner.c:258-263
 		nameLen := int(at(pos))
 		pos++
-		name := ""
-		if nameLen > 0 {
-			b := make([]byte, nameLen)
-			for k := range b {
-				b[k] = at(pos + k)
-			}
-			name = string(b)
-			pos += nameLen
+		s.tags = xmlPushTag(s.tags, nil)
+		name := &s.tags[len(s.tags)-1]
+		for k := range nameLen {
+			*name = append(*name, at(pos+k))
 		}
-		s.tags = append(s.tags, name)
+		pos += nameLen
 	}
 
 	// scanner.c:268-271: pad with empty tags up to tag_count.
 	for ; i < tagCount; i++ {
-		s.tags = append(s.tags, "")
+		s.tags = xmlPushTag(s.tags, nil)
 	}
 }
 
 func (s XMLExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*xmlScannerState)
 
-	if len(s.externalToToken) > 0 {
-		var semanticValid [xmlTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < xmlTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, xmlTokenCount)
 	syms := s.symbolTable()
 
 	// When all of these tokens are valid, we are in error recovery -- bail out.
@@ -367,8 +351,8 @@ func isXMLNameChar(ch rune) bool {
 // Tag name scanning
 // ---------------------------------------------------------------------------
 
-func xmlScanTagName(lexer *gotreesitter.ExternalLexer) string {
-	var name []byte
+// xmlScanTagName reads a tag name into name, which is empty.
+func xmlScanTagName(lexer *gotreesitter.ExternalLexer, name []byte) []byte {
 	ch := lexer.Lookahead()
 	if isXMLNameStartChar(ch) {
 		name = append(name, byte(ch))
@@ -382,28 +366,38 @@ func xmlScanTagName(lexer *gotreesitter.ExternalLexer) string {
 		name = append(name, byte(ch))
 		lexer.Advance(false)
 	}
-	return string(name)
+	return name
+}
+
+// xmlPushTag adds a copy of name to tags. It writes into the memory of the name that was in the slot
+// before, so the scanner allocates only when the stack grows deeper than ever, or a name longer.
+func xmlPushTag(tags [][]byte, name []byte) [][]byte {
+	tags = slices.Grow(tags, 1)
+	tags = tags[:len(tags)+1]
+	slot := &tags[len(tags)-1]
+	*slot = append((*slot)[:0], name...)
+	return tags
 }
 
 func xmlScanStartTagName(s *xmlScannerState, lexer *gotreesitter.ExternalLexer, startTagNameSym gotreesitter.Symbol) bool {
-	name := xmlScanTagName(lexer)
+	name := xmlScanTagName(lexer, make([]byte, 0, 64))
 	if len(name) == 0 {
 		return false
 	}
 	// scanner.c:38: no mark_end here; the token ends where the cursor is, or at an earlier
 	// mark_end of scan_char_data (scanner.c:89).
 	lexer.SetResultSymbol(startTagNameSym)
-	s.tags = append(s.tags, name)
+	s.tags = xmlPushTag(s.tags, name)
 	return true
 }
 
 func xmlScanEndTagName(s *xmlScannerState, lexer *gotreesitter.ExternalLexer, endTagNameSym, errEndNameSym gotreesitter.Symbol) bool {
-	name := xmlScanTagName(lexer)
+	name := xmlScanTagName(lexer, make([]byte, 0, 64))
 	if len(name) == 0 {
 		return false
 	}
 	// scanner.c:50-58: no mark_end here either.
-	if len(s.tags) > 0 && s.tags[len(s.tags)-1] == name {
+	if len(s.tags) > 0 && bytes.Equal(s.tags[len(s.tags)-1], name) {
 		s.tags = s.tags[:len(s.tags)-1]
 		lexer.SetResultSymbol(endTagNameSym)
 		return true
@@ -433,7 +427,7 @@ func xmlScanSelfClosingTagDelimiter(s *xmlScannerState, lexer *gotreesitter.Exte
 // ---------------------------------------------------------------------------
 
 func xmlInCharData(lexer *gotreesitter.ExternalLexer) bool {
-	return !scanmode.AtEOF(lexer) && lexer.Lookahead() != '<' && lexer.Lookahead() != '&'
+	return !lexer.EOF() && lexer.Lookahead() != '<' && lexer.Lookahead() != '&'
 }
 
 func xmlScanCharData(lexer *gotreesitter.ExternalLexer, charDataSym gotreesitter.Symbol) bool {
@@ -474,7 +468,7 @@ func xmlScanCData(lexer *gotreesitter.ExternalLexer, cDataSym gotreesitter.Symbo
 	advancedOnce := false
 
 	// scanner.c:120 tests lexer->eof, not a NUL byte.
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		if lexer.Lookahead() == ']' {
 			lexer.MarkEnd()
 			lexer.Advance(false)
@@ -505,7 +499,7 @@ func xmlScanComment(lexer *gotreesitter.ExternalLexer, commentSym gotreesitter.S
 	lexer.Advance(false)
 
 	// common/scanner.h:135 tests lexer->eof, not a NUL byte.
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		if lexer.Lookahead() == '-' {
 			lexer.Advance(false)
 			if lexer.Lookahead() == '-' {
@@ -589,7 +583,7 @@ func xmlCheckWord(lexer *gotreesitter.ExternalLexer, word string) bool {
 
 func xmlScanPIContent(lexer *gotreesitter.ExternalLexer, piContentSym gotreesitter.Symbol) bool {
 	// common/scanner.h:109 tests lexer->eof, not a NUL byte.
-	for !scanmode.AtEOF(lexer) && lexer.Lookahead() != '\n' && lexer.Lookahead() != '?' {
+	for !lexer.EOF() && lexer.Lookahead() != '\n' && lexer.Lookahead() != '?' {
 		lexer.Advance(false)
 	}
 

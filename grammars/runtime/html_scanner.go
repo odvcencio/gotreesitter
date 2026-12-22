@@ -142,7 +142,7 @@ func (HTMLExternalScanner) Serialize(payload any, buf []byte) int {
 func (HTMLExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*htmlScannerState)
 	s.serializationIncomplete = false
-	s.ctags = htmlDeserializeC(buf)
+	s.ctags = htmlDeserializeC(s.ctags, buf)
 }
 
 // SupportsIncrementalReuse certifies HTML's scanner state for changed edits.
@@ -168,19 +168,7 @@ func (HTMLExternalScanner) PreservesStateOnScanFailure() bool { return true }
 func (s HTMLExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	st := payload.(*htmlScannerState)
 
-	if len(s.externalToToken) > 0 {
-		var semanticValid [htmlTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < htmlTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, htmlTokenCount)
 	return htmlScanC(st, lexer, validSymbols, s.symbolTable())
 }
 

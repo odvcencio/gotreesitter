@@ -154,24 +154,12 @@ func (TealExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 func (sc TealExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [tealTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < tealTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, tealTokenCount)
 	syms := sc.symbolTable()
 
 	s := payload.(*tealState)
 
-	if scanmode.AtEOF(lexer) {
+	if lexer.EOF() {
 		return false
 	}
 
@@ -287,8 +275,8 @@ func tealScanCommentC(lexer *gotreesitter.ExternalLexer, sym gotreesitter.Symbol
 		return true
 	}
 
-	for !scanmode.AtEOF(lexer) {
-		for !scanmode.AtEOF(lexer) && lexer.Lookahead() != ']' {
+	for !lexer.EOF() {
+		for !lexer.EOF() && lexer.Lookahead() != ']' {
 			lexer.Advance(false)
 		}
 		if lexer.Lookahead() != ']' {
@@ -301,7 +289,7 @@ func tealScanCommentC(lexer *gotreesitter.ExternalLexer, sym gotreesitter.Symbol
 			if testEqs == eqs {
 				return true
 			}
-		} else if !scanmode.AtEOF(lexer) {
+		} else if !lexer.EOF() {
 			lexer.Advance(false)
 		}
 	}
@@ -309,7 +297,7 @@ func tealScanCommentC(lexer *gotreesitter.ExternalLexer, sym gotreesitter.Symbol
 }
 
 func tealConsumeRestOfLineC(lexer *gotreesitter.ExternalLexer) {
-	for !scanmode.AtEOF(lexer) && lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' {
+	for !lexer.EOF() && lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' {
 		lexer.Advance(false)
 	}
 }

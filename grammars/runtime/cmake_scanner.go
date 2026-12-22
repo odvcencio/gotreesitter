@@ -180,19 +180,7 @@ func (CmakeExternalScanner) Deserialize(payload any, buf []byte) {
 func (s CmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*cmakeState)
 
-	if len(s.externalToToken) > 0 {
-		var semanticValid [cmakeTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < cmakeTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, cmakeTokenCount)
 	syms := s.symbolTable()
 
 	// skip_wspace (C/src/scanner.c:28-32)
@@ -307,7 +295,7 @@ func cmakeTryOpenBracket(lexer *gotreesitter.ExternalLexer) (uint32, bool) {
 // Ports parse_bracketed_content (C/src/scanner.c:59-82). The loop ends at the
 // end of the input (C's eof(), line 61), not at a NUL byte inside it.
 func cmakeParseBracketedContent(lexer *gotreesitter.ExternalLexer, level uint32) {
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		if lexer.Lookahead() == ']' {
 			lexer.MarkEnd()
 

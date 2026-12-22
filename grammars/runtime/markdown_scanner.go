@@ -398,19 +398,7 @@ func (MarkdownExternalScanner) Deserialize(payload any, buf []byte) {
 func (s MarkdownExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*mdState)
 	state.simulate = false
-	if len(s.externalToToken) > 0 {
-		var semanticValid [mdTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < mdTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, mdTokenCount)
 	return mdScan(state, lexer, validSymbols, s.symbolTable())
 }
 
@@ -517,7 +505,7 @@ func mdScan(s *mdState, lexer *gotreesitter.ExternalLexer, validSymbols []bool, 
 		return true
 	}
 
-	if scanmode.AtEOF(lexer) {
+	if lexer.EOF() {
 		if isValid(mdTokEOF) {
 			lexer.SetResultSymbol(syms[mdTokEOF])
 			return true
@@ -650,7 +638,7 @@ func mdScan(s *mdState, lexer *gotreesitter.ExternalLexer, validSymbols []bool, 
 				}
 			}
 			allWillBeMatched := int(s.matched) == len(s.openBlocks)
-			if !scanmode.AtEOF(lexer) && !mdScan(s, lexer, mdParagraphInterruptSymbols, syms) {
+			if !lexer.EOF() && !mdScan(s, lexer, mdParagraphInterruptSymbols, syms) {
 				s.matched = matchedTemp
 				s.matched = 0
 				s.indentation = 0
@@ -725,7 +713,7 @@ func mdParseFencedCodeBlock(s *mdState, delimiter rune, lexer *gotreesitter.Exte
 	if isValid(startTok) && level >= 3 {
 		infoHasBacktick := false
 		if delimiter == '`' {
-			for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !scanmode.AtEOF(lexer) {
+			for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !lexer.EOF() {
 				if lexer.Lookahead() == '`' {
 					infoHasBacktick = true
 					break
@@ -935,10 +923,10 @@ func mdParsePlus(s *mdState, lexer *gotreesitter.ExternalLexer, validSymbols []b
 						return true
 					}
 				}
-				for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !scanmode.AtEOF(lexer) {
+				for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !lexer.EOF() {
 					mdAdvance(s, lexer)
 				}
-				if scanmode.AtEOF(lexer) {
+				if lexer.EOF() {
 					break
 				}
 			}
@@ -1163,10 +1151,10 @@ func mdParseMinus(s *mdState, lexer *gotreesitter.ExternalLexer, validSymbols []
 						return true
 					}
 				}
-				for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !scanmode.AtEOF(lexer) {
+				for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !lexer.EOF() {
 					mdAdvance(s, lexer)
 				}
-				if scanmode.AtEOF(lexer) {
+				if lexer.EOF() {
 					break
 				}
 			}
@@ -1347,7 +1335,7 @@ func mdParseHTMLBlock(s *mdState, lexer *gotreesitter.ExternalLexer, validSymbol
 						delim := lexer.Lookahead()
 						mdAdvance(s, lexer)
 						for lexer.Lookahead() != delim && lexer.Lookahead() != '\n' &&
-							lexer.Lookahead() != '\r' && !scanmode.AtEOF(lexer) {
+							lexer.Lookahead() != '\r' && !lexer.EOF() {
 							mdAdvance(s, lexer)
 						}
 						if lexer.Lookahead() != delim {
@@ -1361,7 +1349,7 @@ func mdParseHTMLBlock(s *mdState, lexer *gotreesitter.ExternalLexer, validSymbol
 							lexer.Lookahead() != '=' && lexer.Lookahead() != '<' &&
 							lexer.Lookahead() != '>' && lexer.Lookahead() != '`' &&
 							lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' &&
-							!scanmode.AtEOF(lexer) {
+							!lexer.EOF() {
 							mdAdvance(s, lexer)
 							hadOne = true
 						}
@@ -1401,7 +1389,7 @@ func mdParsePipeTable(s *mdState, lexer *gotreesitter.ExternalLexer, _ []bool, s
 		startingPipe = true
 		mdAdvance(s, lexer)
 	}
-	for lexer.Lookahead() != '\r' && lexer.Lookahead() != '\n' && !scanmode.AtEOF(lexer) {
+	for lexer.Lookahead() != '\r' && lexer.Lookahead() != '\n' && !lexer.EOF() {
 		if lexer.Lookahead() == '|' {
 			cellCount++
 			endingPipe = true

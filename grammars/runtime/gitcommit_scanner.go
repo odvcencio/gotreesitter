@@ -106,19 +106,7 @@ func (GitcommitExternalScanner) Serialize(payload any, buf []byte) int { return 
 func (GitcommitExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 func (sc GitcommitExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [gitcommitTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < gitcommitTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, gitcommitTokenCount)
 	syms := sc.symbolTable()
 
 	if !gitcommitValid(validSymbols, gitcommitTokConventionalPrefix) {

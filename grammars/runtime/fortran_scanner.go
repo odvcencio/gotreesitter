@@ -300,19 +300,7 @@ func (FortranExternalScanner) Deserialize(payload any, buf []byte) {
 func (sc FortranExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*ftnState)
 
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [ftnTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < ftnTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, ftnTokenCount)
 
 	return ftnScan(s, lexer, validSymbols, sc.symbolTable())
 }
@@ -334,7 +322,7 @@ func ftnSkip(lexer *gotreesitter.ExternalLexer) {
 }
 
 // ftnLA is lexer->lookahead as C sees it: -1 for a byte that is not valid UTF-8.
-func ftnLA(lexer *gotreesitter.ExternalLexer) int32 { return scanmode.CLookahead(lexer) }
+func ftnLA(lexer *gotreesitter.ExternalLexer) int32 { return cLookahead(lexer) }
 
 // ftnChar is the conversion of lexer->lookahead to a plain char, which C does where a
 // function takes a char (src/scanner.c:66, :68, :82 and the char variables on :364, :383,
@@ -554,7 +542,7 @@ func ftnScanHollerithConstant(lexer *gotreesitter.ExternalLexer, syms *[ftnToken
 	// Read exactly 'n' characters
 	for i := uint32(0); i < length; i++ {
 		// :265 a NUL byte or the end of input
-		if ftnLA(lexer) == 0 || scanmode.AtEOF(lexer) {
+		if ftnLA(lexer) == 0 || lexer.EOF() {
 			return false
 		}
 		if !ftnSkipLiteralContinuationSequence(lexer) {
@@ -575,7 +563,7 @@ func ftnScanHollerithConstant(lexer *gotreesitter.ExternalLexer, syms *[ftnToken
 
 func ftnScanEndOfStatement(s *ftnState, lexer *gotreesitter.ExternalLexer, syms *[ftnTokenCount]gotreesitter.Symbol) bool {
 	// EOF always ends the statement (:290; a NUL byte is not the end)
-	if scanmode.AtEOF(lexer) {
+	if lexer.EOF() {
 		ftnSkip(lexer)
 		lexer.SetResultSymbol(syms[ftnTokEndOfStatement])
 		return true
@@ -655,7 +643,7 @@ func ftnScanStringLiteralKind(lexer *gotreesitter.ExternalLexer, syms *[ftnToken
 	// current_char is a char: the low byte of the lookahead
 	var currentChar int8
 
-	for ftnIsIdentifierChar(ftnLA(lexer)) && !scanmode.AtEOF(lexer) {
+	for ftnIsIdentifierChar(ftnLA(lexer)) && !lexer.EOF() {
 		currentChar = ftnChar(ftnLA(lexer))
 		// Don't capture the trailing underscore as part of the kind identifier
 		if ftnLA(lexer) == '_' {
@@ -687,7 +675,7 @@ func ftnScanStringLiteral(lexer *gotreesitter.ExternalLexer, syms *[ftnTokenCoun
 	lexer.SetResultSymbol(syms[ftnTokStringLiteral])
 
 	// :392 a NUL byte is content; only the end of input stops the loop with '\n'
-	for ftnLA(lexer) != '\n' && !scanmode.AtEOF(lexer) {
+	for ftnLA(lexer) != '\n' && !lexer.EOF() {
 		// Handle line continuations inside string literals
 		if ftnLA(lexer) == '&' {
 			ftnAdvance(lexer)

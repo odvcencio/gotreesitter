@@ -323,19 +323,7 @@ func (SwiftExternalScanner) SupportsIncrementalReuseFromErrorTree() bool { retur
 func (SwiftExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (s SwiftExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [swtTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < swtTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, swtTokenCount)
 	if len(validSymbols) < swtTokenCount {
 		var padded [swtTokenCount]bool
 		copy(padded[:], validSymbols)

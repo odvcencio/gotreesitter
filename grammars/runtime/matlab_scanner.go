@@ -345,7 +345,7 @@ func matConsumeIdentifier(lexer *gotreesitter.ExternalLexer) string {
 // 0b100 -> newline was at the end of skipped sequence.
 func matSkipWhitespaces(lexer *gotreesitter.ExternalLexer) int {
 	skipped := 0
-	for !scanmode.AtEOF(lexer) && matIsSpace(lexer.Lookahead()) {
+	for !lexer.EOF() && matIsSpace(lexer.Lookahead()) {
 		skipped &= 0b011
 		if lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' {
 			skipped |= 0b111
@@ -374,7 +374,7 @@ func matConsumeWhitespaces(lexer *gotreesitter.ExternalLexer) int {
 
 // matConsumeWhitespacesOnce consumes whitespace up to (and including) one newline.
 func matConsumeWhitespacesOnce(lexer *gotreesitter.ExternalLexer) {
-	for !scanmode.AtEOF(lexer) && matIsSpace(lexer.Lookahead()) {
+	for !lexer.EOF() && matIsSpace(lexer.Lookahead()) {
 		if lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' {
 			lexer.Advance(false)
 			break
@@ -384,7 +384,7 @@ func matConsumeWhitespacesOnce(lexer *gotreesitter.ExternalLexer) {
 }
 
 func matConsumeCommentLine(lexer *gotreesitter.ExternalLexer) {
-	for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !scanmode.AtEOF(lexer) {
+	for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !lexer.EOF() {
 		lexer.Advance(false)
 	}
 }
@@ -470,7 +470,7 @@ func matScanComment(
 		}
 
 		// If it has things on the same line, it's not a block, just a comment.
-		for !scanmode.AtEOF(lexer) && matIsWspaceMatlab(lexer.Lookahead()) {
+		for !lexer.EOF() && matIsWspaceMatlab(lexer.Lookahead()) {
 			lexer.Advance(false)
 		}
 		if !matConsumeChar('\n', lexer) && !matConsumeChar('\r', lexer) {
@@ -482,7 +482,7 @@ func matScanComment(
 
 		// Otherwise, find the matching closing block.
 		level := 1
-		for !scanmode.AtEOF(lexer) {
+		for !lexer.EOF() {
 			matConsumeWhitespaces(lexer)
 			if matConsumeChar('%', lexer) {
 				if matConsumeChar('{', lexer) && (matConsumeWhitespaces(lexer)&2) != 0 {
@@ -521,7 +521,7 @@ func matScanComment(
 		}
 
 		// Merges consecutive comments into one token, unless separated by a newline.
-		for !scanmode.AtEOF(lexer) && (lexer.Lookahead() == ' ' || lexer.Lookahead() == '\t') {
+		for !lexer.EOF() && (lexer.Lookahead() == ' ' || lexer.Lookahead() == '\t') {
 			lexer.Advance(false)
 		}
 
@@ -557,7 +557,7 @@ func matScanCommand(scanner *matlabState, lexer *gotreesitter.ExternalLexer, val
 		for matIsWspaceMatlab(lexer.Lookahead()) {
 			lexer.Advance(false)
 		}
-		for lexer.Lookahead() != ' ' && lexer.Lookahead() != '\n' && !scanmode.AtEOF(lexer) {
+		for lexer.Lookahead() != ' ' && lexer.Lookahead() != '\n' && !lexer.EOF() {
 			lexer.Advance(false)
 		}
 		lexer.SetResultSymbol(syms[matTokCommandName])
@@ -628,7 +628,7 @@ checkEnumeration:
 checkCommandForArgument:
 	// If this is a keyword-command, check if it has an argument.
 	lexer.SetResultSymbol(syms[matTokCommandName])
-	for !scanmode.AtEOF(lexer) && matIsWspaceMatlab(lexer.Lookahead()) {
+	for !lexer.EOF() && matIsWspaceMatlab(lexer.Lookahead()) {
 		lexer.Advance(false)
 	}
 	if matIsIdentifierChar(lexer.Lookahead(), true) {
@@ -674,7 +674,7 @@ skipCommandCheck:
 
 	// Mark it already as this is the right place.
 	lexer.SetResultSymbol(syms[matTokCommandName])
-	for !scanmode.AtEOF(lexer) && matIsWspaceMatlab(lexer.Lookahead()) {
+	for !lexer.EOF() && matIsWspaceMatlab(lexer.Lookahead()) {
 		lexer.Advance(false)
 	}
 
@@ -707,7 +707,7 @@ skipCommandCheck:
 	}
 
 	// If it is a char >= 0xC0, assume it's a valid UTF-8 char and a command.
-	if scanmode.CLookahead(lexer) >= 0xC0 { // signed int32 compare, scanner.c:524: -1 (decode error) is not >= 0xC0
+	if cLookahead(lexer) >= 0xC0 { // signed int32 compare, scanner.c:524: -1 (decode error) is not >= 0xC0
 		scanner.isInsideCommand = true
 		return true
 	}
@@ -787,11 +787,11 @@ skipCommandCheck:
 func matScanCommandArgument(scanner *matlabState, lexer *gotreesitter.ExternalLexer, syms *[matTokenCount]gotreesitter.Symbol) bool {
 	// Shell escape: break arguments on spaces.
 	if scanner.isShellEscape {
-		if scanmode.AtEOF(lexer) {
+		if lexer.EOF() {
 			return false
 		}
 
-		for lexer.Lookahead() != ' ' && lexer.Lookahead() != '\n' && !scanmode.AtEOF(lexer) {
+		for lexer.Lookahead() != ' ' && lexer.Lookahead() != '\n' && !lexer.EOF() {
 			lexer.Advance(false)
 		}
 		lexer.SetResultSymbol(syms[matTokCommandArgument])
@@ -807,7 +807,7 @@ func matScanCommandArgument(scanner *matlabState, lexer *gotreesitter.ExternalLe
 	}
 
 	// Avoids infinite loop when the argument is right before the eof.
-	if scanmode.AtEOF(lexer) {
+	if lexer.EOF() {
 		return false
 	}
 
@@ -815,7 +815,7 @@ func matScanCommandArgument(scanner *matlabState, lexer *gotreesitter.ExternalLe
 	parens := int32(0)
 	consumed := false
 
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		// No matter what, found new line
 		cond1 := lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r'
 		// No quotes, no parens, found end-of-line or space
@@ -894,7 +894,7 @@ func matScanCommandArgument(scanner *matlabState, lexer *gotreesitter.ExternalLe
 	}
 
 	// Mark as argument so the scanner doesn't get called again in an infinite loop.
-	if scanmode.AtEOF(lexer) {
+	if lexer.EOF() {
 		lexer.SetResultSymbol(syms[matTokCommandArgument])
 		lexer.MarkEnd()
 		return true
@@ -921,7 +921,7 @@ func matScanStringOpen(scanner *matlabState, lexer *gotreesitter.ExternalLexer, 
 		lexer.SetResultSymbol(syms[matTokSingleQuoteStringStart])
 		lexer.MarkEnd()
 		// A single quote string has to be ended in the same line.
-		for !scanmode.AtEOF(lexer) && lexer.Lookahead() != '\n' {
+		for !lexer.EOF() && lexer.Lookahead() != '\n' {
 			if lexer.Lookahead() == '\'' {
 				return true
 			}
@@ -952,7 +952,7 @@ func matScanStringClose(scanner *matlabState, lexer *gotreesitter.ExternalLexer,
 	}
 
 	// Unterminated string.
-	if lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' || scanmode.AtEOF(lexer) {
+	if lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' || lexer.EOF() {
 		scanner.stringDelimiter = 0
 		return false
 	}
@@ -969,7 +969,7 @@ func matScanStringClose(scanner *matlabState, lexer *gotreesitter.ExternalLexer,
 
 		validTokens := "1234567890.-+ #btcdeEfgGosuxX"
 		endTokens := "cdeEfgGosuxX"
-		for !scanmode.AtEOF(lexer) && lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' {
+		for !lexer.EOF() && lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' {
 			isValidCh := false
 			for _, ch := range validTokens {
 				if lexer.Lookahead() == ch {
@@ -1004,7 +1004,7 @@ func matScanStringClose(scanner *matlabState, lexer *gotreesitter.ExternalLexer,
 
 		if lexer.Lookahead() == 'x' {
 			lexer.Advance(false)
-			for !scanmode.AtEOF(lexer) {
+			for !lexer.EOF() {
 				hexaChars := "1234567890abcdefABCDEF"
 				isValidHex := false
 				for _, ch := range hexaChars {
@@ -1025,7 +1025,7 @@ func matScanStringClose(scanner *matlabState, lexer *gotreesitter.ExternalLexer,
 		}
 
 		if lexer.Lookahead() >= '0' && lexer.Lookahead() <= '7' {
-			for lexer.Lookahead() >= '0' && lexer.Lookahead() <= '7' && !scanmode.AtEOF(lexer) {
+			for lexer.Lookahead() >= '0' && lexer.Lookahead() <= '7' && !lexer.EOF() {
 				lexer.Advance(false)
 			}
 
@@ -1052,7 +1052,7 @@ func matScanStringClose(scanner *matlabState, lexer *gotreesitter.ExternalLexer,
 	}
 
 content:
-	for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !scanmode.AtEOF(lexer) {
+	for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !lexer.EOF() {
 		// In MATLAB '' and "" are valid escapes inside their own kind.
 		if lexer.Lookahead() == scanner.stringDelimiter {
 			lexer.SetResultSymbol(syms[matTokStringContent])
@@ -1080,7 +1080,7 @@ content:
 	}
 
 	// Unterminated string: mark end of content here.
-	if lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' || scanmode.AtEOF(lexer) {
+	if lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' || lexer.EOF() {
 		lexer.SetResultSymbol(syms[matTokStringContent])
 		lexer.MarkEnd()
 		return true
@@ -1101,7 +1101,7 @@ func matScanMultioutputVarStart(lexer *gotreesitter.ExternalLexer, syms *[matTok
 
 	var sbCount uint32
 
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		if matConsumeLineContinuation(lexer) {
 			matConsumeCommentLine(lexer)
 			lexer.Advance(false)
@@ -1128,7 +1128,7 @@ func matScanMultioutputVarStart(lexer *gotreesitter.ExternalLexer, syms *[matTok
 
 	lexer.Advance(false)
 
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		if matConsumeLineContinuation(lexer) {
 			matConsumeCommentLine(lexer)
 			lexer.Advance(false)

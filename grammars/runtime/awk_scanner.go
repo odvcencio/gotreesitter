@@ -125,19 +125,7 @@ func (AwkExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 // Scan mirrors C/src/scanner.c:198-248 (tree_sitter_awk_external_scanner_scan).
 func (s AwkExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [awkTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < awkTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, awkTokenCount)
 	syms := s.symbolTable()
 
 	stmtTermFound := false

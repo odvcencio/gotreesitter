@@ -160,25 +160,6 @@ func (s DoxygenExternalScanner) symbolTable() *[doxygenTokenCount]gotreesitter.S
 	return &s.symbols
 }
 
-// remapValidSymbols translates the parser's external-index-space validSymbols
-// slice into this scanner's token-index space via externalToToken.
-func (s DoxygenExternalScanner) remapValidSymbols(validSymbols []bool, semanticValid *[doxygenTokenCount]bool) []bool {
-	if len(s.externalToToken) == 0 {
-		return validSymbols
-	}
-	*semanticValid = [doxygenTokenCount]bool{}
-	for externalIdx, valid := range validSymbols {
-		if !valid || externalIdx >= len(s.externalToToken) {
-			continue
-		}
-		tokenIdx := s.externalToToken[externalIdx]
-		if tokenIdx >= 0 && tokenIdx < doxygenTokenCount {
-			semanticValid[tokenIdx] = true
-		}
-	}
-	return semanticValid[:]
-}
-
 // doxygenIsSpaceC matches C's iswspace in the C locale (C/src/scanner.c:58,93,108,142,157).
 func doxygenIsSpaceC(c int32) bool {
 	return c == ' ' || (c >= '\t' && c <= '\r')
@@ -201,8 +182,7 @@ func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		st = &doxygenState{}
 	}
 
-	var semanticValid [doxygenTokenCount]bool
-	validSymbols = s.remapValidSymbols(validSymbols, &semanticValid)
+	validSymbols = validByToken(validSymbols, s.externalToToken, doxygenTokenCount)
 	symbols := s.symbolTable()
 
 	isValid := func(idx int) bool {
@@ -215,14 +195,14 @@ func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		advancedOnce := false
 
 		for {
-			la := scanmode.CLookahead(lexer)
-			if !(doxygenIsSpaceC(la) || la == '*') || la == '\n' || scanmode.AtEOF(lexer) {
+			la := cLookahead(lexer)
+			if !(doxygenIsSpaceC(la) || la == '*') || la == '\n' || lexer.EOF() {
 				break
 			}
 			lexer.Advance(true)
 		}
 
-		if scanmode.CLookahead(lexer) == '\n' || scanmode.AtEOF(lexer) {
+		if cLookahead(lexer) == '\n' || lexer.EOF() {
 			return false
 		}
 
@@ -231,15 +211,15 @@ func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		for {
 			// content: (C/src/scanner.c:69-82)
 			for {
-				la := scanmode.CLookahead(lexer)
-				if la == '\n' || scanmode.AtEOF(lexer) || la == '\\' {
+				la := cLookahead(lexer)
+				if la == '\n' || lexer.EOF() || la == '\\' {
 					break
 				}
 				advancedOnce = true
 				if la == '*' {
 					lexer.MarkEnd()
 					lexer.Advance(false)
-					if scanmode.CLookahead(lexer) == '/' {
+					if cLookahead(lexer) == '/' {
 						lexer.SetResultSymbol(symbols[doxygenTokBriefText])
 						return advancedOnce
 					}
@@ -249,7 +229,7 @@ func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 			}
 
 			// C/src/scanner.c:84-86
-			if scanmode.AtEOF(lexer) {
+			if lexer.EOF() {
 				return false
 			}
 
@@ -258,15 +238,15 @@ func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 			lexer.Advance(false)
 
 			for {
-				la := scanmode.CLookahead(lexer)
-				if la == '\n' || scanmode.AtEOF(lexer) || !(doxygenIsSpaceC(la) || la == '/' || la == '*') {
+				la := cLookahead(lexer)
+				if la == '\n' || lexer.EOF() || !(doxygenIsSpaceC(la) || la == '/' || la == '*') {
 					break
 				}
 				lexer.Advance(false)
 			}
 
 			// C/src/scanner.c:97-104
-			if !scanmode.AtEOF(lexer) && lexer.GetColumn() == columnStart {
+			if !lexer.EOF() && lexer.GetColumn() == columnStart {
 				continue
 			}
 			if advancedOnce {
@@ -279,24 +259,24 @@ func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 
 	// C/src/scanner.c:107-133
 	if isValid(doxygenTokCodeBlockStart) {
-		for doxygenIsSpaceC(scanmode.CLookahead(lexer)) && !scanmode.AtEOF(lexer) {
+		for doxygenIsSpaceC(cLookahead(lexer)) && !lexer.EOF() {
 			lexer.Advance(true)
 		}
 
-		if scanmode.AtEOF(lexer) {
+		if lexer.EOF() {
 			return false
 		}
 
-		if scanmode.CLookahead(lexer) == '`' {
+		if cLookahead(lexer) == '`' {
 			st.codeblockStartColumn = lexer.GetColumn()
 			lexer.Advance(false)
 			st.codeblockDelimiterLength = 1
 
-			for scanmode.CLookahead(lexer) == '`' {
+			for cLookahead(lexer) == '`' {
 				lexer.Advance(false)
 				st.codeblockDelimiterLength++
 			}
-			if doxygenIsAlphaC(scanmode.CLookahead(lexer)) {
+			if doxygenIsAlphaC(cLookahead(lexer)) {
 				lexer.MarkEnd()
 				lexer.SetResultSymbol(symbols[doxygenTokCodeBlockStart])
 				return true
@@ -307,15 +287,15 @@ func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 	}
 
 	// C/src/scanner.c:135-148
-	if isValid(doxygenTokCodeBlockLanguage) && doxygenIsAlnumC(scanmode.CLookahead(lexer)) {
-		for doxygenIsAlnumC(scanmode.CLookahead(lexer)) {
+	if isValid(doxygenTokCodeBlockLanguage) && doxygenIsAlnumC(cLookahead(lexer)) {
+		for doxygenIsAlnumC(cLookahead(lexer)) {
 			lexer.Advance(false)
 		}
 
 		lexer.MarkEnd()
 
 		for {
-			la := scanmode.CLookahead(lexer)
+			la := cLookahead(lexer)
 			if !doxygenIsSpaceC(la) || la == '\n' {
 				break
 			}
@@ -323,46 +303,46 @@ func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		}
 
 		lexer.SetResultSymbol(symbols[doxygenTokCodeBlockLanguage])
-		la := scanmode.CLookahead(lexer)
+		la := cLookahead(lexer)
 		return la == '\n' || la == '}'
 	}
 
 	// C/src/scanner.c:150-206
 	if isValid(doxygenTokCodeBlockContent) {
 		// C/src/scanner.c:152-154: optional language
-		if scanmode.CLookahead(lexer) == '{' {
+		if cLookahead(lexer) == '{' {
 			return false
 		}
 
 		// C/src/scanner.c:157-162: skip ws and newline before block
-		for doxygenIsSpaceC(scanmode.CLookahead(lexer)) {
+		for doxygenIsSpaceC(cLookahead(lexer)) {
 			lexer.Advance(true)
-			if scanmode.CLookahead(lexer) == '\n' {
+			if cLookahead(lexer) == '\n' {
 				break
 			}
 		}
 
 		// C/src/scanner.c:164-166
 		for {
-			la := scanmode.CLookahead(lexer)
-			if la == '`' || la == '@' || scanmode.AtEOF(lexer) {
+			la := cLookahead(lexer)
+			if la == '`' || la == '@' || lexer.EOF() {
 				break
 			}
 			lexer.Advance(false)
 		}
 
 		// C/src/scanner.c:168-170
-		if scanmode.AtEOF(lexer) {
+		if lexer.EOF() {
 			return false
 		}
 
 		// C/src/scanner.c:172-186
-		if scanmode.CLookahead(lexer) == '`' && lexer.GetColumn() == st.codeblockStartColumn {
+		if cLookahead(lexer) == '`' && lexer.GetColumn() == st.codeblockStartColumn {
 			lexer.MarkEnd()
 			lexer.Advance(false)
 			colCount := uint32(1)
 
-			for scanmode.CLookahead(lexer) == '`' {
+			for cLookahead(lexer) == '`' {
 				lexer.Advance(false)
 				colCount++
 			}
@@ -374,13 +354,13 @@ func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 		}
 
 		// C/src/scanner.c:188-203 (separate if, not else-if, matching C)
-		if scanmode.CLookahead(lexer) == '@' {
+		if cLookahead(lexer) == '@' {
 			lexer.MarkEnd()
 			lexer.Advance(false)
 			const remainder = "endcode"
 
 			for i := 0; i < len(remainder); i++ {
-				if scanmode.CLookahead(lexer) != int32(remainder[i]) {
+				if cLookahead(lexer) != int32(remainder[i]) {
 					return false
 				}
 				lexer.Advance(false)
@@ -395,11 +375,11 @@ func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 
 	// C/src/scanner.c:208-225
 	if isValid(doxygenTokCodeBlockEnd) {
-		if scanmode.CLookahead(lexer) == '`' {
+		if cLookahead(lexer) == '`' {
 			lexer.Advance(false)
 			colCount := uint32(1)
 
-			for scanmode.CLookahead(lexer) == '`' {
+			for cLookahead(lexer) == '`' {
 				lexer.Advance(false)
 				colCount++
 			}

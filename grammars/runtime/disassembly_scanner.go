@@ -172,19 +172,7 @@ func (DisassemblyExternalScanner) Deserialize(payload any, buf []byte) {
 func (sc DisassemblyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*disasmState)
 
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [disasmTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < disasmTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, disasmTokenCount)
 	syms := sc.symbolTable()
 
 	isValid := func(idx int) bool {

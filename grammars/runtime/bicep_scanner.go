@@ -136,19 +136,7 @@ func (BicepExternalScanner) Deserialize(payload any, buf []byte) {
 func (sc BicepExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*bicepState)
 
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [bicepTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < bicepTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, bicepTokenCount)
 	syms := sc.symbolTable()
 
 	if bicepValid(validSymbols, bicepTokExternalAsterisk) {

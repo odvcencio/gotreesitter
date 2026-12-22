@@ -10,6 +10,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // incrementalEditStep replaces source[start:oldEnd] with text.
@@ -344,7 +345,7 @@ func (s rangeBoundaryPublicScanner) Scan(_ any, lexer *gts.ExternalLexer, valid 
 		return false
 	}
 	lexer.Advance(false)
-	atStart := scanmode.AtRangeStart(lexer)
+	atStart := scanner.UnwrapHostLexer(lexer).AtRangeStart()
 	if lexer.EOF() || lexer.Lookahead() == 0 {
 		return false
 	}
