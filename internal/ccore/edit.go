@@ -56,10 +56,11 @@ const editStepsOnStack = 64
 
 // planEdit is C/subtree.c:634 ts_subtree_edit without its writes. It appends a
 // step for every node that the edit changes: a node after its parent, and the
-// children of a node one after the other, in the order of its child list. All of
-// the new text goes to one leaf, so at most one leaf outgrows its handle: grown
-// is its step (0: none, or the root). With sole set the plan gives up, and
-// returns false, at a node that has a second owner.
+// children of a node one after the other, in the order of its child list. grown
+// is the step of a leaf that outgrows its handle (0: none, or the root). With
+// sole set the plan gives up, and returns false, at a node that has a second
+// owner and at a second leaf that outgrows its handle. All of the new text goes
+// to one leaf, so the second can only come from points that do not fit the text.
 func (s *Store) planEdit(steps []editStep, root Handle, edit editRange, sole bool) (plan []editStep, grown int, ok bool) {
 	if !edit.touches(s.totalSize(root).bytes + s.lookaheadBytes(root)) {
 		return steps, 0, true
@@ -71,6 +72,9 @@ func (s *Store) planEdit(steps []editStep, root Handle, edit editRange, sole boo
 		if h&1 != 0 {
 			padding, size := edit.apply(s.padding(h), s.size(h))
 			if st.h, st.grows = editedLeaf(h, padding, size, s.lookaheadBytes(h)); st.grows {
+				if sole && grown != 0 {
+					return steps, 0, false
+				}
 				grown = i
 			}
 			continue

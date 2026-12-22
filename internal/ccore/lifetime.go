@@ -46,10 +46,10 @@ package ccore
 //     what arrived meanwhile. When other trees are alive the exit also drains
 //     once under the lease, before the handles are cleared.
 //  6. Edit: Tree.Edit (tree.go) writes the edit into the records of the tree when
-//     it can (Tree.EditInPlace): the lease is free, the queue is empty, so the
-//     counts are exact, and no record on the edit path has a second owner. That is
-//     one section of the short mutex under the lease. It changes no owner, and
-//     nothing in it can fail once it has begun to write.
+//     it can (Tree.EditInPlace): the lease is free, the counts are exact, because
+//     the edit drains the queue first (step 10), and no record on the edit path has
+//     a second owner. The edit is one section of the short mutex under the lease.
+//     It changes no owner, and nothing in it can fail once it has begun to write.
 //     Otherwise the edit copies. It takes no lease: it copies the records on the
 //     edit path into the edit allocator's pages, queues the retains of what the new
 //     records share and the release of the old root. A running copying edit holds

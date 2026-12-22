@@ -338,8 +338,11 @@ defer tree2.Release()
 Release the old tree and the new tree once each, and the old one before the next
 `Edit`. The two trees share the subtrees that did not change. `Edit` writes into
 the tree when no other tree shares what it changes, as C does, and otherwise
-copies the path to the change first, so the other tree stays as it was. Do not
-edit or release the old tree while `ParseIncremental` is reading it.
+copies the path to the change first, so the other tree stays as it was. It also
+copies the path when the next parse may return the tree from before the edit.
+Some grammars, such as JSON, allow that for the first edit after a parse, if the
+edit replaces text within a line and keeps its length. Do not edit or release the
+old tree while `ParseIncremental` is reading it.
 
 All 206 built-in grammars are certified for clean incremental subtree reuse and
 included-range parsing on `internal/ccore` (`206/206` `Incr` and `Ranges`), all

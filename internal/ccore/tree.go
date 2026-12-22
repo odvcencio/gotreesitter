@@ -329,12 +329,15 @@ func (t *Tree) Edit(e Edit) {
 }
 
 // EditInPlace makes the edit in the records of the tree and reports true. C
-// does the same with the nodes that no other tree shares. The edit adds no page
-// to the store. EditInPlace refuses, and has then changed nothing, when
-//   - a parse or a drain runs in the store, or an operation is queued: the
-//     counts of owners can be out of date;
+// does the same with the nodes that no other tree shares. It first applies what
+// is queued in the store, so that the counts of owners are exact. The edit adds
+// no page to the store. EditInPlace refuses, and has then changed nothing in the
+// tree, when
+//   - a parse or a drain runs in the store, or another goroutine has queued an
+//     operation meanwhile;
 //   - a node that the edit changes has a second owner;
-//   - a leaf outgrows its handle and no page has a free slot for its record;
+//   - a leaf outgrows its handle and no page has a free slot for its record, or
+//     two leaves do (planEdit);
 //   - the next parse may want the tree from before the edit for a shortcut
 //     (shortcutMemo.serves);
 //   - the tree is released, or its store is poisoned.
@@ -349,6 +352,10 @@ func (t *Tree) EditInPlace(e Edit) bool {
 	}
 	defer c.afterParse() // a Release that failed TryLock while this held the lease is looked at again
 	defer c.lease.Unlock()
+	if c.hasPending() {
+		v := c.view()
+		v.drain()
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	root := Handle(cl.root.Load())

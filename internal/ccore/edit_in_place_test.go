@@ -138,6 +138,55 @@ func TestEditInPlaceEqualsTheCopyingEdit(t *testing.T) {
 	}
 }
 
+// The points of an edit can be wrong, for example when a caller counts rows from
+// 1. More than one leaf can then outgrow its handle. The reparse goes by the
+// marks and the bytes, so the tree must not depend on the route of the edit.
+func TestEditWithPointsThatDoNotFitTheText(t *testing.T) {
+	wrong := map[string]func(row, col *uint32, byteAt uint32){
+		"rows from 1":            func(row, _ *uint32, _ uint32) { *row++ },
+		"rows of another file":   func(row, _ *uint32, _ uint32) { *row += 40 },
+		"columns of another one": func(_, col *uint32, _ uint32) { *col += 300 },
+		"the byte as the column": func(row, col *uint32, at uint32) { *row, *col = 0, at },
+		"no points":              func(row, col *uint32, _ uint32) { *row, *col = 0, 0 },
+	}
+	copied := 0
+	for _, g := range loadGoldens(t) {
+		p := mustParser(t, ccore.Config{Tables: g.Tables})
+		src := string(g.Src)
+		for i := 0; i <= len(src); i++ {
+			for _, c := range changesAt(src, i) {
+				next, right := textEdit(src, i, c[0].(int), c[1].(string))
+				for name, change := range wrong {
+					e := right
+					change(&e.StartRow, &e.StartCol, e.StartByte)
+					change(&e.OldEndRow, &e.OldEndCol, e.OldEndByte)
+					change(&e.NewEndRow, &e.NewEndCol, e.NewEndByte)
+					alone, shared := mustParse(t, p, src, nil), mustParse(t, p, src, nil)
+					other := shared.Copy()
+					alone.Edit(e)
+					shared.Edit(e)
+					if alone.LastEditRecords() != 0 {
+						copied++
+					}
+					if got, want := allRecords(p, alone), allRecords(p, shared); got != want {
+						t.Fatalf("%s: %s: edit %+v:\n%s\nthe copying edit gives\n%s", g.Name, name, e, got, want)
+					}
+					a, b := mustParse(t, p, next, alone), mustParse(t, p, next, shared)
+					if got, want := p.Digest(a), p.Digest(b); got != want {
+						t.Fatalf("%s: %s: reparse after edit %+v gives %s, after the copying edit %s", g.Name, name, e, got, want)
+					}
+					for _, tr := range []*ccore.Tree{alone, shared, other, a, b} {
+						tr.Release()
+					}
+				}
+			}
+		}
+	}
+	if copied == 0 {
+		t.Error("no edit made two leaves outgrow their handles: the test needs one")
+	}
+}
+
 // A leaf that outgrows its handle needs a record. Without a free slot in the
 // pages of the store the edit copies the path, and the result is the same.
 func TestEditCopiesWhenAGrownLeafFindsNoSlot(t *testing.T) {
@@ -258,6 +307,58 @@ func TestEditCopiesWhileAnOwnerIsQueued(t *testing.T) {
 	other.Release()
 	if !ccore.Ended(tr) {
 		t.Error("the store did not end after the last tree")
+	}
+}
+
+// The edit applies what is queued before it counts the owners. Of many edits of
+// a copy, only the first one copies the path.
+func TestEditAppliesTheQueueFirst(t *testing.T) {
+	const src = `{"a":[1,2,3],"b":[4,5,6]}`
+	g := goldenNamed(t, "json-object")
+	_, insert := textEdit(src, 6, 6, "7")
+	_, same := textEdit(src, 6, 7, "7")
+	for _, tc := range []struct {
+		name     string
+		shortcut bool
+		first    ccore.Edit
+		others   func(tr *ccore.Tree) (release func())
+		copied   []bool
+	}{
+		{"a copy of the tree", false, insert, func(tr *ccore.Tree) func() { return tr.Copy().Release }, []bool{true, false, false}},
+		{"a copy that was released during a parse", false, insert, func(tr *ccore.Tree) func() {
+			other := tr.Copy()
+			ccore.LockLease(tr) // as a running parse does
+			other.Release()
+			ccore.UnlockLease(tr)
+			return func() {}
+		}, []bool{false, false, false}},
+		{"a tree kept for the shortcut", true, same, func(tr *ccore.Tree) func() { return func() {} }, []bool{true, true, false}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := mustParser(t, ccore.Config{Tables: g.Tables})
+			p.SetShortcut(tc.shortcut)
+			double, bad := p.DoubleFree(), p.BadRetain()
+			tr := mustParse(t, p, src, nil)
+			release := tc.others(tr)
+			for i, want := range tc.copied {
+				if i == 0 {
+					tr.Edit(tc.first)
+				} else {
+					tr.Edit(insert)
+				}
+				if copied := tr.LastEditRecords() != 0; copied != want {
+					t.Errorf("edit %d copied the path: %t, want %t", i+1, copied, want)
+				}
+			}
+			release()
+			tr.Release()
+			if !ccore.Ended(tr) {
+				t.Error("the store did not end after the last tree")
+			}
+			if p.DoubleFree() != double || p.BadRetain() != bad {
+				t.Errorf("counters moved: doubleFree %d, badRetain %d", p.DoubleFree()-double, p.BadRetain()-bad)
+			}
+		})
 	}
 }
 
