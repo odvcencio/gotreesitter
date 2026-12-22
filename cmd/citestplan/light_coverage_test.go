@@ -234,9 +234,9 @@ func TestDraftCorrectnessPassEventGateCoversMovedTests(t *testing.T) {
 		"github.com/odvcencio/gotreesitter/roottest/parse:TestIncrementalNoEditAllocations",
 		"github.com/odvcencio/gotreesitter/roottest/admission:TestRouteReachabilityTable",
 		"github.com/odvcencio/gotreesitter/roottest/admission:FuzzAdmissionRouteEquality",
-		"github.com/odvcencio/gotreesitter/internal/engine:TestLookupActionIndexSmallUsesDenseTokenRows",
-		"github.com/odvcencio/gotreesitter/internal/engine:TestLookupActionIndexSmallUsesFullTokenRowsForOtherLanguages",
-		"github.com/odvcencio/gotreesitter/internal/engine:TestLookupActionIndexSmallUsesFullSymbolRowsForGo",
+		"github.com/odvcencio/gotreesitter/internal/engine:TestReadTableRow",
+		"github.com/odvcencio/gotreesitter/internal/engine:TestGotoTarget",
+		"github.com/odvcencio/gotreesitter/internal/engine:TestBuildCcoreSmallTablesSharedOffsetsAndModes",
 	} {
 		if !strings.Contains(passGate.Run, want) {
 			t.Errorf("pass-event step must require %s", want)

@@ -534,4 +534,29 @@ func TestBuildCcoreSmallTablesSharedOffsetsAndModes(t *testing.T) {
 	if len(toks[4]) != 0 || len(pairs[4]) != 0 {
 		t.Fatalf("truncated state should have no overflow pairs: toks=%v pairs=%+v", toks[4], pairs[4])
 	}
+
+	// Compact dense mode (> ccoreCompactSmallTokenMinTokens): row is trimmed to maxSym+1
+	// and nonterminals remain in overflow pairs.
+	compact := NewLanguage(&LanguageFields{
+		LanguageName:       "large_token_grammar",
+		TokenCount:         600,
+		SymbolCount:        720,
+		LargeStateCount:    1,
+		SmallParseTableMap: []uint32{0},
+		SmallParseTable: []uint16{
+			2,
+			11, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+			17, 1, 700,
+		},
+	})
+	ctoks, cpairs := buildCcoreSmallTables(compact)
+	if len(ctoks) != 1 || len(ctoks[0]) != 14 {
+		t.Fatalf("compact dense row len = %d (rows=%d), want 14", len(ctoks[0]), len(ctoks))
+	}
+	if ctoks[0][1] != 11 || ctoks[0][13] != 11 || ctoks[0][0] != 0 {
+		t.Fatalf("unexpected compact dense row values: [0]=%d [1]=%d [13]=%d", ctoks[0][0], ctoks[0][1], ctoks[0][13])
+	}
+	if len(cpairs) != 1 || len(cpairs[0]) != 1 || cpairs[0][0].Sym != 700 || cpairs[0][0].Val != 17 {
+		t.Fatalf("unexpected compact overflow pairs: %+v", cpairs)
+	}
 }
