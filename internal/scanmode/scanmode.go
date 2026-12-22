@@ -1,5 +1,6 @@
 // Package scanmode holds the registry of scanner ports checked against their
-// pinned C scanners, and the checkpoint completeness interface.
+// pinned C scanners, the checkpoint completeness interface, and three probes
+// over the scanner lexer that the public ExternalLexer cannot answer.
 //
 // Every built-in scanner port runs in C-faithful mode unconditionally. The
 // reference is the pinned C scanner compiled with signed char for a
@@ -24,6 +25,8 @@ package scanmode
 import (
 	"reflect"
 	"sync"
+
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // CheckpointStatus lets a scanner payload report when its last serialization
@@ -121,4 +124,38 @@ func Lookup(scanner any) (Registered, bool) {
 	defer mu.RUnlock()
 	r, ok := registry[t]
 	return r, ok
+}
+
+// AtEOF reports whether the cursor is at the end of the input, as C's
+// lexer->eof. The public lexer returns 0 from Lookahead both at the end and at a
+// NUL byte; this tells them apart. For another lexer type it falls back to the
+// lookahead being 0.
+func AtEOF(lexer interface{ Lookahead() rune }) bool {
+	if l := scanner.UnwrapHostLexer(lexer); l != nil {
+		return l.AtEOF()
+	}
+	return lexer.Lookahead() == 0
+}
+
+// CLookahead returns lexer->lookahead as C sees it: the code point, 0 at the end
+// or for a NUL byte, and -1 (TS_DECODE_ERROR) for a byte that is not valid
+// UTF-8. The public lexer returns U+FFFD for an invalid byte.
+func CLookahead(lexer interface{ Lookahead() rune }) int32 {
+	if l := scanner.UnwrapHostLexer(lexer); l != nil {
+		return l.CLookahead()
+	}
+	return int32(lexer.Lookahead())
+}
+
+// AtRangeStart answers C's lexer->is_at_included_range_start: whether the cursor
+// is at the first byte of the current included range. For a parse over the whole
+// input there is one range that starts at byte 0, so the answer is true only there
+// and only when the input is not empty (C's lexer is at the end of input, with its
+// ranges consumed, for an empty source: lexer.c:97, :356). For another lexer type
+// it reports false.
+func AtRangeStart(lexer any) bool {
+	if l := scanner.UnwrapHostLexer(lexer); l != nil {
+		return l.AtRangeStart()
+	}
+	return false
 }

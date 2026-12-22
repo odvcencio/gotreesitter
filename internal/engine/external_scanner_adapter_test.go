@@ -303,38 +303,38 @@ func TestExternalScannerOrderAdapterPreservesGeneratedExternalLexStateRows(t *te
 }
 
 
-// --- scanner mode: lexer reads, delivery, wrappers, pass-through ---
+// --- scanner mode: probes, delivery, wrappers, pass-through ---
 
-// TestLexerReadsAsC pins three reads of the lexer that a scanner port shares with C:
+// TestScanmodeProbes pins the three questions the public lexer cannot answer:
 // a NUL byte is not the end of the input; an invalid UTF-8 byte is -1 for C where
 // Lookahead returns U+FFFD (a literal U+FFFD stays 0xFFFD); the cursor is at an
 // included range's start only at byte 0 of a non-empty parse over the whole input
 // (C's lexer has no range start for an empty source: lexer.c:97, :356).
-func TestLexerReadsAsC(t *testing.T) {
+func TestScanmodeProbes(t *testing.T) {
 	l := newTestExternalLexer([]byte("\x00\xffa"), 0, 0, 0)
-	if l.Lookahead() != 0 || l.AtEOF() {
+	if l.Lookahead() != 0 || scanmode.AtEOF(l) {
 		t.Fatal("a NUL byte must read as lookahead 0 and not as the end")
 	}
-	if !l.AtRangeStart() {
+	if !scanmode.AtRangeStart(l) {
 		t.Fatal("byte 0 is the start of the range")
 	}
 	l.Advance(false)
-	if l.AtRangeStart() {
+	if scanmode.AtRangeStart(l) {
 		t.Fatal("byte 1 is not the start of the range")
 	}
-	if l.Lookahead() != utf8.RuneError || l.CLookahead() != -1 {
-		t.Fatalf("invalid byte: Lookahead %U, CLookahead %d, want U+FFFD and -1", l.Lookahead(), l.CLookahead())
+	if l.Lookahead() != utf8.RuneError || scanmode.CLookahead(l) != -1 {
+		t.Fatalf("invalid byte: Lookahead %U, CLookahead %d, want U+FFFD and -1", l.Lookahead(), scanmode.CLookahead(l))
 	}
 	l.Advance(false)
 	l.Advance(false)
-	if l.Lookahead() != 0 || !l.AtEOF() {
+	if l.Lookahead() != 0 || !scanmode.AtEOF(l) {
 		t.Fatal("past the last byte the lexer must be at the end")
 	}
-	if got := newTestExternalLexer([]byte("\xef\xbf\xbd"), 0, 0, 0).CLookahead(); got != 0xFFFD {
+	if got := scanmode.CLookahead(newTestExternalLexer([]byte("\xef\xbf\xbd"), 0, 0, 0)); got != 0xFFFD {
 		t.Fatalf("literal U+FFFD: CLookahead %d, want 65533", got)
 	}
 	empty := newTestExternalLexer(nil, 0, 0, 0)
-	if empty.AtRangeStart() || !empty.AtEOF() {
+	if scanmode.AtRangeStart(empty) || !scanmode.AtEOF(empty) {
 		t.Fatal("an empty source is at its end and has no range start")
 	}
 }
@@ -1323,24 +1323,24 @@ func (twoRangeRestoreScanner) Destroy(any)               {}
 func (twoRangeRestoreScanner) Serialize(any, []byte) int { return 0 }
 func (twoRangeRestoreScanner) Deserialize(any, []byte)   {}
 func (s twoRangeRestoreScanner) Scan(_ any, l *extscanner.Lexer, valid []bool) bool {
-	if len(valid) == 0 || !valid[0] || !l.AtRangeStart() || l.Lookahead() != 'a' {
+	if len(valid) == 0 || !valid[0] || !scanmode.AtRangeStart(l) || l.Lookahead() != 'a' {
 		return false
 	}
 	// Save value copy before advancing across the included-range gap.
 	saved := *l
 	l.Advance(false) // 'a'
 	l.Advance(false) // 'b' -> jumps across gap to range 1 start ('c')
-	if l.Lookahead() != 'c' || !l.AtRangeStart() {
+	if l.Lookahead() != 'c' || !scanmode.AtRangeStart(l) {
 		return false
 	}
 	// Restore from value copy while the cached RangeCursor sits at range 1.
 	*l = saved
-	if l.Lookahead() != 'a' || !l.AtRangeStart() {
+	if l.Lookahead() != 'a' || !scanmode.AtRangeStart(l) {
 		return false
 	}
 	l.Advance(false) // 'a'
 	l.Advance(false) // 'b' -> jumps to range 1 start ('c')
-	if l.Lookahead() != 'c' || !l.AtRangeStart() {
+	if l.Lookahead() != 'c' || !scanmode.AtRangeStart(l) {
 		return false
 	}
 	// Column() must recompute across the gap (2 code points: 'a', 'b').

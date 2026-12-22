@@ -506,7 +506,7 @@ func (s publicResolvedScanner) Scan(_ any, lexer *gts.ExternalLexer, valid []boo
 	if len(valid) == 0 || !valid[0] {
 		return false
 	}
-	if lexer.EOF() {
+	if scanmode.AtEOF(lexer) {
 		if s.sawAtEOFTrue != nil {
 			*s.sawAtEOFTrue = true
 		}
@@ -519,9 +519,9 @@ func (s publicResolvedScanner) Scan(_ any, lexer *gts.ExternalLexer, valid []boo
 		*s.sawAtEOFFalse = true
 	}
 	if s.sawCLookahead != nil {
-		*s.sawCLookahead = scanner.UnwrapHostLexer(lexer).CLookahead()
+		*s.sawCLookahead = scanmode.CLookahead(lexer)
 	}
-	if scanner.UnwrapHostLexer(lexer).AtRangeStart() {
+	if scanmode.AtRangeStart(lexer) {
 		if s.sawRangeStartTrue != nil {
 			*s.sawRangeStartTrue = true
 		}
@@ -529,7 +529,7 @@ func (s publicResolvedScanner) Scan(_ any, lexer *gts.ExternalLexer, valid []boo
 		*s.sawRangeStartFals = true
 	}
 	lexer.Advance(false)
-	if s.sawAtEOFTrue != nil && lexer.EOF() {
+	if s.sawAtEOFTrue != nil && scanmode.AtEOF(lexer) {
 		*s.sawAtEOFTrue = true
 	}
 	lexer.MarkEnd()
@@ -580,7 +580,7 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 		t.Fatal("RunExternalScanner returned false")
 	}
 	if !sawAtEOFFalse || !sawAtEOFTrue {
-		t.Fatalf("RunExternalScanner EOF branches: false=%v true=%v, want true/true", sawAtEOFFalse, sawAtEOFTrue)
+		t.Fatalf("RunExternalScanner scanmode.AtEOF branches: false=%v true=%v, want true/true", sawAtEOFFalse, sawAtEOFTrue)
 	}
 	if !raceEnabled {
 		allocs := testing.AllocsPerRun(100, func() {
@@ -692,7 +692,7 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 			beforeAdaptedCheckpoints, checkpointCalls)
 	}
 	if !sawRangeStartFals {
-		t.Fatal("AtRangeStart() == false branch was not observed mid-range on \"10#20\"")
+		t.Fatal("scanmode.AtRangeStart(false) branch was not observed mid-range on \"10#20\"")
 	}
 
 	// Real registered external scanner (Python) end-to-end through the public
