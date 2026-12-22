@@ -95,6 +95,9 @@ func (p *Parser) reduceLinearInPlace(sym Symbol, count uint32, dynPrec int32, pr
 	for n := uint32(0); n < count; {
 		nd := &p.nodes[node]
 		if nd.linkCount != 1 || nd.link0Sub == 0 {
+			if nd.linkCount == 0 && p.local.on && p.growStack() {
+				continue
+			}
 			if buf != nil {
 				p.putBuf(buf)
 			}

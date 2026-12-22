@@ -1075,20 +1075,27 @@ func (p *Parser) compareStack(stack []Handle) int {
 	for len(stack) > 0 {
 		right, left := stack[len(stack)-1], stack[len(stack)-2]
 		stack = stack[:len(stack)-2]
+		size := p.totalSize(left).bytes
 		if left == right {
+			p.notes.shapeAt += size
 			continue
 		}
 		ls, rs := p.symbol(left), p.symbol(right)
+		if ls < rs {
+			return -1
+		}
+		if rs < ls {
+			return 1
+		}
+		p.notes.shapeEnd = min(p.notes.shapeEnd, p.notes.shapeAt+min(size, p.totalSize(right).bytes))
 		lc, rc := p.childCount(left), p.childCount(right)
 		switch {
-		case ls < rs:
-			return -1
-		case rs < ls:
-			return 1
 		case lc < rc:
 			return -1
 		case rc < lc:
 			return 1
+		case lc == 0:
+			p.notes.shapeAt += size
 		}
 		for i := lc; i > 0; i-- {
 			if 2 > cap(stack)-len(stack) {
