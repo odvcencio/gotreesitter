@@ -280,14 +280,14 @@ GOMAXPROCS=1 go test . -run '^$' -tags treesitter_c_bench \
   to the query, and `highlight-query-ns/op` is the time of the query.
 
 The order matters. gotreesitter builds a node the first time that a query returns
-it, and `Tree.Edit` updates the built nodes that the edit changes or shifts. C does
-neither. A benchmark that edits a tree nobody has read, or that runs a query twice
-on one tree, leaves that work out. The editor-latency lane edits unread trees, so
+it, and C does not, so a benchmark that runs a query twice on one tree leaves that
+work out. A query between two edits also pushes the parser's data out of the
+processor's cache. The editor-latency lane edits trees that no query has read, so
 its times are lower than the edits in an editor that highlights with queries.
 
 The benchmark uses the query API because all three runtimes have it. It is not the
 fastest way to highlight with gotreesitter: `Highlighter` reads the tree without
-building nodes, so the next edit has none to update.
+building nodes.
 
 The benchmark fails when the runtimes disagree on a node or a match. The `B/op` and
 `allocs/op` of plain C count only the Go code that drives it.

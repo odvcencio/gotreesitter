@@ -83,15 +83,15 @@ var exempt = map[string]string{
 	// reclamation: the free-list batches, the sort scratch, the publication walk stack and the release walk stack go
 	// through fgrow and fmake (ledger.go), which count their growth without the possibility of
 	// a refusal; the retained capacities are in StoreBytes (scratchBytes)
-	"lifetime.go:appendOps":    "queued retain and release operations, 24 bytes per operation, outside a request",
-	"lifetime.go:drain":        "queue handover during a drain",
-	"lifetime.go:retainEdited": "retain list of Tree.Edit, one entry per child of an edited record",
+	"lifetime.go:appendOps": "queued retain and release operations, 24 bytes per operation, outside a request",
+	"lifetime.go:drain":     "queue handover during a drain",
 	// edits and tree operations of the caller: they run outside a request
-	"edit.go:subtreeEdit": "Tree.Edit: the edit path, two handles per level of the tree",
-	"tree.go:drop":        "Tree.Release: one queued operation",
-	"tree.go:Copy":        "Tree.Copy: one queued operation",
-	"tree.go:edit":        "Tree.Edit: one queued operation",
-	"tree.go:commitEdit":  "Tree.Edit: the queued operations of the edit",
+	"edit.go:planEdit":     "Tree.Edit: the plan, one step per node that the edit changes",
+	"edit.go:retainShared": "Tree.Edit: the retains, one per child of a copied node",
+	"tree.go:drop":         "Tree.Release: one queued operation",
+	"tree.go:Copy":         "Tree.Copy: one queued operation",
+	"tree.go:edit":         "Tree.Edit: one queued operation",
+	"tree.go:commitEdit":   "Tree.Edit: the queued operations of the edit",
 	// bound once
 	"lexdfa.go:buildLexAscii": "built once per binding",
 }

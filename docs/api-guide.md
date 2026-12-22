@@ -335,10 +335,11 @@ tree.Release()
 defer tree2.Release()
 ```
 
-Release the old tree and the new tree once each. On `internal/ccore`, the new
-tree owns independent `*Node` views while sharing immutable underlying subtrees
-safely by reference. Do not mutate or release the old tree concurrently while
-`ParseIncremental` is reading it.
+Release the old tree and the new tree once each, and the old one before the next
+`Edit`. The two trees share the subtrees that did not change. `Edit` writes into
+the tree when no other tree shares what it changes, as C does, and otherwise
+copies the path to the change first, so the other tree stays as it was. Do not
+edit or release the old tree while `ParseIncremental` is reading it.
 
 All 206 built-in grammars are certified for clean incremental subtree reuse and
 included-range parsing on `internal/ccore` (`206/206` `Incr` and `Ranges`), all
@@ -354,9 +355,10 @@ for the other cases listed here. See
 [external-scanners.md#incremental-reuse](external-scanners.md#incremental-reuse)
 and the [grammar status dashboard](grammar-dashboard.md).
 
-Parse reuse does not guarantee absolute `O(edit)` work. Length or point changes
-also require `Tree.Edit` to update coordinates in affected trailing subtrees.
-Same-length edits with unchanged points avoid that shift.
+Reuse does not make the work depend on the edit alone. `Tree.Edit` goes down the
+path to the change and along the child lists on that path, so it takes longer in
+a very long list. It does not visit the rest of the tree: a `*Node` that you hold
+is brought up to date when you next read it.
 
 When no edit has occurred, `ParseIncremental` detects the nil-edit on a pointer check and returns without allocating (`TestIncrementalNoEditAllocations` in `roottest/parse` checks this). It returns the old tree itself and adds a handle to it, so releasing the old tree does not invalidate the result.
 

@@ -2614,34 +2614,34 @@ func (t *Tree) ccoreEdit(edit InputEdit) bool {
 		st.broken = true
 		return false
 	}
-	ok = false
 	defer func() {
 		if r := recover(); r != nil {
 			st.broken = true
 		}
 	}()
 	ce := ccoreEditOf(edit)
-	if st.budget > 0 {
-		// The pages the edit claims are charged against the budget of the request that
-		// built the tree, before they are claimed. A refusal poisons the core tree's store
-		// (the store's rule for a failed edit: its next parse is a fresh parse in a new
-		// store) and leaves its root as it was; the link is marked broken, so the next
-		// reparse of the public tree is a fresh parse by the core (edits_not_carried), not
-		// an incremental one. The public tree stays readable.
-		var led ccore.Ledger
-		budget := st.budget
-		led.SetPoll(func(total int64, _ bool) bool { return total < budget })
-		if !led.Begin(int64(st.ct.PageBytes())) || !st.ct.EditWithin(ce, &led) {
+	if !st.ct.EditInPlace(ce) {
+		// The edit copies the path to the changed text. The pages it claims are charged
+		// against the budget of the request that built the tree, before they are claimed.
+		// A refusal poisons the core tree's store (the store's rule for a failed edit: its
+		// next parse is a fresh parse in a new store) and leaves its root as it was; the
+		// link is marked broken, so the next reparse of the public tree is a fresh parse by
+		// the core (edits_not_carried), not an incremental one. The public tree stays
+		// readable.
+		var led *ccore.Ledger
+		if budget := st.budget; budget > 0 {
+			led = new(ccore.Ledger)
+			led.SetPoll(func(total int64, _ bool) bool { return total < budget })
+			ok = led.Begin(int64(st.ct.PageBytes()))
+		}
+		if !ok || !st.ct.EditWithin(ce, led) {
 			st.broken = true
 			return false
 		}
-	} else {
-		st.ct.Edit(ce)
 	}
 	st.edits++
 	st.curLen = nextLen
-	ok = true
-	return ok
+	return true
 }
 
 // ccoreReparseErr serves a reparse request for oldTree through internal/ccore.

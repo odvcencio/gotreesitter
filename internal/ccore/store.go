@@ -51,12 +51,13 @@ const (
 // marks every new record, and a flag in the side array costs one more cache
 // line per node (measured: the balance step ran 35 percent
 // longer). Both are cleared in the sweep, before the tree is published, so a
-// published record never carries them and is never written.
+// published record never carries them. Only an edit in place writes to a
+// published record (Store.writePlan).
 //
 // flagEdit marks a record, child list or state block that the edit allocator
 // made. They are freed to the edit allocator's own free lists (guarded by the
-// short mutex), because Tree.Edit never takes the lease and so cannot use the
-// lease's lists; without this, every edit would add its path records to the
+// short mutex), because a copying edit never takes the lease and so cannot use
+// the lease's lists; without this, every such edit would add its path records to the
 // store for good (measured on the Python chain: 14 records a step, 3.6 times the
 // fresh store after 10,000 edits).
 const (
