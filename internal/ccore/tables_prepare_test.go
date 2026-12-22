@@ -399,3 +399,46 @@ func TestTablesPrepareFlatTableCapAndFastActions(t *testing.T) {
 		}
 	})
 }
+
+// Every reparse of an edited tree asks whether lexing depends on whitespace
+// layout. Prepare must settle the answer: the walk covers one lex mode per parse
+// state, and it took about 90% of the time of a one-byte edit of a 2 KiB SQL file.
+// Tables without Prepare must still walk, because a wrong "no" reuses stale tokens.
+func TestPrepareSettlesLexLayoutSensitivity(t *testing.T) {
+	plain := func() *Tables {
+		return &Tables{LexModes: []LexMode{{}, {LexState: 1}}, ImmediateTokens: []bool{false, false}}
+	}
+	immediate, shortForm, longForm := plain(), plain(), plain()
+	immediate.ImmediateTokens[1] = true
+	shortForm.LexModes[1].AfterWhitespaceLexState = 1
+	longForm.LexModes[1].AfterWhitespaceLexStateID = 1
+	for _, tc := range []struct {
+		name   string
+		tables *Tables
+		want   bool
+	}{
+		{"no layout", plain(), false},
+		{"immediate token", immediate, true},
+		{"after-whitespace automaton", shortForm, true},
+		{"after-whitespace automaton, wide", longForm, true},
+	} {
+		p := &Parser{t: tc.tables}
+		if got := p.lexLayoutSensitive(); got != tc.want {
+			t.Errorf("%s, not prepared: lexLayoutSensitive() = %t, want %t", tc.name, got, tc.want)
+		}
+		tc.tables.Prepare()
+		if got := p.lexLayoutSensitive(); got != tc.want {
+			t.Errorf("%s, prepared: lexLayoutSensitive() = %t, want %t", tc.name, got, tc.want)
+		}
+		// Prepared tables do not change. Swapping the inputs shows whether a parse
+		// walks them again.
+		if tc.want {
+			tc.tables.LexModes, tc.tables.ImmediateTokens = plain().LexModes, nil
+		} else {
+			tc.tables.LexModes = []LexMode{{AfterWhitespaceLexState: 1}}
+		}
+		if got := p.lexLayoutSensitive(); got != tc.want {
+			t.Errorf("%s: lexLayoutSensitive() walked the lex modes of prepared tables", tc.name)
+		}
+	}
+}

@@ -9,6 +9,10 @@ versioning.
 
 ## [Unreleased]
 
+### Performance
+
+- Incremental parsing no longer scans the grammar's tables on every edit. The scan came in with [#2021](https://github.com/odvcencio/gotreesitter/pull/2021), so `v1.0.0-rc.3` has it. It answers a question about the grammar alone, so it now runs once. The scan added a fixed time to each edit, about 0.13 ms for SQL and 0.03 ms for Rust, whatever the size of the file.
+
 ## [1.0.0-rc.3] - 2026-12-20
 
 ### Highlights
