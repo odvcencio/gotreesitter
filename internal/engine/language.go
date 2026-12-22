@@ -263,6 +263,13 @@ type Language struct {
 
 	childAnalysisOnce sync.Once
 	childAnalysis     *languageChildAnalysis
+
+	lexerTables atomic.Pointer[[]languageLexerTableEntry]
+}
+
+type languageLexerTableEntry struct {
+	key any
+	val any
 }
 
 type symbolNameNamedKey struct {
@@ -931,4 +938,60 @@ func (l *Language) FieldByName(name string) (FieldID, bool) {
 	})
 	fid, ok := l.fieldNameMap[name]
 	return fid, ok
+}
+
+// LanguageCacheLoad returns the cached value stored under key on lang, if any.
+// Storing per-language derived tables on the Language itself ties their
+// lifetime to the Language instead of a process-global map, so unloading or
+// purging a Language frees both the Language and its derived tables.
+func LanguageCacheLoad(lang any, key any) (any, bool) {
+	l := UnwrapHostLanguage(lang)
+	if l == nil {
+		return nil, false
+	}
+	entries := l.lexerTables.Load()
+	if entries == nil {
+		return nil, false
+	}
+	for _, e := range *entries {
+		if e.key == key {
+			return e.val, true
+		}
+	}
+	return nil, false
+}
+
+// LanguageCacheLoadOrStore returns the existing value stored under key on lang
+// if present; otherwise it stores val under key on lang and returns (val, false).
+// It uses lock-free reads via atomic.Pointer and copy-on-write updates under
+// cacheMu, so it works on Go 1.22+ and TinyGo without global maps or weak pointers.
+func LanguageCacheLoadOrStore(lang any, key any, val any) (any, bool) {
+	l := UnwrapHostLanguage(lang)
+	if l == nil {
+		return val, false
+	}
+	if entries := l.lexerTables.Load(); entries != nil {
+		for _, e := range *entries {
+			if e.key == key {
+				return e.val, true
+			}
+		}
+	}
+	l.cacheMu.Lock()
+	defer l.cacheMu.Unlock()
+	if entries := l.lexerTables.Load(); entries != nil {
+		for _, e := range *entries {
+			if e.key == key {
+				return e.val, true
+			}
+		}
+		next := make([]languageLexerTableEntry, len(*entries)+1)
+		copy(next, *entries)
+		next[len(*entries)] = languageLexerTableEntry{key: key, val: val}
+		l.lexerTables.Store(&next)
+		return val, false
+	}
+	next := []languageLexerTableEntry{{key: key, val: val}}
+	l.lexerTables.Store(&next)
+	return val, false
 }

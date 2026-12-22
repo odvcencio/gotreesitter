@@ -9,6 +9,7 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/coresource"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // CTokenSource is a lightweight lexer bridge for tree-sitter-c.
@@ -77,7 +78,7 @@ type literalMatchCandidate struct {
 	alternates []gotreesitter.Symbol
 }
 
-var cLexerTablesCache sync.Map // map[*gotreesitter.Language]*cLexerTables
+type cLexerTablesKey struct{}
 
 var cTokenSourcePool = sync.Pool{
 	New: func() any {
@@ -531,7 +532,7 @@ func (ts *CTokenSource) resumePendingAt(target int) (gotreesitter.Token, bool) {
 }
 
 func (ts *CTokenSource) buildSymbolTables() {
-	if cached, ok := cLexerTablesCache.Load(ts.lang); ok {
+	if cached, ok := engine.LanguageCacheLoad(ts.lang, cLexerTablesKey{}); ok {
 		ts.applyLexerTables(cached.(*cLexerTables))
 		return
 	}
@@ -631,7 +632,7 @@ func (ts *CTokenSource) buildSymbolTables() {
 		stringOpeners:     stringOpeners,
 		charOpeners:       charOpeners,
 	}
-	if actual, loaded := cLexerTablesCache.LoadOrStore(ts.lang, tables); loaded {
+	if actual, loaded := engine.LanguageCacheLoadOrStore(ts.lang, cLexerTablesKey{}, tables); loaded {
 		ts.applyLexerTables(actual.(*cLexerTables))
 		return
 	}

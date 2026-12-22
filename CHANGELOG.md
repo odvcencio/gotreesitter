@@ -19,6 +19,10 @@ versioning.
 
 - Programs that import `grammars` start with less. They allocate 508 KiB in 1,960 allocations at start instead of 1,155 KiB in 4,125, keep 377 KiB instead of 879 KiB, and are 512 KB smaller. The WASM runtime is 629 KB smaller. Each grammar registered a record of its C lexer that no parse ever read; the records are gone.
 
+### Fixed
+
+- Token-source lexer tables for `c`, `cpp`, `java`, `go`, `lua`, and `generic` are now cached on each `*Language` instead of in process-global `sync.Map`s, so `PurgeEmbeddedLanguageCache()`, `UnloadEmbeddedLanguage()`, size-limit eviction, and idle-TTL eviction release them cleanly instead of leaking ~3.7 MiB (C), ~18.5 MiB (C++), or ~2.2 MiB (Java) per reload cycle.
+
 ## [1.0.0-rc.4] - 2026-12-22
 
 ### Highlights

@@ -4,9 +4,9 @@ package grammarruntime
 
 import (
 	"fmt"
-	"sync"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // LuaTokenSource is a lexer bridge for tree-sitter-lua.
@@ -46,7 +46,7 @@ type luaLexerTables struct {
 	maxLiteralLen  int
 }
 
-var luaLexerTablesCache sync.Map // map[*gotreesitter.Language]*luaLexerTables
+type luaLexerTablesKey struct{}
 
 // NewLuaTokenSource creates a token source for Lua source text.
 func NewLuaTokenSource(src []byte, lang *gotreesitter.Language) (*LuaTokenSource, error) {
@@ -197,7 +197,7 @@ func (ts *LuaTokenSource) SkipToByte(offset uint32) gotreesitter.Token {
 }
 
 func (ts *LuaTokenSource) buildSymbolTables() {
-	if cached, ok := luaLexerTablesCache.Load(ts.lang); ok {
+	if cached, ok := engine.LanguageCacheLoad(ts.lang, luaLexerTablesKey{}); ok {
 		ts.applyLexerTables(cached.(*luaLexerTables))
 		return
 	}
@@ -258,7 +258,7 @@ func (ts *LuaTokenSource) buildSymbolTables() {
 		literalSymbols: literalSymbols,
 		maxLiteralLen:  maxLiteralLen,
 	}
-	if actual, loaded := luaLexerTablesCache.LoadOrStore(ts.lang, tables); loaded {
+	if actual, loaded := engine.LanguageCacheLoadOrStore(ts.lang, luaLexerTablesKey{}, tables); loaded {
 		ts.applyLexerTables(actual.(*luaLexerTables))
 		return
 	}
