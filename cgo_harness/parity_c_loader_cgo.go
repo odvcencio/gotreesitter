@@ -122,7 +122,6 @@ const (
 	COracleBindingCommit   = "adc13ffd8b2c0b01b878fda9f7c422ce0df5fad3"
 	COracleRuntimeVersion  = "0.27.1"
 	COracleRuntimeCommit   = "10eb5ac119eec9cb4267a8e035066473983f5f3a"
-	COracleWorkCountPatch  = "tree_sitter_v0_27_1.patch"
 	COracleGrammarCFlags   = "-std=c11 -fPIC -O2 -fno-strict-aliasing -fsigned-char -I ."
 )
 

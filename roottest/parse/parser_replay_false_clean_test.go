@@ -11,8 +11,7 @@ import (
 // outside the C recovery port. When a single stack dead-ends and only the
 // degenerate top-level replay split fits, the parser used to re-attach the
 // popped nodes as extras and publish a tree with no ERROR node, so HasError()
-// was false where locked C reports an error. Each input below fails in locked
-// C; cgo_harness/parity_replay_false_clean_test.go holds the C side.
+// was false where locked C reports an error. Each input below fails in locked C.
 func TestTopLevelReplayDoesNotHideErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name string

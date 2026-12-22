@@ -16,8 +16,7 @@ package parse_test
 //	    comment [32:38]         "# note"
 //
 // (C oracle shape verified against tree-sitter/go-tree-sitter v0.25.0 in
-// docker; see TestCTreeDumpDiag.) Without the port, Go shatters the line and
-// roots the tree at ERROR.
+// docker.) Without the port, Go shatters the line and roots the tree at ERROR.
 
 import (
 	"testing"

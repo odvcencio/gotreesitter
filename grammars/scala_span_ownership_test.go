@@ -91,8 +91,7 @@ func TestScalaSpanOwnershipRoutes(t *testing.T) {
 			// tree-sitter-scala's db390f312a54 grammar refresh tightens
 			// case_clause so it ends at its body's last real token instead
 			// of reaching into the next clause's leading whitespace.
-			// Verified against the locked C oracle in Docker
-			// (cgo_harness.TestScalaSpanOwnershipCOracleParity): compareNodes
+			// Verified against the locked C oracle in Docker: compareNodes
 			// finds no Go/C divergence, so both trees agree on this
 			// narrower span.
 			name:       "first case clause",

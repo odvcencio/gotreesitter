@@ -13,8 +13,7 @@ diagnosis.
 - **Release & packaging**: `pack_release_assets.mjs`, `install.sh`,
   `install.ps1`, `subset_build_sweep.sh`.
 - **Hygiene & guards**: `check_evidence_paths.sh`, `check_generated_ownership.sh`,
-  `check_incremental_invariant_ledger.py`, `refresh_a0_manifest_cascade.sh`,
-  `repository_hygiene_test.sh`.
+  `check_incremental_invariant_ledger.py`, `repository_hygiene_test.sh`.
 - **Graduation & invariant gates**: `graduation_gate.sh`,
   `run_v1_invariant_sessions.sh`, `run_primary_go_suite.sh`,
   `run_cliff_report_in_docker.sh`.
@@ -38,11 +37,6 @@ notes are never cleanup targets.
 
 `check_generated_ownership.sh` checks each tracked generated Go file. It
 requires one standard marker and a known generator command.
-
-`refresh_a0_manifest_cascade.sh` refreshes the grammar lock hash recorded in
-the A0 census manifest (`testdata/dispatcher_census_a0_manifest_v1.json`). Pass
-`--tracked` to also verify the tracked census manifest exists. Pass `--check`
-to report drift without an edit; CI runs that mode.
 
 `issue454_scan_comparable.sh` builds `cmd/issue454bench` and times full
 parses at 32 and 64 KiB for the 48 languages compared in issue 454.

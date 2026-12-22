@@ -14,10 +14,8 @@ import (
 // table. Without it the C-recovery gate refused fish, and every fish input
 // with an error recovered on the legacy path. The blob regenerated from the
 // same pinned parser.c carries the table's 8 rows. The trees below are the
-// ones the pinned C parser (tree-sitter-fish fa2143f5, runtime 0.27.1) gives;
-// cgo_harness TestFishExternalLexStatesLockedCParity compares the same inputs
-// with C directly. Issue #1529 reported the first one: valid input without a
-// final newline.
+// ones the pinned C parser (tree-sitter-fish fa2143f5, runtime 0.27.1) gives.
+// Issue #1529 reported the first one: valid input without a final newline.
 var fishExternalLexStatesWitnesses = []struct {
 	name, source, want string
 }{

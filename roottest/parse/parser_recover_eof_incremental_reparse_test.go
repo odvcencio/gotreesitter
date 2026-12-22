@@ -20,8 +20,7 @@ import (
 // stale "(ERROR (<grammar root> ...))" wrapper. HasError() on that wrapper
 // reports false, so the corruption carries no error signal at all.
 //
-// dtd and powershell are both capable and on by default today
-// (testdata/c_recovery_gate_fleet.json), and both are among the five
+// dtd and powershell are both capable and on by default, and both are among the five
 // grammars review finding B2 lists as reaching the recover_eof publish path
 // for a short malformed input.
 func TestPublishedRecoverEOFRootDoesNotPoisonNextIncrementalRoot(t *testing.T) {

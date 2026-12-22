@@ -17,8 +17,7 @@ var emptyInputRootCases = []string{"", " ", "\n"}
 
 // emptyInputCRootSExpr pins the root tree-sitter C returns for the grammar and
 // input pairs that used to have a nil Go root. The values come from the locked
-// C oracle (cgo_harness TestParityEmptyInputRoot), where C's recover_eof step
-// publishes a childless ERROR root.
+// C oracle, where C's recover_eof step publishes a childless ERROR root.
 var emptyInputCRootSExpr = map[string]map[string]string{
 	"doxygen":         {"": "(ERROR)", " ": "(ERROR)", "\n": "(ERROR)"},
 	"tlaplus":         {"": "(ERROR)", " ": "(ERROR)", "\n": "(ERROR)"},

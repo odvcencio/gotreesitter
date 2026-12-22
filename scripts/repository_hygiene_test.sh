@@ -48,9 +48,7 @@ done
 for input in \
 	cgo_harness/perf_scan/perf_ratio_budgets.json \
 	cgo_harness/perf_scan/corpus_sources.lock.sha256 \
-	cgo_harness/testdata/canonical_go_incremental_edits.json \
-	cgo_harness/work_count/paired_semantic_trace_receipt_v1.json \
-	cgo_harness/tier_scan/external_lex_elections.json; do
+	cgo_harness/testdata/canonical_go_incremental_edits.json; do
 	if git -C "$repo_root" check-ignore --no-index --quiet -- "$input"; then
 		fail "required input is ignored: $input"
 	fi
