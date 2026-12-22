@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "07f17ba3294e40ad89353b51dda8efa526a2045122a8e941c7859a3791bc1b0e"
 
 func init() {
-	grammarruntime.RegisterEexSupport()
 	grammarruntime.RegisterBlob("eex", grammarblobs.Eex)
 }
 

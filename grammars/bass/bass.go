@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "9f43ad6b264ad5d8a9b7bed040cdecd62f7909b6a3e80afef229f23f10115262"
 
 func init() {
-	grammarruntime.RegisterBassSupport()
 	grammarruntime.RegisterBlob("bass", grammarblobs.Bass)
 }
 

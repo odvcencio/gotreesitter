@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "26a76727ed6534b0534257d46fb478a24afceaf670e3f89f617551f878f8154c"
 
 func init() {
-	grammarruntime.RegisterSparqlSupport()
 	grammarruntime.RegisterBlob("sparql", grammarblobs.Sparql)
 }
 

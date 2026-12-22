@@ -905,16 +905,10 @@ func extractSmallParseTable(source string, g *ExtractedGrammar) error {
 	return nil
 }
 
-// parseSmallParseTableValues extracts all uint16 values from the small parse
-// table body, resolving ACTIONS(N), STATE(N) macros and symbolic enum names.
-// The result is a flat uint16 array matching the compiled C format.
-func parseSmallParseTableValues(body string, enums map[string]int) []uint16 {
-	values, _ := parseSmallParseTableValuesChecked(body, enums)
-	return values
-}
-
-// parseSmallParseTableValuesChecked is parseSmallParseTableValues that also
-// returns the names it skipped because the enum does not define them.
+// parseSmallParseTableValuesChecked extracts all uint16 values from the small
+// parse table body, resolving ACTIONS(N), STATE(N) macros and symbolic enum
+// names. The result is a flat uint16 array matching the compiled C format. It
+// also returns the names it skipped because the enum does not define them.
 func parseSmallParseTableValuesChecked(body string, enums map[string]int) ([]uint16, []string) {
 	var unknown []string
 	// Match tokens: numbers, ACTIONS(N), STATE(N), or symbolic names.
@@ -3173,22 +3167,6 @@ func decodeUniversalCharEscape(s string, i int) (decodedUniversalChar, bool) {
 		return decodedUniversalChar{}, false
 	}
 	return decodedUniversalChar{r: rune(v), next: i + 6}, true
-}
-
-// parseUint16List parses a comma-separated list of uint16 values from
-// the body of a C array declaration.
-func parseUint16List(body string) []uint16 {
-	re := regexp.MustCompile(`\d+`)
-	matches := re.FindAllString(body, -1)
-	result := make([]uint16, 0, len(matches))
-	for _, m := range matches {
-		n, err := strconv.Atoi(m)
-		if err != nil {
-			continue
-		}
-		result = append(result, uint16(n))
-	}
-	return result
 }
 
 // parseUint32List parses a comma-separated list of uint32 values from

@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "e8f9d6c1298c38d08e33465a1d4e1f8ba7bfcfeb78b6984af1dc86135b3562e2"
 
 func init() {
-	grammarruntime.RegisterGlslSupport()
 	grammarruntime.RegisterBlob("glsl", grammarblobs.Glsl)
 }
 

@@ -70,3 +70,6 @@ docs/superpowers/
 
 # Scratch output of buckley commands
 .buckley-tmp/
+
+# Report of cmd/grammar_updater
+/grammars/grammar_updates.json

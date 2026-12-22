@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "e4839e96be3c62bba61487ccd904194b33b5ff47f316ff8686add5489a04cd5b"
 
 func init() {
-	grammarruntime.RegisterGit_configSupport()
 	grammarruntime.RegisterBlob("git_config", grammarblobs.Git_config)
 }
 

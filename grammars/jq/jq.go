@@ -13,7 +13,9 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "1152fb2ab015ec2310b9bd54db4bc9ee7e9b0645d9295d65d14961efdc517c9e"
 
-func init() { ; grammarruntime.RegisterBlob("jq", grammarblobs.Jq) }
+func init() {
+	grammarruntime.RegisterBlob("jq", grammarblobs.Jq)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("jq.bin") }

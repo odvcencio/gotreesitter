@@ -10,7 +10,6 @@ var pugRuntimeOnce sync.Once
 func RegisterPugSupport() {
 	pugRuntimeOnce.Do(func() {
 		registerPugScanner()
-		registerPugLexExact()
 		registerPugExternalLexStates()
 		RegisterExternalScanner("pug", PugExternalScanner{})
 	})

@@ -336,9 +336,6 @@ func (b *ParseItemSetBuilder) transitiveClosure(itemSet *ParseItemSet) ParseItem
 // firstSet is item_set_builder.rs: fn ParseItemSetBuilder::first_set.
 func (b *ParseItemSetBuilder) firstSet(s Symbol) *lexbuild.TokenSet { return b.sets.First(s) }
 
-// lastSet is item_set_builder.rs: fn ParseItemSetBuilder::last_set.
-func (b *ParseItemSetBuilder) lastSet(s Symbol) *lexbuild.TokenSet { return b.sets.Last(s) }
-
 // addItem is item_set_builder.rs: fn ParseItemSetBuilder::add_item.
 func (b *ParseItemSetBuilder) addItem(set *ParseItemSet, entry *ParseItemSetEntry) {
 	sg := b.sg

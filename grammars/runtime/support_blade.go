@@ -10,7 +10,6 @@ var bladeRuntimeOnce sync.Once
 func RegisterBladeSupport() {
 	bladeRuntimeOnce.Do(func() {
 		registerBladeScanner()
-		registerBladeLexExact()
 		registerBladeExternalLexStates()
 		RegisterExternalScanner("blade", BladeExternalScanner{})
 	})

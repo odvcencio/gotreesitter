@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "aae2b66748d02adc6245c5deae5f29fc042776d4b829555a92a22c9804e04d65"
 
 func init() {
-	grammarruntime.RegisterElsaSupport()
 	grammarruntime.RegisterBlob("elsa", grammarblobs.Elsa)
 }
 

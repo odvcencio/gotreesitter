@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "259e95b8710f43fabe58749b685266ea97f387af68ceeff4aace12d6708e5d7f"
 
 func init() {
-	grammarruntime.RegisterPuppetSupport()
 	grammarruntime.RegisterBlob("puppet", grammarblobs.Puppet)
 }
 

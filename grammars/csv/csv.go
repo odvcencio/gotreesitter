@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "772b8e54dd6e2ea528cc585b45b3c4dd5cb7058b204c70f49891d23dec2589a5"
 
 func init() {
-	grammarruntime.RegisterCsvSupport()
 	grammarruntime.RegisterBlob("csv", grammarblobs.Csv)
 }
 

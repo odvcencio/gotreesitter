@@ -10,7 +10,6 @@ var scssRuntimeOnce sync.Once
 func RegisterScssSupport() {
 	scssRuntimeOnce.Do(func() {
 		registerScssScanner()
-		registerScssLexExact()
 		RegisterExternalScanner("scss", ScssExternalScanner{})
 		RegisterExternalLexStates("scss", [][]bool{
 			{false, false, false, false},

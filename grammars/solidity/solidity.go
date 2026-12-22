@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "0ca7034acec793cba061f6412c12d877d87b71f63fd8ae876eea959496c8551a"
 
 func init() {
-	grammarruntime.RegisterSoliditySupport()
 	grammarruntime.RegisterBlob("solidity", grammarblobs.Solidity)
 }
 

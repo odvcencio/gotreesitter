@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "f15ead48bc0a4e45ba3430aaa324c0b8f4b213dc6c530527c6d21c0c796cf18c"
 
 func init() {
-	grammarruntime.RegisterVimdocSupport()
 	grammarruntime.RegisterBlob("vimdoc", grammarblobs.Vimdoc)
 }
 

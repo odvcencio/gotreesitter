@@ -206,7 +206,7 @@ func generate(check bool) error {
 		accessor := strings.ToUpper(name[:1]) + name[1:]
 		setup := ""
 		if fn := supports[name]; fn != "" {
-			setup = "grammarruntime." + fn + "()"
+			setup = "grammarruntime." + fn + "()\n"
 		}
 		blob := fmt.Sprintf(`%spackage grammarblobs
 import _ "embed"
@@ -242,7 +242,9 @@ grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "%x"
-func init() { %s; grammarruntime.RegisterBlob(%q, grammarblobs.%s) }
+func init() {
+%sgrammarruntime.RegisterBlob(%q, grammarblobs.%s)
+}
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language(%q) }
 %s

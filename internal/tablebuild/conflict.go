@@ -22,8 +22,6 @@ type ConflictError struct {
 	PossibleResolutions     []Resolution
 }
 
-func (*ConflictError) parseTableBuilderError() {}
-
 // Interpretation is build_parse_table.rs: struct Interpretation. Precedence
 // and Associativity are empty for None.
 type Interpretation struct {
@@ -58,8 +56,6 @@ type Resolution struct {
 type AmbiguousExtraError struct {
 	ParentSymbols []string
 }
-
-func (*AmbiguousExtraError) parseTableBuilderError() {}
 
 // Error is the message of ParseTableBuilderError::Conflict with impl Display
 // for ConflictError.

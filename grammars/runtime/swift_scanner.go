@@ -313,10 +313,6 @@ func (SwiftExternalScanner) UsesExternalScannerCheckpoints() bool { return true 
 // the whole state is the hash count, and the checkpoint holds it.
 func (SwiftExternalScanner) SupportsIncrementalReuse() bool { return true }
 
-// SupportsIncrementalReuseFromErrorTree stays closed until Swift's recovery
-// ownership is certified independently of the scanner's exact state proof.
-func (SwiftExternalScanner) SupportsIncrementalReuseFromErrorTree() bool { return false }
-
 // PreservesStateOnScanFailure holds: the state changes only on the two
 // returns that report a raw string part (C/scanner.c:925, 932), never on a
 // failed scan.

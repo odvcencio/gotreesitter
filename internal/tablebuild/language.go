@@ -35,12 +35,6 @@ func (l *Layout) Language(name string) (*gotreesitter.Language, error) {
 	return l.language(name)
 }
 
-// LanguageExactEOF is an alias for Language: Language now always writes C's
-// exact end-of-input step. Kept so no caller breaks.
-func (l *Layout) LanguageExactEOF(name string) (*gotreesitter.Language, error) {
-	return l.Language(name)
-}
-
 func (l *Layout) language(name string) (*gotreesitter.Language, error) {
 	lang := &gotreesitter.Language{
 		Name:               name,

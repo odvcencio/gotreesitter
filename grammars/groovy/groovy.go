@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "b0de66fc1e6d49ece724080d188dba778c9a8530a375da2466e8067f107133d6"
 
 func init() {
-	grammarruntime.RegisterGroovySupport()
 	grammarruntime.RegisterBlob("groovy", grammarblobs.Groovy)
 }
 

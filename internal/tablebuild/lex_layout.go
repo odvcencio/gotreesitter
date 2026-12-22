@@ -191,7 +191,7 @@ func (l *Layout) LexExact() *lexexact.Tables {
 		}
 		return out
 	}
-	t := &lexexact.Tables{Version: lexexact.Version, Main: f(l.MainLex)}
+	t := &lexexact.Tables{Main: f(l.MainLex)}
 	if l.KeywordLex != nil {
 		t.Keyword = f(l.KeywordLex)
 	}

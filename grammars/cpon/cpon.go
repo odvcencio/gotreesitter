@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "e4301e52df70acbfb8a33ad9ee67566c5301b75ce2b354de3fc1493fa455752c"
 
 func init() {
-	grammarruntime.RegisterCponSupport()
 	grammarruntime.RegisterBlob("cpon", grammarblobs.Cpon)
 }
 

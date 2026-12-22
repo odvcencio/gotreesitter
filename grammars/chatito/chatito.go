@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "33656edc33f53e052fde228e38330afa500fcb688973dbd3edb88619fe7d002d"
 
 func init() {
-	grammarruntime.RegisterChatitoSupport()
 	grammarruntime.RegisterBlob("chatito", grammarblobs.Chatito)
 }
 

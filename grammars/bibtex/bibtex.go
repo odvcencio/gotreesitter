@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "08e12155f9297ed829121ba14275bc5006630198d3f109b78c66f6aa1fa1b590"
 
 func init() {
-	grammarruntime.RegisterBibtexSupport()
 	grammarruntime.RegisterBlob("bibtex", grammarblobs.Bibtex)
 }
 

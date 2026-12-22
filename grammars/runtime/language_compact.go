@@ -52,16 +52,6 @@ func compactDecodedLanguage(lang *gotreesitter.Language) {
 	compactLexStates(lang.KeywordLexStates)
 }
 
-func internGrammarString(s string) string {
-	if s == "" || stringInternLimit == 0 {
-		return s
-	}
-
-	stringInternMu.Lock()
-	defer stringInternMu.Unlock()
-	return internGrammarStringLocked(s)
-}
-
 // internGrammarStringLocked interns s assuming stringInternMu is held (or
 // stringInternLimit == 0, in which case s is returned unchanged without
 // touching the pool).

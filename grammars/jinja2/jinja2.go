@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "49d25b4b8be683078cf918c72f48dc7d906926bfe2f506ee837ec7db8e147307"
 
 func init() {
-	grammarruntime.RegisterJinja2Support()
 	grammarruntime.RegisterBlob("jinja2", grammarblobs.Jinja2)
 }
 

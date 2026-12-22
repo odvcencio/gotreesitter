@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "fe18481ee128e7283ea6a7cb7f5e63984fb8bf37f7fb1230014698e7076b09c0"
 
 func init() {
-	grammarruntime.RegisterTwigSupport()
 	grammarruntime.RegisterBlob("twig", grammarblobs.Twig)
 }
 

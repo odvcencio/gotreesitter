@@ -11,7 +11,6 @@ func RegisterTealSupport() {
 	tealRuntimeOnce.Do(func() {
 		registerTealScannerSpec()
 		registerTealScanMode()
-		registerTealLexExact()
 		registerTealExternalLexStates()
 		RegisterExternalScanner("teal", TealExternalScanner{})
 	})

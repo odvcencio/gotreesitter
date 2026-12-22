@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "b0042c10b896447400a3f7190909f899adb23b8a369c1ad5f9fc104f61865d73"
 
 func init() {
-	grammarruntime.RegisterJsonSupport()
 	grammarruntime.RegisterBlob("json", grammarblobs.Json)
 }
 

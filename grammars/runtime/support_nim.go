@@ -19,7 +19,6 @@ var nimRuntimeOnce sync.Once
 func RegisterNimSupport() {
 	nimRuntimeOnce.Do(func() {
 		registerNimScanner()
-		registerNimLexExact()
 		registerNimExternalLexStates()
 		RegisterExternalScanner("nim", NimExternalScanner{})
 	})

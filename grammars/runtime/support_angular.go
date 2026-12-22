@@ -10,7 +10,6 @@ var angularRuntimeOnce sync.Once
 func RegisterAngularSupport() {
 	angularRuntimeOnce.Do(func() {
 		registerAngularScanner()
-		registerAngularLexExact()
 		registerAngularExternalLexStates()
 		RegisterExternalScanner("angular", AngularExternalScanner{})
 	})

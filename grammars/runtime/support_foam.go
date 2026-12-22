@@ -10,7 +10,6 @@ var foamRuntimeOnce sync.Once
 func RegisterFoamSupport() {
 	foamRuntimeOnce.Do(func() {
 		registerFoamScanner()
-		registerFoamLexExact()
 		registerFoamExternalLexStates()
 		RegisterExternalScanner("foam", FoamExternalScanner{})
 	})

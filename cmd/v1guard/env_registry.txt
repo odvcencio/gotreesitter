@@ -16,7 +16,6 @@
 1	grammars/gateway.go|env|GTS_LARGE_FILE_THRESHOLD
 1	grammars/gateway.go|env|GTS_MAX_CONCURRENT
 1	grammars/language_set_runtime.go|env|GOTREESITTER_GRAMMAR_SET
-1	grammars/outline_census.go|env|GOT_CORPUS_SOURCES_ROOT
 1	grammars/runtime/embedded_loader.go|env|GOTREESITTER_GRAMMAR_CACHE_LIMIT
 1	grammars/runtime/embedded_loader.go|env|GOTREESITTER_GRAMMAR_IDLE_SWEEP
 1	grammars/runtime/embedded_loader.go|env|GOTREESITTER_GRAMMAR_IDLE_TTL

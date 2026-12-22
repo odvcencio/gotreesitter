@@ -10,7 +10,6 @@ var tomlRuntimeOnce sync.Once
 func RegisterTomlSupport() {
 	tomlRuntimeOnce.Do(func() {
 		registerTomlScanner()
-		registerTomlLexExact()
 		registerTomlExternalLexStates()
 		RegisterExternalScanner("toml", TomlExternalScanner{})
 	})

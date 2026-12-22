@@ -10,7 +10,6 @@ var nginxRuntimeOnce sync.Once
 func RegisterNginxSupport() {
 	nginxRuntimeOnce.Do(func() {
 		registerNginxScanner()
-		registerNginxLexExact()
 		RegisterExternalScanner("nginx", NginxExternalScanner{})
 	})
 }

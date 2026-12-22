@@ -10,7 +10,6 @@ var yuckRuntimeOnce sync.Once
 func RegisterYuckSupport() {
 	yuckRuntimeOnce.Do(func() {
 		registerYuckScanner()
-		registerYuckLexExact()
 		RegisterExternalScanner("yuck", YuckExternalScanner{})
 	})
 }

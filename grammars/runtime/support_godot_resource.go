@@ -10,7 +10,6 @@ var godotResourceRuntimeOnce sync.Once
 func RegisterGodot_resourceSupport() {
 	godotResourceRuntimeOnce.Do(func() {
 		registerGodotResourceScanner()
-		registerGodotResourceLexExact()
 		RegisterExternalScanner("godot_resource", GodotResourceExternalScanner{})
 	})
 }

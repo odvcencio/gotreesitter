@@ -10,7 +10,6 @@ var doxygenRuntimeOnce sync.Once
 func RegisterDoxygenSupport() {
 	doxygenRuntimeOnce.Do(func() {
 		registerDoxygenScanner()
-		registerDoxygenLexExact()
 		RegisterExternalScanner("doxygen", DoxygenExternalScanner{})
 	})
 }

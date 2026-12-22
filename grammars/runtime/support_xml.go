@@ -10,7 +10,6 @@ var xmlRuntimeOnce sync.Once
 func RegisterXmlSupport() {
 	xmlRuntimeOnce.Do(func() {
 		registerXmlScanner()
-		registerXmlLexExact()
 		RegisterExternalScanner("xml", XMLExternalScanner{})
 	})
 }

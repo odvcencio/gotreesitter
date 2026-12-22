@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "afaf4a55f8c21f3f93c467557e5e9ac97cbeb0c5841531eb3273bdac1ae0cbe7"
 
 func init() {
-	grammarruntime.RegisterPemSupport()
 	grammarruntime.RegisterBlob("pem", grammarblobs.Pem)
 }
 

@@ -10,7 +10,6 @@ var bashRuntimeOnce sync.Once
 func RegisterBashSupport() {
 	bashRuntimeOnce.Do(func() {
 		registerBashScanner()
-		registerBashLexExact()
 		registerBashExternalLexStates()
 		RegisterExternalScanner("bash", BashExternalScanner{})
 	})

@@ -82,7 +82,7 @@ func isPerGrammarRegisterHelper(name string) bool {
 	if !strings.HasPrefix(name, "register") || len(name) <= len("register") {
 		return false
 	}
-	for _, suffix := range []string{"Scanner", "ScannerSpec", "ScanMode", "LexExact", "ExternalLexStates", "ReservedWords"} {
+	for _, suffix := range []string{"Scanner", "ScannerSpec", "ScanMode", "ExternalLexStates", "ReservedWords"} {
 		if strings.HasSuffix(name, suffix) {
 			return true
 		}

@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "b60e303d8da0e593738aae6ea0bf6dc86721119723595722ee91a12f3338b53f"
 
 func init() {
-	grammarruntime.RegisterPrologSupport()
 	grammarruntime.RegisterBlob("prolog", grammarblobs.Prolog)
 }
 

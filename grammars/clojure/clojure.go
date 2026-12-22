@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "19d0d1ffd552d3497f9a58b5d261c8f7dc5cacb463fa17133455e9d701b9f256"
 
 func init() {
-	grammarruntime.RegisterClojureSupport()
 	grammarruntime.RegisterBlob("clojure", grammarblobs.Clojure)
 }
 

@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "a1f77b09da2103d1fd1634fa5e13b243461de9393274c3808410de920d06640b"
 
 func init() {
-	grammarruntime.RegisterPromqlSupport()
 	grammarruntime.RegisterBlob("promql", grammarblobs.Promql)
 }
 

@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "aae9ac12832f80bfa1d6a0be408d3482494b36d2c73c695ef4d9c1972b5a46e5"
 
 func init() {
-	grammarruntime.RegisterCommonlispSupport()
 	grammarruntime.RegisterBlob("commonlisp", grammarblobs.Commonlisp)
 }
 

@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "5aebd4dcec30fde6a99ca26e5640b7d78851832e33570d05c0ed0fd2bd2a9f21"
 
 func init() {
-	grammarruntime.RegisterDesktopSupport()
 	grammarruntime.RegisterBlob("desktop", grammarblobs.Desktop)
 }
 

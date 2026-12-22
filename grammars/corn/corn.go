@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "2f989852d69416561f7ae2ffaeb4b4249def06c9c951f6688e3644cde66ee50d"
 
 func init() {
-	grammarruntime.RegisterCornSupport()
 	grammarruntime.RegisterBlob("corn", grammarblobs.Corn)
 }
 

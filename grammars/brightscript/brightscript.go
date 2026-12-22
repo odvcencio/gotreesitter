@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "a1a14e4c0244642fe6d9d56d1a5e2bcbc7f24dccf025e8d4cf42383c6e2f76e4"
 
 func init() {
-	grammarruntime.RegisterBrightscriptSupport()
 	grammarruntime.RegisterBlob("brightscript", grammarblobs.Brightscript)
 }
 

@@ -1,8 +1,8 @@
 // Package lexexact extracts, from the text of a generated parser.c, the three
 // facts per lex state that a grammar blob loses: the symbol of ACCEPT_TOKEN,
 // the step that C takes at the end of input, and the step that C takes on an
-// ill-formed byte (lookahead -1). It also encodes and decodes the record that
-// holds them, and registers records by blob hash.
+// ill-formed byte (lookahead -1). The tests of the table builders and of
+// cmd/ts2go compare their lexers with the record.
 //
 // The package reads text only. The contract:
 //
@@ -31,18 +31,8 @@ import (
 	"fmt"
 )
 
-// Version is the record format version that this package writes and reads.
-const Version = 1
-
-// Magic starts every encoded record.
-const Magic = "GTSLEXX"
-
 // Tables is the record of one grammar.
 type Tables struct {
-	// Version is the record format version (1).
-	Version uint8
-	// BlobSHA256 is the hash of the grammar blob that the record was checked against.
-	BlobSHA256 [32]byte
 	// SourceSHA256 is the hash of the parser.c text that the record was built from.
 	SourceSHA256 [32]byte
 	// Main is the record of ts_lex; Keyword is that of ts_lex_keywords
@@ -96,32 +86,11 @@ func UnpackStep(v uint32) (s Step, ok bool) {
 	return Step{Target: int(v>>1) - 1, Skip: v&1 != 0}, true
 }
 
-// Build computes the record of src and runs the blob check (CheckTransitions): the
-// first matching range of the blob, for every state, must equal the step of
-// the C text on every valid code point that matters. blobMain and blobKeyword
-// are the blob's transitions per lex state (keyword may be empty when parser.c
-// has no ts_lex_keywords). Build sets SourceSHA256 from parserC; the caller sets
-// BlobSHA256. It rejects a record whose end-of-input steps form a cycle, on
-// which C would not return.
-func Build(src *Source, parserC string, blobMain, blobKeyword [][]Transition) (*Tables, error) {
-	if err := src.Main.CheckTransitions(blobMain); err != nil {
-		return nil, fmt.Errorf("ts_lex: blob differs from parser.c: %w", err)
-	}
-	if src.Keyword != nil {
-		if err := src.Keyword.CheckTransitions(blobKeyword); err != nil {
-			return nil, fmt.Errorf("ts_lex_keywords: blob differs from parser.c: %w", err)
-		}
-	} else if len(blobKeyword) != 0 {
-		return nil, fmt.Errorf("ts_lex_keywords: the blob has %d states, parser.c has no such function", len(blobKeyword))
-	}
-	return BuildUnchecked(src, parserC)
-}
-
-// BuildUnchecked computes the record of src without the blob check, for a
-// caller that compares the blob with C itself and wants to report every
-// difference, and for tests. Build is the checked form.
+// BuildUnchecked computes the record of src. It does not compare a grammar blob
+// with C; CheckTransitions does. It sets SourceSHA256 from parserC, and rejects a
+// record whose end-of-input steps form a cycle, on which C would not return.
 func BuildUnchecked(src *Source, parserC string) (*Tables, error) {
-	t := &Tables{Version: Version, SourceSHA256: sha256.Sum256([]byte(parserC))}
+	t := &Tables{SourceSHA256: sha256.Sum256([]byte(parserC))}
 	var err error
 	if t.Main, err = buildFunc(src.Main); err != nil {
 		return nil, fmt.Errorf("ts_lex: %v", err)
@@ -187,39 +156,15 @@ func (f *Func) checkCycles() error {
 	return nil
 }
 
-// ErrFormat is wrapped by every error that Decode and Validate return for a
-// malformed record.
+// ErrFormat is wrapped by every error that EmitC returns for a malformed record.
 var ErrFormat = errors.New("lexexact: bad record")
 
 func bad(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrFormat, fmt.Sprintf(format, a...))
 }
 
-// Validate checks the record against the number of lex states of the blob
-// (len(LexStates) and len(KeywordLexStates)), and everything that Decode checks.
-// A record with own ranges has its own state count and is exempt from the
-// state-count check.
-func (t *Tables) Validate(mainStates, keywordStates int) error {
-	if err := t.validate(); err != nil {
-		return err
-	}
-	for _, c := range []struct {
-		name string
-		f    *Func
-		n    int
-	}{{"main", &t.Main, mainStates}, {"keyword", &t.Keyword, keywordStates}} {
-		if c.f.Trans == nil && len(c.f.Accept) != c.n {
-			return bad("%s function has %d states, the blob has %d", c.name, len(c.f.Accept), c.n)
-		}
-	}
-	return nil
-}
-
-// validate is the one validation behind Validate, Encode and Decode.
+// validate checks that EmitC can write the record.
 func (t *Tables) validate() error {
-	if t.Version != Version {
-		return bad("version %d", t.Version)
-	}
 	if err := t.Main.validate("main"); err != nil {
 		return err
 	}

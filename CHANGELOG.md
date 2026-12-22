@@ -11,10 +11,14 @@ versioning.
 
 ### Upgrade notes
 
+- **75 functions `Register<Name>Support` are gone from `grammars/runtime`**, such as `RegisterJsonSupport` and `RegisterZigSupport`. These grammars need only their table, so the functions registered nothing that a parse used. Delete the call; `LoadLanguage` works without it. Grammars with a scanner, such as Python, keep theirs.
+- **13 optional scanner methods are gone from the scanner types in `grammars/runtime`**, such as `SupportsPackedGSSVersionOrder` and `SupportsIncrementalReuseFromErrorTree`. Only the parser engine that `v1.0.0-rc.1` replaced read them, so a scanner of your own can drop them too. [external-scanners.md](docs/external-scanners.md#optional-capability-methods) lists the five that `cmd/scannercert` still reads.
+- `grammars.OutlineTier`, `OutlineCensusRow` and `OutlineCensusResult` are gone. They belonged to a test of this repository.
 - **`QueryCapture.TextOverride` is gone.** Call `capture.Text(source)`: it returns the text that a `#strip!` or `#offset!` directive left, and the text of the node if there is no directive, as before.
 
 ### Performance
 
+- Programs that import `grammars` start with less. They allocate 508 KiB in 1,960 allocations at start instead of 1,155 KiB in 4,125, keep 377 KiB instead of 879 KiB, and are 512 KB smaller. The WASM runtime is 629 KB smaller. Each grammar registered a record of its C lexer that no parse ever read; the records are gone.
 - A highlight query after an edit takes 20 to 39% less time (median 27%) and 13 to 41% less memory on the ten files measured. `Highlighter.HighlightTree` takes 18 to 36% less time on the same files (median 23%). A pattern that looks at one node only, such as `(identifier) @variable`, no longer keeps a match state, and the query looks up the position of such a node without a copy. A `Node` takes 64 bytes instead of 80.
 - `InjectionParser.ParseIncremental` needs memory in proportion to the depth of nested injections, and no longer to its square. At a depth of 200 it allocates 0.96 MB instead of 5.1 MB.
 

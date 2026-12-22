@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "791c1b37d0efaca646ceb45dfc7a29d256292d25ed7921f0c04ecb4332670623"
 
 func init() {
-	grammarruntime.RegisterLedgerSupport()
 	grammarruntime.RegisterBlob("ledger", grammarblobs.Ledger)
 }
 

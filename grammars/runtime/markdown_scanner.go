@@ -323,8 +323,6 @@ func (s MarkdownExternalScanner) symbolTable() *[mdTokenCount]gotreesitter.Symbo
 
 func (MarkdownExternalScanner) SupportsIncrementalReuse() bool { return true }
 
-func (MarkdownExternalScanner) SupportsIncrementalReuseFromErrorTree() bool { return false }
-
 func (MarkdownExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
 func (MarkdownExternalScanner) Create() any {

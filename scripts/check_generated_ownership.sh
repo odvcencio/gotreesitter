@@ -30,9 +30,6 @@ expected_owner() {
     grammars/runtime/*_reserved_words_gen.go)
       printf '%s\n' 'cmd/ts2go'
       ;;
-    grammars/runtime/*_lex_exact_gen.go)
-      printf '%s\n' 'cmd/ts2go -lexexact-only'
-      ;;
     grammars/runtime/haskell_unicode_tables.go)
       printf '%s\n' 'scripts/gen_haskell_unicode_tables.sh'
       ;;
@@ -62,7 +59,7 @@ owner_exists() {
     'cmd/grammargen emit')
       [[ -d cmd/grammargen ]]
       ;;
-    cmd/ts2go|'cmd/ts2go batch'|'cmd/ts2go -lexexact-only')
+    cmd/ts2go|'cmd/ts2go batch')
       [[ -d cmd/ts2go ]]
       ;;
     'cmd/ccorecert from testdata/ccore_certificates.json')

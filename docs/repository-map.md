@@ -46,7 +46,7 @@ For structural moves:
 | Engine coordinator | `internal/engine/` | `Parser`, `ParserPool`, `Tree`, `Node`, `TreeCursor`, `Language`, Grammar Format v1 / GTSV3 blob encode/decode/validation (`language_blob_v3.go`), `Highlighter`, `Tagger`, `Outliner`, `InjectionParser`, `Rewriter`, UTF-16 support, and `internal/ccore` bindings |
 | Query engine | `internal/query/` | Unified S-expression pattern compiler and flat-bytecode cursor over `ccore.NodeReader` |
 | Diagnostics | `internal/diag/` | Internal ambiguity profiling and parser diagnostics (importable by `cgo_harness`, excluded from the public root API) |
-| Grammar loading & lex helpers | `internal/lexrun/`, `internal/lexexact/`, `internal/tablebuild/`, `internal/scanmode/` | Built-in lexer end-state framing (`GTSLEX\x01\x00`), exact lex tables, `grammargen` table builder, and scanner registry |
+| Grammar loading & lex helpers | `internal/lexrun/`, `internal/lexexact/`, `internal/tablebuild/`, `internal/scanmode/` | Built-in lexer end-state framing (`GTSLEX\x01\x00`), a reader of the lexer in a generated `parser.c` (used by tests), `grammargen` table builder, and scanner registry |
 
 External scanner certification and fallback policy live in
 [external-scanners.md](external-scanners.md). Grammar blob wire layout and

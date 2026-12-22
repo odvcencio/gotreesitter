@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "6d6403b184d9eb300628db9bf556ff0e7284b5f72ff6a1a9f8661e830497be0e"
 
 func init() {
-	grammarruntime.RegisterSmithySupport()
 	grammarruntime.RegisterBlob("smithy", grammarblobs.Smithy)
 }
 

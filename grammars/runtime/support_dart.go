@@ -10,7 +10,6 @@ var dartRuntimeOnce sync.Once
 func RegisterDartSupport() {
 	dartRuntimeOnce.Do(func() {
 		registerDartScanner()
-		registerDartLexExact()
 		registerDartExternalLexStates()
 		RegisterExternalScanner("dart", DartExternalScanner{})
 	})

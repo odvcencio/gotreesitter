@@ -10,7 +10,6 @@ var cudaRuntimeOnce sync.Once
 func RegisterCudaSupport() {
 	cudaRuntimeOnce.Do(func() {
 		registerCudaScanner()
-		registerCudaLexExact()
 		registerCudaExternalLexStates()
 		RegisterExternalScanner("cuda", CudaExternalScanner{})
 	})

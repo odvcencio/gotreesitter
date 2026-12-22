@@ -10,7 +10,6 @@ var luauRuntimeOnce sync.Once
 func RegisterLuauSupport() {
 	luauRuntimeOnce.Do(func() {
 		registerLuauScanner()
-		registerLuauLexExact()
 		registerLuauExternalLexStates()
 		RegisterExternalScanner("luau", LuauExternalScanner{})
 	})

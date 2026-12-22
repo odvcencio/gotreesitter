@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "c35b2c9aa0507af5b90ab8a6e5f7caf59bf9dae105fea392edae9e5b2d6571de"
 
 func init() {
-	grammarruntime.RegisterEbnfSupport()
 	grammarruntime.RegisterBlob("ebnf", grammarblobs.Ebnf)
 }
 

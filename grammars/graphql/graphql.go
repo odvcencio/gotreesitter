@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "6bc22724e1fbdc9fcd92cc8b24b53bffcb4430fdc6d2053e304b861e36b05ffe"
 
 func init() {
-	grammarruntime.RegisterGraphqlSupport()
 	grammarruntime.RegisterBlob("graphql", grammarblobs.Graphql)
 }
 

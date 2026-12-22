@@ -4,7 +4,8 @@ package cgoharness
 
 // The lex probe asks the compiled C lexer of a grammar what it does in each
 // lex state at the end of input and on an ill-formed byte (lookahead -1), and
-// compares the answers with the exact-lexer record (internal/lexexact).
+// compares the answers with what internal/lexexact reads from the same parser.c.
+// It also compares the lexer table of the shipped blob with C.
 //
 // How C is asked without parsing: the grammar's parser.c is compiled
 // unchanged, next to a copy of the grammar's own tree_sitter/parser.h in which
@@ -17,9 +18,6 @@ package cgoharness
 //	LEXPROBE_FULL=1              also ask C about all 1,114,112 code points of every state
 //	LEXPROBE_MUTATE=eof:44       alter one entry of the main record before comparing:
 //	                             eof:<state> or invalid:<state>; the test must then fail
-//	LEXPROBE_MUTATE=blobhash     zero bytes 8 to 39 of the committed record (its blob identity) before
-//	                             it is decoded; the test must then fail
-//	LEXPROBE_REQUIRE_RECORD=1    a grammar without a registered record fails (cohort runs)
 //	LEXPROBE_SRC_OVERRIDE=dir    use dir/<language>-*/src/parser.c (with its tree_sitter folder) instead of
 //	                             the pinned checkout, for a grammar whose patch needs tools the
 //	                             container lacks; the folder is made with the pinned generator
@@ -32,7 +30,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -117,8 +114,7 @@ func lexProbeSource(t *testing.T, name string) (srcDir, parserPath string) {
 	}
 	// This probe reads the lexer only. It uses the committed (and, where a patch
 	// applies, patched) parser.c as it is: the ABI check of the parser runtime,
-	// which would regenerate a parser.c of an old ABI, does not apply here, and
-	// a regenerated file would have another hash than the one in the record.
+	// which would regenerate a parser.c of an old ABI, does not apply here.
 	srcDir = filepath.Join(repoDir, entry.Subdir)
 	parserPath = filepath.Join(srcDir, "parser.c")
 	if _, err := os.Stat(parserPath); err == nil {
@@ -249,50 +245,12 @@ func lexProbeLanguage(t *testing.T, name string) bool {
 		t.Fatalf("%s: build: %v", name, err)
 	}
 
-	// A committed record, if the blob has one, must equal a fresh extraction.
 	entry := grammars.DetectLanguageByName(name)
 	if entry == nil {
 		t.Fatalf("unknown language %s", name)
 	}
 	lang := entry.Language()
-	committed := "none"
-	// The hash that the runtime reports for this grammar's blob is the key of
-	// the registration and must be the one the record names.
-	blobSHA, haveSHA := lang.GrammarBlobSHA256()
-	if !haveSHA {
-		t.Errorf("%s: the language reports no blob hash", name)
-		return false
-	}
-	mutate := os.Getenv("LEXPROBE_MUTATE")
-	if enc, ok := lexexact.Lookup(blobSHA); ok {
-		if mutate == "blobhash" {
-			enc = append([]byte(nil), enc...)
-			for i := 8; i < 40 && i < len(enc); i++ {
-				enc[i] = 0
-			}
-		}
-		old, err := lexexact.Decode(enc)
-		if err != nil {
-			t.Fatalf("%s: committed record: %v", name, err)
-		}
-		if old.BlobSHA256 != blobSHA {
-			t.Errorf("%s: the committed record names blob %x, the language reports %x", name, old.BlobSHA256, blobSHA)
-			return false
-		}
-		if old.SourceSHA256 != rec.SourceSHA256 || !reflect.DeepEqual(old.Main, rec.Main) || !reflect.DeepEqual(old.Keyword, rec.Keyword) {
-			t.Errorf("%s: the committed record differs from a fresh extraction of the oracle's parser.c", name)
-			return false
-		}
-		committed = "equal"
-	} else if os.Getenv("LEXPROBE_REQUIRE_RECORD") != "" {
-		t.Errorf("%s: no record is registered under blob hash %x", name, blobSHA)
-		return false
-	}
-	if mutate == "blobhash" && committed == "none" {
-		t.Errorf("%s: LEXPROBE_MUTATE=blobhash needs a committed record", name)
-		return false
-	}
-	if spec := mutate; spec != "" && spec != "blobhash" {
+	if spec := os.Getenv("LEXPROBE_MUTATE"); spec != "" {
 		lexProbeMutate(t, rec, spec)
 	}
 
@@ -350,22 +308,14 @@ func lexProbeLanguage(t *testing.T, name string) bool {
 			differ("%s: %d valid-code-point answers of the shipped blob differ from C", f.name, d)
 		}
 	}
-	fmt.Printf("CCLEXPROBE language=%s main_states=%d keyword_states=%d record_bytes=%d committed_record=%s ok=%v\n",
-		name, len(rec.Main.Accept), len(rec.Keyword.Accept), lexProbeRecordBytes(rec), committed, ok)
+	fmt.Printf("CCLEXPROBE language=%s main_states=%d keyword_states=%d ok=%v\n",
+		name, len(rec.Main.Accept), len(rec.Keyword.Accept), ok)
 	if checked == 0 {
 		t.Errorf("%s: nothing was compared", name)
 		ok = false
 	}
 	ccoreCount("TestLexProbe", name, checked)
 	return ok
-}
-
-func lexProbeRecordBytes(rec *lexexact.Tables) int {
-	b, err := rec.Encode()
-	if err != nil {
-		return -1
-	}
-	return len(b)
 }
 
 func stepText(v uint32) string {
