@@ -91,7 +91,8 @@ numbers.
 - Correctness gate: focused package tests in Docker
   (`run_parity_in_docker.sh`), scoped with `-run`, plus the cgo parity suites:
   `TestParityFreshParse`, `TestParityIncrementalParse`,
-  `TestParityHasNoErrors`, `TestParityIssue3Repros`, `TestParityGLRCanaryGo`,
+  `TestParityEditSession`, `TestParityHasNoErrors`, `TestParityIssue3Repros`,
+  `TestParityGLRCanaryGo`,
   `TestParityGLRCanarySet`, `TestParityGLRCapPressureTopLanguages`,
   `TestParityHighlight`, and `TestParityScalaRealWorldCorpus`.
 - Perf gate: use `scripts/run_randomized_benchmarks.sh` for before-and-after

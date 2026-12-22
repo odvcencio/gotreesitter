@@ -227,8 +227,9 @@ critical path:
   skipped on native builds.
 - The exhaustive selector step "CGo Structural Parity Exhaustive
   (Incremental + GLR)" now PASS-witnesses every name in its selector:
-  `TestParityIncrementalParse`, `TestParityGLRCanaryGo`,
-  `TestParityGLRCanarySet`, `TestParityGLRCapPressureTopLanguages`,
+  `TestParityIncrementalParse`, `TestParityEditSession`,
+  `TestParityGLRCanaryGo`, `TestParityGLRCanarySet`,
+  `TestParityGLRCapPressureTopLanguages`,
   `TestParityGateCoverageRatchet`, `TestParityGateRequiredModeRatchet`,
   `TestIssue454DiffIncrementalLockedC`, and
   `TestGraduatedCHandlesIssue454Edits`.
