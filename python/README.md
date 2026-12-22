@@ -15,9 +15,9 @@ uvx gotreesitter outline main.go
 ```
 
 The wheels are not published to PyPI yet. Until they are, build them with
-`python3 python/pack_wheels.py 1.0.0-rc.3 python/dist/1.0.0rc3 --local`
+`python3 python/pack_wheels.py 1.0.0-rc.4 python/dist/1.0.0rc4 --local`
 (below) and install the wheel for your platform from that directory, for
-example `pip install python/dist/1.0.0rc3/gotreesitter-1.0.0rc3-py3-none-<platform>.whl`
+example `pip install python/dist/1.0.0rc4/gotreesitter-1.0.0rc4-py3-none-<platform>.whl`
 with `<platform>` replaced by your platform tag.
 
 ## Quick start (persistent worker)
@@ -54,7 +54,7 @@ subsequent calls start cleanly on a fresh process.
 ## Build platform wheels locally
 
 ```sh
-python3 python/pack_wheels.py 1.0.0-rc.3 python/dist/1.0.0rc3 --local
+python3 python/pack_wheels.py 1.0.0-rc.4 python/dist/1.0.0rc4 --local
 ```
 
 This cross-compiles all 6 `CGO_ENABLED=0` Go binaries with

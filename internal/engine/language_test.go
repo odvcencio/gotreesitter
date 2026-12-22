@@ -836,3 +836,112 @@ func (b *atomicInt) get() int {
 	defer b.mu.Unlock()
 	return b.v
 }
+
+func TestLanguageCacheLoadOrStore(t *testing.T) {
+	type keyA struct{}
+	type keyB struct{}
+
+	// Nil language safety.
+	if v, ok := LanguageCacheLoad(nil, keyA{}); ok || v != nil {
+		t.Fatalf("LanguageCacheLoad(nil) = (%v, %v), want (nil, false)", v, ok)
+	}
+	if v, loaded := LanguageCacheLoadOrStore(nil, keyA{}, "v"); loaded || v != "v" {
+		t.Fatalf("LanguageCacheLoadOrStore(nil) = (%v, %v), want (\"v\", false)", v, loaded)
+	}
+
+	langA := NewLanguage(&LanguageFields{LanguageName: "cache_a"})
+	langB := NewLanguage(&LanguageFields{LanguageName: "cache_b"})
+
+	if v, ok := LanguageCacheLoad(langA, keyA{}); ok || v != nil {
+		t.Fatalf("initial Load = (%v, %v), want (nil, false)", v, ok)
+	}
+	val1 := new(int)
+	*val1 = 1
+	got, loaded := LanguageCacheLoadOrStore(langA, keyA{}, val1)
+	if loaded || got != val1 {
+		t.Fatalf("first LoadOrStore = (%p, %v), want (%p, false)", got, loaded, val1)
+	}
+	if got, ok := LanguageCacheLoad(langA, keyA{}); !ok || got != val1 {
+		t.Fatalf("Load after store = (%p, %v), want (%p, true)", got, ok, val1)
+	}
+
+	// First writer wins on duplicate key.
+	val2 := new(int)
+	*val2 = 2
+	got, loaded = LanguageCacheLoadOrStore(langA, keyA{}, val2)
+	if !loaded || got != val1 {
+		t.Fatalf("duplicate LoadOrStore = (%p, %v), want (%p, true)", got, loaded, val1)
+	}
+
+	// Distinct key on same Language.
+	valB := new(int)
+	*valB = 3
+	if got, loaded := LanguageCacheLoadOrStore(langA, keyB{}, valB); loaded || got != valB {
+		t.Fatalf("second key LoadOrStore = (%p, %v), want (%p, false)", got, loaded, valB)
+	}
+	if got, ok := LanguageCacheLoad(langA, keyA{}); !ok || got != val1 {
+		t.Fatalf("keyA disturbed after storing keyB = (%p, %v)", got, ok)
+	}
+	if got, ok := LanguageCacheLoad(langA, keyB{}); !ok || got != valB {
+		t.Fatalf("keyB missing after store = (%p, %v)", got, ok)
+	}
+
+	// Isolation across Languages.
+	if got, ok := LanguageCacheLoad(langB, keyA{}); ok || got != nil {
+		t.Fatalf("langB saw langA entry = (%v, %v), want (nil, false)", got, ok)
+	}
+
+	// Concurrent LoadOrStore shares a single winning entry.
+	langC := NewLanguage(&LanguageFields{LanguageName: "cache_c"})
+	const workers = 16
+	results := make([]*int, workers)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			cand := new(int)
+			*cand = i
+			actual, _ := LanguageCacheLoadOrStore(langC, keyA{}, cand)
+			results[i] = actual.(*int)
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	for i := 1; i < workers; i++ {
+		if results[i] != results[0] {
+			t.Fatalf("concurrent LoadOrStore returned distinct values at %d: %p != %p", i, results[i], results[0])
+		}
+	}
+
+	// Unreachable Language and its cached entry are collected.
+	done := make(chan struct{})
+	makeLanguageCacheLifetimeSentinel(done)
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	for {
+		runtime.GC()
+		select {
+		case <-done:
+			return
+		case <-deadline.C:
+			t.Fatal("cached entry retained temporary Language past GC")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+//go:noinline
+func makeLanguageCacheLifetimeSentinel(done chan<- struct{}) {
+	type sentinelKey struct{}
+	backing := new([16]SymbolMetadata)
+	runtime.SetFinalizer(backing, func(*[16]SymbolMetadata) { close(done) })
+	lang := NewLanguage(&LanguageFields{
+		LanguageName:   "cache_sentinel",
+		SymbolMetadata: backing[:],
+	})
+	_, _ = LanguageCacheLoadOrStore(lang, sentinelKey{}, map[string]Symbol{"a": 1})
+	runtime.KeepAlive(lang)
+}

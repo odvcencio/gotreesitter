@@ -60,6 +60,8 @@ var engineInternalExports = map[string]bool{
 	"FirstDescendantTextCore":            true,
 	"HasCoreTreeDirectCheck":             true,
 	"HostExternalScanner":                true,
+	"LanguageCacheLoad":                  true,
+	"LanguageCacheLoadOrStore":           true,
 	"LanguageFields":                     true,
 	"LanguageHost":                       true,
 	"LastDescendantByTypeCore":           true,

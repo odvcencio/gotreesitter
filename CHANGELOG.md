@@ -22,6 +22,10 @@ versioning.
 - A highlight query after an edit takes 20 to 39% less time (median 27%) and 13 to 41% less memory on the ten files measured. `Highlighter.HighlightTree` takes 18 to 36% less time on the same files (median 23%). A pattern that looks at one node only, such as `(identifier) @variable`, no longer keeps a match state, and the query looks up the position of such a node without a copy. A `Node` takes 64 bytes instead of 80.
 - `InjectionParser.ParseIncremental` needs memory in proportion to the depth of nested injections, and no longer to its square. At a depth of 200 it allocates 0.96 MB instead of 5.1 MB.
 
+### Fixed
+
+- Token-source lexer tables for `c`, `cpp`, `java`, `go`, `lua`, and `generic` are now cached on each `*Language` instead of in process-global `sync.Map`s, so `PurgeEmbeddedLanguageCache()`, `UnloadEmbeddedLanguage()`, size-limit eviction, and idle-TTL eviction release them cleanly instead of leaking ~3.7 MiB (C), ~18.5 MiB (C++), or ~2.2 MiB (Java) per reload cycle.
+
 ## [1.0.0-rc.4] - 2026-12-22
 
 ### Highlights

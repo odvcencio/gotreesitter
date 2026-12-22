@@ -5,10 +5,10 @@ A command-line tool for the gotreesitter parser. It is pure Go, so it needs no C
 ## Install
 
 ```
-go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@main
+go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@v1.0.0-rc.4
 ```
 
-`@latest` installs v0.59.0, which lacks `serve`, `-blob`, `query -batch`, `grep -json` and directory arguments to `grep`. Use `@main` until a release contains them (first planned: v1.0.0-rc.3). The binary embeds all grammars. Build with `-tags 'grammar_subset grammar_subset_go'` (or another grammar tag set) to embed fewer grammars and shrink it; `binsize_test.go` guards this.
+`@latest` installs v0.59.0, which lacks `serve`, `-blob`, `query -batch`, `grep -json` and directory arguments to `grep`. They are in v1.0.0-rc.3 and newer, so name the version as above. The binary embeds all grammars. Build with `-tags 'grammar_subset grammar_subset_go'` (or another grammar tag set) to embed fewer grammars and shrink it; `binsize_test.go` guards this.
 
 ## Commands
 

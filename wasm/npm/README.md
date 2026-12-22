@@ -6,7 +6,7 @@ workers) with matching `wasm_exec.js` and TypeScript definitions. Load only the
 `@m31labs/gotreesitter-grammars` (`blobs/<name>.bin`, built with
 `--with-grammars`) or from `grammars/grammar_blobs/` in this repository.
 Neither package is published to npm yet; build them with
-`node wasm/npm/pack.mjs 1.0.0-rc.3 wasm/npm/dist/1.0.0-rc.3 --with-grammars`
+`node wasm/npm/pack.mjs 1.0.0-rc.4 wasm/npm/dist/1.0.0-rc.4 --with-grammars`
 (below).
 
 ## Usage
@@ -31,6 +31,6 @@ ts.close('main.go');
 ## Build & smoke test locally
 
 ```sh
-node wasm/npm/pack.mjs 1.0.0-rc.3 wasm/npm/dist/1.0.0-rc.3 --with-grammars
+node wasm/npm/pack.mjs 1.0.0-rc.4 wasm/npm/dist/1.0.0-rc.4 --with-grammars
 node wasm/npm/smoke.mjs
 ```

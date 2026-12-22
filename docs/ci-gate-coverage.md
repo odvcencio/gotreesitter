@@ -389,6 +389,8 @@ that compare query results with pinned C:
 | `TestParityQueryNextCaptureOrder` | The public `NextCapture` stream equals pinned C's `ts_query_cursor_next_capture` stream, unsorted, on 11 cases. |
 | `TestParityQueryPointRangeEmptyNodeBoundaries` | Capture streams and match sets at empty-node range boundaries equal pinned C. |
 | `TestParityQuerySemantics` | The 107 query-semantics cases (104 agree, 3 known differences skip). |
+| `TestParityQueryExactKeywordStringPatterns`, `TestParityQueryExactAlternationResults`, `TestParityQueryExactJavaScriptEcosystemPatterns`, `TestParityQueryExactMissing`, `TestParityQueryQuoteLedSiblings` | The captures of single patterns equal pinned C: quoted tokens, alternations, `MISSING`, anchored siblings. |
+| `TestQueryEngineParityCorpus1`, `TestQueryEngineParityKnownDifferences`, `TestQueryEngineParitySchemeHighlight`, `TestQueryEngineParityLimits`, `TestQueryEngineParityFieldConstraints` | The matches of the query engine equal pinned C in order, with match limits, ranges and field constraints. |
 
 These tests add four grammars to the smoke step: json, hare, luau and squirrel.
 
@@ -396,5 +398,6 @@ These tests add four grammars to the smoke step: json, hare, luau and squirrel.
 (`roottest/query`) run in the `query` race lane: in `packages_no_race`
 (light tier) and in `race_packages` (heavy tier).
 
-Still run by no job: the `TestParityQueryExact*` tests
-(`cgo_harness/parity_query_exact_test.go`, `parity_query_top50_test.go`).
+`TestParityQueryExactTop50Generated` needs the C grammars of the top 50
+languages. It runs in the highlight step of `parity-cgo-exhaustive`, which
+builds all grammars.

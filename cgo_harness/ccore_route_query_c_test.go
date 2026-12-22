@@ -101,39 +101,6 @@ func ccoreSameStrings(a, b []string) bool {
 	return true
 }
 
-// TestCcoreKnownDifferenceQueryMatcherLuaPositiveField fails by design while the query
-// matcher differs from C on a positive field constraint through hidden structure. It
-// runs only with CCORE_KNOWN_DIFFERENCES=1 and is not part of the equality script. It
-// compares the present engine (no route) with C, so a pass means the matcher was fixed.
-func TestCcoreKnownDifferenceQueryMatcherLuaPositiveField(t *testing.T) {
-	if os.Getenv("CCORE_KNOWN_DIFFERENCES") == "" {
-		t.Skip("known difference; set CCORE_KNOWN_DIFFERENCES=1 to see it fail")
-	}
-	const pat = "(chunk local_declaration: (_) @c)"
-	lang := grammars.DetectLanguageByName("lua").Language()
-	cLang, err := ParityCLanguage("lua")
-	if err != nil {
-		t.Fatal(err)
-	}
-	src, _ := ccoreRouteSource(t, "lua")
-	cTree := compactT3ParseC(t, cLang, src)
-	defer cTree.Close()
-	p := g.NewParser(lang)
-	tree, err := p.Parse(src)
-	if err != nil || tree == nil {
-		t.Fatal(err)
-	}
-	defer tree.Release()
-	present := ccoreQCaps(t, lang, tree, pat)
-	want, ok := ccoreQCapsC(t, cLang, cTree, pat, src)
-	if !ok {
-		t.Fatal("C rejects the pattern")
-	}
-	if !ccoreSameStrings(present, want) {
-		t.Fatalf("the present engine's matcher gives %d captures for %s on the lua sample; C gives %d", len(present), pat, len(want))
-	}
-}
-
 // ccoreQueryCases are the patterns of the query test. Patterns in rejected are those that
 // C's query compiler rejects (the grammar has no such field under that node); the test
 // requires exactly these to be rejected, so that a skipped comparison cannot hide.

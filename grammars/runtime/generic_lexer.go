@@ -5,9 +5,9 @@ package grammarruntime
 import (
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // GenericTokenSource is a best-effort scanner that maps source text to
@@ -77,7 +77,7 @@ type genericLexerTables struct {
 	maxLiteralLen  int
 }
 
-var genericLexerTablesCache sync.Map // map[*gotreesitter.Language]*genericLexerTables
+type genericLexerTablesKey struct{}
 
 // NewGenericTokenSource creates a best-effort generic token source.
 func NewGenericTokenSource(src []byte, lang *gotreesitter.Language) (*GenericTokenSource, error) {
@@ -203,7 +203,7 @@ func (ts *GenericTokenSource) SkipToByte(offset uint32) gotreesitter.Token {
 }
 
 func (ts *GenericTokenSource) buildSymbolTables() {
-	if cached, ok := genericLexerTablesCache.Load(ts.lang); ok {
+	if cached, ok := engine.LanguageCacheLoad(ts.lang, genericLexerTablesKey{}); ok {
 		ts.applyLexerTables(cached.(*genericLexerTables))
 		return
 	}
@@ -320,7 +320,7 @@ func (ts *GenericTokenSource) buildSymbolTables() {
 		literalSymbols: literalSymbols,
 		maxLiteralLen:  maxLiteralLen,
 	}
-	if actual, loaded := genericLexerTablesCache.LoadOrStore(ts.lang, tables); loaded {
+	if actual, loaded := engine.LanguageCacheLoadOrStore(ts.lang, genericLexerTablesKey{}, tables); loaded {
 		ts.applyLexerTables(actual.(*genericLexerTables))
 		return
 	}
