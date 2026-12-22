@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gotreesitter"
-version = "1.0.0rc3"
+version = "1.0.0rc4"
 description = "Parse, query, highlight, tag, outline, and rewrite source code across 200+ languages with gotreesitter"
 readme = "README.md"
 license = { text = "MIT" }

@@ -10,7 +10,7 @@ Because a `gotreesitter_no_copyleft` binary registers 202 permissive grammars (i
 ## Usage
 
 Requires a `gotreesitter` executable at **`v1.0.0-rc.3` or newer**
-(`go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@v1.0.0-rc.3`);
+(`go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@v1.0.0-rc.4`);
 released CLIs up to `v1.0.0-rc.2` have no `serve` or `query -batch`. The crate
 is not published to crates.io yet; use the path dependency below.
 

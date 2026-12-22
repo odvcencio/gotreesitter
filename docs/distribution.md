@@ -19,16 +19,16 @@ your runtime.
 | **Browser / Edge JS** | `@m31labs/gotreesitter-wasm` (`wasm/npm/`) | External `.bin` blobs loaded on demand | Yes |
 | **Sandboxed WASI hosts** | `gotreesitter_<ver>_wasip1_wasm.tar.gz` (`GOOS=wasip1 GOARCH=wasm`) | 202 permissive grammars (Wasmtime, Wazero, Chicory/JVM, Ruby, .NET) | Yes |
 
-The npm, PyPI, Rust, WASM, WASI, Homebrew, Scoop, installer and GitHub Action
-channels in this table are not published yet:
-`.github/workflows/package-artifacts.yml` builds the npm tarballs and Python
-wheels but keeps them as workflow artifacts, CI builds
-`@m31labs/gotreesitter-wasm` only inside `node wasm/npm/smoke.mjs` and
+Releases from v1.0.0-rc.3 on have the CLI and WASI archives attached. The
+installers and the GitHub Action download them. The Nix flake and the
+`Dockerfile` build from source and need no release.
+
+The npm, PyPI, Rust and browser WASM packages are in no registry yet, and there
+is no Homebrew tap or Scoop bucket. `.github/workflows/package-artifacts.yml`
+builds the npm tarballs and Python wheels but keeps them as workflow artifacts,
+CI builds `@m31labs/gotreesitter-wasm` only inside `node wasm/npm/smoke.mjs` and
 discards it, and the Rust crate sets `publish = false`, so use a path or git
-dependency for Rust. The Nix flake and the `Dockerfile` build from source and
-need no release. Until a release attaches CLI archives, build the CLI from
-source or install it with
-`go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@main`.
+dependency for Rust.
 
 ## Go
 
@@ -47,21 +47,19 @@ source or install it with
 
 ## CLI, Installers, Containers & CI
 
-The one-line installers and the GitHub Action are not published yet, because
-no release has CLI archives attached. Use the Go install command below or
-build from source until a release attaches archives; the installer and action
-commands below set an explicit version and work only after archives are
-attached.
+Name the version in each of these commands. Without one, the installers and the
+GitHub Action take GitHub's latest release, which leaves out prereleases. That is
+v0.59.0, and it has no archives.
 
-- **Go toolchain:** `go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@main` (see [cmd/gotreesitter/README.md](../cmd/gotreesitter/README.md); `@latest` is v0.59.0, which has no `serve`).
-- **Manual download:** a manual run of `.github/workflows/package-artifacts.yml` with `upload_release: true` attaches per-platform `.tar.gz` and `.zip` archives, `SHA256SUMS`, `gotreesitter.rb`, and `gotreesitter.json` to a release. No release has archives attached yet.
-- **Linux / macOS one-line installer** (verifies `SHA256SUMS`): the installers download the archive attached to a release, and GitHub's latest release excludes prereleases, so set the version explicitly. Replace `vX.Y.Z` with a release tag that has archives attached:
+- **Go toolchain:** `go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@v1.0.0-rc.4` (see [cmd/gotreesitter/README.md](../cmd/gotreesitter/README.md); `@latest` is v0.59.0, which has no `serve`).
+- **Manual download:** the [release page](https://github.com/odvcencio/gotreesitter/releases/tag/v1.0.0-rc.4) has a `.tar.gz` or `.zip` archive for each platform and their `SHA256SUMS`.
+- **Linux / macOS one-line installer** (verifies `SHA256SUMS`, installs to `~/.local/bin` or to `GOTREESITTER_INSTALL_DIR`):
   ```sh
-  curl -fsSL https://raw.githubusercontent.com/odvcencio/gotreesitter/main/scripts/install.sh | GOTREESITTER_VERSION=vX.Y.Z sh
+  curl -fsSL https://raw.githubusercontent.com/odvcencio/gotreesitter/main/scripts/install.sh | GOTREESITTER_VERSION=v1.0.0-rc.4 sh
   ```
 - **Windows PowerShell installer** (verifies `SHA256SUMS`):
   ```powershell
-  $env:GOTREESITTER_VERSION = "vX.Y.Z"; irm https://raw.githubusercontent.com/odvcencio/gotreesitter/main/scripts/install.ps1 | iex
+  $env:GOTREESITTER_VERSION = "v1.0.0-rc.4"; irm https://raw.githubusercontent.com/odvcencio/gotreesitter/main/scripts/install.ps1 | iex
   ```
 - **Nix flake:**
   ```sh
@@ -72,13 +70,13 @@ attached.
   docker build -t gotreesitter .
   docker run --rm -i gotreesitter parse -l go - < main.go
   ```
-- **GitHub Actions:** use `@main` with an explicit version, because no `v1` ref exists:
+- **GitHub Actions:** use `@main`, because no `v1` ref exists:
   ```yaml
   - uses: odvcencio/gotreesitter/.github/actions/setup-gotreesitter@main
     with:
-      version: vX.Y.Z   # a release tag that has CLI archives attached
+      version: v1.0.0-rc.4
   ```
-- **Homebrew / Scoop:** `scripts/pack_release_assets.mjs` writes a Homebrew formula (`gotreesitter.rb`) and a Scoop manifest (`gotreesitter.json`). Run `package-artifacts.yml` by hand with `upload_release: true` to attach them to a release; a release created by `release.yml` does not start that workflow. No tap or bucket publishes them yet; use the Go install command above or build from source.
+- **Homebrew / Scoop:** each release has a Homebrew formula (`gotreesitter.rb`) and a Scoop manifest (`gotreesitter.json`) attached. No tap or bucket publishes them yet.
 
 ## Polyglot SDKs (Node, Python, Rust, and any other language)
 

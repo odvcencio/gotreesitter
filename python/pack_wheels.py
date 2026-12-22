@@ -7,8 +7,8 @@ Each wheel bundles a static gotreesitter CLI binary built with
 platform wheels (Linux glibc/musl x64+arm64, macOS arm64+x64, Windows x64+arm64).
 
 Usage:
-    python3 python/pack_wheels.py 1.0.0rc3 python/dist/1.0.0rc3 --local
-    python3 python/pack_wheels.py 1.0.0rc3 python/dist/1.0.0rc3 --local --targets manylinux_x64
+    python3 python/pack_wheels.py 1.0.0rc4 python/dist/1.0.0rc4 --local
+    python3 python/pack_wheels.py 1.0.0rc4 python/dist/1.0.0rc4 --local --targets manylinux_x64
 """
 
 from __future__ import annotations
