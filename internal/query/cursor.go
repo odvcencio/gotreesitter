@@ -6,10 +6,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
-const (
-	captureListNone           uint32 = math.MaxUint32 // CAPTURE_LIST_NONE (C/query.c:357)
-	workPerQueryCallbackCheck uint32 = 1000           // WORK_PER_QUERY_CALLBACK_CHECK (C/query.c:362)
-)
+const captureListNone uint32 = math.MaxUint32 // CAPTURE_LIST_NONE (C/query.c:357)
 
 var pointMax = Point{Row: math.MaxUint32, Column: math.MaxUint32}
 
@@ -77,33 +74,6 @@ type NodeCapture = GenericCapture[NodeRef]
 // NodeMatch is one finished or streaming match returned by Cursor
 // (C TSQueryMatch).
 type NodeMatch = GenericMatch[NodeRef]
-
-// Counters records deterministic execution counters for one Cursor.Exec run.
-type Counters struct {
-	NodesEntered          uint64
-	StatesCreated         uint64
-	StatesSplit           uint64
-	StatesDroppedNoMatch  uint64
-	StatesDroppedLeave    uint64
-	StatesDroppedShorter  uint64
-	StatesDroppedDead     uint64
-	StatesDroppedLimit    uint64
-	FinishesDeferred      uint64
-	PeakLiveStates        uint64
-	CaptureListsAllocated uint64
-	MatchesFinished       uint64
-}
-
-// CursorState is passed to CursorOptions.ProgressCallback (C TSQueryCursorState).
-type CursorState struct {
-	CurrentByteOffset uint32
-}
-
-// CursorOptions configures progress callbacks for ExecWithOptions
-// (C TSQueryCursorOptions).
-type CursorOptions struct {
-	ProgressCallback func(CursorState) bool
-}
 
 // queryState is C QueryState (C/query.c:206-219).
 // consumedCaptureCount is deliberately uint32 rather than C's 12-bit
@@ -215,7 +185,7 @@ func (p *captureListPool[N]) isEmpty() bool {
 }
 
 // acquire is C capture_list_pool_acquire (C/query.c:488-506).
-func (p *captureListPool[N]) acquire(allocated *uint64) uint32 {
+func (p *captureListPool[N]) acquire() uint32 {
 	if n := len(p.freeIDStack); n > 0 {
 		id := p.freeIDStack[n-1]
 		p.freeIDStack = p.freeIDStack[:n-1]
@@ -231,7 +201,6 @@ func (p *captureListPool[N]) acquire(allocated *uint64) uint32 {
 	p.lists = append(p.lists, make([]GenericCapture[N], 0, 4))
 	p.nextSerial++
 	p.slots = append(p.slots, captureListSlot{active: true, serial: p.nextSerial})
-	*allocated++
 	return i
 }
 
@@ -270,9 +239,7 @@ type GenericCursor[N comparable, TC TreeCursor[N]] struct {
 	containingRange        NodeRange
 	nextStateID            uint32
 	nextFinishedStateID    uint32
-	progressCallback       func(CursorState) bool
 	armPredFilter          func(armPredID uint16, captures []GenericCapture[N]) bool
-	workCount              uint32
 	workBudget             uint64
 	workUsed               uint64
 	attemptWorkBudget      uint64
@@ -282,7 +249,6 @@ type GenericCursor[N comparable, TC TreeCursor[N]] struct {
 	ascending              bool
 	halted                 bool
 	didExceedMatchLimit    bool
-	counters               Counters
 
 	// The fields below have no C counterpart. They say what a node cannot change, so
 	// that the loop does not work it out again.
@@ -295,9 +261,8 @@ type GenericCursor[N comparable, TC TreeCursor[N]] struct {
 	ranged                 bool
 	nodeRange, parentRange NodeRange
 	// unsettled is set when the states changed since settleStates last left them as
-	// they were. deferred is how many finishes it deferred then.
+	// they were.
 	unsettled bool
-	deferred  uint64
 	// deepest is a depth that no state waits below: leaving a node at that depth, or
 	// deeper, cannot end a state.
 	deepest uint32
@@ -353,12 +318,6 @@ func (c *Cursor) Exec(q *Query, reader ccore.NodeReader, node ccore.Node) {
 	c.GenericCursor.Exec(q, &c.tc, node.Null())
 }
 
-// ExecWithOptions is C ts_query_cursor_exec_with_options (C/query.c:3530-3543).
-func (c *Cursor) ExecWithOptions(q *Query, reader ccore.NodeReader, node ccore.Node, opts CursorOptions) {
-	c.Exec(q, reader, node)
-	c.progressCallback = opts.ProgressCallback
-}
-
 const (
 	// Keep retention cutoffs on par with coreFactWalk (~256-416 KiB) so normal
 	// files (e.g. a 500-function Go source) reuse scratch with zero churn while
@@ -379,11 +338,9 @@ func (c *Cursor) ClearTree() {
 		return
 	}
 	c.query = nil
-	c.progressCallback = nil
 	c.armPredFilter = nil
 	c.workBudget = 0
 	c.workUsed = 0
-	c.workCount = 0
 	c.attemptWorkBudget = 0
 	if cap(c.patternAttemptWork) > cursorMaxRetainedPatterns {
 		c.patternAttemptWork = nil
@@ -423,9 +380,6 @@ func (c *Cursor) ClearTree() {
 // belongs to the caller: it stays with the node until the next Exec. The pointer is
 // good until the next call that a NodeRef does not outlive.
 func (c *Cursor) Kept(n NodeRef) *ccore.Kept { return c.tc.walk.Kept(uint32(n)) }
-
-// Counters returns deterministic counters for the most recent Exec run.
-func (c *GenericCursor[N, TC]) Counters() Counters { return c.counters }
 
 // DidExceedMatchLimit is C ts_query_cursor_did_exceed_match_limit (C/query.c:3463).
 func (c *GenericCursor[N, TC]) DidExceedMatchLimit() bool { return c.didExceedMatchLimit }
@@ -620,27 +574,18 @@ func (c *GenericCursor[N, TC]) Exec(q *Query, tc TC, empty bool) {
 	c.halted = q == nil || empty
 	c.query = q
 	c.didExceedMatchLimit = false
-	c.workCount = 0
 	c.workUsed = 0
 	c.initPatternAttemptBuffers()
-	c.progressCallback = nil
 	c.armPredFilter = nil
-	c.counters = Counters{}
 	c.hasStatus = false
 	c.ranged = false
 	c.updateRanged()
-	c.unsettled, c.deferred, c.deepest = true, 0, 0
+	c.unsettled, c.deepest = true, 0
 	c.captured, c.forgetAt = 0, cursorMinCapturesToForget
 	c.node = NodeView{}
 	if !c.halted {
 		tc.Start(&c.node)
 	}
-}
-
-// ExecWithOptions is C ts_query_cursor_exec_with_options (C/query.c:3530-3543).
-func (c *GenericCursor[N, TC]) ExecWithOptions(q *Query, tc TC, empty bool, opts CursorOptions) {
-	c.Exec(q, tc, empty)
-	c.progressCallback = opts.ProgressCallback
 }
 
 /********************
@@ -735,7 +680,6 @@ func (c *GenericCursor[N, TC]) pushFinishedState(state queryState) {
 	state.heapInsertOrder = c.nextFinishedStateID
 	c.nextFinishedStateID++
 	c.finishedStates = append(c.finishedStates, state)
-	c.counters.MatchesFinished++
 }
 
 // heapifyFinishedStates is C ts_query_cursor__heapify_finished_states (C/query.c:639-648).
@@ -956,16 +900,12 @@ func (c *GenericCursor[N, TC]) addState(pattern *patternEntry) {
 	}
 	c.unsettled = true
 	c.onPatternStateAdded(pattern.patternIndex)
-	c.counters.StatesCreated++
-	if uint64(len(c.states)) > c.counters.PeakLiveStates {
-		c.counters.PeakLiveStates = uint64(len(c.states))
-	}
 }
 
 // prepareToCapture is C ts_query_cursor__prepare_to_capture (C/query.c:3848-3893).
 func (c *GenericCursor[N, TC]) prepareToCapture(state *queryState, stateIndexToPreserve uint32) (uint32, bool) {
 	if state.captureListID == captureListNone {
-		state.captureListID = c.pool.acquire(&c.counters.CaptureListsAllocated)
+		state.captureListID = c.pool.acquire()
 		if state.captureListID == captureListNone {
 			c.didExceedMatchLimit = true
 			stateIdx, _, _, _, found := c.firstInProgressCapture(false)
@@ -974,7 +914,6 @@ func (c *GenericCursor[N, TC]) prepareToCapture(state *queryState, stateIndexToP
 				state.captureListID = other.captureListID
 				other.captureListID = captureListNone
 				other.dead = true
-				c.counters.StatesDroppedLimit++
 				c.pool.nextSerial++
 				c.pool.slots[state.captureListID].serial = c.pool.nextSerial
 				c.pool.lists[state.captureListID] = c.pool.lists[state.captureListID][:0]
@@ -1062,10 +1001,6 @@ func (c *GenericCursor[N, TC]) copyState(stateIdx int) bool {
 	c.states[stateIdx+1] = copied
 	c.unsettled = true
 	c.onPatternStateAdded(state.patternIndex)
-	c.counters.StatesSplit++
-	if uint64(len(c.states)) > c.counters.PeakLiveStates {
-		c.counters.PeakLiveStates = uint64(len(c.states))
-	}
 	return true
 }
 
@@ -1106,48 +1041,22 @@ func (c *GenericCursor[N, TC]) shouldDescend(nodeIntersectsRange bool) bool {
 }
 
 // advance is C ts_query_cursor__advance (C/query.c:4033-4650).
-func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) bool {
-	didMatch := false
-	for {
-		if c.halted {
-			for _, state := range c.states {
-				c.onPatternStateRemoved(state.patternIndex)
-				c.pool.release(state.captureListID)
-			}
-			c.states = c.states[:0]
-		}
-		if didMatch || c.halted {
-			return didMatch
-		}
-		if !c.chargeStep() {
-			continue
-		}
+func (c *GenericCursor[N, TC]) advance(stopOnDefiniteStep bool) (didMatch bool) {
+	for !didMatch && !c.halted && c.chargeWork(uint64(len(c.states))) {
 		if c.ascending {
 			didMatch = c.leaveNode()
 		} else {
 			didMatch = c.enterNode(stopOnDefiniteStep)
 		}
 	}
-}
-
-// chargeStep counts one step of advance against the work budget, and calls the
-// progress callback from time to time (C/query.c:4051-4065). It reports whether to
-// take the step.
-func (c *GenericCursor[N, TC]) chargeStep() bool {
-	liveStates := uint32(len(c.states))
-	if liveStates > 0 && !c.chargeWork(uint64(liveStates)) {
-		return false
+	if c.halted {
+		for _, state := range c.states {
+			c.onPatternStateRemoved(state.patternIndex)
+			c.pool.release(state.captureListID)
+		}
+		c.states = c.states[:0]
 	}
-	c.workCount += 1 + liveStates
-	if c.workCount < workPerQueryCallbackCheck {
-		return true
-	}
-	c.workCount = 0
-	if c.progressCallback != nil && c.progressCallback(CursorState{CurrentByteOffset: c.node.StartByte}) {
-		c.halted = true
-		return false
-	}
-	return true
+	return didMatch
 }
 
 // leaveNode goes on from a node whose descendants are done, to its next sibling or
@@ -1203,7 +1112,6 @@ func (c *GenericCursor[N, TC]) leaveStates() (didMatch bool) {
 				didMatch = true
 			} else {
 				c.pool.release(state.captureListID)
-				c.counters.StatesDroppedLeave++
 			}
 			c.onPatternStateRemoved(state.patternIndex)
 			c.unsettled = true
@@ -1235,7 +1143,6 @@ func (c *GenericCursor[N, TC]) enterNode(stopOnDefiniteStep bool) (didMatch bool
 		within = rangeWithin(&c.nodeRange, &c.containingRange)
 	}
 	if within && c.onVisibleNode {
-		c.counters.NodesEntered++
 		c.hasStatus = false
 		c.startStates(parentIntersects, intersects)
 		if len(c.states) != 0 && !c.halted {
@@ -1434,7 +1341,6 @@ func (c *GenericCursor[N, TC]) advanceStates(stopOnDefiniteStep bool) (didMatch 
 			}
 			c.pool.release(state.captureListID)
 			c.eraseState(j)
-			c.counters.StatesDroppedNoMatch++
 			continue
 		}
 		c.unsettled = true
@@ -1455,7 +1361,6 @@ func (c *GenericCursor[N, TC]) advanceStates(stopOnDefiniteStep bool) (didMatch 
 		}
 		if c.states[j].dead {
 			c.eraseState(j)
-			c.counters.StatesDroppedDead++
 			j += copyCount
 			continue
 		}
@@ -1554,14 +1459,12 @@ func (c *GenericCursor[N, TC]) expandAlternatives(j int) (copyCount int) {
 // it has nothing to do until one of them changes.
 func (c *GenericCursor[N, TC]) settleStates() (didMatch bool) {
 	if !c.unsettled {
-		c.counters.FinishesDeferred += c.deferred
 		return false
 	}
 	for i := range c.states {
 		c.states[i].hasInProgressAlternatives = false
 	}
 	c.unsettled = c.sortStatesByCapture()
-	c.deferred = 0
 
 	q := c.query
 	var dedupChecks uint32
@@ -1569,7 +1472,6 @@ func (c *GenericCursor[N, TC]) settleStates() (didMatch bool) {
 	for j := 0; j < len(c.states); j++ {
 		if c.states[j].dead {
 			c.eraseState(j)
-			c.counters.StatesDroppedDead++
 			j--
 			continue
 		}
@@ -1604,7 +1506,6 @@ func (c *GenericCursor[N, TC]) settleStates() (didMatch bool) {
 				if state.stepIndex == other.stepIndex && (other.seekingImmediateMatch || !state.seekingImmediateMatch) {
 					c.pool.release(other.captureListID)
 					c.eraseState(k)
-					c.counters.StatesDroppedShorter++
 					k--
 					continue
 				}
@@ -1614,7 +1515,6 @@ func (c *GenericCursor[N, TC]) settleStates() (didMatch bool) {
 				if state.stepIndex == other.stepIndex && (state.seekingImmediateMatch || !other.seekingImmediateMatch) {
 					c.pool.release(state.captureListID)
 					c.eraseState(j)
-					c.counters.StatesDroppedShorter++
 					j--
 					didRemove = true
 					break
@@ -1625,11 +1525,7 @@ func (c *GenericCursor[N, TC]) settleStates() (didMatch bool) {
 		if c.halted {
 			return didMatch
 		}
-		if didRemove || q.steps[c.states[j].stepIndex].depth != DoneDepth {
-			continue
-		}
-		if c.states[j].hasInProgressAlternatives {
-			c.deferred++
+		if didRemove || q.steps[c.states[j].stepIndex].depth != DoneDepth || c.states[j].hasInProgressAlternatives {
 			continue
 		}
 		c.pushFinishedState(c.states[j])
@@ -1637,7 +1533,6 @@ func (c *GenericCursor[N, TC]) settleStates() (didMatch bool) {
 		didMatch = true
 		j--
 	}
-	c.counters.FinishesDeferred += c.deferred
 
 	c.deepest = 0
 	for i := range c.states {
@@ -1831,7 +1726,6 @@ func (c *GenericCursor[N, TC]) NextCapture() (GenericMatch[N], uint32, bool) {
 		if c.pool.isEmpty() && foundUnfinished {
 			c.pool.release(c.states[firstUnfinishedIdx].captureListID)
 			c.eraseState(int(firstUnfinishedIdx))
-			c.counters.StatesDroppedLimit++
 		}
 
 		if !c.advance(true) && len(c.finishedStates) == 0 {

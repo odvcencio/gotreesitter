@@ -379,10 +379,9 @@ func TestCursorClearTreeDropsOversizedScratchAndRetainsNormal(t *testing.T) {
 	}
 
 	// Cursor remains usable after dropping oversized buffers.
-	var alloc uint64
-	id := cur.pool.acquire(&alloc)
-	if id != 0 || alloc != 1 {
-		t.Fatalf("post-trim acquire = (%d, %d), want (0, 1)", id, alloc)
+	id := cur.pool.acquire()
+	if id != 0 || len(cur.pool.lists) != 1 {
+		t.Fatalf("post-trim acquire = %d of %d lists, want 0 of 1", id, len(cur.pool.lists))
 	}
 	cur.pool.release(id)
 	cur.Exec(nil, ccore.NodeReader{}, ccore.Node{})

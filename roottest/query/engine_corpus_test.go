@@ -479,8 +479,7 @@ func TestQueryCursorZeroAllocsSteadyState(t *testing.T) {
 	if allocsCap != 0 {
 		t.Fatalf("NextCaptureWithText steady-state allocs = %d allocations in 20 runs, want 0", allocsCap)
 	}
-	t.Logf("steady-state allocs in 20 runs: NextMatchWithText=%d NextCaptureWithText=%d (400 matches / 800 captures, nodes_entered=%d)",
-		allocsMatch, allocsCap, cur.Counters().NodesEntered)
+	t.Logf("steady-state allocs in 20 runs: NextMatchWithText=%d NextCaptureWithText=%d (400 matches / 800 captures)", allocsMatch, allocsCap)
 }
 
 // TestQueryCursorMatchLimitDeadStateNoHang guards against an infinite loop in
