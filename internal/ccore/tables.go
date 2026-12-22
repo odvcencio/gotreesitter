@@ -139,6 +139,8 @@ type Tables struct {
 	kwLexTrans         []LexTrans  `json:"-"`
 	kwAsciiStartSimple bool        `json:"-"`
 	kwEndOnly          bool        `json:"-"`
+	lexLayoutSettled   bool        `json:"-"` // Prepare has set lexLayoutSensitive
+	lexLayoutSensitive bool        `json:"-"` // see findLexLayoutSensitive
 }
 
 // BuildAscii derives the compact ASCII fast-path tables and flattened lookup
@@ -151,6 +153,7 @@ func (t *Tables) BuildAscii() {
 // LexStates/LexTrans) and 16-bit ASCII fast-path tables once per language
 // binding. Call before sharing *Tables across concurrent parsers.
 func (t *Tables) Prepare() {
+	t.lexLayoutSensitive, t.lexLayoutSettled = t.findLexLayoutSensitive(), true
 	t.prepareActions()
 	t.flattenParseTables()
 	t.lexStates, t.lexTrans = flattenLexStates(t.LexStates)
@@ -179,6 +182,25 @@ func (t *Tables) Prepare() {
 			t.kwAsciiStartSimple = true
 		}
 	}
+}
+
+// findLexLayoutSensitive reports whether lexing can depend on preceding
+// whitespace layout: an immediate token, or a lex mode with an
+// after-whitespace automaton (through LexMode.afterWhitespaceIndex, in
+// either of its representations). It walks one lex mode per parse state, so
+// Prepare keeps the answer.
+func (t *Tables) findLexLayoutSensitive() bool {
+	for _, imm := range t.ImmediateTokens {
+		if imm {
+			return true
+		}
+	}
+	for _, m := range t.LexModes {
+		if m.afterWhitespaceIndex() != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (t *Tables) prepareActions() {

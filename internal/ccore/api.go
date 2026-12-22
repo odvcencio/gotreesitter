@@ -343,24 +343,16 @@ func (p *Parser) reuseSuppressed(src []byte, oldRoot Handle, oldIncluded []Range
 }
 
 // lexLayoutSensitive reports whether lexing can depend on preceding
-// whitespace layout: an immediate token, or a lex mode with an
-// after-whitespace automaton (through LexMode.afterWhitespaceIndex, in
-// either of its representations).
+// whitespace layout (see Tables.findLexLayoutSensitive). Tables without
+// Prepare have no settled answer, so it looks for one.
 func (p *Parser) lexLayoutSensitive() bool {
 	if p.t == nil {
 		return false
 	}
-	for _, imm := range p.t.ImmediateTokens {
-		if imm {
-			return true
-		}
+	if p.t.lexLayoutSettled {
+		return p.t.lexLayoutSensitive
 	}
-	for _, m := range p.t.LexModes {
-		if m.afterWhitespaceIndex() != 0 {
-			return true
-		}
-	}
-	return false
+	return p.t.findLexLayoutSensitive()
 }
 
 // touchingBoundaryIter walks the touching boundaries of a sorted range
