@@ -234,8 +234,8 @@ func TestFirstChildPageIsUnderTheLimit(t *testing.T) {
 }
 
 // allocatedRecords is exact at full-page boundaries: the page number and the
-// slot are added (a full page has slot 4096, which or-ed in would collide with
-// the page bit).
+// slot are added (a full page has slot recPageLen, which or-ed in would collide
+// with the page bit).
 func TestAllocatedRecordsAtPageBoundaries(t *testing.T) {
 	p := newTestParser(t)
 	n := 0

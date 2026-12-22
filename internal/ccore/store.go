@@ -23,19 +23,19 @@ import (
 )
 
 const (
-	recShift   = 12 // records per page: 4,096
+	recShift   = 10 // records per page: 1,024
 	recPageLen = 1 << recShift
 	recMask    = recPageLen - 1
 	kidShift   = 12 // handles per child page: 4,096
 	kidPageLen = 1 << kidShift
 	kidMask    = kidPageLen - 1
-	stShift    = 16 // bytes per state page: 65,536
+	stShift    = 13 // bytes per state page: 8,192
 	stPageLen  = 1 << stShift
 	stMask     = stPageLen - 1
 
 	largeBit uint32 = 1 << 31 // childrenStart of a list that has a page of its own
 
-	inlinePages = 4 // page-table slots kept inside the store (see storeCore.recsIn)
+	inlinePages = 16 // page-table slots kept inside the store (see storeCore.recsIn)
 
 	numKidClasses = 17 // exact sizes 1 to 8, then 16 to 4,096
 	numStClasses  = 10 // 8, 16, ... 4,096 bytes
@@ -68,7 +68,7 @@ const (
 // recSidePage holds the parallel reference-count word and 6-byte cold metadata
 // for one record page. Keeping both in one page allocation avoids adding a
 // third page table to storeCore/Store or an extra presize allocation while
-// letting [recPageLen]rec remain an exact 64-byte-aligned 256 KiB array.
+// letting [recPageLen]rec remain an exact 64-byte-aligned 64 KiB array.
 type recSidePage struct {
 	refs [recPageLen]uint32
 	meta [recPageLen]recMeta
@@ -376,6 +376,7 @@ func (s *Store) recMeta(h Handle) *recMeta { return &s.refs[h>>(recShift+1)].met
 func (s *Store) growRec(cur *arenaCur) {
 	c := s.core
 	if s.led != nil {
+		s.led.pollNext()                                             // records are most of a tree, so ask the limit about each page
 		s.chargePage(int64(recPageBytes()) + 2*ptrBytes + spanBytes) // the page, its side page, two table entries, one span
 	}
 	ticket := c.reserveFixedPage(fixedRecord)
