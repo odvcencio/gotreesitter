@@ -214,8 +214,24 @@ func validateLanguageParseTables(lang *Language) error {
 		return nil
 	}
 
+	// symbolsFor returns the range of symbols whose cells can hold val, so that a loop
+	// calls validateCell for the others only.
+	symbolsFor := func(val uint16) (lo, hi int) {
+		hi = symbolCount
+		if int(val) >= numActions {
+			lo = tokenCount
+		}
+		if stateCount > 0 && int(val) >= stateCount {
+			hi = min(hi, tokenCount)
+		}
+		return lo, hi
+	}
+
 	for si, row := range lang.parseTable() {
 		for sym, val := range row {
+			if lo, hi := symbolsFor(val); val == 0 || sym >= lo && sym < hi {
+				continue
+			}
 			if err := validateCell(sym, val); err != nil {
 				return fmt.Errorf("validate language: %w (ParseTable state %d)", err, si)
 			}
@@ -244,8 +260,12 @@ func validateLanguageParseTables(lang *Language) error {
 				if n < 0 || pos+n > len(table) {
 					return fmt.Errorf("validate language: SmallParseTable group symbols at offset %d are truncated", pos)
 				}
-				for j := 0; j < n; j++ {
-					if err := validateCell(int(table[pos+j]), val); err != nil {
+				lo, hi := symbolsFor(val)
+				for _, sym := range table[pos : pos+n] {
+					if int(sym) >= lo && int(sym) < hi {
+						continue
+					}
+					if err := validateCell(int(sym), val); err != nil {
 						return fmt.Errorf("validate language: %w (SmallParseTableMap[%d])", err, si)
 					}
 				}

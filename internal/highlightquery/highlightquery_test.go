@@ -1,6 +1,7 @@
 package highlightquery
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,5 +99,53 @@ func TestDropQueryPatternsCommentMentionsDroppedNode(t *testing.T) {
 	}
 	if !strings.Contains(got4, "(keep) @keep") {
 		t.Errorf("DropQueryPatterns lost unrelated pattern:\n%s", got4)
+	}
+}
+
+func TestInheritsFromQuery(t *testing.T) {
+	for query, want := range map[string][]string{
+		"":                                 nil,
+		"\n \t\r\n":                        nil,
+		"; inherits: html":                 {"html"},
+		"\r\n\n  ;; inherits: html\r\n(a)": {"html"},
+		"; inherits: c,(cpp), \n(a) @b":    {"c", "cpp"},
+		";inherits html_tags\n":            {"html_tags"},
+		"; inherits:\n(a) @b":              nil,
+		"; inherits: a b\n":                {"a b"},
+		"; inherits: \"html\"\n":           nil,
+		"; Source: x\n; inherits: html\n":  nil,
+		"(a) @b\n; inherits: html\n":       nil,
+		"inherits: html\n":                 nil,
+	} {
+		if got := InheritsFromQuery(query); !slices.Equal(got, want) {
+			t.Errorf("InheritsFromQuery(%q) = %q, want %q", query, got, want)
+		}
+	}
+}
+
+// The registry asks every shipped query for its parents when a process first
+// looks a language up, so the answer must not depend on the size of the query.
+func TestInheritsFromQueryReadsOneLine(t *testing.T) {
+	query := "\n(comment) @comment\n" + strings.Repeat("(identifier) @variable\n", 1000)
+	if allocs := testing.AllocsPerRun(10, func() { InheritsFromQuery(query) }); allocs != 0 {
+		t.Errorf("InheritsFromQuery allocates %v times for a query without a directive, want 0", allocs)
+	}
+}
+
+func TestDropQueryPatternsQuotedNodeLines(t *testing.T) {
+	nodes := []string{`"import"`, `"export"`}
+	for query, want := range map[string]string{
+		"[\n  \"import\"\n\t\"export\" \n  \"keep\"\n] @k\n": "[\n  \"keep\"\n] @k\n",
+		"[\r\n  \"import\"\r\n  \"keep\"\r\n] @k\r\n":        "[\r\n  \"keep\"\r\n] @k\r\n",
+		"\"import\"\n\"import\"\n(a) @k":                     "(a) @k",
+		"[\"import\" \"keep\"] @k\n":                         "[\"import\" \"keep\"] @k\n", // only a line of its own is dropped
+		"\"import\" @k\n":                                    "\"import\" @k\n",
+		"\"import\"\r":                                       "\"import\"\r",
+		"\"imports\"\n":                                      "\"imports\"\n",
+		"(a)\n\"export\"":                                    "(a)\n",
+	} {
+		if got := DropQueryPatterns(query, nodes); got != want {
+			t.Errorf("DropQueryPatterns(%q) = %q, want %q", query, got, want)
+		}
 	}
 }

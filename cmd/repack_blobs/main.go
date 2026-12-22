@@ -29,7 +29,7 @@ type repackEntry struct {
 	Name        string `json:"name"`
 	OldSHA256   string `json:"old_sha256"`
 	NewSHA256   string `json:"new_sha256"`
-	ConfigSHA   string `json:"config_sha256"`
+	ConfigHash  string `json:"config_hash"`
 	BeforeBytes int64  `json:"before_bytes"`
 	AfterBytes  int64  `json:"after_bytes"`
 }
@@ -269,7 +269,7 @@ func repackFile(path string, compressFn func([]byte) ([]byte, error), dryRun boo
 		Name:        strings.TrimSuffix(filepath.Base(path), ".bin"),
 		OldSHA256:   fmt.Sprintf("%x", oldSum),
 		NewSHA256:   fmt.Sprintf("%x", newSum),
-		ConfigSHA:   fmt.Sprintf("%x", newCfg),
+		ConfigHash:  fmt.Sprintf("%x", newCfg),
 		BeforeBytes: int64(len(orig)),
 		AfterBytes:  int64(len(newBytes)),
 	}, nil

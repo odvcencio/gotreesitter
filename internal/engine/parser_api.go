@@ -15,11 +15,7 @@ import (
 // source bytes into syntax trees. A Parser is not safe for concurrent use;
 // use ParserPool or one Parser per goroutine.
 type Parser struct {
-	language         *Language
-	denseLimit       int
-	smallBase        int
-	smallTokenLookup [][]uint16
-	smallLookup      [][]smallActionPair
+	language *Language
 
 	logger            ParserLogger
 	hostLogger        any
@@ -52,13 +48,6 @@ type Parser struct {
 func NewParser(lang *Language) *Parser {
 	p := &Parser{language: lang}
 	p.activeParseStopCheckFn = p.activeParseStopReason
-	if lang != nil {
-		p.denseLimit = languageDenseLimit(lang)
-		p.smallBase = int(lang.largeStateCount())
-		derived := lang.acquireParserDerivedTables()
-		p.smallTokenLookup = derived.smallTokenLookup
-		p.smallLookup = derived.smallLookup
-	}
 	return p
 }
 

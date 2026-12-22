@@ -479,7 +479,7 @@ func TestPropagateFallibilityFollowsForwardAlternative(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			q.propagateFallibility()
+			q.propagateFallibility(0, len(q.steps))
 		}()
 		select {
 		case <-done:

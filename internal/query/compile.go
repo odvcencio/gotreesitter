@@ -188,7 +188,8 @@ type Query struct {
 	patterns                          []queryPattern
 	stepOffsets                       []stepOffset
 	negatedFields                     []uint16
-	repeatSymbolsWithRootlessPatterns []uint16
+	repeatSymbolsWithRootlessPatterns []uint16            // read it through repeatsRootless
+	analysis                          *queryAnalysisState // nil if the analysis is complete
 	language                          *Language
 	wildcardRootPatternCount          uint16
 	hasSkippedWildcardRoot            bool
@@ -1743,7 +1744,9 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 	if structureOnly {
 		return q, nil, false
 	}
-	if errOffset, ok := q.analyzePatterns(opts.AllowImpossiblePatterns); !ok {
+	if opts.AllowImpossiblePatterns {
+		q.analyzeLater()
+	} else if errOffset, ok := q.analyzePatterns(); !ok {
 		return nil, &CompileError{Kind: ErrorStructure, Offset: errOffset}, false
 	}
 	q.compileTextPredicates()
@@ -1800,7 +1803,7 @@ func (q *Query) PredicatesForPattern(patternIndex uint32) []PredicateStep {
 	if int(patternIndex) >= len(q.patterns) {
 		return nil
 	}
-	p := q.patterns[patternIndex]
+	p := &q.patterns[patternIndex]
 	if p.predicateStepsLength == 0 {
 		return nil
 	}
@@ -1830,6 +1833,7 @@ func (q *Query) IsPatternRooted(patternIndex uint32) bool {
 // IsPatternNonLocal is C ts_query_is_pattern_non_local (C/query.c:3343-3352).
 func (q *Query) IsPatternNonLocal(patternIndex uint32) bool {
 	if int(patternIndex) < len(q.patterns) {
+		q.ensureRootless()
 		return q.patterns[patternIndex].isNonLocal
 	}
 	return false
@@ -1845,7 +1849,11 @@ func (q *Query) IsPatternGuaranteedAtStep(byteOffset uint32) bool {
 		stepIndex = uint32(so.stepIndex)
 	}
 	if uint64(stepIndex) < uint64(len(q.steps)) {
-		return q.steps[stepIndex].rootPatternGuaranteed
+		pattern := 0
+		for pattern+1 < len(q.patterns) && q.patterns[pattern+1].stepsOffset <= stepIndex {
+			pattern++
+		}
+		return q.rootGuaranteed(uint16(pattern), uint16(stepIndex))
 	}
 	return false
 }
@@ -1967,6 +1975,7 @@ func (q *Query) StepRecords() []string {
 // (cgo_harness/query_corpus_test.go:pinnedAnalysisRecords), prefixed with
 // the `accept` verdict.
 func (q *Query) AnalysisRecords() []string {
+	q.ensureAnalyzed()
 	out := []string{Verdict{Accepted: true}.String()}
 	for p := uint32(0); p < q.PatternCount(); p++ {
 		out = append(out, PatternAnalysis{

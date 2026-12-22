@@ -2,9 +2,11 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/odvcencio/gotreesitter/internal/lexrun"
@@ -287,13 +289,24 @@ func newV3Reader(data []byte, budget *v3AllocBudget) *v3Reader {
 	return &v3Reader{data: data, budget: budget}
 }
 
+// fail keeps the first error and drops the input, so later reads return zero.
 func (r *v3Reader) fail(format string, args ...any) {
 	if r.err == nil {
 		r.err = fmt.Errorf(format, args...)
+		r.data, r.pos = nil, 0
 	}
 }
 
+// u reads an unsigned varint. Nearly all of them fit in one byte.
 func (r *v3Reader) u() uint64 {
+	if r.pos < len(r.data) && r.data[r.pos] < 0x80 {
+		r.pos++
+		return uint64(r.data[r.pos-1])
+	}
+	return r.longU()
+}
+
+func (r *v3Reader) longU() uint64 {
 	if r.err != nil {
 		return 0
 	}
@@ -318,17 +331,10 @@ func (r *v3Reader) uIntBounded(maxVal int) int {
 	return int(v)
 }
 
+// s reads a signed varint: an unsigned one with the sign in the lowest bit.
 func (r *v3Reader) s() int64 {
-	if r.err != nil {
-		return 0
-	}
-	v, n := binary.Varint(r.data[r.pos:])
-	if n <= 0 {
-		r.fail("invalid varint at offset %d", r.pos)
-		return 0
-	}
-	r.pos += n
-	return v
+	v := r.u()
+	return int64(v>>1) ^ -int64(v&1)
 }
 
 func (r *v3Reader) byte() byte {
@@ -386,6 +392,17 @@ func (r *v3Reader) rest() []byte {
 	sub := r.data[r.pos:]
 	r.pos = len(r.data)
 	return sub
+}
+
+// varints returns the number of varints that are left.
+func (r *v3Reader) varints() int {
+	n := 0
+	for _, b := range r.data[r.pos:] {
+		if b < 0x80 {
+			n++
+		}
+	}
+	return n
 }
 
 func (r *v3Reader) reserve(count int, elemBytes int64) bool {
@@ -1303,7 +1320,9 @@ func decodeSmallTablesV3(data []byte, budget *v3AllocBudget) ([]uint16, []uint32
 			return nil, nil, gcS.err
 		}
 		secStarts := make([]uint32, nSecs)
-		var spt []uint16
+		// A section is a group count, and for each group an action, a symbol count and
+		// the symbols.
+		spt := make([]uint16, 0, min(nSecs+2*valS.varints()+symS.varints(), maxSaneLanguageTableCount))
 		for si := 0; si < nSecs; si++ {
 			if len(spt) > maxSaneLanguageTableCount {
 				return nil, nil, fmt.Errorf("small_tables structured: table exceeds sane limit")
@@ -1867,6 +1886,56 @@ func encodeLexStatesStructuredV3(states []LexState) []byte {
 	return out.finish()
 }
 
+// v3LexGroup is the ranges of a transition list that lead to one state.
+type v3LexGroup struct {
+	next   int
+	skip   bool
+	ranges []v3RuneRange
+}
+
+func compareLexTransitions(a, b LexTransition) int {
+	return cmp.Or(cmp.Compare(a.Lo, b.Lo), cmp.Compare(a.Hi, b.Hi))
+}
+
+// joinLexGroupsV3 returns the transitions of the groups in order. A list is mostly one
+// long group, such as the letters of an identifier, and a few short ones: it sorts the
+// short ones, in the scratch slice, and merges them into the long one.
+func joinLexGroupsV3(groups []v3LexGroup, total int, short []LexTransition) (list, scratch []LexTransition) {
+	list = make([]LexTransition, 0, total)
+	if len(groups) == 0 {
+		return list, short
+	}
+	long := 0
+	for i := range groups {
+		if len(groups[i].ranges) > len(groups[long].ranges) {
+			long = i
+		}
+	}
+	short = short[:0]
+	for i, g := range groups {
+		if i == long {
+			continue
+		}
+		for _, r := range g.ranges {
+			short = append(short, LexTransition{Lo: r.lo, Hi: r.hi, NextState: g.next, Skip: g.skip})
+		}
+	}
+	slices.SortFunc(short, compareLexTransitions)
+	next := 0
+	g := groups[long]
+	for _, r := range g.ranges {
+		tr := LexTransition{Lo: r.lo, Hi: r.hi, NextState: g.next, Skip: g.skip}
+		for next < len(short) && compareLexTransitions(short[next], tr) < 0 {
+			list = append(list, short[next])
+			next++
+		}
+		list = append(list, tr)
+	}
+	return append(list, short[next:]...), short
+}
+
+// decodeLexStatesStructuredV3 returns lexer states that share the transition lists that
+// the blob stores once.
 func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState, error) {
 	sr := newV3Reader(data, budget)
 	mode := sr.byte()
@@ -1950,12 +2019,15 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 		return nil, ulCntS.err
 	}
 	uniqueTransitions := make([][]LexTransition, nUL)
+	var groups []v3LexGroup
+	var short []LexTransition
 	for i := 0; i < nUL; i++ {
 		gCnt := ulCntS.uIntBounded(maxSaneLanguageTableCount)
 		if ulCntS.err != nil {
 			return nil, ulCntS.err
 		}
-		var trs []LexTransition
+		groups = groups[:0]
+		total := 0
 		var prevNext int64
 		for g := 0; g < gCnt; g++ {
 			var next64 int64
@@ -1985,22 +2057,10 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 			if !ulCntS.reserve(len(rangeSets[rsID]), 24) {
 				return nil, ulCntS.err
 			}
-			for _, r := range rangeSets[rsID] {
-				trs = append(trs, LexTransition{
-					Lo:        r.lo,
-					Hi:        r.hi,
-					NextState: int(next64),
-					Skip:      skip,
-				})
-			}
+			groups = append(groups, v3LexGroup{next: int(next64), skip: skip, ranges: rangeSets[rsID]})
+			total += len(rangeSets[rsID])
 		}
-		sort.Slice(trs, func(a, b int) bool {
-			if trs[a].Lo != trs[b].Lo {
-				return trs[a].Lo < trs[b].Lo
-			}
-			return trs[a].Hi < trs[b].Hi
-		})
-		uniqueTransitions[i] = trs
+		uniqueTransitions[i], short = joinLexGroupsV3(groups, total, short)
 	}
 	if err := ulCntS.done("lex_states ulCnt"); err != nil {
 		return nil, err
@@ -2099,17 +2159,7 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 			if listIDS.err != nil {
 				return nil, listIDS.err
 			}
-			ul := uniqueTransitions[id]
-			if len(ul) == 0 {
-				ls.Transitions = []LexTransition{}
-			} else {
-				if !sr.reserve(len(ul), 24) {
-					return nil, sr.err
-				}
-				cp := make([]LexTransition, len(ul))
-				copy(cp, ul)
-				ls.Transitions = cp
-			}
+			ls.Transitions = uniqueTransitions[id]
 		}
 		states[i] = ls
 	}

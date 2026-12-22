@@ -10,8 +10,8 @@ package ccore
 //   ts_language_has_actions, ts_language_is_reserved_word,
 //   ts_language_symbol_metadata, ts_language_symbol_name,
 //   ts_language_lookaheads (ts_lookahead_iterator__next).
-// The action-index and goto lookups return the same values as the root
-// package's lookupActionIndex and lookupGoto; the cgo_harness test TestCcoreTables checks that.
+// The action-index and goto lookups return what the tables of the loaded language
+// hold (bind.CheckTables); the cgo_harness test TestCcoreTables checks that.
 
 // SmallPair is one (symbol, value) pair of a small state's sparse lookup.
 type SmallPair struct{ Sym, Val uint16 }
@@ -684,8 +684,7 @@ func lookupSmallPairs(pairs []SmallPair, target uint16) uint16 {
 	return 0
 }
 
-// ActionIndex is the root's lookupActionIndex: the action index for
-// (state, symbol), or 0.
+// ActionIndex returns the action index for (state, symbol), or 0.
 func (t *Tables) ActionIndex(state uint32, sym Symbol) uint16 {
 	if state < t.flatStates && uint32(sym) < t.flatCols {
 		return t.flatTable[state*t.flatCols+uint32(sym)]

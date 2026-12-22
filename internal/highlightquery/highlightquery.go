@@ -5,37 +5,35 @@ package highlightquery
 
 import (
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 )
 
-// InheritsDirective matches the nvim-style "; inherits: a,b" line.
+// inheritsDirective matches the nvim-style "; inherits: a,b" line.
 // Parentheses mark an optional parent in nvim; here every unknown parent is
 // skipped, so they carry no extra meaning.
-var InheritsDirective = regexp.MustCompile(`^;+\s*inherits:?\s*([A-Za-z0-9_,()\- ]+?)\s*$`)
+var inheritsDirective = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^;+\s*inherits:?\s*([A-Za-z0-9_,()\- ]+?)\s*$`)
+})
 
 // InheritsFromQuery returns the parents named by the "; inherits:"
 // directive on the first non-blank line of a query. Like nvim, it ignores the
 // directive anywhere else: glsl embeds a copy of the C query and mentions
 // "inherits: c" mid-file, and composing C again would only duplicate patterns.
 func InheritsFromQuery(query string) []string {
-	for _, line := range strings.Split(query, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		m := InheritsDirective.FindStringSubmatch(line)
-		if m == nil {
-			return nil
-		}
-		var parents []string
-		for _, p := range strings.Split(m[1], ",") {
-			if p = strings.Trim(strings.TrimSpace(p), "()"); p != "" {
-				parents = append(parents, p)
-			}
-		}
-		return parents
+	line, _, _ := strings.Cut(strings.TrimSpace(query), "\n")
+	m := inheritsDirective().FindStringSubmatch(strings.TrimSpace(line))
+	if m == nil {
+		return nil
 	}
-	return nil
+	var parents []string
+	for _, p := range strings.Split(m[1], ",") {
+		if p = strings.Trim(strings.TrimSpace(p), "()"); p != "" {
+			parents = append(parents, p)
+		}
+	}
+	return parents
 }
 
 // Parents returns the parents whose queries compose ahead of a
@@ -61,13 +59,16 @@ func Parents(name, explicit, raw string, defaultInherits map[string]string) []st
 // on a line of its own, so the other items of the keyword list stay. Comments
 // and blank lines between patterns stay.
 func DropQueryPatterns(query string, nodes []string) string {
-	var names []string
+	var names, items []string
 	for _, n := range nodes {
 		if strings.HasPrefix(n, `"`) {
-			query = regexp.MustCompile(`(?m)^[ \t]*`+regexp.QuoteMeta(n)+`[ \t]*(?:\r?\n|$)`).ReplaceAllString(query, "")
+			items = append(items, n)
 		} else {
 			names = append(names, regexp.QuoteMeta(n))
 		}
+	}
+	if len(items) > 0 {
+		query = dropLines(query, items)
 	}
 	if len(names) == 0 {
 		return query
@@ -97,6 +98,18 @@ func DropQueryPatterns(query string, nodes []string) string {
 		}
 	}
 	return out.String()
+}
+
+// dropLines removes the lines that hold one of the items and nothing else but
+// spaces and tabs.
+func dropLines(query string, items []string) string {
+	lines := slices.DeleteFunc(strings.SplitAfter(query, "\n"), func(line string) bool {
+		if text, ok := strings.CutSuffix(line, "\n"); ok {
+			line = strings.TrimSuffix(text, "\r")
+		}
+		return slices.Contains(items, strings.Trim(line, " \t"))
+	})
+	return strings.Join(lines, "")
 }
 
 // stripQueryComments removes ;-to-end-of-line comments from text, but

@@ -1,6 +1,7 @@
 package grammarruntime
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -10,12 +11,11 @@ import (
 )
 
 func newCompactTestLanguage() *gotreesitter.Language {
-	sharedTransitions := func() []gotreesitter.LexTransition {
-		return []gotreesitter.LexTransition{
-			{Lo: 'a', Hi: 'b', NextState: 1},
-			{Lo: 'c', Hi: 'd', NextState: 1},
-			{Lo: 'e', Hi: 'e', NextState: 2, Skip: true},
-		}
+	// The blob decoder gives states with equal transitions one list.
+	shared := []gotreesitter.LexTransition{
+		{Lo: 'a', Hi: 'b', NextState: 1},
+		{Lo: 'c', Hi: 'd', NextState: 1},
+		{Lo: 'e', Hi: 'e', NextState: 2, Skip: true},
 	}
 	return &gotreesitter.Language{
 		SymbolNames: []string{
@@ -33,23 +33,27 @@ func newCompactTestLanguage() *gotreesitter.Language {
 			{Name: strings.Clone("compact_shared_name")},
 		},
 		LexStates: []gotreesitter.LexState{
-			{Transitions: sharedTransitions()},
-			{Transitions: sharedTransitions()},
+			{Transitions: shared},
+			{},
+			{Transitions: shared},
+			{Transitions: []gotreesitter.LexTransition{
+				{Lo: 0, Hi: 'a', NextState: 1},
+				{Lo: 'b', Hi: 'c', NextState: 1, Skip: true},
+				{Lo: 'e', Hi: 'f', NextState: 1, Skip: true},
+				{Lo: 'g', Hi: 'g', NextState: 1, Skip: true},
+				{Lo: 'h', Hi: 'z', NextState: 1, Skip: true},
+			}},
 		},
 		KeywordLexStates: []gotreesitter.LexState{
-			{Transitions: sharedTransitions()},
+			{Transitions: []gotreesitter.LexTransition{{Lo: 'i', Hi: 'i', NextState: 1}, {Lo: 'j', Hi: 'j', NextState: 1}}},
 		},
 	}
 }
 
-func compactTestPoolsFull() (stringFull bool, transitionFull bool) {
+func stringInternPoolFull() bool {
 	stringInternMu.Lock()
-	stringFull = stringInternLimit > 0 && len(stringInternPool) >= stringInternLimit
-	stringInternMu.Unlock()
-	transitionInternMu.Lock()
-	transitionFull = transitionInternLimit > 0 && len(transitionInternPool) >= transitionInternLimit
-	transitionInternMu.Unlock()
-	return stringFull, transitionFull
+	defer stringInternMu.Unlock()
+	return stringInternLimit > 0 && len(stringInternPool) >= stringInternLimit
 }
 
 func sameStringBacking(a string, b string) bool {
@@ -64,8 +68,7 @@ func TestLanguageCompactDeduplicatesStringsAndMergesTransitions(t *testing.T) {
 	if !grammarCompactEnabled || stringInternLimit == 0 {
 		t.Skip("grammar compaction or string interning disabled")
 	}
-	stringFull, wasTransitionFull := compactTestPoolsFull()
-	if stringFull {
+	if stringInternPoolFull() {
 		t.Skip("string intern pool full")
 	}
 
@@ -117,53 +120,48 @@ func TestLanguageCompactDeduplicatesStringsAndMergesTransitions(t *testing.T) {
 	if got[1].Lo != 'e' || got[1].Hi != 'e' || got[1].NextState != 2 || !got[1].Skip {
 		t.Fatalf("merged transitions[1] = %+v, want {Lo:e Hi:e NextState:2 Skip:true}", got[1])
 	}
-	if !wasTransitionFull && cap(got) != len(got) {
-		t.Fatalf("merged/interned transitions cap = %d, want len %d (excess capacity must not be pinned)", cap(got), len(got))
-	}
 }
 
-// TestLanguageCompactInternsIdenticalTransitions verifies that identical
-// transition slices (across LexStates and KeywordLexStates) are interned to
-// the same backing array.
-func TestLanguageCompactInternsIdenticalTransitions(t *testing.T) {
-	if !grammarCompactEnabled || transitionInternLimit == 0 {
-		t.Skip("grammar compaction or transition interning disabled")
+// TestLanguageCompactKeepsSharedTransitions wants a list that several states have to be
+// merged once and shared afterwards, with no room for an append that would change the
+// other states.
+func TestLanguageCompactKeepsSharedTransitions(t *testing.T) {
+	if !grammarCompactEnabled {
+		t.Skip("grammar compaction disabled")
 	}
-	if _, transitionFull := compactTestPoolsFull(); transitionFull {
-		t.Skip("transition intern pool full")
-	}
-
 	lang := newCompactTestLanguage()
 	compactDecodedLanguage(lang)
 
-	a := lang.LexStates[0].Transitions
-	b := lang.LexStates[1].Transitions
-	c := lang.KeywordLexStates[0].Transitions
-	if len(a) == 0 || len(b) == 0 || len(c) == 0 {
-		t.Fatalf("empty transitions after compaction: %v %v %v", a, b, c)
+	want := [][]gotreesitter.LexTransition{
+		{{Lo: 'a', Hi: 'd', NextState: 1}, {Lo: 'e', Hi: 'e', NextState: 2, Skip: true}},
+		nil,
+		{{Lo: 'a', Hi: 'd', NextState: 1}, {Lo: 'e', Hi: 'e', NextState: 2, Skip: true}},
+		{{Lo: 0, Hi: 'a', NextState: 1}, {Lo: 'b', Hi: 'c', NextState: 1, Skip: true}, {Lo: 'e', Hi: 'z', NextState: 1, Skip: true}},
 	}
-	if &a[0] != &b[0] {
-		t.Fatal("identical LexStates transitions were not interned to the same slice")
+	for i, state := range lang.LexStates {
+		if !slices.Equal(state.Transitions, want[i]) {
+			t.Errorf("state %d: %+v, want %+v", i, state.Transitions, want[i])
+		}
+		if cap(state.Transitions) != len(state.Transitions) {
+			t.Errorf("state %d: %d transitions have room for %d", i, len(state.Transitions), cap(state.Transitions))
+		}
 	}
-	if &a[0] != &c[0] {
-		t.Fatal("identical KeywordLexStates transitions were not interned to the same slice")
+	if &lang.LexStates[0].Transitions[0] != &lang.LexStates[2].Transitions[0] {
+		t.Error("states 0 and 2 no longer share their list")
 	}
-	if !lexTransitionsEqual(a, b) || !lexTransitionsEqual(a, c) {
-		t.Fatalf("interned transitions differ in content: %v %v %v", a, b, c)
-	}
-	if cap(a) != len(a) {
-		t.Fatalf("interned transitions cap = %d, want len %d", cap(a), len(a))
+	if got := lang.KeywordLexStates[0].Transitions; len(got) != 1 || got[0].Lo != 'i' || got[0].Hi != 'j' {
+		t.Errorf("keyword state: %+v, want one range from i to j", got)
 	}
 }
 
 // TestCompactDecodedLanguageConcurrentCompaction verifies compactDecodedLanguage
 // is race-free under concurrent use (run with -race) and that concurrent
-// compactions of distinct languages still deduplicate strings and transitions.
+// compactions of distinct languages still deduplicate strings.
 func TestCompactDecodedLanguageConcurrentCompaction(t *testing.T) {
-	if !grammarCompactEnabled || stringInternLimit == 0 || transitionInternLimit == 0 {
+	if !grammarCompactEnabled || stringInternLimit == 0 {
 		t.Skip("grammar compaction disabled")
 	}
-	if stringFull, transitionFull := compactTestPoolsFull(); stringFull || transitionFull {
+	if stringInternPoolFull() {
 		t.Skip("intern pool full")
 	}
 
@@ -198,9 +196,6 @@ func TestCompactDecodedLanguageConcurrentCompaction(t *testing.T) {
 		}
 		if !sameStringBacking(lang.SymbolNames[0], first.SymbolNames[0]) {
 			t.Fatalf("langs[%d] shared name does not share pool backing with langs[0]", i)
-		}
-		if &lang.LexStates[0].Transitions[0] != &first.LexStates[0].Transitions[0] {
-			t.Fatalf("langs[%d] transitions do not share pool backing with langs[0]", i)
 		}
 	}
 }

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
+	"math/rand/v2"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -388,5 +390,53 @@ func TestUnwrapAndDecodeV3RejectsMalformedInputs(t *testing.T) {
 	binary.PutUvarint(hdr[:], 99)
 	if _, err := decodeStringsBlockV3([]byte{0xff, 0xff}, newV3AllocBudget()); err == nil {
 		t.Fatal("accepted truncated strings tag")
+	}
+}
+
+// TestDecodeV3SharesTransitionLists wants states with equal transitions to share one
+// list, as the blob does: Swift's lexer has 1.2 million transitions.
+func TestDecodeV3SharesTransitionLists(t *testing.T) {
+	states := buildRichTestLanguageFields().LexStates
+	decoded, err := decodeLexStatesStructuredV3(encodeLexStatesStructuredV3(states), newV3AllocBudget())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(decoded, states) {
+		t.Fatalf("decoded %+v, want %+v", decoded, states)
+	}
+	first, second := decoded[0].Transitions, decoded[1].Transitions
+	if &first[0] != &second[0] {
+		t.Error("states 0 and 1 have equal transitions in two lists")
+	}
+	if cap(first) != len(first) {
+		t.Errorf("list of %d transitions has room for %d: an append would change another state", len(first), cap(first))
+	}
+}
+
+// TestDecodeV3TransitionOrder round-trips random ordered lists, whose ranges the blob
+// stores by target state.
+func TestDecodeV3TransitionOrder(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	states := make([]LexState, 400)
+	for i := range states {
+		list := make([]LexTransition, 0, r.IntN(60))
+		at := rune(0)
+		for range cap(list) {
+			at += rune(1 + r.IntN(3)*r.IntN(40)) // often no gap before the next range
+			hi := at + rune(r.IntN(2)*r.IntN(30))
+			// Most ranges lead to state 1, as the letters of an identifier do.
+			list = append(list, LexTransition{Lo: at, Hi: hi, NextState: 1 + r.IntN(2)*r.IntN(6), Skip: r.IntN(8) == 0})
+			at = hi
+		}
+		states[i] = LexState{Transitions: list}
+	}
+	decoded, err := decodeLexStatesStructuredV3(encodeLexStatesStructuredV3(states), newV3AllocBudget())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range states {
+		if !slices.Equal(decoded[i].Transitions, states[i].Transitions) {
+			t.Fatalf("state %d: decoded %+v, want %+v", i, decoded[i].Transitions, states[i].Transitions)
+		}
 	}
 }

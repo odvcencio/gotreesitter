@@ -941,6 +941,12 @@ func repairNoLookaheadLexModes(lang *gotreesitter.Language) {
 		}
 	}
 
+	// The scan of the small tables below looks at every cell: find its symbol by index.
+	wanted := make([]bool, 1<<16)
+	for sym := range symGotos {
+		wanted[uint16(sym)] = true
+	}
+
 	recordGoto := func(fromState int, sym gotreesitter.Symbol, target int) {
 		if target == 0 {
 			return
@@ -1000,9 +1006,8 @@ func repairNoLookaheadLexModes(lang *gotreesitter.Language) {
 				if pos >= len(table) {
 					break
 				}
-				sym := gotreesitter.Symbol(table[pos])
-				if _, want := symGotos[sym]; want {
-					recordGoto(s, sym, sectionValue)
+				if wanted[table[pos]] {
+					recordGoto(s, gotreesitter.Symbol(table[pos]), sectionValue)
 				}
 				pos++
 			}

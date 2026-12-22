@@ -1,9 +1,7 @@
 package engine
 
 import (
-	"bufio"
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -599,7 +597,7 @@ func ccoreBindConfig(lang any) (ccore.Config, error) {
 }
 
 // ccoreBindCheckTables is bind.Adapter.CheckTables: it compares the ccore
-// Tables of lang with the root's own lookups for every state and symbol. It
+// Tables of lang with the language's own tables for every state and symbol. It
 // returns the number of pairs checked and the number that differ (action index
 // or goto).
 func ccoreBindCheckTables(lang any) (checked, differ int, err error) {
@@ -608,16 +606,17 @@ func ccoreBindCheckTables(lang any) (checked, differ int, err error) {
 		return 0, 0, fmt.Errorf("ccore: want a non-nil *Language, got %T", lang)
 	}
 	t := ccoreTablesFor(l)
-	p := NewParser(l)
 	states := int(l.stateCount())
 	if states == 0 {
 		states = len(l.parseTable()) + len(l.smallParseTableMap())
 	}
+	row := make([]uint16, l.symbolCount())
 	for s := 0; s < states; s++ {
-		for sym := 0; sym < int(l.symbolCount()); sym++ {
+		l.readTableRow(StateID(s), row)
+		for sym, cell := range row {
 			checked++
-			if t.ActionIndex(uint32(s), ccore.Symbol(sym)) != p.lookupActionIndex(StateID(s), Symbol(sym)) ||
-				t.Goto(uint32(s), ccore.Symbol(sym)) != uint32(p.lookupGoto(StateID(s), Symbol(sym))) {
+			if t.ActionIndex(uint32(s), ccore.Symbol(sym)) != cell ||
+				t.Goto(uint32(s), ccore.Symbol(sym)) != uint32(l.gotoTarget(StateID(s), Symbol(sym), cell)) {
 				differ++
 			}
 		}
@@ -629,93 +628,134 @@ func init() {
 	ccoreViewsOn.Store(true)
 }
 
-type cfgW struct {
-	out *bufio.Writer
-	buf [8]byte
+// configSum is a 256-bit checksum of 64-bit words. A word enters one of four lanes in
+// steps that can be undone, so one changed word always changes the sum. It finds a
+// language that was changed after it was loaded. It does not withstand a caller who looks
+// for a collision; that caller could as well change the tables after the comparison.
+type configSum struct {
+	lanes [4]uint64
+	words uint64
 }
 
-func (w *cfgW) u(v uint64) {
-	binary.LittleEndian.PutUint64(w.buf[:], v)
-	w.out.Write(w.buf[:])
+func (c *configSum) u(v uint64) {
+	lane := &c.lanes[c.words&3]
+	*lane = bits.RotateLeft64((*lane^v)*0x9e3779b97f4a7c15, 29)
+	c.words++
 }
-func (w *cfgW) b(v bool) {
+
+func (c *configSum) b(v bool) {
 	if v {
-		w.u(1)
+		c.u(1)
 	} else {
-		w.u(0)
+		c.u(0)
 	}
 }
-func (w *cfgW) s(v string) {
-	w.u(uint64(len(v)))
-	w.out.WriteString(v)
-}
-func (w *cfgW) tag(v string) { w.s(v) }
 
-// ccoreConfigHash hashes the language tables and the registered scanner chain.
-// Integers are little-endian, slices have lengths, and map keys are sorted.
+func (c *configSum) s(v string) {
+	c.u(uint64(len(v)))
+	for ; len(v) >= 8; v = v[8:] {
+		c.u(uint64(v[0]) | uint64(v[1])<<8 | uint64(v[2])<<16 | uint64(v[3])<<24 |
+			uint64(v[4])<<32 | uint64(v[5])<<40 | uint64(v[6])<<48 | uint64(v[7])<<56)
+	}
+	var last uint64
+	for i := range len(v) {
+		last |= uint64(v[i]) << (8 * i)
+	}
+	c.u(last)
+}
+
+func (c *configSum) row(v []uint16) {
+	c.u(uint64(len(v)))
+	for ; len(v) >= 4; v = v[4:] {
+		c.u(uint64(v[0]) | uint64(v[1])<<16 | uint64(v[2])<<32 | uint64(v[3])<<48)
+	}
+	var last uint64
+	for i, x := range v {
+		last |= uint64(x) << (16 * i)
+	}
+	c.u(last)
+}
+
+func (c *configSum) flags(v []bool) {
+	c.u(uint64(len(v)))
+	var word uint64
+	for i, x := range v {
+		if x {
+			word |= 1 << (i & 63)
+		}
+		if i&63 == 63 {
+			c.u(word)
+			word = 0
+		}
+	}
+	c.u(word)
+}
+
+func (c *configSum) sum() (out [32]byte) {
+	for range c.lanes {
+		c.u(c.words)
+	}
+	for i, lane := range c.lanes {
+		lane = (lane ^ lane>>32) * 0x9e3779b97f4a7c15
+		binary.LittleEndian.PutUint64(out[8*i:], lane^lane>>29)
+	}
+	return out
+}
+
+func bit(v bool, shift int) uint64 {
+	if v {
+		return 1 << shift
+	}
+	return 0
+}
+
+// ccoreConfigHash is the checksum of the language tables and the registered scanner
+// chain: slices enter with their lengths, and map keys in order.
 func ccoreConfigHash(l *Language) ([32]byte, error) {
 	return ccoreConfigHashWithTables(l, ccoreTablesFor(l))
 }
 
 func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
-	digest := sha256.New()
-	// Batch writes to SHA-256 while preserving the certificate byte stream.
-	w := &cfgW{out: bufio.NewWriter(digest)}
-	w.tag("counts")
+	w := &configSum{}
+	w.s("counts")
 	layoutFallback, hasLayoutFallback := l.layoutFallbackLexState()
 	for _, v := range []uint32{l.symbolCount(), l.tokenCount(), l.externalTokenCount(), l.stateCount(), l.largeStateCount(), l.fieldCount(), l.productionIDCount(), uint32(l.initialState()), uint32(l.keywordCaptureToken()), uint32(l.maxReservedWordSetSize()), uint32(layoutFallback)} {
 		w.u(uint64(v))
 	}
 	w.b(hasLayoutFallback)
-	w.tag("names")
+	w.s("names")
 	w.u(uint64(len(l.symbolNames())))
 	for _, n := range l.symbolNames() {
 		w.s(n)
 	}
-	w.tag("metadata")
+	w.s("metadata")
 	w.u(uint64(len(l.symbolMetadata())))
 	for _, m := range l.symbolMetadata() {
 		w.s(m.SymbolName)
-		w.b(m.Visible)
-		w.b(m.Named)
-		w.b(m.Supertype)
-		w.b(m.GeneratedRepeatAux)
+		w.u(bit(m.Visible, 0) | bit(m.Named, 1) | bit(m.Supertype, 2) | bit(m.GeneratedRepeatAux, 3))
 	}
-	w.tag("dense")
+	w.s("dense")
 	w.u(uint64(len(l.parseTable())))
 	for _, row := range l.parseTable() {
-		w.u(uint64(len(row)))
-		for _, v := range row {
-			w.u(uint64(v))
-		}
+		w.row(row)
 	}
-	w.tag("small")
-	w.u(uint64(len(l.smallParseTable())))
-	for _, v := range l.smallParseTable() {
-		w.u(uint64(v))
-	}
+	w.s("small")
+	w.row(l.smallParseTable())
 	w.u(uint64(len(l.smallParseTableMap())))
 	for _, v := range l.smallParseTableMap() {
 		w.u(uint64(v))
 	}
-	w.tag("actions")
+	w.s("actions")
 	w.u(uint64(len(l.parseActions())))
 	for _, e := range l.parseActions() {
-		w.b(e.Reusable)
-		w.u(uint64(len(e.Actions)))
+		w.u(uint64(len(e.Actions))<<1 | bit(e.Reusable, 0))
 		for _, a := range e.Actions {
-			w.u(uint64(a.Type))
-			w.u(uint64(a.State))
-			w.u(uint64(a.Symbol))
-			w.u(uint64(a.ChildCount))
-			w.u(uint64(uint16(a.DynamicPrecedence)))
-			w.u(uint64(a.ProductionID))
-			w.b(a.Extra)
-			w.b(a.ExtraChain)
-			w.b(a.Repetition)
+			w.u(uint64(a.State) | uint64(a.Symbol)<<32 | uint64(a.Type)<<48 | uint64(a.ChildCount)<<56)
+			w.u(uint64(uint16(a.DynamicPrecedence)) | uint64(a.ProductionID)<<16 |
+				bit(a.Extra, 32) | bit(a.ExtraChain, 33) | bit(a.Repetition, 34))
 		}
 	}
-	w.tag("gotos")
+	w.s("gotos")
 	keys := make([]uint64, 0, l.lenLargeStateGotos())
 	l.iterLargeStateGotos(func(k uint64, _ StateID) bool {
 		keys = append(keys, k)
@@ -728,33 +768,24 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 		v, _ := l.lookupLargeStateGotoKey(k)
 		w.u(uint64(v))
 	}
-	w.tag("lexmodes")
+	w.s("lexmodes")
 	w.u(uint64(len(l.lexModes())))
 	for _, m := range l.lexModes() {
-		w.u(uint64(m.LexState))
-		w.u(uint64(m.ExternalLexState))
-		w.u(uint64(m.ReservedWordSetID))
-		w.u(uint64(m.AfterWhitespaceLexState))
-		w.u(uint64(m.LexStateID))
-		w.u(uint64(m.AfterWhitespaceLexStateID))
+		w.u(uint64(m.LexState) | uint64(m.ExternalLexState)<<16 | uint64(m.ReservedWordSetID)<<32 | uint64(m.AfterWhitespaceLexState)<<48)
+		w.u(uint64(m.LexStateID) | uint64(m.AfterWhitespaceLexStateID)<<32)
 	}
 	for pass, states := range [][]LexState{l.lexStates(), l.keywordLexStates()} {
-		w.tag("lexstates")
+		w.s("lexstates")
 		w.u(uint64(pass))
 		w.u(uint64(len(states)))
 		for _, st := range states {
-			w.u(uint64(st.AcceptToken))
-			w.u(uint64(uint16(st.AcceptPriority)))
-			w.b(st.Skip)
-			w.b(st.AcceptEOF)
-			w.u(uint64(int64(st.Default)))
-			w.u(uint64(int64(st.EOF)))
+			w.u(uint64(st.AcceptToken) | uint64(uint16(st.AcceptPriority))<<16 | bit(st.Skip, 32) | bit(st.AcceptEOF, 33))
+			w.u(uint64(st.Default))
+			w.u(uint64(st.EOF))
 			w.u(uint64(len(st.Transitions)))
 			for _, t := range st.Transitions {
-				w.u(uint64(t.Lo))
-				w.u(uint64(t.Hi))
-				w.u(uint64(int64(t.NextState)))
-				w.b(t.Skip)
+				w.u(uint64(uint32(t.Lo)) | uint64(uint32(t.Hi))<<32)
+				w.u(uint64(t.NextState)<<1 | bit(t.Skip, 0))
 			}
 		}
 	}
@@ -762,13 +793,13 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 	for i, st := range t.LexStates {
 		if st.AcceptEnd {
 			if !endStates {
-				w.tag("builtin-end")
+				w.s("builtin-end")
 				endStates = true
 			}
 			w.u(uint64(i))
 		}
 	}
-	w.tag("fields")
+	w.s("fields")
 	w.u(uint64(len(l.fieldMapSlices())))
 	for _, sl := range l.fieldMapSlices() {
 		w.u(uint64(sl[0]))
@@ -784,7 +815,7 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 	for _, n := range l.fieldNames() {
 		w.s(n)
 	}
-	w.tag("alias")
+	w.s("alias")
 	w.u(uint64(len(l.aliasSequences())))
 	for _, seq := range l.aliasSequences() {
 		w.b(seq == nil)
@@ -793,7 +824,7 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 			w.u(uint64(s))
 		}
 	}
-	w.tag("symbols")
+	w.s("symbols")
 	for _, v := range [][]Symbol{l.reservedWords(), l.supertypeSymbols(), l.supertypeMapEntries(), l.externalSymbols()} {
 		w.u(uint64(len(v)))
 		for _, s := range v {
@@ -805,44 +836,31 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 		w.u(uint64(sl[0]))
 		w.u(uint64(sl[1]))
 	}
-	w.tag("external")
+	w.s("external")
 	w.u(uint64(len(l.externalLexStates())))
 	for _, row := range l.externalLexStates() {
-		w.u(uint64(len(row)))
-		for _, v := range row {
-			w.b(v)
-		}
+		w.flags(row)
 	}
-	for _, v := range [][]bool{l.immediateTokens(), l.zeroWidthTokens()} {
-		w.tag("flags")
-		w.u(uint64(len(v)))
-		for _, x := range v {
-			w.b(x)
-		}
-	}
-	// The lookup rows the core walks for small states are derived by the parser
-	// setup of the root package, which reads more of the language than the fields
-	// above. They are hashed as built, so the hash covers what the core reads and
-	// not only the inputs listed here.
-	w.tag("derived")
+	w.flags(l.immediateTokens())
+	w.flags(l.zeroWidthTokens())
+	// The rows that the core reads for small states depend on more of the language than
+	// the fields above, for example on who built it. They are hashed as built, so the
+	// hash covers what the core reads and not only the inputs listed here.
+	w.s("derived")
 	w.u(uint64(t.DenseLimit))
 	w.u(uint64(t.SmallBase))
 	w.u(uint64(len(t.SmallTokenLookup)))
 	for _, row := range t.SmallTokenLookup {
-		w.u(uint64(len(row)))
-		for _, v := range row {
-			w.u(uint64(v))
-		}
+		w.row(row)
 	}
 	w.u(uint64(len(t.SmallLookup)))
 	for _, row := range t.SmallLookup {
 		w.u(uint64(len(row)))
 		for _, pr := range row {
-			w.u(uint64(pr.Sym))
-			w.u(uint64(pr.Val))
+			w.u(uint64(pr.Sym) | uint64(pr.Val)<<16)
 		}
 	}
-	w.tag("scanner")
+	w.s("scanner")
 	var scannerType string
 	var key []byte
 	if l.externalScannerRaw() != nil {
@@ -853,12 +871,8 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 		scannerType, key = typ.String(), snapshot
 	}
 	w.s(scannerType)
-	w.u(uint64(len(key)))
-	w.out.Write(key)
-	w.out.Flush()
-	var sum [32]byte
-	copy(sum[:], digest.Sum(nil))
-	return sum, nil
+	w.s(string(key))
+	return w.sum(), nil
 }
 
 // ccoreBindConfigHash is bind.Adapter.ConfigHash.

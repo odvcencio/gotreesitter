@@ -50,11 +50,11 @@ type Record struct {
 	// equality tests compared with pinned C for this blob. A language that sets
 	// a field not listed here is declined.
 	Checked []string
-	// ConfigSHA256 is the effective-configuration hash of the blob's loaded
-	// language (64 hex characters), which cmd/ccorecert
-	// computes. The route computes the same hash when it first binds a language
-	// value and declines a language that differs.
-	ConfigSHA256 string
+	// ConfigHash is the configuration hash (bind.ConfigHash) of the blob's loaded
+	// language, in 64 hex characters. It is not in the file: cmd/ccorecert computes it.
+	// The route computes the same hash when it first binds a language value and
+	// declines a language that differs.
+	ConfigHash string `json:"-"`
 	// Providers lists the scan providers (internal/ccore ScanProvider) whose
 	// answers were compared with pinned C for this blob, by identity ("table-v1").
 	// A token source that carries one of them is served by the core. An omitted
@@ -116,7 +116,7 @@ func Render(recs []Record) ([]byte, error) {
 			return nil, fmt.Errorf("certgen: blob %s listed twice", r.BlobSHA256)
 		}
 		seen[key] = true
-		cfg, cerr := hex.DecodeString(r.ConfigSHA256)
+		cfg, cerr := hex.DecodeString(r.ConfigHash)
 		if cerr != nil || len(cfg) != 32 {
 			return nil, fmt.Errorf("certgen: blob %s has no configuration hash", r.BlobSHA256)
 		}
