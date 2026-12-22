@@ -348,9 +348,9 @@ func TestInjectionUTF16ChildReuseAfterOutsideEdit(t *testing.T) {
 	})
 }
 
-// 2029-4: findAndReuseInjections must not rebuild the transferred-tree set
-// on every nested call. Allocations per no-edit ParseIncremental should
-// grow roughly linearly with nesting depth, not quadratically.
+// 2029-4: a nested call of findInjections must not rebuild the transferred-tree
+// set, and must not copy the injections inside it. Allocations per no-edit
+// ParseIncremental should grow linearly with nesting depth, not quadratically.
 func TestInjectionFindAndReuseAllocationsGrowLinearly(t *testing.T) {
 	measure := func(depth int) uint64 {
 		t.Helper()
@@ -386,10 +386,10 @@ func TestInjectionFindAndReuseAllocationsGrowLinearly(t *testing.T) {
 	if alloc100 == 0 {
 		t.Fatalf("measured zero allocations at depth 100")
 	}
-	// Linear growth would be a ratio of 2; rebuilding the transferred
-	// set per call measured 2.89 on this setup. 2.7 separates the two.
-	if alloc200*10 >= alloc100*27 {
-		t.Fatalf("allocations grow super-linearly: depth100=%d depth200=%d ratio=%.2f, want < 2.7", alloc100, alloc200, float64(alloc200)/float64(alloc100))
+	// Linear growth is a ratio of 2; copying the injections of each nested
+	// call into the list of its caller measured 3.09 on this setup.
+	if alloc200*10 >= alloc100*23 {
+		t.Fatalf("allocations grow super-linearly: depth100=%d depth200=%d ratio=%.2f, want < 2.3", alloc100, alloc200, float64(alloc200)/float64(alloc100))
 	}
 }
 
@@ -612,7 +612,7 @@ func TestReleaseAcquiredInjectionsExactlyOnce(t *testing.T) {
 		{Tree: tDup},
 		{Tree: tOther},
 	}
-	releaseAcquiredInjections(injections, tDup, skip)
+	releaseAcquiredInjections(injections, skip)
 	if tSkip.released || tSkip.RootNode() == nil {
 		t.Fatal("skipped tree was released")
 	}
