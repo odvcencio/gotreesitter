@@ -31,7 +31,16 @@ type Lexer struct {
 	// lookaheadEndByte records the largest lexer frontier observed while this
 	// scanner attempt ran. The token source carries it across scanner retries.
 	lookaheadEndByte uint32
-	resultSymbol     Symbol
+
+	// look is the character at pos, as C's lexer->lookahead holds it (lexer.c:106-141): the
+	// code point, 0 at the end of the selected input, and -1 (TS_DECODE_ERROR) for a byte
+	// that is not valid UTF-8. hasLook is false at the end of the selected input. Every
+	// method that sets pos calls readLookahead, so a scanner that looks at a character
+	// several times decodes it once.
+	look    int32
+	hasLook bool
+
+	resultSymbol Symbol
 
 	endMarked       bool
 	columnDataValid bool
@@ -81,6 +90,26 @@ func (l *Lexer) Reset(source []byte, pos int, row, col uint32) {
 	l.columnData = 0
 	l.didGetColumn = false
 	l.rangeCursor = nil
+	l.readLookahead()
+}
+
+// readLookahead sets look and hasLook for the character at pos (C/lexer.c:106-141
+// ts_lexer__get_lookahead).
+func (l *Lexer) readLookahead() {
+	if uint(l.pos) >= uint(len(l.source)) || l.rangeCursor != nil && l.rangeCursor.AtSelectedEnd(uint32(l.pos)) {
+		l.look, l.hasLook = 0, false
+		return
+	}
+	l.hasLook = true
+	if b := l.source[l.pos]; b < utf8.RuneSelf {
+		l.look = int32(b)
+		return
+	}
+	r, size := utf8.DecodeRune(l.source[l.pos:])
+	if r == utf8.RuneError && size == 1 {
+		r = -1
+	}
+	l.look = r
 }
 
 // ResetIncluded re-initializes l for a scan over included ranges navigated by
@@ -90,7 +119,8 @@ func (l *Lexer) ResetIncluded(source []byte, pos int, row, col uint32, cursor Ra
 	l.Reset(source, pos, row, col)
 	if cursor != nil {
 		l.rangeCursor = cursor
-		if pos == 0 && !l.atEOF() {
+		l.readLookahead()
+		if pos == 0 && l.hasLook {
 			if l.Lookahead() == byteOrderMarkRune {
 				l.Advance(true)
 			}
@@ -215,7 +245,7 @@ func (l *Lexer) Snapshot() LexerState {
 
 // AtEOF reports whether l is at the end of the selected input.
 func (l *Lexer) AtEOF() bool {
-	return l == nil || l.atEOF()
+	return l == nil || !l.hasLook
 }
 
 // CLookahead returns l's current lookahead as C sees it: the code point, 0 at
@@ -224,7 +254,7 @@ func (l *Lexer) CLookahead() int32 {
 	if l == nil {
 		return 0
 	}
-	return l.cLookahead()
+	return l.look
 }
 
 // AtRangeStart reports whether l sits at the start of an included range
@@ -233,23 +263,18 @@ func (l *Lexer) AtRangeStart() bool {
 	return l != nil && l.atRangeStart()
 }
 
-// Lookahead returns the current rune or 0 at EOF.
+// Lookahead returns the current rune, U+FFFD for an invalid UTF-8 byte, or 0 at EOF.
 func (l *Lexer) Lookahead() rune {
-	if l.atEOF() {
-		return 0
+	if l.look < 0 {
+		return utf8.RuneError
 	}
-	b := l.source[l.pos]
-	if b < utf8.RuneSelf {
-		return rune(b)
-	}
-	r, _ := utf8.DecodeRune(l.source[l.pos:])
-	return r
+	return l.look
 }
 
 // EOF reports whether the cursor is at the end of the input, as C's
 // lexer->eof(lexer) does. Lookahead returns 0 both at the end of the input and
 // for a NUL byte inside it; EOF tells them apart. It records no read.
-func (l *Lexer) EOF() bool { return l.atEOF() }
+func (l *Lexer) EOF() bool { return !l.hasLook }
 
 // Previous returns the rune immediately before the current lexer position.
 // It returns 0 only at the start of the source (pos <= 0) or when pos is out
@@ -270,18 +295,17 @@ func (l *Lexer) Advance(skip bool) {
 		l.advanceIncluded(cursor, skip)
 		return
 	}
-	if l.pos >= len(l.source) {
+	if !l.hasLook {
 		return
 	}
 
-	b := l.source[l.pos]
-	r := rune(b)
-	size := 1
-	if b >= utf8.RuneSelf {
+	r, size := l.look, 1
+	if uint32(r) >= utf8.RuneSelf {
 		r, size = utf8.DecodeRune(l.source[l.pos:])
 	}
 	isBOM := l.pos == 0 && r == byteOrderMarkRune
 	l.pos += size
+	l.readLookahead()
 	if r == '\n' {
 		l.point.Row++
 		l.point.Column = 0
@@ -334,6 +358,7 @@ func (l *Lexer) AdvanceSpaces(skip bool) int {
 	for l.pos < len(l.source) && l.source[l.pos] == ' ' {
 		l.pos++
 	}
+	l.readLookahead()
 	n := l.pos - start
 	l.point.Column += uint32(n)
 	if l.columnDataValid {
@@ -358,7 +383,7 @@ func (l *Lexer) AdvanceUntilNewline(skip bool) int {
 	}
 	if cursor := l.rangeCursor; cursor != nil {
 		var n int
-		for !l.atEOF() && l.Lookahead() != '\n' {
+		for l.hasLook && l.look != '\n' {
 			w := l.advanceIncluded(cursor, skip)
 			if w == 0 {
 				break
@@ -374,6 +399,7 @@ func (l *Lexer) AdvanceUntilNewline(skip bool) int {
 	for l.pos < len(l.source) && l.source[l.pos] != '\n' {
 		l.pos++
 	}
+	l.readLookahead()
 	n := l.pos - start
 	l.point.Column += uint32(n)
 	if l.columnDataValid {
@@ -403,7 +429,7 @@ func (l *Lexer) AdvanceLineContent(skip bool) (int, int, rune) {
 		var n, count int
 		var last rune
 		for {
-			ch := l.cLookahead()
+			ch := l.look
 			if ch <= 0 || ch == '\r' || ch == '\n' {
 				return n, count, last
 			}
@@ -426,6 +452,7 @@ func (l *Lexer) AdvanceLineContent(skip bool) (int, int, rune) {
 		return 0, 0, 0
 	}
 	l.pos += n
+	l.readLookahead()
 	l.point.Column += uint32(n)
 	if l.columnDataValid {
 		columns := count
@@ -509,13 +536,8 @@ func (l *Lexer) lookaheadEndByteAtCursor() uint32 {
 		pos = 0
 	}
 	frontier := uint64(pos) + 1
-	// Only a non-ASCII lead byte can be an invalid sequence; skip the decode
-	// for the ASCII case.
-	if pos < len(l.source) && l.source[pos] >= utf8.RuneSelf && !l.atEOF() {
-		r, size := utf8.DecodeRune(l.source[pos:])
-		if r == utf8.RuneError && size == 1 {
-			frontier += 4
-		}
+	if l.look < 0 {
+		frontier += 4
 	}
 	if frontier > uint64(^uint32(0)) {
 		return ^uint32(0)
@@ -555,6 +577,7 @@ func (l *Lexer) computeColumnData() {
 		if boundary := start + width; boundary > end {
 			l.point.Column += uint32(boundary - end)
 			l.pos, end = boundary, boundary
+			l.readLookahead()
 		}
 	}
 	segment := l.source[lineStart:end]
@@ -596,34 +619,12 @@ func lineContent(source []byte) (bytes, runes int, last rune) {
 	return
 }
 
-// atEOF reports whether the cursor is at the end of the selected input. It records no
-// read, as C's lexer->eof(lexer) reads no character.
-func (l *Lexer) atEOF() bool {
-	if l.pos >= len(l.source) {
-		return true
-	}
-	cursor := l.rangeCursor
-	return cursor != nil && cursor.AtSelectedEnd(uint32(l.pos))
-}
-
-// cLookahead is the lookahead as C sees it: -1 (TS_DECODE_ERROR) for a byte that
-// is not valid UTF-8, where Lookahead returns U+FFFD.
-func (l *Lexer) cLookahead() int32 {
-	r := l.Lookahead()
-	if r == utf8.RuneError && l.pos < len(l.source) {
-		if _, size := utf8.DecodeRune(l.source[l.pos:]); size == 1 {
-			return -1
-		}
-	}
-	return int32(r)
-}
-
 // atRangeStart is C's is_at_included_range_start scanner callback.
 func (l *Lexer) atRangeStart() bool {
 	if cursor := l.rangeCursor; cursor != nil {
 		return cursor.AtRangeStart(uint32(l.pos), l.point)
 	}
-	return l.pos == 0 && !l.atEOF()
+	return l.pos == 0 && l.hasLook
 }
 
 func (l *Lexer) advanceIncluded(cursor RangeCursor, skip bool) int {
@@ -634,6 +635,7 @@ func (l *Lexer) advanceIncluded(cursor RangeCursor, skip bool) int {
 	isBOM := l.pos == 0 && r == byteOrderMarkRune
 	l.pos = int(nextPos)
 	l.point = nextPt
+	l.readLookahead()
 	if r == '\n' {
 		l.columnData, l.columnDataValid = 0, true
 	} else if l.columnDataValid && !isBOM {
@@ -648,7 +650,7 @@ func (l *Lexer) advanceIncluded(cursor RangeCursor, skip bool) int {
 }
 
 func (l *Lexer) tokenEnd() (int, Point) {
-	if cursor := l.rangeCursor; cursor != nil && !l.atEOF() {
+	if cursor := l.rangeCursor; cursor != nil && l.hasLook {
 		endPos, endPt := cursor.MarkEndFrom(uint32(l.pos), l.point)
 		return int(endPos), endPt
 	}
@@ -674,5 +676,6 @@ func (l *Lexer) computeIncludedColumn(cursor RangeCursor) {
 		}
 	}
 	l.pos = int(atPos)
+	l.readLookahead()
 	l.point = atPt
 }
