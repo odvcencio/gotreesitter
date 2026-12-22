@@ -785,6 +785,30 @@ func (c *configSum) s(v string) {
 
 func (c *configSum) row(v []uint16) {
 	c.u(uint64(len(v)))
+	for len(v) >= 4 && c.words&3 != 0 {
+		c.u(uint64(v[0]) | uint64(v[1])<<16 | uint64(v[2])<<32 | uint64(v[3])<<48)
+		v = v[4:]
+	}
+	if len(v) >= 16 {
+		const mul = 0x9e3779b97f4a7c15
+		l0, l1, l2, l3 := c.lanes[0], c.lanes[1], c.lanes[2], c.lanes[3]
+		n := len(v) &^ 15
+		words := c.words
+		for i := 0; i < n; i += 16 {
+			w0 := uint64(v[i]) | uint64(v[i+1])<<16 | uint64(v[i+2])<<32 | uint64(v[i+3])<<48
+			w1 := uint64(v[i+4]) | uint64(v[i+5])<<16 | uint64(v[i+6])<<32 | uint64(v[i+7])<<48
+			w2 := uint64(v[i+8]) | uint64(v[i+9])<<16 | uint64(v[i+10])<<32 | uint64(v[i+11])<<48
+			w3 := uint64(v[i+12]) | uint64(v[i+13])<<16 | uint64(v[i+14])<<32 | uint64(v[i+15])<<48
+			l0 = bits.RotateLeft64((l0^w0)*mul, 29)
+			l1 = bits.RotateLeft64((l1^w1)*mul, 29)
+			l2 = bits.RotateLeft64((l2^w2)*mul, 29)
+			l3 = bits.RotateLeft64((l3^w3)*mul, 29)
+			words += 4
+		}
+		c.lanes[0], c.lanes[1], c.lanes[2], c.lanes[3] = l0, l1, l2, l3
+		c.words = words
+		v = v[n:]
+	}
 	for ; len(v) >= 4; v = v[4:] {
 		c.u(uint64(v[0]) | uint64(v[1])<<16 | uint64(v[2])<<32 | uint64(v[3])<<48)
 	}
@@ -793,6 +817,88 @@ func (c *configSum) row(v []uint16) {
 		last |= uint64(x) << (16 * i)
 	}
 	c.u(last)
+}
+
+type uint16RowKey struct {
+	ptr *uint16
+	n   int
+}
+
+type smallPairRowKey struct {
+	ptr *ccore.SmallPair
+	n   int
+}
+
+func hashLexTransitions(ts []LexTransition) [4]uint64 {
+	const mul = 0x9e3779b97f4a7c15
+	var l0, l1, l2, l3 uint64
+	i := 0
+	for ; i+1 < len(ts); i += 2 {
+		t0, t1 := ts[i], ts[i+1]
+		l0 = bits.RotateLeft64((l0^(uint64(uint32(t0.Lo))|uint64(uint32(t0.Hi))<<32))*mul, 29)
+		l1 = bits.RotateLeft64((l1^(uint64(t0.NextState)<<1|bit(t0.Skip, 0)))*mul, 29)
+		l2 = bits.RotateLeft64((l2^(uint64(uint32(t1.Lo))|uint64(uint32(t1.Hi))<<32))*mul, 29)
+		l3 = bits.RotateLeft64((l3^(uint64(t1.NextState)<<1|bit(t1.Skip, 0)))*mul, 29)
+	}
+	if i < len(ts) {
+		t0 := ts[i]
+		l0 = bits.RotateLeft64((l0^(uint64(uint32(t0.Lo))|uint64(uint32(t0.Hi))<<32))*mul, 29)
+		l1 = bits.RotateLeft64((l1^(uint64(t0.NextState)<<1|bit(t0.Skip, 0)))*mul, 29)
+	}
+	words := uint64(len(ts)) * 2
+	return [4]uint64{
+		bits.RotateLeft64((l0^words)*mul, 29),
+		bits.RotateLeft64((l1^words)*mul, 29),
+		bits.RotateLeft64((l2^words)*mul, 29),
+		bits.RotateLeft64((l3^words)*mul, 29),
+	}
+}
+
+func hashUint16Row(row []uint16) [4]uint64 {
+	var s configSum
+	s.row(row)
+	const mul = 0x9e3779b97f4a7c15
+	words := s.words
+	return [4]uint64{
+		bits.RotateLeft64((s.lanes[0]^words)*mul, 29),
+		bits.RotateLeft64((s.lanes[1]^words)*mul, 29),
+		bits.RotateLeft64((s.lanes[2]^words)*mul, 29),
+		bits.RotateLeft64((s.lanes[3]^words)*mul, 29),
+	}
+}
+
+func hashSmallPairs(row []ccore.SmallPair) [4]uint64 {
+	const mul = 0x9e3779b97f4a7c15
+	var l0, l1, l2, l3 uint64
+	i := 0
+	for ; i+3 < len(row); i += 4 {
+		p0, p1, p2, p3 := row[i], row[i+1], row[i+2], row[i+3]
+		l0 = bits.RotateLeft64((l0^(uint64(p0.Sym)|uint64(p0.Val)<<16))*mul, 29)
+		l1 = bits.RotateLeft64((l1^(uint64(p1.Sym)|uint64(p1.Val)<<16))*mul, 29)
+		l2 = bits.RotateLeft64((l2^(uint64(p2.Sym)|uint64(p2.Val)<<16))*mul, 29)
+		l3 = bits.RotateLeft64((l3^(uint64(p3.Sym)|uint64(p3.Val)<<16))*mul, 29)
+	}
+	if i < len(row) {
+		p := row[i]
+		l0 = bits.RotateLeft64((l0^(uint64(p.Sym)|uint64(p.Val)<<16))*mul, 29)
+		i++
+	}
+	if i < len(row) {
+		p := row[i]
+		l1 = bits.RotateLeft64((l1^(uint64(p.Sym)|uint64(p.Val)<<16))*mul, 29)
+		i++
+	}
+	if i < len(row) {
+		p := row[i]
+		l2 = bits.RotateLeft64((l2^(uint64(p.Sym)|uint64(p.Val)<<16))*mul, 29)
+	}
+	words := uint64(len(row))
+	return [4]uint64{
+		bits.RotateLeft64((l0^words)*mul, 29),
+		bits.RotateLeft64((l1^words)*mul, 29),
+		bits.RotateLeft64((l2^words)*mul, 29),
+		bits.RotateLeft64((l3^words)*mul, 29),
+	}
 }
 
 func (c *configSum) flags(v []bool) {
@@ -893,6 +999,7 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 		w.u(uint64(m.LexState) | uint64(m.ExternalLexState)<<16 | uint64(m.ReservedWordSetID)<<32 | uint64(m.AfterWhitespaceLexState)<<48)
 		w.u(uint64(m.LexStateID) | uint64(m.AfterWhitespaceLexStateID)<<32)
 	}
+	transHash := make(map[lexTransKey][4]uint64, min(len(l.lexStates()), 64))
 	for pass, states := range [][]LexState{l.lexStates(), l.keywordLexStates()} {
 		w.s("lexstates")
 		w.u(uint64(pass))
@@ -902,9 +1009,22 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 			w.u(uint64(st.Default))
 			w.u(uint64(st.EOF))
 			w.u(uint64(len(st.Transitions)))
-			for _, t := range st.Transitions {
-				w.u(uint64(uint32(t.Lo)) | uint64(uint32(t.Hi))<<32)
-				w.u(uint64(t.NextState)<<1 | bit(t.Skip, 0))
+			if len(st.Transitions) > 2 {
+				key := lexTransKey{ptr: &st.Transitions[0], n: len(st.Transitions)}
+				h, ok := transHash[key]
+				if !ok {
+					h = hashLexTransitions(st.Transitions)
+					transHash[key] = h
+				}
+				w.u(h[0])
+				w.u(h[1])
+				w.u(h[2])
+				w.u(h[3])
+			} else {
+				for _, t := range st.Transitions {
+					w.u(uint64(uint32(t.Lo)) | uint64(uint32(t.Hi))<<32)
+					w.u(uint64(t.NextState)<<1 | bit(t.Skip, 0))
+				}
 			}
 		}
 	}
@@ -969,14 +1089,43 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 	w.u(uint64(t.DenseLimit))
 	w.u(uint64(t.SmallBase))
 	w.u(uint64(len(t.SmallTokenLookup)))
+	tokRowHash := make(map[uint16RowKey][4]uint64, min(len(t.SmallTokenLookup), 64))
 	for _, row := range t.SmallTokenLookup {
-		w.row(row)
+		if len(row) > 4 {
+			w.u(uint64(len(row)))
+			key := uint16RowKey{ptr: &row[0], n: len(row)}
+			h, ok := tokRowHash[key]
+			if !ok {
+				h = hashUint16Row(row)
+				tokRowHash[key] = h
+			}
+			w.u(h[0])
+			w.u(h[1])
+			w.u(h[2])
+			w.u(h[3])
+		} else {
+			w.row(row)
+		}
 	}
 	w.u(uint64(len(t.SmallLookup)))
+	pairRowHash := make(map[smallPairRowKey][4]uint64, min(len(t.SmallLookup), 64))
 	for _, row := range t.SmallLookup {
 		w.u(uint64(len(row)))
-		for _, pr := range row {
-			w.u(uint64(pr.Sym) | uint64(pr.Val)<<16)
+		if len(row) > 4 {
+			key := smallPairRowKey{ptr: &row[0], n: len(row)}
+			h, ok := pairRowHash[key]
+			if !ok {
+				h = hashSmallPairs(row)
+				pairRowHash[key] = h
+			}
+			w.u(h[0])
+			w.u(h[1])
+			w.u(h[2])
+			w.u(h[3])
+		} else {
+			for _, pr := range row {
+				w.u(uint64(pr.Sym) | uint64(pr.Val)<<16)
+			}
 		}
 	}
 	w.s("scanner")

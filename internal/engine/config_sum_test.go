@@ -62,6 +62,68 @@ func TestConfigHashCoversEveryTable(t *testing.T) {
 	}
 }
 
+func TestConfigSumRowUnrolledMatchesScalar(t *testing.T) {
+	scalarRow := func(c *configSum, v []uint16) {
+		c.u(uint64(len(v)))
+		for ; len(v) >= 4; v = v[4:] {
+			c.u(uint64(v[0]) | uint64(v[1])<<16 | uint64(v[2])<<32 | uint64(v[3])<<48)
+		}
+		var last uint64
+		for i, x := range v {
+			last |= uint64(x) << (16 * i)
+		}
+		c.u(last)
+	}
+	for align := range 4 {
+		for n := range 41 {
+			v := make([]uint16, n)
+			for i := range v {
+				v[i] = uint16(i*37 + align*13 + 1)
+			}
+			var got, want configSum
+			for k := range align {
+				got.u(uint64(k + 100))
+				want.u(uint64(k + 100))
+			}
+			got.row(v)
+			scalarRow(&want, v)
+			if got.sum() != want.sum() {
+				t.Fatalf("align=%d len=%d: unrolled row sum != scalar row sum", align, n)
+			}
+		}
+	}
+}
+
+func TestConfigHashIndependentOfSliceSharing(t *testing.T) {
+	trans := []LexTransition{
+		{Lo: 'a', Hi: 'z', NextState: 1},
+		{Lo: 'A', Hi: 'Z', NextState: 1},
+		{Lo: '0', Hi: '9', NextState: 2},
+		{Lo: '_', Hi: '_', NextState: 1},
+	}
+	f1 := buildRichTestLanguageFields()
+	f1.LexStates = []LexState{
+		{Default: -1, EOF: -1, Transitions: trans},
+		{Default: -1, EOF: -1, Transitions: trans},
+	}
+	f2 := buildRichTestLanguageFields()
+	f2.LexStates = []LexState{
+		{Default: -1, EOF: -1, Transitions: slices.Clone(trans)},
+		{Default: -1, EOF: -1, Transitions: slices.Clone(trans)},
+	}
+	h1, err := ccoreConfigHash(NewLanguage(f1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2, err := ccoreConfigHash(NewLanguage(f2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h1 != h2 {
+		t.Fatalf("shared and unshared equal transition slices hashed differently")
+	}
+}
+
 // changeValue changes value number *left below v and returns its path, or "" if v has
 // fewer values. The length of a slice is a value of its own.
 func changeValue(v reflect.Value, path string, left *int) string {
