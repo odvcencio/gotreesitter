@@ -2431,330 +2431,148 @@ func pointLessOrEqual(a, b Point) bool {
 	return a.Column <= b.Column
 }
 
-func (n *Node) containsByteRange(startByte, endByte uint32) bool {
-	return startByte >= n.StartByte() && endByte <= n.EndByte()
+// nodePlace is the range that a lookup is for: two bytes, or two points as pointKey
+// gives them.
+type nodePlace struct {
+	start, end uint64
+	points     bool
 }
 
-func (n *Node) descendantForByteRange(startByte, endByte uint32, namedOnly bool) *Node {
-	if n == nil || endByte < startByte {
+func bytePlace(start, end uint32) nodePlace {
+	return nodePlace{start: uint64(start), end: uint64(end)}
+}
+
+func pointPlace(start, end Point) nodePlace {
+	return nodePlace{start: pointKey(start), end: pointKey(end), points: true}
+}
+
+// pointKey maps points to numbers in the same order.
+func pointKey(p Point) uint64 { return uint64(p.Row)<<32 | uint64(p.Column) }
+
+// side says where a child that goes from start to end lies: before the range (-1), after
+// it (1), or so that the lookup goes into the child (0). See C/node.c:374-386 and :420-434.
+func (p nodePlace) side(start, end uint64) int {
+	switch {
+	case end < p.end, end < p.start, end == p.start && start != end:
+		return -1
+	case p.start < start:
+		return 1
+	}
+	return 0
+}
+
+// descendantAt is C ts_node__descendant_for_byte_range (C/node.c:353) and
+// ts_node__descendant_for_point_range (:399).
+func (n *Node) descendantAt(place nodePlace, namedOnly bool) *Node {
+	if n == nil || place.end < place.start {
 		return nil
 	}
+	found := n
 	if o := n.owner; o != nil && o.synthetic == nil && o.overlay == nil && o.isLiveCore() && n.core().H != 0 {
-		return descendantForByteRangeCore(o, n, startByte, endByte, namedOnly)
-	}
-	node := n
-	lastRelevant := n
-	for {
-		descended := false
-		childCount := node.ChildCount()
-		for i := 0; i < childCount; i++ {
-			child := node.Child(i)
+		var pathBuf [32]ccore.Node
+		path := o.rd.Descend(*n.core(), !namedOnly, func(start, end ccore.Length) int {
+			if place.points {
+				return place.side(pointKey(o.offset.applyPoint(Point{Row: start.Row(), Column: start.Col()})),
+					pointKey(o.offset.applyPoint(Point{Row: end.Row(), Column: end.Col()})))
+			}
+			return place.side(uint64(o.offset.applyByte(start.Bytes())), uint64(o.offset.applyByte(end.Bytes())))
+		}, pathBuf[:0])
+		for i := range path {
+			child := o.intern(path[i], found)
 			if child == nil {
-				continue
-			}
-			childStart := child.StartByte()
-			childEnd := child.EndByte()
-			if childEnd < endByte {
-				continue
-			}
-			if childStart == childEnd {
-				if childEnd < startByte {
-					continue
-				}
-			} else if childEnd <= startByte {
-				continue
-			}
-			if childStart > startByte {
 				break
 			}
-			node = child
+			found = child
+		}
+		return found
+	}
+	// A tree that was edited node by node, or made by hand, has no core nodes to go through.
+	for node, i := n, 0; i < node.ChildCount(); i++ {
+		child := node.Child(i)
+		if child == nil {
+			continue
+		}
+		start, end := uint64(child.StartByte()), uint64(child.EndByte())
+		if place.points {
+			start, end = pointKey(child.StartPoint()), pointKey(child.EndPoint())
+		}
+		where := place.side(start, end)
+		if where > 0 {
+			break
+		}
+		if where == 0 {
 			if !namedOnly || child.IsNamed() {
-				lastRelevant = child
+				found = child
 			}
-			descended = true
-			break
-		}
-		if !descended {
-			break
+			node, i = child, -1
 		}
 	}
-	return lastRelevant
+	return found
 }
 
-func descendantForByteRangeCore(o *treeOwner, start *Node, startByte, endByte uint32, namedOnly bool) *Node {
-	curVal := *start.core()
-	var ordBuf [64]uint32
-	path := ordBuf[:0]
-	lastRelevantLen := 0
-	var kidBuf [16]ccore.Node
-	for {
-		descended := false
-		kids := o.rd.Children(curVal, kidBuf[:0])
-		for i := range kids {
-			k := kids[i]
-			childStart, childEnd := o.valueByteRange(k)
-			if childEnd < endByte {
-				continue
-			}
-			if childStart == childEnd {
-				if childEnd < startByte {
-					continue
-				}
-			} else if childEnd <= startByte {
-				continue
-			}
-			if childStart > startByte {
-				break
-			}
-			path = append(path, k.Ordinal)
-			curVal = k
-			if !namedOnly || o.rd.Named(k) {
-				lastRelevantLen = len(path)
-			}
-			descended = true
-			break
-		}
-		if !descended {
-			break
-		}
-	}
-	cur := start
-	for _, ord := range path[:lastRelevantLen] {
-		next := cur.Child(int(ord))
-		if next == nil {
-			return cur
-		}
-		cur = next
-	}
-	return cur
-}
-
-func (n *Node) descendantForByteRangeContained(startByte, endByte uint32, namedOnly bool) *Node {
-	if n == nil || endByte < startByte || !n.containsByteRange(startByte, endByte) {
+// nodeAtByte returns the smallest node from n down that contains the byte. At the end of n
+// there is no byte, so it returns the last node that ends there.
+func (n *Node) nodeAtByte(offset uint32, namedOnly bool) *Node {
+	if n == nil || offset < n.StartByte() || offset > n.EndByte() {
 		return nil
 	}
-	if o := n.owner; o != nil && o.synthetic == nil && o.overlay == nil && o.isLiveCore() && n.core().H != 0 {
-		return descendantForByteRangeContainedCore(o, n, startByte, endByte, namedOnly)
+	if offset == n.EndByte() {
+		return n.lastNodeTo(offset, namedOnly)
 	}
-	var deepest *Node
-	if !namedOnly || n.IsNamed() {
-		deepest = n
+	found := n.descendantAt(bytePlace(offset, offset+1), namedOnly)
+	if namedOnly && !found.IsNamed() {
+		return nil // C returns n in this case
 	}
-	childCount := n.ChildCount()
-	for i := 0; i < childCount; i++ {
+	return found
+}
+
+// lastNodeTo returns the last node, from n down, that ends at the byte where n ends.
+func (n *Node) lastNodeTo(end uint32, namedOnly bool) *Node {
+	for i := n.ChildCount() - 1; i >= 0; i-- {
 		child := n.Child(i)
-		if child == nil || !child.containsByteRange(startByte, endByte) {
-			continue
+		if child == nil || child.EndByte() < end {
+			break
 		}
-		if d := child.descendantForByteRangeContained(startByte, endByte, namedOnly); d != nil {
-			deepest = d
-		}
-	}
-	return deepest
-}
-
-func descendantForByteRangeContainedCore(o *treeOwner, start *Node, startByte, endByte uint32, namedOnly bool) *Node {
-	var bestPath []uint32
-	bestValid := false
-	if !namedOnly || o.rd.Named(*start.core()) {
-		bestValid = true
-	}
-	type frame struct {
-		kids []ccore.Node
-		idx  int
-	}
-	var curPathBuf [64]uint32
-	curPath := curPathBuf[:0]
-	stack := make([]frame, 0, 16)
-	rootKids := o.rd.Children(*start.core(), nil)
-	if len(rootKids) > 0 {
-		stack = append(stack, frame{kids: rootKids, idx: 0})
-	}
-	for len(stack) > 0 {
-		top := &stack[len(stack)-1]
-		if top.idx >= len(top.kids) {
-			stack = stack[:len(stack)-1]
-			if len(curPath) > 0 {
-				curPath = curPath[:len(curPath)-1]
-			}
-			continue
-		}
-		k := top.kids[top.idx]
-		top.idx++
-		sb, eb := o.valueByteRange(k)
-		if startByte < sb || endByte > eb {
-			continue
-		}
-		curPath = append(curPath, k.Ordinal)
-		if !namedOnly || o.rd.Named(k) {
-			bestPath = append(bestPath[:0], curPath...)
-			bestValid = true
-		}
-		if o.rd.ChildCount(k) > 0 {
-			stack = append(stack, frame{kids: o.rd.Children(k, nil), idx: 0})
-		} else {
-			curPath = curPath[:len(curPath)-1]
+		if found := child.lastNodeTo(end, namedOnly); found != nil {
+			return found
 		}
 	}
-	if !bestValid {
+	if namedOnly && !n.IsNamed() {
 		return nil
 	}
-	cur := start
-	for _, ord := range bestPath {
-		next := cur.Child(int(ord))
-		if next == nil {
-			return cur
-		}
-		cur = next
-	}
-	return cur
+	return n
 }
 
-func (n *Node) descendantForPointRange(startPoint, endPoint Point, namedOnly bool) *Node {
-	if n == nil || pointLessThan(endPoint, startPoint) {
-		return nil
-	}
-	if o := n.owner; o != nil && o.synthetic == nil && o.overlay == nil && o.isLiveCore() && n.core().H != 0 {
-		return descendantForPointRangeCore(o, n, startPoint, endPoint, namedOnly)
-	}
-	node := n
-	lastRelevant := n
-	for {
-		descended := false
-		childCount := node.ChildCount()
-		for i := 0; i < childCount; i++ {
-			child := node.Child(i)
-			if child == nil {
-				continue
-			}
-			childStart := child.StartPoint()
-			childEnd := child.EndPoint()
-			if pointLessThan(childEnd, endPoint) {
-				continue
-			}
-			if childStart == childEnd {
-				if pointLessThan(childEnd, startPoint) {
-					continue
-				}
-			} else if pointLessOrEqual(childEnd, startPoint) {
-				continue
-			}
-			if pointGreaterThan(childStart, startPoint) {
-				break
-			}
-			node = child
-			if !namedOnly || child.IsNamed() {
-				lastRelevant = child
-			}
-			descended = true
-			break
-		}
-		if !descended {
-			break
-		}
-	}
-	return lastRelevant
-}
-
-func descendantForPointRangeCore(o *treeOwner, start *Node, startPoint, endPoint Point, namedOnly bool) *Node {
-	curVal := *start.core()
-	var ordBuf [64]uint32
-	path := ordBuf[:0]
-	lastRelevantLen := 0
-	var kidBuf [16]ccore.Node
-	for {
-		descended := false
-		kids := o.rd.Children(curVal, kidBuf[:0])
-		for i := range kids {
-			k := kids[i]
-			childStart := o.valueStartPoint(k)
-			childEnd := o.valueEndPoint(k)
-			if pointLessThan(childEnd, endPoint) {
-				continue
-			}
-			if childStart == childEnd {
-				if pointLessThan(childEnd, startPoint) {
-					continue
-				}
-			} else if pointLessOrEqual(childEnd, startPoint) {
-				continue
-			}
-			if pointGreaterThan(childStart, startPoint) {
-				break
-			}
-			path = append(path, k.Ordinal)
-			curVal = k
-			if !namedOnly || o.rd.Named(k) {
-				lastRelevantLen = len(path)
-			}
-			descended = true
-			break
-		}
-		if !descended {
-			break
-		}
-	}
-	cur := start
-	for _, ord := range path[:lastRelevantLen] {
-		next := cur.Child(int(ord))
-		if next == nil {
-			return cur
-		}
-		cur = next
-	}
-	return cur
-}
-
-// DescendantForByteRange returns the smallest descendant covering [startByte, endByte].
+// DescendantForByteRange returns the smallest descendant covering [startByte, endByte], as
+// C's ts_node_descendant_for_byte_range does. For an empty range that can be a larger node
+// than the one NodeAtByte returns.
 func (n *Node) DescendantForByteRange(startByte, endByte uint32) *Node {
-	return n.descendantForByteRange(startByte, endByte, false)
+	return n.descendantAt(bytePlace(startByte, endByte), false)
 }
 
 // NodeAtByte returns the smallest descendant that contains byteOffset.
 func (n *Node) NodeAtByte(byteOffset uint32) *Node {
-	if n == nil {
-		return nil
-	}
-	sb, eb := n.StartByte(), n.EndByte()
-	if byteOffset < sb || byteOffset > eb {
-		return nil
-	}
-	endByte := byteOffset
-	if byteOffset < eb {
-		endByte = byteOffset + 1
-	}
-	return n.descendantForByteRangeContained(byteOffset, endByte, false)
+	return n.nodeAtByte(byteOffset, false)
 }
 
-// NamedDescendantForByteRange returns the smallest named descendant covering [startByte, endByte].
+// NamedDescendantForByteRange is like DescendantForByteRange for named nodes.
 func (n *Node) NamedDescendantForByteRange(startByte, endByte uint32) *Node {
-	return n.descendantForByteRange(startByte, endByte, true)
+	return n.descendantAt(bytePlace(startByte, endByte), true)
 }
 
 // NamedNodeAtByte returns the smallest named descendant that contains byteOffset.
 func (n *Node) NamedNodeAtByte(byteOffset uint32) *Node {
-	if n == nil {
-		return nil
-	}
-	sb, eb := n.StartByte(), n.EndByte()
-	if byteOffset < sb || byteOffset > eb {
-		return nil
-	}
-	endByte := byteOffset
-	if byteOffset < eb {
-		endByte = byteOffset + 1
-	}
-	return n.descendantForByteRangeContained(byteOffset, endByte, true)
+	return n.nodeAtByte(byteOffset, true)
 }
 
-// DescendantForPointRange returns the smallest descendant covering [startPoint, endPoint].
+// DescendantForPointRange is like DescendantForByteRange for the range [startPoint, endPoint].
 func (n *Node) DescendantForPointRange(startPoint, endPoint Point) *Node {
-	return n.descendantForPointRange(startPoint, endPoint, false)
+	return n.descendantAt(pointPlace(startPoint, endPoint), false)
 }
 
-// NamedDescendantForPointRange returns the smallest named descendant covering [startPoint, endPoint].
+// NamedDescendantForPointRange is like DescendantForPointRange for named nodes.
 func (n *Node) NamedDescendantForPointRange(startPoint, endPoint Point) *Node {
-	return n.descendantForPointRange(startPoint, endPoint, true)
+	return n.descendantAt(pointPlace(startPoint, endPoint), true)
 }
 
 func newSyntheticLeafNode(sym Symbol, named bool, startByte, endByte uint32, startPoint, endPoint Point) *Node {
@@ -3266,7 +3084,7 @@ func (t *Tree) descendantForUTF16Range(startCodeUnit, endCodeUnit uint32, namedO
 	if !ok {
 		return nil
 	}
-	return t.root.descendantForByteRange(startByte, endByte, namedOnly)
+	return t.root.descendantAt(bytePlace(startByte, endByte), namedOnly)
 }
 
 // DescendantForUTF16Range returns the smallest descendant covering the UTF-16 range.
