@@ -167,10 +167,6 @@ built blob.
 
 ## Diagnostic build tags
 
-- `gts_workcount` is retired. Two test files still carry it
-  (`roottest/parse/reference_atlas_trace_external_test.go`,
-  `cgo_harness/incremental_c_reuse_workcount_test.go`), but they call the
-  removed `BeginDiagnosticWorkCount` and do not compile with the tag.
 - `tinygo` (set by the TinyGo compiler) keeps the runtime goroutine-free for
   `-scheduler=none`: store drains and pool trims run inline, and no
   idle-sweep goroutine runs, so `GOTREESITTER_GRAMMAR_IDLE_SWEEP` is ignored

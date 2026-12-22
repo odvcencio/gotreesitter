@@ -109,6 +109,9 @@ numbers.
    that found it.
 3. Name the test in the `--run` list of a CI step in `.github/workflows/ci.yml`;
    each cgo step runs a fixed list, so a test that no step names never runs.
+   Do not commit a one-off comparison that no step names: 122 such files had
+   piled up by December 2026. Nothing ran them, so nobody saw that one no
+   longer compiled and that seven expected differences from C which are gone.
 
 ## Run Parity Tests
 
