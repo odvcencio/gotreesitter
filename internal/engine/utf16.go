@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -141,15 +142,13 @@ type utf16SourceMap struct {
 	// utf8 contains the canonical UTF-8 source used by the parser core.
 	utf8 []byte
 
-	// byteToUnit maps UTF-8 byte offsets to UTF-16 code-unit offsets.
-	byteToUnit   []uint32
-	byteBoundary []bool
+	// wide lists the non-ASCII characters in order; neighbours of the same width are
+	// one run. Outside of the runs a code unit is a byte, so an ASCII source has none
+	// and its offsets are the same in both.
+	wide []utf16WideRun
 
-	// unitToByte maps UTF-16 code-unit offsets to UTF-8 byte offsets.
-	unitToByte   []uint32
-	unitBoundary []bool
-
-	// lineStartUnits stores the UTF-16 code-unit offset at each line start.
+	// lineStartUnits stores the UTF-16 code-unit offset at each line start. It is
+	// lineStartBytes itself when there are no wide characters.
 	lineStartUnits []uint32
 
 	// lineStartBytes stores the UTF-8 byte offset at each line start.
@@ -191,6 +190,21 @@ type utf16SourceMap struct {
 	editStartUnitPoint  Point
 	editOldEndUnitPoint Point
 	editNewEndUnitPoint Point
+}
+
+// utf16WideRun is a run of characters that take width bytes each: 2, 3 or 4.
+type utf16WideRun struct {
+	unit, byte uint32 // where it starts
+	count      uint32 // characters
+	width      uint32
+}
+
+// units is the number of code units of one character. Four bytes are a surrogate pair.
+func (r *utf16WideRun) units() uint32 {
+	if r.width == utf8.UTFMax {
+		return 2
+	}
+	return 1
 }
 
 // layeredUTF16SourceMap builds the current-document map for one
@@ -253,63 +267,60 @@ func encodeUTF16ToUTF8WithMap(source []uint16) ([]byte, *utf16SourceMap) {
 }
 
 func encodeUTF16ToUTF8WithMapChecked(source []uint16) ([]byte, *utf16SourceMap, error) {
-	lineStartCap := min(len(source)+1, 128)
-	m := &utf16SourceMap{
-		source:         source,
-		unitToByte:     make([]uint32, len(source)+1),
-		unitBoundary:   make([]bool, len(source)+1),
-		byteToUnit:     make([]uint32, 1, len(source)+1),
-		byteBoundary:   make([]bool, 1, len(source)+1),
-		lineStartUnits: make([]uint32, 1, lineStartCap),
-		lineStartBytes: make([]uint32, 1, lineStartCap),
-	}
-	m.byteBoundary[0] = true
-	m.unitBoundary[0] = true
-	if len(source) == 0 {
-		return nil, m, nil
-	}
-
-	// ASCII source is common for editor buffers even when represented as UTF-16.
-	// Start with len(source) and let append grow only when non-ASCII expands.
-	out := make([]byte, 0, len(source))
-	for unitPos := 0; unitPos < len(source); {
-		unitStart := unitPos
-		byteStart := len(out)
-		r, unitSize := decodeUTF16Rune(source, unitPos)
-		unitPos += unitSize
-
-		var encoded [utf8.UTFMax]byte
-		byteSize := utf8.EncodeRune(encoded[:], r)
-		out = append(out, encoded[:byteSize]...)
-
-		unitEnd := unitStart + unitSize
-		byteEnd := byteStart + byteSize
-		if err := checkUTF16ByteOffsets(uint64(byteStart), uint64(byteEnd)); err != nil {
-			return nil, nil, err
-		}
-		m.unitToByte[unitStart] = uint32(byteStart)
-		for u := unitStart + 1; u < unitEnd; u++ {
-			m.unitToByte[u] = uint32(byteStart)
-		}
-		m.unitToByte[unitEnd] = uint32(byteEnd)
-		m.unitBoundary[unitStart] = true
-		m.unitBoundary[unitEnd] = true
-
-		for i := 1; i <= byteSize; i++ {
-			unit := uint32(unitStart)
-			if i == byteSize {
-				unit = uint32(unitEnd)
+	m := &utf16SourceMap{source: source}
+	lines := make([]uint32, 1, len(source)/32+2)
+	// An ASCII source, which most editor buffers are, has as many bytes as code
+	// units. Grow makes room for a source that has not.
+	var out []byte
+	for unit := 0; unit < len(source); {
+		rest := source[unit:]
+		out = slices.Grow(out, len(rest))
+		ascii := out[len(out) : len(out)+len(rest)]
+		n := 0
+		for n < len(rest) && rest[n] < utf8.RuneSelf {
+			ascii[n] = byte(rest[n])
+			n++
+			if rest[n-1] == '\n' {
+				lines = append(lines, uint32(len(out)+n))
 			}
-			m.byteToUnit = append(m.byteToUnit, unit)
-			m.byteBoundary = append(m.byteBoundary, i == byteSize)
 		}
-		if r == '\n' {
-			m.lineStartUnits = append(m.lineStartUnits, uint32(unitEnd))
-			m.lineStartBytes = append(m.lineStartBytes, uint32(byteEnd))
+		out, unit = out[:len(out)+n], unit+n
+		for unit < len(source) && source[unit] >= utf8.RuneSelf {
+			r, units := decodeUTF16Rune(source, unit)
+			start := len(out)
+			out = utf8.AppendRune(out, r)
+			m.addWide(uint32(unit), uint32(start), uint32(len(out)-start))
+			unit += units
+		}
+		if err := checkUTF16ByteOffsets(uint64(unit), uint64(len(out))); err != nil {
+			return nil, nil, err
 		}
 	}
 	m.utf8 = out
+	m.lineStartBytes, m.lineStartUnits = lines, lines
+	if len(m.wide) != 0 {
+		m.lineStartUnits = make([]uint32, len(lines))
+		i, more := 0, uint32(0) // bytes before the line that are more than code units
+		for n, start := range lines {
+			for ; i < len(m.wide) && m.wide[i].byte < start; i++ {
+				run := &m.wide[i]
+				more += run.count * (run.width - run.units())
+			}
+			m.lineStartUnits[n] = start - more
+		}
+	}
 	return out, m, nil
+}
+
+// addWide records a character of width bytes after all others.
+func (m *utf16SourceMap) addWide(unit, start, width uint32) {
+	if n := len(m.wide); n != 0 {
+		if last := &m.wide[n-1]; last.width == width && last.byte+last.count*width == start {
+			last.count++
+			return
+		}
+	}
+	m.wide = append(m.wide, utf16WideRun{unit: unit, byte: start, count: 1, width: width})
 }
 
 func decodeUTF16Rune(source []uint16, pos int) (rune, int) {
@@ -351,13 +362,30 @@ func (m *utf16SourceMap) byteToUTF16Unit(offset uint32) (uint32, bool) {
 		}
 		return uint32(int64(unit) + (int64(m.editNewEndUnit) - int64(m.editOldEndUnit))), true
 	}
-	if m == nil || offset > uint32(len(m.byteToUnit)-1) {
+	if m == nil || uint64(offset) > uint64(len(m.utf8)) {
 		return 0, false
 	}
-	if int(offset) >= len(m.byteBoundary) || !m.byteBoundary[offset] {
-		return 0, false
+	i := sort.Search(len(m.wide), func(i int) bool { return m.wide[i].byte > offset })
+	if i == 0 {
+		return offset, true
 	}
-	return m.byteToUnit[offset], true
+	run := &m.wide[i-1]
+	return convertUTF16Offset(offset-run.byte, run.count, run.width, run.units(), run.unit)
+}
+
+// convertUTF16Offset converts an offset from the start of a run of count characters, which
+// take from places each in this encoding and to places in the other, where the run starts at
+// start. Behind the run every character takes one place in both. It reports false for an
+// offset inside a character.
+func convertUTF16Offset(offset, count, from, to, start uint32) (uint32, bool) {
+	switch n := offset / from; {
+	case n >= count:
+		return start + count*to + offset - count*from, true
+	case offset%from != 0:
+		return 0, false
+	default:
+		return start + n*to, true
+	}
 }
 
 func (m *utf16SourceMap) utf16UnitToByte(offset uint32) (uint32, bool) {
@@ -386,13 +414,15 @@ func (m *utf16SourceMap) utf16UnitToByte(offset uint32) (uint32, bool) {
 		}
 		return uint32(out), true
 	}
-	if m == nil || offset > uint32(len(m.unitToByte)-1) {
+	if m == nil || uint64(offset) > uint64(len(m.source)) {
 		return 0, false
 	}
-	if int(offset) >= len(m.unitBoundary) || !m.unitBoundary[offset] {
-		return 0, false
+	i := sort.Search(len(m.wide), func(i int) bool { return m.wide[i].unit > offset })
+	if i == 0 {
+		return offset, true
 	}
-	return m.unitToByte[offset], true
+	run := &m.wide[i-1]
+	return convertUTF16Offset(offset-run.unit, run.count, run.units(), run.width, run.byte)
 }
 
 func (m *utf16SourceMap) pointForUnit(offset uint32) (Point, bool) {
