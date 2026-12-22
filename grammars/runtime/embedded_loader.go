@@ -619,9 +619,14 @@ func decodeEmbeddedLanguage(blobName string) (*gotreesitter.Language, [32]byte, 
 	}
 	defer blob.close()
 
-	sum := sha256.Sum256(blob.data)
 	lang, err := decodeLanguageBlobData(blobName, blob.data)
-	return lang, sum, err
+	if err != nil {
+		return lang, [32]byte{}, err
+	}
+	if sum, ok := lang.GrammarBlobSHA256(); ok {
+		return lang, sum, nil
+	}
+	return lang, sha256.Sum256(blob.data), nil
 }
 
 // DecodeAndCertifyLanguageBlob decodes a raw grammar blob and reproduces
@@ -879,7 +884,13 @@ func repairNoLookaheadLexModes(lang *gotreesitter.Language) {
 	if int(lang.StateCount) < stateLimit {
 		stateLimit = int(lang.StateCount)
 	}
+	denseLimit := int(lang.LargeStateCount)
+	if denseLimit == 0 {
+		denseLimit = len(lang.ParseTable)
+	}
+	table := lang.SmallParseTable
 	var candidates []int
+	var candidateEOFs []uint16
 	var alreadyNoLookahead map[int]bool
 	for state := 0; state < stateLimit; state++ {
 		if lang.LexModes[state].LexStateIndex() == ^uint32(0) {
@@ -889,8 +900,68 @@ func repairNoLookaheadLexModes(lang *gotreesitter.Language) {
 			alreadyNoLookahead[state] = true
 			continue
 		}
-		eofIdx := grammarLookupActionIndex(lang, gotreesitter.StateID(state), 0)
-		if eofIdx == 0 || int(eofIdx) >= len(lang.ParseActions) {
+		var eofIdx uint16
+		onlyEOF := true
+		if state < denseLimit {
+			if state >= len(lang.ParseTable) {
+				continue
+			}
+			row := lang.ParseTable[state]
+			if len(row) == 0 {
+				continue
+			}
+			eofIdx = row[0]
+			if eofIdx == 0 {
+				continue
+			}
+			end := len(row)
+			if int(lang.TokenCount) < end {
+				end = int(lang.TokenCount)
+			}
+			for sym := 1; sym < end; sym++ {
+				if row[sym] != 0 {
+					onlyEOF = false
+					break
+				}
+			}
+		} else {
+			smallIdx := state - int(lang.LargeStateCount)
+			if smallIdx < 0 || smallIdx >= len(lang.SmallParseTableMap) {
+				continue
+			}
+			offset := int(lang.SmallParseTableMap[smallIdx])
+			if offset >= len(table) {
+				continue
+			}
+			groupCount := int(table[offset])
+			pos := offset + 1
+			eofFound := false
+			for g := 0; g < groupCount && onlyEOF; g++ {
+				if pos+1 >= len(table) {
+					break
+				}
+				sectionValue := table[pos]
+				symbolCount := int(table[pos+1])
+				pos += 2
+				for j := 0; j < symbolCount; j++ {
+					if pos >= len(table) {
+						break
+					}
+					sym := table[pos]
+					pos++
+					if sym == 0 {
+						if !eofFound {
+							eofIdx = sectionValue
+							eofFound = true
+						}
+					} else if uint32(sym) < lang.TokenCount && sectionValue != 0 {
+						onlyEOF = false
+						break
+					}
+				}
+			}
+		}
+		if !onlyEOF || eofIdx == 0 || int(eofIdx) >= len(lang.ParseActions) {
 			continue
 		}
 		eofEntry := lang.ParseActions[eofIdx]
@@ -904,19 +975,9 @@ func repairNoLookaheadLexModes(lang *gotreesitter.Language) {
 				break
 			}
 		}
-		if !allReduce {
-			continue
-		}
-
-		onlyEOF := true
-		for sym := gotreesitter.Symbol(1); uint32(sym) < lang.TokenCount; sym++ {
-			if grammarLookupActionIndex(lang, gotreesitter.StateID(state), sym) != 0 {
-				onlyEOF = false
-				break
-			}
-		}
-		if onlyEOF {
+		if allReduce {
 			candidates = append(candidates, state)
+			candidateEOFs = append(candidateEOFs, eofIdx)
 		}
 	}
 	if len(candidates) == 0 {
@@ -930,19 +991,22 @@ func repairNoLookaheadLexModes(lang *gotreesitter.Language) {
 	}
 	symGotos := make(map[gotreesitter.Symbol]*symGotoInfo, len(candidates))
 	candidateActions := make([][]gotreesitter.ParseAction, len(candidates))
-	for i, st := range candidates {
-		eofIdx := grammarLookupActionIndex(lang, gotreesitter.StateID(st), 0)
+	var maxSym uint16
+	for i, eofIdx := range candidateEOFs {
 		acts := lang.ParseActions[eofIdx].Actions
 		candidateActions[i] = acts
 		for _, act := range acts {
 			if _, ok := symGotos[act.Symbol]; !ok {
 				symGotos[act.Symbol] = &symGotoInfo{}
+				if uint16(act.Symbol) > maxSym {
+					maxSym = uint16(act.Symbol)
+				}
 			}
 		}
 	}
 
 	// The scan of the small tables below looks at every cell: find its symbol by index.
-	wanted := make([]bool, 1<<16)
+	wanted := make([]bool, int(maxSym)+1)
 	for sym := range symGotos {
 		wanted[uint16(sym)] = true
 	}
@@ -968,10 +1032,6 @@ func repairNoLookaheadLexModes(lang *gotreesitter.Language) {
 		}
 	}
 
-	denseLimit := int(lang.LargeStateCount)
-	if denseLimit == 0 {
-		denseLimit = len(lang.ParseTable)
-	}
 	for sym := range symGotos {
 		for s := 0; s < denseLimit && s < stateLimit; s++ {
 			if s < len(lang.ParseTable) && int(sym) < len(lang.ParseTable[s]) {
@@ -983,7 +1043,6 @@ func repairNoLookaheadLexModes(lang *gotreesitter.Language) {
 			}
 		}
 	}
-	table := lang.SmallParseTable
 	for s := denseLimit; s < stateLimit; s++ {
 		smallIdx := s - int(lang.LargeStateCount)
 		if smallIdx < 0 || smallIdx >= len(lang.SmallParseTableMap) {
@@ -1006,8 +1065,8 @@ func repairNoLookaheadLexModes(lang *gotreesitter.Language) {
 				if pos >= len(table) {
 					break
 				}
-				if wanted[table[pos]] {
-					recordGoto(s, gotreesitter.Symbol(table[pos]), sectionValue)
+				if sym := table[pos]; sym <= maxSym && wanted[sym] {
+					recordGoto(s, gotreesitter.Symbol(sym), sectionValue)
 				}
 				pos++
 			}

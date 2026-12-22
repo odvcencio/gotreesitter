@@ -2,6 +2,8 @@ package grammars
 
 import (
 	"embed"
+	"strings"
+	"sync"
 
 	"github.com/odvcencio/gotreesitter/internal/highlightquery"
 )
@@ -25,11 +27,36 @@ import (
 //go:embed highlight_queries/*.scm
 var highlightQueryFiles embed.FS
 
+var (
+	highlightQueryOverridesOnce sync.Once
+	highlightQueryOverrideNames map[string]struct{}
+)
+
+func loadHighlightQueryOverrideNames() map[string]struct{} {
+	highlightQueryOverridesOnce.Do(func() {
+		entries, err := highlightQueryFiles.ReadDir("highlight_queries")
+		if err != nil {
+			return
+		}
+		names := make(map[string]struct{}, len(entries))
+		for _, e := range entries {
+			if name, ok := strings.CutSuffix(e.Name(), ".scm"); ok {
+				names[name] = struct{}{}
+			}
+		}
+		highlightQueryOverrideNames = names
+	})
+	return highlightQueryOverrideNames
+}
+
 // applyHighlightQueryFile swaps in the embedded query for a freshly generated
 // entry. Entries that already carry captured raw-query state are copies of
 // registered entries (see Register); their query stays as the caller set it.
 func applyHighlightQueryFile(entry *LangEntry) {
 	if entry.highlightRawCaptured || (entry.GrammarSource != GrammarSourceTS2GoBlob && entry.GrammarSource != GrammarSourceGrammargenBlob) {
+		return
+	}
+	if _, ok := loadHighlightQueryOverrideNames()[entry.Name]; !ok {
 		return
 	}
 	if data, err := highlightQueryFiles.ReadFile("highlight_queries/" + entry.Name + ".scm"); err == nil {
