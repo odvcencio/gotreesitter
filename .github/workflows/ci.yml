@@ -1686,9 +1686,9 @@ jobs:
             github.com/odvcencio/gotreesitter/roottest/parse:TestIncrementalNoEditAllocations \
             github.com/odvcencio/gotreesitter/roottest/admission:TestRouteReachabilityTable \
             github.com/odvcencio/gotreesitter/roottest/admission:FuzzAdmissionRouteEquality \
-            github.com/odvcencio/gotreesitter/internal/engine:TestLookupActionIndexSmallUsesDenseTokenRows \
-            github.com/odvcencio/gotreesitter/internal/engine:TestLookupActionIndexSmallUsesFullTokenRowsForOtherLanguages \
-            github.com/odvcencio/gotreesitter/internal/engine:TestLookupActionIndexSmallUsesFullSymbolRowsForGo
+            github.com/odvcencio/gotreesitter/internal/engine:TestReadTableRow \
+            github.com/odvcencio/gotreesitter/internal/engine:TestGotoTarget \
+            github.com/odvcencio/gotreesitter/internal/engine:TestBuildCcoreSmallTablesSharedOffsetsAndModes
 
   # Light tier only: the non-root package tests without the race detector, so
   # that a light run tests every package. In the heavy tier race_packages and

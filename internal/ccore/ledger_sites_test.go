@@ -93,7 +93,7 @@ var exempt = map[string]string{
 	"tree.go:edit":        "Tree.Edit: one queued operation",
 	"tree.go:commitEdit":  "Tree.Edit: the queued operations of the edit",
 	// bound once
-	"lexdfa.go:BuildLexAscii": "built once per binding",
+	"lexdfa.go:buildLexAscii": "built once per binding",
 }
 
 // guardedAppends recognizes an append immediately preceded by a capacity check

@@ -261,9 +261,6 @@ type Language struct {
 
 	ccoreTables *ccoreLanguageTables
 
-	parserDerivedOnce sync.Once
-	parserDerived     *parserDerivedTables
-
 	childAnalysisOnce sync.Once
 	childAnalysis     *languageChildAnalysis
 }

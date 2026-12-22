@@ -774,10 +774,10 @@ func (c *GenericCursor[N, TC]) firstInProgressCapture(wantDefinite bool) (stateI
 		nodeStartByte := capture.StartByte
 		if !found || nodeStartByte < byteOffset ||
 			(nodeStartByte == byteOffset && uint32(state.patternIndex) < patternIdx) {
-			step := &c.query.steps[state.stepIndex]
+			guaranteed := c.query.rootGuaranteed(state.patternIndex, state.stepIndex)
 			if wantDefinite {
-				isDefinite = step.rootPatternGuaranteed && !step.isImmediate
-			} else if step.rootPatternGuaranteed {
+				isDefinite = guaranteed && !c.query.steps[state.stepIndex].isImmediate
+			} else if guaranteed {
 				continue
 			}
 			found = true
@@ -1098,7 +1098,7 @@ func (c *GenericCursor[N, TC]) shouldDescend(nodeIntersectsRange bool) bool {
 		// C ts_subtree_is_repetition (C/subtree.h:315-319): of the hidden nodes with
 		// children, those without a name are repetitions.
 		if !c.node.Named {
-			return containsSortedUint16(c.query.repeatSymbolsWithRootlessPatterns, uint16(c.node.Symbol))
+			return c.query.repeatsRootless(uint16(c.node.Symbol))
 		}
 		return true
 	}
@@ -1442,7 +1442,7 @@ func (c *GenericCursor[N, TC]) advanceStates(stopOnDefiniteStep bool) (didMatch 
 		// Split the state so that a later sibling can match the step too, if the step has
 		// captures or the match can still fail (C/query.c:4345-4357).
 		copyCount := 0
-		if laterCanMatch && (step.containsCaptures || q.stepIsFallible(state.stepIndex)) && c.copyState(j) {
+		if laterCanMatch && (step.containsCaptures || q.stepIsFallible(state.patternIndex, state.stepIndex)) && c.copyState(j) {
 			copyCount++
 		}
 		if c.states[j].needsParent {
@@ -1466,7 +1466,7 @@ func (c *GenericCursor[N, TC]) advanceStates(stopOnDefiniteStep bool) (didMatch 
 		nextStep := &q.steps[state.stepIndex]
 		state.seekingImmediateMatch = step.symbol == wildcardSymbol && !step.isNamed && nextStep.isImmediate
 		state.skippedQuantifier = false
-		if stopOnDefiniteStep && nextStep.rootPatternGuaranteed {
+		if stopOnDefiniteStep && q.rootGuaranteed(c.states[j].patternIndex, c.states[j].stepIndex) {
 			didMatch = true
 		}
 		j += 1 + copyCount + c.expandAlternatives(j)

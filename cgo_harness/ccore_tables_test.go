@@ -2,8 +2,8 @@
 
 package cgoharness
 
-// The ccore Tables of a language return what the root's lookupActionIndex and
-// lookupGoto return, for every state and symbol.
+// The ccore Tables of a language return what the language's own tables hold, for
+// every state and symbol.
 
 import (
 	"fmt"

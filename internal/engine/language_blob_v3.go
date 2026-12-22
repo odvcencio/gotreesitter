@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/odvcencio/gotreesitter/internal/lexrun"
@@ -269,8 +270,18 @@ func (b *v3AllocBudget) reserve(count int, elemBytes int64) error {
 		return nil
 	}
 	c := int64(count)
-	if elemBytes > 0 && c > b.remaining/elemBytes {
-		return fmt.Errorf("allocation budget exceeded: count=%d elem=%d remaining=%d", count, elemBytes, b.remaining)
+	if elemBytes > 0 {
+		if c <= 1<<40 && elemBytes <= 1<<20 {
+			need := c * elemBytes
+			if need > b.remaining {
+				return fmt.Errorf("allocation budget exceeded: count=%d elem=%d remaining=%d", count, elemBytes, b.remaining)
+			}
+			b.remaining -= need
+			return nil
+		}
+		if c > b.remaining/elemBytes {
+			return fmt.Errorf("allocation budget exceeded: count=%d elem=%d remaining=%d", count, elemBytes, b.remaining)
+		}
 	}
 	b.remaining -= c * elemBytes
 	return nil
@@ -287,13 +298,24 @@ func newV3Reader(data []byte, budget *v3AllocBudget) *v3Reader {
 	return &v3Reader{data: data, budget: budget}
 }
 
+// fail keeps the first error and drops the input, so later reads return zero.
 func (r *v3Reader) fail(format string, args ...any) {
 	if r.err == nil {
 		r.err = fmt.Errorf(format, args...)
+		r.data, r.pos = nil, 0
 	}
 }
 
+// u reads an unsigned varint. Nearly all of them fit in one byte.
 func (r *v3Reader) u() uint64 {
+	if r.pos < len(r.data) && r.data[r.pos] < 0x80 {
+		r.pos++
+		return uint64(r.data[r.pos-1])
+	}
+	return r.longU()
+}
+
+func (r *v3Reader) longU() uint64 {
 	if r.err != nil {
 		return 0
 	}
@@ -318,17 +340,10 @@ func (r *v3Reader) uIntBounded(maxVal int) int {
 	return int(v)
 }
 
+// s reads a signed varint: an unsigned one with the sign in the lowest bit.
 func (r *v3Reader) s() int64 {
-	if r.err != nil {
-		return 0
-	}
-	v, n := binary.Varint(r.data[r.pos:])
-	if n <= 0 {
-		r.fail("invalid varint at offset %d", r.pos)
-		return 0
-	}
-	r.pos += n
-	return v
+	v := r.u()
+	return int64(v>>1) ^ -int64(v&1)
 }
 
 func (r *v3Reader) byte() byte {
@@ -386,6 +401,17 @@ func (r *v3Reader) rest() []byte {
 	sub := r.data[r.pos:]
 	r.pos = len(r.data)
 	return sub
+}
+
+// varints returns the number of varints that are left.
+func (r *v3Reader) varints() int {
+	n := 0
+	for _, b := range r.data[r.pos:] {
+		if b < 0x80 {
+			n++
+		}
+	}
+	return n
 }
 
 func (r *v3Reader) reserve(count int, elemBytes int64) bool {
@@ -1303,15 +1329,29 @@ func decodeSmallTablesV3(data []byte, budget *v3AllocBudget) ([]uint16, []uint32
 			return nil, nil, gcS.err
 		}
 		secStarts := make([]uint32, nSecs)
-		var spt []uint16
+		// A section is a group count, and for each group an action, a symbol count and
+		// the symbols.
+		spt := make([]uint16, 0, min(nSecs+2*valS.varints()+symS.varints(), maxSaneLanguageTableCount))
+		gcData, gcPos := gcS.data, gcS.pos
+		valData, valPos := valS.data, valS.pos
+		scData, scPos := scS.data, scS.pos
+		symData, symPos := symS.data, symS.pos
 		for si := 0; si < nSecs; si++ {
 			if len(spt) > maxSaneLanguageTableCount {
 				return nil, nil, fmt.Errorf("small_tables structured: table exceeds sane limit")
 			}
 			secStarts[si] = uint32(len(spt))
-			gcU := gcS.u()
-			if gcS.err != nil {
-				return nil, nil, gcS.err
+			var gcU uint64
+			if gcPos < len(gcData) && gcData[gcPos] < 0x80 {
+				gcU = uint64(gcData[gcPos])
+				gcPos++
+			} else {
+				gcS.pos = gcPos
+				gcU = gcS.u()
+				if gcS.err != nil {
+					return nil, nil, gcS.err
+				}
+				gcPos = gcS.pos
 			}
 			if gcU > 0xFFFF {
 				return nil, nil, fmt.Errorf("small_tables structured: groupCount %d overflows uint16", gcU)
@@ -1323,48 +1363,112 @@ func decodeSmallTablesV3(data []byte, budget *v3AllocBudget) ([]uint16, []uint32
 			spt = append(spt, gc)
 			var prevVal uint16
 			for g := 0; g < int(gc); g++ {
+				var vDelta int64
+				if valPos < len(valData) && valData[valPos] < 0x80 {
+					b := valData[valPos]
+					valPos++
+					vDelta = int64(b>>1) ^ -int64(b&1)
+				} else {
+					valS.pos = valPos
+					vDelta = valS.s()
+					if valS.err != nil {
+						return nil, nil, valS.err
+					}
+					valPos = valS.pos
+				}
 				var v64 int64
 				if g == 0 {
-					v64 = valS.s()
+					v64 = vDelta
 				} else {
-					v64 = int64(prevVal) + valS.s()
-				}
-				if valS.err != nil {
-					return nil, nil, valS.err
+					v64 = int64(prevVal) + vDelta
 				}
 				if v64 < 0 || v64 > 0xFFFF {
 					return nil, nil, fmt.Errorf("small_tables structured: action %d out of uint16 range", v64)
 				}
 				v := uint16(v64)
 				prevVal = v
-				sc := scS.uIntBounded(0xFFFF)
-				if scS.err != nil {
-					return nil, nil, scS.err
+				var scU uint64
+				if scPos < len(scData) && scData[scPos] < 0x80 {
+					scU = uint64(scData[scPos])
+					scPos++
+				} else {
+					scS.pos = scPos
+					scU = scS.u()
+					if scS.err != nil {
+						return nil, nil, scS.err
+					}
+					scPos = scS.pos
 				}
+				if scU > 0xFFFF {
+					return nil, nil, fmt.Errorf("small_tables structured: count %d exceeds bound %d", scU, 0xFFFF)
+				}
+				sc := int(scU)
 				if !scS.reserve(2+sc, 2) {
 					return nil, nil, scS.err
 				}
-				spt = append(spt, v, uint16(sc))
-				var prevSym uint16
-				for k := 0; k < sc; k++ {
-					var s64 int64
-					if k == 0 {
-						s64 = symS.s()
+				off := len(spt)
+				need := 2 + sc
+				if cap(spt)-off < need {
+					newCap := cap(spt) * 2
+					if newCap < off+need {
+						newCap = off + need
+					}
+					grown := make([]uint16, off+need, newCap)
+					copy(grown, spt)
+					spt = grown
+				} else {
+					spt = spt[:off+need]
+				}
+				spt[off] = v
+				spt[off+1] = uint16(sc)
+				if sc > 0 {
+					dst := spt[off+2 : off+need]
+					var sDelta int64
+					if symPos < len(symData) && symData[symPos] < 0x80 {
+						b := symData[symPos]
+						symPos++
+						sDelta = int64(b>>1) ^ -int64(b&1)
 					} else {
-						s64 = int64(prevSym) + 1 + symS.s()
+						symS.pos = symPos
+						sDelta = symS.s()
+						if symS.err != nil {
+							return nil, nil, symS.err
+						}
+						symPos = symS.pos
 					}
-					if symS.err != nil {
-						return nil, nil, symS.err
-					}
+					s64 := sDelta
 					if s64 < 0 || s64 > 0xFFFF {
 						return nil, nil, fmt.Errorf("small_tables structured: symbol %d out of uint16 range", s64)
 					}
-					s := uint16(s64)
-					prevSym = s
-					spt = append(spt, s)
+					prevSym := uint16(s64)
+					dst[0] = prevSym
+					for k := 1; k < sc; k++ {
+						if symPos < len(symData) && symData[symPos] < 0x80 {
+							b := symData[symPos]
+							symPos++
+							sDelta = int64(b>>1) ^ -int64(b&1)
+						} else {
+							symS.pos = symPos
+							sDelta = symS.s()
+							if symS.err != nil {
+								return nil, nil, symS.err
+							}
+							symPos = symS.pos
+						}
+						s64 = int64(prevSym) + 1 + sDelta
+						if s64 < 0 || s64 > 0xFFFF {
+							return nil, nil, fmt.Errorf("small_tables structured: symbol %d out of uint16 range", s64)
+						}
+						prevSym = uint16(s64)
+						dst[k] = prevSym
+					}
 				}
 			}
 		}
+		gcS.pos = gcPos
+		valS.pos = valPos
+		scS.pos = scPos
+		symS.pos = symPos
 		mLen := mapS.uIntBounded(maxSaneLanguageTableCount)
 		if !mapS.reserve(mLen, 4) {
 			return nil, nil, mapS.err
@@ -1508,6 +1612,14 @@ func decodeParseActionsColV3(p []byte, budget *v3AllocBudget) ([]ParseActionEntr
 	if !sr.reserve(n, 32) {
 		return nil, sr.err
 	}
+	var actPool []ParseAction
+	if len(tagS.data) > 0 {
+		if !sr.reserve(len(tagS.data), 24) {
+			return nil, sr.err
+		}
+		actPool = make([]ParseAction, 0, len(tagS.data))
+	}
+	emptyActions := []ParseAction{}
 	out := make([]ParseActionEntry, n)
 	for i := 0; i < n; i++ {
 		h := hdrS.u()
@@ -1526,61 +1638,67 @@ func decodeParseActionsColV3(p []byte, budget *v3AllocBudget) ([]ParseActionEntr
 		}
 		var acts []ParseAction
 		if !isNil {
-			if !hdrS.reserve(m, 24) {
-				return nil, hdrS.err
-			}
-			acts = make([]ParseAction, m)
-			for j := 0; j < m; j++ {
-				t := tagS.byte()
-				if tagS.err != nil {
-					return nil, tagS.err
+			if m == 0 {
+				acts = emptyActions
+			} else {
+				if m > len(tagS.data)-tagS.pos {
+					return nil, fmt.Errorf("parse_actions: entry action count %d exceeds remaining tags %d", m, len(tagS.data)-tagS.pos)
 				}
-				pa := ParseAction{
-					Type:       ParseActionType(t & 0x3),
-					Extra:      t&4 != 0,
-					ExtraChain: t&8 != 0,
-					Repetition: t&16 != 0,
+				start := len(actPool)
+				actPool = actPool[:start+m]
+				acts = actPool[start : start+m : start+m]
+				for j := 0; j < m; j++ {
+					t := tagS.byte()
+					if tagS.err != nil {
+						return nil, tagS.err
+					}
+					pa := ParseAction{
+						Type:       ParseActionType(t & 0x3),
+						Extra:      t&4 != 0,
+						ExtraChain: t&8 != 0,
+						Repetition: t&16 != 0,
+					}
+					if t&128 != 0 {
+						pa.Type = ParseActionType(extraS.byte())
+						st := extraS.u()
+						sym := extraS.u()
+						if st > 0xFFFFFFFF || sym > 0xFFFF {
+							return nil, fmt.Errorf("parse_actions: extra field overflow state=%d symbol=%d", st, sym)
+						}
+						pa.State = StateID(st)
+						pa.Symbol = Symbol(sym)
+						pa.ChildCount = extraS.byte()
+					} else if pa.Type == ParseActionShift || pa.Type == ParseActionRecover {
+						st := shiftStateS.u()
+						if st > 0xFFFFFFFF {
+							return nil, fmt.Errorf("parse_actions: state %d overflows uint32", st)
+						}
+						pa.State = StateID(st)
+					} else if pa.Type == ParseActionReduce {
+						sym := redSymS.u()
+						cc := redChildS.u()
+						if sym > 0xFFFF || cc > 0xFF {
+							return nil, fmt.Errorf("parse_actions: reduce overflow symbol=%d childCount=%d", sym, cc)
+						}
+						pa.Symbol = Symbol(sym)
+						pa.ChildCount = uint8(cc)
+					}
+					if t&32 != 0 {
+						dp := dynValS.s()
+						if dp < -32768 || dp > 32767 {
+							return nil, fmt.Errorf("parse_actions: dynamic precedence %d overflows int16", dp)
+						}
+						pa.DynamicPrecedence = int16(dp)
+					}
+					if t&64 != 0 {
+						pid := prodValS.u()
+						if pid > 0xFFFF {
+							return nil, fmt.Errorf("parse_actions: production ID %d overflows uint16", pid)
+						}
+						pa.ProductionID = uint16(pid)
+					}
+					acts[j] = pa
 				}
-				if t&128 != 0 {
-					pa.Type = ParseActionType(extraS.byte())
-					st := extraS.u()
-					sym := extraS.u()
-					if st > 0xFFFFFFFF || sym > 0xFFFF {
-						return nil, fmt.Errorf("parse_actions: extra field overflow state=%d symbol=%d", st, sym)
-					}
-					pa.State = StateID(st)
-					pa.Symbol = Symbol(sym)
-					pa.ChildCount = extraS.byte()
-				} else if pa.Type == ParseActionShift || pa.Type == ParseActionRecover {
-					st := shiftStateS.u()
-					if st > 0xFFFFFFFF {
-						return nil, fmt.Errorf("parse_actions: state %d overflows uint32", st)
-					}
-					pa.State = StateID(st)
-				} else if pa.Type == ParseActionReduce {
-					sym := redSymS.u()
-					cc := redChildS.u()
-					if sym > 0xFFFF || cc > 0xFF {
-						return nil, fmt.Errorf("parse_actions: reduce overflow symbol=%d childCount=%d", sym, cc)
-					}
-					pa.Symbol = Symbol(sym)
-					pa.ChildCount = uint8(cc)
-				}
-				if t&32 != 0 {
-					dp := dynValS.s()
-					if dp < -32768 || dp > 32767 {
-						return nil, fmt.Errorf("parse_actions: dynamic precedence %d overflows int16", dp)
-					}
-					pa.DynamicPrecedence = int16(dp)
-				}
-				if t&64 != 0 {
-					pid := prodValS.u()
-					if pid > 0xFFFF {
-						return nil, fmt.Errorf("parse_actions: production ID %d overflows uint16", pid)
-					}
-					pa.ProductionID = uint16(pid)
-				}
-				acts[j] = pa
 			}
 		}
 		out[i] = ParseActionEntry{Reusable: reusable, Actions: acts}
@@ -1867,6 +1985,117 @@ func encodeLexStatesStructuredV3(states []LexState) []byte {
 	return out.finish()
 }
 
+// v3LexGroup is the ranges of a transition list that lead to one state.
+type v3LexGroup struct {
+	next   int
+	skip   bool
+	sorted bool
+	ranges []v3RuneRange
+}
+
+func lexTransLess(a, b LexTransition) bool {
+	return a.Lo < b.Lo || (a.Lo == b.Lo && a.Hi < b.Hi)
+}
+
+func compareLexTransitions(a, b LexTransition) int {
+	if a.Lo < b.Lo {
+		return -1
+	}
+	if a.Lo > b.Lo {
+		return 1
+	}
+	if a.Hi < b.Hi {
+		return -1
+	}
+	if a.Hi > b.Hi {
+		return 1
+	}
+	return 0
+}
+
+// joinLexGroupsV3 returns the transitions of the groups in order. A list is mostly one
+// long group, such as the letters of an identifier, and a few short ones: it sorts the
+// short ones, in the scratch slice, and merges them into the long one.
+func joinLexGroupsV3(groups []v3LexGroup, total int, short []LexTransition) (list, scratch []LexTransition) {
+	if len(groups) == 0 || total == 0 {
+		return make([]LexTransition, 0, total), short
+	}
+	list = make([]LexTransition, total)
+	if len(groups) == 1 {
+		g := groups[0]
+		next, skip := g.next, g.skip
+		for k, r := range g.ranges {
+			list[k] = LexTransition{Lo: r.lo, Hi: r.hi, NextState: next, Skip: skip}
+		}
+		return list, short
+	}
+	if len(groups) == 2 && groups[0].sorted && groups[1].sorted {
+		g0, g1 := groups[0], groups[1]
+		if len(g1.ranges) > len(g0.ranges) {
+			g0, g1 = g1, g0
+		}
+		r0, r1 := g0.ranges, g1.ranges
+		n0, s0 := g0.next, g0.skip
+		n1, s1 := g1.next, g1.skip
+		i, j, k := 0, 0, 0
+		for i < len(r0) && j < len(r1) {
+			a, b := r0[i], r1[j]
+			if b.lo < a.lo || (b.lo == a.lo && b.hi < a.hi) {
+				list[k] = LexTransition{Lo: b.lo, Hi: b.hi, NextState: n1, Skip: s1}
+				j++
+			} else {
+				list[k] = LexTransition{Lo: a.lo, Hi: a.hi, NextState: n0, Skip: s0}
+				i++
+			}
+			k++
+		}
+		for ; i < len(r0); i++ {
+			list[k] = LexTransition{Lo: r0[i].lo, Hi: r0[i].hi, NextState: n0, Skip: s0}
+			k++
+		}
+		for ; j < len(r1); j++ {
+			list[k] = LexTransition{Lo: r1[j].lo, Hi: r1[j].hi, NextState: n1, Skip: s1}
+			k++
+		}
+		return list, short
+	}
+	long := 0
+	for i := range groups {
+		if len(groups[i].ranges) > len(groups[long].ranges) {
+			long = i
+		}
+	}
+	short = short[:0]
+	for i, g := range groups {
+		if i == long {
+			continue
+		}
+		for _, r := range g.ranges {
+			short = append(short, LexTransition{Lo: r.lo, Hi: r.hi, NextState: g.next, Skip: g.skip})
+		}
+	}
+	if len(short) > 1 {
+		slices.SortFunc(short, compareLexTransitions)
+	}
+	next, k := 0, 0
+	g := groups[long]
+	gNext, gSkip := g.next, g.skip
+	for _, r := range g.ranges {
+		tr := LexTransition{Lo: r.lo, Hi: r.hi, NextState: gNext, Skip: gSkip}
+		for next < len(short) && lexTransLess(short[next], tr) {
+			list[k] = short[next]
+			k++
+			next++
+		}
+		list[k] = tr
+		k++
+	}
+	copy(list[k:], short[next:])
+	return list, short
+}
+
+// decodeLexStatesStructuredV3 returns lexer states that share the transition lists that
+// the blob stores once.
 func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState, error) {
 	sr := newV3Reader(data, budget)
 	mode := sr.byte()
@@ -1906,14 +2135,26 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 	if !rsLenS.reserve(nRS, 24) {
 		return nil, rsLenS.err
 	}
-	rangeSets := make([][]v3RuneRange, nRS)
+	type v3RangeSpan struct {
+		start  int
+		length int
+	}
+	rangeSpans := make([]v3RangeSpan, nRS)
+	rsSorted := make([]bool, nRS)
+	rangePoolCap := rsSpanS.varints()
+	if rangePoolCap > 1<<20 {
+		rangePoolCap = 1 << 20
+	}
+	rangePool := make([]v3RuneRange, 0, rangePoolCap)
 	for i := 0; i < nRS; i++ {
 		m := rsLenS.uIntBounded(0x110000 + 1)
 		if !rsLenS.reserve(m, 8) {
 			return nil, rsLenS.err
 		}
-		rs := make([]v3RuneRange, m)
+		start := len(rangePool)
+		sorted := true
 		var prevHi int64 = -1
+		var prevLo int64
 		for k := 0; k < m; k++ {
 			lo64 := prevHi + 1 + rsLoS.s()
 			span64 := rsSpanS.u()
@@ -1930,10 +2171,15 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 			if hi64 > 0x7FFFFFFF {
 				return nil, fmt.Errorf("lex_states: range hi %d overflows int32", hi64)
 			}
+			if k > 0 && (lo64 < prevLo || (lo64 == prevLo && hi64 < prevHi)) {
+				sorted = false
+			}
+			prevLo = lo64
 			prevHi = hi64
-			rs[k] = v3RuneRange{lo: rune(lo64), hi: rune(hi64)}
+			rangePool = append(rangePool, v3RuneRange{lo: rune(lo64), hi: rune(hi64)})
 		}
-		rangeSets[i] = rs
+		rangeSpans[i] = v3RangeSpan{start: start, length: m}
+		rsSorted[i] = sorted
 	}
 	if err := rsLenS.done("lex_states rsLen"); err != nil {
 		return nil, err
@@ -1944,18 +2190,25 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 	if err := rsSpanS.done("lex_states rsSpan"); err != nil {
 		return nil, err
 	}
+	rangeSets := make([][]v3RuneRange, nRS)
+	for i, sp := range rangeSpans {
+		rangeSets[i] = rangePool[sp.start : sp.start+sp.length]
+	}
 
 	nUL := ulCntS.uIntBounded(maxSaneLanguageTableCount)
 	if !ulCntS.reserve(nUL, 24) {
 		return nil, ulCntS.err
 	}
 	uniqueTransitions := make([][]LexTransition, nUL)
+	var groups []v3LexGroup
+	var short []LexTransition
 	for i := 0; i < nUL; i++ {
 		gCnt := ulCntS.uIntBounded(maxSaneLanguageTableCount)
 		if ulCntS.err != nil {
 			return nil, ulCntS.err
 		}
-		var trs []LexTransition
+		groups = groups[:0]
+		total := 0
 		var prevNext int64
 		for g := 0; g < gCnt; g++ {
 			var next64 int64
@@ -1985,22 +2238,10 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 			if !ulCntS.reserve(len(rangeSets[rsID]), 24) {
 				return nil, ulCntS.err
 			}
-			for _, r := range rangeSets[rsID] {
-				trs = append(trs, LexTransition{
-					Lo:        r.lo,
-					Hi:        r.hi,
-					NextState: int(next64),
-					Skip:      skip,
-				})
-			}
+			groups = append(groups, v3LexGroup{next: int(next64), skip: skip, sorted: rsSorted[rsID], ranges: rangeSets[rsID]})
+			total += len(rangeSets[rsID])
 		}
-		sort.Slice(trs, func(a, b int) bool {
-			if trs[a].Lo != trs[b].Lo {
-				return trs[a].Lo < trs[b].Lo
-			}
-			return trs[a].Hi < trs[b].Hi
-		})
-		uniqueTransitions[i] = trs
+		uniqueTransitions[i], short = joinLexGroupsV3(groups, total, short)
 	}
 	if err := ulCntS.done("lex_states ulCnt"); err != nil {
 		return nil, err
@@ -2099,17 +2340,7 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 			if listIDS.err != nil {
 				return nil, listIDS.err
 			}
-			ul := uniqueTransitions[id]
-			if len(ul) == 0 {
-				ls.Transitions = []LexTransition{}
-			} else {
-				if !sr.reserve(len(ul), 24) {
-					return nil, sr.err
-				}
-				cp := make([]LexTransition, len(ul))
-				copy(cp, ul)
-				ls.Transitions = cp
-			}
+			ls.Transitions = uniqueTransitions[id]
 		}
 		states[i] = ls
 	}

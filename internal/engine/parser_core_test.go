@@ -519,23 +519,6 @@ func TestParserNamedChildAccess(t *testing.T) {
 	}
 }
 
-func TestParserLookupActionOutOfRange(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	// State out of range.
-	action := parser.lookupAction(StateID(999), Symbol(0))
-	if action != nil {
-		t.Error("expected nil for out-of-range state")
-	}
-
-	// Symbol out of range.
-	action = parser.lookupAction(StateID(0), Symbol(999))
-	if action != nil {
-		t.Error("expected nil for out-of-range symbol")
-	}
-}
-
 func TestParserOnlyWhitespace(t *testing.T) {
 	lang := buildArithmeticLanguage()
 	parser := NewParser(lang)

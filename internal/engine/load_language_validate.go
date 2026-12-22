@@ -156,9 +156,14 @@ func validateLanguageLexTables(lang *Language) error {
 		}
 	}
 
+	type lexTransKey struct {
+		ptr *LexTransition
+		n   int
+	}
 	symbolCount := uint64(lang.symbolCount())
 	validateLexStateSlice := func(label string, states []LexState) error {
 		n := len(states)
+		var validated map[lexTransKey]struct{}
 		for i, ls := range states {
 			if symbolCount > 0 && ls.AcceptToken != 0 && uint64(ls.AcceptToken) >= symbolCount {
 				return fmt.Errorf("validate language: %s[%d].AcceptToken %d is outside SymbolCount %d", label, i, ls.AcceptToken, symbolCount)
@@ -169,9 +174,25 @@ func validateLanguageLexTables(lang *Language) error {
 			if ls.EOF >= 0 && ls.EOF >= n {
 				return fmt.Errorf("validate language: %s[%d].EOF %d is outside %s (len %d)", label, i, ls.EOF, label, n)
 			}
-			for j, tr := range ls.Transitions {
-				if tr.NextState >= 0 && tr.NextState >= n {
-					return fmt.Errorf("validate language: %s[%d].Transitions[%d].NextState %d is outside %s (len %d)", label, i, j, tr.NextState, label, n)
+			if len(ls.Transitions) > 2 {
+				if validated == nil {
+					validated = make(map[lexTransKey]struct{}, min(n, 64))
+				}
+				key := lexTransKey{ptr: &ls.Transitions[0], n: len(ls.Transitions)}
+				if _, ok := validated[key]; ok {
+					continue
+				}
+				for j := range ls.Transitions {
+					if ls.Transitions[j].NextState >= n {
+						return fmt.Errorf("validate language: %s[%d].Transitions[%d].NextState %d is outside %s (len %d)", label, i, j, ls.Transitions[j].NextState, label, n)
+					}
+				}
+				validated[key] = struct{}{}
+				continue
+			}
+			for j := range ls.Transitions {
+				if ls.Transitions[j].NextState >= n {
+					return fmt.Errorf("validate language: %s[%d].Transitions[%d].NextState %d is outside %s (len %d)", label, i, j, ls.Transitions[j].NextState, label, n)
 				}
 			}
 		}
@@ -214,10 +235,42 @@ func validateLanguageParseTables(lang *Language) error {
 		return nil
 	}
 
-	for si, row := range lang.parseTable() {
-		for sym, val := range row {
-			if err := validateCell(sym, val); err != nil {
-				return fmt.Errorf("validate language: %w (ParseTable state %d)", err, si)
+	// symbolsFor returns the range of symbols whose cells can hold val, so that a loop
+	// calls validateCell for the others only.
+	symbolsFor := func(val uint16) (lo, hi int) {
+		hi = symbolCount
+		if int(val) >= numActions {
+			lo = tokenCount
+		}
+		if stateCount > 0 && int(val) >= stateCount {
+			hi = min(hi, tokenCount)
+		}
+		return lo, hi
+	}
+
+	if symbolCount > 0 {
+		termLimit := max(0, min(tokenCount, symbolCount))
+		for si, row := range lang.parseTable() {
+			tEnd := min(len(row), termLimit)
+			for sym, val := range row[:tEnd] {
+				if val != 0 && int(val) >= numActions {
+					return fmt.Errorf("validate language: %w (ParseTable state %d)", validateCell(sym, val), si)
+				}
+			}
+			if stateCount > 0 && len(row) > tEnd {
+				gEnd := min(len(row), symbolCount)
+				for off, val := range row[tEnd:gEnd] {
+					if val != 0 && int(val) >= stateCount {
+						return fmt.Errorf("validate language: %w (ParseTable state %d)", validateCell(tEnd+off, val), si)
+					}
+				}
+			}
+			if len(row) > symbolCount {
+				for off, val := range row[symbolCount:] {
+					if val != 0 {
+						return fmt.Errorf("validate language: %w (ParseTable state %d)", validateCell(symbolCount+off, val), si)
+					}
+				}
 			}
 		}
 	}
@@ -244,9 +297,28 @@ func validateLanguageParseTables(lang *Language) error {
 				if n < 0 || pos+n > len(table) {
 					return fmt.Errorf("validate language: SmallParseTable group symbols at offset %d are truncated", pos)
 				}
-				for j := 0; j < n; j++ {
-					if err := validateCell(int(table[pos+j]), val); err != nil {
-						return fmt.Errorf("validate language: %w (SmallParseTableMap[%d])", err, si)
+				if val == 0 || n == 0 || symbolCount == 0 {
+					pos += n
+					continue
+				}
+				lo, hi := symbolsFor(val)
+				if lo == 0 && hi <= 0xFFFF {
+					hi16 := uint16(hi)
+					for _, sym := range table[pos : pos+n] {
+						if sym >= hi16 {
+							if err := validateCell(int(sym), val); err != nil {
+								return fmt.Errorf("validate language: %w (SmallParseTableMap[%d])", err, si)
+							}
+						}
+					}
+				} else {
+					for _, sym := range table[pos : pos+n] {
+						if int(sym) >= lo && int(sym) < hi {
+							continue
+						}
+						if err := validateCell(int(sym), val); err != nil {
+							return fmt.Errorf("validate language: %w (SmallParseTableMap[%d])", err, si)
+						}
 					}
 				}
 				pos += n

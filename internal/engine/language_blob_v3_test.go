@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/binary"
+	"math/rand/v2"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
 func buildRichTestLanguageFields() *LanguageFields {
@@ -388,5 +392,171 @@ func TestUnwrapAndDecodeV3RejectsMalformedInputs(t *testing.T) {
 	binary.PutUvarint(hdr[:], 99)
 	if _, err := decodeStringsBlockV3([]byte{0xff, 0xff}, newV3AllocBudget()); err == nil {
 		t.Fatal("accepted truncated strings tag")
+	}
+}
+
+// TestDecodeV3SharesTransitionLists wants states with equal transitions to share one
+// list, as the blob does: Swift's lexer has 1.2 million transitions.
+func TestDecodeV3SharesTransitionLists(t *testing.T) {
+	states := buildRichTestLanguageFields().LexStates
+	decoded, err := decodeLexStatesStructuredV3(encodeLexStatesStructuredV3(states), newV3AllocBudget())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(decoded, states) {
+		t.Fatalf("decoded %+v, want %+v", decoded, states)
+	}
+	first, second := decoded[0].Transitions, decoded[1].Transitions
+	if &first[0] != &second[0] {
+		t.Error("states 0 and 1 have equal transitions in two lists")
+	}
+	if cap(first) != len(first) {
+		t.Errorf("list of %d transitions has room for %d: an append would change another state", len(first), cap(first))
+	}
+}
+
+// TestDecodeV3TransitionOrder round-trips random ordered lists, whose ranges the blob
+// stores by target state.
+func TestDecodeV3TransitionOrder(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	states := make([]LexState, 400)
+	for i := range states {
+		list := make([]LexTransition, 0, r.IntN(60))
+		at := rune(0)
+		for range cap(list) {
+			at += rune(1 + r.IntN(3)*r.IntN(40)) // often no gap before the next range
+			hi := at + rune(r.IntN(2)*r.IntN(30))
+			// Most ranges lead to state 1, as the letters of an identifier do.
+			list = append(list, LexTransition{Lo: at, Hi: hi, NextState: 1 + r.IntN(2)*r.IntN(6), Skip: r.IntN(8) == 0})
+			at = hi
+		}
+		states[i] = LexState{Transitions: list}
+	}
+	decoded, err := decodeLexStatesStructuredV3(encodeLexStatesStructuredV3(states), newV3AllocBudget())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range states {
+		if !slices.Equal(decoded[i].Transitions, states[i].Transitions) {
+			t.Fatalf("state %d: decoded %+v, want %+v", i, decoded[i].Transitions, states[i].Transitions)
+		}
+	}
+}
+
+func TestCcoreLexStatesShareSlicesAndRespectLengths(t *testing.T) {
+	backing := []LexTransition{
+		{Lo: '0', Hi: '9', NextState: 2},
+		{Lo: '_', Hi: '_', NextState: 3},
+		{Lo: 'a', Hi: 'z', NextState: 1},
+	}
+	in := []LexState{
+		{Default: -1, EOF: -1, Transitions: backing[:2]},
+		{Default: -1, EOF: -1, Transitions: backing[:2]},
+		{Default: -1, EOF: -1, Transitions: backing[:3]},
+	}
+	out, sorted := ccoreLexStates(in, nil)
+	if !sorted {
+		t.Fatal("expected sorted=true for ascending transitions")
+	}
+	if len(out[0].Trans) != 2 || len(out[1].Trans) != 2 || len(out[2].Trans) != 3 {
+		t.Fatalf("unexpected lengths: %d %d %d", len(out[0].Trans), len(out[1].Trans), len(out[2].Trans))
+	}
+	if &out[0].Trans[0] != &out[1].Trans[0] {
+		t.Fatal("equal transition slices should share backing storage")
+	}
+	if out[2].Trans[2].Next != 1 {
+		t.Fatalf("longer slice sharing prefix was truncated: %+v", out[2].Trans)
+	}
+	// Verify flattenLexStates sees the 2-index slices as contiguous.
+	tbl := &ccore.Tables{LexStates: out}
+	tbl.SetLexTransSorted(sorted)
+	tbl.Prepare()
+
+	_, unsorted := ccoreLexStates([]LexState{
+		{Default: -1, EOF: -1, Transitions: []LexTransition{{Lo: 'z', Hi: 'z', NextState: 1}, {Lo: 'a', Hi: 'a', NextState: 2}}},
+	}, nil)
+	if unsorted {
+		t.Fatal("expected sorted=false for descending transitions")
+	}
+}
+
+func TestValidateLexStatesPrefixDistinctLengths(t *testing.T) {
+	backing := []LexTransition{
+		{Lo: 'a', Hi: 'a', NextState: 0},
+		{Lo: 'b', Hi: 'b', NextState: 0},
+		{Lo: 'c', Hi: 'c', NextState: 0},
+		{Lo: 'd', Hi: 'd', NextState: 99}, // out of range only in longer slice
+	}
+	lang := NewLanguage(&LanguageFields{
+		SymbolCount: 2,
+		LexStates: []LexState{
+			{Default: -1, EOF: -1, Transitions: backing[:3]},
+			{Default: -1, EOF: -1, Transitions: backing[:4]},
+		},
+	})
+	if err := validateDecodedLanguage(lang); err == nil {
+		t.Fatal("expected error for out-of-range NextState in longer slice sharing prefix")
+	}
+}
+
+func TestBuildCcoreSmallTablesSharedOffsetsAndModes(t *testing.T) {
+	// Section 0: 10 terminal symbols (exceeds threshold 8) + 1 nonterminal (unsorted order).
+	// Section 1: 2 symbols (below threshold 8, unsorted order).
+	// Section 2: truncated group header.
+	spt := []uint16{
+		// section 0 at offset 0: group(val=2, 11 syms)
+		1, 2, 11, 25, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1,
+		// section 1 at offset 14: group(val=3, 2 syms: 9, 2)
+		1, 3, 2, 9, 2,
+		// section 2 at offset 19: claims 1 group, header truncated
+		1, 5,
+	}
+	lang := NewLanguage(&LanguageFields{
+		SymbolCount:        30,
+		TokenCount:         20,
+		StateCount:         5,
+		SmallParseTable:    spt,
+		SmallParseTableMap: []uint32{0, 0, 14, 14, 19},
+	})
+	toks, pairs := buildCcoreSmallTables(lang)
+	if len(toks[0]) != 20 || len(toks[1]) != 20 {
+		t.Fatalf("expected dense rows of len 20: %d %d", len(toks[0]), len(toks[1]))
+	}
+	if toks[0][1] != 2 || toks[0][10] != 2 || toks[0][11] != 0 {
+		t.Fatalf("unexpected dense row values: [1]=%d [10]=%d [11]=%d", toks[0][1], toks[0][10], toks[0][11])
+	}
+	if len(pairs[0]) != 1 || pairs[0][0].Sym != 25 || pairs[0][0].Val != 2 {
+		t.Fatalf("unexpected overflow pairs[0]: %+v", pairs[0])
+	}
+	if len(toks[2]) != 0 || len(pairs[2]) != 2 || pairs[2][0].Sym != 2 || pairs[2][1].Sym != 9 {
+		t.Fatalf("unexpected sparse state[2]: toks=%v pairs=%+v", toks[2], pairs[2])
+	}
+	if len(toks[4]) != 0 || len(pairs[4]) != 0 {
+		t.Fatalf("truncated state should have no overflow pairs: toks=%v pairs=%+v", toks[4], pairs[4])
+	}
+
+	// Compact dense mode (> ccoreCompactSmallTokenMinTokens): row is trimmed to maxSym+1
+	// and nonterminals remain in overflow pairs.
+	compact := NewLanguage(&LanguageFields{
+		LanguageName:       "large_token_grammar",
+		TokenCount:         600,
+		SymbolCount:        720,
+		LargeStateCount:    1,
+		SmallParseTableMap: []uint32{0},
+		SmallParseTable: []uint16{
+			2,
+			11, 13, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+			17, 1, 700,
+		},
+	})
+	ctoks, cpairs := buildCcoreSmallTables(compact)
+	if len(ctoks) != 1 || len(ctoks[0]) != 14 {
+		t.Fatalf("compact dense row len = %d (rows=%d), want 14", len(ctoks[0]), len(ctoks))
+	}
+	if ctoks[0][1] != 11 || ctoks[0][13] != 11 || ctoks[0][0] != 0 {
+		t.Fatalf("unexpected compact dense row values: [0]=%d [1]=%d [13]=%d", ctoks[0][0], ctoks[0][1], ctoks[0][13])
+	}
+	if len(cpairs) != 1 || len(cpairs[0]) != 1 || cpairs[0][0].Sym != 700 || cpairs[0][0].Val != 17 {
+		t.Fatalf("unexpected compact overflow pairs: %+v", cpairs)
 	}
 }

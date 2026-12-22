@@ -13,10 +13,9 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore/certgen"
 )
 
-// Load parses the certificate records and sets ConfigSHA256 of each from the
-// registered language that has the record's blob. A value of ConfigSHA256 in
-// the input is ignored: the hash comes from the loaded blob, never from the
-// file. A blob that no registered language has is an error.
+// Load parses the certificate records and sets ConfigHash of each from the
+// registered language that has the record's blob. A blob that no registered
+// language has is an error.
 func Load(raw []byte) ([]certgen.Record, error) {
 	recs, err := certgen.Parse(raw)
 	if err != nil {
@@ -57,7 +56,7 @@ func Load(raw []byte) ([]certgen.Record, error) {
 		if !ok {
 			return nil, fmt.Errorf("no registered language has blob %s", recs[i].BlobSHA256)
 		}
-		recs[i].ConfigSHA256 = h
+		recs[i].ConfigHash = h
 	}
 	return recs, nil
 }

@@ -67,8 +67,8 @@ type LowerRepeatCycle struct {
 // up to C's MAX_STEP_CAPTURE_COUNT (3; further captures are dropped as in C)
 // and negated fields up to C's MAX_NEGATED_FIELD_COUNT (8; further fields
 // are dropped as in C, after validation), and arm-local predicate checks,
-// while running C's pattern-map construction, wildcard-root skip, loop-back
-// fixup, and parse-table analysis (with AllowImpossiblePatterns).
+// while running C's pattern-map construction, wildcard-root skip and loop-back
+// fixup. It analyses a pattern when a cursor first needs that (queryAnalysisState).
 // It disables patterns with a zero-consumption cycle. See FindLowerRepeatCycle.
 func BuildFromAST(lang *Language, captures []string, patterns []LowerPattern) *Query {
 	q, _ := buildFromAST(lang, captures, patterns, false)
@@ -244,7 +244,7 @@ func buildFromAST(lang *Language, captures []string, patterns []LowerPattern, fi
 	}
 	q.repeatSteps, q.cycleColor, q.cycleStack = nil, nil, nil
 	if lang != nil {
-		q.analyzePatterns(true)
+		q.analyzeLater()
 	}
 	q.indexPatterns()
 	return q, cycles

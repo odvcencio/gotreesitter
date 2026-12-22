@@ -1,8 +1,6 @@
 package grammarruntime
 
 import (
-	"encoding/binary"
-	"hash/maphash"
 	"os"
 	"strconv"
 	"sync"
@@ -16,11 +14,6 @@ var (
 	stringInternLimit = 200000
 	stringInternMu    sync.Mutex
 	stringInternPool  = map[string]string{}
-
-	transitionInternLimit = 20000
-	transitionInternMu    sync.Mutex
-	transitionInternPool  = map[uint64][][]gotreesitter.LexTransition{}
-	transitionInternSeed  = maphash.MakeSeed()
 )
 
 func init() {
@@ -32,11 +25,6 @@ func init() {
 	if raw := os.Getenv("GOTREESITTER_GRAMMAR_STRING_INTERN_LIMIT"); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
 			stringInternLimit = n
-		}
-	}
-	if raw := os.Getenv("GOTREESITTER_GRAMMAR_TRANSITION_INTERN_LIMIT"); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
-			transitionInternLimit = n
 		}
 	}
 }
@@ -60,13 +48,8 @@ func compactDecodedLanguage(lang *gotreesitter.Language) {
 		stringInternMu.Unlock()
 	}
 
-	var signature []byte
-	for i := range lang.LexStates {
-		lang.LexStates[i].Transitions = compactAndInternTransitions(lang.LexStates[i].Transitions, &signature)
-	}
-	for i := range lang.KeywordLexStates {
-		lang.KeywordLexStates[i].Transitions = compactAndInternTransitions(lang.KeywordLexStates[i].Transitions, &signature)
-	}
+	compactLexStates(lang.LexStates)
+	compactLexStates(lang.KeywordLexStates)
 }
 
 func internGrammarString(s string) string {
@@ -97,85 +80,55 @@ func internGrammarStringLocked(s string) string {
 	return s
 }
 
-func compactAndInternTransitions(ts []gotreesitter.LexTransition, signature *[]byte) []gotreesitter.LexTransition {
-	if len(ts) == 0 {
-		return ts
+// compactLexStates merges the adjacent ranges of each transition list that lead to the
+// same state. The blob decoder shares a list among the states that have it, and they
+// still share it afterwards.
+func compactLexStates(states []gotreesitter.LexState) {
+	if len(states) == 0 {
+		return
 	}
-
-	// Merge adjacent ranges with identical target behavior.
-	merged := make([]gotreesitter.LexTransition, 0, len(ts))
-	for _, tr := range ts {
-		n := len(merged)
-		if n > 0 {
-			prev := merged[n-1]
-			if prev.NextState == tr.NextState &&
-				prev.Skip == tr.Skip &&
-				prev.Hi < tr.Lo &&
-				prev.Hi+1 == tr.Lo {
-				merged[n-1].Hi = tr.Hi
-				continue
-			}
+	merged := make(map[*gotreesitter.LexTransition][]gotreesitter.LexTransition, min(len(states), 64))
+	for i := range states {
+		ts := states[i].Transitions
+		if len(ts) == 0 {
+			continue
 		}
-		merged = append(merged, tr)
-	}
-	if len(merged) == 0 {
-		return merged
-	}
-
-	if transitionInternLimit == 0 {
-		return merged
-	}
-
-	hash := hashTransitions(merged, signature)
-
-	transitionInternMu.Lock()
-	defer transitionInternMu.Unlock()
-
-	if bucket, ok := transitionInternPool[hash]; ok {
-		for _, existing := range bucket {
-			if lexTransitionsEqual(existing, merged) {
-				return existing
-			}
+		if len(ts) == 1 {
+			states[i].Transitions = ts[:1:1]
+			continue
 		}
+		list, done := merged[&ts[0]]
+		if !done {
+			list = mergeTransitions(ts)
+			merged[&ts[0]] = list
+		}
+		states[i].Transitions = list
 	}
-
-	if transitionInternLimit > 0 && len(transitionInternPool) >= transitionInternLimit {
-		return merged
-	}
-
-	var canonical []gotreesitter.LexTransition
-	if len(merged) == cap(merged) {
-		canonical = merged
-	} else {
-		canonical = append([]gotreesitter.LexTransition(nil), merged...)
-	}
-	transitionInternPool[hash] = append(transitionInternPool[hash], canonical)
-	return canonical
 }
 
-func lexTransitionsEqual(a []gotreesitter.LexTransition, b []gotreesitter.LexTransition) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Lo != b[i].Lo || a[i].Hi != b[i].Hi || a[i].NextState != b[i].NextState || a[i].Skip != b[i].Skip {
-			return false
+// mergeTransitions merges adjacent ranges with the same target in place.
+func mergeTransitions(ts []gotreesitter.LexTransition) []gotreesitter.LexTransition {
+	firstMerge := -1
+	for i := 1; i < len(ts); i++ {
+		prev := &ts[i-1]
+		tr := &ts[i]
+		if prev.Hi < tr.Lo && prev.Hi+1 == tr.Lo && prev.NextState == tr.NextState && prev.Skip == tr.Skip {
+			firstMerge = i
+			break
 		}
 	}
-	return true
-}
-
-func hashTransitions(ts []gotreesitter.LexTransition, signature *[]byte) uint64 {
-	buf := (*signature)[:0]
-	for _, tr := range ts {
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(tr.Lo))
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(tr.Hi))
-		target := uint64(uint32(tr.NextState))
-		if tr.Skip {
-			target |= 1 << 32
-		}
-		buf = binary.LittleEndian.AppendUint64(buf, target)
+	if firstMerge < 0 {
+		return ts[:len(ts):len(ts)]
 	}
-	*signature = buf
-	return maphash.Bytes(transitionInternSeed, buf)
+	n := firstMerge
+	ts[n-1].Hi = ts[firstMerge].Hi
+	for _, tr := range ts[firstMerge+1:] {
+		if last := &ts[n-1]; last.Hi < tr.Lo && last.Hi+1 == tr.Lo && last.NextState == tr.NextState && last.Skip == tr.Skip {
+			last.Hi = tr.Hi
+			continue
+		}
+		ts[n] = tr
+		n++
+	}
+	return ts[:n:n]
 }

@@ -119,9 +119,9 @@ filter (so `go test` also runs the fuzz target's seed corpus):
 | `TestIncrementalNoEditAllocations` (`roottest/parse`) | `draft-correctness` |
 | `TestRouteReachabilityTable` (`roottest/admission`) | `draft-correctness` |
 | `FuzzAdmissionRouteEquality` seeds (`roottest/admission`) | `draft-correctness` |
-| `TestLookupActionIndexSmallUsesDenseTokenRows` (`internal/engine`) | `draft-correctness` |
-| `TestLookupActionIndexSmallUsesFullTokenRowsForOtherLanguages` (`internal/engine`) | `draft-correctness` |
-| `TestLookupActionIndexSmallUsesFullSymbolRowsForGo` (`internal/engine`) | `draft-correctness` |
+| `TestReadTableRow` (`internal/engine`) | `draft-correctness` |
+| `TestGotoTarget` (`internal/engine`) | `draft-correctness` |
+| `TestBuildCcoreSmallTablesSharedOffsetsAndModes` (`internal/engine`) | `draft-correctness` |
 
 `draft-correctness` runs that suite with `-json` (after `-count=1`), teeing
 the events to `$RUNNER_TEMP/draft-correctness-go-test.json` and printing

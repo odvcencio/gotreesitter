@@ -59,14 +59,13 @@ const knownModesMask = certified.Fresh | certified.Recover | certified.Scan |
 	certified.Incr | certified.Ranges | certified.Forest | certified.ErrReuse
 
 type certRecord struct {
-	BlobSHA256   string   `json:"BlobSHA256"`
-	Modes        uint8    `json:"Modes"`
-	Shortcut     string   `json:"Shortcut"`
-	Digest       string   `json:"Digest"`
-	Scanner      string   `json:"Scanner"`
-	Checked      []string `json:"Checked"`
-	ConfigSHA256 string   `json:"ConfigSHA256"`
-	Providers    []string `json:"Providers"`
+	BlobSHA256 string   `json:"BlobSHA256"`
+	Modes      uint8    `json:"Modes"`
+	Shortcut   string   `json:"Shortcut"`
+	Digest     string   `json:"Digest"`
+	Scanner    string   `json:"Scanner"`
+	Checked    []string `json:"Checked"`
+	Providers  []string `json:"Providers"`
 }
 
 type ownershipInfo struct {

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
@@ -179,6 +180,31 @@ type queryAnalysis struct {
 	finalStepIndices      []uint16
 	finishedParentSymbols []uint16
 	didAbort              bool
+	subgraphs             map[uint16]*analysisSubgraph // those that this analysis asked for
+}
+
+// subgraph returns the subgraph of a symbol, or nil if no rule makes the symbol. C
+// computes those of all hidden symbols first (C/query.c:1750-1885).
+func (a *queryAnalysis) subgraph(cache *languageAnalysisCache, symbol uint16) *analysisSubgraph {
+	subgraph, known := a.subgraphs[symbol]
+	if !known {
+		subgraph = cache.subgraphFor(symbol)
+		if a.subgraphs == nil {
+			a.subgraphs = make(map[uint16]*analysisSubgraph)
+		}
+		a.subgraphs[symbol] = subgraph
+	}
+	return subgraph
+}
+
+// seed adds a state at a step for each parse state in which a node of the subgraph's
+// symbol can start.
+func (a *queryAnalysis) seed(subgraph *analysisSubgraph, step uint16) {
+	for _, parseState := range subgraph.startStates {
+		seed := analysisState{stepIndex: step, depth: 1, rootSymbol: subgraph.symbol}
+		seed.stack[0] = analysisStateEntry{parseState: parseState, parentSymbol: subgraph.symbol}
+		a.states.push(&a.statePool, &seed)
+	}
 }
 
 // analysisSubgraphNode is C AnalysisSubgraphNode (C/query.c:281-286).
@@ -748,11 +774,7 @@ func containsSortedUint16(s []uint16, val uint16) bool {
 }
 
 // performAnalysis is C ts_query__perform_analysis (C/query.c:1310-1616).
-func (q *Query) performAnalysis(
-	cache *languageAnalysisCache,
-	validSubgraphs map[uint16]*analysisSubgraph,
-	analysis *queryAnalysis,
-) {
+func (q *Query) performAnalysis(cache *languageAnalysisCache, analysis *queryAnalysis) {
 	var recursionDepthLimit uint32
 	prevFinalStepCount := 0
 	analysis.finalStepIndices = analysis.finalStepIndices[:0]
@@ -800,7 +822,7 @@ func (q *Query) performAnalysis(
 			childIndex := top.childIndex
 			step := &q.steps[state.stepIndex]
 
-			subgraph := validSubgraphs[parentSymbol]
+			subgraph := analysis.subgraph(cache, parentSymbol)
 			if subgraph == nil {
 				continue
 			}
@@ -959,28 +981,142 @@ func (q *Query) performAnalysis(
 	}
 }
 
-// analyzePatterns is C ts_query__analyze_patterns (C/query.c:1656-2178).
-func (q *Query) analyzePatterns(allowImpossible bool) (uint32, bool) {
-	var nonRootedPatternStartSteps []uint16
-	for i := range q.patternMap {
-		entry := &q.patternMap[i]
-		if !entry.isRooted {
-			if q.steps[entry.stepIndex].symbol != wildcardSymbol {
-				nonRootedPatternStartSteps = append(nonRootedPatternStartSteps, uint16(i))
-			}
+// queryAnalysisState says which results of C's ts_query__analyze_patterns
+// (C/query.c:1656-2178) a query has. C computes all of them when it makes a query. They
+// can cost more than parsing a file, and most queries never need one, so a query that is
+// not checked for impossible patterns computes each when it is first asked for.
+type queryAnalysisState struct {
+	mu       sync.Mutex
+	patterns []atomic.Bool // the guarantees of the steps of a pattern are known
+	rootless atomic.Bool   // so are repeatSymbolsWithRootlessPatterns and isNonLocal
+	// starts holds the entries of the patterns without a root that start with a symbol.
+	starts []patternEntry
+}
+
+// analyzeLater prepares q for an analysis on demand.
+func (q *Query) analyzeLater() {
+	q.prepareAnalysis(true)
+	starts := q.rootlessStarts()
+	state := &queryAnalysisState{patterns: make([]atomic.Bool, len(q.patterns)), starts: starts}
+	if len(starts) == 0 {
+		state.rootless.Store(true)
+	}
+	q.analysis = state
+}
+
+// analyzePatterns is C ts_query__analyze_patterns (C/query.c:1656-2178). If a pattern
+// is impossible it returns the offset of the step that cannot match, and false.
+func (q *Query) analyzePatterns() (uint32, bool) {
+	if offset, ok := q.prepareAnalysis(false); !ok {
+		return offset, false
+	}
+	var scratch queryAnalysis
+	for i := range q.patterns {
+		if offset, ok := q.analyzePattern(i, false, &scratch); !ok {
+			return offset, false
 		}
 	}
+	q.analyzeRootless(q.rootlessStarts(), &scratch)
+	return 0, true
+}
 
-	var parentStepIndices []uint32
-	for i := 0; i < len(q.steps); i++ {
+// ensurePattern computes the guarantees of a pattern's steps if q does not have them.
+func (q *Query) ensurePattern(pattern uint16) {
+	state := q.analysis
+	if state == nil || int(pattern) >= len(state.patterns) || state.patterns[pattern].Load() {
+		return
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if !state.patterns[pattern].Load() {
+		q.analyzePattern(int(pattern), true, new(queryAnalysis))
+		state.patterns[pattern].Store(true)
+	}
+}
+
+// ensureRootless computes repeatSymbolsWithRootlessPatterns and isNonLocal if q does
+// not have them.
+func (q *Query) ensureRootless() {
+	state := q.analysis
+	if state == nil || state.rootless.Load() {
+		return
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if !state.rootless.Load() {
+		q.analyzeRootless(state.starts, new(queryAnalysis))
+		state.rootless.Store(true)
+	}
+}
+
+// AnalyzedPatterns returns the number of patterns whose steps have been analysed.
+func (q *Query) AnalyzedPatterns() int {
+	if q.analysis == nil {
+		return len(q.patterns)
+	}
+	n := 0
+	for i := range q.analysis.patterns {
+		if q.analysis.patterns[i].Load() {
+			n++
+		}
+	}
+	return n
+}
+
+// ensureAnalyzed computes every result that q does not have.
+func (q *Query) ensureAnalyzed() {
+	for i := range q.patterns {
+		q.ensurePattern(uint16(i))
+	}
+	q.ensureRootless()
+}
+
+// rootGuaranteed reports whether a match of the pattern is certain once it reaches a
+// step (root_pattern_guaranteed in C).
+func (q *Query) rootGuaranteed(pattern, step uint16) bool {
+	q.ensurePattern(pattern)
+	return q.steps[step].rootPatternGuaranteed
+}
+
+// repeatsRootless reports whether a pattern without a root can match below a hidden
+// repetition symbol.
+func (q *Query) repeatsRootless(symbol uint16) bool {
+	q.ensureRootless()
+	return containsSortedUint16(q.repeatSymbolsWithRootlessPatterns, symbol)
+}
+
+// patternSteps returns the range of the steps of a pattern, with those that the fixup
+// of its loops put after its last step.
+func (q *Query) patternSteps(pattern int) (from, to int) {
+	from, to = int(q.patterns[pattern].stepsOffset), len(q.steps)
+	if pattern+1 < len(q.patterns) {
+		to = int(q.patterns[pattern+1].stepsOffset)
+	}
+	return from, to
+}
+
+func (q *Query) rootlessStarts() []patternEntry {
+	var starts []patternEntry
+	for _, entry := range q.patternMap {
+		if !entry.isRooted && q.steps[entry.stepIndex].symbol != wildcardSymbol {
+			starts = append(starts, entry)
+		}
+	}
+	return starts
+}
+
+// prepareAnalysis does the parts of the analysis that need no parse tables: it finds the
+// steps that contain captures (C/query.c:1669-1709) and takes back the guarantee of the
+// steps whose captures a predicate tests (C/query.c:2016-2052). Any other step below a
+// parent that is not a wildcard starts out guaranteed.
+func (q *Query) prepareAnalysis(allowImpossible bool) (uint32, bool) {
+	for i := range q.steps {
 		step := &q.steps[i]
 		if step.depth == DoneDepth {
 			step.parentPatternGuaranteed = true
 			step.rootPatternGuaranteed = true
 			continue
 		}
-
-		hasChildren := false
 		isWildcard := step.symbol == wildcardSymbol
 		step.containsCaptures = step.captureIDs[0] != NoStep
 		for j := i + 1; j < len(q.steps); j++ {
@@ -995,209 +1131,184 @@ func (q *Query) analyzePatterns(allowImpossible bool) (uint32, bool) {
 				nextStep.rootPatternGuaranteed = true
 				nextStep.parentPatternGuaranteed = true
 			}
-			hasChildren = true
 		}
-
-		if hasChildren {
-			if !isWildcard {
-				parentStepIndices = append(parentStepIndices, uint32(i))
-			} else if step.supertypeSymbol != 0 && q.language.hasSupertypeMap() {
-				subtypes := q.language.subtypes(step.supertypeSymbol)
-				for j := i + 1; j < len(q.steps); j++ {
-					childStep := &q.steps[j]
-					if childStep.depth == DoneDepth || childStep.depth <= step.depth {
-						break
-					}
-					if childStep.armPredID != 0 {
-						continue
-					}
-					if childStep.depth == step.depth+1 && childStep.symbol != wildcardSymbol {
-						valid := false
-						for _, sub := range subtypes {
-							if childStep.symbol == sub {
-								valid = true
-								break
-							}
-						}
-						if !valid && !allowImpossible {
-							for _, so := range q.stepOffsets {
-								if int(so.stepIndex) >= j {
-									return so.byteOffset, false
-								}
-							}
-							return 0, false
-						}
-					}
-				}
+		if !allowImpossible && isWildcard && step.supertypeSymbol != 0 && q.language.hasSupertypeMap() {
+			if offset, ok := q.checkSubtypes(i); !ok {
+				return offset, false
 			}
 		}
 	}
 
-	cache := q.language.getAnalysisCache()
-	if cache == nil {
-		// No parse tables available: mark all non-DONE, non-dead-end children fallible.
-		for _, parentIdx := range parentStepIndices {
-			parentDepth := q.steps[parentIdx].depth
-			for j := int(parentIdx) + 1; j < len(q.steps); j++ {
-				s := &q.steps[j]
-				if s.depth <= parentDepth || s.depth == DoneDepth {
+	var predCaptureIDs []uint16
+	for i := range q.patterns {
+		pat := &q.patterns[i]
+		predCaptureIDs = predCaptureIDs[:0]
+		for _, ps := range q.predicateSteps[pat.predicateStepsOffset : pat.predicateStepsOffset+pat.predicateStepsLength] {
+			if ps.Type == PredicateStepCapture {
+				insertSortedUint16(&predCaptureIDs, uint16(ps.ValueID))
+			}
+		}
+		for j := pat.stepsOffset; j < pat.stepsOffset+pat.stepsLength; j++ {
+			step := &q.steps[j]
+			if step.armPredID != 0 {
+				step.parentPatternGuaranteed = false
+				step.rootPatternGuaranteed = false
+				continue
+			}
+			for _, id := range step.captureIDs {
+				if id == NoStep {
 					break
 				}
-				if !s.isDeadEnd {
-					s.parentPatternGuaranteed = false
-					s.rootPatternGuaranteed = false
+				if containsSortedUint16(predCaptureIDs, id) {
+					step.rootPatternGuaranteed = false
+					break
 				}
 			}
 		}
-		q.propagateFallibility()
-		return 0, true
 	}
+	return 0, true
+}
 
-	// Build the set of subgraphs matching C/query.c:1750-1855:
-	// every parent symbol in the query + every hidden non-terminal in the grammar,
-	// retaining only those with at least one reduce node.
-	validSubgraphs := make(map[uint16]*analysisSubgraph, len(parentStepIndices)+len(cache.hiddenSyms))
-	for _, parentIdx := range parentStepIndices {
-		sym := q.steps[parentIdx].symbol
-		if _, seen := validSubgraphs[sym]; !seen {
-			if sg := cache.subgraphFor(sym); sg != nil {
-				validSubgraphs[sym] = sg
-			}
+// checkSubtypes reports whether the children that a pattern wants below the supertype at
+// a step are subtypes of it.
+func (q *Query) checkSubtypes(parent int) (uint32, bool) {
+	step := &q.steps[parent]
+	subtypes := q.language.subtypes(step.supertypeSymbol)
+	for j := parent + 1; j < len(q.steps); j++ {
+		child := &q.steps[j]
+		if child.depth == DoneDepth || child.depth <= step.depth {
+			break
 		}
-	}
-	var hiddenSubgraphs []*analysisSubgraph
-	for _, sym := range cache.hiddenSyms {
-		if sg := cache.subgraphFor(sym); sg != nil {
-			validSubgraphs[sym] = sg
-			hiddenSubgraphs = append(hiddenSubgraphs, sg)
-		}
-	}
-
-	markParentFallible := func(parentStepIndex uint16, parentDepth uint16) {
-		for j := int(parentStepIndex) + 1; j < len(q.steps); j++ {
-			step := &q.steps[j]
-			if step.depth <= parentDepth || step.depth == DoneDepth {
-				break
-			}
-			if !step.isDeadEnd {
-				step.parentPatternGuaranteed = false
-				step.rootPatternGuaranteed = false
-			}
-		}
-	}
-
-	var analysis queryAnalysis
-	for _, parentStepIdx32 := range parentStepIndices {
-		parentStepIdx := uint16(parentStepIdx32)
-		parentDepth := q.steps[parentStepIdx].depth
-		parentSymbol := q.steps[parentStepIdx].symbol
-		if parentSymbol == symError {
+		if child.armPredID != 0 || child.depth != step.depth+1 || child.symbol == wildcardSymbol || slices.Contains(subtypes, child.symbol) {
 			continue
 		}
+		for _, so := range q.stepOffsets {
+			if int(so.stepIndex) >= j {
+				return so.byteOffset, false
+			}
+		}
+		return 0, false
+	}
+	return 0, true
+}
 
-		subgraph := validSubgraphs[parentSymbol]
+// markFallible takes back the guarantee of the steps below a parent step.
+func (q *Query) markFallible(parent int) {
+	depth := q.steps[parent].depth
+	for j := parent + 1; j < len(q.steps); j++ {
+		step := &q.steps[j]
+		if step.depth <= depth || step.depth == DoneDepth {
+			break
+		}
+		if !step.isDeadEnd {
+			step.parentPatternGuaranteed = false
+			step.rootPatternGuaranteed = false
+		}
+	}
+}
+
+// offsetFrom returns the offset in the source of the first step from index on, or of the
+// last step if there is none.
+func (q *Query) offsetFrom(index uint16, last bool) uint32 {
+	i := sort.Search(len(q.stepOffsets), func(i int) bool { return q.stepOffsets[i].stepIndex >= index })
+	if i == len(q.stepOffsets) {
+		if !last {
+			return 0
+		}
+		i--
+	}
+	return q.stepOffsets[i].byteOffset
+}
+
+// analyzePattern walks the parse states of each parent in a pattern (C/query.c:1886-2015)
+// and takes back the guarantee of each step at which a node of that kind can fail to match.
+// With allowImpossible, no step below a parent that cannot match is guaranteed.
+func (q *Query) analyzePattern(pattern int, allowImpossible bool, analysis *queryAnalysis) (uint32, bool) {
+	var cache *languageAnalysisCache
+	var cacheLoaded bool
+	from, to := q.patternSteps(pattern)
+	for i := from; i < to; i++ {
+		parent := q.steps[i]
+		if parent.depth == DoneDepth || parent.symbol == wildcardSymbol || i+1 == len(q.steps) {
+			continue
+		}
+		if next := q.steps[i+1].depth; next == DoneDepth || next <= parent.depth {
+			continue // no children
+		}
+		if !cacheLoaded {
+			cache = q.language.getAnalysisCache()
+			cacheLoaded = true
+		}
+		if cache == nil { // no parse tables
+			q.markFallible(i)
+			continue
+		}
+		if parent.symbol == symError {
+			continue
+		}
+		subgraph := analysis.subgraph(cache, parent.symbol)
 		if subgraph == nil {
-			if allowImpossible {
-				markParentFallible(parentStepIdx, parentDepth)
-				continue
+			if !allowImpossible {
+				return q.offsetFrom(uint16(i)+1, false), false
 			}
-			firstChildStepIndex := uint32(parentStepIdx) + 1
-			idx := sort.Search(len(q.stepOffsets), func(i int) bool {
-				return uint32(q.stepOffsets[i].stepIndex) >= firstChildStepIndex
-			})
-			if idx < len(q.stepOffsets) {
-				return q.stepOffsets[idx].byteOffset, false
-			}
-			return 0, false
+			q.markFallible(i)
+			continue
 		}
 
 		analysis.states.clear(&analysis.statePool)
 		analysis.deeperStates.clear(&analysis.statePool)
-		for _, parseState := range subgraph.startStates {
-			seed := analysisState{
-				stepIndex:  parentStepIdx + 1,
-				depth:      1,
-				rootSymbol: parentSymbol,
-			}
-			seed.stack[0] = analysisStateEntry{
-				parseState:   parseState,
-				parentSymbol: parentSymbol,
-				childIndex:   0,
-				fieldID:      0,
-				done:         false,
-			}
-			analysis.states.push(&analysis.statePool, &seed)
-		}
-
+		analysis.seed(subgraph, uint16(i)+1)
 		analysis.didAbort = false
-		q.performAnalysis(cache, validSubgraphs, &analysis)
-
+		q.performAnalysis(cache, analysis)
 		if analysis.didAbort {
-			markParentFallible(parentStepIdx, parentDepth)
+			q.markFallible(i)
 			continue
 		}
-
 		if len(analysis.finishedParentSymbols) == 0 {
-			if allowImpossible {
-				markParentFallible(parentStepIdx, parentDepth)
-				continue
+			if !allowImpossible {
+				impossible := uint16(i)
+				if n := len(analysis.finalStepIndices); n > 0 {
+					impossible = analysis.finalStepIndices[n-1]
+				}
+				return q.offsetFrom(impossible, true), false
 			}
-			impossibleStepIndex := parentStepIdx
-			if len(analysis.finalStepIndices) > 0 {
-				impossibleStepIndex = analysis.finalStepIndices[len(analysis.finalStepIndices)-1]
-			}
-			idx := sort.Search(len(q.stepOffsets), func(i int) bool {
-				return q.stepOffsets[i].stepIndex >= impossibleStepIndex
-			})
-			if idx >= len(q.stepOffsets) {
-				idx = len(q.stepOffsets) - 1
-			}
-			return q.stepOffsets[idx].byteOffset, false
+			q.markFallible(i)
+			continue
 		}
-
-		for _, finalStepIndex := range analysis.finalStepIndices {
-			step := &q.steps[finalStepIndex]
-			if step.depth != DoneDepth && step.depth > parentDepth && !step.isDeadEnd {
+		for _, final := range analysis.finalStepIndices {
+			step := &q.steps[final]
+			if step.depth != DoneDepth && step.depth > parent.depth && !step.isDeadEnd {
 				step.parentPatternGuaranteed = false
 				step.rootPatternGuaranteed = false
 			}
 		}
 	}
+	q.propagateFallibility(from, to)
+	return 0, true
+}
 
-	q.propagateFallibility()
-
-	// Determine which hidden repetition symbols can match non-rooted patterns
-	// (C/query.c:2096-2148).
-	analysis.didAbort = false
-	for _, patternEntryIdx := range nonRootedPatternStartSteps {
-		entry := &q.patternMap[patternEntryIdx]
-
+// analyzeRootless finds the hidden repetition symbols below which a pattern without a
+// root can match (C/query.c:2096-2148).
+func (q *Query) analyzeRootless(starts []patternEntry, analysis *queryAnalysis) {
+	if len(starts) == 0 {
+		return
+	}
+	cache := q.language.getAnalysisCache()
+	if cache == nil {
+		return
+	}
+	for _, entry := range starts {
 		analysis.states.clear(&analysis.statePool)
 		analysis.deeperStates.clear(&analysis.statePool)
-		for _, sg := range hiddenSubgraphs {
-			meta := q.language.symbolMetadata(sg.symbol)
-			if meta.Visible || meta.Named {
+		for _, sym := range cache.hiddenSyms {
+			if q.language.symbolMetadata(sym).Named {
 				continue
 			}
-			for _, parseState := range sg.startStates {
-				seed := analysisState{
-					stepIndex:  entry.stepIndex,
-					depth:      1,
-					rootSymbol: sg.symbol,
-				}
-				seed.stack[0] = analysisStateEntry{
-					parseState:   parseState,
-					parentSymbol: sg.symbol,
-					childIndex:   0,
-					fieldID:      0,
-					done:         false,
-				}
-				analysis.states.push(&analysis.statePool, &seed)
+			if subgraph := analysis.subgraph(cache, sym); subgraph != nil {
+				analysis.seed(subgraph, entry.stepIndex)
 			}
 		}
-
-		q.performAnalysis(cache, validSubgraphs, &analysis)
-
+		q.performAnalysis(cache, analysis)
 		if len(analysis.finishedParentSymbols) > 0 {
 			q.patterns[entry.patternIndex].isNonLocal = true
 		}
@@ -1205,50 +1316,14 @@ func (q *Query) analyzePatterns(allowImpossible bool) (uint32, bool) {
 			insertSortedUint16(&q.repeatSymbolsWithRootlessPatterns, sym)
 		}
 	}
-
-	return 0, true
 }
 
-// propagateFallibility marks steps whose captures appear in predicates as
-// non-guaranteed and propagates fallibility backward (C/query.c:2016-2090).
-func (q *Query) propagateFallibility() {
-	var predCaptureIDs []uint16
-	for i := range q.patterns {
-		pat := &q.patterns[i]
-		predCaptureIDs = predCaptureIDs[:0]
-		endPred := pat.predicateStepsOffset + pat.predicateStepsLength
-		for j := pat.predicateStepsOffset; j < endPred; j++ {
-			ps := q.predicateSteps[j]
-			if ps.Type == PredicateStepCapture {
-				insertSortedUint16(&predCaptureIDs, uint16(ps.ValueID))
-			}
-		}
-
-		endStep := pat.stepsOffset + pat.stepsLength
-		for j := pat.stepsOffset; j < endStep; j++ {
-			step := &q.steps[j]
-			if step.armPredID != 0 {
-				step.parentPatternGuaranteed = false
-				step.rootPatternGuaranteed = false
-				continue
-			}
-			for k := 0; k < maxStepCaptureCount; k++ {
-				capID := step.captureIDs[k]
-				if capID == NoStep {
-					break
-				}
-				if containsSortedUint16(predCaptureIDs, capID) {
-					step.rootPatternGuaranteed = false
-					break
-				}
-			}
-		}
-	}
-
-	done := len(q.steps) == 0
-	for !done {
+// propagateFallibility takes back the guarantee of each step of a pattern, from the
+// last one on, that a step without one follows (C/query.c:2054-2090).
+func (q *Query) propagateFallibility(from, to int) {
+	for done := false; !done; {
 		done = true
-		for i := len(q.steps) - 1; i > 0; i-- {
+		for i := to - 1; i > from; i-- {
 			step := &q.steps[i]
 			if step.depth == DoneDepth {
 				continue
@@ -1286,8 +1361,9 @@ func (q *Query) propagateFallibility() {
 	}
 }
 
-// stepIsFallible is C ts_query__step_is_fallible (C/query.c:3371-3389).
-func (q *Query) stepIsFallible(stepIndex uint16) bool {
+// stepIsFallible is C ts_query__step_is_fallible (C/query.c:3371-3389) for a step of
+// a pattern.
+func (q *Query) stepIsFallible(pattern, stepIndex uint16) bool {
 	if int(stepIndex) >= len(q.steps) {
 		return true
 	}
@@ -1307,7 +1383,12 @@ func (q *Query) stepIsFallible(stepIndex uint16) bool {
 	if nextStep.armPredID != 0 {
 		return true
 	}
-	return nextStep.depth != DoneDepth &&
-		(nextStep.depth > step.depth || (nextStep.depth == step.depth && nextStep.isImmediate)) &&
-		(!nextStep.parentPatternGuaranteed || step.symbol == wildcardSymbol)
+	if nextStep.depth == DoneDepth || nextStep.depth < step.depth || nextStep.depth == step.depth && !nextStep.isImmediate {
+		return false
+	}
+	if step.symbol == wildcardSymbol {
+		return true
+	}
+	q.ensurePattern(pattern)
+	return !nextStep.parentPatternGuaranteed
 }

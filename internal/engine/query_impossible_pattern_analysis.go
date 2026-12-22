@@ -139,15 +139,8 @@ func languageChildAnalysisFor(lang *Language) *languageChildAnalysis {
 	return lang.childAnalysis
 }
 
-// buildLanguageChildAnalysis walks every reachable parser state once,
-// recording shift/goto edges (inverted, keyed by target state) and reduce
-// actions. It reuses (*Parser).lookupActionIndex and (*Parser).lookupGoto --
-// the same single-symbol primitives the real parser calls during actual
-// parsing -- rather than re-decoding the dense/small parse table encodings
-// itself, including the ts2go-direct-state-id-vs-action-index goto encoding
-// split (see (*Parser).lookupGoto in parser_tables.go) that a hand-rolled
-// decoder here would otherwise have to rediscover and could get subtly
-// wrong per language.
+// buildLanguageChildAnalysis walks every parser state once, recording shift/goto edges
+// (inverted, keyed by target state) and reduce actions.
 func buildLanguageChildAnalysis(lang *Language) *languageChildAnalysis {
 	a := &languageChildAnalysis{lang: lang, cache: make(map[Symbol]childSetResult)}
 	if lang == nil || lang.tokenCount() == 0 || len(lang.parseActions()) == 0 {
@@ -161,15 +154,10 @@ func buildLanguageChildAnalysis(lang *Language) *languageChildAnalysis {
 		return a
 	}
 
-	p := NewParser(lang)
-	if p == nil {
-		return a
-	}
-
 	totalStates := int(lang.stateCount())
 	if totalStates <= 0 {
 		totalStates = len(lang.parseTable())
-		if alt := p.smallBase + len(lang.smallParseTableMap()); alt > totalStates {
+		if alt := int(lang.largeStateCount()) + len(lang.smallParseTableMap()); alt > totalStates {
 			totalStates = alt
 		}
 	}
@@ -186,37 +174,19 @@ func buildLanguageChildAnalysis(lang *Language) *languageChildAnalysis {
 		symbolCount = len(lang.symbolNames())
 	}
 
-	// Enumerate every (state, symbol) cell directly through
-	// (*Parser).lookupActionIndex/lookupGoto -- the same single-lookup
-	// primitives the real parser calls during actual parsing -- rather than
-	// (*Parser).forEachActionIndexInState's row enumeration. The latter can
-	// legitimately skip a "small" (sparse-table) state's entire dense
-	// terminal row: it returns as soon as it finds a non-empty
-	// smallLookup overflow slice for that state, without also checking
-	// smallTokenLookup, which is correct only when the two happen to be
-	// mutually exclusive per state. They are not always: a state with many
-	// terminal-triggered reduce actions (so smallTokenLookup builds a dense
-	// row for it) that also has any nonterminal goto entry (so smallLookup
-	// is non-empty too) silently loses its entire terminal row under that
-	// enumeration. This was found empirically while writing this analysis:
-	// it made every reduce action for Rust's call_expression invisible to a
-	// forEachActionIndexInState-based walk. lookupActionIndex/lookupGoto
-	// check both structures correctly for a single symbol, so paying for
-	// state*symbolCount lookups here avoids depending on a fix to that
-	// shared enumeration helper, which is out of scope for this analysis.
+	tokenCount := int(lang.tokenCount())
+	row := make([]uint16, max(symbolCount, tokenCount))
 	for s := 0; s < totalStates; s++ {
 		state := StateID(s)
-		for sym32 := uint32(0); sym32 < lang.tokenCount(); sym32++ {
-			sym := Symbol(sym32)
-			idx := p.lookupActionIndex(state, sym)
-			if idx == 0 {
-				continue
+		lang.readTableRow(state, row)
+		for sym, cell := range row[:tokenCount] {
+			if cell != 0 {
+				recordTerminalActions(lang, predecessors, reducesByState, namedExtras, state, Symbol(sym), cell, totalStates)
 			}
-			recordTerminalActions(lang, predecessors, reducesByState, namedExtras, state, sym, idx, totalStates)
 		}
-		for sym32 := lang.tokenCount(); sym32 < uint32(symbolCount); sym32++ {
-			sym := Symbol(sym32)
-			target := p.lookupGoto(state, sym)
+		for i, cell := range row[tokenCount:] {
+			sym := Symbol(tokenCount + i)
+			target := lang.gotoTarget(state, sym, cell)
 			if target != 0 && int(target) < totalStates {
 				predecessors[target] = append(predecessors[target], childEdge{from: state, sym: sym})
 			}

@@ -103,8 +103,14 @@ var registryGeneration uint64
 var registryMu sync.RWMutex
 
 // extIndex caches a suffix→LangEntry map for O(1) extension lookups in DetectLanguage.
+// nameIndex caches name→LangEntry alongside extIndex and is only consulted when extIndex != nil.
 // Invalidated (set to nil) whenever Register is called.
 var extIndex map[string]*LangEntry
+var nameIndex map[string]*LangEntry
+
+// builtinIndex maps name→registry index strictly during registerBuiltinLanguages().
+// Guarded by registryMu and cleared to nil before builtinRegistryBusy becomes false.
+var builtinIndex map[string]int
 
 var (
 	builtinRegistryOnce sync.Once
@@ -114,7 +120,19 @@ var (
 func ensureBuiltinLanguagesRegistered() {
 	builtinRegistryOnce.Do(func() {
 		builtinRegistryBusy.Store(true)
+		registryMu.Lock()
+		if len(registry) == 0 {
+			registry = make([]*LangEntry, 0, 256)
+		}
+		builtinIndex = make(map[string]int, 256)
+		for i := range registry {
+			builtinIndex[registry[i].Name] = i
+		}
+		registryMu.Unlock()
 		defer func() {
+			registryMu.Lock()
+			builtinIndex = nil
+			registryMu.Unlock()
 			builtinRegistryBusy.Store(false)
 		}()
 		registerBuiltinLanguages()
@@ -233,6 +251,33 @@ func registerEntry(entry LangEntry, aliases []string, replaceAliases bool) {
 	if replaceAliases {
 		replaceExtensionAliasesLocked(entry.Name, aliases)
 	}
+	if builtinIndex != nil {
+		if i, ok := builtinIndex[entry.Name]; ok {
+			outlineOwnerRuleCache.Delete(strings.TrimSpace(entry.Name))
+			inferredTagsQueryCache.Delete(strings.TrimSpace(entry.Name))
+			if entry.highlightRawCaptured && entry.HighlightQuery == registry[i].resolvedHighlightQuery {
+				entry.rawHighlightQuery = registry[i].rawHighlightQuery
+			} else {
+				entry.rawHighlightQuery = entry.HighlightQuery
+				entry.highlightRawCaptured = true
+			}
+			entry.resolvedHighlightQuery = ""
+			stored := entry
+			registry[i] = &stored
+			highlightInheritanceResolved = false
+			extIndex = nil
+			return
+		}
+		entry.rawHighlightQuery = entry.HighlightQuery
+		entry.resolvedHighlightQuery = entry.HighlightQuery
+		entry.highlightRawCaptured = true
+		stored := entry
+		builtinIndex[entry.Name] = len(registry)
+		registry = append(registry, &stored)
+		highlightInheritanceResolved = false
+		extIndex = nil
+		return
+	}
 	// A replacement entry takes effect immediately (see Register's
 	// contract), so drop any cached outline-owner rules and any cached
 	// inferred tags query for this name: they were gated against the
@@ -265,6 +310,7 @@ func registerEntry(entry LangEntry, aliases []string, replaceAliases bool) {
 		}
 	}
 	entry.rawHighlightQuery = entry.HighlightQuery
+	entry.resolvedHighlightQuery = entry.HighlightQuery
 	entry.highlightRawCaptured = true
 	stored := entry
 	registry = append(registry, &stored)
@@ -392,6 +438,23 @@ func resolveHighlightInheritance() {
 	}
 	highlightInheritanceResolved = true
 
+	var dirty []int
+	for i := range registry {
+		stored := registry[i]
+		raw := stored.rawHighlightQuery
+		if !stored.highlightRawCaptured {
+			raw = stored.HighlightQuery
+		}
+		if !stored.highlightRawCaptured || stored.HighlightQuery != raw ||
+			stored.resolvedHighlightQuery != raw ||
+			len(highlightParents(stored.Name, stored.InheritHighlights, raw)) > 0 {
+			dirty = append(dirty, i)
+		}
+	}
+	if len(dirty) == 0 {
+		return
+	}
+
 	index := make(map[string]int, len(registry))
 	for i := range registry {
 		index[registry[i].Name] = i
@@ -402,9 +465,9 @@ func resolveHighlightInheritance() {
 		resolveVisiting uint8 = iota + 1
 		resolveDone
 	)
-	state := make(map[string]uint8, len(registry))
-	composed := make(map[string]string, len(registry))
-	cyclic := make(map[string]bool, len(registry))
+	state := make(map[string]uint8, len(dirty)*2)
+	composed := make(map[string]string, len(dirty)*2)
+	cyclic := make(map[string]bool)
 
 	var resolve func(name string) (string, bool)
 	resolve = func(name string) (string, bool) {
@@ -451,9 +514,9 @@ func resolveHighlightInheritance() {
 		return query, cyclic[name]
 	}
 
-	for i := range registry {
-		composedQuery, _ := resolve(registry[i].Name)
+	for _, i := range dirty {
 		stored := registry[i]
+		composedQuery, _ := resolve(stored.Name)
 		if stored.highlightRawCaptured && stored.HighlightQuery == composedQuery &&
 			stored.resolvedHighlightQuery == composedQuery {
 			continue
@@ -474,19 +537,25 @@ func resolveHighlightInheritance() {
 	}
 }
 
-// buildExtIndex builds a suffix→LangEntry map from the current registry.
+// buildExtIndex builds a suffix→LangEntry map and name→LangEntry map from the current registry.
 // MUST be called with registryMu.Lock() held.
 func buildExtIndex() {
 	idx := make(map[string]*LangEntry, len(registry)*2)
+	names := make(map[string]*LangEntry, len(registry))
 	for i := range registry {
-		for _, ext := range registry[i].Extensions {
+		entry := registry[i]
+		if _, exists := names[entry.Name]; !exists {
+			names[entry.Name] = entry
+		}
+		for _, ext := range entry.Extensions {
 			// First registration wins; mirrors the O(n²) loop behaviour.
 			if _, exists := idx[ext]; !exists {
-				idx[ext] = registry[i]
+				idx[ext] = entry
 			}
 		}
 	}
 	extIndex = idx
+	nameIndex = names
 }
 
 // DetectLanguage returns the LangEntry for a filename, or nil if unknown.
@@ -726,6 +795,9 @@ func ResolveTagsQuery(entry LangEntry) string {
 // copy it, change the copy and call Register.
 // MUST be called with registryMu.RLock() or Lock() held.
 func lookupByName(name string) *LangEntry {
+	if extIndex != nil && nameIndex != nil {
+		return nameIndex[name]
+	}
 	for i := range registry {
 		if registry[i].Name == name {
 			return registry[i]

@@ -138,34 +138,44 @@ func (t *Tables) validateGotos() error {
 		}
 		return fmt.Errorf("%w (%s, %d, %d states)", ErrGotoTarget, where, v, states)
 	}
-	for s, row := range t.Dense {
-		for sym := int(t.TokenCount); sym < len(row); sym++ {
-			if v := uint64(row[sym]); v >= states {
-				return bad(fmt.Sprintf("dense state %d symbol %d", s, sym), v)
-			}
-		}
-	}
-	for s, row := range t.SmallTokenLookup {
-		for sym := int(t.TokenCount); sym < len(row); sym++ {
-			if v := uint64(row[sym]); v >= states {
-				return bad(fmt.Sprintf("small state %d derived row symbol %d", s, sym), v)
-			}
-		}
-	}
 	for key, v := range t.LargeStateGotos {
 		if uint64(v) > maxIndex || uint64(v) >= states {
 			return bad(fmt.Sprintf("large state %d symbol %d", key>>32, key&0xFFFFFFFF), uint64(v))
 		}
 	}
+	if states > maxIndex {
+		// All remaining tables store uint16 targets (<= maxIndex < states).
+		return nil
+	}
+	states16 := uint16(states)
+	tokCount := int(t.TokenCount)
+	for s, row := range t.Dense {
+		if tokCount < len(row) {
+			for off, v := range row[tokCount:] {
+				if v >= states16 {
+					return bad(fmt.Sprintf("dense state %d symbol %d", s, tokCount+off), uint64(v))
+				}
+			}
+		}
+	}
+	for s, row := range t.SmallTokenLookup {
+		if tokCount < len(row) {
+			for off, v := range row[tokCount:] {
+				if v >= states16 {
+					return bad(fmt.Sprintf("small state %d derived row symbol %d", s, tokCount+off), uint64(v))
+				}
+			}
+		}
+	}
 	for i, pairs := range t.SmallLookup {
 		for _, p := range pairs {
-			if uint32(p.Sym) >= t.TokenCount && uint64(p.Val) >= states {
+			if p.Val >= states16 && uint32(p.Sym) >= t.TokenCount {
 				return bad(fmt.Sprintf("small state %d symbol %d", i, p.Sym), uint64(p.Val))
 			}
 		}
 	}
+	table := t.Small
 	for i, offset := range t.SmallMap {
-		table := t.Small
 		// Compare unsigned so a large offset cannot wrap negative on 32-bit
 		// builds; an out-of-range offset is skipped, as before.
 		if uint64(offset) >= uint64(len(table)) {
@@ -179,11 +189,21 @@ func (t *Tables) validateGotos() error {
 			}
 			value, count := table[pos], table[pos+1]
 			pos += 2
-			for j := uint16(0); j < count && pos < len(table); j++ {
-				if uint32(table[pos]) >= t.TokenCount && uint64(value) >= states {
+			if value < states16 {
+				if int(count) >= len(table)-pos {
+					break
+				}
+				pos += int(count)
+				continue
+			}
+			end := len(table)
+			if int(count) < len(table)-pos {
+				end = pos + int(count)
+			}
+			for ; pos < end; pos++ {
+				if uint32(table[pos]) >= t.TokenCount {
 					return bad(fmt.Sprintf("small state %d symbol %d", i, table[pos]), uint64(value))
 				}
-				pos++
 			}
 		}
 	}

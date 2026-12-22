@@ -655,3 +655,129 @@ func TestScanKeywordAscii16MatchesScanDFA16(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedLexTransPrefixDistinctLengths(t *testing.T) {
+	backing := []LexTrans{
+		{Lo: 'a', Hi: 'z', Next: 1},
+		{Lo: '0', Hi: '9', Next: 2},
+		{Lo: 0x80, Hi: 0x10FFFF, Next: 1},
+		{Lo: '_', Hi: '_', Next: 0},
+	}
+	shared := []LexDFAState{
+		{Default: -1, EOF: -1, Trans: backing[:2]},
+		{Default: -1, EOF: -1, Trans: backing[:2]}, // exact duplicate
+		{Default: -1, EOF: -1, Trans: backing[:4]}, // same &backing[0], longer len
+		{Default: -1, EOF: -1, Trans: backing[:1]}, // same &backing[0], shorter len
+	}
+	unshared := make([]LexDFAState, len(shared))
+	for i := range shared {
+		cp := make([]LexTrans, len(shared[i].Trans))
+		copy(cp, shared[i].Trans)
+		unshared[i] = shared[i]
+		unshared[i].Trans = cp
+	}
+
+	fs, fp := flattenLexStates(shared)
+	fu, fup := flattenLexStates(unshared)
+	if fs[0].transStart != fs[1].transStart || fs[0].transLen != fs[1].transLen {
+		t.Fatalf("duplicate states did not share trans span: %+v vs %+v", fs[0], fs[1])
+	}
+	for i := range fs {
+		got := fp[fs[i].transStart : fs[i].transStart+fs[i].transLen]
+		want := fup[fu[i].transStart : fu[i].transStart+fu[i].transLen]
+		if len(got) != len(want) {
+			t.Fatalf("state %d len=%d, want %d", i, len(got), len(want))
+		}
+		for j := range got {
+			if got[j] != want[j] {
+				t.Fatalf("state %d[%d]=%+v, want %+v", i, j, got[j], want[j])
+			}
+		}
+		if fs[i].wideFlags != fu[i].wideFlags || fs[i].wideStop0 != fu[i].wideStop0 || fs[i].wideStop1 != fu[i].wideStop1 {
+			t.Fatalf("state %d wide loop mismatch: %+v vs %+v", i, fs[i], fu[i])
+		}
+	}
+
+	a16s, a16u := BuildLexAscii16(shared), BuildLexAscii16(unshared)
+	a32s, a32u := BuildLexAscii(shared), BuildLexAscii(unshared)
+	for i := range shared {
+		if a16s[i] != a16u[i] {
+			t.Fatalf("BuildLexAscii16 state %d mismatch", i)
+		}
+		if a32s[i] != a32u[i] {
+			t.Fatalf("BuildLexAscii state %d mismatch", i)
+		}
+	}
+}
+
+func TestFlattenParseTablesContiguousAndNonContiguous(t *testing.T) {
+	pool := []SmallPair{
+		{Sym: 1, Val: 10},
+		{Sym: 4, Val: 20},
+		{Sym: 5, Val: 30},
+		{Sym: 2, Val: 40},
+		{Sym: 6, Val: 50},
+	}
+	contig := &Tables{
+		TokenCount:  3,
+		StateCount:  2,
+		SmallBase:   0,
+		SmallMap:    []uint32{0, 0},
+		SmallLookup: [][]SmallPair{pool[0:3], pool[3:5]},
+	}
+	contig.flattenParseTables()
+	if &contig.smallPairFlat[0] != &pool[0] {
+		t.Fatal("expected zero-copy contiguous smallPairFlat")
+	}
+	if contig.smallGotoSpan[0] != [2]uint32{1, 2} || contig.smallGotoSpan[1] != [2]uint32{4, 1} {
+		t.Fatalf("unexpected goto spans: %+v", contig.smallGotoSpan)
+	}
+	nonContig := &Tables{
+		TokenCount:  3,
+		StateCount:  2,
+		SmallBase:   0,
+		SmallMap:    []uint32{0, 0},
+		SmallLookup: [][]SmallPair{append([]SmallPair(nil), pool[0:3]...), append([]SmallPair(nil), pool[3:5]...)},
+	}
+	nonContig.flattenParseTables()
+	if nonContig.smallGotoSpan[0] != contig.smallGotoSpan[0] || nonContig.smallGotoSpan[1] != contig.smallGotoSpan[1] {
+		t.Fatalf("non-contiguous goto spans mismatch: %+v vs %+v", nonContig.smallGotoSpan, contig.smallGotoSpan)
+	}
+}
+
+func TestSortedLexFastPathsMatchUnsorted(t *testing.T) {
+	states := []LexDFAState{
+		{
+			Default: -1, EOF: -1,
+			Trans: []LexTrans{
+				{Lo: 1, Hi: 0x10FFFF, Next: 1},
+			},
+		},
+		{
+			Default: -1, EOF: -1,
+			Trans: []LexTrans{
+				{Lo: ' ', Hi: ' ', Next: 0, Skip: true},
+				{Lo: 'a', Hi: 'z', Next: 2},
+				{Lo: 0x00C0, Hi: 0x024F, Next: 2},
+				{Lo: 0x4E00, Hi: 0x9FFF, Next: 2},
+			},
+		},
+	}
+	fsS, _ := flattenLexStatesSorted(states, true)
+	fsU, _ := flattenLexStatesSorted(states, false)
+	for i := range states {
+		if fsS[i] != fsU[i] {
+			t.Fatalf("state %d flattened mismatch: %+v vs %+v", i, fsS[i], fsU[i])
+		}
+	}
+	a16S, a16U := buildLexAscii16(states, true), buildLexAscii16(states, false)
+	a32S, a32U := buildLexAscii(states, true), buildLexAscii(states, false)
+	for i := range states {
+		if a16S[i] != a16U[i] {
+			t.Fatalf("buildLexAscii16 state %d mismatch", i)
+		}
+		if a32S[i] != a32U[i] {
+			t.Fatalf("buildLexAscii state %d mismatch", i)
+		}
+	}
+}

@@ -1,9 +1,7 @@
 package engine
 
 import (
-	"bufio"
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -148,16 +146,34 @@ var (
 
 // ccoreLexStates converts the root's lex states once per language, packing
 // all transitions into one contiguous slab.
-func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
+type lexTransKey struct {
+	ptr *LexTransition
+	n   int
+}
+
+func ccoreLexStates(in []LexState, endStates []bool) ([]ccore.LexDFAState, bool) {
 	out := make([]ccore.LexDFAState, len(in))
+	if len(in) == 0 {
+		return out, true
+	}
+	seen := make(map[lexTransKey]int, min(len(in), 64))
 	totalTrans := 0
 	for i := range in {
-		totalTrans += len(in[i].Transitions)
+		ts := in[i].Transitions
+		if len(ts) == 0 {
+			continue
+		}
+		key := lexTransKey{ptr: &ts[0], n: len(ts)}
+		if _, ok := seen[key]; !ok {
+			seen[key] = totalTrans
+			totalTrans += len(ts)
+		}
 	}
 	var pool []ccore.LexTrans
 	if totalTrans > 0 {
-		pool = make([]ccore.LexTrans, 0, totalTrans)
+		pool = make([]ccore.LexTrans, totalTrans)
 	}
+	allSorted := true
 	for i := range in {
 		st := &in[i]
 		o := ccore.LexDFAState{
@@ -165,16 +181,30 @@ func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
 			Skip: st.Skip, AcceptEOF: st.AcceptEOF, Default: int32(st.Default), EOF: int32(st.EOF),
 		}
 		o.AcceptEnd = i < len(endStates) && endStates[i]
-		if len(st.Transitions) != 0 {
-			start := len(pool)
-			for _, tr := range st.Transitions {
-				pool = append(pool, ccore.LexTrans{Lo: tr.Lo, Hi: tr.Hi, Next: int32(tr.NextState), Skip: tr.Skip})
+		if ts := st.Transitions; len(ts) != 0 {
+			key := lexTransKey{ptr: &ts[0], n: len(ts)}
+			off := seen[key]
+			// Use a 2-index slice so flattenLexStates can verify contiguity via cap(base).
+			var shared []ccore.LexTrans
+			if off >= 0 {
+				shared = pool[off : off+len(ts)]
+				for j := range ts {
+					tr := &ts[j]
+					if j > 0 && tr.Lo < ts[j-1].Lo {
+						allSorted = false
+					}
+					shared[j] = ccore.LexTrans{Lo: tr.Lo, Hi: tr.Hi, Next: int32(tr.NextState), Skip: tr.Skip}
+				}
+				seen[key] = -off - 1
+			} else {
+				off = -off - 1
+				shared = pool[off : off+len(ts)]
 			}
-			o.Trans = pool[start:len(pool)]
+			o.Trans = shared
 		}
 		out[i] = o
 	}
-	return out
+	return out, allSorted
 }
 
 const (
@@ -201,6 +231,43 @@ func ccoreSmallDenseLookupSymbolLimit(lang *Language) int {
 	return limit
 }
 
+func sortSmallPairs(pairs []ccore.SmallPair) {
+	if len(pairs) <= 1 {
+		return
+	}
+	sorted := true
+	for i := 1; i < len(pairs); i++ {
+		if pairs[i].Sym < pairs[i-1].Sym {
+			sorted = false
+			break
+		}
+	}
+	if sorted {
+		return
+	}
+	if len(pairs) <= 24 {
+		for i := 1; i < len(pairs); i++ {
+			cur := pairs[i]
+			j := i - 1
+			for j >= 0 && pairs[j].Sym > cur.Sym {
+				pairs[j+1] = pairs[j]
+				j--
+			}
+			pairs[j+1] = cur
+		}
+		return
+	}
+	slices.SortStableFunc(pairs, func(a, b ccore.SmallPair) int {
+		if a.Sym < b.Sym {
+			return -1
+		}
+		if a.Sym > b.Sym {
+			return 1
+		}
+		return 0
+	})
+}
+
 // buildCcoreSmallTables derives dense token rows and sorted overflow pairs for
 // small parse states directly from lang's compressed table without constructing
 // a legacy Parser or branching on lang.Name (D6).
@@ -208,25 +275,90 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 	if lang == nil || len(lang.smallParseTableMap()) == 0 || len(lang.smallParseTable()) == 0 {
 		return nil, nil
 	}
-	if lang.tokenCount() > 0 {
-		smallTokenLookup = buildCcoreSmallTokenLookup(lang)
-	}
-	smallLookup = buildCcoreSmallLookup(lang, smallTokenLookup)
-	return smallTokenLookup, smallLookup
-}
-
-func buildCcoreSmallTokenLookup(lang *Language) [][]uint16 {
+	sptMap := lang.smallParseTableMap()
 	table := lang.smallParseTable()
-	out := make([][]uint16, len(lang.smallParseTableMap()))
-	if int(lang.tokenCount()) > ccoreCompactSmallTokenMinTokens {
+	tableLen := len(table)
+	nStates := len(sptMap)
+	hasTokens := lang.tokenCount() > 0
+
+	const denseChunkElems = 16384 // 32 KiB chunks avoid 2x doubling copies and tail RSS bloat
+	var denseChunk []uint16
+	allocDenseRow := func(rowLen int) []uint16 {
+		if len(denseChunk)+rowLen > cap(denseChunk) {
+			alloc := denseChunkElems
+			if rowLen > alloc {
+				alloc = rowLen
+			}
+			denseChunk = make([]uint16, 0, alloc)
+		}
+		start := len(denseChunk)
+		denseChunk = denseChunk[:start+rowLen]
+		return denseChunk[start : start+rowLen]
+	}
+
+	if hasTokens {
+		smallTokenLookup = make([][]uint16, nStates)
+	}
+	pairSpans := make([][2]int, nStates)
+	pairCap := tableLen/4 + nStates
+	if pairCap > 1<<17 {
+		pairCap = 1 << 17
+	}
+	pairPool := make([]ccore.SmallPair, 0, pairCap)
+	var statePairs []ccore.SmallPair
+
+	appendStatePairs := func(smallIdx int, pairs []ccore.SmallPair) {
+		if len(pairs) == 0 {
+			return
+		}
+		sortSmallPairs(pairs)
+		start := len(pairPool)
+		pairPool = append(pairPool, pairs...)
+		pairSpans[smallIdx] = [2]int{start, len(pairs)}
+	}
+
+	collectAllPairs := func(offset uint32) ([]ccore.SmallPair, bool) {
+		statePairs = statePairs[:0]
+		pos := int(offset)
+		groupCount := table[pos]
+		pos++
+		for i := uint16(0); i < groupCount; i++ {
+			if pos+1 >= tableLen {
+				return nil, true
+			}
+			val := table[pos]
+			symbolCount := int(table[pos+1])
+			pos += 2
+			end := pos + symbolCount
+			if end > tableLen {
+				end = tableLen
+			}
+			for _, sym := range table[pos:end] {
+				statePairs = append(statePairs, ccore.SmallPair{Sym: sym, Val: val})
+			}
+			pos = end
+		}
+		return statePairs, false
+	}
+
+	if !hasTokens {
+		for smallIdx, offset := range sptMap {
+			if uint64(offset) >= uint64(tableLen) {
+				continue
+			}
+			if pairs, truncated := collectAllPairs(offset); !truncated {
+				appendStatePairs(smallIdx, pairs)
+			}
+		}
+	} else if int(lang.tokenCount()) > ccoreCompactSmallTokenMinTokens {
 		// Compact dense rows (trimmed to maxSym+1) keep memory bounded for
 		// high-token-count grammars without inspecting lang.Name.
 		tokenCount := int(lang.tokenCount())
 		threshold := ccoreCompactSmallTokenThreshold
 		seen := make([]int, tokenCount)
-		for smallIdx, offset := range lang.smallParseTableMap() {
+		for smallIdx, offset := range sptMap {
 			// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
-			if uint64(offset) >= uint64(len(table)) {
+			if uint64(offset) >= uint64(tableLen) {
 				continue
 			}
 			pos := int(offset)
@@ -236,200 +368,143 @@ func buildCcoreSmallTokenLookup(lang *Language) [][]uint16 {
 			maxSym := -1
 			seenStamp := smallIdx + 1
 			countPos := pos
+			truncated := false
 			for i := uint16(0); i < groupCount; i++ {
-				if countPos+1 >= len(table) {
+				if countPos+1 >= tableLen {
+					truncated = true
 					break
 				}
-				symbolCount := table[countPos+1]
+				symbolCount := int(table[countPos+1])
 				countPos += 2
-				for j := uint16(0); j < symbolCount; j++ {
-					if countPos >= len(table) {
-						break
-					}
-					sym := int(table[countPos])
-					if sym >= 0 && sym < tokenCount {
-						if seen[sym] != seenStamp {
-							seen[sym] = seenStamp
-							used++
-							if sym > maxSym {
-								maxSym = sym
-							}
+				end := countPos + symbolCount
+				if end > tableLen {
+					end = tableLen
+				}
+				for _, sym16 := range table[countPos:end] {
+					sym := int(sym16)
+					if sym < tokenCount && seen[sym] != seenStamp {
+						seen[sym] = seenStamp
+						used++
+						if sym > maxSym {
+							maxSym = sym
 						}
 					}
-					countPos++
 				}
+				countPos = end
 			}
 			if used > threshold {
-				row := make([]uint16, maxSym+1)
+				rowLen := maxSym + 1
+				row := allocDenseRow(rowLen)
+				smallTokenLookup[smallIdx] = row
+				statePairs = statePairs[:0]
 				for i := uint16(0); i < groupCount; i++ {
-					if pos+1 >= len(table) {
+					if pos+1 >= tableLen {
 						break
 					}
 					val := table[pos]
-					symbolCount := table[pos+1]
+					symbolCount := int(table[pos+1])
 					pos += 2
-					for j := uint16(0); j < symbolCount; j++ {
-						if pos >= len(table) {
-							break
-						}
-						sym := int(table[pos])
-						if sym >= 0 && sym < len(row) {
+					end := pos + symbolCount
+					if end > tableLen {
+						end = tableLen
+					}
+					for _, sym := range table[pos:end] {
+						if int(sym) < rowLen {
 							row[sym] = val
+						} else if !truncated {
+							statePairs = append(statePairs, ccore.SmallPair{Sym: sym, Val: val})
 						}
-						pos++
+					}
+					pos = end
+				}
+				if !truncated {
+					appendStatePairs(smallIdx, statePairs)
+				}
+			} else if !truncated {
+				if pairs, _ := collectAllPairs(offset); len(pairs) > 0 {
+					appendStatePairs(smallIdx, pairs)
+				}
+			}
+		}
+	} else {
+		threshold := ccoreSmallTokenDenseThreshold
+		if lang.generatedByGrammargen() {
+			threshold = 0
+		}
+		symbolLimit := ccoreSmallDenseLookupSymbolLimit(lang)
+		if symbolLimit <= 0 {
+			for smallIdx, offset := range sptMap {
+				if uint64(offset) >= uint64(tableLen) {
+					continue
+				}
+				if pairs, truncated := collectAllPairs(offset); !truncated {
+					appendStatePairs(smallIdx, pairs)
+				}
+			}
+		} else {
+			scratch := make([]uint16, symbolLimit)
+			for smallIdx, offset := range sptMap {
+				// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
+				if uint64(offset) >= uint64(tableLen) {
+					continue
+				}
+				pos := int(offset)
+				groupCount := table[pos]
+				pos++
+				used := 0
+				truncated := false
+				statePairs = statePairs[:0]
+				for i := uint16(0); i < groupCount; i++ {
+					if pos+1 >= tableLen {
+						truncated = true
+						break
+					}
+					val := table[pos]
+					symbolCount := int(table[pos+1])
+					pos += 2
+					end := pos + symbolCount
+					if end > tableLen {
+						end = tableLen
+					}
+					for _, sym := range table[pos:end] {
+						if int(sym) < symbolLimit {
+							if scratch[sym] == 0 {
+								used++
+							}
+							scratch[sym] = val
+						} else {
+							statePairs = append(statePairs, ccore.SmallPair{Sym: sym, Val: val})
+						}
+					}
+					pos = end
+				}
+				if used > threshold {
+					row := allocDenseRow(symbolLimit)
+					copy(row, scratch)
+					smallTokenLookup[smallIdx] = row
+					if !truncated {
+						appendStatePairs(smallIdx, statePairs)
+					}
+				} else if !truncated {
+					if pairs, _ := collectAllPairs(offset); len(pairs) > 0 {
+						appendStatePairs(smallIdx, pairs)
 					}
 				}
-				out[smallIdx] = row
+				if used > 0 {
+					clear(scratch)
+				}
 			}
 		}
-		return out
 	}
 
-	threshold := ccoreSmallTokenDenseThreshold
-	if lang.generatedByGrammargen() {
-		threshold = 0
+	smallLookup = make([][]ccore.SmallPair, nStates)
+	for i, sp := range pairSpans {
+		if sp[1] > 0 {
+			// Use a 2-index slice so flattenParseTables can verify contiguity via cap(base).
+			smallLookup[i] = pairPool[sp[0] : sp[0]+sp[1]]
+		}
 	}
-	symbolLimit := ccoreSmallDenseLookupSymbolLimit(lang)
-	if symbolLimit <= 0 {
-		return out
-	}
-	scratch := make([]uint16, symbolLimit)
-	for smallIdx, offset := range lang.smallParseTableMap() {
-		// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
-		if uint64(offset) >= uint64(len(table)) {
-			continue
-		}
-		pos := int(offset)
-		groupCount := table[pos]
-		pos++
-		used := 0
-		for i := uint16(0); i < groupCount; i++ {
-			if pos+1 >= len(table) {
-				break
-			}
-			val := table[pos]
-			symbolCount := table[pos+1]
-			pos += 2
-			for j := uint16(0); j < symbolCount; j++ {
-				if pos >= len(table) {
-					break
-				}
-				sym := int(table[pos])
-				if sym >= 0 && sym < symbolLimit {
-					if scratch[sym] == 0 {
-						used++
-					}
-					scratch[sym] = val
-				}
-				pos++
-			}
-		}
-		if used > threshold {
-			row := make([]uint16, symbolLimit)
-			copy(row, scratch)
-			out[smallIdx] = row
-		}
-		clear(scratch)
-	}
-	return out
-}
-
-func buildCcoreSmallLookup(lang *Language, smallTokenLookup [][]uint16) [][]ccore.SmallPair {
-	out := make([][]ccore.SmallPair, len(lang.smallParseTableMap()))
-	table := lang.smallParseTable()
-	counts := make([]int, len(lang.smallParseTableMap()))
-	totalPairs := 0
-	for smallIdx, offset := range lang.smallParseTableMap() {
-		// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
-		if uint64(offset) >= uint64(len(table)) {
-			continue
-		}
-		pos := int(offset)
-		groupCount := table[pos]
-		pos++
-		total := 0
-		countPos := pos
-		denseLookupLimit := 0
-		if smallIdx < len(smallTokenLookup) {
-			denseLookupLimit = len(smallTokenLookup[smallIdx])
-		}
-		for i := uint16(0); i < groupCount; i++ {
-			if countPos+1 >= len(table) {
-				total = 0
-				break
-			}
-			symbolCount := int(table[countPos+1])
-			countPos += 2
-			if denseLookupLimit == 0 {
-				total += symbolCount
-				countPos += symbolCount
-				continue
-			}
-			for j := 0; j < symbolCount; j++ {
-				if countPos >= len(table) {
-					break
-				}
-				sym := int(table[countPos])
-				if sym >= denseLookupLimit {
-					total++
-				}
-				countPos++
-			}
-		}
-		counts[smallIdx] = total
-		totalPairs += total
-	}
-	if totalPairs == 0 {
-		return out
-	}
-	pairPool := make([]ccore.SmallPair, 0, totalPairs)
-	for smallIdx, offset := range lang.smallParseTableMap() {
-		if counts[smallIdx] == 0 {
-			continue
-		}
-		// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
-		if uint64(offset) >= uint64(len(table)) {
-			continue
-		}
-		pos := int(offset)
-		groupCount := table[pos]
-		pos++
-		denseLookupLimit := 0
-		if smallIdx < len(smallTokenLookup) {
-			denseLookupLimit = len(smallTokenLookup[smallIdx])
-		}
-		start := len(pairPool)
-		for i := uint16(0); i < groupCount; i++ {
-			if pos+1 >= len(table) {
-				break
-			}
-			val := table[pos]
-			symbolCount := table[pos+1]
-			pos += 2
-			for j := uint16(0); j < symbolCount; j++ {
-				if pos >= len(table) {
-					break
-				}
-				sym := table[pos]
-				if denseLookupLimit == 0 || int(sym) >= denseLookupLimit {
-					pairPool = append(pairPool, ccore.SmallPair{Sym: sym, Val: val})
-				}
-				pos++
-			}
-		}
-		pairs := pairPool[start:len(pairPool)]
-		slices.SortStableFunc(pairs, func(a, b ccore.SmallPair) int {
-			if a.Sym < b.Sym {
-				return -1
-			}
-			if a.Sym > b.Sym {
-				return 1
-			}
-			return 0
-		})
-		out[smallIdx] = pairs
-	}
-	return out
+	return smallTokenLookup, smallLookup
 }
 
 func buildCcoreTables(lang *Language) *ccore.Tables {
@@ -453,16 +528,19 @@ func buildCcoreTables(lang *Language) *ccore.Tables {
 		MaxReservedWordSetSize: lang.maxReservedWordSetSize(),
 		ExternalLexStates:      lang.externalLexStates(),
 	}
-	t.LexStates = ccoreLexStates(lang.lexStates(), lang.lexerEndStates)
+	lexStates, lexSorted := ccoreLexStates(lang.lexStates(), lang.lexerEndStates)
+	t.LexStates = lexStates
 	for _, imm := range lang.immediateTokens() {
 		if imm {
 			t.ImmediateTokens = append([]bool(nil), lang.immediateTokens()...)
 			break
 		}
 	}
+	kwSorted := true
 	if len(lang.keywordLexStates()) != 0 {
-		t.KeywordLexStates = ccoreLexStates(lang.keywordLexStates(), nil)
+		t.KeywordLexStates, kwSorted = ccoreLexStates(lang.keywordLexStates(), nil)
 	}
+	t.SetLexTransSorted(lexSorted && kwSorted)
 	if n := lang.lenLargeStateGotos(); n > 0 {
 		t.LargeStateGotos = make(map[uint64]uint32, n)
 		lang.iterLargeStateGotos(func(k uint64, v StateID) bool {
@@ -599,7 +677,7 @@ func ccoreBindConfig(lang any) (ccore.Config, error) {
 }
 
 // ccoreBindCheckTables is bind.Adapter.CheckTables: it compares the ccore
-// Tables of lang with the root's own lookups for every state and symbol. It
+// Tables of lang with the language's own tables for every state and symbol. It
 // returns the number of pairs checked and the number that differ (action index
 // or goto).
 func ccoreBindCheckTables(lang any) (checked, differ int, err error) {
@@ -608,16 +686,17 @@ func ccoreBindCheckTables(lang any) (checked, differ int, err error) {
 		return 0, 0, fmt.Errorf("ccore: want a non-nil *Language, got %T", lang)
 	}
 	t := ccoreTablesFor(l)
-	p := NewParser(l)
 	states := int(l.stateCount())
 	if states == 0 {
 		states = len(l.parseTable()) + len(l.smallParseTableMap())
 	}
+	row := make([]uint16, l.symbolCount())
 	for s := 0; s < states; s++ {
-		for sym := 0; sym < int(l.symbolCount()); sym++ {
+		l.readTableRow(StateID(s), row)
+		for sym, cell := range row {
 			checked++
-			if t.ActionIndex(uint32(s), ccore.Symbol(sym)) != p.lookupActionIndex(StateID(s), Symbol(sym)) ||
-				t.Goto(uint32(s), ccore.Symbol(sym)) != uint32(p.lookupGoto(StateID(s), Symbol(sym))) {
+			if t.ActionIndex(uint32(s), ccore.Symbol(sym)) != cell ||
+				t.Goto(uint32(s), ccore.Symbol(sym)) != uint32(l.gotoTarget(StateID(s), Symbol(sym), cell)) {
 				differ++
 			}
 		}
@@ -629,93 +708,212 @@ func init() {
 	ccoreViewsOn.Store(true)
 }
 
-type cfgW struct {
-	out *bufio.Writer
-	buf [8]byte
+// configSum is a 256-bit checksum of 64-bit words. A word enters one of four lanes in
+// steps that can be undone, so one changed word always changes the sum. It finds a
+// language that was changed after it was loaded. It does not withstand a caller who looks
+// for a collision; that caller could as well change the tables after the comparison.
+type configSum struct {
+	lanes [4]uint64
+	words uint64
 }
 
-func (w *cfgW) u(v uint64) {
-	binary.LittleEndian.PutUint64(w.buf[:], v)
-	w.out.Write(w.buf[:])
+func (c *configSum) u(v uint64) {
+	lane := &c.lanes[c.words&3]
+	*lane = bits.RotateLeft64((*lane^v)*0x9e3779b97f4a7c15, 29)
+	c.words++
 }
-func (w *cfgW) b(v bool) {
+
+func (c *configSum) b(v bool) {
 	if v {
-		w.u(1)
+		c.u(1)
 	} else {
-		w.u(0)
+		c.u(0)
 	}
 }
-func (w *cfgW) s(v string) {
-	w.u(uint64(len(v)))
-	w.out.WriteString(v)
-}
-func (w *cfgW) tag(v string) { w.s(v) }
 
-// ccoreConfigHash hashes the language tables and the registered scanner chain.
-// Integers are little-endian, slices have lengths, and map keys are sorted.
+func (c *configSum) s(v string) {
+	c.u(uint64(len(v)))
+	for ; len(v) >= 8; v = v[8:] {
+		c.u(uint64(v[0]) | uint64(v[1])<<8 | uint64(v[2])<<16 | uint64(v[3])<<24 |
+			uint64(v[4])<<32 | uint64(v[5])<<40 | uint64(v[6])<<48 | uint64(v[7])<<56)
+	}
+	var last uint64
+	for i := range len(v) {
+		last |= uint64(v[i]) << (8 * i)
+	}
+	c.u(last)
+}
+
+func (c *configSum) row(v []uint16) {
+	c.u(uint64(len(v)))
+	for len(v) >= 4 && c.words&3 != 0 {
+		c.u(uint64(v[0]) | uint64(v[1])<<16 | uint64(v[2])<<32 | uint64(v[3])<<48)
+		v = v[4:]
+	}
+	if len(v) >= 16 {
+		const mul = 0x9e3779b97f4a7c15
+		l0, l1, l2, l3 := c.lanes[0], c.lanes[1], c.lanes[2], c.lanes[3]
+		n := len(v) &^ 15
+		words := c.words
+		for i := 0; i < n; i += 16 {
+			w0 := uint64(v[i]) | uint64(v[i+1])<<16 | uint64(v[i+2])<<32 | uint64(v[i+3])<<48
+			w1 := uint64(v[i+4]) | uint64(v[i+5])<<16 | uint64(v[i+6])<<32 | uint64(v[i+7])<<48
+			w2 := uint64(v[i+8]) | uint64(v[i+9])<<16 | uint64(v[i+10])<<32 | uint64(v[i+11])<<48
+			w3 := uint64(v[i+12]) | uint64(v[i+13])<<16 | uint64(v[i+14])<<32 | uint64(v[i+15])<<48
+			l0 = bits.RotateLeft64((l0^w0)*mul, 29)
+			l1 = bits.RotateLeft64((l1^w1)*mul, 29)
+			l2 = bits.RotateLeft64((l2^w2)*mul, 29)
+			l3 = bits.RotateLeft64((l3^w3)*mul, 29)
+			words += 4
+		}
+		c.lanes[0], c.lanes[1], c.lanes[2], c.lanes[3] = l0, l1, l2, l3
+		c.words = words
+		v = v[n:]
+	}
+	for ; len(v) >= 4; v = v[4:] {
+		c.u(uint64(v[0]) | uint64(v[1])<<16 | uint64(v[2])<<32 | uint64(v[3])<<48)
+	}
+	var last uint64
+	for i, x := range v {
+		last |= uint64(x) << (16 * i)
+	}
+	c.u(last)
+}
+
+func (c *configSum) pairs(v []ccore.SmallPair) {
+	c.u(uint64(len(v)))
+	for len(v) > 0 && c.words&3 != 0 {
+		pr := v[0]
+		c.u(uint64(pr.Sym) | uint64(pr.Val)<<16)
+		v = v[1:]
+	}
+	if len(v) >= 4 {
+		const mul = 0x9e3779b97f4a7c15
+		l0, l1, l2, l3 := c.lanes[0], c.lanes[1], c.lanes[2], c.lanes[3]
+		n := len(v) &^ 3
+		words := c.words
+		for i := 0; i < n; i += 4 {
+			p0, p1, p2, p3 := v[i], v[i+1], v[i+2], v[i+3]
+			l0 = bits.RotateLeft64((l0^(uint64(p0.Sym)|uint64(p0.Val)<<16))*mul, 29)
+			l1 = bits.RotateLeft64((l1^(uint64(p1.Sym)|uint64(p1.Val)<<16))*mul, 29)
+			l2 = bits.RotateLeft64((l2^(uint64(p2.Sym)|uint64(p2.Val)<<16))*mul, 29)
+			l3 = bits.RotateLeft64((l3^(uint64(p3.Sym)|uint64(p3.Val)<<16))*mul, 29)
+			words += 4
+		}
+		c.lanes[0], c.lanes[1], c.lanes[2], c.lanes[3] = l0, l1, l2, l3
+		c.words = words
+		v = v[n:]
+	}
+	for _, pr := range v {
+		c.u(uint64(pr.Sym) | uint64(pr.Val)<<16)
+	}
+}
+
+func hashLexTransitions(ts []LexTransition) [4]uint64 {
+	const mul = 0x9e3779b97f4a7c15
+	var l0, l1, l2, l3 uint64
+	i := 0
+	for ; i+1 < len(ts); i += 2 {
+		t0, t1 := ts[i], ts[i+1]
+		l0 = bits.RotateLeft64((l0^(uint64(uint32(t0.Lo))|uint64(uint32(t0.Hi))<<32))*mul, 29)
+		l1 = bits.RotateLeft64((l1^(uint64(t0.NextState)<<1|bit(t0.Skip, 0)))*mul, 29)
+		l2 = bits.RotateLeft64((l2^(uint64(uint32(t1.Lo))|uint64(uint32(t1.Hi))<<32))*mul, 29)
+		l3 = bits.RotateLeft64((l3^(uint64(t1.NextState)<<1|bit(t1.Skip, 0)))*mul, 29)
+	}
+	if i < len(ts) {
+		t0 := ts[i]
+		l0 = bits.RotateLeft64((l0^(uint64(uint32(t0.Lo))|uint64(uint32(t0.Hi))<<32))*mul, 29)
+		l1 = bits.RotateLeft64((l1^(uint64(t0.NextState)<<1|bit(t0.Skip, 0)))*mul, 29)
+	}
+	words := uint64(len(ts)) * 2
+	return [4]uint64{
+		bits.RotateLeft64((l0^words)*mul, 29),
+		bits.RotateLeft64((l1^words)*mul, 29),
+		bits.RotateLeft64((l2^words)*mul, 29),
+		bits.RotateLeft64((l3^words)*mul, 29),
+	}
+}
+
+func (c *configSum) flags(v []bool) {
+	c.u(uint64(len(v)))
+	var word uint64
+	for i, x := range v {
+		if x {
+			word |= 1 << (i & 63)
+		}
+		if i&63 == 63 {
+			c.u(word)
+			word = 0
+		}
+	}
+	c.u(word)
+}
+
+func (c *configSum) sum() (out [32]byte) {
+	for range c.lanes {
+		c.u(c.words)
+	}
+	for i, lane := range c.lanes {
+		lane = (lane ^ lane>>32) * 0x9e3779b97f4a7c15
+		binary.LittleEndian.PutUint64(out[8*i:], lane^lane>>29)
+	}
+	return out
+}
+
+func bit(v bool, shift int) uint64 {
+	if v {
+		return 1 << shift
+	}
+	return 0
+}
+
+// ccoreConfigHash is the checksum of the language tables and the registered scanner
+// chain: slices enter with their lengths, and map keys in order.
 func ccoreConfigHash(l *Language) ([32]byte, error) {
 	return ccoreConfigHashWithTables(l, ccoreTablesFor(l))
 }
 
 func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
-	digest := sha256.New()
-	// Batch writes to SHA-256 while preserving the certificate byte stream.
-	w := &cfgW{out: bufio.NewWriter(digest)}
-	w.tag("counts")
+	w := &configSum{}
+	w.s("counts")
 	layoutFallback, hasLayoutFallback := l.layoutFallbackLexState()
 	for _, v := range []uint32{l.symbolCount(), l.tokenCount(), l.externalTokenCount(), l.stateCount(), l.largeStateCount(), l.fieldCount(), l.productionIDCount(), uint32(l.initialState()), uint32(l.keywordCaptureToken()), uint32(l.maxReservedWordSetSize()), uint32(layoutFallback)} {
 		w.u(uint64(v))
 	}
 	w.b(hasLayoutFallback)
-	w.tag("names")
+	w.s("names")
 	w.u(uint64(len(l.symbolNames())))
 	for _, n := range l.symbolNames() {
 		w.s(n)
 	}
-	w.tag("metadata")
+	w.s("metadata")
 	w.u(uint64(len(l.symbolMetadata())))
 	for _, m := range l.symbolMetadata() {
 		w.s(m.SymbolName)
-		w.b(m.Visible)
-		w.b(m.Named)
-		w.b(m.Supertype)
-		w.b(m.GeneratedRepeatAux)
+		w.u(bit(m.Visible, 0) | bit(m.Named, 1) | bit(m.Supertype, 2) | bit(m.GeneratedRepeatAux, 3))
 	}
-	w.tag("dense")
+	w.s("dense")
 	w.u(uint64(len(l.parseTable())))
 	for _, row := range l.parseTable() {
-		w.u(uint64(len(row)))
-		for _, v := range row {
-			w.u(uint64(v))
-		}
+		w.row(row)
 	}
-	w.tag("small")
-	w.u(uint64(len(l.smallParseTable())))
-	for _, v := range l.smallParseTable() {
-		w.u(uint64(v))
-	}
+	w.s("small")
+	w.row(l.smallParseTable())
 	w.u(uint64(len(l.smallParseTableMap())))
 	for _, v := range l.smallParseTableMap() {
 		w.u(uint64(v))
 	}
-	w.tag("actions")
+	w.s("actions")
 	w.u(uint64(len(l.parseActions())))
 	for _, e := range l.parseActions() {
-		w.b(e.Reusable)
-		w.u(uint64(len(e.Actions)))
+		w.u(uint64(len(e.Actions))<<1 | bit(e.Reusable, 0))
 		for _, a := range e.Actions {
-			w.u(uint64(a.Type))
-			w.u(uint64(a.State))
-			w.u(uint64(a.Symbol))
-			w.u(uint64(a.ChildCount))
-			w.u(uint64(uint16(a.DynamicPrecedence)))
-			w.u(uint64(a.ProductionID))
-			w.b(a.Extra)
-			w.b(a.ExtraChain)
-			w.b(a.Repetition)
+			w.u(uint64(a.State) | uint64(a.Symbol)<<32 | uint64(a.Type)<<48 | uint64(a.ChildCount)<<56)
+			w.u(uint64(uint16(a.DynamicPrecedence)) | uint64(a.ProductionID)<<16 |
+				bit(a.Extra, 32) | bit(a.ExtraChain, 33) | bit(a.Repetition, 34))
 		}
 	}
-	w.tag("gotos")
+	w.s("gotos")
 	keys := make([]uint64, 0, l.lenLargeStateGotos())
 	l.iterLargeStateGotos(func(k uint64, _ StateID) bool {
 		keys = append(keys, k)
@@ -728,33 +926,38 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 		v, _ := l.lookupLargeStateGotoKey(k)
 		w.u(uint64(v))
 	}
-	w.tag("lexmodes")
+	w.s("lexmodes")
 	w.u(uint64(len(l.lexModes())))
 	for _, m := range l.lexModes() {
-		w.u(uint64(m.LexState))
-		w.u(uint64(m.ExternalLexState))
-		w.u(uint64(m.ReservedWordSetID))
-		w.u(uint64(m.AfterWhitespaceLexState))
-		w.u(uint64(m.LexStateID))
-		w.u(uint64(m.AfterWhitespaceLexStateID))
+		w.u(uint64(m.LexState) | uint64(m.ExternalLexState)<<16 | uint64(m.ReservedWordSetID)<<32 | uint64(m.AfterWhitespaceLexState)<<48)
+		w.u(uint64(m.LexStateID) | uint64(m.AfterWhitespaceLexStateID)<<32)
 	}
+	transHash := make(map[lexTransKey][4]uint64, min(len(l.lexStates()), 64))
 	for pass, states := range [][]LexState{l.lexStates(), l.keywordLexStates()} {
-		w.tag("lexstates")
+		w.s("lexstates")
 		w.u(uint64(pass))
 		w.u(uint64(len(states)))
 		for _, st := range states {
-			w.u(uint64(st.AcceptToken))
-			w.u(uint64(uint16(st.AcceptPriority)))
-			w.b(st.Skip)
-			w.b(st.AcceptEOF)
-			w.u(uint64(int64(st.Default)))
-			w.u(uint64(int64(st.EOF)))
+			w.u(uint64(st.AcceptToken) | uint64(uint16(st.AcceptPriority))<<16 | bit(st.Skip, 32) | bit(st.AcceptEOF, 33))
+			w.u(uint64(st.Default))
+			w.u(uint64(st.EOF))
 			w.u(uint64(len(st.Transitions)))
-			for _, t := range st.Transitions {
-				w.u(uint64(t.Lo))
-				w.u(uint64(t.Hi))
-				w.u(uint64(int64(t.NextState)))
-				w.b(t.Skip)
+			if len(st.Transitions) > 2 {
+				key := lexTransKey{ptr: &st.Transitions[0], n: len(st.Transitions)}
+				h, ok := transHash[key]
+				if !ok {
+					h = hashLexTransitions(st.Transitions)
+					transHash[key] = h
+				}
+				w.u(h[0])
+				w.u(h[1])
+				w.u(h[2])
+				w.u(h[3])
+			} else {
+				for _, t := range st.Transitions {
+					w.u(uint64(uint32(t.Lo)) | uint64(uint32(t.Hi))<<32)
+					w.u(uint64(t.NextState)<<1 | bit(t.Skip, 0))
+				}
 			}
 		}
 	}
@@ -762,13 +965,13 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 	for i, st := range t.LexStates {
 		if st.AcceptEnd {
 			if !endStates {
-				w.tag("builtin-end")
+				w.s("builtin-end")
 				endStates = true
 			}
 			w.u(uint64(i))
 		}
 	}
-	w.tag("fields")
+	w.s("fields")
 	w.u(uint64(len(l.fieldMapSlices())))
 	for _, sl := range l.fieldMapSlices() {
 		w.u(uint64(sl[0]))
@@ -784,7 +987,7 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 	for _, n := range l.fieldNames() {
 		w.s(n)
 	}
-	w.tag("alias")
+	w.s("alias")
 	w.u(uint64(len(l.aliasSequences())))
 	for _, seq := range l.aliasSequences() {
 		w.b(seq == nil)
@@ -793,7 +996,7 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 			w.u(uint64(s))
 		}
 	}
-	w.tag("symbols")
+	w.s("symbols")
 	for _, v := range [][]Symbol{l.reservedWords(), l.supertypeSymbols(), l.supertypeMapEntries(), l.externalSymbols()} {
 		w.u(uint64(len(v)))
 		for _, s := range v {
@@ -805,44 +1008,28 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 		w.u(uint64(sl[0]))
 		w.u(uint64(sl[1]))
 	}
-	w.tag("external")
+	w.s("external")
 	w.u(uint64(len(l.externalLexStates())))
 	for _, row := range l.externalLexStates() {
-		w.u(uint64(len(row)))
-		for _, v := range row {
-			w.b(v)
-		}
+		w.flags(row)
 	}
-	for _, v := range [][]bool{l.immediateTokens(), l.zeroWidthTokens()} {
-		w.tag("flags")
-		w.u(uint64(len(v)))
-		for _, x := range v {
-			w.b(x)
-		}
-	}
-	// The lookup rows the core walks for small states are derived by the parser
-	// setup of the root package, which reads more of the language than the fields
-	// above. They are hashed as built, so the hash covers what the core reads and
-	// not only the inputs listed here.
-	w.tag("derived")
+	w.flags(l.immediateTokens())
+	w.flags(l.zeroWidthTokens())
+	// The rows that the core reads for small states depend on more of the language than
+	// the fields above, for example on who built it. They are hashed as built, so the
+	// hash covers what the core reads and not only the inputs listed here.
+	w.s("derived")
 	w.u(uint64(t.DenseLimit))
 	w.u(uint64(t.SmallBase))
 	w.u(uint64(len(t.SmallTokenLookup)))
 	for _, row := range t.SmallTokenLookup {
-		w.u(uint64(len(row)))
-		for _, v := range row {
-			w.u(uint64(v))
-		}
+		w.row(row)
 	}
 	w.u(uint64(len(t.SmallLookup)))
 	for _, row := range t.SmallLookup {
-		w.u(uint64(len(row)))
-		for _, pr := range row {
-			w.u(uint64(pr.Sym))
-			w.u(uint64(pr.Val))
-		}
+		w.pairs(row)
 	}
-	w.tag("scanner")
+	w.s("scanner")
 	var scannerType string
 	var key []byte
 	if l.externalScannerRaw() != nil {
@@ -853,12 +1040,8 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 		scannerType, key = typ.String(), snapshot
 	}
 	w.s(scannerType)
-	w.u(uint64(len(key)))
-	w.out.Write(key)
-	w.out.Flush()
-	var sum [32]byte
-	copy(sum[:], digest.Sum(nil))
-	return sum, nil
+	w.s(string(key))
+	return w.sum(), nil
 }
 
 // ccoreBindConfigHash is bind.Adapter.ConfigHash.

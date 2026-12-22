@@ -12,7 +12,7 @@ import (
 func TestRenderRefusesTheSameHashInTwoSpellings(t *testing.T) {
 	h := "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 	cfg := strings.Repeat("ab", 32)
-	rec := func(s string) Record { return Record{BlobSHA256: s, Modes: Fresh | Recover, ConfigSHA256: cfg} }
+	rec := func(s string) Record { return Record{BlobSHA256: s, Modes: Fresh | Recover, ConfigHash: cfg} }
 	if _, err := Render([]Record{rec(h), rec(strings.ToUpper(h))}); err == nil || !strings.Contains(err.Error(), "twice") {
 		t.Fatalf("a hash listed in two spellings was accepted: %v", err)
 	}
@@ -69,15 +69,15 @@ func TestParseReadsTheRecordList(t *testing.T) {
 func TestRenderWritesAndChecksProviders(t *testing.T) {
 	h := "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 	cfg := strings.Repeat("ab", 32)
-	plain, err := Render([]Record{{BlobSHA256: h, Modes: Fresh | Recover, ConfigSHA256: cfg}})
+	plain, err := Render([]Record{{BlobSHA256: h, Modes: Fresh | Recover, ConfigHash: cfg}})
 	if err != nil || strings.Contains(string(plain), "Providers") {
 		t.Fatalf("a record with no providers: %v\n%s", err, plain)
 	}
-	granted, err := Render([]Record{{BlobSHA256: h, Modes: Fresh | Recover, ConfigSHA256: cfg, Providers: []string{"table-v1"}}})
+	granted, err := Render([]Record{{BlobSHA256: h, Modes: Fresh | Recover, ConfigHash: cfg, Providers: []string{"table-v1"}}})
 	if err != nil || !strings.Contains(string(granted), `Providers: []string{"table-v1"}`) {
 		t.Fatalf("a record with a provider: %v\n%s", err, granted)
 	}
-	if _, err := Render([]Record{{BlobSHA256: h, Modes: Fresh | Recover, ConfigSHA256: cfg, Providers: []string{"other"}}}); err == nil || !strings.Contains(err.Error(), "unknown provider") {
+	if _, err := Render([]Record{{BlobSHA256: h, Modes: Fresh | Recover, ConfigHash: cfg, Providers: []string{"other"}}}); err == nil || !strings.Contains(err.Error(), "unknown provider") {
 		t.Fatalf("an unknown provider was accepted: %v", err)
 	}
 	recs, err := Parse([]byte(`[{"BlobSHA256":"ab","Modes":3,"Providers":["table-v1"]}]`))
@@ -88,9 +88,9 @@ func TestRenderWritesAndChecksProviders(t *testing.T) {
 
 func TestRenderAcceptsForestAndRejectsUnknownModes(t *testing.T) {
 	record := Record{
-		BlobSHA256:   strings.Repeat("ab", 32),
-		ConfigSHA256: strings.Repeat("cd", 32),
-		Modes:        certified.Fresh | certified.Recover | certified.Scan | certified.Incr | certified.Forest,
+		BlobSHA256: strings.Repeat("ab", 32),
+		ConfigHash: strings.Repeat("cd", 32),
+		Modes:      certified.Fresh | certified.Recover | certified.Scan | certified.Incr | certified.Forest,
 	}
 	source, err := Render([]Record{record})
 	if err != nil || !strings.Contains(string(source), "Cert{Modes: 47,") {
@@ -111,9 +111,9 @@ func TestRenderAcceptsForestAndRejectsUnknownModes(t *testing.T) {
 
 func TestRenderValidatesShortcutPolicy(t *testing.T) {
 	record := Record{
-		BlobSHA256:   strings.Repeat("a8", 32),
-		ConfigSHA256: strings.Repeat("bc", 32),
-		Modes:        Fresh | Recover | Incr,
+		BlobSHA256: strings.Repeat("a8", 32),
+		ConfigHash: strings.Repeat("bc", 32),
+		Modes:      Fresh | Recover | Incr,
 	}
 	for _, tc := range []struct {
 		policy, emitted string
