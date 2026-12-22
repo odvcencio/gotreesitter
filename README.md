@@ -159,7 +159,6 @@ Agents writing Go code with gotreesitter should use the [using-gotreesitter skil
 
 [MIT](LICENSE). The default `grammars` import currently includes four
 copyleft grammars: caddy, disassembly and jq (GPL-3.0) and nim (MPL-2.0). Build
-with `-tags gotreesitter_no_copyleft` to remove them from the registry; their
-compiled tables still stay in a binary built from the aggregate `grammars`
-package. See
-[docs/licensing.md](docs/licensing.md).
+with `-tags gotreesitter_no_copyleft` to leave them out: the binary then holds
+none of their tables, highlight queries or scanners. Release binaries use this
+tag. See [docs/licensing.md](docs/licensing.md).

@@ -2,7 +2,11 @@
 
 package grammars
 
-import "embed"
+import (
+	"embed"
+	"errors"
+	"io/fs"
+)
 
 //go:embed grammar_blobs/bash.bin
 //go:embed grammar_blobs/c.bin
@@ -72,7 +76,6 @@ import "embed"
 //go:embed grammar_blobs/bitbake.bin
 //go:embed grammar_blobs/blade.bin
 //go:embed grammar_blobs/brightscript.bin
-//go:embed grammar_blobs/caddy.bin
 //go:embed grammar_blobs/cairo.bin
 //go:embed grammar_blobs/capnp.bin
 //go:embed grammar_blobs/chatito.bin
@@ -89,7 +92,6 @@ import "embed"
 //go:embed grammar_blobs/desktop.bin
 //go:embed grammar_blobs/devicetree.bin
 //go:embed grammar_blobs/diff.bin
-//go:embed grammar_blobs/disassembly.bin
 //go:embed grammar_blobs/djot.bin
 //go:embed grammar_blobs/dockerfile.bin
 //go:embed grammar_blobs/doxygen.bin
@@ -106,8 +108,16 @@ import "embed"
 //go:embed grammar_blobs/fennel.bin
 var grammarBlobFS embed.FS
 
+// coreCopyleftBlobFS holds the copyleft tables of the Core100 set, caddy and
+// disassembly. blob_source_embedded_core_copyleft.go fills it. It stays empty in
+// a build with gotreesitter_no_copyleft.
+var coreCopyleftBlobFS embed.FS
+
 func readGrammarBlob(blobName string) (grammarBlob, error) {
 	data, err := grammarBlobFS.ReadFile("grammar_blobs/" + blobName)
+	if errors.Is(err, fs.ErrNotExist) {
+		data, err = coreCopyleftBlobFS.ReadFile("grammar_blobs/" + blobName)
+	}
 	if err != nil {
 		return grammarBlob{}, err
 	}

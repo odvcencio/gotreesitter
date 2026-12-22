@@ -16,8 +16,8 @@ The package is not published yet. Until it is, build the tarballs with
 install the `.tgz` files they produce.
 
 The binaries use `-tags gotreesitter_no_copyleft`: 202 languages are
-registered, and Caddy, disassembly, jq, and Nim are not (their scanners are
-dropped and their compiled tables are still embedded; see
+registered, and Caddy, disassembly, jq, and Nim are left out (their tables,
+highlight queries, and scanners are not in the binary; see
 [licensing](../docs/licensing.md)). Run `gotreesitter languages` to list the
 included languages.
 

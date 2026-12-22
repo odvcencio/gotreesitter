@@ -18,7 +18,7 @@ expected_owner() {
     grammars/linguist_gen.go)
       printf '%s\n' 'cmd/gen_linguist'
       ;;
-    grammars/z_subset_blob_embed_*.go)
+    grammars/z_subset_blob_embed_*.go|grammars/blob_source_embedded_no_copyleft.go)
       printf '%s\n' 'cmd/gen_subset_blob_embeds'
       ;;
     grammars/embedded_grammars_gen.go|grammars/registry_builtin_gen.go)

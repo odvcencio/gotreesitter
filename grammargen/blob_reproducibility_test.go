@@ -144,11 +144,6 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		lrSplit:  false,
 	},
 	{
-		name:     "jq",
-		blobPath: "../grammars/grammar_blobs/jq.bin",
-		lrSplit:  false,
-	},
-	{
 		name:     "fsharp",
 		blobPath: "../grammars/grammar_blobs/fsharp.bin",
 		lrSplit:  false,
@@ -336,8 +331,6 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 		return YAMLCoreGrammar, true
 	case "hurl":
 		return HurlGrammar, true
-	case "jq":
-		return JqGrammar, true
 	case "fsharp":
 		return FsharpGrammar, true
 	case "fish":

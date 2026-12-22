@@ -14,21 +14,19 @@ package grammars
 // tag, regardless of which registration path (the built-in ts2go registry,
 // grammar_subset, or grammargen) tries to add them.
 //
-// This tag also excludes the hand-ported external scanner Go source for
-// caddy, disassembly, and nim (grammars/runtime/{caddy,disassembly,nim}_scanner.go)
-// from compilation entirely; jq has no hand-ported scanner to exclude (its
-// grammar blob carries no externals).
+// Nothing else of the four grammars is in the binary either: not their
+// compiled tables (blob_source_embedded_no_copyleft.go,
+// blob_source_embedded_core_copyleft.go and the z_subset_blob_embed files), not
+// their highlight queries (copyleftGrammarsIncluded below), and not the
+// hand-ported external scanners of caddy, disassembly, and nim
+// (grammars/runtime/{caddy,disassembly,nim}_scanner.go; jq has none). The tags
+// query for Nim in tags_query_infer.go stays, because this project wrote it. A
+// build that reads its tables from a folder (grammar_blobs_external) ignores the
+// four tables there (runtime_catalog.go).
 //
-// What this tag does NOT do (see docs/licensing.md for the full accounting):
-// it does not strip the embedded grammar blob bytes for these four grammars
-// out of the compiled binary, and it does not stop a caller who imports the
-// standalone grammars/caddy, grammars/disassembly, grammars/jq, or
-// grammars/nim package directly (bypassing the registry) from decoding that
-// blob into a Language -- one with no external scanner attached, so caddy,
-// disassembly, and nim then parse with every external token unhandled.
-// Removing the blob bytes themselves requires relocating grammar_blobs/*.bin
-// into a separately embedded directory, which this build tag deliberately
-// does not do (see docs/licensing.md's effort estimate for that option).
+// A program that imports the standalone grammars/caddy, grammars/disassembly,
+// grammars/jq, or grammars/nim package still links that grammar's table, without
+// an external scanner. docs/licensing.md has the full accounting.
 var copyleftGrammarNames = map[string]struct{}{
 	"caddy":       {},
 	"disassembly": {},
@@ -40,3 +38,6 @@ func copyleftLanguageAllowed(name string) bool {
 	_, blocked := copyleftGrammarNames[name]
 	return !blocked
 }
+
+// copyleftGrammarsIncluded: see copyleft_language_set.go.
+const copyleftGrammarsIncluded = false

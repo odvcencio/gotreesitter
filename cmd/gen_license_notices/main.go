@@ -585,9 +585,9 @@ func writeCopyleftSection(b *bytes.Buffer, entries []grammarEntry) {
 	b.WriteString("gotreesitter's own code stays MIT; these entries mark where a downstream\n")
 	b.WriteString("consumer that embeds gotreesitter takes on GPL-3.0 or MPL-2.0 obligations for\n")
 	b.WriteString("the affected grammar. See docs/licensing.md for what that means and for the\n")
-	b.WriteString("`gotreesitter_no_copyleft` build tag, which excludes the hand-ported\n")
-	b.WriteString("caddy/disassembly/nim external scanner sources and removes all four grammars\n")
-	b.WriteString("(caddy, disassembly, jq, nim) from the public grammar registry.\n\n")
+	b.WriteString("`gotreesitter_no_copyleft` build tag, which leaves all four grammars (caddy,\n")
+	b.WriteString("disassembly, jq, nim) out of the build: their tables, their highlight queries\n")
+	b.WriteString("and their hand-ported external scanners.\n\n")
 	for _, e := range copyleft {
 		fmt.Fprintf(b, "  - %-12s %s  (%s)\n", e.Name, e.Repo, e.SPDX)
 	}

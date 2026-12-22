@@ -58,9 +58,9 @@ python3 python/pack_wheels.py 1.0.0-rc.3 python/dist/1.0.0rc3 --local
 ```
 
 This cross-compiles all 6 `CGO_ENABLED=0` Go binaries with
-`-tags gotreesitter_no_copyleft`. The tag removes Caddy, disassembly, jq, and
-Nim from the registry and drops their scanners, but their compiled tables
-stay in the binary; see [licensing](../docs/licensing.md). It packs all 8
+`-tags gotreesitter_no_copyleft`. The tag leaves out Caddy, disassembly, jq, and
+Nim: their tables, highlight queries, and scanners are not in the binary; see
+[licensing](../docs/licensing.md). It packs all 8
 platform wheels (`manylinux2014` & `musllinux_1_1` x64/arm64,
 `macosx` arm64/x64, `win` amd64/arm64) plus `SHA256SUMS` using only the Python
 standard library. Pass `--targets manylinux_x64` to build a single target.

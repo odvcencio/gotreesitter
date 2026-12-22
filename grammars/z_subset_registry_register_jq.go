@@ -1,4 +1,4 @@
-//go:build grammar_subset && grammar_subset_jq
+//go:build grammar_subset && grammar_subset_jq && !gotreesitter_no_copyleft
 
 package grammars
 

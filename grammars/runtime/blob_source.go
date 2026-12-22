@@ -28,6 +28,8 @@ func RegisterBlob(name string, read func() []byte) {
 // RegisterCatalog connects an aggregate catalog without adding its dependency.
 // The reader returns blob bytes and an optional release function.
 // Its source takes precedence over individual providers, including read errors.
+// A reader that returns neither data nor an error does not hold the blob, and
+// the individual provider supplies it.
 func RegisterCatalog(read func(string) ([]byte, func(), error), canonical func(string) string) {
 	blobSources.Lock()
 	defer blobSources.Unlock()
@@ -52,7 +54,9 @@ func readGrammarBlob(name string) (grammarBlob, error) {
 	blobSources.RUnlock()
 	if catalog != nil {
 		data, release, err := catalog(name)
-		return grammarBlob{data: data, release: release}, err
+		if data != nil || err != nil {
+			return grammarBlob{data: data, release: release}, err
+		}
 	}
 	if read != nil {
 		return grammarBlob{data: read()}, nil

@@ -10,3 +10,9 @@ package grammars
 func copyleftLanguageAllowed(name string) bool {
 	return true
 }
+
+// copyleftGrammarsIncluded guards the registry entries of the copyleft
+// grammars. It is a constant so that the compiler drops the entries, and with
+// them the text of their highlight queries, from a gotreesitter_no_copyleft
+// build.
+const copyleftGrammarsIncluded = true

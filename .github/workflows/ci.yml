@@ -283,10 +283,10 @@ jobs:
         if: matrix.part == 'build'
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        # gotreesitter_no_copyleft excludes caddy, disassembly, jq, and nim
-        # (GPL-3.0/MPL-2.0 upstream grammars) from the public registry and
-        # drops their hand-ported scanner source from compilation. See
-        # docs/licensing.md.
+        # gotreesitter_no_copyleft leaves caddy, disassembly, jq, and nim
+        # (GPL-3.0/MPL-2.0 upstream grammars) out of the build: their registry
+        # entries, tables, highlight queries, and hand-ported scanner source.
+        # See docs/licensing.md.
         run: |
           if [ "$RUNNER_ENVIRONMENT" != "self-hosted" ]; then
             go build -p="$(nproc)" -tags gotreesitter_no_copyleft ./...
@@ -298,8 +298,14 @@ jobs:
         if: matrix.part == 'build'
         run: |
           set -euo pipefail
-          go test ./grammars/ -tags gotreesitter_no_copyleft -run '^TestCopyleftLanguageSetMatchesRegistry$' -count=1 -v 2>&1 | tee "$RUNNER_TEMP/copyleft-optout.log"
-          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/copyleft-optout.log" TestCopyleftLanguageSetMatchesRegistry
+          go test ./grammars/ -tags gotreesitter_no_copyleft -run '^(TestCopyleftLanguageSetMatchesRegistry|TestCopyleftBlobsFollowBuildTag|TestCopyleftPackageLoadsBesideTheCatalog)$' -count=1 -v 2>&1 | tee "$RUNNER_TEMP/copyleft-optout.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/copyleft-optout.log" TestCopyleftLanguageSetMatchesRegistry TestCopyleftBlobsFollowBuildTag TestCopyleftPackageLoadsBesideTheCatalog
+          go test ./grammars/ -tags 'grammar_set_core gotreesitter_no_copyleft' -run '^(TestCopyleftBlobsFollowBuildTag|TestCopyleftPackageLoadsBesideTheCatalog)$' -count=1 -v 2>&1 | tee "$RUNNER_TEMP/copyleft-optout-core.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/copyleft-optout-core.log" TestCopyleftBlobsFollowBuildTag TestCopyleftPackageLoadsBesideTheCatalog
+          go test ./grammars/ -tags grammar_set_core -run '^(TestCopyleftBlobsFollowBuildTag|TestCopyleftPackageLoadsBesideTheCatalog)$' -count=1 -v 2>&1 | tee "$RUNNER_TEMP/copyleft-core.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/copyleft-core.log" TestCopyleftBlobsFollowBuildTag TestCopyleftPackageLoadsBesideTheCatalog
+          go test ./grammars/ -tags 'grammar_blobs_external gotreesitter_no_copyleft' -run '^TestCopyleftExternalBlobsFollowBuildTag$' -count=1 -v 2>&1 | tee "$RUNNER_TEMP/copyleft-optout-external.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/copyleft-optout-external.log" TestCopyleftExternalBlobsFollowBuildTag
 
       - name: Build grammar subsets
         if: matrix.part == 'build'

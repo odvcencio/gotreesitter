@@ -397,6 +397,64 @@ func copyleftGrammarSymbols(t *testing.T) map[string]*regexp.Regexp {
 	return patterns
 }
 
+// TestReleaseToolsHoldNoCopyleftGrammar builds the tools that releases ship, with
+// the gotreesitter_no_copyleft tag that releases use, and searches each binary for
+// anything that comes from a grammar that licenses/grammars.json marks copyleft:
+// its compiled table, its highlight query and its code. Two empty functions per
+// grammar may stay, because the API is the same in every build: the
+// grammars.<Name>Language loader and the Register<Name>Support stub.
+func TestReleaseToolsHoldNoCopyleftGrammar(t *testing.T) {
+	changeTestDirectory(t, filepath.Join("..", ".."))
+	copyleft := copyleftGrammarSymbols(t)
+	entries, err := parseBuiltinHighlightEntries("grammars/registry_builtin_gen.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	queries := map[string]string{}
+	for _, entry := range entries {
+		queries[entry.name] = entry.rawQuery
+	}
+	allowed := regexp.MustCompile(`gotreesitter/grammars\.[A-Za-z]+Language$|gotreesitter/grammars/runtime\.Register[A-Za-z]+Support$`)
+	dir := t.TempDir()
+	for _, tool := range []string{"gotreesitter", "grammargen", "tsquery"} {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(dir, tool)
+			if out, err := exec.Command("go", "build", "-tags", "gotreesitter_no_copyleft", "-o", path, "./cmd/"+tool).CombinedOutput(); err != nil {
+				t.Fatalf("build: %v\n%s", err, out)
+			}
+			binary, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			symbols, err := exec.Command("go", "tool", "nm", path).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, pattern := range copyleft {
+				table, err := os.ReadFile(filepath.Join("grammars", "grammar_blobs", name+".bin"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if bytes.Contains(binary, table) {
+					t.Errorf("binary holds the compiled table of %s", name)
+				}
+				if queries[name] == "" {
+					t.Errorf("found no highlight query of %s to search for", name)
+				} else if bytes.Contains(binary, []byte(queries[name])) {
+					t.Errorf("binary holds the highlight query of %s", name)
+				}
+				for _, symbol := range strings.Split(strings.TrimSpace(string(symbols)), "\n") {
+					if pattern.MatchString(symbol) && !allowed.MatchString(symbol) {
+						t.Errorf("binary links code of %s: %s", name, strings.TrimSpace(symbol))
+						break
+					}
+				}
+			}
+		})
+	}
+}
+
 var runtimePerGrammarSymbolRe = regexp.MustCompile(`grammars/runtime\.(?:register([A-Z][A-Za-z0-9]*)(?:Scanner|ScannerSpec|ScanMode|LexExact|ExternalLexStates|ReservedWords)|([a-z][A-Za-z0-9]*)(?:LexExact|ExternalLexStates|ReservedWords)|Register([A-Z][A-Za-z0-9_]*)Support|\(\*?([A-Z][A-Za-z0-9]*)ExternalScanner\)|New([A-Z][A-Za-z0-9]*)TokenSource)(?:\b|\.|$)`)
 
 // assertNoUnrelatedRuntimeSupport checks that a standalone binary does not link
