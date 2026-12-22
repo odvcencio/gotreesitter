@@ -110,7 +110,7 @@ func (l *ExternalLexer) HasPreviousBytes(text string) bool {
 	return l.raw.HasPreviousBytes(text)
 }
 
-// Lookahead returns the current rune or 0 at EOF.
+// Lookahead returns the current rune, U+FFFD for an invalid UTF-8 byte, or 0 at EOF.
 func (l *ExternalLexer) Lookahead() rune {
 	return l.raw.Lookahead()
 }
