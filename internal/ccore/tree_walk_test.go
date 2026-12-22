@@ -23,7 +23,7 @@ func walkAll(t *testing.T, w *Walk, start Node) []walkLine {
 	w.Start(&v)
 	step, depth := WalkVisible, 0
 	entered := 0
-	refs := []any{nil} // [depth] -> what the walk must hold for the node there
+	var path []Node // [depth] -> the visible node there, down to the current one
 	for {
 		if entered++; entered > 1_000_000 {
 			t.Fatal("the walk does not end")
@@ -48,12 +48,8 @@ func walkAll(t *testing.T, w *Walk, start Node) []walkLine {
 			if parent, _, ok := w.ParentRange(); ok {
 				line.parentStart = parent.Bytes()
 			}
-			if depth > 0 {
-				if refs = append(refs[:depth], nil); len(out)%3 != 0 {
-					refs[depth] = len(out)
-				}
-				checkWalkLevels(t, w, node, refs)
-			}
+			path = append(path[:depth], node)
+			checkWalkLevels(t, w, path)
 			out = append(out, line)
 		} else if !down {
 			t.Fatalf("a hidden node without a visible node below it: %+v", v)
@@ -80,37 +76,49 @@ func walkAll(t *testing.T, w *Walk, start Node) []walkLine {
 	}
 }
 
-// checkWalkLevels checks what the walk says of the levels down to the current node, which
-// it has just entered. Then it sets the reference of that node to the last of refs.
-func checkWalkLevels(t *testing.T, w *Walk, node Node, refs []any) {
+// checkWalkLevels checks what the walk says of the current node, the last of path, and of
+// the visible nodes above it.
+func checkWalkLevels(t *testing.T, w *Walk, path []Node) {
 	t.Helper()
-	level := w.Level()
-	if got := w.Ref(level); got != nil {
-		t.Fatalf("%+v: the walk holds %v for a node that it has just entered", node, got)
+	node, level := path[len(path)-1], w.Level()
+	for i := len(path) - 2; i >= 0; i-- {
+		var above Node
+		if above, level = w.Above(level); above.H != path[i].H || above.Alias != path[i].Alias {
+			t.Fatalf("%+v: the visible node above is %+v, want %+v", node, above, path[i])
+		}
 	}
-	if ordinal, ok := w.Visible(level); !ok || ordinal != node.Ordinal {
-		t.Fatalf("%+v: visible %v, ordinal %d", node, ok, ordinal)
+	if level != 0 {
+		t.Fatalf("%+v: level %d after all %d nodes above", node, level, len(path)-1)
+	}
+	if len(path) == 1 {
+		return
+	}
+	parent := path[len(path)-2]
+	if kept := w.Kept(w.Keep()); kept.Parent != parent.Index {
+		t.Fatalf("%+v: kept with the parent %d, want %d", node, kept.Parent, parent.Index)
+	}
+	var read Node
+	if up := w.Read(w.Level(), &read); read != node || up != parent.Index {
+		t.Fatalf("read %+v below %d, want %+v below %d", read, up, node, parent.Index)
 	}
 	if id := w.Keep(); !w.SameSlot(id, id) || w.SameSlot(id, w.KeepParent()) {
 		t.Fatalf("%+v: SameSlot does not tell the node from its parent", node)
 	}
-	if last := refs[len(refs)-1]; last != nil {
-		w.SetRef(level, last)
+	// The list that holds the node: all of them are children of its parent.
+	found := false
+	kids := map[uint32]Node{}
+	for _, kid := range w.r.Children(parent, nil) {
+		kids[kid.Index] = kid
 	}
-	depth := 0
-	for i := 1; i <= level; i++ {
-		if _, ok := w.Visible(i); !ok {
-			if got := w.Ref(i); got != nil {
-				t.Fatalf("%+v: the walk holds %v for the hidden node on level %d", node, got, i)
-			}
-			continue
+	w.Siblings(func(index uint32, h Handle, start Length) {
+		if kid, ok := kids[index]; !ok || kid.H != h || kid.Start != start {
+			t.Fatalf("%+v: the list has a node %d, %#x at %v; the parent has %+v", node, index, h, start, kid)
 		}
-		if depth++; w.Ref(i) != refs[depth] {
-			t.Fatalf("%+v: the walk holds %v on level %d, want %v", node, w.Ref(i), i, refs[depth])
-		}
-	}
-	if depth != len(refs)-1 {
-		t.Fatalf("%+v: %d visible levels, want %d", node, depth, len(refs)-1)
+		delete(kids, index)
+		found = found || index == node.Index
+	})
+	if !found || w.Index() != node.Index {
+		t.Fatalf("%+v: in its list: %v; then the walk is on %d", node, found, w.Index())
 	}
 }
 
@@ -214,8 +222,8 @@ func TestWalkGivesWhatTheReadersGive(t *testing.T) {
 	}
 }
 
-// TestWalkForget: Forget drops the kept nodes that nobody marked, and leaves the
-// others, and those above them, as they were.
+// TestWalkForget: Forget drops the kept nodes that nobody marked, and leaves the others as
+// they were.
 func TestWalkForget(t *testing.T) {
 	r, root := walkTestTree(t)
 	start := r.RootNode(root)
@@ -226,39 +234,31 @@ func TestWalkForget(t *testing.T) {
 		w.Start(&v)
 		step := w.Down(&v)
 		var id uint32
-		var want []Node // the held node and those above it
+		var want Kept // the held node
 		for i := 0; step != WalkNone; i++ {
 			if step == WalkVisible {
 				now := w.Keep()
-				w.Kept(now).Ref = i
+				if again := w.Keep(); again != now {
+					t.Fatalf("step %d: the current node was kept as %d and as %d", i, now, again)
+				}
 				if i == held {
-					id = now
-					for up := now; up != 0; up = w.Kept(up).Parent {
-						want = append(want, w.Kept(up).Node)
-					}
+					id, want = now, *w.Kept(now)
 				}
 			}
-			before := w.KeptCount()
-			w.MarkPath()
+			w.MarkNone()
 			w.Mark(id)
 			w.Forget()
 			id = w.Moved(id)
-			if w.KeptCount() > before || w.KeptCount() > 1+2*len(w.levels) {
-				t.Fatalf("held %d, step %d: %d nodes kept, %d before", held, i, w.KeptCount(), before)
+			if n := w.KeptCount(); n != 1 && (n != 2 || id == 0) {
+				t.Fatalf("held %d, step %d: %d nodes kept", held, i, n)
 			}
-			up := id
-			for _, n := range want {
-				if up == 0 || w.Kept(up).Node != n {
-					t.Fatalf("held %d, step %d: kept node %d is %+v, want %+v", held, i, up, w.Kept(up).Node, n)
-				}
-				up = w.Kept(up).Parent
-			}
-			if up != 0 || id != 0 && w.Kept(id).Ref != held {
-				t.Fatalf("held %d, step %d: node %d above the last, ref %v", held, i, up, w.Kept(id).Ref)
+			if id != 0 && *w.Kept(id) != want || *w.Kept(0) != (Kept{Node: start}) {
+				t.Fatalf("held %d, step %d: kept %+v and %+v, want %+v", held, i, w.Kept(0), w.Kept(id), want)
 			}
 			if step == WalkVisible {
-				if again := w.Keep(); w.Kept(again).Ref != i {
-					t.Fatalf("step %d: the current node was kept twice", i)
+				node := w.Kept(w.Keep()).Node
+				if w.KeptCount() > 3 || node.Index != w.Index() {
+					t.Fatalf("held %d, step %d: %d nodes kept; the current node %d as %+v", held, i, w.KeptCount(), w.Index(), node)
 				}
 			}
 			if v.Children && step != WalkParent {
@@ -329,13 +329,12 @@ func TestWalkClear(t *testing.T) {
 	w.Start(&v)
 	for step := w.Down(&v); step == WalkVisible || step == WalkHidden; step = w.Down(&v) {
 		if step == WalkVisible {
-			w.Kept(w.Keep()).Ref = t
-			w.SetRef(w.Level(), t)
+			w.Keep()
 		}
 	}
-	levels, refs, kept := cap(w.levels), cap(w.refs), cap(w.kept)
-	if len(w.levels) < 2 || len(w.refs) < 2 || len(w.kept) < 2 {
-		t.Fatalf("%d levels, %d references and %d kept nodes: nothing to clear", len(w.levels), len(w.refs), len(w.kept))
+	levels, kept := cap(w.levels), cap(w.kept)
+	if len(w.levels) < 2 || len(w.kept) < 2 {
+		t.Fatalf("%d levels and %d kept nodes: nothing to clear", len(w.levels), len(w.kept))
 	}
 	w.Clear(levels, kept)
 	if len(w.levels) != 0 || cap(w.levels) != levels || len(w.kept) != 0 || cap(w.kept) != kept || w.r != (NodeReader{}) {
@@ -346,19 +345,9 @@ func TestWalkClear(t *testing.T) {
 			t.Fatal("a level still holds a child list")
 		}
 	}
-	for _, ref := range w.refs[:refs] {
-		if ref != nil {
-			t.Fatal("a level still holds the reference of a caller")
-		}
-	}
-	for _, k := range w.kept[:kept] {
-		if k.Ref != nil {
-			t.Fatal("a kept node still holds its Ref")
-		}
-	}
-	w.Clear(min(levels, refs)-1, kept-1)
-	if w.levels != nil || w.refs != nil || w.kept != nil {
-		t.Fatalf("buffers of %d, %d and %d stayed above the limit", cap(w.levels), cap(w.refs), cap(w.kept))
+	w.Clear(levels-1, kept-1)
+	if w.levels != nil || w.kept != nil {
+		t.Fatalf("buffers of %d and %d stayed above the limit", cap(w.levels), cap(w.kept))
 	}
 }
 

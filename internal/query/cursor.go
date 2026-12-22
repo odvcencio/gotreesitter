@@ -336,8 +336,8 @@ const (
 	// Keep retention cutoffs on par with coreFactWalk (~256-416 KiB) so normal
 	// files (e.g. a 500-function Go source) reuse scratch with zero churn while
 	// oversized large-file bursts are dropped on ClearTree.
-	cursorMaxRetainedKept           = 4096 // 288 KiB of ccore.Kept (72 B each)
-	cursorMaxRetainedLevels         = 256  // 34 KiB of tree levels (120 B each, and 16 B for what the caller keeps there)
+	cursorMaxRetainedKept           = 4096 // 224 KiB of ccore.Kept (56 B each)
+	cursorMaxRetainedLevels         = 256  // 32 KiB of tree levels
 	cursorMaxRetainedStates         = 256  // ~6 KiB per state slice
 	cursorMaxRetainedCaptureLists   = 64
 	cursorMaxRetainedCaptureListCap = 64
@@ -391,12 +391,12 @@ func (c *Cursor) ClearTree() {
 	c.live = nil
 	c.ranged = false
 	c.tc.walk.Clear(cursorMaxRetainedLevels, cursorMaxRetainedKept)
-	c.tc.reader, c.tc.lang, c.tc.public, c.tc.rootMask = ccore.NodeReader{}, nil, nil, 0
+	c.tc.back.Clear(cursorMaxRetainedLevels, cursorMaxRetainedKept)
+	c.tc.reader, c.tc.lang, c.tc.public, c.tc.rootMask, c.tc.backOn = ccore.NodeReader{}, nil, nil, 0, false
 }
 
-// Kept returns the node that a capture stands for, with its visible parent. Its Ref
-// belongs to the caller: it stays with the node until the next Exec. The pointer is
-// good until the next call that a NodeRef does not outlive.
+// Kept returns the node that a capture stands for. The pointer is good until the next
+// call that a NodeRef does not outlive.
 func (c *Cursor) Kept(n NodeRef) *ccore.Kept {
 	if n == Here {
 		c.captured++
@@ -407,6 +407,21 @@ func (c *Cursor) Kept(n NodeRef) *ccore.Kept {
 
 // Walk returns the walk that the cursor makes. It is on the node Here.
 func (c *Cursor) Walk() *ccore.Walk { return &c.tc.walk }
+
+// At returns a walk that is on a captured node, which has the nodes above it. The caller
+// must not move it. It is good until the next call of At, or one that a NodeRef does not
+// outlive.
+func (c *Cursor) At(n NodeRef) *ccore.Walk {
+	if n == Here {
+		return &c.tc.walk
+	}
+	if !c.tc.backOn {
+		c.tc.back.Reset(c.tc.reader, c.tc.walk.Kept(0).Node)
+		c.tc.backOn = true
+	}
+	c.tc.back.Goto(c.tc.walk.Kept(uint32(n)).Node.Index)
+	return &c.tc.back
+}
 
 // DidExceedMatchLimit is C ts_query_cursor_did_exceed_match_limit (C/query.c:3463).
 func (c *GenericCursor[N, TC]) DidExceedMatchLimit() bool { return c.didExceedMatchLimit }

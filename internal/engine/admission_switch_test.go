@@ -8531,7 +8531,7 @@ func TestTreeCursorLazyNoHeaderAllocation(t *testing.T) {
 		t.Fatalf("lazy TreeCursor walk interned %d headers, want 1 (root only)", made)
 	}
 
-	// Calling CurrentNode() twice interns only the path to the current node and
+	// Calling CurrentNode() twice makes one node, and none of those above it, and
 	// returns the exact same pointer.
 	depth := cur.Depth()
 	n1 := cur.CurrentNode()
@@ -8539,8 +8539,8 @@ func TestTreeCursorLazyNoHeaderAllocation(t *testing.T) {
 	if n1 == nil || n1 != n2 {
 		t.Fatalf("CurrentNode pointer mismatch: %p vs %p", n1, n2)
 	}
-	if made, ok := CcoreTestViewHeaders(tree); !ok || made != int64(1+depth) {
-		t.Fatalf("headers after CurrentNode at depth %d = %d, want %d", depth, made, 1+depth)
+	if made, ok := CcoreTestViewHeaders(tree); !ok || made != 2 || depth < 2 {
+		t.Fatalf("headers after CurrentNode at depth %d = %d, want 2", depth, made)
 	}
 }
 

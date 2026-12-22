@@ -2224,7 +2224,7 @@ func TestQueryCursorRootQuantifierGroupsWithoutParentLinks(t *testing.T) {
 	id2 := leaf(Symbol(1), true, 6, 7)
 	program := parent(Symbol(7), true, []*Node{id0, id1, num, id2}, []FieldID{0, 0, 0, 0})
 	for _, child := range []*Node{id0, id1, num, id2} {
-		child.parent = nil
+		child.owner.synthetic.parent = nil
 		child.owner.synthetic.childIndex = -1
 	}
 	tree := NewTree(program, source, lang)

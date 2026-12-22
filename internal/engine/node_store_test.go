@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
@@ -83,6 +86,351 @@ func TestQueryNodesEqualCoreChildren(t *testing.T) {
 	if want := len(grammars.AllLanguages()); !raceEnabled && languages < want*9/10 {
 		t.Fatalf("queries made nodes in %d of %d languages", languages, want)
 	}
+}
+
+// TestOnlyTheNodesAskedFor: a query, a lookup by position and a cursor make the nodes that
+// they return, and none of those above or next to them.
+func TestOnlyTheNodesAskedFor(t *testing.T) {
+	lang := ccoreRouteLang(t, "json")
+	src := ccoreJSONSource(300)
+	captures := func(source string) func(*gts.Tree) []*gts.Node {
+		q, err := gts.NewQuery(source, lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return func(tree *gts.Tree) (nodes []*gts.Node) {
+			for _, m := range q.ExecuteNode(tree.RootNode(), lang, src) {
+				for _, c := range m.Captures {
+					nodes = append(nodes, c.Node)
+				}
+			}
+			return nodes
+		}
+	}
+	at := uint32(len(src) / 2)
+	for _, c := range []struct {
+		name string
+		ask  func(*gts.Tree) []*gts.Node
+	}{
+		{"a query for one node", captures("(pair) @pair")},
+		{"a query for a node and its children", captures("(pair key: (_) @key value: (_) @value)")},
+		{"a lookup by byte", func(tree *gts.Tree) []*gts.Node {
+			return []*gts.Node{tree.RootNode().DescendantForByteRange(at, at+1)}
+		}},
+		{"a cursor", func(tree *gts.Tree) []*gts.Node {
+			cursor := gts.NewTreeCursorFromTree(tree)
+			for cursor.GotoFirstChildForByte(at) >= 0 {
+			}
+			return []*gts.Node{cursor.CurrentNode()}
+		}},
+	} {
+		tree, err := ccoreRouteParser(lang).Parse(src)
+		if err != nil || tree == nil {
+			t.Fatal(err)
+		}
+		asked := map[*gts.Node]bool{}
+		for _, n := range c.ask(tree) {
+			asked[n] = true
+			if n.Parent() == nil {
+				t.Fatalf("%s: a node without a parent: the test needs one far from the root", c.name)
+			}
+		}
+		tree.Release()
+		// Again without the calls of Parent.
+		if tree, err = ccoreRouteParser(lang).Parse(src); err != nil {
+			t.Fatal(err)
+		}
+		c.ask(tree)
+		if made, _ := CcoreTestViewHeaders(tree); made != int64(1+len(asked)) {
+			t.Errorf("%s: %d nodes besides the root, want %d", c.name, made-1, len(asked))
+		}
+		tree.Release()
+	}
+}
+
+// TestParentOfCapturedNodes: Parent finds the node above one that was made without it. In
+// every grammar that is the Node that the way down from the root gives, whichever of them is
+// asked for first, and also after an edit.
+func TestParentOfCapturedNodes(t *testing.T) {
+	nodes := 0
+	for i, entry := range grammars.AllLanguages() {
+		if raceEnabled && i%8 != 0 {
+			continue
+		}
+		lang := entry.Language()
+		sample := []byte(grammars.ParseSmokeSample(entry.Name))
+		if lang == nil || len(sample) == 0 {
+			t.Errorf("%s: no language or no sample: the test would compare nothing", entry.Name)
+			continue
+		}
+		q, err := gts.NewQuery("_ @node", lang)
+		if err != nil {
+			t.Fatalf("%s: %v", entry.Name, err)
+		}
+		for round, src := range [][]byte{sample, damaged(sample), sample, damaged(sample)} {
+			tree, err := ccoreRouteParser(lang).Parse(src)
+			if err != nil || tree == nil {
+				t.Fatalf("%s: parse: %v", entry.Name, err)
+			}
+			var captured []*gts.Node
+			for _, m := range q.ExecuteNode(tree.RootNode(), lang, src) {
+				captured = append(captured, m.Captures[0].Node)
+			}
+			rng := rand.New(rand.NewSource(int64(i)))
+			rng.Shuffle(len(captured), func(a, b int) { captured[a], captured[b] = captured[b], captured[a] })
+			captured = captured[:len(captured)/3+1] // Parent makes the others
+			if round >= 2 {
+				_, edit := ccoreInsert(src, len(src)/2, ' ')
+				tree.Edit(edit)
+			}
+			parents := map[*gts.Node]*gts.Node{}
+			for _, n := range captured {
+				for up := n.Parent(); parents[n] == nil && up != nil; n, up = up, up.Parent() {
+					parents[n] = up
+				}
+			}
+			found := 0
+			for _, n := range ccoreSparseAll(tree) {
+				for i, child := range n.Children() {
+					if child.Parent() != n || n.Child(i) != child {
+						t.Fatalf("%s: child %d of a %s: its parent is %v, and Child gives %v", entry.Name, i, n.Type(lang), child.Parent(), n.Child(i))
+					}
+					if up, ok := parents[child]; ok {
+						found++
+						if up != n {
+							t.Fatalf("%s: the parent of a captured %s is another Node than the way down gives", entry.Name, child.Type(lang))
+						}
+					}
+				}
+			}
+			if found != len(parents) {
+				t.Fatalf("%s: %d of %d captured nodes and nodes above them are among the children", entry.Name, found, len(parents))
+			}
+			if _, diff := CcoreTestNodeValues(tree); diff != "" {
+				t.Fatalf("%s: %s", entry.Name, diff)
+			}
+			nodes += found
+			tree.Release()
+		}
+	}
+	if nodes < 4000 && !raceEnabled {
+		t.Fatalf("%d nodes: the test compares too little", nodes)
+	}
+}
+
+// TestSiblingsAndChildrenInAnyOrder: in every grammar, Child, NamedChild, NextSibling,
+// PrevSibling and Parent agree with Children, whichever of them is asked for first.
+func TestSiblingsAndChildrenInAnyOrder(t *testing.T) {
+	type place struct{ parent, i int }
+	calls := 0
+	for i, entry := range grammars.AllLanguages() {
+		if raceEnabled && i%8 != 0 {
+			continue
+		}
+		lang := entry.Language()
+		sample := []byte(grammars.ParseSmokeSample(entry.Name))
+		if lang == nil || len(sample) == 0 {
+			t.Errorf("%s: no language or no sample: the test would compare nothing", entry.Name)
+			continue
+		}
+		for round, src := range [][]byte{sample, damaged(sample), sample, damaged(sample)} {
+			tree, err := ccoreRouteParser(lang).Parse(src)
+			if err != nil || tree == nil {
+				t.Fatalf("%s: parse: %v", entry.Name, err)
+			}
+			_, edit := ccoreInsert(src, len(src)/3, ' ')
+			if round == 2 {
+				tree.Edit(edit)
+			}
+			// What Children gives in another tree says where each node is.
+			twin := tree.Copy()
+			all, places := []*gts.Node{twin.RootNode()}, []place{{-1, 0}}
+			var kids [][]int
+			for i := 0; i < len(all); i++ {
+				kids = append(kids, nil)
+				for j, child := range all[i].Children() {
+					kids[i] = append(kids[i], len(all))
+					all, places = append(all, child), append(places, place{i, j})
+				}
+			}
+			same := func(what string, got *gts.Node, want int) *gts.Node {
+				t.Helper()
+				calls++
+				if want < 0 {
+					if got != nil {
+						t.Fatalf("%s, round %d: %s gives a %s; there is none", entry.Name, round, what, got.Type(lang))
+					}
+					return nil
+				}
+				if w := all[want]; got == nil || got.Range() != w.Range() || got.Symbol() != w.Symbol() || got.ChildCount() != w.ChildCount() {
+					t.Fatalf("%s, round %d: %s gives %v, want a %s at %v", entry.Name, round, what, got, w.Type(lang), w.Range())
+				}
+				return got
+			}
+			rng := rand.New(rand.NewSource(int64(i + round)))
+			nodes := make([]*gts.Node, len(all)) // those of tree
+			nodes[0] = tree.RootNode()
+			know := []int{0}
+			learn := func(what string, got *gts.Node, want int) {
+				t.Helper()
+				if same(what, got, want); want < 0 {
+					return
+				}
+				if nodes[want] == nil {
+					nodes[want] = got
+					know = append(know, want)
+				} else if nodes[want] != got {
+					t.Fatalf("%s, round %d: %s gives another Node than an earlier call for the same place", entry.Name, round, what)
+				}
+			}
+			for step := 0; step < 12*len(all); step++ {
+				if round == 3 && step == 6*len(all) {
+					tree.Edit(edit)
+					twin.Edit(edit)
+				}
+				at := know[rng.Intn(len(know))]
+				n, p := nodes[at], places[at]
+				sibling := func(d int) int {
+					if p.parent < 0 || p.i+d < 0 || p.i+d >= len(kids[p.parent]) {
+						return -1
+					}
+					return kids[p.parent][p.i+d]
+				}
+				switch rng.Intn(6) {
+				case 0:
+					learn("Parent", n.Parent(), p.parent)
+				case 1:
+					learn("NextSibling", n.NextSibling(), sibling(1))
+				case 2:
+					learn("PrevSibling", n.PrevSibling(), sibling(-1))
+				case 3:
+					i, want := rng.Intn(len(kids[at])+1), -1
+					if i < len(kids[at]) {
+						want = kids[at][i]
+					}
+					learn("Child", n.Child(i), want)
+				case 4:
+					for i, want := range kids[at] {
+						learn("Child in a loop", n.Child(i), want)
+					}
+				case 5:
+					named := 0
+					for _, want := range kids[at] {
+						if all[want].IsNamed() {
+							learn("NamedChild", n.NamedChild(named), want)
+							named++
+						}
+					}
+				}
+			}
+			if _, diff := CcoreTestNodeValues(tree); diff != "" {
+				t.Fatalf("%s, round %d: %s", entry.Name, round, diff)
+			}
+			twin.Release()
+			tree.Release()
+		}
+	}
+	if calls < 100_000 && !raceEnabled {
+		t.Fatalf("%d calls: the test compares too little", calls)
+	}
+}
+
+// TestLongListsInOneWalk: a loop with Child, NamedChild or NextSibling takes time in
+// proportion to the number of children, also in a list that has no hidden nodes in it.
+func TestLongListsInOneWalk(t *testing.T) {
+	if raceEnabled {
+		t.Skip("the race detector takes other times")
+	}
+	lang := ccoreRouteLang(t, "json")
+	open := func(count int) *gts.Tree { // nothing but opened arrays: an error node has them all as children
+		tree, err := ccoreRouteParser(lang).Parse([]byte(strings.Repeat("[1 ", count)))
+		if err != nil || tree == nil {
+			t.Fatal(err)
+		}
+		if n := tree.RootNode().ChildCount(); n < count {
+			t.Fatalf("setup: the root has %d children, want at least %d", n, count)
+		}
+		return tree
+	}
+	small, large := open(500), open(8000)
+	defer small.Release()
+	defer large.Release()
+	for name, loop := range map[string]func(root *gts.Node) (n, want int){
+		"Child": func(root *gts.Node) (n, want int) {
+			for i := 0; root.Child(i) != nil; i++ {
+				n++
+			}
+			return n, root.ChildCount()
+		},
+		"NamedChild": func(root *gts.Node) (n, want int) {
+			for i := 0; root.NamedChild(i) != nil; i++ {
+				n++
+			}
+			return n, root.NamedChildCount()
+		},
+		"NextSibling": func(root *gts.Node) (n, want int) {
+			for c := root.Child(0); c != nil; c = c.NextSibling() {
+				n++
+			}
+			return n, root.ChildCount()
+		},
+		"Children": func(root *gts.Node) (n, want int) {
+			return len(root.Children()), root.ChildCount()
+		},
+	} {
+		best := func(tree *gts.Tree) time.Duration {
+			least := time.Duration(1 << 62)
+			for try := 0; try < 5; try++ {
+				cp := tree.Copy()
+				start := time.Now()
+				n, want := loop(cp.RootNode())
+				if d := time.Since(start); d < least {
+					least = d
+				}
+				if n != want {
+					t.Fatalf("%s: %d children, want %d", name, n, want)
+				}
+				cp.Release()
+			}
+			return least
+		}
+		// 16 times the length: 16 times as long, or 256 times if each call starts anew.
+		if a, b := best(small), best(large); b > 64*a {
+			t.Errorf("%s: %v for 500 opened arrays and %v for 8,000", name, a, b)
+		}
+	}
+}
+
+// TestHeldNodeKeepsOneBlock: a node that the caller holds after Release keeps the few nodes
+// in memory that share a block with it, and not the rest of the tree.
+func TestHeldNodeKeepsOneBlock(t *testing.T) {
+	lang := ccoreRouteLang(t, "json")
+	src := ccoreJSONSource(500)
+	var freed atomic.Int64
+	held, blocks := func() (*gts.Node, int) {
+		tree, err := ccoreRouteParser(lang).Parse(src)
+		if err != nil || tree == nil {
+			t.Fatal(err)
+		}
+		defer tree.Release()
+		all := ccoreSparseAll(tree)
+		first := CcoreTestNodeBlocks(tree)
+		for _, n := range first {
+			runtime.SetFinalizer(n, func(*gts.Node) { freed.Add(1) })
+		}
+		return all[len(all)-1], len(first)
+	}()
+	if blocks < 10 {
+		t.Fatalf("%d blocks: the test needs a larger tree", blocks)
+	}
+	for try := 0; try < 200 && freed.Load() < int64(blocks-1); try++ {
+		runtime.GC()
+		time.Sleep(time.Millisecond)
+	}
+	if n := freed.Load(); n != int64(blocks-1) {
+		t.Errorf("a node keeps %d of %d blocks in memory after Release, want its own", int64(blocks)-n, blocks)
+	}
+	runtime.KeepAlive(held)
 }
 
 // TestQueryNodesShareBlocks: the nodes of a tree come from blocks, so a query
@@ -400,7 +748,7 @@ func TestNodesAfterRelease(t *testing.T) {
 	tree.Edit(edit)
 	all[1].StartByte() // up to date; the nodes below it are not
 	tree.Release()
-	for _, m := range publicMethods(reflect.TypeFor[*gts.Node](), "Parent") {
+	for _, m := range publicMethods(reflect.TypeFor[*gts.Node]()) {
 		want := text(call(t, m, &gts.Node{}, lang, src))
 		for i, n := range all {
 			if got := text(call(t, m, n, lang, src)); got != want {
