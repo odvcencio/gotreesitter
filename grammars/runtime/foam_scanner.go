@@ -119,19 +119,7 @@ func (FoamExternalScanner) PreservesStateOnScanFailure() bool     { return true 
 
 // Scan ports tree_sitter_foam_external_scanner_scan (C/src/scanner.c:64-125).
 func (sc FoamExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [foamTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < foamTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, foamTokenCount)
 	syms := sc.symbolTable()
 
 	// C/src/scanner.c:69-71: skip C-locale whitespace while not NUL.
@@ -143,7 +131,7 @@ func (sc FoamExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	// unconditionally without checking valid_symbols or calling mark_end).
 	ch := lexer.Lookahead()
 	if !cIsAlpha(ch) && ch != '_' {
-		if scanmode.AtEOF(lexer) {
+		if lexer.EOF() {
 			lexer.SetResultSymbol(syms[foamTokEOF])
 			return true
 		}
@@ -158,7 +146,7 @@ func (sc FoamExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 
 	idx := 1
 	for {
-		if scanmode.AtEOF(lexer) {
+		if lexer.EOF() {
 			break
 		}
 		ch = lexer.Lookahead()

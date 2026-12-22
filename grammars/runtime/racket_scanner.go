@@ -106,19 +106,7 @@ func (RacketExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (RacketExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (sc RacketExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [racketTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < racketTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, racketTokenCount)
 	syms := sc.symbolTable()
 
 	if !racketValid(validSymbols, racketTokHereStringBody) {
@@ -128,7 +116,7 @@ func (sc RacketExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 	// The pinned C scanner reads the terminator, requires a newline, then
 	// compares each body line before checking EOF (src/scanner.c:98-127).
 	terminator := readRacketLine(lexer)
-	if scanmode.AtEOF(lexer) {
+	if lexer.EOF() {
 		return false
 	}
 	// Skip the newline
@@ -140,7 +128,7 @@ func (sc RacketExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 			lexer.SetResultSymbol(syms[racketTokHereStringBody])
 			return true
 		}
-		if scanmode.AtEOF(lexer) {
+		if lexer.EOF() {
 			return false
 		}
 		// Skip newline
@@ -161,8 +149,8 @@ type racketLinePrefix struct {
 // without storing the line.
 func readRacketLine(lexer *gotreesitter.ExternalLexer) racketLinePrefix {
 	var prefix racketLinePrefix
-	for !scanmode.AtEOF(lexer) {
-		switch ch := scanmode.CLookahead(lexer); ch {
+	for !lexer.EOF() {
+		switch ch := cLookahead(lexer); ch {
 		case '\n':
 			return prefix
 		case -1:

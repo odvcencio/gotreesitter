@@ -203,7 +203,7 @@ func (ctx *nimContext) lookahead() rune {
 
 func (ctx *nimContext) eof() bool {
 	// C src/scanner.c:393-395 uses the lexer's EOF flag, not lookahead.
-	return scanmode.AtEOF(ctx.lexer)
+	return ctx.lexer.EOF()
 }
 
 func (ctx *nimContext) markEnd() {

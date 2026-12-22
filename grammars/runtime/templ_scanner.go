@@ -133,19 +133,7 @@ func (TemplExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 func (sc TemplExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [templTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < templTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, templTokenCount)
 	syms := sc.symbolTable()
 
 	s := payload.(*templState)
@@ -159,7 +147,7 @@ func (sc TemplExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 // six ASCII characters of the C locale and end-of-input comes from the lexer,
 // so a NUL byte is not the end.
 func templScanC(s *templState, lexer *gotreesitter.ExternalLexer, validSymbols []bool, syms *[templTokenCount]gotreesitter.Symbol) bool {
-	for !scanmode.AtEOF(lexer) && cIsSpace(lexer.Lookahead()) {
+	for !lexer.EOF() && cIsSpace(lexer.Lookahead()) {
 		lexer.Advance(true)
 	}
 	if templValid(validSymbols, templTokCssPropertyValue) &&
@@ -186,7 +174,7 @@ func templScanCssPropertyValue(lexer *gotreesitter.ExternalLexer, sym gotreesitt
 		return false
 	}
 	lexer.SetResultSymbol(sym)
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		if lexer.Lookahead() == ';' {
 			return true
 		}
@@ -199,14 +187,14 @@ func templScanScriptBlockText(lexer *gotreesitter.ExternalLexer, sym gotreesitte
 	lexer.SetResultSymbol(sym)
 	lexer.MarkEnd()
 
-	if scanmode.AtEOF(lexer) {
+	if lexer.EOF() {
 		return false
 	}
 
 	hasMarked := false
 	braceCount := 1
 
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		switch lexer.Lookahead() {
 		case '{':
 			braceCount++
@@ -239,7 +227,7 @@ func templScanElementTextC(s *templState, lexer *gotreesitter.ExternalLexer, sym
 	var buf []rune
 	hasMarked := false
 	count := 0
-	if scanmode.AtEOF(lexer) {
+	if lexer.EOF() {
 		return false
 	}
 	done := false
@@ -271,7 +259,7 @@ func templScanElementTextC(s *templState, lexer *gotreesitter.ExternalLexer, sym
 	}
 	if !done {
 		count += len(buf)
-		for !scanmode.AtEOF(lexer) {
+		for !lexer.EOF() {
 			if templIsElemTextTerminator(lexer.Lookahead()) {
 				break
 			}
@@ -311,7 +299,7 @@ func templFindKeywordC(buf *[]rune, lexer *gotreesitter.ExternalLexer, str strin
 		if idx := start + i; idx < len(runes) {
 			want = runes[idx]
 		}
-		if scanmode.AtEOF(lexer) || lexer.Lookahead() != want {
+		if lexer.EOF() || lexer.Lookahead() != want {
 			return false
 		}
 		*buf = append(*buf, lexer.Lookahead())

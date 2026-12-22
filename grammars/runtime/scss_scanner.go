@@ -127,19 +127,7 @@ func (ScssExternalScanner) SupportsIncrementalReuse() bool        { return true 
 func (ScssExternalScanner) ExternalScannerIsStateless() bool { return true }
 
 func (s ScssExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [scssTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < scssTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, scssTokenCount)
 	syms := s.symbolTable()
 
 	// When error recovery is active, all valid_symbols are true including
@@ -191,7 +179,7 @@ func (s ScssExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 			}
 			for {
 				ch = lexer.Lookahead()
-				if ch == ';' || ch == '}' || ch == 0 && scanmode.AtEOF(lexer) {
+				if ch == ';' || ch == '}' || ch == 0 && lexer.EOF() {
 					return false
 				}
 				if ch == '{' {
@@ -216,7 +204,7 @@ func (s ScssExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 			}
 			lexer.MarkEnd()
 			// Scan forward: '{' means selector context, ';' or '}' means property.
-			for lexer.Lookahead() != ';' && lexer.Lookahead() != '}' && !(lexer.Lookahead() == 0 && scanmode.AtEOF(lexer)) {
+			for lexer.Lookahead() != ';' && lexer.Lookahead() != '}' && !(lexer.Lookahead() == 0 && lexer.EOF()) {
 				lexer.Advance(false)
 				if lexer.Lookahead() == '{' {
 					lexer.SetResultSymbol(syms[scssTokColon])

@@ -3,7 +3,7 @@
 package grammarruntime
 
 import (
-	"strings"
+	"bytes"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -60,7 +60,7 @@ func TestXMLScannerCParityReproducers(t *testing.T) {
 func TestXMLScannerCParitySerializeLimit(t *testing.T) {
 	sc := XMLExternalScanner{}
 	p := sc.Create().(*xmlScannerState)
-	p.tags = []string{strings.Repeat("a", 255), strings.Repeat("b", 255), strings.Repeat("c", 255), strings.Repeat("d", 246)}
+	p.tags = [][]byte{bytes.Repeat([]byte("a"), 255), bytes.Repeat([]byte("b"), 255), bytes.Repeat([]byte("c"), 255), bytes.Repeat([]byte("d"), 246)}
 	buf := make([]byte, 1024)
 	n := sc.Serialize(p, buf)
 	// 8 header bytes and three tags of 256 bytes. The fourth tag would end at size 1023 + 1.
@@ -78,12 +78,12 @@ func TestXMLScannerCParityShortState(t *testing.T) {
 	sc := XMLExternalScanner{}
 	p := sc.Create().(*xmlScannerState)
 	sc.Deserialize(p, []byte{1, 0, 0, 0, 2})
-	if len(p.tags) != 2 || p.tags[0] != "" || p.tags[1] != "" {
+	if len(p.tags) != 2 || len(p.tags[0]) != 0 || len(p.tags[1]) != 0 {
 		t.Errorf("tags after a 5-byte state = %q; want two empty tags", p.tags)
 	}
 	// A name that runs past the end reads zero bytes.
 	sc.Deserialize(p, []byte{1, 0, 0, 0, 1, 0, 0, 0, 3})
-	if len(p.tags) != 1 || p.tags[0] != "\x00\x00\x00" {
+	if len(p.tags) != 1 || string(p.tags[0]) != "\x00\x00\x00" {
 		t.Errorf("tags = %q; want one tag of three zero bytes", p.tags)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // Exact port of the pinned tree-sitter-purescript C scanner (C/src/scanner.c and
@@ -85,8 +84,8 @@ type psExactScan struct {
 	indents *[]uint16
 }
 
-func (e *psExactScan) la() int32          { return scanmode.CLookahead(e.lx) }
-func (e *psExactScan) isEOF() bool        { return scanmode.AtEOF(e.lx) }
+func (e *psExactScan) la() int32          { return cLookahead(e.lx) }
+func (e *psExactScan) isEOF() bool        { return e.lx.EOF() }
 func (e *psExactScan) adv()               { e.lx.Advance(false) }
 func (e *psExactScan) skip()              { e.lx.Advance(true) }
 func (e *psExactScan) mark()              { e.lx.MarkEnd() }

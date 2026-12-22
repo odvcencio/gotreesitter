@@ -108,19 +108,7 @@ func (RonExternalScanner) SupportsIncrementalReuse() bool        { return true }
 func (RonExternalScanner) ExternalScannerIsStateless() bool      { return true }
 
 func (sc RonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [ronTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < ronTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, ronTokenCount)
 	syms := sc.symbolTable()
 
 	// String content (inside a "..." string)

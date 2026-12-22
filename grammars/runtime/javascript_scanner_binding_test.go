@@ -3,7 +3,6 @@
 package grammarruntime
 
 import (
-	"slices"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -43,8 +42,8 @@ func TestJavaScriptExternalScannerBindsPositionally(t *testing.T) {
 	if !ok {
 		t.Fatalf("JavaScriptExternalScanner binding type = %T, want JavaScriptExternalScanner", JavaScriptExternalScanner{}.ExternalScannerForLanguage(jsLang))
 	}
-	if got, want := jsScanner.externalToToken, []int{0, 1, 2, 3, 4, 5, 6, 7}; !slices.Equal(got, want) {
-		t.Fatalf("javascript externalToToken = %v, want %v", got, want)
+	if got := jsScanner.externalToToken; got != nil {
+		t.Fatalf("javascript externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	// externalBindingTestLanguage assigns ExternalSymbols[i] = Symbol(i+1), which
 	// deliberately does not match any jsSym* default (129, 130, 131, 132, 78,

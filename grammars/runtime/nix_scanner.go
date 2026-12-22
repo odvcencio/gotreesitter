@@ -125,19 +125,7 @@ func (NixExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (NixExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (s NixExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [nixTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < nixTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, nixTokenCount)
 	syms := s.symbolTable()
 
 	// Error recovery: all valid

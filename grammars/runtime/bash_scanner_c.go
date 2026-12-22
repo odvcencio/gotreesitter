@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // Line-by-line port of the pinned C bash scanner (tree-sitter-bash src/scanner.c).
@@ -36,8 +35,8 @@ type bshC struct {
 	s    *bshState
 }
 
-func (c *bshC) la() int32   { return scanmode.CLookahead(c.lx) }
-func (c *bshC) eof() bool   { return scanmode.AtEOF(c.lx) }
+func (c *bshC) la() int32   { return cLookahead(c.lx) }
+func (c *bshC) eof() bool   { return c.lx.EOF() }
 func (c *bshC) adv()        { c.lx.Advance(false) }
 func (c *bshC) skip()       { c.lx.Advance(true) }
 func (c *bshC) mark()       { c.lx.MarkEnd() }

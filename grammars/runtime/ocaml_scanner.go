@@ -220,34 +220,12 @@ func (s OcamlExternalScanner) symbolTable() *[ocamlTokenCount]gotreesitter.Symbo
 	return &s.symbols
 }
 
-// remapValidSymbols translates the parser's external-index-space validSymbols
-// slice into this scanner's token-index space via externalToToken, matching
-// the pattern used by the other positionally bound scanners in this package
-// (see dart_scanner.go, csharp_scanner.go).
-func (s OcamlExternalScanner) remapValidSymbols(validSymbols []bool, semanticValid *[ocamlTokenCount]bool) []bool {
-	if len(s.externalToToken) == 0 {
-		return validSymbols
-	}
-	*semanticValid = [ocamlTokenCount]bool{}
-	for externalIdx, valid := range validSymbols {
-		if !valid || externalIdx >= len(s.externalToToken) {
-			continue
-		}
-		tokenIdx := s.externalToToken[externalIdx]
-		if tokenIdx >= 0 && tokenIdx < ocamlTokenCount {
-			semanticValid[tokenIdx] = true
-		}
-	}
-	return semanticValid[:]
-}
-
 // cla is lexer->lookahead as C sees it: -1 for a byte that is not valid UTF-8.
-func cla(lexer *gotreesitter.ExternalLexer) int32 { return scanmode.CLookahead(lexer) }
+func cla(lexer *gotreesitter.ExternalLexer) int32 { return cLookahead(lexer) }
 
 func (s OcamlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*ocamlScannerState)
-	var semanticValid [ocamlTokenCount]bool
-	validSymbols = s.remapValidSymbols(validSymbols, &semanticValid)
+	validSymbols = validByToken(validSymbols, s.externalToToken, ocamlTokenCount)
 	symbols := s.symbolTable()
 
 	// common/scanner.h:507-512. The C scanner never calls mark_end, so the token ends at the
@@ -308,7 +286,7 @@ func (s OcamlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	}
 
 	// :583-588 a NUL byte inside the input, not the end of input.
-	if ocamlValid(validSymbols, ocamlTokNull) && lexer.Lookahead() == 0 && !scanmode.AtEOF(lexer) {
+	if ocamlValid(validSymbols, ocamlTokNull) && lexer.Lookahead() == 0 && !lexer.EOF() {
 		lexer.Advance(false)
 		lexer.SetResultSymbol(symbols[ocamlTokNull])
 		return true
@@ -372,7 +350,7 @@ func ocamlScanQuotedString(s *ocamlScannerState, lexer *gotreesitter.ExternalLex
 				return true
 			}
 		case 0:
-			if scanmode.AtEOF(lexer) {
+			if lexer.EOF() {
 				return false
 			}
 			lexer.Advance(false)
@@ -477,7 +455,7 @@ func ocamlScanString(lexer *gotreesitter.ExternalLexer) {
 			lexer.Advance(false)
 			return
 		case 0:
-			if scanmode.AtEOF(lexer) {
+			if lexer.EOF() {
 				return
 			}
 			lexer.Advance(false)
@@ -589,7 +567,7 @@ func ocamlScanCharacter(lexer *gotreesitter.ExternalLexer) int32 {
 		lexer.Advance(false)
 	case 0:
 		// :344-347 only the end of input returns; a NUL byte is skipped.
-		if scanmode.AtEOF(lexer) {
+		if lexer.EOF() {
 			return 0
 		}
 		lexer.Advance(false)
@@ -694,7 +672,7 @@ func ocamlScanComment(s *ocamlScannerState, lexer *gotreesitter.ExternalLexer) b
 			}
 		case 0:
 			// :458-465 only the end of input returns; a NUL byte is skipped.
-			if scanmode.AtEOF(lexer) {
+			if lexer.EOF() {
 				return true
 			}
 			if last != 0 {
@@ -741,7 +719,7 @@ func ocamlScanLineNumberDirective(lexer *gotreesitter.ExternalLexer, resultSymbo
 	lexer.Advance(false)
 
 	for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' &&
-		lexer.Lookahead() != '"' && !scanmode.AtEOF(lexer) {
+		lexer.Lookahead() != '"' && !lexer.EOF() {
 		lexer.Advance(false)
 	}
 
@@ -750,7 +728,7 @@ func ocamlScanLineNumberDirective(lexer *gotreesitter.ExternalLexer, resultSymbo
 	}
 	lexer.Advance(false)
 
-	for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !scanmode.AtEOF(lexer) {
+	for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !lexer.EOF() {
 		lexer.Advance(false)
 	}
 

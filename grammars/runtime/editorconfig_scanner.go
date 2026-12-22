@@ -84,19 +84,7 @@ func (EditorconfigExternalScanner) ExternalScannerIsStateless() bool  { return t
 func (EditorconfigExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (s EditorconfigExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [editorconfigTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < editorconfigTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, editorconfigTokenCount)
 	symbols := s.symbolTable()
 
 	eofValid := editorconfigValid(validSymbols, editorconfigTokEndOfFile)
@@ -108,7 +96,7 @@ func (s EditorconfigExternalScanner) Scan(payload any, lexer *gotreesitter.Exter
 	}
 
 	// C tests lexer->eof, so a NUL byte inside the input is not the end (src/scanner.c:49).
-	if eofValid && scanmode.AtEOF(lexer) {
+	if eofValid && lexer.EOF() {
 		lexer.Advance(false)
 		lexer.MarkEnd()
 		lexer.SetResultSymbol(symbols[editorconfigTokEndOfFile])

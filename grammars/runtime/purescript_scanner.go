@@ -186,19 +186,7 @@ func (PurescriptExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 func (sc PurescriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [psTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < psTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, psTokenCount)
 	s := payload.(*psScannerState)
 	return psScanExact(&s.indents, lexer, validSymbols, sc.symbolTable())
 }

@@ -126,7 +126,7 @@ func (s *phpState) CheckpointIncomplete() bool {
 // phpLA is lexer->lookahead as C sees it: 0 at the end or for a NUL byte, and -1 for a
 // byte that is not valid UTF-8.
 func phpLA(lexer *gotreesitter.ExternalLexer) rune {
-	return rune(scanmode.CLookahead(lexer))
+	return rune(cLookahead(lexer))
 }
 
 // PhpExternalScanner handles heredocs, encapsed strings, auto-semicolons, and
@@ -256,19 +256,7 @@ func (PhpExternalScanner) Deserialize(payload any, buf []byte) {
 func (s PhpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*phpState)
 
-	if len(s.externalToToken) > 0 {
-		var semanticValid [phpTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < phpTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, phpTokenCount)
 	syms := s.symbolTable()
 
 	isValid := func(idx int) bool {
@@ -341,7 +329,7 @@ func (s PhpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 		return false
 	}
 
-	if isValid(phpTokEOF) && scanmode.AtEOF(lexer) { // common/scanner.h:477
+	if isValid(phpTokEOF) && lexer.EOF() { // common/scanner.h:477
 		lexer.SetResultSymbol(syms[phpTokEOF])
 		return true
 	}
@@ -488,7 +476,7 @@ func phpScanNowdoc(s *phpState, lexer *gotreesitter.ExternalLexer) bool {
 		case '\n', '\r':
 			return hasContent
 		default:
-			if scanmode.AtEOF(lexer) { // common/scanner.h:238
+			if lexer.EOF() { // common/scanner.h:238
 				return false
 			}
 			lexer.Advance(false)
@@ -595,7 +583,7 @@ func phpScanEncapsed(s *phpState, lexer *gotreesitter.ExternalLexer, isAfterVari
 				return hasContent
 			}
 		default:
-			if scanmode.AtEOF(lexer) { // common/scanner.h:372
+			if lexer.EOF() { // common/scanner.h:372
 				return false
 			}
 			lexer.Advance(false)

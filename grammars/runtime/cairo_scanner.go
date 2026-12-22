@@ -168,19 +168,7 @@ func (CairoExternalScanner) Deserialize(payload any, buf []byte) {
 func (sc CairoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*cairoState)
 
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [cairoTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < cairoTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, cairoTokenCount)
 	syms := sc.symbolTable()
 
 	if cairoValid(validSymbols, cairoTokFailure) {
@@ -221,7 +209,7 @@ func (sc CairoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 
 		// Skip leading whitespace, count it (C/src/scanner.c:79-100)
 		var wsCount uint32
-		for !scanmode.AtEOF(lexer) {
+		for !lexer.EOF() {
 			if lexer.Lookahead() == '\n' {
 				lexer.Advance(false)
 				lexer.MarkEnd()
@@ -248,7 +236,7 @@ func (sc CairoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 
 		// Scan content of line (C/src/scanner.c:102-202)
 		contentLen := uint32(0)
-		for !scanmode.AtEOF(lexer) {
+		for !lexer.EOF() {
 			switch lexer.Lookahead() {
 			case '\'', '"':
 				chr := lexer.Lookahead()
@@ -333,7 +321,7 @@ func (sc CairoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 					continue
 				}
 				s.context = cairoCtxPythonComment
-				for lexer.Lookahead() != '\n' && !scanmode.AtEOF(lexer) {
+				for lexer.Lookahead() != '\n' && !lexer.EOF() {
 					lexer.Advance(false)
 					contentLen++
 				}

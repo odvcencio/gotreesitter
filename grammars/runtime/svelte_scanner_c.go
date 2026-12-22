@@ -4,7 +4,6 @@ package grammarruntime
 
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // Line-by-line port of the pinned C svelte scanner (tree-sitter-svelte
@@ -18,10 +17,11 @@ type svelteC struct {
 	vs   []bool
 	syms *[svelteTokenCount]gotreesitter.Symbol
 	tags *[]htmlCTag
+	name htmlCNameBuffer // the name that scanTagName returned last
 }
 
-func (c *svelteC) la() int32   { return scanmode.CLookahead(c.lx) }
-func (c *svelteC) eof() bool   { return scanmode.AtEOF(c.lx) }
+func (c *svelteC) la() int32   { return cLookahead(c.lx) }
+func (c *svelteC) eof() bool   { return c.lx.EOF() }
 func (c *svelteC) adv()        { c.lx.Advance(false) }
 func (c *svelteC) skip()       { c.lx.Advance(true) }
 func (c *svelteC) mark()       { c.lx.MarkEnd() }
@@ -66,7 +66,7 @@ func svelteCTagForName(name []byte) htmlCTag {
 // scanTagName is scan_tag_name (scanner.c:107-135): the case is kept, and '.' is a name
 // character.
 func (c *svelteC) scanTagName() []byte {
-	var name []byte
+	name := c.name[:0]
 	for cIsAlnum(rune(c.la())) || c.la() == '-' || c.la() == ':' || c.la() == '.' {
 		name = append(name, byte(c.la()))
 		c.adv()
@@ -431,7 +431,7 @@ func (c *svelteC) scanStartTagName() bool {
 		return false
 	}
 	tag := svelteCTagForName(name)
-	*c.tags = append(*c.tags, tag)
+	*c.tags = htmlCPush(*c.tags, tag)
 	switch tag.typ {
 	case htmlCScript:
 		c.res(svelteTokScriptStartTagName)

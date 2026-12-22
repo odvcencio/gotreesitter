@@ -166,25 +166,13 @@ func (AstroExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (AstroExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*astroState)
-	s.exactTags = astroDeserializeExact(buf)
+	s.exactTags = astroDeserializeExact(s.exactTags, buf)
 }
 
 func (s AstroExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*astroState)
 
-	if len(s.externalToToken) > 0 {
-		var semanticValid [astroTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < astroTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, astroTokenCount)
 	return astroScanExact(&state.exactTags, lexer, validSymbols, s.symbolTable())
 }
 

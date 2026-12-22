@@ -119,19 +119,7 @@ func (GleamExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (GleamExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (sc GleamExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [gleamTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < gleamTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, gleamTokenCount)
 	syms := sc.symbolTable()
 
 	if gleamValid(validSymbols, gleamTokQuotedContent) {

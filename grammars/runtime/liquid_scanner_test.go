@@ -27,8 +27,8 @@ func TestLiquidExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 	if !ok {
 		t.Fatalf("LiquidExternalScanner binding type = %T, want LiquidExternalScanner", bound)
 	}
-	if got, want := scanner.externalToToken, []int{0, 1, 2, 3, 4, 5}; !slices.Equal(got, want) {
-		t.Fatalf("liquid externalToToken = %v, want %v", got, want)
+	if got := scanner.externalToToken; got != nil {
+		t.Fatalf("liquid externalToToken = %v, want nil (every external is the token of the same index)", got)
 	}
 	// External index 1 carries the name _inline_comment_content here, and
 	// token 0 (liquidTokInlineCommentContent) must still bind to external

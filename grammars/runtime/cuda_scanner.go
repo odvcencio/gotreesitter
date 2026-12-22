@@ -122,19 +122,7 @@ func (CudaExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 func (s CudaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [cudaTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < cudaTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, cudaTokenCount)
 	syms := s.symbolTable()
 	return rawStringScanPinnedC(&payload.(*cudaState).rawStringState, lexer, validSymbols,
 		cudaTokRawStringDelimiter, cudaTokRawStringContent,

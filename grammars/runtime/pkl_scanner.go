@@ -329,7 +329,7 @@ func pklParseMlxStringChars(lexer *gotreesitter.ExternalLexer, numPounds int, sy
 func pklParseContextualOp(lexer *gotreesitter.ExternalLexer, validSymbols []bool, syms *[pklTokenCount]gotreesitter.Symbol) bool {
 	// C tests lexer->eof, which reads no character; a NUL byte is not the end
 	// (src/scanner.c:190-192).
-	if scanmode.AtEOF(lexer) {
+	if lexer.EOF() {
 		return false
 	}
 	for {

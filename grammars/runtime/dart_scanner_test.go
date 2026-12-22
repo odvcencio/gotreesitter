@@ -33,8 +33,7 @@ func TestDartExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 	}
 
 	validExternal := []bool{false, false, false, true, false}
-	var semanticValid [dartTokenCount]bool
-	validSemantic := scanner.remapValidSymbols(validExternal, &semanticValid)
+	validSemantic := validByToken(validExternal, scanner.externalToToken, dartTokenCount)
 	if !validSemantic[dartTokTemplateCharsSingleSingle] {
 		t.Fatalf("external index 3 did not become valid semantic token 3: %v", validSemantic)
 	}

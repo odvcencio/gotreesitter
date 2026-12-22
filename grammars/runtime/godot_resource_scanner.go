@@ -114,19 +114,7 @@ func (GodotResourceExternalScanner) ExternalScannerIsStateless() bool      { ret
 // terminate (the quote follows a backslash) — upstream does not treat `\\`
 // as a completed escape pair. Parity requires reproducing that exactly.
 func (sc GodotResourceExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [godotResourceTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < godotResourceTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, godotResourceTokenCount)
 	syms := sc.symbolTable()
 
 	if !godotResourceValid(validSymbols, godotResourceTokString) {

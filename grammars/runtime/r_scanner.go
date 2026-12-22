@@ -275,19 +275,7 @@ func (RExternalScanner) Deserialize(payload any, buf []byte) {
 
 func (s RExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*rScannerState)
-	if len(s.externalToToken) > 0 {
-		var semanticValid [rTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < rTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, rTokenCount)
 	return rScan(state, lexer, validSymbols, s.symbolTable())
 }
 
@@ -447,7 +435,7 @@ func rScanElse(lexer *gotreesitter.ExternalLexer, syms *[rTokenCount]gotreesitte
 	lexer.Advance(false)
 
 	// Check that this 'else' isn't part of a larger identifier, like 'else_idx'.
-	if rIsIdentifierContinuation(rune(scanmode.CLookahead(lexer))) {
+	if rIsIdentifierContinuation(rune(cLookahead(lexer))) {
 		return false
 	}
 
@@ -503,7 +491,7 @@ func rScanRawStringOpen(lexer *gotreesitter.ExternalLexer, s *rScannerState, sym
 	// C/src/scanner.c:536 narrows the lookahead to char, so only the low
 	// byte is compared (the prefix check above stays on the full rune, as
 	// the caller already checked it).
-	closingQuote := byte(scanmode.CLookahead(lexer))
+	closingQuote := byte(cLookahead(lexer))
 	if closingQuote != '"' && closingQuote != '\'' {
 		return false
 	}
@@ -522,7 +510,7 @@ func rScanRawStringOpen(lexer *gotreesitter.ExternalLexer, s *rScannerState, sym
 	// Check for opening bracket and determine the matching closing bracket.
 	// C/src/scanner.c:555 narrows the lookahead to char, so only the low
 	// byte is compared and stored.
-	openingBracket := byte(scanmode.CLookahead(lexer))
+	openingBracket := byte(cLookahead(lexer))
 	var closingBracket byte
 	switch openingBracket {
 	case '(':
@@ -565,7 +553,7 @@ func rScanRawStringContentOrClose(lexer *gotreesitter.ExternalLexer, s *rScanner
 
 	anyContent := false
 
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		if lexer.Lookahead() != closingBracket {
 			// Consume an arbitrary string part.
 			lexer.Advance(false)

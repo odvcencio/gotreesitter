@@ -2,7 +2,6 @@ package pythonruntime
 
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 	"slices"
 )
 
@@ -337,13 +336,13 @@ func (p PythonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 			if lexer.Lookahead() == '\r' {
 				lexer.Advance(true)
 			}
-			if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 && scanmode.AtEOF(lexer) {
+			if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 && lexer.EOF() {
 				lexer.Advance(true)
 			} else {
 				return false
 			}
 		case 0:
-			if !scanmode.AtEOF(lexer) {
+			if !lexer.EOF() {
 				goto afterIndentLoop // a NUL byte is not the end of the input (lexer->eof)
 			}
 			indentLength = 0

@@ -108,19 +108,7 @@ func (PowershellExternalScanner) PreservesStateOnScanFailure() bool { return tru
 // first because the statement terminator consumes nothing and would otherwise
 // win over a `--`.
 func (s PowershellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [powershellTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < powershellTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, powershellTokenCount)
 	if s.scanBareDashes(lexer, validSymbols) {
 		return true
 	}

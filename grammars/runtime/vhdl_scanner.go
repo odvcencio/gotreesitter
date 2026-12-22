@@ -1316,19 +1316,7 @@ func (VhdlExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 func (sc VhdlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [vhdlTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < vhdlTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, vhdlTokenCount)
 	return vhdlScanPinnedC(payload.(*vhdlScannerState), lexer, validSymbols, sc.symbolTable())
 }
 

@@ -255,7 +255,7 @@ func luaScanCommentContent(s *luaScannerState, lexer *gotreesitter.ExternalLexer
 	}
 
 	for lexer.Lookahead() != 0 {
-		if scanmode.CLookahead(lexer) == int32(int8(s.endingChar)) {
+		if cLookahead(lexer) == int32(int8(s.endingChar)) {
 			s.reset()
 			lexer.SetResultSymbol(blockCommentContentSym)
 			return true
@@ -271,19 +271,7 @@ func (s LuaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 		return false
 	}
 
-	if len(s.externalToToken) > 0 {
-		var semanticValid [luaTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < luaTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, luaTokenCount)
 	syms := s.symbolTable()
 
 	if luaValidSym(validSymbols, luaTokBlockStringEnd) && luaScanBlockEnd(state, lexer) {

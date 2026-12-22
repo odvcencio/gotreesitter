@@ -113,19 +113,7 @@ func (GnExternalScanner) PreservesStateOnScanFailure() bool { return true }
 // Scan is a line-faithful port of the pinned upstream src/scanner.c
 // (tree-sitter-grammars/tree-sitter-gn @ bc06955b).
 func (sc GnExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [gnTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < gnTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, gnTokenCount)
 	syms := sc.symbolTable()
 
 	if !gnValid(validSymbols, gnTokStringContent) {

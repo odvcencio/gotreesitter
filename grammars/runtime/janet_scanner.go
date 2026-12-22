@@ -148,7 +148,7 @@ func (sc JanetExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 	// C tests lexer->eof, not the lookahead: a NUL byte is an ordinary character
 	// (src/scanner.c:75-77). The first non-backtick character is consumed
 	// (src/scanner.c:83-86).
-	if scanmode.AtEOF(lexer) {
+	if lexer.EOF() {
 		return false
 	}
 	lexer.Advance(false)
@@ -156,7 +156,7 @@ func (sc JanetExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 	// Now look for nBackticks consecutive backticks
 	cbt := uint32(0)
 	for {
-		if scanmode.AtEOF(lexer) { // src/scanner.c:96-98
+		if lexer.EOF() { // src/scanner.c:96-98
 			return false
 		}
 		if lexer.Lookahead() == '`' {

@@ -165,7 +165,7 @@ func (SvelteExternalScanner) Serialize(payload any, buf []byte) int {
 
 func (SvelteExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*svelteState)
-	s.ctags = htmlDeserializeC(buf)
+	s.ctags = htmlDeserializeC(s.ctags, buf)
 }
 
 // SupportsIncrementalReuse certifies the scanner's state for changed edits: the saved state is
@@ -191,18 +191,6 @@ func (SvelteExternalScanner) PreservesStateOnScanFailure() bool { return true }
 func (s SvelteExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*svelteState)
 
-	if len(s.externalToToken) > 0 {
-		var semanticValid [svelteTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < svelteTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, svelteTokenCount)
 	return svelteScanC(&state.ctags, lexer, validSymbols, s.symbolTable())
 }

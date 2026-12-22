@@ -41,9 +41,11 @@ func bindExternalScannerSpec(lang *gotreesitter.Language, spec ExternalScannerSp
 // made positionally and a drift event is recorded (see noteExternalBindingDrift)
 // so a genuine spec/grammar ordering skew is observable instead of silent.
 //
-// The returned slice maps external index -> scanner token index (or -1 when an
-// external has no corresponding scanner token). setSymbol(tokenIdx, sym) records
-// the concrete Language Symbol for each bound scanner token.
+// The result is nil when the Language has as many externals as the scanner has
+// tokens: external i is token i. Otherwise it maps external index -> scanner token
+// index (or -1 when an external has no corresponding scanner token); validByToken
+// applies it. setSymbol(tokenIdx, sym) records the concrete Language Symbol for
+// each bound scanner token.
 func bindExternalScannerSymbolNames(lang *gotreesitter.Language, names []string, setSymbol func(int, gotreesitter.Symbol)) []int {
 	if lang == nil {
 		return nil
@@ -73,15 +75,16 @@ func bindExternalScannerSymbolNames(lang *gotreesitter.Language, names []string,
 		}
 	}
 
+	if len(names) == len(externalToToken) {
+		return nil
+	}
+
 	// Length mismatch preserves the historical structure: externalToToken has one
 	// slot per Language external. When the spec declares more tokens than the
 	// Language exposes externals, the surplus scanner tokens keep their default
 	// symbols (setSymbol is never called for them). When the Language exposes more
 	// externals than the spec declares, the surplus externals stay -1 (no token).
-	if len(names) != len(externalToToken) {
-		noteExternalBindingLengthMismatch(len(names), len(externalToToken), bindCount)
-	}
-
+	noteExternalBindingLengthMismatch(len(names), len(externalToToken), bindCount)
 	return externalToToken
 }
 

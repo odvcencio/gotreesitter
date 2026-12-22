@@ -163,19 +163,7 @@ func (StarlarkExternalScanner) ExternalScannerLengthNeutralASCIIClass(b byte) ui
 }
 
 func (sc StarlarkExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [slTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < slTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, slTokenCount)
 	syms := sc.symbolTable()
 
 	s := payload.(*pythonScannerState)
@@ -342,13 +330,13 @@ func (sc StarlarkExternalScanner) Scan(payload any, lexer *gotreesitter.External
 			if lexer.Lookahead() == '\r' {
 				lexer.Advance(true)
 			}
-			if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 && scanmode.AtEOF(lexer) {
+			if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 && lexer.EOF() {
 				lexer.Advance(true)
 			} else {
 				return false
 			}
 		case 0:
-			if !scanmode.AtEOF(lexer) {
+			if !lexer.EOF() {
 				goto slAfterIndentLoop // a NUL byte is not the end of the input (lexer->eof)
 			}
 			indentLength = 0

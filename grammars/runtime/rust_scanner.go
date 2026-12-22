@@ -132,23 +132,6 @@ func (s RustExternalScanner) symbolTable() *[rustTokenCount]gotreesitter.Symbol 
 	return &s.symbols
 }
 
-func (s RustExternalScanner) remapValidSymbols(validSymbols []bool, semanticValid *[rustTokenCount]bool) []bool {
-	if len(s.externalToToken) == 0 {
-		return validSymbols
-	}
-	*semanticValid = [rustTokenCount]bool{}
-	for externalIdx, valid := range validSymbols {
-		if !valid || externalIdx >= len(s.externalToToken) {
-			continue
-		}
-		tokenIdx := s.externalToToken[externalIdx]
-		if tokenIdx >= 0 && tokenIdx < rustTokenCount {
-			semanticValid[tokenIdx] = true
-		}
-	}
-	return semanticValid[:]
-}
-
 func (RustExternalScanner) Create() any {
 	return &rustScannerState{}
 }

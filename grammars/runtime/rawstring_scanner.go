@@ -4,7 +4,6 @@ package grammarruntime
 
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // rawStringState stores the delimiter for C++ R"delimiter(...)delimiter" raw strings.
@@ -91,7 +90,7 @@ func rawStringScanPinnedC(s *rawStringState, lexer *gotreesitter.ExternalLexer, 
 func rawStringScanDelimiterPinnedC(s *rawStringState, lexer *gotreesitter.ExternalLexer) bool {
 	if len(s.delimiter) > 0 { // C/src/scanner.c:27
 		for _, d := range s.delimiter {
-			if scanmode.CLookahead(lexer) != int32(d) { // C/src/scanner.c:32
+			if cLookahead(lexer) != int32(d) { // C/src/scanner.c:32
 				return false
 			}
 			lexer.Advance(false)
@@ -100,8 +99,8 @@ func rawStringScanDelimiterPinnedC(s *rawStringState, lexer *gotreesitter.Extern
 		return true
 	}
 	for { // C/src/scanner.c:43
-		la := scanmode.CLookahead(lexer)
-		if len(s.delimiter) >= maxRawStringDelimiterLen || scanmode.AtEOF(lexer) || la == '\\' || rawStringIsSpacePinnedC(la) { // C/src/scanner.c:44-45
+		la := cLookahead(lexer)
+		if len(s.delimiter) >= maxRawStringDelimiterLen || lexer.EOF() || la == '\\' || rawStringIsSpacePinnedC(la) { // C/src/scanner.c:44-45
 			return false
 		}
 		if la == '(' { // C/src/scanner.c:48
@@ -117,11 +116,11 @@ func rawStringScanDelimiterPinnedC(s *rawStringState, lexer *gotreesitter.Extern
 func rawStringScanContentPinnedC(s *rawStringState, lexer *gotreesitter.ExternalLexer) bool {
 	idx := -1
 	for { // C/src/scanner.c:62
-		if scanmode.AtEOF(lexer) { // C/src/scanner.c:66
+		if lexer.EOF() { // C/src/scanner.c:66
 			lexer.MarkEnd()
 			return true
 		}
-		la := scanmode.CLookahead(lexer)
+		la := cLookahead(lexer)
 		if idx >= 0 { // C/src/scanner.c:71
 			if idx == len(s.delimiter) { // C/src/scanner.c:72
 				if la == '"' { // C/src/scanner.c:73

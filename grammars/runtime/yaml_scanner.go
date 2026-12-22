@@ -519,9 +519,8 @@ type YamlExternalScanner struct {
 // yamlExternalScannerBinding is immutable after language binding. Value
 // receivers share this table; all per-parse state remains in yamlPayload.
 type yamlExternalScannerBinding struct {
-	symbols          [yTokCount]gotreesitter.Symbol
-	externalToToken  []int
-	identityValidity bool
+	symbols         [yTokCount]gotreesitter.Symbol
+	externalToToken []int
 }
 
 // ExternalScannerForLanguage binds the scanner's token slots to the loaded
@@ -535,49 +534,11 @@ func (YamlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Languag
 	binding.externalToToken = bindExternalScannerSpec(lang, yamlExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		binding.symbols[tokenIdx] = sym
 	})
-	binding.prepare()
 	s := YamlExternalScanner{binding: binding}
 	// The binding is immutable; per-parse state lives in Create's payload.
 	// Give it a stable instance identity so owned lexer snapshots do not copy
 	// or fingerprint the entire symbol mapping on each validation.
 	return &s
-}
-
-// prepare finishes the immutable binding before it becomes visible to any
-// scanner. A direct validity mask is sound only for a complete identity map.
-func (b *yamlExternalScannerBinding) prepare() {
-	if b.symbols == ([yTokCount]gotreesitter.Symbol{}) {
-		b.symbols = yamlDefaultSymTable
-	}
-	b.identityValidity = len(b.externalToToken) == yTokCount
-	for index, token := range b.externalToToken {
-		if index != token {
-			b.identityValidity = false
-			break
-		}
-	}
-}
-
-// semanticValidity keeps the public valid-symbol slice read-only. Nonidentity
-// mappings and every unusual mask length retain the general mapping semantics.
-func (s YamlExternalScanner) semanticValidity(valid []bool, scratch *[yTokCount]bool) []bool {
-	if s.binding == nil || len(s.binding.externalToToken) == 0 {
-		return valid
-	}
-	if s.binding.identityValidity && len(valid) == yTokCount {
-		return valid
-	}
-	clear(scratch[:])
-	for external, enabled := range valid {
-		if !enabled || external >= len(s.binding.externalToToken) {
-			continue
-		}
-		token := s.binding.externalToToken[external]
-		if token >= 0 && token < yTokCount {
-			scratch[token] = true
-		}
-	}
-	return scratch[:]
 }
 
 func (s YamlExternalScanner) symbolTable() *[yTokCount]gotreesitter.Symbol {
@@ -676,8 +637,7 @@ func (YamlExternalScanner) Deserialize(payload any, buf []byte) {
 func (s YamlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	p := payload.(*yamlPayload)
 
-	var semanticValid [yTokCount]bool
-	validSymbols = s.semanticValidity(validSymbols, &semanticValid)
+	validSymbols = validByToken(validSymbols, s.externalToToken(), yTokCount)
 
 	syms := s.symbolTable()
 
@@ -784,7 +744,7 @@ func (e *yamlEnv) lka() int32 {
 	if !e.lookaheadValid {
 		// The pinned C lexer leaves TS_DECODE_ERROR in lookahead
 		// for malformed UTF-8 (src/lexer.c:133-143).
-		e.lookahead = scanmode.CLookahead(e.lexer)
+		e.lookahead = cLookahead(e.lexer)
 		e.lookaheadValid = true
 	}
 	return e.lookahead

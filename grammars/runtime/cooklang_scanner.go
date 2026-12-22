@@ -103,19 +103,7 @@ func (CooklangExternalScanner) Serialize(payload any, buf []byte) int { return 0
 func (CooklangExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 func (s CooklangExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [cooklangTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < cooklangTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, cooklangTokenCount)
 	syms := s.symbolTable()
 
 	if !cooklangValid(validSymbols, cooklangTokNewline) {

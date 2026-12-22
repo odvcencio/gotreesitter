@@ -491,7 +491,7 @@ func hsTokenEnd(c rune) bool {
 
 // isEof ports C lexer->eof (scanner.c:628). It tells the end of input from a NUL byte.
 func (env *hsEnv) isEof() bool {
-	return scanmode.AtEOF(env.lexer)
+	return env.lexer.EOF()
 }
 
 func (env *hsEnv) notEof() bool {
@@ -500,7 +500,7 @@ func (env *hsEnv) notEof() bool {
 
 // peek is C's lexer->lookahead (scanner.c:71): -1 (TS_DECODE_ERROR) for a byte that is not valid UTF-8.
 func (env *hsEnv) peek() rune {
-	return rune(scanmode.CLookahead(env.lexer))
+	return rune(cLookahead(env.lexer))
 }
 
 func (env *hsEnv) column() uint32 {
@@ -2438,19 +2438,7 @@ func (s HaskellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLe
 	// Reset transient lookahead state for each scan run.
 	state.lookahead.contents = state.lookahead.contents[:0]
 	state.lookahead.offset = 0
-	if len(s.externalToToken) > 0 {
-		var semanticValid [hsTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < hsTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, hsTokenCount)
 	env := hsEnvNew(lexer, validSymbols, state, s.symbolTable())
 	return env.scan()
 }

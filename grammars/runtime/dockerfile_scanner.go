@@ -226,19 +226,7 @@ func (DockerfileExternalScanner) Deserialize(payload any, buf []byte) {
 func (sc DockerfileExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*dockerfileScannerState)
 
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [dockerfileTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < dockerfileTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, dockerfileTokenCount)
 	syms := sc.symbolTable()
 
 	// Error sentinel dispatches based on current state.
@@ -313,7 +301,7 @@ func dockerfileScanMarker(s *dockerfileScannerState, lexer *gotreesitter.Externa
 			}
 		}
 		if !overflow {
-			delim = append(delim, byte(scanmode.CLookahead(lexer)))
+			delim = append(delim, byte(cLookahead(lexer)))
 		}
 		lexer.Advance(false)
 		if len(delim) >= 510 {
@@ -355,7 +343,7 @@ func dockerfileScanContent(s *dockerfileScannerState, lexer *gotreesitter.Extern
 	if dockerfileValid(validSymbols, dockerfileTokEnd) {
 		delim := s.heredocs[0]
 		i := 1
-		for i < len(delim) && lexer.Lookahead() != 0 && scanmode.CLookahead(lexer) == int32(int8(delim[i])) {
+		for i < len(delim) && lexer.Lookahead() != 0 && cLookahead(lexer) == int32(int8(delim[i])) {
 			lexer.Advance(false)
 			i++
 		}
@@ -377,7 +365,7 @@ func dockerfileScanContent(s *dockerfileScannerState, lexer *gotreesitter.Extern
 	for {
 		switch lexer.Lookahead() {
 		case 0:
-			if scanmode.AtEOF(lexer) {
+			if lexer.EOF() {
 				s.inHeredoc = false
 				return true
 			}

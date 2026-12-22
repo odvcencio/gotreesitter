@@ -228,11 +228,11 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 			scanner: XMLExternalScanner{},
 			normal: func(p any) {
 				s := p.(*xmlScannerState)
-				s.tags = []string{"root", "child"}
+				s.tags = [][]byte{[]byte("root"), []byte("child")}
 			},
 			overflow: func(p any) {
 				s := p.(*xmlScannerState)
-				s.tags = []string{strings.Repeat("x", 256)}
+				s.tags = [][]byte{make([]byte, 256)}
 			},
 			wantLength: 264,
 		},

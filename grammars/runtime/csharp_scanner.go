@@ -209,19 +209,7 @@ func (CSharpExternalScanner) Deserialize(payload any, buf []byte) {
 
 func (s CSharpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*csState)
-	if len(s.externalToToken) > 0 {
-		var semanticValid [csTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < csTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, csTokenCount)
 	return csScan(state, lexer, validSymbols, s.symbolTable())
 }
 

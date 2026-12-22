@@ -125,19 +125,7 @@ func (CueExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (CueExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (s CueExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [cueTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < cueTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, cueTokenCount)
 	syms := s.symbolTable()
 
 	if cueValid(validSymbols, cueTokMultiStrContent) {
@@ -191,7 +179,7 @@ func cueScanMultiline(lexer *gotreesitter.ExternalLexer, delim rune, sym gotrees
 			}
 			lexer.Advance(false)
 			hasContent = true
-		case ch == 0 && scanmode.AtEOF(lexer):
+		case ch == 0 && lexer.EOF():
 			return false
 		default:
 			lexer.Advance(false)
@@ -233,7 +221,7 @@ func cueScanRawMultiline(lexer *gotreesitter.ExternalLexer, delim rune, sym gotr
 				}
 			}
 			hasContent = true
-		case ch == 0 && scanmode.AtEOF(lexer):
+		case ch == 0 && lexer.EOF():
 			return false
 		default:
 			lexer.Advance(false)
@@ -269,7 +257,7 @@ func cueScanRaw(lexer *gotreesitter.ExternalLexer, delim rune, sym gotreesitter.
 				lexer.Advance(false)
 			}
 			hasContent = true
-		case ch == 0 && scanmode.AtEOF(lexer):
+		case ch == 0 && lexer.EOF():
 			return false
 		default:
 			lexer.Advance(false)

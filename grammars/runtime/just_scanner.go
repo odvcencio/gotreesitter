@@ -162,19 +162,7 @@ func (JustExternalScanner) Deserialize(payload any, buf []byte) {
 func (sc JustExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*justState)
 
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [justTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < justTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, justTokenCount)
 
 	return justScanC(s, lexer, validSymbols, sc.symbolTable())
 }
@@ -207,7 +195,7 @@ func justIsSpaceC(ch int32) bool {
 
 // justScanC ports tree_sitter_just_external_scanner_scan (C/src/scanner.c:162-317).
 func justScanC(s *justState, lexer *gotreesitter.ExternalLexer, validSymbols []bool, syms *[justTokenCount]gotreesitter.Symbol) bool {
-	if scanmode.AtEOF(lexer) { // :166-168
+	if lexer.EOF() { // :166-168
 		return justHandleEof(lexer, s, validSymbols, syms)
 	}
 
@@ -220,7 +208,7 @@ func justScanC(s *justState, lexer *gotreesitter.ExternalLexer, validSymbols []b
 		}
 
 		eolFound := false
-		for justIsSpaceC(scanmode.CLookahead(lexer)) {
+		for justIsSpaceC(cLookahead(lexer)) {
 			if lexer.Lookahead() == '\n' {
 				lexer.Advance(true)
 				eolFound = true
@@ -237,7 +225,7 @@ func justScanC(s *justState, lexer *gotreesitter.ExternalLexer, validSymbols []b
 
 	// INDENT / DEDENT (:194-229).
 	if justValid(validSymbols, justTokIndent) || justValid(validSymbols, justTokDedent) {
-		for !scanmode.AtEOF(lexer) && justIsSpaceC(scanmode.CLookahead(lexer)) {
+		for !lexer.EOF() && justIsSpaceC(cLookahead(lexer)) {
 			switch lexer.Lookahead() {
 			case '\n':
 				if justValid(validSymbols, justTokIndent) {
@@ -251,7 +239,7 @@ func justScanC(s *justState, lexer *gotreesitter.ExternalLexer, validSymbols []b
 			}
 		}
 
-		if scanmode.AtEOF(lexer) {
+		if lexer.EOF() {
 			return justHandleEof(lexer, s, validSymbols, syms)
 		}
 
@@ -277,18 +265,18 @@ func justScanC(s *justState, lexer *gotreesitter.ExternalLexer, validSymbols []b
 
 		advancedOnce := false
 
-		for lexer.Lookahead() == '{' && s.advanceBraceCount > 0 && !scanmode.AtEOF(lexer) {
+		for lexer.Lookahead() == '{' && s.advanceBraceCount > 0 && !lexer.EOF() {
 			s.advanceBraceCount--
 			lexer.Advance(false)
 			advancedOnce = true
 		}
 
 		for {
-			if scanmode.AtEOF(lexer) {
+			if lexer.EOF() {
 				return justHandleEof(lexer, s, validSymbols, syms)
 			}
 
-			for !scanmode.AtEOF(lexer) && lexer.Lookahead() != '\n' && lexer.Lookahead() != '{' {
+			for !lexer.EOF() && lexer.Lookahead() != '\n' && lexer.Lookahead() != '{' {
 				if lexer.Lookahead() == '#' && !advancedOnce {
 					lexer.Advance(false)
 					if lexer.Lookahead() == '!' {
@@ -299,13 +287,13 @@ func justScanC(s *justState, lexer *gotreesitter.ExternalLexer, validSymbols []b
 				advancedOnce = true
 			}
 
-			if lexer.Lookahead() == '\n' || scanmode.AtEOF(lexer) {
+			if lexer.Lookahead() == '\n' || lexer.EOF() {
 				lexer.MarkEnd()
 				lexer.SetResultSymbol(syms[justTokText])
 				if advancedOnce {
 					return true
 				}
-				if scanmode.AtEOF(lexer) {
+				if lexer.EOF() {
 					return justHandleEof(lexer, s, validSymbols, syms)
 				}
 				lexer.Advance(false)
@@ -313,7 +301,7 @@ func justScanC(s *justState, lexer *gotreesitter.ExternalLexer, validSymbols []b
 				lexer.MarkEnd()
 				lexer.Advance(false)
 
-				if scanmode.AtEOF(lexer) || lexer.Lookahead() == '\n' {
+				if lexer.EOF() || lexer.Lookahead() == '\n' {
 					lexer.MarkEnd()
 					lexer.SetResultSymbol(syms[justTokText])
 					return advancedOnce
@@ -327,7 +315,7 @@ func justScanC(s *justState, lexer *gotreesitter.ExternalLexer, validSymbols []b
 						lexer.Advance(false)
 					}
 
-					for !scanmode.AtEOF(lexer) && lexer.Lookahead() != '\n' {
+					for !lexer.EOF() && lexer.Lookahead() != '\n' {
 						lexer.Advance(false)
 						if lexer.Lookahead() == '}' {
 							lexer.Advance(false)

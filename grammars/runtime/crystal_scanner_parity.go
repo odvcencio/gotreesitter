@@ -4,7 +4,6 @@ package grammarruntime
 
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // Exact port of the pinned tree-sitter-crystal C scanner (C/src/scanner.c and
@@ -270,8 +269,8 @@ type cryExactScan struct {
 	resSym int
 }
 
-func (e *cryExactScan) la() int32          { return scanmode.CLookahead(e.lx) }
-func (e *cryExactScan) eof() bool          { return scanmode.AtEOF(e.lx) }
+func (e *cryExactScan) la() int32          { return cLookahead(e.lx) }
+func (e *cryExactScan) eof() bool          { return e.lx.EOF() }
 func (e *cryExactScan) adv()               { e.lx.Advance(false) }
 func (e *cryExactScan) skip()              { e.st.hasLeadingWhitespace = true; e.lx.Advance(true) }
 func (e *cryExactScan) mark()              { e.lx.MarkEnd() }

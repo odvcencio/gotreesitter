@@ -103,19 +103,7 @@ func (TablegenExternalScanner) ExternalScannerIsStateless() bool  { return true 
 func (TablegenExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (sc TablegenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [tablegenTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < tablegenTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, tablegenTokenCount)
 	syms := sc.symbolTable()
 
 	if !tablegenValid(validSymbols, tablegenTokMultilineComment) {

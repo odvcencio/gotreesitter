@@ -130,23 +130,11 @@ func (PropertiesExternalScanner) Deserialize(payload any, buf []byte) {
 // Scan mirrors tree-sitter-properties src/scanner.c:13-16:
 // reached_eof = !reached_eof && valid_symbols[FAKE_EOL] && lexer->eof(lexer).
 func (sc PropertiesExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [propertiesTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < propertiesTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, propertiesTokenCount)
 	syms := sc.symbolTable()
 
 	st := payload.(*propertiesScannerState)
-	matched := !st.emittedEOF && propertiesValid(validSymbols, propertiesTokEof) && scanmode.AtEOF(lexer)
+	matched := !st.emittedEOF && propertiesValid(validSymbols, propertiesTokEof) && lexer.EOF()
 	st.emittedEOF = matched
 	if matched {
 		lexer.SetResultSymbol(syms[propertiesTokEof])

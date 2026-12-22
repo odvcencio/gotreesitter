@@ -96,19 +96,7 @@ func (LiquidExternalScanner) ExternalScannerIsStateless() bool  { return true }
 func (LiquidExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (s LiquidExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [liquidTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < liquidTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, liquidTokenCount)
 	symbols := s.symbolTable()
 
 	// Error recovery
@@ -224,10 +212,10 @@ func liquidScanFrontMatter(lexer *gotreesitter.ExternalLexer, symbols *[liquidTo
 		// Consume rest of line
 		// C tests lexer->eof here, not the lookahead: a NUL byte does not end the
 		// input (src/scanner.c:97-104).
-		for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !scanmode.AtEOF(lexer) {
+		for lexer.Lookahead() != '\n' && lexer.Lookahead() != '\r' && !lexer.EOF() {
 			lexer.Advance(false)
 		}
-		if scanmode.AtEOF(lexer) {
+		if lexer.EOF() {
 			return false
 		}
 	}

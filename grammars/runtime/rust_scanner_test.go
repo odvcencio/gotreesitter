@@ -36,8 +36,7 @@ func TestRustExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 	}
 
 	validExternal := []bool{false, true, false, false, true}
-	var semanticValid [rustTokenCount]bool
-	validSemantic := scanner.remapValidSymbols(validExternal, &semanticValid)
+	validSemantic := validByToken(validExternal, scanner.externalToToken, rustTokenCount)
 	if !validSemantic[rustTokStringClose] {
 		t.Fatalf("external index 1 did not map to token 1 (string-close): %v", validSemantic)
 	}

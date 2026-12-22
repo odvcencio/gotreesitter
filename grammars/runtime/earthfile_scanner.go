@@ -139,19 +139,7 @@ func (EarthfileExternalScanner) Deserialize(payload any, buf []byte) {
 func (sc EarthfileExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*earthfileState)
 
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [earthfileTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < earthfileTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, earthfileTokenCount)
 	syms := sc.symbolTable()
 
 	// EOF acts as dedent (C/src/scanner.c:110).

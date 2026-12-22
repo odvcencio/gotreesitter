@@ -283,7 +283,7 @@ func luauScanCommentContent(s *luauState, lexer *gotreesitter.ExternalLexer, sym
 		return false
 	}
 	for lexer.Lookahead() != 0 {
-		if scanmode.CLookahead(lexer) == int32(s.endingChar) {
+		if cLookahead(lexer) == int32(s.endingChar) {
 			luauResetState(s)
 			lexer.SetResultSymbol(syms[luauTokBlockCommentContent])
 			return true
@@ -309,7 +309,7 @@ func luauScanStringEnd(s *luauState, lexer *gotreesitter.ExternalLexer) bool {
 	if s.endingChar == 0 {
 		return luauScanBlockEnd(s, lexer)
 	}
-	if scanmode.CLookahead(lexer) == int32(s.endingChar) {
+	if cLookahead(lexer) == int32(s.endingChar) {
 		lexer.Advance(false)
 		return true
 	}
@@ -320,7 +320,7 @@ func luauScanStringContent(s *luauState, lexer *gotreesitter.ExternalLexer) bool
 	if s.endingChar == 0 {
 		return luauScanBlockContent(s, lexer)
 	}
-	for lexer.Lookahead() != '\n' && lexer.Lookahead() != 0 && scanmode.CLookahead(lexer) != int32(s.endingChar) {
+	for lexer.Lookahead() != '\n' && lexer.Lookahead() != 0 && cLookahead(lexer) != int32(s.endingChar) {
 		if lexer.Lookahead() == '\\' {
 			lexer.Advance(false)
 			if lexer.Lookahead() == 'z' {

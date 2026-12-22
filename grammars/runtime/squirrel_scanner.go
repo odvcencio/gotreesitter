@@ -104,19 +104,7 @@ func (SquirrelExternalScanner) PreservesStateOnScanFailure() bool { return true 
 
 // Scan ports tree_sitter_squirrel_external_scanner_scan (C/src/scanner.c:19-53).
 func (sc SquirrelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [squirrelTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < squirrelTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, squirrelTokenCount)
 	syms := sc.symbolTable()
 
 	// C/src/scanner.c:20-22 skips C-locale iswspace before testing valid_symbols.

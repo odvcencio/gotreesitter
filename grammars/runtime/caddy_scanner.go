@@ -177,19 +177,7 @@ func (CaddyExternalScanner) Deserialize(payload any, buf []byte) {
 // Scan matches tree_sitter_caddy_external_scanner_scan (C/src/scanner.c:104-151).
 func (s CaddyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*caddyScannerState)
-	if len(s.externalToToken) > 0 {
-		var semanticValid [caddyTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < caddyTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, caddyTokenCount)
 	syms := s.symbolTable()
 
 	if lexer.Lookahead() == '\n' {

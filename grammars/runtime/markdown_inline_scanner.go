@@ -258,7 +258,7 @@ func mdiParseLeafDelimiter(
 	if isValid(openTok) {
 		// Parse ahead to check if there is a closing delimiter.
 		var closeLevel uint
-		for !scanmode.AtEOF(lexer) {
+		for !lexer.EOF() {
 			if lexer.Lookahead() == delimiter {
 				closeLevel++
 			} else {
@@ -312,7 +312,7 @@ func mdiParseStar(s *mdiState, lexer *gotreesitter.ExternalLexer, validSymbols [
 		lexer.Advance(false)
 	}
 
-	lineEnd := lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' || scanmode.AtEOF(lexer)
+	lineEnd := lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' || lexer.EOF()
 
 	if isValid(mdiTokEmphasisOpenStar) || isValid(mdiTokEmphasisCloseStar) {
 		s.numEmphasisDelimitersLeft = starCount - 1
@@ -367,7 +367,7 @@ func mdiParseTilde(s *mdiState, lexer *gotreesitter.ExternalLexer, validSymbols 
 		lexer.Advance(false)
 	}
 
-	lineEnd := lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' || scanmode.AtEOF(lexer)
+	lineEnd := lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' || lexer.EOF()
 
 	if isValid(mdiTokStrikethroughOpen) || isValid(mdiTokStrikethroughClose) {
 		s.numEmphasisDelimitersLeft = tildeCount - 1
@@ -422,7 +422,7 @@ func mdiParseUnderscore(s *mdiState, lexer *gotreesitter.ExternalLexer, validSym
 		lexer.Advance(false)
 	}
 
-	lineEnd := lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' || scanmode.AtEOF(lexer)
+	lineEnd := lexer.Lookahead() == '\n' || lexer.Lookahead() == '\r' || lexer.EOF()
 
 	if isValid(mdiTokEmphasisOpenUnderscore) || isValid(mdiTokEmphasisCloseUnderscore) {
 		s.numEmphasisDelimitersLeft = underscoreCount - 1

@@ -122,19 +122,7 @@ func (HlslExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 func (s HlslExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [hlslTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < hlslTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, hlslTokenCount)
 	syms := s.symbolTable()
 	return rawStringScanPinnedC(&payload.(*hlslState).rawStringState, lexer, validSymbols,
 		hlslTokRawStringDelimiter, hlslTokRawStringContent,

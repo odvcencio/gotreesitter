@@ -115,18 +115,18 @@ func (sc KconfigExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 	// src/scanner.c:23-37. iswspace is the C locale's, so only ASCII white space counts
 	// (and an invalid UTF-8 byte, which C sees as -1, is not white space).
 	startCol := uint32(0)
-	for cIsSpace(scanmode.CLookahead(lexer)) {
+	for cIsSpace(cLookahead(lexer)) {
 		startCol = kconfigScannerIndentColumn(startCol, lexer.Lookahead())
 		lexer.Advance(true)
 	}
 
 	for {
 		// :41-43 a NUL byte inside the input is text; only lexer->eof ends the loop.
-		for lexer.Lookahead() != '\n' && !scanmode.AtEOF(lexer) {
+		for lexer.Lookahead() != '\n' && !lexer.EOF() {
 			lexer.Advance(false)
 		}
 
-		if scanmode.AtEOF(lexer) {
+		if lexer.EOF() {
 			lexer.MarkEnd()
 			lexer.SetResultSymbol(syms[kconfigTokText])
 			return true
@@ -134,7 +134,7 @@ func (sc KconfigExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 
 		lexer.MarkEnd()
 		nextCol := uint32(0)
-		for cIsSpace(scanmode.CLookahead(lexer)) {
+		for cIsSpace(cLookahead(lexer)) {
 			nextCol = kconfigScannerIndentColumn(nextCol, lexer.Lookahead())
 			lexer.Advance(false)
 		}

@@ -112,32 +112,32 @@ func (sc WgslExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 }
 
 func wgslScanPinnedC(lexer *gotreesitter.ExternalLexer, symBlockComment gotreesitter.Symbol) bool {
-	for wgslIsSpaceInt32(scanmode.CLookahead(lexer)) { // C/src/scanner.c:32-34
+	for wgslIsSpaceInt32(cLookahead(lexer)) { // C/src/scanner.c:32-34
 		lexer.Advance(true)
 	}
 
-	if scanmode.CLookahead(lexer) != '/' { // C/src/scanner.c:36-38
+	if cLookahead(lexer) != '/' { // C/src/scanner.c:36-38
 		return false
 	}
 	lexer.Advance(false) // C/src/scanner.c:39
 
-	if scanmode.CLookahead(lexer) != '*' { // C/src/scanner.c:41-43
+	if cLookahead(lexer) != '*' { // C/src/scanner.c:41-43
 		return false
 	}
 	lexer.Advance(false) // C/src/scanner.c:44
 
 	commentDepth := uint32(1) // C/src/scanner.c:46
 	for {                     // C/src/scanner.c:47
-		ch := scanmode.CLookahead(lexer)
+		ch := cLookahead(lexer)
 		if ch == '/' { // C/src/scanner.c:48
 			lexer.Advance(false)
-			if scanmode.CLookahead(lexer) == '*' { // C/src/scanner.c:51
+			if cLookahead(lexer) == '*' { // C/src/scanner.c:51
 				lexer.Advance(false)
 				commentDepth++
 			}
 		} else if ch == '*' { // C/src/scanner.c:55
 			lexer.Advance(false)
-			if scanmode.CLookahead(lexer) == '/' { // C/src/scanner.c:58
+			if cLookahead(lexer) == '/' { // C/src/scanner.c:58
 				lexer.Advance(false)
 				commentDepth--
 				if commentDepth == 0 { // C/src/scanner.c:62
@@ -145,7 +145,7 @@ func wgslScanPinnedC(lexer *gotreesitter.ExternalLexer, symBlockComment gotreesi
 					return true
 				}
 			}
-		} else if scanmode.AtEOF(lexer) { // C/src/scanner.c:67
+		} else if lexer.EOF() { // C/src/scanner.c:67
 			return false
 		} else { // C/src/scanner.c:69
 			lexer.Advance(false)

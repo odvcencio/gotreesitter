@@ -114,19 +114,7 @@ func (CssExternalScanner) SupportsIncrementalReuse() bool        { return true }
 func (CssExternalScanner) ExternalScannerIsStateless() bool { return true }
 
 func (s CssExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(s.externalToToken) > 0 {
-		var semanticValid [cssTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < cssTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, cssTokenCount)
 	syms := s.symbolTable()
 
 	// Error recovery sentinel — always decline.
@@ -165,7 +153,7 @@ func (s CssExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 			}
 			for {
 				c := lexer.Lookahead()
-				if c == ';' || c == '}' || c == 0 && scanmode.AtEOF(lexer) {
+				if c == ';' || c == '}' || c == 0 && lexer.EOF() {
 					return false
 				}
 				if c == '{' {
@@ -201,7 +189,7 @@ func (s CssExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 			// ";" or "}" ends it with a property. The comment tracking also
 			// reads the lookahead after each advance.
 			inComment := false
-			for lexer.Lookahead() != ';' && lexer.Lookahead() != '}' && !(lexer.Lookahead() == 0 && scanmode.AtEOF(lexer)) {
+			for lexer.Lookahead() != ';' && lexer.Lookahead() != '}' && !(lexer.Lookahead() == 0 && lexer.EOF()) {
 				lexer.Advance(false)
 				if lexer.Lookahead() == '{' && !inComment {
 					return true
@@ -220,7 +208,7 @@ func (s CssExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 			}
 			// At the end of input C still returns the token, so that malformed
 			// input parses as an erroneous pseudo-class selector (scanner.c:95).
-			return lexer.Lookahead() == 0 && scanmode.AtEOF(lexer)
+			return lexer.Lookahead() == 0 && lexer.EOF()
 		}
 	}
 

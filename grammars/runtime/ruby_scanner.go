@@ -384,19 +384,7 @@ func (RubyExternalScanner) Deserialize(payload any, buf []byte) {
 
 func (s RubyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*rbyScannerState)
-	if len(s.externalToToken) > 0 {
-		var semanticValid [rbyTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(s.externalToToken) {
-				continue
-			}
-			tokenIdx := s.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < rbyTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, s.externalToToken, rbyTokenCount)
 	return rbyScan(state, lexer, validSymbols, s.symbolTable())
 }
 
@@ -416,7 +404,7 @@ func rbyAdvance(lexer *gotreesitter.ExternalLexer) {
 }
 
 func rbyIsEOF(lexer *gotreesitter.ExternalLexer) bool {
-	return scanmode.AtEOF(lexer)
+	return lexer.EOF()
 }
 
 func rbyIsIdenChar(c rune) bool {
@@ -746,7 +734,7 @@ func rbyScanHeredocWord(lexer *gotreesitter.ExternalLexer, heredoc *rbyHeredoc) 
 			// is a width-1 invalid lookahead stored as one 0xFF byte,
 			// exactly as the shared Go lexer advances one byte per
 			// invalid byte.
-			word = append(word, byte(scanmode.CLookahead(lexer)))
+			word = append(word, byte(cLookahead(lexer)))
 			rbyAdvance(lexer)
 		}
 		rbyAdvance(lexer)
@@ -774,7 +762,7 @@ func rbyScanHeredocWord(lexer *gotreesitter.ExternalLexer, heredoc *rbyHeredoc) 
 // ---------- scan_short_interpolation ----------
 
 func rbyScanShortInterpolation(lexer *gotreesitter.ExternalLexer, hasContent bool, contentTok int, syms *[rbyTokenCount]gotreesitter.Symbol) bool {
-	start := byte(scanmode.CLookahead(lexer))
+	start := byte(cLookahead(lexer))
 	if start == '@' || start == '$' {
 		if hasContent {
 			rbySetResult(lexer, contentTok, syms)
@@ -784,7 +772,7 @@ func rbyScanShortInterpolation(lexer *gotreesitter.ExternalLexer, hasContent boo
 		rbyAdvance(lexer)
 		isShortInterpolation := false
 		if start == '$' {
-			ch := byte(scanmode.CLookahead(lexer))
+			ch := byte(cLookahead(lexer))
 			if ch == 0 || strings.IndexByte("!@&`'+~=/\\,;.<>*$?:\"", ch) >= 0 {
 				isShortInterpolation = true
 			} else if lexer.Lookahead() == '-' {
@@ -824,7 +812,7 @@ func rbyScanWhitespace(s *rbyScannerState, lexer *gotreesitter.ExternalLexer, va
 
 	for {
 		// C/src/scanner.c:172-176 emits a line break at a range start.
-		if !rbyIsValid(validSymbols, rbyTokNoLineBreak) && rbyIsValid(validSymbols, rbyTokLineBreak) && scanmode.AtRangeStart(lexer) {
+		if !rbyIsValid(validSymbols, rbyTokNoLineBreak) && rbyIsValid(validSymbols, rbyTokLineBreak) && cAtRangeStart(lexer) {
 			lexer.MarkEnd()
 			rbySetResult(lexer, rbyTokLineBreak, syms)
 			return true, true
@@ -927,7 +915,7 @@ func rbyScanHeredocContent(s *rbyScannerState, lexer *gotreesitter.ExternalLexer
 			return true
 		}
 
-		if lookForHeredocEnd && scanmode.CLookahead(lexer) == int32(int8(heredoc.word[positionInWord])) {
+		if lookForHeredocEnd && cLookahead(lexer) == int32(int8(heredoc.word[positionInWord])) {
 			rbyAdvance(lexer)
 			positionInWord++
 		} else {

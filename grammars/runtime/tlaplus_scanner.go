@@ -1933,7 +1933,7 @@ func (s *tlaScanner) scan(
 // ---------------------------------------------------------------------------
 
 type tlaNestedScanner struct {
-	syms                    *[tlaTokenCount]gotreesitter.Symbol
+	syms                    [tlaTokenCount]gotreesitter.Symbol
 	enclosingContexts       [][]byte
 	currentContext          *tlaScanner
 	serializationIncomplete bool
@@ -2141,23 +2141,9 @@ func (sc TlaplusExternalScanner) Scan(
 	lexer *gotreesitter.ExternalLexer,
 	validSymbols []bool,
 ) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [tlaTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < tlaTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
-	syms := sc.symbolTable()
-
+	validSymbols = validByToken(validSymbols, sc.externalToToken, tlaTokenCount)
 	ns := payload.(*tlaNestedScanner)
-	ns.syms = syms
-	ns.currentContext.syms = syms
+	ns.syms = *sc.symbolTable()
+	ns.currentContext.syms = &ns.syms
 	return ns.scan(lexer, validSymbols)
 }

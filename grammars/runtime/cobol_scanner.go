@@ -134,19 +134,7 @@ func (CobolExternalScanner) Deserialize(payload any, buf []byte)   {}
 func (CobolExternalScanner) ExternalScannerIsStateless() bool { return true }
 
 func (sc CobolExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
-	if len(sc.externalToToken) > 0 {
-		var semanticValid [cobolTokenCount]bool
-		for externalIdx, valid := range validSymbols {
-			if !valid || externalIdx >= len(sc.externalToToken) {
-				continue
-			}
-			tokenIdx := sc.externalToToken[externalIdx]
-			if tokenIdx >= 0 && tokenIdx < cobolTokenCount {
-				semanticValid[tokenIdx] = true
-			}
-		}
-		validSymbols = semanticValid[:]
-	}
+	validSymbols = validByToken(validSymbols, sc.externalToToken, cobolTokenCount)
 	syms := sc.symbolTable()
 
 	if lexer.Lookahead() == 0 {

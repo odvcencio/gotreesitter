@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
 // Pinned C port of tree-sitter-vhdl (a09b8dc58b59) src/scanner.c,
@@ -76,7 +75,7 @@ func vhdlLowercasePinnedC(ch int32) int32 {
 // vhdlAdvancePinnedC ports advance (C/src/TokenTree.inc:234-238).
 func vhdlAdvancePinnedC(lexer *gotreesitter.ExternalLexer) int32 {
 	lexer.Advance(false)
-	return vhdlLowercasePinnedC(scanmode.CLookahead(lexer))
+	return vhdlLowercasePinnedC(cLookahead(lexer))
 }
 
 // vhdlIsWhitespacePinnedC ports is_whitespace (C/src/scanner.c:105-109).
@@ -87,12 +86,12 @@ func vhdlIsWhitespacePinnedC(ch int32) bool {
 // vhdlSkipWhitespacePinnedC ports skip_whitespace (C/src/scanner.c:112-125).
 func vhdlSkipWhitespacePinnedC(lexer *gotreesitter.ExternalLexer, skipNewline, discard bool) {
 	if skipNewline {
-		for vhdlIsWhitespacePinnedC(scanmode.CLookahead(lexer)) {
+		for vhdlIsWhitespacePinnedC(cLookahead(lexer)) {
 			lexer.Advance(discard)
 		}
 	} else {
 		for {
-			la := scanmode.CLookahead(lexer)
+			la := cLookahead(lexer)
 			if la != ' ' && la != '\t' {
 				break
 			}
@@ -103,15 +102,15 @@ func vhdlSkipWhitespacePinnedC(lexer *gotreesitter.ExternalLexer, skipNewline, d
 
 // vhdlBoundedTokenPinnedC ports bounded_token (C/src/scanner.c:128-141).
 func vhdlBoundedTokenPinnedC(lexer *gotreesitter.ExternalLexer, bound int32) bool {
-	for !scanmode.AtEOF(lexer) {
-		if scanmode.CLookahead(lexer) == bound {
+	for !lexer.EOF() {
+		if cLookahead(lexer) == bound {
 			lexer.Advance(false)
 			lexer.MarkEnd()
-			if scanmode.CLookahead(lexer) != bound {
+			if cLookahead(lexer) != bound {
 				return true
 			}
 		}
-		la := scanmode.CLookahead(lexer)
+		la := cLookahead(lexer)
 		if la == '\r' || la == '\n' {
 			return false
 		}
@@ -127,7 +126,7 @@ func vhdlIsLetterOrDigitPinnedC(la int32) bool {
 
 // vhdlFinishIdentifierPinnedC ports finish_identifier (C/src/scanner.c:151-168).
 func vhdlFinishIdentifierPinnedC(lexer *gotreesitter.ExternalLexer, expectLetter bool) bool {
-	lookahead := vhdlLowercasePinnedC(scanmode.CLookahead(lexer))
+	lookahead := vhdlLowercasePinnedC(cLookahead(lexer))
 	result := false
 
 	if expectLetter {
@@ -136,7 +135,7 @@ func vhdlFinishIdentifierPinnedC(lexer *gotreesitter.ExternalLexer, expectLetter
 		}
 	}
 
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		lexer.MarkEnd()
 		if lookahead == '_' {
 			lookahead = vhdlAdvancePinnedC(lexer)
@@ -162,17 +161,17 @@ func vhdlIsSpecialValuePinnedC(v int32) bool {
 
 // vhdlBinaryStringLiteralPinnedC ports binary_string_literal (C/src/scanner.c:188-200).
 func vhdlBinaryStringLiteralPinnedC(lexer *gotreesitter.ExternalLexer) bool {
-	for !scanmode.AtEOF(lexer) {
-		if scanmode.CLookahead(lexer) == '_' {
+	for !lexer.EOF() {
+		if cLookahead(lexer) == '_' {
 			lexer.Advance(false)
 		}
-		la := scanmode.CLookahead(lexer)
+		la := cLookahead(lexer)
 		if (la < '0' || la > '1') && !vhdlIsSpecialValuePinnedC(vhdlLowercasePinnedC(la)) {
 			break
 		}
 		lexer.Advance(false)
 	}
-	if scanmode.CLookahead(lexer) != '"' {
+	if cLookahead(lexer) != '"' {
 		return false
 	}
 	lexer.Advance(false)
@@ -182,17 +181,17 @@ func vhdlBinaryStringLiteralPinnedC(lexer *gotreesitter.ExternalLexer) bool {
 
 // vhdlOctalStringLiteralPinnedC ports octal_string_literal (C/src/scanner.c:203-215).
 func vhdlOctalStringLiteralPinnedC(lexer *gotreesitter.ExternalLexer) bool {
-	for !scanmode.AtEOF(lexer) {
-		if scanmode.CLookahead(lexer) == '_' {
+	for !lexer.EOF() {
+		if cLookahead(lexer) == '_' {
 			lexer.Advance(false)
 		}
-		la := scanmode.CLookahead(lexer)
+		la := cLookahead(lexer)
 		if (la < '0' || la > '7') && !vhdlIsSpecialValuePinnedC(vhdlLowercasePinnedC(la)) {
 			break
 		}
 		lexer.Advance(false)
 	}
-	if scanmode.CLookahead(lexer) != '"' {
+	if cLookahead(lexer) != '"' {
 		return false
 	}
 	lexer.Advance(false)
@@ -202,17 +201,17 @@ func vhdlOctalStringLiteralPinnedC(lexer *gotreesitter.ExternalLexer) bool {
 
 // vhdlDecimalStringLiteralPinnedC ports decimal_string_literal (C/src/scanner.c:218-230).
 func vhdlDecimalStringLiteralPinnedC(lexer *gotreesitter.ExternalLexer) bool {
-	for !scanmode.AtEOF(lexer) {
-		if scanmode.CLookahead(lexer) == '_' {
+	for !lexer.EOF() {
+		if cLookahead(lexer) == '_' {
 			lexer.Advance(false)
 		}
-		la := scanmode.CLookahead(lexer)
+		la := cLookahead(lexer)
 		if (la < '0' || la > '9') && !vhdlIsSpecialValuePinnedC(vhdlLowercasePinnedC(la)) {
 			break
 		}
 		lexer.Advance(false)
 	}
-	if scanmode.CLookahead(lexer) != '"' {
+	if cLookahead(lexer) != '"' {
 		return false
 	}
 	lexer.Advance(false)
@@ -227,17 +226,17 @@ func vhdlIsHexDigitPinnedC(ch int32) bool {
 
 // vhdlHexStringLiteralPinnedC ports hex_string_literal (C/src/scanner.c:241-253).
 func vhdlHexStringLiteralPinnedC(lexer *gotreesitter.ExternalLexer) bool {
-	for !scanmode.AtEOF(lexer) {
-		if scanmode.CLookahead(lexer) == '_' {
+	for !lexer.EOF() {
+		if cLookahead(lexer) == '_' {
 			lexer.Advance(false)
 		}
-		la := scanmode.CLookahead(lexer)
+		la := cLookahead(lexer)
 		if !vhdlIsHexDigitPinnedC(la) && !vhdlIsSpecialValuePinnedC(vhdlLowercasePinnedC(la)) {
 			break
 		}
 		lexer.Advance(false)
 	}
-	if scanmode.CLookahead(lexer) != '"' {
+	if cLookahead(lexer) != '"' {
 		return false
 	}
 	lexer.Advance(false)
@@ -263,8 +262,8 @@ func vhdlFinishStringLiteralPinnedC(lexer *gotreesitter.ExternalLexer, baseType 
 
 // vhdlFinishLineCommentPinnedC ports finish_line_comment (C/src/scanner.c:270-281).
 func vhdlFinishLineCommentPinnedC(lexer *gotreesitter.ExternalLexer) {
-	for !scanmode.AtEOF(lexer) {
-		la := scanmode.CLookahead(lexer)
+	for !lexer.EOF() {
+		la := cLookahead(lexer)
 		if la == '\r' || la == '\n' {
 			lexer.Advance(false)
 			lexer.MarkEnd()
@@ -277,11 +276,11 @@ func vhdlFinishLineCommentPinnedC(lexer *gotreesitter.ExternalLexer) {
 
 // vhdlFinishBlockCommentPinnedC ports finish_block_comment (C/src/scanner.c:284-300).
 func vhdlFinishBlockCommentPinnedC(lexer *gotreesitter.ExternalLexer) {
-	for !scanmode.AtEOF(lexer) {
-		la := scanmode.CLookahead(lexer)
+	for !lexer.EOF() {
+		la := cLookahead(lexer)
 		if la == '*' {
 			lexer.Advance(false)
-			if scanmode.CLookahead(lexer) == '/' {
+			if cLookahead(lexer) == '/' {
 				return
 			}
 			lexer.MarkEnd()
@@ -296,10 +295,10 @@ func vhdlFinishBlockCommentPinnedC(lexer *gotreesitter.ExternalLexer) {
 
 // vhdlFinishBlockCommentEndPinnedC ports finish_block_comment_end (C/src/scanner.c:303-318).
 func vhdlFinishBlockCommentEndPinnedC(lexer *gotreesitter.ExternalLexer) bool {
-	for !scanmode.AtEOF(lexer) {
-		if scanmode.CLookahead(lexer) == '*' {
+	for !lexer.EOF() {
+		if cLookahead(lexer) == '*' {
 			lexer.Advance(false)
-			if scanmode.CLookahead(lexer) == '/' {
+			if cLookahead(lexer) == '/' {
 				lexer.Advance(false)
 				lexer.MarkEnd()
 				return true
@@ -324,12 +323,12 @@ func vhdlFinishCommentContentPinnedC(lexer *gotreesitter.ExternalLexer, isBlock 
 // vhdlParseIntegerPinnedC ports parse_integer (C/src/scanner.c:338-351).
 func vhdlParseIntegerPinnedC(lexer *gotreesitter.ExternalLexer) int32 {
 	var result int32
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		lexer.MarkEnd()
-		if scanmode.CLookahead(lexer) == '_' {
+		if cLookahead(lexer) == '_' {
 			lexer.Advance(false)
 		}
-		la := scanmode.CLookahead(lexer)
+		la := cLookahead(lexer)
 		if la < '0' || la > '9' {
 			return result
 		}
@@ -342,10 +341,10 @@ func vhdlParseIntegerPinnedC(lexer *gotreesitter.ExternalLexer) int32 {
 // vhdlParseDecimalExponentPinnedC ports parse_decimal_exponent (C/src/scanner.c:354-363).
 func vhdlParseDecimalExponentPinnedC(lexer *gotreesitter.ExternalLexer) bool {
 	lexer.Advance(false)
-	la := scanmode.CLookahead(lexer)
+	la := cLookahead(lexer)
 	if la == '+' || la == '-' {
 		lexer.Advance(false)
-		la = scanmode.CLookahead(lexer)
+		la = cLookahead(lexer)
 	}
 	if la < '0' || la > '9' {
 		return false
@@ -357,12 +356,12 @@ func vhdlParseDecimalExponentPinnedC(lexer *gotreesitter.ExternalLexer) bool {
 // vhdlParseDecimalFractionPinnedC ports parse_decimal_fraction (C/src/scanner.c:366-377).
 func vhdlParseDecimalFractionPinnedC(lexer *gotreesitter.ExternalLexer) bool {
 	lexer.Advance(false)
-	la := scanmode.CLookahead(lexer)
+	la := cLookahead(lexer)
 	if la < '0' || la > '9' {
 		return false
 	}
 	vhdlParseIntegerPinnedC(lexer)
-	la = scanmode.CLookahead(lexer)
+	la = cLookahead(lexer)
 	if la == 'e' || la == 'E' {
 		return vhdlParseDecimalExponentPinnedC(lexer)
 	}
@@ -385,12 +384,12 @@ func vhdlToDigitPinnedC(ch int32) int32 {
 
 // vhdlBasedIntegerPinnedC ports based_integer (C/src/scanner.c:389-400).
 func vhdlBasedIntegerPinnedC(lexer *gotreesitter.ExternalLexer, base int32) bool {
-	for !scanmode.AtEOF(lexer) {
+	for !lexer.EOF() {
 		lexer.MarkEnd()
-		if scanmode.CLookahead(lexer) == '_' {
+		if cLookahead(lexer) == '_' {
 			lexer.Advance(false)
 		}
-		digit := vhdlToDigitPinnedC(scanmode.CLookahead(lexer))
+		digit := vhdlToDigitPinnedC(cLookahead(lexer))
 		if digit < 0 {
 			return true
 		}
@@ -410,19 +409,19 @@ func vhdlParseBaseLiteralPinnedC(lexer *gotreesitter.ExternalLexer, base int32, 
 	if !vhdlBasedIntegerPinnedC(lexer, base) {
 		return false
 	}
-	if scanmode.CLookahead(lexer) == '.' {
+	if cLookahead(lexer) == '.' {
 		lexer.Advance(false)
 		lexer.SetResultSymbol(syms[vhdlTOKEN_BASED_FLOAT])
 		if !vhdlBasedIntegerPinnedC(lexer, base) {
 			return false
 		}
 	}
-	if scanmode.CLookahead(lexer) != '#' {
+	if cLookahead(lexer) != '#' {
 		return false
 	}
 	lexer.Advance(false)
 	lexer.MarkEnd()
-	la := scanmode.CLookahead(lexer)
+	la := cLookahead(lexer)
 	if la == 'e' || la == 'E' {
 		return vhdlParseDecimalExponentPinnedC(lexer)
 	}
@@ -435,7 +434,7 @@ func vhdlParseDigitBasedLiteralPinnedC(s *vhdlScannerState, lexer *gotreesitter.
 
 	s.setPinnedBase(vhdlParseIntegerPinnedC(lexer))
 
-	switch vhdlLowercasePinnedC(scanmode.CLookahead(lexer)) {
+	switch vhdlLowercasePinnedC(cLookahead(lexer)) {
 	case '.':
 		lexer.SetResultSymbol(syms[vhdlTOKEN_DECIMAL_FLOAT])
 		return vhdlParseDecimalFractionPinnedC(lexer)
@@ -446,7 +445,7 @@ func vhdlParseDigitBasedLiteralPinnedC(s *vhdlScannerState, lexer *gotreesitter.
 		return true
 	case 'b', 'o', 'd', 'x':
 		lexer.Advance(false)
-		if scanmode.CLookahead(lexer) != '"' {
+		if cLookahead(lexer) != '"' {
 			return true
 		}
 		lexer.SetResultSymbol(syms[vhdlTOKEN_BIT_STRING_LENGTH])
@@ -458,7 +457,7 @@ func vhdlParseDigitBasedLiteralPinnedC(s *vhdlScannerState, lexer *gotreesitter.
 			return true
 		}
 		lexer.Advance(false)
-		if scanmode.CLookahead(lexer) != '"' {
+		if cLookahead(lexer) != '"' {
 			return true
 		}
 		lexer.SetResultSymbol(syms[vhdlTOKEN_BIT_STRING_LENGTH])
@@ -470,12 +469,12 @@ func vhdlParseDigitBasedLiteralPinnedC(s *vhdlScannerState, lexer *gotreesitter.
 
 // vhdlGraphicCharactersPinnedC ports graphic_characters (C/src/scanner.c:468-481).
 func vhdlGraphicCharactersPinnedC(lexer *gotreesitter.ExternalLexer) bool {
-	la := scanmode.CLookahead(lexer)
+	la := cLookahead(lexer)
 	if la == '\n' || la == '\r' {
 		return false
 	}
-	for !scanmode.AtEOF(lexer) {
-		la = scanmode.CLookahead(lexer)
+	for !lexer.EOF() {
+		la = cLookahead(lexer)
 		if la == ' ' || la == '\t' || la == '\n' || la == '\r' {
 			return true
 		}
@@ -486,11 +485,11 @@ func vhdlGraphicCharactersPinnedC(lexer *gotreesitter.ExternalLexer) bool {
 
 // vhdlTrieMatchPinnedC ports token_tree_match (C/src/TokenTree.inc:241-263).
 func vhdlTrieMatchPinnedC(t *vhdlTrie, lexer *gotreesitter.ExternalLexer) []int {
-	lookahead := vhdlLowercasePinnedC(scanmode.CLookahead(lexer))
+	lookahead := vhdlLowercasePinnedC(cLookahead(lexer))
 	var types []int
 	node := t.root
 
-	for node != nil && !scanmode.AtEOF(lexer) {
+	for node != nil && !lexer.EOF() {
 		if lookahead < 0 {
 			break
 		}
@@ -534,10 +533,10 @@ func vhdlScanPinnedC(s *vhdlScannerState, lexer *gotreesitter.ExternalLexer, val
 
 	vhdlSkipWhitespacePinnedC(lexer, !s.pinnedInDirective(), true) // :514
 
-	if vhdlValid(validSymbols, vhdlEND_OF_FILE) && scanmode.AtEOF(lexer) { // :516
+	if vhdlValid(validSymbols, vhdlEND_OF_FILE) && lexer.EOF() { // :516
 		lexer.SetResultSymbol(syms[vhdlEND_OF_FILE])
 		return true
-	} else if vhdlValid(validSymbols, vhdlIDENTIFIER) && scanmode.CLookahead(lexer) == '\\' { // :521
+	} else if vhdlValid(validSymbols, vhdlIDENTIFIER) && cLookahead(lexer) == '\\' { // :521
 		lexer.Advance(false)
 		if !vhdlBoundedTokenPinnedC(lexer, '\\') {
 			return false
@@ -545,7 +544,7 @@ func vhdlScanPinnedC(s *vhdlScannerState, lexer *gotreesitter.ExternalLexer, val
 		lexer.SetResultSymbol(syms[vhdlIDENTIFIER])
 		return true
 	} else if (vhdlValid(validSymbols, vhdlTOKEN_CHARACTER_LITERAL) ||
-		vhdlValid(validSymbols, vhdlLIBRARY_CONSTANT_STD_LOGIC)) && scanmode.CLookahead(lexer) == '\'' { // :528
+		vhdlValid(validSymbols, vhdlLIBRARY_CONSTANT_STD_LOGIC)) && cLookahead(lexer) == '\'' { // :528
 		lookahead := vhdlAdvancePinnedC(lexer)
 		lexer.SetResultSymbol(syms[vhdlTOKEN_CHARACTER_LITERAL])
 		if lookahead == '0' || lookahead == '1' || vhdlIsSpecialValuePinnedC(lookahead) {
@@ -553,22 +552,22 @@ func vhdlScanPinnedC(s *vhdlScannerState, lexer *gotreesitter.ExternalLexer, val
 				lexer.SetResultSymbol(syms[vhdlLIBRARY_CONSTANT_STD_LOGIC])
 			}
 		}
-		if scanmode.AtEOF(lexer) {
+		if lexer.EOF() {
 			return false
 		}
 		lexer.Advance(false)
-		if scanmode.CLookahead(lexer) != '\'' {
+		if cLookahead(lexer) != '\'' {
 			return false
 		}
 		lexer.Advance(false)
 		return true
-	} else if la := scanmode.CLookahead(lexer); la >= '0' && la <= '9' { // :544
+	} else if la := cLookahead(lexer); la >= '0' && la <= '9' { // :544
 		if !vhdlMayStartWithDigit(validSymbols) {
 			return false
 		}
 		return vhdlParseDigitBasedLiteralPinnedC(s, lexer, syms)
 	} else if !vhdlValid(validSymbols, vhdlERROR_SENTINEL) && vhdlValid(validSymbols, vhdlTOKEN_BIT_STRING_VALUE) { // :550
-		if scanmode.CLookahead(lexer) == '"' {
+		if cLookahead(lexer) == '"' {
 			lexer.Advance(false)
 			lexer.SetResultSymbol(syms[vhdlTOKEN_BIT_STRING_VALUE])
 			if vhdlFinishStringLiteralPinnedC(lexer, s.pinnedBitStringBase()) {
@@ -578,7 +577,7 @@ func vhdlScanPinnedC(s *vhdlScannerState, lexer *gotreesitter.ExternalLexer, val
 		return false
 	} else if !vhdlValid(validSymbols, vhdlERROR_SENTINEL) &&
 		(vhdlValid(validSymbols, vhdlTOKEN_BASED_INTEGER) || vhdlValid(validSymbols, vhdlTOKEN_BASED_FLOAT)) { // :562
-		if scanmode.CLookahead(lexer) == '#' {
+		if cLookahead(lexer) == '#' {
 			if vhdlParseBaseLiteralPinnedC(lexer, s.pinnedBase(), syms) {
 				return true
 			}
@@ -589,7 +588,7 @@ func vhdlScanPinnedC(s *vhdlScannerState, lexer *gotreesitter.ExternalLexer, val
 		return true
 	}
 
-	la := scanmode.CLookahead(lexer)
+	la := cLookahead(lexer)
 	firstCharIsLetter := (la >= 'a' && la <= 'z') || (la >= 'A' && la <= 'Z') // :579
 	firstCharIsDoubleQuote := la == '"'                                       // :582
 
@@ -638,7 +637,7 @@ func vhdlScanPinnedC(s *vhdlScannerState, lexer *gotreesitter.ExternalLexer, val
 			lexer.SetResultSymbol(syms[vhdlIDENTIFIER])
 			return true
 		} else if vhdlIsBaseSpecifier(tt) { // :641
-			if scanmode.CLookahead(lexer) == '"' {
+			if cLookahead(lexer) == '"' {
 				s.setPinnedBitStringBase(int32(tt))
 				lexer.SetResultSymbol(syms[vhdlTOKEN_BIT_STRING_BASE])
 				return true
@@ -647,10 +646,10 @@ func vhdlScanPinnedC(s *vhdlScannerState, lexer *gotreesitter.ExternalLexer, val
 				lexer.SetResultSymbol(syms[vhdlIDENTIFIER])
 				return true
 			}
-		} else if tt == vhdlLIBRARY_CONSTANT_CHARACTER && scanmode.CLookahead(lexer) == '"' { // :654
+		} else if tt == vhdlLIBRARY_CONSTANT_CHARACTER && cLookahead(lexer) == '"' { // :654
 			// Could be a bit-string base; continue walking types.
 		} else if tt == vhdlTOKEN_OPERATOR_SYMBOL || tt == vhdlTOKEN_STRING_LITERAL_STD_LOGIC { // :658
-			if scanmode.CLookahead(lexer) == '"' {
+			if cLookahead(lexer) == '"' {
 				if vhdlValid(validSymbols, vhdlTOKEN_STRING_LITERAL) {
 					lexer.Advance(false)
 					if !vhdlBoundedTokenPinnedC(lexer, '"') {
@@ -669,7 +668,7 @@ func vhdlScanPinnedC(s *vhdlScannerState, lexer *gotreesitter.ExternalLexer, val
 			}
 		} else if tt == vhdlSTRING_LITERAL_STD_LOGIC_START { // :681
 			if vhdlValid(validSymbols, vhdlTOKEN_STRING_LITERAL_STD_LOGIC) && vhdlBinaryStringLiteralPinnedC(lexer) {
-				if scanmode.CLookahead(lexer) != '"' {
+				if cLookahead(lexer) != '"' {
 					lexer.SetResultSymbol(syms[vhdlTOKEN_STRING_LITERAL_STD_LOGIC])
 					return vhdlValid(validSymbols, vhdlTOKEN_STRING_LITERAL_STD_LOGIC)
 				}
