@@ -248,13 +248,29 @@ func validateLanguageParseTables(lang *Language) error {
 		return lo, hi
 	}
 
-	for si, row := range lang.parseTable() {
-		for sym, val := range row {
-			if lo, hi := symbolsFor(val); val == 0 || sym >= lo && sym < hi {
-				continue
+	if symbolCount > 0 {
+		termLimit := max(0, min(tokenCount, symbolCount))
+		for si, row := range lang.parseTable() {
+			tEnd := min(len(row), termLimit)
+			for sym, val := range row[:tEnd] {
+				if val != 0 && int(val) >= numActions {
+					return fmt.Errorf("validate language: %w (ParseTable state %d)", validateCell(sym, val), si)
+				}
 			}
-			if err := validateCell(sym, val); err != nil {
-				return fmt.Errorf("validate language: %w (ParseTable state %d)", err, si)
+			if stateCount > 0 && len(row) > tEnd {
+				gEnd := min(len(row), symbolCount)
+				for off, val := range row[tEnd:gEnd] {
+					if val != 0 && int(val) >= stateCount {
+						return fmt.Errorf("validate language: %w (ParseTable state %d)", validateCell(tEnd+off, val), si)
+					}
+				}
+			}
+			if len(row) > symbolCount {
+				for off, val := range row[symbolCount:] {
+					if val != 0 {
+						return fmt.Errorf("validate language: %w (ParseTable state %d)", validateCell(symbolCount+off, val), si)
+					}
+				}
 			}
 		}
 	}
@@ -264,11 +280,18 @@ func validateLanguageParseTables(lang *Language) error {
 		if len(table) == 0 {
 			return fmt.Errorf("validate language: SmallParseTableMap has %d entries but SmallParseTable is empty", len(lang.smallParseTableMap()))
 		}
+		checked := make([]uint64, (len(table)+63)/64)
 		for si, offset := range lang.smallParseTableMap() {
 			pos := int(offset)
 			if pos < 0 || pos >= len(table) {
 				return fmt.Errorf("validate language: SmallParseTableMap[%d] offset %d is outside SmallParseTable (len %d)", si, pos, len(table))
 			}
+			word := checked[pos>>6]
+			bit := uint64(1) << (uint(pos) & 63)
+			if word&bit != 0 {
+				continue
+			}
+			checked[pos>>6] = word | bit
 			groupCount := int(table[pos])
 			pos++
 			for i := 0; i < groupCount; i++ {
@@ -281,13 +304,28 @@ func validateLanguageParseTables(lang *Language) error {
 				if n < 0 || pos+n > len(table) {
 					return fmt.Errorf("validate language: SmallParseTable group symbols at offset %d are truncated", pos)
 				}
+				if val == 0 || n == 0 || symbolCount == 0 {
+					pos += n
+					continue
+				}
 				lo, hi := symbolsFor(val)
-				for _, sym := range table[pos : pos+n] {
-					if int(sym) >= lo && int(sym) < hi {
-						continue
+				if lo == 0 && hi <= 0xFFFF {
+					hi16 := uint16(hi)
+					for _, sym := range table[pos : pos+n] {
+						if sym >= hi16 {
+							if err := validateCell(int(sym), val); err != nil {
+								return fmt.Errorf("validate language: %w (SmallParseTableMap[%d])", err, si)
+							}
+						}
 					}
-					if err := validateCell(int(sym), val); err != nil {
-						return fmt.Errorf("validate language: %w (SmallParseTableMap[%d])", err, si)
+				} else {
+					for _, sym := range table[pos : pos+n] {
+						if int(sym) >= lo && int(sym) < hi {
+							continue
+						}
+						if err := validateCell(int(sym), val); err != nil {
+							return fmt.Errorf("validate language: %w (SmallParseTableMap[%d])", err, si)
+						}
 					}
 				}
 				pos += n
