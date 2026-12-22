@@ -151,12 +151,12 @@ type lexTransKey struct {
 	n   int
 }
 
-func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
+func ccoreLexStates(in []LexState, endStates []bool) ([]ccore.LexDFAState, bool) {
 	out := make([]ccore.LexDFAState, len(in))
 	if len(in) == 0 {
-		return out
+		return out, true
 	}
-	seenCount := make(map[lexTransKey]struct{}, min(len(in), 64))
+	seen := make(map[lexTransKey]int, min(len(in), 64))
 	totalTrans := 0
 	for i := range in {
 		ts := in[i].Transitions
@@ -164,16 +164,16 @@ func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
 			continue
 		}
 		key := lexTransKey{ptr: &ts[0], n: len(ts)}
-		if _, ok := seenCount[key]; !ok {
-			seenCount[key] = struct{}{}
+		if _, ok := seen[key]; !ok {
+			seen[key] = totalTrans
 			totalTrans += len(ts)
 		}
 	}
 	var pool []ccore.LexTrans
 	if totalTrans > 0 {
-		pool = make([]ccore.LexTrans, 0, totalTrans)
+		pool = make([]ccore.LexTrans, totalTrans)
 	}
-	converted := make(map[lexTransKey][]ccore.LexTrans, len(seenCount))
+	allSorted := true
 	for i := range in {
 		st := &in[i]
 		o := ccore.LexDFAState{
@@ -183,21 +183,28 @@ func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
 		o.AcceptEnd = i < len(endStates) && endStates[i]
 		if ts := st.Transitions; len(ts) != 0 {
 			key := lexTransKey{ptr: &ts[0], n: len(ts)}
-			if shared, ok := converted[key]; ok {
-				o.Trans = shared
-			} else {
-				start := len(pool)
-				for _, tr := range ts {
-					pool = append(pool, ccore.LexTrans{Lo: tr.Lo, Hi: tr.Hi, Next: int32(tr.NextState), Skip: tr.Skip})
+			off := seen[key]
+			// Use a 2-index slice so flattenLexStates can verify contiguity via cap(base).
+			var shared []ccore.LexTrans
+			if off >= 0 {
+				shared = pool[off : off+len(ts)]
+				for j := range ts {
+					tr := &ts[j]
+					if j > 0 && tr.Lo < ts[j-1].Lo {
+						allSorted = false
+					}
+					shared[j] = ccore.LexTrans{Lo: tr.Lo, Hi: tr.Hi, Next: int32(tr.NextState), Skip: tr.Skip}
 				}
-				shared = pool[start:len(pool):len(pool)]
-				converted[key] = shared
-				o.Trans = shared
+				seen[key] = -off - 1
+			} else {
+				off = -off - 1
+				shared = pool[off : off+len(ts)]
 			}
+			o.Trans = shared
 		}
 		out[i] = o
 	}
-	return out
+	return out, allSorted
 }
 
 const (
@@ -270,15 +277,35 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 	}
 	sptMap := lang.smallParseTableMap()
 	table := lang.smallParseTable()
+	tableLen := len(table)
 	nStates := len(sptMap)
 	hasTokens := lang.tokenCount() > 0
 
-	tokenSpans := make([][2]int, nStates)
+	const denseChunkElems = 16384 // 32 KiB chunks avoid 2x doubling copies and tail RSS bloat
+	var denseChunk []uint16
+	allocDenseRow := func(rowLen int) []uint16 {
+		if len(denseChunk)+rowLen > cap(denseChunk) {
+			alloc := denseChunkElems
+			if rowLen > alloc {
+				alloc = rowLen
+			}
+			denseChunk = make([]uint16, 0, alloc)
+		}
+		start := len(denseChunk)
+		denseChunk = denseChunk[:start+rowLen]
+		return denseChunk[start : start+rowLen]
+	}
+
+	if hasTokens {
+		smallTokenLookup = make([][]uint16, nStates)
+	}
 	pairSpans := make([][2]int, nStates)
-	var tokenSlab []uint16
-	var pairPool []ccore.SmallPair
+	pairCap := tableLen/4 + nStates
+	if pairCap > 1<<17 {
+		pairCap = 1 << 17
+	}
+	pairPool := make([]ccore.SmallPair, 0, pairCap)
 	var statePairs []ccore.SmallPair
-	seenOffset := make(map[uint32]int, min(nStates, 256))
 
 	appendStatePairs := func(smallIdx int, pairs []ccore.SmallPair) {
 		if len(pairs) == 0 {
@@ -296,33 +323,29 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 		groupCount := table[pos]
 		pos++
 		for i := uint16(0); i < groupCount; i++ {
-			if pos+1 >= len(table) {
+			if pos+1 >= tableLen {
 				return nil, true
 			}
 			val := table[pos]
-			symbolCount := table[pos+1]
+			symbolCount := int(table[pos+1])
 			pos += 2
-			for j := uint16(0); j < symbolCount; j++ {
-				if pos >= len(table) {
-					break
-				}
-				statePairs = append(statePairs, ccore.SmallPair{Sym: table[pos], Val: val})
-				pos++
+			end := pos + symbolCount
+			if end > tableLen {
+				end = tableLen
 			}
+			for _, sym := range table[pos:end] {
+				statePairs = append(statePairs, ccore.SmallPair{Sym: sym, Val: val})
+			}
+			pos = end
 		}
 		return statePairs, false
 	}
 
 	if !hasTokens {
 		for smallIdx, offset := range sptMap {
-			if uint64(offset) >= uint64(len(table)) {
+			if uint64(offset) >= uint64(tableLen) {
 				continue
 			}
-			if prev, ok := seenOffset[offset]; ok {
-				pairSpans[smallIdx] = pairSpans[prev]
-				continue
-			}
-			seenOffset[offset] = smallIdx
 			if pairs, truncated := collectAllPairs(offset); !truncated {
 				appendStatePairs(smallIdx, pairs)
 			}
@@ -335,15 +358,9 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 		seen := make([]int, tokenCount)
 		for smallIdx, offset := range sptMap {
 			// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
-			if uint64(offset) >= uint64(len(table)) {
+			if uint64(offset) >= uint64(tableLen) {
 				continue
 			}
-			if prev, ok := seenOffset[offset]; ok {
-				tokenSpans[smallIdx] = tokenSpans[prev]
-				pairSpans[smallIdx] = pairSpans[prev]
-				continue
-			}
-			seenOffset[offset] = smallIdx
 			pos := int(offset)
 			groupCount := table[pos]
 			pos++
@@ -353,85 +370,60 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 			countPos := pos
 			truncated := false
 			for i := uint16(0); i < groupCount; i++ {
-				if countPos+1 >= len(table) {
+				if countPos+1 >= tableLen {
 					truncated = true
 					break
 				}
-				symbolCount := table[countPos+1]
+				symbolCount := int(table[countPos+1])
 				countPos += 2
-				for j := uint16(0); j < symbolCount; j++ {
-					if countPos >= len(table) {
-						break
-					}
-					sym := int(table[countPos])
-					if sym >= 0 && sym < tokenCount && seen[sym] != seenStamp {
+				end := countPos + symbolCount
+				if end > tableLen {
+					end = tableLen
+				}
+				for _, sym16 := range table[countPos:end] {
+					sym := int(sym16)
+					if sym < tokenCount && seen[sym] != seenStamp {
 						seen[sym] = seenStamp
 						used++
 						if sym > maxSym {
 							maxSym = sym
 						}
 					}
-					countPos++
 				}
+				countPos = end
 			}
 			if used > threshold {
 				rowLen := maxSym + 1
-				rowStart := len(tokenSlab)
-				if cap(tokenSlab)-rowStart < rowLen {
-					newCap := cap(tokenSlab) * 2
-					if newCap < rowStart+rowLen {
-						newCap = max(rowStart+rowLen, 4096)
-					}
-					grown := make([]uint16, rowStart+rowLen, newCap)
-					copy(grown, tokenSlab)
-					tokenSlab = grown
-				} else {
-					tokenSlab = tokenSlab[:rowStart+rowLen]
-				}
-				row := tokenSlab[rowStart : rowStart+rowLen]
-				tokenSpans[smallIdx] = [2]int{rowStart, rowLen}
+				row := allocDenseRow(rowLen)
+				smallTokenLookup[smallIdx] = row
 				statePairs = statePairs[:0]
 				for i := uint16(0); i < groupCount; i++ {
-					if pos+1 >= len(table) {
+					if pos+1 >= tableLen {
 						break
 					}
 					val := table[pos]
-					symbolCount := table[pos+1]
+					symbolCount := int(table[pos+1])
 					pos += 2
-					for j := uint16(0); j < symbolCount; j++ {
-						if pos >= len(table) {
-							break
-						}
-						sym := table[pos]
+					end := pos + symbolCount
+					if end > tableLen {
+						end = tableLen
+					}
+					for _, sym := range table[pos:end] {
 						if int(sym) < rowLen {
 							row[sym] = val
 						} else if !truncated {
 							statePairs = append(statePairs, ccore.SmallPair{Sym: sym, Val: val})
 						}
-						pos++
 					}
+					pos = end
 				}
 				if !truncated {
 					appendStatePairs(smallIdx, statePairs)
 				}
 			} else if !truncated {
-				statePairs = statePairs[:0]
-				for i := uint16(0); i < groupCount; i++ {
-					if pos+1 >= len(table) {
-						break
-					}
-					val := table[pos]
-					symbolCount := table[pos+1]
-					pos += 2
-					for j := uint16(0); j < symbolCount; j++ {
-						if pos >= len(table) {
-							break
-						}
-						statePairs = append(statePairs, ccore.SmallPair{Sym: table[pos], Val: val})
-						pos++
-					}
+				if pairs, _ := collectAllPairs(offset); len(pairs) > 0 {
+					appendStatePairs(smallIdx, pairs)
 				}
-				appendStatePairs(smallIdx, statePairs)
 			}
 		}
 	} else {
@@ -442,81 +434,54 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 		symbolLimit := ccoreSmallDenseLookupSymbolLimit(lang)
 		if symbolLimit <= 0 {
 			for smallIdx, offset := range sptMap {
-				if uint64(offset) >= uint64(len(table)) {
+				if uint64(offset) >= uint64(tableLen) {
 					continue
 				}
-				if prev, ok := seenOffset[offset]; ok {
-					pairSpans[smallIdx] = pairSpans[prev]
-					continue
-				}
-				seenOffset[offset] = smallIdx
 				if pairs, truncated := collectAllPairs(offset); !truncated {
 					appendStatePairs(smallIdx, pairs)
 				}
 			}
 		} else {
 			scratch := make([]uint16, symbolLimit)
-			touched := make([]int, 0, 64)
 			for smallIdx, offset := range sptMap {
 				// Go-only guard: compare before narrowing; int(offset) wraps on 32-bit.
-				if uint64(offset) >= uint64(len(table)) {
+				if uint64(offset) >= uint64(tableLen) {
 					continue
 				}
-				if prev, ok := seenOffset[offset]; ok {
-					tokenSpans[smallIdx] = tokenSpans[prev]
-					pairSpans[smallIdx] = pairSpans[prev]
-					continue
-				}
-				seenOffset[offset] = smallIdx
 				pos := int(offset)
 				groupCount := table[pos]
 				pos++
 				used := 0
 				truncated := false
-				touched = touched[:0]
 				statePairs = statePairs[:0]
 				for i := uint16(0); i < groupCount; i++ {
-					if pos+1 >= len(table) {
+					if pos+1 >= tableLen {
 						truncated = true
 						break
 					}
 					val := table[pos]
-					symbolCount := table[pos+1]
+					symbolCount := int(table[pos+1])
 					pos += 2
-					for j := uint16(0); j < symbolCount; j++ {
-						if pos >= len(table) {
-							break
-						}
-						sym := table[pos]
+					end := pos + symbolCount
+					if end > tableLen {
+						end = tableLen
+					}
+					for _, sym := range table[pos:end] {
 						if int(sym) < symbolLimit {
 							if scratch[sym] == 0 {
 								used++
-								if val != 0 {
-									touched = append(touched, int(sym))
-								}
 							}
 							scratch[sym] = val
 						} else {
 							statePairs = append(statePairs, ccore.SmallPair{Sym: sym, Val: val})
 						}
-						pos++
 					}
+					pos = end
 				}
 				if used > threshold {
-					rowStart := len(tokenSlab)
-					if cap(tokenSlab)-rowStart < symbolLimit {
-						newCap := cap(tokenSlab) * 2
-						if newCap < rowStart+symbolLimit {
-							newCap = max(rowStart+symbolLimit, 4096)
-						}
-						grown := make([]uint16, rowStart+symbolLimit, newCap)
-						copy(grown, tokenSlab)
-						tokenSlab = grown
-					} else {
-						tokenSlab = tokenSlab[:rowStart+symbolLimit]
-					}
-					copy(tokenSlab[rowStart:rowStart+symbolLimit], scratch)
-					tokenSpans[smallIdx] = [2]int{rowStart, symbolLimit}
+					row := allocDenseRow(symbolLimit)
+					copy(row, scratch)
+					smallTokenLookup[smallIdx] = row
 					if !truncated {
 						appendStatePairs(smallIdx, statePairs)
 					}
@@ -525,25 +490,18 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 						appendStatePairs(smallIdx, pairs)
 					}
 				}
-				for _, idx := range touched {
-					scratch[idx] = 0
+				if used > 0 {
+					clear(scratch)
 				}
 			}
 		}
 	}
 
-	if hasTokens {
-		smallTokenLookup = make([][]uint16, nStates)
-		for i, sp := range tokenSpans {
-			if sp[1] > 0 {
-				smallTokenLookup[i] = tokenSlab[sp[0] : sp[0]+sp[1] : sp[0]+sp[1]]
-			}
-		}
-	}
 	smallLookup = make([][]ccore.SmallPair, nStates)
 	for i, sp := range pairSpans {
 		if sp[1] > 0 {
-			smallLookup[i] = pairPool[sp[0] : sp[0]+sp[1] : sp[0]+sp[1]]
+			// Use a 2-index slice so flattenParseTables can verify contiguity via cap(base).
+			smallLookup[i] = pairPool[sp[0] : sp[0]+sp[1]]
 		}
 	}
 	return smallTokenLookup, smallLookup
@@ -570,16 +528,19 @@ func buildCcoreTables(lang *Language) *ccore.Tables {
 		MaxReservedWordSetSize: lang.maxReservedWordSetSize(),
 		ExternalLexStates:      lang.externalLexStates(),
 	}
-	t.LexStates = ccoreLexStates(lang.lexStates(), lang.lexerEndStates)
+	lexStates, lexSorted := ccoreLexStates(lang.lexStates(), lang.lexerEndStates)
+	t.LexStates = lexStates
 	for _, imm := range lang.immediateTokens() {
 		if imm {
 			t.ImmediateTokens = append([]bool(nil), lang.immediateTokens()...)
 			break
 		}
 	}
+	kwSorted := true
 	if len(lang.keywordLexStates()) != 0 {
-		t.KeywordLexStates = ccoreLexStates(lang.keywordLexStates(), nil)
+		t.KeywordLexStates, kwSorted = ccoreLexStates(lang.keywordLexStates(), nil)
 	}
+	t.SetLexTransSorted(lexSorted && kwSorted)
 	if n := lang.lenLargeStateGotos(); n > 0 {
 		t.LargeStateGotos = make(map[uint64]uint32, n)
 		lang.iterLargeStateGotos(func(k uint64, v StateID) bool {
@@ -819,14 +780,33 @@ func (c *configSum) row(v []uint16) {
 	c.u(last)
 }
 
-type uint16RowKey struct {
-	ptr *uint16
-	n   int
-}
-
-type smallPairRowKey struct {
-	ptr *ccore.SmallPair
-	n   int
+func (c *configSum) pairs(v []ccore.SmallPair) {
+	c.u(uint64(len(v)))
+	for len(v) > 0 && c.words&3 != 0 {
+		pr := v[0]
+		c.u(uint64(pr.Sym) | uint64(pr.Val)<<16)
+		v = v[1:]
+	}
+	if len(v) >= 4 {
+		const mul = 0x9e3779b97f4a7c15
+		l0, l1, l2, l3 := c.lanes[0], c.lanes[1], c.lanes[2], c.lanes[3]
+		n := len(v) &^ 3
+		words := c.words
+		for i := 0; i < n; i += 4 {
+			p0, p1, p2, p3 := v[i], v[i+1], v[i+2], v[i+3]
+			l0 = bits.RotateLeft64((l0^(uint64(p0.Sym)|uint64(p0.Val)<<16))*mul, 29)
+			l1 = bits.RotateLeft64((l1^(uint64(p1.Sym)|uint64(p1.Val)<<16))*mul, 29)
+			l2 = bits.RotateLeft64((l2^(uint64(p2.Sym)|uint64(p2.Val)<<16))*mul, 29)
+			l3 = bits.RotateLeft64((l3^(uint64(p3.Sym)|uint64(p3.Val)<<16))*mul, 29)
+			words += 4
+		}
+		c.lanes[0], c.lanes[1], c.lanes[2], c.lanes[3] = l0, l1, l2, l3
+		c.words = words
+		v = v[n:]
+	}
+	for _, pr := range v {
+		c.u(uint64(pr.Sym) | uint64(pr.Val)<<16)
+	}
 }
 
 func hashLexTransitions(ts []LexTransition) [4]uint64 {
@@ -846,53 +826,6 @@ func hashLexTransitions(ts []LexTransition) [4]uint64 {
 		l1 = bits.RotateLeft64((l1^(uint64(t0.NextState)<<1|bit(t0.Skip, 0)))*mul, 29)
 	}
 	words := uint64(len(ts)) * 2
-	return [4]uint64{
-		bits.RotateLeft64((l0^words)*mul, 29),
-		bits.RotateLeft64((l1^words)*mul, 29),
-		bits.RotateLeft64((l2^words)*mul, 29),
-		bits.RotateLeft64((l3^words)*mul, 29),
-	}
-}
-
-func hashUint16Row(row []uint16) [4]uint64 {
-	var s configSum
-	s.row(row)
-	const mul = 0x9e3779b97f4a7c15
-	words := s.words
-	return [4]uint64{
-		bits.RotateLeft64((s.lanes[0]^words)*mul, 29),
-		bits.RotateLeft64((s.lanes[1]^words)*mul, 29),
-		bits.RotateLeft64((s.lanes[2]^words)*mul, 29),
-		bits.RotateLeft64((s.lanes[3]^words)*mul, 29),
-	}
-}
-
-func hashSmallPairs(row []ccore.SmallPair) [4]uint64 {
-	const mul = 0x9e3779b97f4a7c15
-	var l0, l1, l2, l3 uint64
-	i := 0
-	for ; i+3 < len(row); i += 4 {
-		p0, p1, p2, p3 := row[i], row[i+1], row[i+2], row[i+3]
-		l0 = bits.RotateLeft64((l0^(uint64(p0.Sym)|uint64(p0.Val)<<16))*mul, 29)
-		l1 = bits.RotateLeft64((l1^(uint64(p1.Sym)|uint64(p1.Val)<<16))*mul, 29)
-		l2 = bits.RotateLeft64((l2^(uint64(p2.Sym)|uint64(p2.Val)<<16))*mul, 29)
-		l3 = bits.RotateLeft64((l3^(uint64(p3.Sym)|uint64(p3.Val)<<16))*mul, 29)
-	}
-	if i < len(row) {
-		p := row[i]
-		l0 = bits.RotateLeft64((l0^(uint64(p.Sym)|uint64(p.Val)<<16))*mul, 29)
-		i++
-	}
-	if i < len(row) {
-		p := row[i]
-		l1 = bits.RotateLeft64((l1^(uint64(p.Sym)|uint64(p.Val)<<16))*mul, 29)
-		i++
-	}
-	if i < len(row) {
-		p := row[i]
-		l2 = bits.RotateLeft64((l2^(uint64(p.Sym)|uint64(p.Val)<<16))*mul, 29)
-	}
-	words := uint64(len(row))
 	return [4]uint64{
 		bits.RotateLeft64((l0^words)*mul, 29),
 		bits.RotateLeft64((l1^words)*mul, 29),
@@ -1089,44 +1022,12 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 	w.u(uint64(t.DenseLimit))
 	w.u(uint64(t.SmallBase))
 	w.u(uint64(len(t.SmallTokenLookup)))
-	tokRowHash := make(map[uint16RowKey][4]uint64, min(len(t.SmallTokenLookup), 64))
 	for _, row := range t.SmallTokenLookup {
-		if len(row) > 4 {
-			w.u(uint64(len(row)))
-			key := uint16RowKey{ptr: &row[0], n: len(row)}
-			h, ok := tokRowHash[key]
-			if !ok {
-				h = hashUint16Row(row)
-				tokRowHash[key] = h
-			}
-			w.u(h[0])
-			w.u(h[1])
-			w.u(h[2])
-			w.u(h[3])
-		} else {
-			w.row(row)
-		}
+		w.row(row)
 	}
 	w.u(uint64(len(t.SmallLookup)))
-	pairRowHash := make(map[smallPairRowKey][4]uint64, min(len(t.SmallLookup), 64))
 	for _, row := range t.SmallLookup {
-		w.u(uint64(len(row)))
-		if len(row) > 4 {
-			key := smallPairRowKey{ptr: &row[0], n: len(row)}
-			h, ok := pairRowHash[key]
-			if !ok {
-				h = hashSmallPairs(row)
-				pairRowHash[key] = h
-			}
-			w.u(h[0])
-			w.u(h[1])
-			w.u(h[2])
-			w.u(h[3])
-		} else {
-			for _, pr := range row {
-				w.u(uint64(pr.Sym) | uint64(pr.Val)<<16)
-			}
-		}
+		w.pairs(row)
 	}
 	w.s("scanner")
 	var scannerType string

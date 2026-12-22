@@ -710,51 +710,74 @@ func TestSharedLexTransPrefixDistinctLengths(t *testing.T) {
 	}
 }
 
-func TestFlattenParseTablesSharedSmallLookupPrefixLengths(t *testing.T) {
-	backing := []SmallPair{
+func TestFlattenParseTablesContiguousAndNonContiguous(t *testing.T) {
+	pool := []SmallPair{
 		{Sym: 1, Val: 10},
 		{Sym: 4, Val: 20},
 		{Sym: 5, Val: 30},
+		{Sym: 2, Val: 40},
+		{Sym: 6, Val: 50},
 	}
-	mk := func(share bool) *Tables {
-		var s0, s1, s2 []SmallPair
-		if share {
-			s0, s1, s2 = backing[:2], backing[:2], backing[:3]
-		} else {
-			s0 = append([]SmallPair(nil), backing[:2]...)
-			s1 = append([]SmallPair(nil), backing[:2]...)
-			s2 = append([]SmallPair(nil), backing[:3]...)
-		}
-		tbl := &Tables{
-			TokenCount:  3,
-			StateCount:  3,
-			SmallBase:   0,
-			SmallMap:    []uint32{0, 0, 0},
-			SmallLookup: [][]SmallPair{s0, s1, s2},
-		}
-		tbl.flattenParseTables()
-		return tbl
+	contig := &Tables{
+		TokenCount:  3,
+		StateCount:  2,
+		SmallBase:   0,
+		SmallMap:    []uint32{0, 0},
+		SmallLookup: [][]SmallPair{pool[0:3], pool[3:5]},
 	}
-	got, want := mk(true), mk(false)
-	if got.smallPairSpan[0] != got.smallPairSpan[1] {
-		t.Fatalf("duplicate SmallLookup slices did not share span: %+v vs %+v", got.smallPairSpan[0], got.smallPairSpan[1])
+	contig.flattenParseTables()
+	if &contig.smallPairFlat[0] != &pool[0] {
+		t.Fatal("expected zero-copy contiguous smallPairFlat")
 	}
-	if len(got.smallPairFlat) >= len(want.smallPairFlat) {
-		t.Fatalf("expected smaller smallPairFlat: got %d, want < %d", len(got.smallPairFlat), len(want.smallPairFlat))
+	if contig.smallGotoSpan[0] != [2]uint32{1, 2} || contig.smallGotoSpan[1] != [2]uint32{4, 1} {
+		t.Fatalf("unexpected goto spans: %+v", contig.smallGotoSpan)
 	}
-	for i := range 3 {
-		if got.smallGotoSpan[i][1] != want.smallGotoSpan[i][1] {
-			t.Fatalf("state %d goto span len=%d, want %d", i, got.smallGotoSpan[i][1], want.smallGotoSpan[i][1])
+	nonContig := &Tables{
+		TokenCount:  3,
+		StateCount:  2,
+		SmallBase:   0,
+		SmallMap:    []uint32{0, 0},
+		SmallLookup: [][]SmallPair{append([]SmallPair(nil), pool[0:3]...), append([]SmallPair(nil), pool[3:5]...)},
+	}
+	nonContig.flattenParseTables()
+	if nonContig.smallGotoSpan[0] != contig.smallGotoSpan[0] || nonContig.smallGotoSpan[1] != contig.smallGotoSpan[1] {
+		t.Fatalf("non-contiguous goto spans mismatch: %+v vs %+v", nonContig.smallGotoSpan, contig.smallGotoSpan)
+	}
+}
+
+func TestSortedLexFastPathsMatchUnsorted(t *testing.T) {
+	states := []LexDFAState{
+		{
+			Default: -1, EOF: -1,
+			Trans: []LexTrans{
+				{Lo: 1, Hi: 0x10FFFF, Next: 1},
+			},
+		},
+		{
+			Default: -1, EOF: -1,
+			Trans: []LexTrans{
+				{Lo: ' ', Hi: ' ', Next: 0, Skip: true},
+				{Lo: 'a', Hi: 'z', Next: 2},
+				{Lo: 0x00C0, Hi: 0x024F, Next: 2},
+				{Lo: 0x4E00, Hi: 0x9FFF, Next: 2},
+			},
+		},
+	}
+	fsS, _ := flattenLexStatesSorted(states, true)
+	fsU, _ := flattenLexStatesSorted(states, false)
+	for i := range states {
+		if fsS[i] != fsU[i] {
+			t.Fatalf("state %d flattened mismatch: %+v vs %+v", i, fsS[i], fsU[i])
 		}
-		gp := got.smallPairFlat[got.smallPairSpan[i][0] : got.smallPairSpan[i][0]+got.smallPairSpan[i][1]]
-		wp := want.smallPairFlat[want.smallPairSpan[i][0] : want.smallPairSpan[i][0]+want.smallPairSpan[i][1]]
-		if len(gp) != len(wp) {
-			t.Fatalf("state %d pair len=%d, want %d", i, len(gp), len(wp))
+	}
+	a16S, a16U := buildLexAscii16(states, true), buildLexAscii16(states, false)
+	a32S, a32U := buildLexAscii(states, true), buildLexAscii(states, false)
+	for i := range states {
+		if a16S[i] != a16U[i] {
+			t.Fatalf("buildLexAscii16 state %d mismatch", i)
 		}
-		for j := range gp {
-			if gp[j] != wp[j] {
-				t.Fatalf("state %d[%d]=%+v, want %+v", i, j, gp[j], wp[j])
-			}
+		if a32S[i] != a32U[i] {
+			t.Fatalf("buildLexAscii state %d mismatch", i)
 		}
 	}
 }

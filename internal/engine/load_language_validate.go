@@ -182,17 +182,17 @@ func validateLanguageLexTables(lang *Language) error {
 				if _, ok := validated[key]; ok {
 					continue
 				}
-				for j, tr := range ls.Transitions {
-					if tr.NextState >= 0 && tr.NextState >= n {
-						return fmt.Errorf("validate language: %s[%d].Transitions[%d].NextState %d is outside %s (len %d)", label, i, j, tr.NextState, label, n)
+				for j := range ls.Transitions {
+					if ls.Transitions[j].NextState >= n {
+						return fmt.Errorf("validate language: %s[%d].Transitions[%d].NextState %d is outside %s (len %d)", label, i, j, ls.Transitions[j].NextState, label, n)
 					}
 				}
 				validated[key] = struct{}{}
 				continue
 			}
-			for j, tr := range ls.Transitions {
-				if tr.NextState >= 0 && tr.NextState >= n {
-					return fmt.Errorf("validate language: %s[%d].Transitions[%d].NextState %d is outside %s (len %d)", label, i, j, tr.NextState, label, n)
+			for j := range ls.Transitions {
+				if ls.Transitions[j].NextState >= n {
+					return fmt.Errorf("validate language: %s[%d].Transitions[%d].NextState %d is outside %s (len %d)", label, i, j, ls.Transitions[j].NextState, label, n)
 				}
 			}
 		}
@@ -280,18 +280,11 @@ func validateLanguageParseTables(lang *Language) error {
 		if len(table) == 0 {
 			return fmt.Errorf("validate language: SmallParseTableMap has %d entries but SmallParseTable is empty", len(lang.smallParseTableMap()))
 		}
-		checked := make([]uint64, (len(table)+63)/64)
 		for si, offset := range lang.smallParseTableMap() {
 			pos := int(offset)
 			if pos < 0 || pos >= len(table) {
 				return fmt.Errorf("validate language: SmallParseTableMap[%d] offset %d is outside SmallParseTable (len %d)", si, pos, len(table))
 			}
-			word := checked[pos>>6]
-			bit := uint64(1) << (uint(pos) & 63)
-			if word&bit != 0 {
-				continue
-			}
-			checked[pos>>6] = word | bit
 			groupCount := int(table[pos])
 			pos++
 			for i := 0; i < groupCount; i++ {

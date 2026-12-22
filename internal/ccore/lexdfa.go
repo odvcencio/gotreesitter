@@ -77,9 +77,12 @@ type lexState struct {
 // ASCII bytes except at most 2 non-NUL ASCII stop bytes (plus optional 0x00).
 // Matches scanDFA16's exact transition precedence (Trans in order, ccInvalidNext
 // for -1, then Default).
-func lexInvalidTransition(trans []LexTrans) (int32, bool) {
+func lexInvalidTransition(trans []LexTrans, sorted bool) (int32, bool) {
 	for i := range trans {
 		tr := &trans[i]
+		if sorted && tr.Lo > -1 {
+			break
+		}
 		if -1 >= tr.Lo && -1 <= tr.Hi {
 			if tr.Next >= 0 {
 				return tr.Next, tr.Skip
@@ -87,11 +90,11 @@ func lexInvalidTransition(trans []LexTrans) (int32, bool) {
 			break
 		}
 	}
-	return ccInvalidNextTrans(trans)
+	return ccInvalidNextTransSorted(trans, sorted)
 }
 
 func computeLexWideSelfLoop(stateIdx int32, st *LexDFAState) (wf uint8, stop0, stop1 byte) {
-	invNext, invSkip := lexInvalidTransition(st.Trans)
+	invNext, invSkip := lexInvalidTransition(st.Trans, false)
 	return computeLexWideSelfLoopWithInv(stateIdx, st, invNext, invSkip)
 }
 
@@ -322,6 +325,10 @@ func scanWideSelfRun(tail []byte, wf uint8, stop0, stop1 byte) int {
 // flag in bit 31), or LexAsciiNoMatch. It is what the root package's
 // buildLexAsciiTable gives for the same states.
 func BuildLexAscii(states []LexDFAState) [][128]int32 {
+	return buildLexAscii(states, false)
+}
+
+func buildLexAscii(states []LexDFAState, sorted bool) [][128]int32 {
 	if len(states) == 0 {
 		return make([][128]int32, 0)
 	}
@@ -354,7 +361,13 @@ func BuildLexAscii(states []LexDFAState) [][128]int32 {
 					break
 				}
 				tr := &ts[ti]
-				if tr.Hi < 0 || tr.Lo >= 128 {
+				if tr.Lo >= 128 {
+					if sorted {
+						break
+					}
+					continue
+				}
+				if tr.Hi < 0 {
 					continue
 				}
 				lo, hi := tr.Lo, tr.Hi
@@ -1034,12 +1047,19 @@ func ccInvalidNext(st *LexDFAState) (int32, bool) {
 }
 
 func ccInvalidNextTrans(trans []LexTrans) (int32, bool) {
+	return ccInvalidNextTransSorted(trans, false)
+}
+
+func ccInvalidNextTransSorted(trans []LexTrans, sorted bool) (int32, bool) {
 	var cand [ccInvalidSlots]int32
 	var skip [ccInvalidSlots]bool
 	n := 0
 	for i := range trans {
 		t := &trans[i]
 		if t.Lo != 1 {
+			if sorted && t.Lo > 1 {
+				break
+			}
 			continue
 		}
 		seen := false

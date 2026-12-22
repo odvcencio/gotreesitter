@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
 func buildRichTestLanguageFields() *LanguageFields {
@@ -443,27 +445,38 @@ func TestDecodeV3TransitionOrder(t *testing.T) {
 
 func TestCcoreLexStatesShareSlicesAndRespectLengths(t *testing.T) {
 	backing := []LexTransition{
-		{Lo: 'a', Hi: 'z', NextState: 1},
 		{Lo: '0', Hi: '9', NextState: 2},
 		{Lo: '_', Hi: '_', NextState: 3},
+		{Lo: 'a', Hi: 'z', NextState: 1},
 	}
 	in := []LexState{
 		{Default: -1, EOF: -1, Transitions: backing[:2]},
 		{Default: -1, EOF: -1, Transitions: backing[:2]},
 		{Default: -1, EOF: -1, Transitions: backing[:3]},
 	}
-	out := ccoreLexStates(in, nil)
+	out, sorted := ccoreLexStates(in, nil)
+	if !sorted {
+		t.Fatal("expected sorted=true for ascending transitions")
+	}
 	if len(out[0].Trans) != 2 || len(out[1].Trans) != 2 || len(out[2].Trans) != 3 {
 		t.Fatalf("unexpected lengths: %d %d %d", len(out[0].Trans), len(out[1].Trans), len(out[2].Trans))
 	}
 	if &out[0].Trans[0] != &out[1].Trans[0] {
 		t.Fatal("equal transition slices should share backing storage")
 	}
-	if out[2].Trans[2].Next != 3 {
+	if out[2].Trans[2].Next != 1 {
 		t.Fatalf("longer slice sharing prefix was truncated: %+v", out[2].Trans)
 	}
-	if cap(out[0].Trans) != len(out[0].Trans) {
-		t.Fatalf("shared slice cap %d != len %d", cap(out[0].Trans), len(out[0].Trans))
+	// Verify flattenLexStates sees the 2-index slices as contiguous.
+	tbl := &ccore.Tables{LexStates: out}
+	tbl.SetLexTransSorted(sorted)
+	tbl.Prepare()
+
+	_, unsorted := ccoreLexStates([]LexState{
+		{Default: -1, EOF: -1, Transitions: []LexTransition{{Lo: 'z', Hi: 'z', NextState: 1}, {Lo: 'a', Hi: 'a', NextState: 2}}},
+	}, nil)
+	if unsorted {
+		t.Fatal("expected sorted=false for descending transitions")
 	}
 }
 
@@ -506,8 +519,8 @@ func TestBuildCcoreSmallTablesSharedOffsetsAndModes(t *testing.T) {
 		SmallParseTableMap: []uint32{0, 0, 14, 14, 19},
 	})
 	toks, pairs := buildCcoreSmallTables(lang)
-	if len(toks[0]) != 20 || len(toks[1]) != 20 || &toks[0][0] != &toks[1][0] {
-		t.Fatalf("duplicate dense small offsets did not share backing slice")
+	if len(toks[0]) != 20 || len(toks[1]) != 20 {
+		t.Fatalf("expected dense rows of len 20: %d %d", len(toks[0]), len(toks[1]))
 	}
 	if toks[0][1] != 2 || toks[0][10] != 2 || toks[0][11] != 0 {
 		t.Fatalf("unexpected dense row values: [1]=%d [10]=%d [11]=%d", toks[0][1], toks[0][10], toks[0][11])
@@ -515,19 +528,10 @@ func TestBuildCcoreSmallTablesSharedOffsetsAndModes(t *testing.T) {
 	if len(pairs[0]) != 1 || pairs[0][0].Sym != 25 || pairs[0][0].Val != 2 {
 		t.Fatalf("unexpected overflow pairs[0]: %+v", pairs[0])
 	}
-	if &pairs[0][0] != &pairs[1][0] {
-		t.Fatalf("duplicate overflow pairs did not share backing slice")
-	}
 	if len(toks[2]) != 0 || len(pairs[2]) != 2 || pairs[2][0].Sym != 2 || pairs[2][1].Sym != 9 {
 		t.Fatalf("unexpected sparse state[2]: toks=%v pairs=%+v", toks[2], pairs[2])
 	}
-	if &pairs[2][0] != &pairs[3][0] {
-		t.Fatalf("duplicate sparse pairs did not share backing slice")
-	}
 	if len(toks[4]) != 0 || len(pairs[4]) != 0 {
 		t.Fatalf("truncated state should have no overflow pairs: toks=%v pairs=%+v", toks[4], pairs[4])
-	}
-	if cap(pairs[0]) != len(pairs[0]) || cap(toks[0]) != len(toks[0]) {
-		t.Fatalf("expected capped 3-index slices")
 	}
 }

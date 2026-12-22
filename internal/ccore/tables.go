@@ -142,6 +142,16 @@ type Tables struct {
 	kwEndOnly          bool        `json:"-"`
 	lexLayoutSettled   bool        `json:"-"` // Prepare has set lexLayoutSensitive
 	lexLayoutSensitive bool        `json:"-"` // see findLexLayoutSensitive
+	lexTransSorted     bool        `json:"-"` // caller promises LexStates/KeywordLexStates Trans sorted by Lo
+}
+
+// SetLexTransSorted records whether every state's Trans slice in LexStates and
+// KeywordLexStates is sorted in non-decreasing Lo order so Prepare can stop
+// scanning ASCII/invalid-UTF-8 ranges once past their bounds.
+func (t *Tables) SetLexTransSorted(sorted bool) {
+	if t != nil {
+		t.lexTransSorted = sorted
+	}
 }
 
 // BuildAscii derives the compact ASCII fast-path tables and flattened lookup
@@ -157,12 +167,12 @@ func (t *Tables) Prepare() {
 	t.lexLayoutSensitive, t.lexLayoutSettled = t.findLexLayoutSensitive(), true
 	t.prepareActions()
 	t.flattenParseTables()
-	t.lexStates, t.lexTrans = flattenLexStates(t.LexStates)
-	t.LexAscii16 = BuildLexAscii16(t.LexStates)
+	t.lexStates, t.lexTrans = flattenLexStatesSorted(t.LexStates, t.lexTransSorted)
+	t.LexAscii16 = buildLexAscii16(t.LexStates, t.lexTransSorted)
 	if t.LexAscii16 != nil {
 		t.LexAscii = nil
 	} else if len(t.LexStates) != 0 {
-		t.LexAscii = BuildLexAscii(t.LexStates)
+		t.LexAscii = buildLexAscii(t.LexStates, t.lexTransSorted)
 	} else {
 		t.LexAscii = nil
 	}
@@ -172,10 +182,10 @@ func (t *Tables) Prepare() {
 	t.kwAsciiStartSimple = false
 	t.kwEndOnly = keywordAcceptsEndOnly(t.KeywordLexStates)
 	if len(t.KeywordLexStates) != 0 {
-		t.kwLexStates, t.kwLexTrans = flattenLexStates(t.KeywordLexStates)
-		t.KeywordLexAscii16 = BuildLexAscii16(t.KeywordLexStates)
+		t.kwLexStates, t.kwLexTrans = flattenLexStatesSorted(t.KeywordLexStates, t.lexTransSorted)
+		t.KeywordLexAscii16 = buildLexAscii16(t.KeywordLexStates, t.lexTransSorted)
 		if t.KeywordLexAscii16 == nil {
-			t.KeywordLexAscii = BuildLexAscii(t.KeywordLexStates)
+			t.KeywordLexAscii = buildLexAscii(t.KeywordLexStates, t.lexTransSorted)
 		} else if len(t.kwLexStates) > 0 &&
 			t.kwLexStates[0].acceptToken == 0 &&
 			t.kwLexStates[0].flags == 0 &&
@@ -407,23 +417,13 @@ func (t *Tables) flattenParseTables() {
 	t.rowTableComplete = complete
 
 	if len(t.SmallLookup) > 0 {
-		type pairSliceKey struct {
-			ptr *SmallPair
-			n   int
-		}
 		var base []SmallPair
 		contiguous := true
 		totalPairs := 0
-		spanByKey := make(map[pairSliceKey][2]uint32, min(len(t.SmallLookup), 64))
 		for _, pairs := range t.SmallLookup {
 			if len(pairs) == 0 {
 				continue
 			}
-			key := pairSliceKey{ptr: &pairs[0], n: len(pairs)}
-			if _, dup := spanByKey[key]; dup {
-				continue
-			}
-			spanByKey[key] = [2]uint32{}
 			if base == nil {
 				base = pairs
 			} else if contiguous && (totalPairs+len(pairs) > cap(base) ||
@@ -433,8 +433,6 @@ func (t *Tables) flattenParseTables() {
 			totalPairs += len(pairs)
 		}
 		if totalPairs > 0 {
-			uniqueCount := len(spanByKey)
-			clear(spanByKey)
 			var flat []SmallPair
 			if contiguous && base != nil {
 				flat = base[:totalPairs]
@@ -448,10 +446,8 @@ func (t *Tables) flattenParseTables() {
 			if len(t.SmallMap) < gotoLen {
 				gotoLen = len(t.SmallMap)
 			}
-			var gotoByKey map[pairSliceKey][2]uint32
 			if wantGoto {
 				gotoSpans = make([][2]uint32, gotoLen)
-				gotoByKey = make(map[pairSliceKey][2]uint32, uniqueCount)
 			}
 			tokLimit := uint16(t.TokenCount)
 			off := uint32(0)
@@ -460,21 +456,11 @@ func (t *Tables) flattenParseTables() {
 				if n == 0 {
 					continue
 				}
-				key := pairSliceKey{ptr: &pairs[0], n: len(pairs)}
-				if cached, ok := spanByKey[key]; ok {
-					spans[i] = cached
-					if wantGoto && i < gotoLen {
-						gotoSpans[i] = gotoByKey[key]
-					}
-					continue
-				}
 				if !contiguous {
 					flat = append(flat, pairs...)
 				}
-				sp := [2]uint32{off, n}
-				spanByKey[key] = sp
-				spans[i] = sp
-				if wantGoto {
+				spans[i] = [2]uint32{off, n}
+				if wantGoto && i < gotoLen {
 					// pairs is sorted by Sym (lookupSmallPairs requires it);
 					// find the contiguous suffix with Sym >= TokenCount.
 					first := len(pairs)
@@ -484,13 +470,8 @@ func (t *Tables) flattenParseTables() {
 							break
 						}
 					}
-					var gsp [2]uint32
 					if first < len(pairs) {
-						gsp = [2]uint32{off + uint32(first), n - uint32(first)}
-					}
-					gotoByKey[key] = gsp
-					if i < gotoLen {
-						gotoSpans[i] = gsp
+						gotoSpans[i] = [2]uint32{off + uint32(first), n - uint32(first)}
 					}
 				}
 				off += n
@@ -584,6 +565,10 @@ type transSliceKey struct {
 // state index fits in 0..32766 (bit 15 holds SKIP; 0x7fff marks no match).
 // Returns nil when states is empty or any transition target exceeds 32766.
 func BuildLexAscii16(states []LexDFAState) [][128]int16 {
+	return buildLexAscii16(states, false)
+}
+
+func buildLexAscii16(states []LexDFAState, sorted bool) [][128]int16 {
 	if len(states) == 0 || len(states) > lexAscii16MaxStates {
 		return nil
 	}
@@ -616,7 +601,13 @@ func BuildLexAscii16(states []LexDFAState) [][128]int16 {
 					break
 				}
 				tr := &ts[ti]
-				if tr.Hi < 0 || tr.Lo >= 128 {
+				if tr.Lo >= 128 {
+					if sorted {
+						break
+					}
+					continue
+				}
+				if tr.Hi < 0 {
 					continue
 				}
 				if tr.Next < 0 || tr.Next >= lexAscii16MaxStates {
@@ -671,6 +662,10 @@ func BuildLexAscii16(states []LexDFAState) [][128]int16 {
 }
 
 func flattenLexStates(states []LexDFAState) ([]lexState, []LexTrans) {
+	return flattenLexStatesSorted(states, false)
+}
+
+func flattenLexStatesSorted(states []LexDFAState, sorted bool) ([]lexState, []LexTrans) {
 	if len(states) == 0 {
 		return nil, nil
 	}
@@ -740,7 +735,7 @@ func flattenLexStates(states []LexDFAState) ([]lexState, []LexTrans) {
 					pool = append(pool, st.Trans...)
 				}
 				off += n
-				inv.next, inv.skip = lexInvalidTransition(st.Trans)
+				inv.next, inv.skip = lexInvalidTransition(st.Trans, sorted)
 				invByKey[key] = inv
 			}
 		} else {
