@@ -29,7 +29,7 @@ const LedgerGranularity = 256 << 10
 type Ledger struct {
 	Base     int64 // capacity the request held when it began (pooled parser, then pooled arena)
 	Alloc    int64 // charged array and slab bytes since Begin, except reservations moved to Base
-	pending  int64 // unpolled reserved bytes, or LedgerGranularity after forced cleanup
+	pending  int64 // unpolled reserved bytes, or LedgerGranularity after pollNext
 	overflow bool  // forced cleanup exceeded representable accounting
 	poll     func(total int64, sample bool) bool
 }
@@ -73,10 +73,13 @@ func (l *Ledger) Force(n int64) {
 	if l.poll != nil {
 		l.Alloc += n
 		if n > 0 {
-			l.pending = LedgerGranularity
+			l.pollNext()
 		}
 	}
 }
+
+// pollNext makes the next reservation ask the limit, however small it is.
+func (l *Ledger) pollNext() { l.pending = LedgerGranularity }
 
 // Total is the charged total: Base + Alloc.
 func (l *Ledger) Total() int64 { return l.Base + l.Alloc }
