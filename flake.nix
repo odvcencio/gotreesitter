@@ -14,7 +14,7 @@
       packages = forAllSystems (pkgs: rec {
         gotreesitter = pkgs.stdenv.mkDerivation {
           pname = "gotreesitter";
-          version = "1.0.0-rc.3";
+          version = "1.0.0-rc.4";
           src = self;
 
           nativeBuildInputs = [ pkgs.go ];

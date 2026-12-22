@@ -24,7 +24,7 @@ func main() {
 	runtime.Set("update", js.FuncOf(updateDocument))
 	runtime.Set("close", js.FuncOf(closeDocument))
 	runtime.Set("queryDocument", js.FuncOf(queryDocument))
-	runtime.Set("version", "1.0.0-rc.3")
+	runtime.Set("version", "1.0.0-rc.4")
 	runtime.Set("mode", "runtime")
 	js.Global().Set("gotreesitter", runtime)
 	select {}

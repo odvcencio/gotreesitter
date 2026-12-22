@@ -1,6 +1,6 @@
 [package]
 name = "gotreesitter-cli"
-version = "1.0.0-rc.3"
+version = "1.0.0-rc.4"
 edition = "2021"
 description = "Rust client for the gotreesitter batch query CLI"
 license = "MIT"
