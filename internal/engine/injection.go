@@ -291,7 +291,7 @@ func (ip *InjectionParser) Parse(source []byte, parentLang string) (*InjectionRe
 	}
 	reportInjectionParseRuntime(tree)
 
-	injections, err := ip.findInjections(source, parentLang, tree, 0, nil, nil)
+	injections, err := ip.findInjections(source, parentLang, tree, 0, nil, []Injection{})
 	if err != nil {
 		releaseAcquiredInjections(injections, nil)
 		tree.Release()
@@ -392,7 +392,7 @@ func (ip *InjectionParser) parseIncremental(source []byte, parentLang string,
 		edits:    parentEdits,
 		encoding: sessionEncoding,
 		utf16Map: utf16Map,
-	}, nil)
+	}, []Injection{})
 	if err != nil {
 		releaseAcquiredInjections(injections, injectionTransferredTrees(oldResult))
 		newTree.Release()
