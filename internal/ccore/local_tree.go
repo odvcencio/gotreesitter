@@ -82,11 +82,11 @@ func (p *Parser) sameStack(path []reusableEntry, k int) bool {
 	defer func() { l.cuts = cuts }()
 	for i := len(path) - 2; ; {
 		h, slot := path[i].tree, path[i+1].childIndex
-		if (p.isFold(h) || slot > 0 && p.foldedPair(h, n)) && !(i == k && l.up == k+1 && p.onlyExtras(h, slot)) {
+		if p.isFold(h) || slot > 0 && p.foldedPair(h, n) {
 			// The parser had folded the parts of the list before the way into one node.
 			top, sym, some := p.partsBefore(path, i)
 			if some {
-				if top <= k && l.up > top || p.t.hasNonZeroAlias(p.recMeta(h).productionID) {
+				if top <= k && l.up > top {
 					return false
 				}
 				for p.onExtra(n) {
@@ -148,24 +148,6 @@ func (p *Parser) sameStack(path []reusableEntry, k int) bool {
 		}
 		i--
 	}
-}
-
-// onlyExtras reports whether there are only extras on the stack, and between the place
-// where the parser started, in the old node h, and its child at slot.
-func (p *Parser) onlyExtras(h Handle, slot uint32) bool {
-	n := p.heads[0].node
-	for n != p.local.base && p.onExtra(n) {
-		n = p.nodes[n].link0Node
-	}
-	if n != p.local.base {
-		return false
-	}
-	for _, kid := range p.children(h)[p.local.steps[p.local.up-1].slot:slot] {
-		if !p.extra(kid) {
-			return false
-		}
-	}
-	return true
 }
 
 // onExtra reports whether the stack node n has an extra under it.
@@ -313,7 +295,7 @@ func (p *Parser) finishNode(h Handle, at uint32) (Handle, bool) {
 		return h, true
 	}
 	p.finished = p.fixLists(h, at)
-	return p.finished, p.balance()
+	return p.finished, p.balance() && !p.local.lost
 }
 
 // finishLocal ends the parse with the new root. ok is false if the parser has to stop.

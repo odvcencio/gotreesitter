@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/bits"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -194,7 +195,7 @@ func checkList(t *testing.T, p *Parser, sym Symbol, h Handle) (order []uint32) {
 			order = append(order, p.size(h).bytes)
 			return 0
 		}
-		l, extras, r := p.foldParts(h)
+		l, extras, r := p.foldParts(h, h)
 		a := walk(l)
 		for _, e := range extras {
 			order = append(order, p.size(e).bytes)
@@ -277,10 +278,20 @@ func TestRelistBalancesNewParts(t *testing.T) {
 }
 
 // TestLocalReparseOfALongList changes a long list many times. The work of a reparse and the
-// depth of the list must not grow with the number of changes.
+// depth of the list must not grow with the number of changes, and the root must keep the
+// right precedence.
 func TestLocalReparseOfALongList(t *testing.T) {
 	const items, changes = 5000, 3000
-	p, err := NewParser(Config{Tables: linTables(t)})
+	tables := linTables(t)
+	object := Symbol(slices.Index(tables.Names, "object"))
+	for _, entry := range tables.Actions {
+		for i := range entry.Actions {
+			if a := &entry.Actions[i]; a.Type == ActionReduce && a.Symbol == object {
+				a.DynamicPrecedence = 3
+			}
+		}
+	}
+	p, err := NewParser(Config{Tables: tables})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,6 +340,9 @@ func TestLocalReparseOfALongList(t *testing.T) {
 			t.Fatalf("change %d: no local reparse: %s", i, why)
 		}
 		most = max(most, p.Operations())
+		if got, want := got.rd.dynPrec(got.Root()), int32(3*strings.Count(next, "{")); got != want {
+			t.Fatalf("change %d: the root has the precedence %d, want %d", i, got, want)
+		}
 		tree.Release()
 		tree, src = got, next
 		if i%500 == 499 {
@@ -347,6 +361,30 @@ func TestLocalReparseOfALongList(t *testing.T) {
 	if most > 200 {
 		t.Errorf("a change took %d parser steps", most)
 	}
+	tree.Release()
+}
+
+// TestLocalReparseOfANewList puts a list into another one. The new list has no old parts, so
+// it is a chain when the parser stops, and has to be balanced as after a fresh parse.
+func TestLocalReparseOfANewList(t *testing.T) {
+	const items = 100
+	p, err := NewParser(Config{Tables: linTables(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SetLocal(true)
+	old, _ := p.ParseWith([]byte("[1,2,3]"), nil)
+	list := "[" + strings.Repeat("9,", items-1) + "9],"
+	end := uint32(3 + len(list))
+	old.Edit(Edit{StartByte: 3, OldEndByte: 3, NewEndByte: end, StartCol: 3, OldEndCol: 3, NewEndCol: end})
+	tree, stop := p.ParseWith([]byte("[1,"+list+"2,3]"), old)
+	if done, why := p.LocalReparse(); !done {
+		t.Fatalf("no local reparse: %s %s", why, stop)
+	}
+	if depth, most := listDepth(p, tree), uint32(2*bits.Len(items)); depth > most {
+		t.Errorf("the list is %d nodes deep, want at most %d", depth, most)
+	}
+	old.Release()
 	tree.Release()
 }
 

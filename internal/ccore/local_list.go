@@ -10,8 +10,11 @@ package ccore
 // with the length of the list. join is the join of balanced (AVL) search trees, with the
 // extras in place of the keys.
 
-// isFold reports whether h joins two parts of a list.
-func (p *Parser) isFold(h Handle) bool { return p.childCount(h) >= 2 && p.repeatDepth(h) > 0 }
+// isFold reports whether h joins two parts of a list. A production with an alias tells its
+// children by their number, so such nodes stay as the parser makes them.
+func (p *Parser) isFold(h Handle) bool {
+	return p.childCount(h) >= 2 && p.repeatDepth(h) > 0 && !p.t.hasNonZeroAlias(p.recMeta(h).productionID)
+}
 
 // isBalanced reports whether h can be a list that is no chain: its last part can be a list
 // too. A list of two parts looks like a part with two children if they are no lists.
@@ -19,15 +22,23 @@ func (p *Parser) isBalanced(h Handle) bool {
 	if !p.isFold(h) {
 		return false
 	}
-	_, _, r := p.foldParts(h)
+	_, _, r := p.foldParts(h, h)
 	return p.symbol(r) == p.symbol(h) && p.childCount(r) >= 2
 }
 
-// foldParts takes a fold apart.
-func (p *Parser) foldParts(h Handle) (l Handle, extras []Handle, r Handle) {
+// foldParts takes the fold h of a list apart.
+func (p *Parser) foldParts(like, h Handle) (l Handle, extras []Handle, r Handle) {
+	p.sameFold(like, h)
 	kids := p.children(h)
 	last := len(kids) - 1
 	return kids[0], kids[1:last], kids[last]
+}
+
+// sameFold gives the local run up if like and h, folds of one list, have different
+// productions. Those of tree-sitter's tables have the same one: list → list list. Those of
+// grammargen's older table builder can be list → list part, with the fields of the part.
+func (p *Parser) sameFold(like, h Handle) {
+	p.local.lost = p.local.lost || p.recMeta(like).productionID != p.recMeta(h).productionID
 }
 
 // newFold joins l and r. It takes the symbol and the production from the fold like.
@@ -61,24 +72,24 @@ func (p *Parser) join(like, l Handle, extras []Handle, r Handle) Handle {
 	sym := p.symbol(like)
 	switch hl, hr := p.height(sym, l), p.height(sym, r); {
 	case hl > hr+1:
-		a, x, b := p.foldParts(l)
+		a, x, b := p.foldParts(like, l)
 		b = p.join(like, b, extras, r)
 		if p.height(sym, b) > p.height(sym, a)+1 {
-			c, y, d := p.foldParts(b)
+			c, y, d := p.foldParts(like, b)
 			if p.height(sym, c) > p.height(sym, d) {
-				c1, z, c2 := p.foldParts(c)
+				c1, z, c2 := p.foldParts(like, c)
 				return p.newFold(like, p.newFold(like, a, x, c1), z, p.newFold(like, c2, y, d))
 			}
 			return p.newFold(like, p.newFold(like, a, x, c), y, d)
 		}
 		return p.newFold(like, a, x, b)
 	case hr > hl+1:
-		a, x, b := p.foldParts(r)
+		a, x, b := p.foldParts(like, r)
 		a = p.join(like, l, extras, a)
 		if p.height(sym, a) > p.height(sym, b)+1 {
-			c, y, d := p.foldParts(a)
+			c, y, d := p.foldParts(like, a)
 			if p.height(sym, d) > p.height(sym, c) {
-				d1, z, d2 := p.foldParts(d)
+				d1, z, d2 := p.foldParts(like, d)
 				return p.newFold(like, p.newFold(like, c, y, d1), z, p.newFold(like, d2, x, b))
 			}
 			return p.newFold(like, c, y, p.newFold(like, d, x, b))
@@ -98,6 +109,7 @@ func (p *Parser) listBefore(steps []localStep) (left Handle, extras []Handle) {
 		case left == 0:
 			left, extras = kids[0], kids[1:]
 		default:
+			p.sameFold(steps[len(steps)-1].h, steps[i].h)
 			left = p.join(steps[i].h, kids[0], kids[1:], left)
 		}
 	}
@@ -123,6 +135,7 @@ func (p *Parser) rejoinList(path []reusableEntry, top, i int, n, under int32, ma
 	// what the way leads to, and the parts after it
 	right, between := Handle(0), l.listKids[:0]
 	for j := i; j >= top; j-- {
+		p.sameFold(like, path[j].tree)
 		kids, slot := p.children(path[j].tree), path[j+1].childIndex
 		if j < i {
 			slot++
@@ -162,7 +175,7 @@ func (p *Parser) relist(h Handle, at uint32) Handle {
 	var parts []listPart
 	left, end := h, at+p.totalSize(h).bytes
 	for p.height(p.symbol(h), left) != 0 && p.isNew(left) {
-		l, extras, r := p.foldParts(left)
+		l, extras, r := p.foldParts(h, left)
 		end -= p.totalSize(r).bytes
 		parts = push(&p.led, parts, listPart{h: p.fixLists(r, end), extras: extras})
 		for _, e := range extras {
@@ -195,7 +208,7 @@ func (p *Parser) fixLists(h Handle, at uint32) Handle {
 	if h&1 != 0 || !p.isNew(h) || p.childCount(h) == 0 || at > start || at+p.totalSize(h).bytes < start {
 		return h
 	}
-	if p.isFold(h) && !p.t.hasNonZeroAlias(p.recMeta(h).productionID) {
+	if p.isFold(h) {
 		return p.relist(h, at)
 	}
 	kids := p.children(h)
