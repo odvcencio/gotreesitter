@@ -105,12 +105,6 @@ func treeAbortedEarly(tree *gotreesitter.Tree) bool {
 	return tree != nil && tree.ParseStoppedEarly() && tree.ParseStopReason() != gotreesitter.ParseStopAcceptedPrefix
 }
 
-// isAcceptedPrefixStop reports whether err is a ParseStoppedEarlyError
-// with reason accepted_prefix.
-func isAcceptedPrefixStop(err error) bool {
-	return highlightfallback.IsAcceptedPrefixStop(err)
-}
-
 // highlightWithFallback delegates to wasm/internal/highlightfallback.WithFallback.
 func highlightWithFallback(strict func([]byte) ([]gotreesitter.HighlightRange, *gotreesitter.Tree, error), fallback func([]byte) []gotreesitter.HighlightRange, src []byte) ([]gotreesitter.HighlightRange, *gotreesitter.Tree, error) {
 	return highlightfallback.WithFallback(strict, fallback, src)

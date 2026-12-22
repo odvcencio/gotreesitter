@@ -380,20 +380,6 @@ func (c CharSet) charCount() uint64 {
 	return n
 }
 
-// compareCharSet is nfa.rs: impl Ord for CharacterSet. It returns -1, 0 or 1.
-// Sets compare by character count, then range by range by length, then by
-// start (equal-length ranges compare element by element, which is the start).
-func compareCharSet(a, b CharSet) int {
-	ca, cb := a.charCount(), b.charCount()
-	if ca != cb {
-		if ca < cb {
-			return -1
-		}
-		return 1
-	}
-	return compareCharSetSameCount(a, b)
-}
-
 // compareCharSetSameCount is compareCharSet for two sets of the same count.
 func compareCharSetSameCount(a, b CharSet) int {
 	n := len(a.r)

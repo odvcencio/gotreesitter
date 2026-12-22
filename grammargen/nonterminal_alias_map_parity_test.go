@@ -311,7 +311,7 @@ func diffNonTerminalAliasMapEntries(ref, gen map[string]nonTerminalAliasMapRow) 
 }
 
 // luaGrammarJSONPathForTest locates the pinned tree-sitter-lua grammar.json
-// (see grammars/grammar_updates.json for the pinned commit), following the
+// (see grammars/languages.lock for the pinned commit), following the
 // same candidate-path convention as rustGrammarJSONPathForTest /
 // sqlGrammarJSONPathForTest. Seed it locally with:
 //

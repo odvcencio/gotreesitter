@@ -20,12 +20,6 @@ func BuildLanguage(grammarJSON []byte, name string, abiVersion int) (*gotreesitt
 	return layout.Language(name)
 }
 
-// BuildLanguageExactEOF is an alias for BuildLanguage: BuildLanguage now
-// always writes C's exact end-of-input step. Kept so no caller breaks.
-func BuildLanguageExactEOF(grammarJSON []byte, name string, abiVersion int) (*gotreesitter.Language, error) {
-	return BuildLanguage(grammarJSON, name, abiVersion)
-}
-
 func buildLayout(grammarJSON []byte, abiVersion int) (*Layout, error) {
 	g, err := Prepare(grammarJSON)
 	if err != nil {

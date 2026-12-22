@@ -12,6 +12,8 @@ versioning.
 ### Upgrade notes
 
 - **75 functions `Register<Name>Support` are gone from `grammars/runtime`**, such as `RegisterJsonSupport` and `RegisterZigSupport`. These grammars need only their table, so the functions registered nothing that a parse used. Delete the call; `LoadLanguage` works without it. Grammars with a scanner, such as Python, keep theirs.
+- **13 optional scanner methods are gone from the scanner types in `grammars/runtime`**, such as `SupportsPackedGSSVersionOrder` and `SupportsIncrementalReuseFromErrorTree`. Only the parser engine that `v1.0.0-rc.1` replaced read them, so a scanner of your own can drop them too. [external-scanners.md](docs/external-scanners.md#optional-capability-methods) lists the five that `cmd/scannercert` still reads.
+- `grammars.OutlineTier`, `OutlineCensusRow` and `OutlineCensusResult` are gone. They belonged to a test of this repository.
 
 ### Performance
 

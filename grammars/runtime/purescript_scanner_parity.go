@@ -84,13 +84,18 @@ type psExactScan struct {
 	indents *[]uint16
 }
 
-func (e *psExactScan) la() int32          { return cLookahead(e.lx) }
-func (e *psExactScan) isEOF() bool        { return e.lx.EOF() }
-func (e *psExactScan) adv()               { e.lx.Advance(false) }
-func (e *psExactScan) skip()              { e.lx.Advance(true) }
-func (e *psExactScan) mark()              { e.lx.MarkEnd() }
-func (e *psExactScan) sym(tok int) bool   { return tok >= 0 && tok < len(e.vs) && e.vs[tok] }
-func (e *psExactScan) column() uint32     { if e.isEOF() { return 0 }; return e.lx.Column() }
+func (e *psExactScan) la() int32        { return cLookahead(e.lx) }
+func (e *psExactScan) isEOF() bool      { return e.lx.EOF() }
+func (e *psExactScan) adv()             { e.lx.Advance(false) }
+func (e *psExactScan) skip()            { e.lx.Advance(true) }
+func (e *psExactScan) mark()            { e.lx.MarkEnd() }
+func (e *psExactScan) sym(tok int) bool { return tok >= 0 && tok < len(e.vs) && e.vs[tok] }
+func (e *psExactScan) column() uint32 {
+	if e.isEOF() {
+		return 0
+	}
+	return e.lx.Column()
+}
 func (e *psExactScan) indentExists() bool { return len(*e.indents) != 0 }
 func (e *psExactScan) back() uint16       { return (*e.indents)[len(*e.indents)-1] }
 
@@ -128,16 +133,6 @@ func (e *psExactScan) seq(s string) bool {
 		e.adv()
 	}
 	return true
-}
-
-// psExactIsWS ports isws (C/src/scanner.c:333-338).
-func psExactIsWS(c int32) bool {
-	switch c {
-	case ' ', '\f', '\n', '\r', '\t', '\v':
-		return true
-	default:
-		return false
-	}
 }
 
 // psExactTokenEnd ports token_end (C/src/scanner.c:343-355).

@@ -313,10 +313,7 @@ Some built-in scanners define optional capability methods:
 - `UsesExternalScannerCheckpoints() bool`
 - `ExternalScannerIsStateless() bool`
 - `PreservesStateOnScanFailure() bool`
-- `SupportsIncrementalReuseFromErrorTree() bool`
-- `AllowsIncrementalReuseWithoutCheckpoint() bool`
 - `RetainsStateOnScanFailure() bool`
-- `RequiresIncrementalPrefixFrontierProof() bool`
 
 There are no named interface types declaring these methods for external
 scanners today. (The `SupportsIncrementalReuse` interfaces in
@@ -327,7 +324,7 @@ does not read any of these methods on an external scanner, so defining or
 not defining one neither enables nor disables incremental reuse,
 checkpointing, or failure-state handling at parse time.
 
-`cmd/scannercert` reads five of these declarations. Its certification code
+`cmd/scannercert` reads these five declarations. Its certification code
 (`cmd/scannercert/internal/scannercert/certify.go`, in `declared`) records
 each one in the report's `declared` object as `"true"`, `"false"`, or
 `"absent"` when the scanner does not implement it:
@@ -352,19 +349,13 @@ rejection for `preserved`, the recorded pre-scan state otherwise). By
 contrast, no `cmd/scannercert` verdict checks `SupportsIncrementalReuse`,
 `UsesExternalScannerCheckpoints`, or `ExternalScannerIsStateless` against
 observed behaviour: those three are recorded in `declared` only and do not
-affect the checks or the verdict. `SupportsIncrementalReuseFromErrorTree`
-and `AllowsIncrementalReuseWithoutCheckpoint` are read by nothing outside
-method definitions and tests, and neither is
-`RequiresIncrementalPrefixFrontierProof`.
+affect the checks or the verdict.
 
 The method definitions that remain are still true as declarations. For
 example, Python defines `SupportsIncrementalReuse`, `UsesExternalScannerCheckpoints`,
-and `PreservesStateOnScanFailure` as true, and also defines
-`RequiresIncrementalPrefixFrontierProof`; Mojo and Starlark define
+and `PreservesStateOnScanFailure` as true; Mojo and Starlark define
 `SupportsIncrementalReuse` as false while defining
-`UsesExternalScannerCheckpoints` as true; HTML defines
-`SupportsIncrementalReuseFromErrorTree` as false; CMake defines
-`AllowsIncrementalReuseWithoutCheckpoint` as true.
+`UsesExternalScannerCheckpoints` as true.
 
 Whether the core may reuse a tree incrementally is decided by the grammar's
 certificate instead: `testdata/ccore_certificates.json` records the mode

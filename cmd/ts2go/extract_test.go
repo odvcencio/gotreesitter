@@ -1321,19 +1321,6 @@ func TestUnescapeCStringFullEscapeSet(t *testing.T) {
 	}
 }
 
-func TestParseUint16List(t *testing.T) {
-	vals := parseUint16List("1, 2, 3, 100, 65535")
-	want := []uint16{1, 2, 3, 100, 65535}
-	if len(vals) != len(want) {
-		t.Fatalf("len = %d, want %d", len(vals), len(want))
-	}
-	for i, v := range vals {
-		if v != want[i] {
-			t.Errorf("[%d] = %d, want %d", i, v, want[i])
-		}
-	}
-}
-
 func TestExtractNonTerminalAliasMap(t *testing.T) {
 	src := `
 #define SYMBOL_COUNT 6

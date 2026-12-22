@@ -127,9 +127,7 @@
 // question only when the asked value's static type implements ExternalScanner.
 // It misses a question put through an any value or a conversion to any, one
 // asked by an assertion to a type parameter, and one asked in a package below
-// internal/ that receives the scanner as any. The root passes the scanner to
-// one such function, incr.LengthNeutralScannerEdit; it needs an edit, so only
-// incremental reuse reaches it.
+// internal/ that receives the scanner as any.
 //
 // Two differences remain by design:
 //

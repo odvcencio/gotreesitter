@@ -155,13 +155,6 @@ func (JuliaExternalScanner) Deserialize(payload any, buf []byte)   {}
 func (JuliaExternalScanner) SupportsIncrementalReuse() bool   { return true }
 func (JuliaExternalScanner) ExternalScannerIsStateless() bool { return true }
 
-// These bytes follow the same branch in every scanner, including failed scans.
-func (JuliaExternalScanner) ExternalScannerASCIIEquivalenceClass(b byte) uint8 {
-	if b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' {
-		return 1
-	}
-	return 0
-}
 func (JuliaExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (s JuliaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {

@@ -172,17 +172,8 @@ func (SvelteExternalScanner) Deserialize(payload any, buf []byte) {
 // the exact tag stack (scanner.c serialize), and a scan changes it only on success.
 func (SvelteExternalScanner) SupportsIncrementalReuse() bool { return true }
 
-// SupportsIncrementalReuseFromErrorTree remains closed until recovery ownership is certified
-// independently of the scanner's exact state proof.
-func (SvelteExternalScanner) SupportsIncrementalReuseFromErrorTree() bool { return false }
-
 // UsesExternalScannerCheckpoints selects exact tag-stack checkpoints.
 func (SvelteExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
-
-// SupportsCheckpointedNonLeafReuse is false because implicit end-tag scanner transitions can be
-// hidden from the materialized tree, so parent checkpoints cannot prove the exact state at every
-// composite boundary.
-func (SvelteExternalScanner) SupportsCheckpointedNonLeafReuse() bool { return false }
 
 // PreservesStateOnScanFailure holds because the tag stack changes only on the successful
 // implicit-end, self-closing, start-tag and end-tag routes.
