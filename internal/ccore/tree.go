@@ -27,6 +27,7 @@ type cell struct {
 	deferred       bool          // drop met a running Edit and did not queue the release of the root; Edit queues it at its commit (guarded by store.mu)
 	shortcut       *shortcutMemo // guarded by store.mu
 	includedRanges *rangeArray   // immutable, guarded by store.mu
+	stateLost      bool          // immutable, see ScannerStateLost
 }
 
 // Tree is a parse result: a root in a store. Readers of a published tree take
@@ -276,6 +277,7 @@ func (t *Tree) Copy() *Tree {
 	n.rd.owner = n.c
 	n.c.gen = t.c.gen
 	n.c.includedRanges = t.c.includedRanges
+	n.c.stateLost = t.c.stateLost
 	c.pending = append(c.pending, op{kind: opRetain, h: root, gen: t.c.gen})
 	if t.c.shortcut != nil {
 		memo := *t.c.shortcut
@@ -287,6 +289,13 @@ func (t *Tree) Copy() *Tree {
 	runtime.KeepAlive(t) // t's finalizer must not run before the retain is queued
 	return n
 }
+
+// ScannerStateLost reports whether a scanner did not save all of its state
+// (ExtScan.CheckpointIncomplete) in the parse that made this tree, or in the parse of an
+// older tree that this one was made from. C goes on with the saved part, and so does the
+// core. What such a scanner returns can depend on more than the saved part, so a reparse
+// need not give the tree of a fresh parse.
+func (t *Tree) ScannerStateLost() bool { return t.c.stateLost }
 
 // IncludedRanges returns an owned copy of the explicit ranges of this tree.
 func (t *Tree) IncludedRanges() []Range {

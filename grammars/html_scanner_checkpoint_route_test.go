@@ -11,6 +11,9 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 )
 
+// Four open tags with names of 255 bytes do not fit into the 1,024 bytes that C gives a
+// scanner. The scanner then saves only the first three of them, and C goes on with those.
+// The tree has no error, so a reparse has to give the tree of a fresh parse (rule D8).
 func TestComponentScannerCheckpointFallsBackWhenIncomplete(t *testing.T) {
 	name := "wc-" + strings.Repeat("a", 252)
 	fourth := "wc-" + strings.Repeat("b", 252)
@@ -43,41 +46,25 @@ func TestComponentScannerCheckpointFallsBackWhenIncomplete(t *testing.T) {
 				return inspection.SHA256
 			}
 			parser := gts.NewParser(lang)
-			_, freshBefore, _ := bind.RouteCounters()
 			base, err := parser.Parse(baseSource)
 			digest(base, err, len(baseSource))
 			defer base.Release()
-			_, freshAfter, _ := bind.RouteCounters()
-			if freshAfter != freshBefore+1 {
-				t.Fatal("the certified route did not serve the complete checkpoint control")
-			}
-
-			before, freshBefore, incrBefore := bind.RouteCounters()
 			fresh, err := parser.Parse(expanded)
-			if err == nil || !strings.Contains(err.Error(), "external scanner checkpoint incomplete") {
-				t.Fatalf("fresh incomplete checkpoint err = %v, want external scanner checkpoint incomplete", err)
-			}
-			if fresh != nil {
-				fresh.Release()
-				t.Fatal("fresh incomplete checkpoint unexpectedly returned a tree")
-			}
-			after, freshAfter, incrAfter := bind.RouteCounters()
-			if after["scanner_checkpoint_incomplete"] <= before["scanner_checkpoint_incomplete"] || freshAfter != freshBefore || incrAfter != incrBefore {
-				t.Fatal("the certified route did not decline the incomplete fresh checkpoint")
-			}
+			want := digest(fresh, err, len(expanded))
+			fresh.Release()
 
+			const reason = "scanner_checkpoint_incomplete"
+			fallbacks := bind.IncrFallbacks()[reason]
+			_, freshBefore, incrBefore := bind.RouteCounters()
 			base.Edit(edit)
 			incr, err := parser.ParseIncremental(expanded, base)
-			if err == nil || !strings.Contains(err.Error(), "external scanner checkpoint incomplete") {
-				t.Fatalf("incremental incomplete checkpoint err = %v, want external scanner checkpoint incomplete", err)
+			if digest(incr, err, len(expanded)) != want {
+				t.Fatal("the reparsed tree is not the fresh one")
 			}
-			if incr != nil && incr != base {
-				incr.Release()
-				t.Fatal("incremental incomplete checkpoint unexpectedly returned a tree")
-			}
-			incrDeclines, freshAfterEdit, incrAfterEdit := bind.RouteCounters()
-			if incrDeclines["scanner_checkpoint_incomplete"] <= after["scanner_checkpoint_incomplete"] || freshAfterEdit != freshAfter || incrAfterEdit != incrAfter {
-				t.Fatal("the certified route did not decline the incomplete edited checkpoint")
+			incr.Release()
+			_, freshAfter, incrAfter := bind.RouteCounters()
+			if bind.IncrFallbacks()[reason] != fallbacks+1 || freshAfter != freshBefore+1 || incrAfter != incrBefore {
+				t.Fatal("the reparse did not fall back to a fresh parse")
 			}
 		})
 	}

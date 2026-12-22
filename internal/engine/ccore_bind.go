@@ -1175,14 +1175,13 @@ const (
 	ccoreDeclConfigChanged
 	ccoreDeclScannerRefused
 	ccoreDeclProviderNotGranted
-	ccoreDeclScannerCheckpoint
 	ccoreDeclCount
 )
 
 var ccoreDeclineNames = [ccoreDeclCount]string{
 	"not_certified", "no_binding", "mode_missing", "root_only_field", "included_ranges", "observer",
 	"work_limits", "internal_parser", "stop_deadline", "stop_cancelled", "stop_memory_budget", "core_stop", "panic",
-	"scanner_changed", "depth_limit", "config_changed", "scanner_refused", "provider_not_granted", "scanner_checkpoint_incomplete",
+	"scanner_changed", "depth_limit", "config_changed", "scanner_refused", "provider_not_granted",
 }
 
 var (
@@ -2119,11 +2118,8 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 			return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, p.included, cp), true, false, nil
 		} else if stop == ccore.StopNodeLimit {
 			return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, p.included, cp), true, false, nil
-		} else if stop == ccore.StopScannerCheckpoint {
-			ccoreDecline(ccoreDeclScannerCheckpoint)
-		} else {
-			ccoreDecline(ccoreDeclCoreStop)
 		}
+		ccoreDecline(ccoreDeclCoreStop)
 		if stop != "" {
 			return nil, false, false, fmt.Errorf("gotreesitter: core parse stopped: %s", stop)
 		}
@@ -2132,6 +2128,12 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 
 	if resultErr {
 		ccoreIncrFallback(ccoreIncrResultError)
+		return nil, false, true, nil
+	}
+	if old != nil && ct.ScannerStateLost() && !ccoreHasError(ct) && !ccoreHasError(old) {
+		// Rule D8: without an error the result must be the tree of a fresh parse, and
+		// here reuse does not guarantee it. With an error it must be C's result, and is.
+		ccoreIncrFallback(ccoreIncrScannerState)
 		return nil, false, true, nil
 	}
 
@@ -2560,12 +2562,14 @@ const (
 	ccoreIncrResultError            // the incremental result has an error: a fresh parse decides
 	ccoreIncrEncoding               // the old tree's source is not UTF-8
 	ccoreIncrWorkLimits             // explicit ParseWorkLimits require a fresh work schedule
+	ccoreIncrScannerState           // a scanner did not save all of its state (ccore.Tree.ScannerStateLost)
 	ccoreIncrCount
 )
 
 var ccoreIncrFallbackNames = [ccoreIncrCount]string{
 	"incr_not_certified", "old_tree_foreign", "old_tree_released", "old_other_binding", "old_other_language",
 	"edits_not_carried", "edit_mismatch", "old_has_error", "result_has_error", "old_encoding", "configured_work_limits",
+	"scanner_checkpoint_incomplete",
 }
 
 var (
@@ -2622,6 +2626,10 @@ func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*cco
 	}
 	return st.ct, -1
 }
+
+// ccoreHasError is C's test for a tree with an error: the error cost of the root is above
+// zero.
+func ccoreHasError(t *ccore.Tree) bool { return t.Reader().ErrorCost(t.Root()) > 0 }
 
 // normalizeCcoreIncludedRanges prepares ranges for internal/ccore while
 // preserving contiguous boundaries (r.StartByte == cur.EndByte), matching
