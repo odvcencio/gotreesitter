@@ -9,7 +9,6 @@ import (
 	"math"
 	"math/bits"
 	"reflect"
-	"runtime/metrics"
 	"slices"
 	"sort"
 	"strings"
@@ -1651,148 +1650,45 @@ func (st *ccoreLanguageTables) getForStream(lang *Language) (*ccore.Parser, erro
 //
 // The soft budget is checked against the core's own accounting, which is
 // deterministic: the same input stops at the same place every time. The hard
-// ceiling is not: it uses the present engine's heap-growth backstop
-// (enterRuntimeMemoryBudget, runtimeMemoryBudgetStopReason), with its source
-// size rules, so memory the core does not account for (an external scanner's
-// allocations, for example) is seen too.
+// ceiling is not when the core cannot account for all memory (an external
+// scanner's allocations, for example): then a heapWatch compares it with the
+// growth of the process heap.
 type ccoreLimits struct {
 	budget, ceiling int64
 	deadline        bool // a timeout or a cancellation flag is set
 }
 
 func (p *Parser) ccoreLimitsFor(sourceLen int) ccoreLimits {
-	return ccoreLimits{
-		budget:   parseMemoryBudgetForParser(p, sourceLen),
-		ceiling:  parseMemoryHardCeilingBytesForParse(p, sourceLen),
-		deadline: p.needsParseBudget(),
-	}
+	budget, ceiling := p.memoryLimits(sourceLen)
+	return ccoreLimits{budget: budget, ceiling: ceiling, deadline: p.needsParseBudget()}
 }
 
 // active reports whether anything limits the parse: a timeout or cancellation
-// flag, or a memory budget or hard ceiling. The values are the ones the
-// present engine uses (the default budget scaled by the source length, the
-// value of GOT_PARSE_MEMORY_BUDGET_MB, SetMemoryBudgetBytes, and the hard
-// ceiling of GOT_PARSE_MEMORY_HARD_CEILING_MB, which defaults to 2048 MiB), so
-// a parse the core serves stops under the same limits and with the same stop
-// reason. Only a parser with every limit switched off runs without the
-// progress hook.
+// flag, or a memory budget or hard ceiling. Only a parser with every limit
+// switched off runs without the progress hook.
 func (l ccoreLimits) active() bool { return l.budget > 0 || l.ceiling > 0 || l.deadline }
 
-var ccoreMetricSamplesPool = sync.Pool{
-	New: func() any {
-		return &[2]metrics.Sample{
-			{Name: "/memory/classes/heap/objects:bytes"},
-			{Name: "/memory/classes/total:bytes"},
-		}
-	},
-}
-
-// ccoreReadRuntimeHeapAndSys reads live Go heap object bytes and mapped runtime
-// bytes via runtime/metrics (the same counters as MemStats.HeapAlloc and
-// MemStats.Sys) without runtime.ReadMemStats's stop-the-world pause.
-func ccoreReadRuntimeHeapAndSys() (heapAlloc, sys uint64) {
-	samples := ccoreMetricSamplesPool.Get().(*[2]metrics.Sample)
-	metrics.Read(samples[:])
-	if samples[0].Value.Kind() == metrics.KindUint64 {
-		heapAlloc = samples[0].Value.Uint64()
-	}
-	if samples[1].Value.Kind() == metrics.KindUint64 {
-		sys = samples[1].Value.Uint64()
-	}
-	ccoreMetricSamplesPool.Put(samples)
-	return heapAlloc, sys
-}
-
-// ccoreEnterRuntimeMemoryBudget arms the hard-ceiling heap-growth backstop for
-// a core parse using runtime/metrics instead of stop-the-world ReadMemStats.
-func (p *Parser) ccoreEnterRuntimeMemoryBudget(bytes int64, sourceLen int) runtimeMemoryBudgetRestore {
-	softEnabled := runtimeMemoryBudgetEnabled(p, bytes, sourceLen)
-	hardEnabled := runtimeMemoryHardCeilingEnabled(p, sourceLen)
-	if p == nil || (!softEnabled && !hardEnabled) {
-		return runtimeMemoryBudgetRestore{}
-	}
-	hardCeiling := int64(0)
-	if hardEnabled {
-		hardCeiling = parseMemoryHardCeilingBytesForParse(p, sourceLen)
-	}
-	restore := runtimeMemoryBudgetRestore{
-		parser:       p,
-		budget:       p.parseRuntimeMemoryBudgetBytes,
-		baseline:     p.parseRuntimeMemoryBaselineBytes,
-		baselineSys:  p.parseRuntimeMemoryBaselineSys,
-		poll:         p.parseRuntimeMemoryPoll,
-		volumeAtPoll: p.parseRuntimeMemoryVolumeAtPoll,
-		hardCeiling:  p.parseRuntimeMemoryHardCeilingBytes,
-	}
-	heapAlloc, sys := ccoreReadRuntimeHeapAndSys()
-	if softEnabled {
-		p.parseRuntimeMemoryBudgetBytes = bytes
-	} else {
-		p.parseRuntimeMemoryBudgetBytes = 0
-	}
-	p.parseRuntimeMemoryBaselineBytes = heapAlloc
-	p.parseRuntimeMemoryBaselineSys = sys
-	p.parseRuntimeMemoryPoll = 0
-	p.parseRuntimeMemoryVolumeAtPoll = 0
-	p.parseRuntimeMemoryHardCeilingBytes = hardCeiling
-	return restore
-}
-
-func (p *Parser) ccoreRuntimeMemoryBudgetStopReason(volumeBytes uint64) ParseStopReason {
-	if p == nil || (p.parseRuntimeMemoryBudgetBytes <= 0 && p.parseRuntimeMemoryHardCeilingBytes <= 0) {
-		return ParseStopNone
-	}
-	p.parseRuntimeMemoryPoll++
-	forced := runtimeMemoryVolumeForcesPoll(volumeBytes, p.parseRuntimeMemoryVolumeAtPoll)
-	if !forced && p.parseRuntimeMemoryPoll&runtimeMemoryPollMask(p.parseRuntimeMemoryBudgetBytes) != 0 {
-		return ParseStopNone
-	}
-	p.parseRuntimeMemoryVolumeAtPoll = volumeBytes
-	return p.ccoreRuntimeMemoryBudgetStopReasonNow()
-}
-
-func (p *Parser) ccoreRuntimeMemoryBudgetStopReasonNow() ParseStopReason {
-	if p == nil || p.parseRuntimeMemoryHardCeilingBytes <= 0 {
-		return ParseStopNone
-	}
-	heapAlloc, sys := ccoreReadRuntimeHeapAndSys()
-	heapGrowth := runtimeMemoryGrowth(heapAlloc, p.parseRuntimeMemoryBaselineBytes)
-	sysGrowth := runtimeMemoryGrowth(sys, p.parseRuntimeMemoryBaselineSys)
-	if ceiling := p.parseRuntimeMemoryHardCeilingBytes; ceiling > 0 && heapGrowth >= uint64(ceiling) {
-		return p.noteRuntimeMemoryBudgetStop(parseMemoryBudgetStopSourceHardCeiling, heapGrowth, sysGrowth)
-	}
-	return ParseStopNone
-}
-
 // ccorePoll is the one stop test: the soft memory budget against the
-// footprint, then the heap-growth backstop of the hard ceiling (sampled via
-// runtime/metrics when external callbacks can allocate outside the ledger, or
-// checked directly against the ledger footprint for pure-DFA core parses),
-// then the deadline and the cancellation flag.
+// footprint, then the hard ceiling (against the growth of the process heap when
+// the parse has a heapWatch, else against the footprint), then the deadline and
+// the cancellation flag.
 //
-// now asks for a real heap sample (ccoreRuntimeMemoryBudgetStopReasonNow)
-// instead of the sampled check. The route asks once, after the conversion and
-// before it publishes a tree, so that a parse with few polls (one large scanner
-// token, say) cannot end with the heap above the ceiling without the route
-// having looked.
+// now asks for a look at the heap even if none is due (heapWatch.due). The route
+// asks once, after the conversion and before it publishes a tree, so that a parse
+// with few polls (one large scanner token, say) cannot end with the heap above
+// the ceiling without the route having looked.
 func (p *Parser) ccorePoll(l ccoreLimits, footprint uint64, now bool) ParseStopReason {
 	if l.budget > 0 && footprint >= uint64(l.budget) {
-		return p.noteMemoryBudgetStop(parseMemoryBudgetStopSourceArena)
+		return p.noteMemoryStop(memoryStop{source: parseMemoryBudgetStopSourceArena})
 	}
-	if l.ceiling > 0 {
-		if p.parseRuntimeMemoryHardCeilingBytes > 0 {
-			var r ParseStopReason
-			if now {
-				r = p.ccoreRuntimeMemoryBudgetStopReasonNow()
-			} else {
-				r = p.ccoreRuntimeMemoryBudgetStopReason(footprint)
+	if w := &p.heap; w.ceiling > 0 {
+		if now || w.due(footprint) {
+			if heap, sys := w.growth(); heap >= uint64(w.ceiling) {
+				return p.noteMemoryStop(memoryStop{parseMemoryBudgetStopSourceHardCeiling, heap, sys})
 			}
-			if r != ParseStopNone {
-				return r
-			}
-		} else if footprint >= uint64(l.ceiling) {
-			return p.noteRuntimeMemoryBudgetStop(parseMemoryBudgetStopSourceHardCeiling, footprint, 0)
 		}
+	} else if l.ceiling > 0 && footprint >= uint64(l.ceiling) {
+		return p.noteMemoryStop(memoryStop{source: parseMemoryBudgetStopSourceHardCeiling, heapGrowth: footprint})
 	}
 	if l.deadline {
 		return p.activeParseStopReason()
@@ -2022,23 +1918,13 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	lim := p.ccoreLimitsFor(len(source))
 	if lim.active() {
-		prevMemDiag := p.parseMemoryBudgetDiag
-		prevMemDiagActive := p.parseMemoryBudgetDiagActive
-		p.parseMemoryBudgetDiag = parseMemoryBudgetDiagnostic{}
-		p.parseMemoryBudgetDiagActive = true
-		defer func() {
-			p.parseMemoryBudgetDiag = prevMemDiag
-			p.parseMemoryBudgetDiagActive = prevMemDiagActive
-		}()
-		// Pure-DFA core parses with no external callbacks account for every
-		// allocation on the shared ledger, so the hard ceiling is checked
-		// directly against the ledger footprint without sampling process heap
-		// metrics. When an external scanner, observer, or scan provider can
-		// allocate outside the ledger, arm the non-STW runtime/metrics heap
-		// backstop so unaccounted heap growth still trips the hard ceiling.
+		heap, stop := p.heap, p.memoryStop // of an outer parse, whose callback runs this one
+		defer func() { p.heap, p.memoryStop = heap, stop }()
+		p.heap, p.memoryStop = heapWatch{}, memoryStop{}
+		// The ledger counts every allocation of the core. A scanner, a logger, a
+		// callback, a profile or a provider of tokens can allocate outside it.
 		if st.scanner != nil || p.logger != nil || p.progressCallback() != nil || p.ambiguityProfile != nil || adm.provider != "" || stream != nil {
-			restoreHeap := p.ccoreEnterRuntimeMemoryBudget(lim.budget, len(source))
-			defer restoreHeap.restore()
+			p.heap = startHeapWatch(lim, len(source))
 		}
 		// One ledger serves the core and the conversion: every array either allocates
 		// is reserved in it before it is made, and this closure is the one limit check.
@@ -2052,8 +1938,8 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 			}
 			return true
 		})
-		// Between two forced heap samples at most as many scanner callbacks run as the
-		// present engine lets dispatches run between two of its own samples.
+		// Between two forced looks at the heap at most as many scanner callbacks run as
+		// polls between two looks of a heapWatch.
 		every := int(runtimeMemoryPollMask(lim.budget)) + 1
 		if o := ccoreTestScanEvery.Load(); o != 0 {
 			every = int(o)
@@ -2265,10 +2151,10 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 	rt.Truncated = rt.ExpectedEOFByte > 0
 	rt.MemoryBudgetBytes = lim.budget
 	if reason == ParseStopMemoryBudget {
-		if p != nil && p.parseMemoryBudgetDiag.source != "" {
-			rt.MemoryBudgetStopSource = p.parseMemoryBudgetDiag.source
-			rt.RuntimeHeapGrowthBytes = p.parseMemoryBudgetDiag.runtimeHeapGrowthBytes
-			rt.RuntimeSysGrowthBytes = p.parseMemoryBudgetDiag.runtimeSysGrowthBytes
+		if p != nil && p.memoryStop.source != "" {
+			rt.MemoryBudgetStopSource = p.memoryStop.source
+			rt.RuntimeHeapGrowthBytes = p.memoryStop.heapGrowth
+			rt.RuntimeSysGrowthBytes = p.memoryStop.sysGrowth
 		} else {
 			rt.MemoryBudgetStopSource = parseMemoryBudgetStopSourceArena
 		}

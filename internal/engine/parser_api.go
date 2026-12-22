@@ -34,14 +34,8 @@ type Parser struct {
 	parseStoppedReason     ParseStopReason
 	activeParseStopCheckFn parseStopCheck
 
-	parseRuntimeMemoryBudgetBytes      int64
-	parseRuntimeMemoryBaselineBytes    uint64
-	parseRuntimeMemoryBaselineSys      uint64
-	parseRuntimeMemoryPoll             uint64
-	parseRuntimeMemoryVolumeAtPoll     uint64
-	parseRuntimeMemoryHardCeilingBytes int64
-	parseMemoryBudgetDiag              parseMemoryBudgetDiagnostic
-	parseMemoryBudgetDiagActive        bool
+	heap       heapWatch // of the running parse
+	memoryStop memoryStop
 }
 
 // NewParser creates a Parser configured for lang.
@@ -1074,14 +1068,14 @@ func ccoreProfileFromRuntime(rt ParseRuntime, elapsed time.Duration) Incremental
 		nanos = 0
 	}
 	return IncrementalParseProfile{
-		ReparseNanos:        nanos,
-		NewNodesAllocated:   uint64(max(rt.NodesAllocated, 0)),
-		MaxStacksSeen:       rt.MaxStacksSeen,
-		StopReason:          rt.StopReason,
-		TokensConsumed:      rt.TokensConsumed,
-		LastTokenEndByte:    rt.LastTokenEndByte,
-		ExpectedEOFByte:     rt.ExpectedEOFByte,
-		ArenaBytesAllocated: rt.ArenaBytesAllocated,
+		ReparseNanos:         nanos,
+		NewNodesAllocated:    uint64(max(rt.NodesAllocated, 0)),
+		MaxStacksSeen:        rt.MaxStacksSeen,
+		StopReason:           rt.StopReason,
+		TokensConsumed:       rt.TokensConsumed,
+		LastTokenEndByte:     rt.LastTokenEndByte,
+		ExpectedEOFByte:      rt.ExpectedEOFByte,
+		ArenaBytesAllocated:  rt.ArenaBytesAllocated,
 		SingleStackTokens:    rt.SingleStackTokens,
 		MultiStackTokens:     rt.MultiStackTokens,
 		MultiStackIterations: rt.MultiStackIterations,

@@ -289,8 +289,6 @@ func TestCcoreRouteEnforcesEveryMemoryLimit(t *testing.T) {
 	check("SetMemoryBudgetBytes", func(p *gts.Parser) { p.SetMemoryBudgetBytes(1 << 20) })
 	t.Run("budget from the environment", func(t *testing.T) {
 		t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
-		ResetParseEnvConfigCacheForTests()
-		t.Cleanup(ResetParseEnvConfigCacheForTests)
 		check("GOT_PARSE_MEMORY_BUDGET_MB", func(*gts.Parser) {})
 	})
 	// GOT_PARSE_MEMORY_HARD_CEILING_MB is the present engine's heap-growth backstop, armed
@@ -1390,8 +1388,6 @@ func TestCcoreRouteHardCeilingSeesMemoryOutsideTheCoreAccounting(t *testing.T) {
 	py := ccoreRouteLang(t, "python")
 	src := ccorePythonSource(80 << 10)
 	t.Setenv("GOT_PARSE_MEMORY_HARD_CEILING_MB", "48")
-	ResetParseEnvConfigCacheForTests()
-	t.Cleanup(ResetParseEnvConfigCacheForTests)
 	defer ccoreCertifyAll()()
 	lang := ccoreCopyLanguage(py)
 	// The scanner keeps 1 MiB per call, but at most holdCap MiB in all. The core stops at its
@@ -6205,8 +6201,6 @@ func TestCcoreServesLoggerObserver(t *testing.T) {
 	// Verify GOT_PARSE_PROGRESS=1 also stays on the core.
 	t.Run("GOT_PARSE_PROGRESS stays on core", func(t *testing.T) {
 		t.Setenv("GOT_PARSE_PROGRESS", "1")
-		ResetParseEnvConfigCacheForTests()
-		defer ResetParseEnvConfigCacheForTests()
 		q := ccoreRouteParser(lang)
 		CcoreTestReset()
 		t2, err := q.Parse(src)

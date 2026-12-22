@@ -42,12 +42,6 @@ func ParserPoolCheckoutForTest(pp *ParserPool) *Parser { return pp.checkout() }
 // ParserPoolReleaseForTest returns a parser to the pool (applying defaults).
 func ParserPoolReleaseForTest(pp *ParserPool, p *Parser) { pp.release(p) }
 
-// ResetParseEnvConfigCacheForTests resets cached parse memory-budget env vars
-// for tests in package gotreesitter_test.
-func ResetParseEnvConfigCacheForTests() {
-	resetParseEnvConfigCacheForTests()
-}
-
 // SetParseMemoryBudgetFloorMBForTest replaces the default budget floor and
 // keeps the size scaling on. It returns a function that restores the
 // environment-derived value.
@@ -60,6 +54,17 @@ func SetParseMemoryBudgetFloorMBForTest(mb int) func() {
 	return func() {
 		parseMemoryBudgetFloorOverride.Store(prev)
 	}
+}
+
+// CountMemoryEnvReadsForTest counts how often the two memory limits are read.
+func CountMemoryEnvReadsForTest() (reads func() (budget, ceiling int64), restore func()) {
+	var budget, ceiling atomic.Int64
+	was := memoryEnvFns.Load()
+	RegisterMemoryEnvProviders(
+		func() (int, bool) { budget.Add(1); return was.budget() },
+		func() (int, bool) { ceiling.Add(1); return was.ceiling() },
+	)
+	return func() (int64, int64) { return budget.Swap(0), ceiling.Swap(0) }, func() { memoryEnvFns.Store(was) }
 }
 
 // ExpireParseDeadlineForTests moves the active parse deadline of p into the

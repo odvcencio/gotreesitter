@@ -1,6 +1,10 @@
 package engine
 
-import "testing"
+import (
+	"math"
+	"strconv"
+	"testing"
+)
 
 func TestSetMemoryBudgetBytesZeroDoesNotAllocateColdState(t *testing.T) {
 	p := &Parser{}
@@ -10,60 +14,41 @@ func TestSetMemoryBudgetBytesZeroDoesNotAllocateColdState(t *testing.T) {
 	}
 }
 
-func TestParseMemoryBudgetScalesWithSourceSize(t *testing.T) {
-	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "")
-	t.Setenv("GOT_PARSE_MEMORY_HARD_CEILING_MB", "")
-	resetParseEnvConfigCacheForTests()
-	defer resetParseEnvConfigCacheForTests()
-
+func TestMemoryLimits(t *testing.T) {
 	const mib = int64(1) << 20
 	const large = 16 << 20 // 16 MiB of source
-	scaled := int64(large) * parseMemoryBudgetBytesPerSourceByte
-	if got := parseMemoryBudget(10); got != 512*mib {
-		t.Fatalf("small source budget = %d, want the 512 MiB floor", got)
-	}
-	if got := parseMemoryBudget(large); got != scaled {
-		t.Fatalf("large source budget = %d, want %d", got, scaled)
-	}
-
-	p := &Parser{}
-	if got := parseMemoryHardCeilingBytesForParse(p, 10); got != 2048*mib {
-		t.Fatalf("small source ceiling = %d, want the 2 GiB floor", got)
-	}
-	if got, want := parseMemoryHardCeilingBytesForParse(p, large), parseMemoryHardCeilingBudgetMultiple*scaled; got != want {
-		t.Fatalf("large source ceiling = %d, want %d", got, want)
-	}
-
-	p.SetMemoryBudgetBytes(4096 * mib)
-	if got := parseMemoryBudgetForParser(p, large); got != 4096*mib {
-		t.Fatalf("fixed budget = %d, want 4 GiB for every source size", got)
-	}
-	if got, want := parseMemoryHardCeilingBytesForParse(p, 10), parseMemoryHardCeilingBudgetMultiple*4096*mib; got != want {
-		t.Fatalf("ceiling for a fixed budget = %d, want %d", got, want)
-	}
-
-	p.SetMemoryBudgetBytes(-1)
-	if got := parseMemoryBudgetForParser(p, large); got != 0 {
-		t.Fatalf("budget off: parseMemoryBudgetForParser = %d, want 0", got)
-	}
-	if got := parseMemoryHardCeilingBytesForParse(p, large); got != 2048*mib {
-		t.Fatalf("budget off: ceiling = %d, want the 2 GiB default", got)
-	}
-}
-
-func TestParseMemoryBudgetEnvironmentValuesStayFixed(t *testing.T) {
-	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "64")
-	t.Setenv("GOT_PARSE_MEMORY_HARD_CEILING_MB", "100")
-	resetParseEnvConfigCacheForTests()
-	defer resetParseEnvConfigCacheForTests()
-
-	const mib = int64(1) << 20
-	if got := parseMemoryBudget(16 << 20); got != 64*mib {
-		t.Fatalf("environment budget = %d, want a fixed 64 MiB", got)
-	}
-	p := &Parser{}
-	p.SetMemoryBudgetBytes(4096 * mib)
-	if got := parseMemoryHardCeilingBytesForParse(p, 16<<20); got != 100*mib {
-		t.Fatalf("environment ceiling = %d, want a fixed 100 MiB", got)
+	const scaled = large * parseMemoryBudgetBytesPerSourceByte
+	for _, tt := range []struct {
+		name            string
+		budgetEnv       string
+		ceilingEnv      string
+		configured      int64 // SetMemoryBudgetBytes
+		sourceLen       int
+		budget, ceiling int64
+	}{
+		{name: "small source", sourceLen: 10, budget: 512 * mib, ceiling: 2048 * mib},
+		{name: "large source", sourceLen: large, budget: scaled, ceiling: 2 * scaled},
+		{name: "longest source", sourceLen: math.MaxInt, budget: maxScaledParseMemoryBudget, ceiling: 2 * maxScaledParseMemoryBudget},
+		{name: "budget of the parser", configured: 4096 * mib, sourceLen: large, budget: 4096 * mib, ceiling: 8192 * mib},
+		{name: "budget of the parser, small source", configured: 4096 * mib, sourceLen: 10, budget: 4096 * mib, ceiling: 8192 * mib},
+		{name: "budget off", configured: -1, sourceLen: large, budget: 0, ceiling: 2048 * mib},
+		{name: "fixed by the environment", budgetEnv: "64", ceilingEnv: "100", sourceLen: large, budget: 64 * mib, ceiling: 100 * mib},
+		{name: "parser before environment", budgetEnv: "64", ceilingEnv: "100", configured: 4096 * mib, sourceLen: large, budget: 4096 * mib, ceiling: 100 * mib},
+		{name: "budget fixed, ceiling not", budgetEnv: "4096", sourceLen: 10, budget: 4096 * mib, ceiling: 8192 * mib},
+		{name: "both off", budgetEnv: "0", ceilingEnv: "0", sourceLen: large, budget: 0, ceiling: 0},
+		{name: "not a number", budgetEnv: "much", ceilingEnv: "-1", sourceLen: 10, budget: 512 * mib, ceiling: 2048 * mib},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.sourceLen == math.MaxInt && strconv.IntSize == 32 {
+				t.Skip("no 32-bit length reaches the largest budget")
+			}
+			t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", tt.budgetEnv)
+			t.Setenv("GOT_PARSE_MEMORY_HARD_CEILING_MB", tt.ceilingEnv)
+			p := &Parser{}
+			p.SetMemoryBudgetBytes(tt.configured)
+			if budget, ceiling := p.memoryLimits(tt.sourceLen); budget != tt.budget || ceiling != tt.ceiling {
+				t.Errorf("budget %d and ceiling %d, want %d and %d", budget, ceiling, tt.budget, tt.ceiling)
+			}
+		})
 	}
 }

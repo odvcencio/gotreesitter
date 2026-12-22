@@ -38,15 +38,8 @@ import (
 // budget feed is defense in depth for a growth shape the ceilings do not
 // cover.
 //
-// A source-length-independent absolute hard ceiling (removing
-// runtimeMemoryHardCeilingEnabled's floor) was tried and dropped: it
-// unintentionally selected the tight (1-in-16) runtime-memory poll mask for
-// every small-source parse instead of the loose (1-in-256) one, since a
-// disabled soft budget (0) satisfied the same "small budget" comparison the
-// tight-mask selection used, and it reopened the issue #454 determinism
-// symptom class for sub-64KiB input (a 500-byte Go file returned seven
-// distinct truncated trees under concurrent heap churn). See
-// runtimeMemoryHardCeilingEnabled's doc comment (parser_memory_budget_runtime.go).
+// A hard ceiling for sources of every length was tried and dropped: see
+// parseRuntimeMemoryMinSourceBytes in internal/engine.
 var recoveryMemoryBoundWitnesses = []struct {
 	name string
 	lang func() *gotreesitter.Language
