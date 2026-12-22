@@ -15,8 +15,7 @@ import (
 // comparison confirms are safe. An independent wide-corpus sweep (all 95
 // printable ASCII singles, the empty string, whitespace runs, comment-opener
 // and operator fragments, and short two/three-character alphanumeric
-// fragments) against all 182 default=true grammars in
-// testdata/c_recovery_gate_fleet.json found 277 (grammar, input) pairs
+// fragments) against the 182 grammars that were on by default found 277 (grammar, input) pairs
 // across 21 grammars whose Go root shape moves from a one-child grammar
 // root to a childless ERROR root once tryPublishCRecoverEOFRoot publishes
 // the C-recovery lineage's bare recover_eof root. Two of those 21 —
