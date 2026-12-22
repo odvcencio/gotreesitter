@@ -93,7 +93,7 @@ func TestQuery(t *testing.T) {
 
 func TestQueryEarlyParseStop(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
-	source := strings.Repeat("value = 1\n", 1024)
+	source := strings.Repeat("value = 1\n", 4096)
 	code, stdout, stderr := runCLI(t, source, "query", "-json", "-l", "python", "-q", "(identifier) @name", "-")
 	if code != 1 || stdout != "" || !strings.Contains(stderr, "parse stopped early (memory_budget)") {
 		t.Fatalf("query with 1 MiB budget = %d, stdout %q, stderr %q; want exit 1 and a memory-budget diagnostic", code, stdout, stderr)
@@ -132,7 +132,7 @@ func TestQueryBatchMatchesSingleDocuments(t *testing.T) {
 func TestQueryBatchStopsOnIncompleteDocument(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
 	first, _ := json.Marshal("first = 1\n")
-	large, _ := json.Marshal(strings.Repeat("value = 1\n", 1024))
+	large, _ := json.Marshal(strings.Repeat("value = 1\n", 4096))
 	input := string(first) + "\n" + string(large) + "\n" + string(first) + "\n"
 	code, out, errOut := runCLI(t, input, "query", "-batch", "-l", "python", "-q", "(identifier) @name")
 	if code != 1 || strings.Count(out, "\n") != 1 || !strings.Contains(out, "first") ||
@@ -170,7 +170,7 @@ func TestQueryBatchProtocolV1(t *testing.T) {
 
 func TestCommandsRejectEarlyParseStop(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
-	source := strings.Repeat("value = 1\n", 1024)
+	source := strings.Repeat("value = 1\n", 4096)
 	file := writeFile(t, "subject.py", source)
 	for _, args := range [][]string{
 		{"highlight", "-json", file},
@@ -198,7 +198,7 @@ func TestCommandsRejectEarlyParseStop(t *testing.T) {
 
 func TestHighlightRejectsEarlyInjectionStop(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
-	source := "```python\n" + strings.Repeat("value = 1; ", 1023) + "value = 1\n```\n"
+	source := "```python\n" + strings.Repeat("a=1;b=2;c=3\n", 512) + "```\n"
 	file := writeFile(t, "fenced.md", source)
 	if code, out, errOut := runCLI(t, "", "parse", "-json", file); code != 0 ||
 		!strings.Contains(out, `"stopped_early": false`) {
@@ -214,7 +214,7 @@ func TestGrepRejectsEarlyRewriteValidationStop(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
 	const source = "value = 1\n"
 	file := writeFile(t, "grow.py", source)
-	replacement := strings.TrimSuffix(strings.Repeat(source, 1024), "\n")
+	replacement := strings.TrimSuffix(strings.Repeat(source, 4096), "\n")
 	code, out, errOut := runCLI(t, "", "grep", "-w", "-r", replacement, "value = 1", file)
 	if code != 1 || out != "" || !strings.Contains(errOut, "validate rewrite:") ||
 		!strings.Contains(errOut, "memory_budget") {
@@ -233,7 +233,7 @@ func TestCorpusRejectsEarlyStopInErrorCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture := "==================\nEarly stop with :error\n:error\n==================\n\n" +
-		strings.Repeat("value = 1\n", 1024) + "\n------------------\n\n"
+		strings.Repeat("value = 1\n", 4096) + "\n------------------\n\n"
 	if err := os.WriteFile(filepath.Join(dir, "memory.txt"), []byte(fixture), 0o644); err != nil {
 		t.Fatal(err)
 	}

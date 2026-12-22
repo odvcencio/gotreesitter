@@ -228,7 +228,7 @@ func TestServeFullLifecycle(t *testing.T) {
 
 func TestServeResilientToErrorsAndEarlyStop(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
-	large := strings.Repeat("value = 1\n", 1024)
+	large := strings.Repeat("value = 1\n", 4096)
 	code, resps, errOut := runServeRequests(t,
 		`{not valid json`,
 		`{"id":"u1","method":"nonexistent"}`,
