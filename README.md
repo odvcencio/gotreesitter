@@ -41,11 +41,9 @@ configurations parse on `internal/ccore` and use fresh reparses for incremental
 edits until certified.
 
 The `internal/ccore` engine also serves the registry helpers (`LangEntry.Parse`,
-`ParseContext`, `ParseStrict`, `grammars.ParseFile`, `ParseFilePooled`,
-`LangEntry.NewHighlighter`, and `ParseIncrementalWithTokenSource` with
-registered factories). For `authzed`, `c`, `cpp`, and `java`, certificates carry
-the `table-v1` scan provider so these helpers lex with the grammar's own tables
-and return the same trees as `Parser.Parse`.
+`ParseContext`, `ParseStrict`, `grammars.ParseFile`, `ParseFilePooled` and
+`LangEntry.NewHighlighter`). They lex with the grammar's own tables, as
+`Parser.Parse` does.
 
 For editor invalidation, edit the old tree before reparsing. Use
 DiffChangedRanges(oldTree, newTree) for syntax changes. Include

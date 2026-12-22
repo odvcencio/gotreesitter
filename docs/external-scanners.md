@@ -387,10 +387,9 @@ extra symbol, not swallow it. Here is a real incident: a hand-written
 token source skipped horizontal whitespace instead of emitting the
 grammar's `_whitespace` extra. C shifts whitespace extras, which advances
 the parse position, so when error recovery re-lexed, the Go anchor sat one
-byte behind C's and the ERROR spans diverged. The fix and its rationale
-are preserved as a comment in `grammars/runtime/authzed_lexer.go` ("Emit it the
-same way instead of silently skipping, so error recovery re-lexes at the
-true content byte"). For external scanners, the same rule applies
+byte behind C's and the ERROR spans diverged. The fix was to emit the
+extra, so that error recovery re-lexes at the true content byte. For
+external scanners, the same rule applies
 differently: use `Advance(skip=true)` only for bytes the grammar genuinely
 treats as skippable in that context, and remember that skip never moves
 the marked end.

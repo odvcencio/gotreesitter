@@ -14,20 +14,16 @@ var errEntryWithoutLanguage = errors.New("grammars: language entry has no langua
 // cancellation bridge has stored the parser's flag.
 var entryAfterFunc = context.AfterFunc
 
-// NewParser returns a parser for the entry's language. The parser has no token
-// source of its own, so parser.Parse always uses the DFA lexer. Call
-// entry.Parse to use the registered token source (c, cpp, java, authzed).
+// NewParser returns a parser for the entry's language. The parser does not know
+// the entry's TokenSourceFactory: call entry.Parse to use it.
 func (e *LangEntry) NewParser() *gotreesitter.Parser {
 	return gotreesitter.NewParser(e.Language())
 }
 
-// Parse parses src using the registered token source, or the DFA lexer if none
-// is registered. For a grammar whose certificate lists the table-v1 scan
-// provider, the C-faithful core serves the request as it serves Parser.Parse:
-// it lexes with the grammar's own tables and does not read the token source,
-// so the tree equals the one Parser.Parse gives. Release every non-nil
-// returned tree. A complete Go file that needs an implicit semicolon at EOF
-// can use the Go token source to recover that terminator.
+// Parse parses src as Parser.Parse does, or with the entry's TokenSourceFactory
+// if it has one. No built-in entry has one; Register can add one. Release every
+// non-nil returned tree. A complete Go file that needs an implicit semicolon at
+// EOF can use the Go token source to recover that terminator.
 func (e *LangEntry) Parse(src []byte) (*gotreesitter.Tree, error) {
 	return e.parse(context.Background(), src, false)
 }

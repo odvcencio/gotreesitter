@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "3732f4c664427e2441ccdcb3f8574fdea912bf01e1c4387495797afec505aad2"
 
 func init() {
-	grammarruntime.RegisterAuthzedSupport()
 	grammarruntime.RegisterBlob("authzed", grammarblobs.Authzed)
 }
 

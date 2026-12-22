@@ -58,7 +58,7 @@ func (s *entryHookTokens) Next() gts.Token {
 
 // +case:id=entry_context_stop,desc=`Cancellation and deadlines during tokenization`,expect=`Partial tree with the context error and optional strict error`
 func TestLangEntryParseContextDuringParse(t *testing.T) {
-	base := entryForTest(t, "c")
+	base := entryForTest(t, "go")
 	lang := base.Language()
 	for _, strict := range []bool{false, true} {
 		for _, deadline := range []bool{false, true} {
@@ -83,7 +83,7 @@ func TestLangEntryParseContextDuringParse(t *testing.T) {
 				entered := false
 				entry := *base
 				entry.TokenSourceFactory = func(src []byte, _ *gts.Language) gts.TokenSource {
-					return &entryHookTokens{TokenSource: base.TokenSourceFactory(src, lang), hook: func() {
+					return &entryHookTokens{TokenSource: NewGoTokenSourceOrEOF(src, lang), hook: func() {
 						entered = true
 						if !deadline {
 							cancel()
@@ -92,7 +92,7 @@ func TestLangEntryParseContextDuringParse(t *testing.T) {
 						<-applied
 					}}
 				}
-				src := []byte(strings.Repeat("int value;\n", 1000))
+				src := []byte("package p\n" + strings.Repeat("var value int\n", 1000))
 				var tree *gts.Tree
 				var err error
 				if strict {
@@ -130,7 +130,7 @@ func TestLangEntryParseContextDuringParse(t *testing.T) {
 }
 
 func TestLangEntryParseStrictRoutes(t *testing.T) {
-	for _, name := range append([]string{"json", "python"}, entryTokenSourceLanguages...) {
+	for _, name := range []string{"json", "python", "authzed", "c", "cpp", "java"} {
 		t.Run(name, func(t *testing.T) {
 			entry := entryForTest(t, name)
 			src := []byte(ParseSmokeSample(name))
@@ -259,7 +259,7 @@ func TestLangEntryParseStrictSyntaxError(t *testing.T) {
 
 // +case:id=entry_context_isolation,desc=`Cancel one active parse sharing a LangEntry`,expect=`Other parse completes independently`
 func TestLangEntryParseContextIsolation(t *testing.T) {
-	base := entryForTest(t, "c")
+	base := entryForTest(t, "go")
 	base.Language()
 	parent, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -267,10 +267,10 @@ func TestLangEntryParseContextIsolation(t *testing.T) {
 	applied := observeEntryCancelStore(t)
 	entered := make(chan struct{})
 	done := make(chan error, 1)
-	cancelledSource := []byte(strings.Repeat("int cancelled;\n", 1000))
+	cancelledSource := []byte("package p\n" + strings.Repeat("var cancelled int\n", 1000))
 	entry := *base
 	entry.TokenSourceFactory = func(src []byte, lang *gts.Language) gts.TokenSource {
-		ts := base.TokenSourceFactory(src, lang)
+		ts := NewGoTokenSourceOrEOF(src, lang)
 		if string(src) != string(cancelledSource) {
 			return ts
 		}
@@ -294,7 +294,7 @@ func TestLangEntryParseContextIsolation(t *testing.T) {
 		}
 	}()
 	<-entered
-	tree, err := entry.ParseStrict(context.Background(), []byte("int independent;\n"))
+	tree, err := entry.ParseStrict(context.Background(), []byte("package p\nvar independent int\n"))
 	if tree != nil {
 		defer tree.Release()
 	}

@@ -38,7 +38,7 @@ func BenchmarkCPPConditionClauseAmbiguityDFA(b *testing.B) {
 			parser := gotreesitter.NewParser(lang)
 			src := []byte(tc.src)
 
-			tree, err := parser.ParseWithTokenSource(src, entry.TokenSourceFactory(src, lang))
+			tree, err := parser.Parse(src)
 			if err != nil {
 				b.Fatalf("initial parse error: %v", err)
 			}
@@ -56,7 +56,7 @@ func BenchmarkCPPConditionClauseAmbiguityDFA(b *testing.B) {
 			b.ResetTimer()
 
 			for i := 0; i < b.N; i++ {
-				tree, err := parser.ParseWithTokenSource(src, entry.TokenSourceFactory(src, lang))
+				tree, err := parser.Parse(src)
 				if err != nil {
 					b.Fatalf("parse error: %v", err)
 				}

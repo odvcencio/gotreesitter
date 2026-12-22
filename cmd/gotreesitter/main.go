@@ -223,23 +223,16 @@ func (in *input) languageName() string {
 // parse parses the input. The caller must Release the tree.
 func (in *input) parse() (*gotreesitter.BoundTree, error) {
 	if in.blobLang != nil {
-		return in.parseWith(gotreesitter.NewParser(in.blobLang), in.blobLang)
+		return in.parseWith(gotreesitter.NewParser(in.blobLang))
 	}
 	if d := grammars.DetectLanguage(in.name); d != nil && d.Name == in.entry.Name {
 		return grammars.ParseFile(in.name, in.text)
 	}
-	lang := in.entry.Language()
-	return in.parseWith(gotreesitter.NewParser(lang), lang)
+	return in.parseWith(in.entry.NewParser())
 }
 
-func (in *input) parseWith(parser *gotreesitter.Parser, lang *gotreesitter.Language) (*gotreesitter.BoundTree, error) {
-	var tree *gotreesitter.Tree
-	var err error
-	if in.entry != nil && in.entry.TokenSourceFactory != nil {
-		tree, err = parser.ParseWithTokenSource(in.text, in.entry.TokenSourceFactory(in.text, lang))
-	} else {
-		tree, err = parser.Parse(in.text)
-	}
+func (in *input) parseWith(parser *gotreesitter.Parser) (*gotreesitter.BoundTree, error) {
+	tree, err := parser.Parse(in.text)
 	if err != nil {
 		return nil, err
 	}

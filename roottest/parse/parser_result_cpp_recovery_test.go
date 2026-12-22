@@ -45,7 +45,7 @@ void A::b() {
 }
 `)
 	lang := grammars.CppLanguage()
-	tree, err := gts.NewParser(lang).ParseWithTokenSource(src, grammars.NewCTokenSourceOrEOF(src, lang))
+	tree, err := gts.NewParser(lang).Parse(src)
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
@@ -168,7 +168,7 @@ void A::b() {
 }
 `)
 	lang := grammars.CppLanguage()
-	tree, err := gts.NewParser(lang).ParseWithTokenSource(src, grammars.NewCTokenSourceOrEOF(src, lang))
+	tree, err := gts.NewParser(lang).Parse(src)
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}

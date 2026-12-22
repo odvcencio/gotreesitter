@@ -368,7 +368,7 @@ func TestLexerLockedCRegressionStepRequiresPasses(t *testing.T) {
 	}
 	for _, want := range []string{
 		"for grammar in c yaml commonlisp gleam haskell ocaml org teal; do",
-		"TestTokenSourceRecoveryFrontierMatchesFreshC TestTokenSourceRecoveryVerificationFailure",
+		"TestCRecoveryFrontierMatchesFreshC",
 		"TestYAMLRecoveredMappingQuotesLockedC TestYAMLResultCompatibilityErrorsLockedC",
 		"TestCommonLispReadTimeFieldLockedCParity",
 		"TestGleamIntegerSelfConflictLockedCParity",

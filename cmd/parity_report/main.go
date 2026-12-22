@@ -27,7 +27,6 @@ type runStatus struct {
 	parseOK       bool
 	degraded      bool
 	reason        string
-	genericHint   string
 }
 
 // strictFailures returns the names of grammars that are unsupported,
@@ -106,7 +105,6 @@ func main() {
 		if report.Backend == grammars.ParseBackendUnsupported {
 			unsupported++
 			st.reason = report.Reason
-			st.genericHint = probeGeneric(src, lang)
 			statuses = append(statuses, st)
 			continue
 		}
@@ -146,12 +144,6 @@ func main() {
 		notes := st.reason
 		if st.backend == grammars.ParseBackendUnsupported {
 			status = "unsupported"
-			if st.genericHint != "" {
-				if notes != "" {
-					notes += "; "
-				}
-				notes += st.genericHint
-			}
 		} else if st.degraded {
 			status = "degraded"
 		} else if !st.parseOK {
@@ -201,26 +193,4 @@ func runSmokeParse(
 		return false, false
 	}
 	return true, tree.RootNode().HasError()
-}
-
-func probeGeneric(src []byte, lang *gotreesitter.Language) string {
-	ts, err := grammars.NewGenericTokenSource(src, lang)
-	if err != nil {
-		return "generic init failed: " + err.Error()
-	}
-	p := gotreesitter.NewParser(lang)
-	tree, parseErr := p.ParseWithTokenSource(src, ts)
-	if tree != nil {
-		defer tree.Release()
-	}
-	if parseErr != nil {
-		return "generic parse error: " + parseErr.Error()
-	}
-	if tree == nil || tree.RootNode() == nil {
-		return "generic parse nil root"
-	}
-	if tree.RootNode().HasError() {
-		return "generic parse has errors"
-	}
-	return "generic smoke passes"
 }

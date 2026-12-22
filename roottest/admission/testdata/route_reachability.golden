@@ -201,7 +201,7 @@ authzed	parser_parse_progress_callback_set	core:fresh
 authzed	parser_parse_cancelled_before_start	core:fresh
 authzed	parser_incremental_clean_edit	core:incr
 authzed	parser_incremental_with_old_tree_option	core:incr
-authzed	parser_incremental_token_source	core:incr
+authzed	parser_incremental_token_source	core:fresh
 authzed	parser_incremental_edit_to_error	core:incr
 authzed	parser_incremental_edit_from_error	core:incr
 authzed	parser_included_ranges_parse	core:fresh
@@ -431,7 +431,7 @@ c	parser_parse_progress_callback_set	core:fresh
 c	parser_parse_cancelled_before_start	core:fresh
 c	parser_incremental_clean_edit	core:incr
 c	parser_incremental_with_old_tree_option	core:incr
-c	parser_incremental_token_source	core:incr
+c	parser_incremental_token_source	core:fresh
 c	parser_incremental_edit_to_error	core:incr
 c	parser_incremental_edit_from_error	core:incr
 c	parser_included_ranges_parse	core:fresh
@@ -2340,7 +2340,7 @@ java	parser_parse_progress_callback_set	core:fresh
 java	parser_parse_cancelled_before_start	core:fresh
 java	parser_incremental_clean_edit	core:incr
 java	parser_incremental_with_old_tree_option	core:incr
-java	parser_incremental_token_source	core:incr
+java	parser_incremental_token_source	core:fresh
 java	parser_incremental_edit_to_error	core:incr
 java	parser_incremental_edit_from_error	core:incr
 java	parser_included_ranges_parse	core:fresh

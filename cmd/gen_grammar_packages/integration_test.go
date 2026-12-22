@@ -479,10 +479,6 @@ func assertNoUnrelatedRuntimeSupport(t *testing.T, name string, symbols []byte) 
 			}
 		}
 		gotNorm := strings.ToLower(strings.ReplaceAll(got, "_", ""))
-		// cpp shares C's token source (NewCTokenSourceOrEOF).
-		if wantNorm == "cpp" && gotNorm == "c" && strings.Contains(line, "TokenSource") {
-			continue
-		}
 		if gotNorm != wantNorm {
 			t.Fatalf("standalone %s binary links unrelated runtime support symbol (%s): %s", name, got, line)
 		}
@@ -497,10 +493,10 @@ import (
 "os"
 "reflect"
 "github.com/odvcencio/gotreesitter"
-grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 %s
 )
 func main() {
+_ = os.Args
 lang := %s
 fields := make(map[string]any)
 value := reflect.ValueOf(lang).Elem()
@@ -515,10 +511,7 @@ if err != nil { panic(err) }
 fmt.Printf("language=%%x\n", sha256.Sum256(data))
 src := []byte("x\n")
 parser := gotreesitter.NewParser(lang)
-var tree *gotreesitter.Tree
-if factory := grammarruntime.TokenSourceFactory(os.Args[1]); factory != nil {
-tree, err = parser.ParseWithTokenSource(src, factory(src, lang))
-} else { tree, err = parser.Parse(src) }
+tree, err := parser.Parse(src)
 fmt.Printf("error=%%v\n", err)
 if tree != nil {
 defer tree.Release()

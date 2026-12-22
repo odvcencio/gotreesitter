@@ -353,8 +353,8 @@ Semantics worth knowing (all from `grammars/registry.go`):
   defaults to `GrammarSourceGrammargen`. For the other fields, call
   `grammars.Register` directly with a full `grammars.LangEntry`. These are
   public fields, including `TokenSourceFactory func(src []byte, lang
-  *gotreesitter.Language) gotreesitter.TokenSource` for hand-written token
-  sources.
+  *gotreesitter.Language) gotreesitter.TokenSource` for a hand-written token
+  source. `LangEntry.Parse` and the other helpers of the entry use it.
 - **Runtime language gating.** If the process sets `GOTREESITTER_GRAMMAR_SET`
   (a comma-separated allow-list; empty/unset means allow all — see
   `grammars/language_set_runtime.go`), `Register` silently drops languages
@@ -402,13 +402,6 @@ Things that genuinely still need an upstream PR:
   passing the graduation gate to add a certificate in
   `testdata/ccore_certificates.json` (which unlocks incremental subtree reuse
   and included-range reuse by blob SHA-256), and adding a registry entry.
-- **Hand-written TokenSource registered by name**: the name-keyed factory
-  registry (`registerTokenSourceFactory` in
-  `grammars/runtime/token_source_factory_registry.go`) is unexported. Out of
-  tree, set `LangEntry.TokenSourceFactory` on your own `grammars.Register` entry
-  and call
-  `Parser.ParseWithTokenSource(src, entry.TokenSourceFactory(src, lang))`
-  — `internal/ccore` serves ordinary caller `TokenSource` streams directly.
 - **Import shape hints**: `applyImportGrammarShapeHints` in
   `grammargen/import_grammarjson.go` switches on the grammar *name* to apply
   per-language generation hints (`BinaryRepeatMode`, `ExactPrefixStates`, and

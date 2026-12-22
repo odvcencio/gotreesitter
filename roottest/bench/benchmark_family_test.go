@@ -229,7 +229,6 @@ func packedLaneLines(lines ...string) string {
 type packedLaneParseSpec struct {
 	name     string
 	language string // registry name
-	registry bool   // parse through the registry's token source factory
 	header   string
 	block    string
 	blocks   int
@@ -249,11 +248,6 @@ var packedLaneParseSpecs = []packedLaneParseSpec{
 	{name: "swift", language: "swift", header: packedLaneSwiftHeader, block: packedLaneSwiftBlock, blocks: 91, sha256: "91d1539ebf0741c3581e7d30f7913102023dc4abaf7b3a2daaa8ff9a8928f523"},
 	{name: "cpp", language: "cpp", header: packedLaneCppHeader, block: packedLaneCppBlock, blocks: 101, sha256: "9522a6fb51824db52f958762b7fe6d9a0588e3ed9366bc049c737687a537d78c"},
 	{name: "typescript", language: "typescript", header: packedLaneTypeScriptHeader, block: packedLaneTypeScriptBlock, blocks: 83, sha256: "3bf827d03befdfcf6276a47269eae5ba6baf9ee5230b448c4085ebf7917ae428"},
-	// The registry route lexes C++ with its own token source and builds a
-	// different tree. This input does not reach the scratch path on that route
-	// (its allocation counts are the same before and after the scratch); inputs
-	// with syntax errors do.
-	{name: "cpp_registry", language: "cpp", registry: true, header: packedLaneCppHeader, block: packedLaneCppBlock, blocks: 101, sha256: "9522a6fb51824db52f958762b7fe6d9a0588e3ed9366bc049c737687a537d78c"},
 }
 
 func TestPackedLaneParseSourcesMatchTheirDigests(t *testing.T) {
@@ -286,13 +280,7 @@ func BenchmarkPackedLaneParseFull(b *testing.B) {
 			parser := gotreesitter.NewParser(lang)
 			src := spec.source()
 			parse := func() *gotreesitter.Tree {
-				var tree *gotreesitter.Tree
-				var err error
-				if spec.registry {
-					tree, err = parser.ParseWithTokenSource(src, entry.TokenSourceFactory(src, lang))
-				} else {
-					tree, err = parser.Parse(src)
-				}
+				tree, err := parser.Parse(src)
 				if err != nil || tree == nil || tree.RootNode() == nil || tree.RootNode().EndByte() != uint32(len(src)) {
 					b.Fatalf("%s parse failed or stopped early: err=%v", spec.name, err)
 				}

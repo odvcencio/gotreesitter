@@ -89,17 +89,19 @@ High-level analysis can use `WithHighlighterTimeoutMicros` or
 stopped tree together with `ErrParseStoppedEarly` and skip running queries
 after an early stop.
 
-## Registered token sources
+## Registry helpers and token sources
 
-`gotreesitter.NewParser(lang).Parse(src)` lexes with the grammar's built-in DFA lexer on `internal/ccore`. Four languages (`authzed`, `c`, `cpp`, `java`) also register a token-source factory in the `grammars` package; `grammars.ParseFile` and the `LangEntry` helpers route them through `internal/ccore`'s certified `table-v1` provider by default so they produce the same trees as `Parser.Parse`:
+`gotreesitter.NewParser(lang).Parse(src)` lexes with the grammar's own tables on `internal/ccore`, and so do `grammars.ParseFile` and the helpers of a registry entry:
 
 ```go
 entry := grammars.DetectLanguageByName("json")
-tree, err := entry.ParseContext(ctx, src) // certified core (table-v1 for authzed/c/cpp/java)
-hl, err := entry.NewHighlighter()         // same choice for highlighting
+tree, err := entry.ParseContext(ctx, src)
+hl, err := entry.NewHighlighter()
 ```
 
-`entry.NewParser()` returns a plain parser without a custom token source. Callers can also pass any custom `TokenSource` implementation directly to `ParseWithTokenSource` or `ParseIncrementalWithTokenSource`; `internal/ccore` serves custom token streams directly (using a fresh parse for incremental edits).
+For Go, the entry's parse methods also accept a complete file whose last declaration has no newline after it.
+
+To lex with code of your own, pass a `TokenSource` to `ParseWithTokenSource` or `ParseIncrementalWithTokenSource`, or register an entry with a `TokenSourceFactory`, which its helpers then use. `internal/ccore` reads such a stream directly and parses fresh after an edit. No built-in entry has a factory. `entry.NewParser()` returns a plain parser, which does not know the factory.
 
 `entry.Parse(src)` remains available when no context is needed. Pass a non-nil context to `entry.ParseContext` or `entry.ParseStrict`. Use
 `context.Background()` when cancellation is not needed, and

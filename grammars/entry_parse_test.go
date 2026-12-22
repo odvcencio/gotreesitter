@@ -7,9 +7,6 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-// Languages with a registered token source (grammars/runtime/token_source_factory_registry.go).
-var entryTokenSourceLanguages = []string{"authzed", "c", "cpp", "java"}
-
 func entryForTest(t *testing.T, name string) *LangEntry {
 	t.Helper()
 	entry := DetectLanguageByName(name)
@@ -19,15 +16,12 @@ func entryForTest(t *testing.T, name string) *LangEntry {
 	return entry
 }
 
-// TestLangEntryParseMatchesParseFile checks that entry.Parse makes the same
-// choice of lexer as ParseFile, for each language with a registered token source.
+// TestLangEntryParseMatchesParseFile checks that entry.Parse and ParseFile give
+// the same tree.
 func TestLangEntryParseMatchesParseFile(t *testing.T) {
-	for _, name := range entryTokenSourceLanguages {
+	for _, name := range []string{"authzed", "c", "cpp", "java"} {
 		t.Run(name, func(t *testing.T) {
 			entry := entryForTest(t, name)
-			if entry.TokenSourceFactory == nil {
-				t.Fatalf("%s: expected a registered token source", name)
-			}
 			src := []byte(ParseSmokeSample(name))
 			got, err := entry.Parse(src)
 			if err != nil {
@@ -47,13 +41,10 @@ func TestLangEntryParseMatchesParseFile(t *testing.T) {
 	}
 }
 
-// TestLangEntryParseUsesDFAWithoutTokenSource checks the fallback: with no
-// factory, entry.Parse equals a plain parser's Parse.
+// TestLangEntryParseUsesDFAWithoutTokenSource checks that entry.Parse equals a
+// plain parser's Parse.
 func TestLangEntryParseUsesDFAWithoutTokenSource(t *testing.T) {
 	entry := entryForTest(t, "python")
-	if entry.TokenSourceFactory != nil {
-		t.Skip("python gained a registered token source")
-	}
 	src := []byte(ParseSmokeSample("python"))
 	got, err := entry.Parse(src)
 	if err != nil {

@@ -36,10 +36,6 @@ func jnuGoNode(n *gotreesitter.Node, lang *gotreesitter.Language, src []byte, b 
 	}
 }
 
-// The Java token source is on the default entry parse path:
-// grammars/runtime/support_java.go registers NewJavaTokenSourceOrEOF as the
-// "java" builtin token-source factory, and entry_parse uses it when present.
-// The raw DFA route (NewParser(lang).Parse) is compared too.
 func TestJavaNumberUnderscoreLockedC(t *testing.T) {
 	lang := grammars.JavaLanguage()
 	cLang, err := COracleLanguage("java")
@@ -62,7 +58,6 @@ func TestJavaNumberUnderscoreLockedC(t *testing.T) {
 		jnuCNode(cTree.RootNode(), src, &cb, 0)
 		t.Logf("lit=%s\nC:\n%s", lit, cb.String())
 
-		// Raw DFA route.
 		dfaTree, err := gotreesitter.NewParser(lang).Parse(src)
 		if err != nil {
 			t.Fatalf("%s: Go DFA parse: %v", lit, err)
@@ -74,21 +69,6 @@ func TestJavaNumberUnderscoreLockedC(t *testing.T) {
 			t.Logf("lit=%s\nGoDFA:\n%s", lit, gb.String())
 			if diff := FirstDivergenceDumpV1(dfaTree.RootNode(), lang, cTree.RootNode()); diff != nil {
 				t.Errorf("lit=%s Go DFA differs from C: %+v", lit, diff)
-			}
-		}
-
-		// JavaTokenSource route (the registered default entry route).
-		tsTree, err := gotreesitter.NewParser(lang).ParseWithTokenSource(src, grammars.NewJavaTokenSourceOrEOF(src, lang))
-		if err != nil {
-			t.Fatalf("%s: Go token-source parse: %v", lit, err)
-		}
-		if tsTree != nil {
-			defer tsTree.Release()
-			var gb strings.Builder
-			jnuGoNode(tsTree.RootNode(), lang, src, &gb, 0)
-			t.Logf("lit=%s\nGoTokenSource:\n%s", lit, gb.String())
-			if diff := FirstDivergenceDumpV1(tsTree.RootNode(), lang, cTree.RootNode()); diff != nil {
-				t.Errorf("lit=%s Go JavaTokenSource differs from C: %+v", lit, diff)
 			}
 		}
 		cTree.Close()

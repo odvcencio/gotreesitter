@@ -20,11 +20,7 @@ func (c *cli) highlight(args []string) int {
 		return code
 	}
 	tl := in.entry.Language()
-	var opts []gotreesitter.HighlighterOption
-	if f := in.entry.TokenSourceFactory; f != nil {
-		opts = append(opts, gotreesitter.WithTokenSourceFactory(func(src []byte) gotreesitter.TokenSource { return f(src, tl) }))
-	}
-	h, err := gotreesitter.NewHighlighter(tl, in.entry.HighlightQuery, opts...)
+	h, err := gotreesitter.NewHighlighter(tl, in.entry.HighlightQuery)
 	if err != nil {
 		return c.fail("%s: highlight query: %v", in.entry.Name, err)
 	}
@@ -58,11 +54,7 @@ func (c *cli) tags(args []string) int {
 		return c.fail("%s has no tags query", in.entry.Name)
 	}
 	tl := in.entry.Language()
-	var opts []gotreesitter.TaggerOption
-	if f := in.entry.TokenSourceFactory; f != nil {
-		opts = append(opts, gotreesitter.WithTaggerTokenSourceFactory(func(src []byte) gotreesitter.TokenSource { return f(src, tl) }))
-	}
-	tg, err := gotreesitter.NewTagger(tl, query, opts...)
+	tg, err := gotreesitter.NewTagger(tl, query)
 	if err != nil {
 		return c.fail("%s: tags query: %v", in.entry.Name, err)
 	}

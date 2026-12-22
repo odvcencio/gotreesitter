@@ -3,19 +3,17 @@
 206 grammars ship in the registry. All 206 are certified on `internal/ccore` (28 `GrammarMaintenanceOwn` via `grammargen` and 178 mirrored from upstream) and produce error-free parse trees on smoke samples. Run `go run ./cmd/parity_report` for current status.
 
 - 118 external scanners (hand-written Go implementations of upstream C scanners, all bound and certified on `internal/ccore`)
-- 4 languages (`authzed`, `c`, `cpp`, `java`) register legacy hand-written Go token-source factories while routing their registry helpers through `internal/ccore` via `table-v1` by default. Go and Lua token sources remain available in `grammars/runtime`; their default parse route uses the DFA lexer.
-- Remaining languages use the DFA lexer generated from grammar tables
+- Every language uses the DFA lexer generated from its grammar tables. `grammars.NewGoTokenSource` is the one hand-written lexer that is left, for callers that need Go's automatic semicolons as tokens.
 
 ## Parse quality
 
 `grammars.ParseSupportFor(name)` and `grammars.AuditParseSupport()`
 report each grammar's `Backend`: `dfa` (generated DFA lexer, plus the
 registered external scanner when the grammar needs one), `token_source`
-(a registered Go token source), `dfa-partial` (the grammar needs an
+(an entry that you registered with a `TokenSourceFactory`), `dfa-partial` (the grammar needs an
 external scanner and none is registered, so external tokens are never
 produced), or `unsupported` (incompatible ABI or no lexer tables).
-Today 202 grammars report `dfa` and 4 (`authzed`, `c`, `cpp`, `java`)
-report `token_source`. `LangEntry.Quality` still exists, but nothing
+All 206 built-in grammars report `dfa`. `LangEntry.Quality` still exists, but nothing
 sets it, so it is always empty.
 
 Having every required component does not

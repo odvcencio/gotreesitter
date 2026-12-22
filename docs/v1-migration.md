@@ -26,8 +26,6 @@ For the binary grammar blob contract, see [grammar-format-v1.md](grammar-format-
   included-range parsing (`Fresh`, `Recover`, `Incr`, `Ranges`), **118/118**
   bound external scanners (`Scanner`), **206/206** error-tree incremental reuse
   (`ErrReuse`), and **11/206** native ambiguity forest parsing (`Forest`).
-  `authzed`, `c`, `cpp`, and `java` carry the `table-v1` scan provider on
-  registry helpers (`LangEntry.Parse`, `grammars.ParseFile`, `NewHighlighter`).
 - **Fail-closed incremental fallback**: `ParseIncremental` reuses unchanged
   subtrees on certified grammars and registered external scanners. When an old
   tree cannot be proven reuse-safe — including uncertified custom or modified
@@ -278,6 +276,28 @@ if err != nil {
 The field held the text that a `#strip!` or `#offset!` directive left of a capture.
 `capture.Text(source)` returns that text, and the text of the node if no directive
 changed it, as before.
+
+### 9. Hand-written lexers (after `v1.0.0-rc.4`)
+
+`grammars` and `grammars/runtime` no longer have the lexers `New<Name>TokenSource` and
+`New<Name>TokenSourceOrEOF` for `Authzed`, `C`, `Generic`, `HTML`, `Java`, `Lua` and
+`Toml`, nor their types such as `JavaTokenSource`. `NewGoTokenSource` stays.
+
+**Migration**: parse with the grammar's own tables.
+
+```go
+// Before
+tree, err := parser.ParseWithTokenSource(src, grammars.NewJavaTokenSourceOrEOF(src, lang))
+// After
+tree, err := parser.Parse(src)
+```
+
+The trees are those that `LangEntry.Parse` already returned. `NewCTokenSource` hid
+some text that the C grammar does not know, such as `__has_include("x.h")` in an `#if`
+line; with the grammar's tables that is an `ERROR` node.
+
+`LangEntry.TokenSourceFactory` is nil for every built-in language. Code that checks it
+for nil needs no change.
 
 ## Before and after examples
 

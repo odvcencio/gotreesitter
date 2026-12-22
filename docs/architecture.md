@@ -61,12 +61,11 @@ or UTF-16 old trees — the parser fails closed to a fresh parse on `internal/cc
 incremental parsing is not an absolute `O(edit)` guarantee.
 
 **Lexer and token sources** — `ts2go` and `grammargen` generate table-driven DFA
-lexers executed directly by `internal/ccore`. Four languages (`authzed`, `c`,
-`cpp`, `java`) carry the certified `table-v1` scan provider on registry helpers
-(`LangEntry.Parse`, `grammars.ParseFile`, `LangEntry.NewHighlighter`) so they
-lex with the grammar's tables and match `Parser.Parse`. Callers can also supply
-any custom `TokenSource`, which `internal/ccore` consumes through its token
-stream adapter.
+lexers executed directly by `internal/ccore`, for `Parser.Parse` and for the
+registry helpers alike. Callers can also supply any custom `TokenSource`, which
+`internal/ccore` consumes through its token stream adapter. One hand-written
+lexer is left, `grammars.NewGoTokenSource`: `LangEntry.Parse` uses it for a
+complete Go file whose last declaration has no newline after it.
 
 **External scanners** — 118 registered grammars use Go external scanners for
 context-sensitive tokens, implementing the five-method `ExternalScanner`

@@ -261,8 +261,7 @@ critical path:
   `TestLockedCParityTestsImportThroughVerifiedPath`,
   `TestLockedCParityVerifiedImportCheckerSelfTest`,
   `TestGradRecordMatcherChainStartKeepsBijection`,
-  `TestCompareDumpsWithNushellErrorOOBLookaheadLeafEnds`,
-  `TestJavaEOFCommentLexerWitnessMatchesLockedC`, and
+  `TestCompareDumpsWithNushellErrorOOBLookaheadLeafEnds`, and
   `TestParityPythonIncrementalRepetitionFoldDelete`. The subprocess helpers
   `TestParityIncrementalD8ProbeChild` and
   `TestParityCSetupFaultProbeChild` are deliberately not selected; their

@@ -209,7 +209,7 @@ func TestParseJavaDottedFieldAssignmentStatement(t *testing.T) {
 	entry := grammars.DetectLanguage("Test.java")
 	lang := entry.Language()
 	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.ParseWithTokenSource([]byte(src), entry.TokenSourceFactory([]byte(src), lang))
+	tree, err := parser.Parse([]byte(src))
 	if err != nil {
 		t.Fatalf("java parse failed: %v", err)
 	}

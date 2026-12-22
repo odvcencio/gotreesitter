@@ -76,23 +76,11 @@ func assertMainStringArrayShape(t *testing.T, tree *gotreesitter.Tree, lang *got
 	}
 }
 
-func assertJavaSourceParsesWithoutErrors(t *testing.T, src []byte, tokenSource bool) {
+func assertJavaSourceParsesWithoutErrors(t *testing.T, src []byte) {
 	t.Helper()
 
 	lang := JavaLanguage()
-	parser := gotreesitter.NewParser(lang)
-
-	var (
-		tree *gotreesitter.Tree
-		err  error
-	)
-	if tokenSource {
-		tree, err = parser.ParseWithTokenSourceFactory(src, func(source []byte) (gotreesitter.TokenSource, error) {
-			return NewJavaTokenSource(source, lang)
-		})
-	} else {
-		tree, err = parser.Parse(src)
-	}
+	tree, err := gotreesitter.NewParser(lang).Parse(src)
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
@@ -101,6 +89,47 @@ func assertJavaSourceParsesWithoutErrors(t *testing.T, src []byte, tokenSource b
 	}
 	if root := tree.RootNode(); root.HasError() {
 		t.Fatalf("expected Java source to parse without syntax errors, got: %s", root.SExpr(lang))
+	}
+}
+
+func TestJavaParsesWithoutErrors(t *testing.T) {
+	for _, tc := range []struct{ name, src string }{
+		{"permits as a name", `class T {
+  void f() {
+    int permits = 1;
+    permits++;
+  }
+}
+`},
+		{"permits clause", `sealed class A permits B {
+}
+
+final class B extends A {
+}
+`},
+		{"generic that ends in >>", `class T {
+  Queue<IOConsumer<IndexWriter>> queue = new ConcurrentLinkedQueue<>();
+}
+`},
+		{"generic that ends in >>>", `class T {
+  Map<Class<? extends TW>, List<Class<? extends X>>> entries;
+}
+`},
+		{"unsigned shift", `class T {
+  void f() {
+    int shifted = value >>> 1;
+  }
+}
+`},
+		{"underscore as a resource", `class T {
+  void f() throws Exception {
+    try (Closeable _ = resource()) {
+    }
+  }
+}
+`},
+	} {
+		t.Run(tc.name, func(t *testing.T) { assertJavaSourceParsesWithoutErrors(t, []byte(tc.src)) })
 	}
 }
 
@@ -122,81 +151,6 @@ public class App {
 		t.Fatalf("parse failed: %v", err)
 	}
 	assertMainStringArrayShape(t, tree, lang, src)
-}
-
-func TestJavaParseWithTokenSourceMainStringArrayRegression(t *testing.T) {
-	lang := JavaLanguage()
-	parser := gotreesitter.NewParser(lang)
-
-	src := []byte(`package com.example;
-
-public class App {
-    public static void main(String[] args) {
-        System.out.println("hello");
-    }
-}
-`)
-
-	ts, err := NewJavaTokenSource(src, lang)
-	if err != nil {
-		t.Fatalf("NewJavaTokenSource failed: %v", err)
-	}
-	tree, err := parser.ParseWithTokenSource(src, ts)
-	if err != nil {
-		t.Fatalf("parse with token source failed: %v", err)
-	}
-	assertMainStringArrayShape(t, tree, lang, src)
-}
-
-func TestJavaParseWithTokenSourceContextualPermitsIdentifierRegression(t *testing.T) {
-	lang := JavaLanguage()
-	parser := gotreesitter.NewParser(lang)
-
-	src := []byte(`class T {
-  void f() {
-    int permits = 1;
-    permits++;
-  }
-}
-`)
-
-	tree, err := parser.ParseWithTokenSourceFactory(src, func(source []byte) (gotreesitter.TokenSource, error) {
-		return NewJavaTokenSource(source, lang)
-	})
-	if err != nil {
-		t.Fatalf("parse with token source failed: %v", err)
-	}
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatal("parse returned nil root")
-	}
-	if root := tree.RootNode(); root.HasError() {
-		t.Fatalf("expected contextual permits identifier to parse without syntax errors, got: %s", root.SExpr(lang))
-	}
-}
-
-func TestJavaParseWithTokenSourceSealedPermitsClauseRegression(t *testing.T) {
-	lang := JavaLanguage()
-	parser := gotreesitter.NewParser(lang)
-
-	src := []byte(`sealed class A permits B {
-}
-
-final class B extends A {
-}
-`)
-
-	tree, err := parser.ParseWithTokenSourceFactory(src, func(source []byte) (gotreesitter.TokenSource, error) {
-		return NewJavaTokenSource(source, lang)
-	})
-	if err != nil {
-		t.Fatalf("parse with token source failed: %v", err)
-	}
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatal("parse returned nil root")
-	}
-	if root := tree.RootNode(); root.HasError() {
-		t.Fatalf("expected sealed permits clause to parse without syntax errors, got: %s", root.SExpr(lang))
-	}
 }
 
 func TestJavaEightArgumentCallDoesNotShiftAcrossUnconsumedArgument(t *testing.T) {
@@ -274,36 +228,17 @@ class ClassTemplateDemo {
 	}
 
 	for _, tc := range cases {
-		for _, tokenSource := range []bool{false, true} {
-			name := tc.name + "/dfa"
-			if tokenSource {
-				name = tc.name + "/token_source"
+		t.Run(tc.name, func(t *testing.T) {
+			lang := JavaLanguage()
+			tree, err := gotreesitter.NewParser(lang).Parse(tc.src)
+			if err != nil {
+				t.Fatalf("parse failed: %v", err)
 			}
-			t.Run(name, func(t *testing.T) {
-				assertJavaSourceParsesWithoutErrors(t, tc.src, tokenSource)
-
-				lang := JavaLanguage()
-				parser := gotreesitter.NewParser(lang)
-				var (
-					tree *gotreesitter.Tree
-					err  error
-				)
-				if tokenSource {
-					tree, err = parser.ParseWithTokenSourceFactory(tc.src, func(source []byte) (gotreesitter.TokenSource, error) {
-						return NewJavaTokenSource(source, lang)
-					})
-				} else {
-					tree, err = parser.Parse(tc.src)
-				}
-				if err != nil {
-					t.Fatalf("parse failed: %v", err)
-				}
-				root := tree.RootNode()
-				if got := root.NamedChild(0).Type(lang); got != tc.childType {
-					t.Fatalf("root named child = %q, want %q; sexpr: %s", got, tc.childType, root.SExpr(lang))
-				}
-			})
-		}
+			root := tree.RootNode()
+			if got := root.NamedChild(0).Type(lang); got != tc.childType || root.HasError() {
+				t.Fatalf("root named child = %q, want %q without an error; sexpr: %s", got, tc.childType, root.SExpr(lang))
+			}
+		})
 	}
 }
 
@@ -349,61 +284,17 @@ class BaseParameterExtension<T extends Annotation> implements ParameterResolver 
 }
 `)
 
-	for _, tokenSource := range []bool{false, true} {
-		name := "dfa"
-		if tokenSource {
-			name = "token_source"
-		}
-		t.Run(name, func(t *testing.T) {
-			assertJavaSourceParsesWithoutErrors(t, src, tokenSource)
-
-			lang := JavaLanguage()
-			parser := gotreesitter.NewParser(lang)
-			var (
-				tree *gotreesitter.Tree
-				err  error
-			)
-			if tokenSource {
-				tree, err = parser.ParseWithTokenSourceFactory(src, func(source []byte) (gotreesitter.TokenSource, error) {
-					return NewJavaTokenSource(source, lang)
-				})
-			} else {
-				tree, err = parser.Parse(src)
-			}
-			if err != nil {
-				t.Fatalf("parse failed: %v", err)
-			}
-			root := tree.RootNode()
-			if got := root.NamedChildCount(); got < 4 {
-				t.Fatalf("root named child count = %d, want at least 4; sexpr: %s", got, root.SExpr(lang))
-			}
-			if got := root.NamedChild(1).Type(lang); got != "annotation_type_declaration" {
-				t.Fatalf("root named child[1] = %q, want annotation_type_declaration; sexpr: %s", got, root.SExpr(lang))
-			}
-		})
-	}
-}
-
-func TestJavaParseWithTokenSourceCompactNestedGenericRegression(t *testing.T) {
 	lang := JavaLanguage()
-	parser := gotreesitter.NewParser(lang)
-
-	src := []byte(`class T {
-  Queue<IOConsumer<IndexWriter>> queue = new ConcurrentLinkedQueue<>();
-}
-`)
-
-	tree, err := parser.ParseWithTokenSourceFactory(src, func(source []byte) (gotreesitter.TokenSource, error) {
-		return NewJavaTokenSource(source, lang)
-	})
+	tree, err := gotreesitter.NewParser(lang).Parse(src)
 	if err != nil {
-		t.Fatalf("parse with token source failed: %v", err)
+		t.Fatalf("parse failed: %v", err)
 	}
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatal("parse returned nil root")
+	root := tree.RootNode()
+	if got := root.NamedChildCount(); got < 4 || root.HasError() {
+		t.Fatalf("root named child count = %d, want at least 4 without an error; sexpr: %s", got, root.SExpr(lang))
 	}
-	if root := tree.RootNode(); root.HasError() {
-		t.Fatalf("expected compact nested generic to parse without syntax errors, got: %s", root.SExpr(lang))
+	if got := root.NamedChild(1).Type(lang); got != "annotation_type_declaration" {
+		t.Fatalf("root named child[1] = %q, want annotation_type_declaration; sexpr: %s", got, root.SExpr(lang))
 	}
 }
 
@@ -623,7 +514,7 @@ func TestJavaSwitchRuleLabelBeatsLambdaShiftWhenPostReduceCanConsumeArrow(t *tes
 }
 `)
 
-	assertJavaSourceParsesWithoutErrors(t, src, false)
+	assertJavaSourceParsesWithoutErrors(t, src)
 }
 
 func TestJavaLambdaArrowStillParsesAfterSwitchDisambiguator(t *testing.T) {
@@ -636,72 +527,16 @@ class T {
 }
 `)
 
-	assertJavaSourceParsesWithoutErrors(t, src, false)
-}
-
-func TestJavaParseWithTokenSourceShiftExpressionRegression(t *testing.T) {
-	lang := JavaLanguage()
-	parser := gotreesitter.NewParser(lang)
-
-	src := []byte(`class T {
-  void f() {
-    int shifted = value >> 1;
-  }
-}
-`)
-
-	tree, err := parser.ParseWithTokenSourceFactory(src, func(source []byte) (gotreesitter.TokenSource, error) {
-		return NewJavaTokenSource(source, lang)
-	})
-	if err != nil {
-		t.Fatalf("parse with token source failed: %v", err)
-	}
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatal("parse returned nil root")
-	}
-	if root := tree.RootNode(); root.HasError() {
-		t.Fatalf("expected shift expression to parse without syntax errors, got: %s", root.SExpr(lang))
-	}
+	assertJavaSourceParsesWithoutErrors(t, src)
 }
 
 func TestJavaParseShiftExpressionWithParenthesizedRightOperandRegression(t *testing.T) {
-	lang := JavaLanguage()
-	src := []byte(`class T {
+	assertJavaSourceParsesWithoutErrors(t, []byte(`class T {
   void f(int bits, int numMantissaBits) {
     int smallfloat = bits >> (24 - numMantissaBits);
   }
 }
-`)
-
-	t.Run("dfa", func(t *testing.T) {
-		parser := gotreesitter.NewParser(lang)
-		tree, err := parser.Parse(src)
-		if err != nil {
-			t.Fatalf("parse failed: %v", err)
-		}
-		if tree == nil || tree.RootNode() == nil {
-			t.Fatal("parse returned nil root")
-		}
-		if root := tree.RootNode(); root.HasError() {
-			t.Fatalf("expected parenthesized shift expression to parse without syntax errors, got: %s", root.SExpr(lang))
-		}
-	})
-
-	t.Run("token_source", func(t *testing.T) {
-		parser := gotreesitter.NewParser(lang)
-		tree, err := parser.ParseWithTokenSourceFactory(src, func(source []byte) (gotreesitter.TokenSource, error) {
-			return NewJavaTokenSource(source, lang)
-		})
-		if err != nil {
-			t.Fatalf("parse with token source failed: %v", err)
-		}
-		if tree == nil || tree.RootNode() == nil {
-			t.Fatal("parse returned nil root")
-		}
-		if root := tree.RootNode(); root.HasError() {
-			t.Fatalf("expected parenthesized shift expression to parse without syntax errors, got: %s", root.SExpr(lang))
-		}
-	})
+`))
 }
 
 func TestJavaShiftExpressionBeforeCallDoesNotSplitCompactAngles(t *testing.T) {
@@ -713,60 +548,7 @@ func TestJavaShiftExpressionBeforeCallDoesNotSplitCompactAngles(t *testing.T) {
 }
 `)
 
-	t.Run("dfa", func(t *testing.T) {
-		assertJavaSourceParsesWithoutErrors(t, src, false)
-	})
-	t.Run("token_source", func(t *testing.T) {
-		assertJavaSourceParsesWithoutErrors(t, src, true)
-	})
-}
-
-func TestJavaParseWithTokenSourceUnsignedShiftExpressionRegression(t *testing.T) {
-	lang := JavaLanguage()
-	parser := gotreesitter.NewParser(lang)
-
-	src := []byte(`class T {
-  void f() {
-    int shifted = value >>> 1;
-  }
-}
-`)
-
-	tree, err := parser.ParseWithTokenSourceFactory(src, func(source []byte) (gotreesitter.TokenSource, error) {
-		return NewJavaTokenSource(source, lang)
-	})
-	if err != nil {
-		t.Fatalf("parse with token source failed: %v", err)
-	}
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatal("parse returned nil root")
-	}
-	if root := tree.RootNode(); root.HasError() {
-		t.Fatalf("expected unsigned shift expression to parse without syntax errors, got: %s", root.SExpr(lang))
-	}
-}
-
-func TestJavaParseWithTokenSourceTripleCompactGenericRegression(t *testing.T) {
-	lang := JavaLanguage()
-	parser := gotreesitter.NewParser(lang)
-
-	src := []byte(`class T {
-  Map<Class<? extends TW>, List<Class<? extends X>>> entries;
-}
-`)
-
-	tree, err := parser.ParseWithTokenSourceFactory(src, func(source []byte) (gotreesitter.TokenSource, error) {
-		return NewJavaTokenSource(source, lang)
-	})
-	if err != nil {
-		t.Fatalf("parse with token source failed: %v", err)
-	}
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatal("parse returned nil root")
-	}
-	if root := tree.RootNode(); root.HasError() {
-		t.Fatalf("expected triple compact generic to parse without syntax errors, got: %s", root.SExpr(lang))
-	}
+	assertJavaSourceParsesWithoutErrors(t, src)
 }
 
 func TestJavaCompactGenericAnglesSplitOnlyWithUnmatchedOpenAngle(t *testing.T) {
@@ -779,38 +561,7 @@ func TestJavaCompactGenericAnglesSplitOnlyWithUnmatchedOpenAngle(t *testing.T) {
 }
 `)
 
-	t.Run("dfa", func(t *testing.T) {
-		assertJavaSourceParsesWithoutErrors(t, src, false)
-	})
-	t.Run("token_source", func(t *testing.T) {
-		assertJavaSourceParsesWithoutErrors(t, src, true)
-	})
-}
-
-func TestJavaParseWithTokenSourceUnderscoreResourceRegression(t *testing.T) {
-	lang := JavaLanguage()
-	parser := gotreesitter.NewParser(lang)
-
-	src := []byte(`class T {
-  void f() throws Exception {
-    try (Closeable _ = resource()) {
-    }
-  }
-}
-`)
-
-	tree, err := parser.ParseWithTokenSourceFactory(src, func(source []byte) (gotreesitter.TokenSource, error) {
-		return NewJavaTokenSource(source, lang)
-	})
-	if err != nil {
-		t.Fatalf("parse with token source failed: %v", err)
-	}
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatal("parse returned nil root")
-	}
-	if root := tree.RootNode(); root.HasError() {
-		t.Fatalf("expected underscore resource to parse without syntax errors, got: %s", root.SExpr(lang))
-	}
+	assertJavaSourceParsesWithoutErrors(t, src)
 }
 
 func TestJavaParseEnhancedForCompactNestedGenericRegression(t *testing.T) {
@@ -861,17 +612,13 @@ func TestJavaParseShiftExpressionAfterCompactAngleSplitter(t *testing.T) {
 	}
 }
 
-func TestJavaTokenSourceKeepsRelationalShiftOperator(t *testing.T) {
+func TestJavaKeepsRelationalShiftOperator(t *testing.T) {
 	for _, operator := range []string{">>", ">>>"} {
 		t.Run(operator, func(t *testing.T) {
 			lang := JavaLanguage()
 			input := []byte("class Main { void f() { boolean x = a < b " + operator + " c; var y = foo(); } }")
 			parser := gotreesitter.NewParser(lang)
-			lexer, err := NewJavaTokenSource(input, lang)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tree, err := parser.ParseWithTokenSourceStrict(input, lexer)
+			tree, err := parser.Parse(input)
 			if err != nil || tree == nil {
 				t.Fatalf("parse failed: %v", err)
 			}
@@ -894,17 +641,13 @@ func TestJavaTokenSourceKeepsRelationalShiftOperator(t *testing.T) {
 	}
 }
 
-func TestJavaTokenSourceClosesGenericBeforeRelationalOperator(t *testing.T) {
+func TestJavaClosesGenericBeforeRelationalOperator(t *testing.T) {
 	for _, rhs := range []string{"A<B>", "pkg.A<@Mark B>", "A<B<C>>"} {
 		t.Run(rhs, func(t *testing.T) {
 			lang := JavaLanguage()
 			input := []byte("class Main { void f() { boolean x = o instanceof " + rhs + ">y; } }")
 			parser := gotreesitter.NewParser(lang)
-			lexer, err := NewJavaTokenSource(input, lang)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tree, err := parser.ParseWithTokenSourceStrict(input, lexer)
+			tree, err := parser.Parse(input)
 			if err != nil || tree == nil {
 				t.Fatalf("parse failed: %v", err)
 			}
@@ -923,15 +666,11 @@ func TestJavaTokenSourceClosesGenericBeforeRelationalOperator(t *testing.T) {
 	}
 }
 
-func TestJavaTokenSourceClosesAnnotatedNestedGeneric(t *testing.T) {
+func TestJavaClosesAnnotatedNestedGeneric(t *testing.T) {
 	src := []byte("class Main { void f() { Object x = new A<B<@Mark(v=1) C<D>>>(arg); } }")
 	lang := JavaLanguage()
 	parser := gotreesitter.NewParser(lang)
-	lexer, err := NewJavaTokenSource(src, lang)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree, err := parser.ParseWithTokenSourceStrict(src, lexer)
+	tree, err := parser.Parse(src)
 	if err != nil || tree == nil {
 		t.Fatalf("parse failed: %v", err)
 	}
@@ -947,7 +686,7 @@ func TestJavaTokenSourceClosesAnnotatedNestedGeneric(t *testing.T) {
 	}
 }
 
-func TestJavaTokenSourcePreservesComparisonAfterGenericAndShiftAssignment(t *testing.T) {
+func TestJavaPreservesComparisonAfterGenericAndShiftAssignment(t *testing.T) {
 	lang := JavaLanguage()
 	for _, tc := range []struct{ statement, kind, operator string }{
 		{"boolean y = o instanceof A<B>>=v;", "binary_expression", ">="},
@@ -958,11 +697,7 @@ func TestJavaTokenSourcePreservesComparisonAfterGenericAndShiftAssignment(t *tes
 		t.Run(tc.statement, func(t *testing.T) {
 			input := []byte("class A { void f() { " + tc.statement + " } }")
 			p := gotreesitter.NewParser(lang)
-			s, err := NewJavaTokenSource(input, lang)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tree, err := p.ParseWithTokenSourceStrict(input, s)
+			tree, err := p.Parse(input)
 			if err != nil || tree == nil {
 				t.Fatalf("parse: %v", err)
 			}
@@ -977,5 +712,25 @@ func TestJavaTokenSourcePreservesComparisonAfterGenericAndShiftAssignment(t *tes
 				t.Fatalf("expected operator %q: %s", tc.operator, n.SExpr(lang))
 			}
 		})
+	}
+}
+
+func TestJavaNumberLiterals(t *testing.T) {
+	lang := JavaLanguage()
+	for literal, kind := range map[string]string{
+		"0L": "decimal_integer_literal", "1f": "decimal_floating_point_literal", "1e5": "decimal_floating_point_literal",
+		"1.5d": "decimal_floating_point_literal", "0x1F": "hex_integer_literal", "0x1_2": "hex_integer_literal",
+		"0x1.8p1f": "hex_floating_point_literal", "0x.8p1": "hex_floating_point_literal",
+		"0b101L": "binary_integer_literal", "0b1_0": "binary_integer_literal",
+	} {
+		src := []byte("class A { Object x = " + literal + "; }")
+		tree, err := gotreesitter.NewParser(lang).Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := findFirstNamedDescendant(tree.RootNode(), lang, kind); n == nil || n.Text(src) != literal || tree.RootNode().HasError() {
+			t.Errorf("%s is not a %s: %s", literal, kind, tree.RootNode().SExpr(lang))
+		}
+		tree.Release()
 	}
 }

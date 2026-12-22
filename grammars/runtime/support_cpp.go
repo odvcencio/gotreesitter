@@ -11,7 +11,6 @@ func RegisterCppSupport() {
 	cppRuntimeOnce.Do(func() {
 		registerCppScanner()
 		registerCppExternalLexStates()
-		registerBuiltinTokenSourceFactory("cpp", NewCTokenSourceOrEOF)
 		RegisterExternalScanner("cpp", CppExternalScanner{})
 	})
 }

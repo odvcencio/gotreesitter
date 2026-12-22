@@ -6,38 +6,6 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-func TestGraphQLBlockStringEscapedTripleQuoteTokenizedAsContent(t *testing.T) {
-	lang := GraphqlLanguage()
-	src := []byte("\"\"\"\nblock string uses \\\"\"\"\n\"\"\"")
-
-	quoteSym, ok := lang.SymbolByName("\"\"\"")
-	if !ok {
-		t.Fatal("graphql language missing triple-quote token")
-	}
-
-	ts := &GenericTokenSource{
-		src:            src,
-		lang:           lang,
-		cur:            newSourceCursor(src),
-		tripleQuoteSym: quoteSym,
-	}
-
-	open, ok := ts.scanGraphQLBlockString(quoteSym, 0)
-	if !ok {
-		t.Fatal("scanGraphQLBlockString returned false")
-	}
-	if open.Symbol != quoteSym || open.StartByte != 0 || open.EndByte != 3 {
-		t.Fatalf("open token = %s [%d:%d], want triple quote [0:3]", open.Text, open.StartByte, open.EndByte)
-	}
-	if len(ts.pending) != 1 {
-		t.Fatalf("pending token count = %d, want exactly final close token: %#v", len(ts.pending), ts.pending)
-	}
-	close := ts.pending[0]
-	if close.Symbol != quoteSym || close.Text != "\"\"\"" || close.StartByte != uint32(len(src)-3) {
-		t.Fatalf("close token = %s [%d:%d], want final triple quote", close.Text, close.StartByte, close.EndByte)
-	}
-}
-
 func TestGraphQLParseBlockStringEscapedTripleQuote(t *testing.T) {
 	lang := GraphqlLanguage()
 	parser := gotreesitter.NewParser(lang)
