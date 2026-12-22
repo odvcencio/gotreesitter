@@ -34,6 +34,7 @@ type View struct {
 type Walk struct {
 	r      NodeReader
 	levels []walkLevel
+	refs   []any    // [level] -> what the caller holds for the node there, if hasRef
 	kept   []Kept   // kept[0] is the start node
 	moved  []uint32 // scratch of Forget
 }
@@ -49,19 +50,21 @@ type walkLevel struct {
 	vis, named uint32   // visible and named nodes below the visible parent up to h, h or what is below it included
 	visAll     uint32   // the same up to the last child of the visible parent
 	namedAll   uint32
-	list       uint32 // see Node.List
+	list       uint32 // the start of kids: see Store.ChildSlots
 	kept       uint32 // the kept node of h, or 0
 	prod       uint16 // the production of the node that has kids
 	alias      Symbol // of h
 	visible    bool   // h is visible, or has an alias
 	extra      bool   // h is an extra
+	hasRef     bool   // see SetRef
 }
 
 // Kept is a node that Keep recorded.
 type Kept struct {
-	Node   Node   // as NodeReader.Child gives it
-	Parent uint32 // its visible parent; 0 is the start node
-	Ref    any    // belongs to the caller of Keep; nil at first
+	Node        Node   // as NodeReader.Child gives it
+	Parent      uint32 // its visible parent; 0 is the start node
+	list, index uint32 // the child list that holds the node, and its place there
+	Ref         any    // belongs to the caller of Keep; nil at first
 }
 
 // Reset puts the walk on start.
@@ -87,10 +90,14 @@ func (w *Walk) Reset(r NodeReader, start Node) {
 func (w *Walk) Clear(maxLevels, maxKept int) {
 	w.r = NodeReader{}
 	clear(w.levels[:cap(w.levels)])
+	clear(w.refs)
 	clear(w.kept)
 	w.levels, w.kept = w.levels[:0], w.kept[:0]
 	if cap(w.levels) > maxLevels {
 		w.levels = nil
+	}
+	if cap(w.refs) > maxLevels {
+		w.refs = nil
 	}
 	if cap(w.kept) > maxKept {
 		w.kept, w.moved = nil, nil
@@ -221,7 +228,7 @@ func (w *Walk) scan(l *walkLevel, v *View) WalkStep {
 			continue
 		}
 		l.h, l.start, l.end = h, pos, end
-		l.next, l.structural, l.kept = uint32(i)+1, structural, 0
+		l.next, l.structural, l.kept, l.hasRef = uint32(i)+1, structural, 0, false
 		l.alias, l.visible, l.extra = alias, visible, extra
 		v.StartByte, v.EndByte, v.Symbol, v.Named, v.Missing = pos.bytes, end.bytes, sym, named, missing
 		v.Children, v.Odd = below != 0, oddExtent(pos, end)
@@ -376,32 +383,75 @@ func (w *Walk) keep(level int) uint32 {
 		from--
 	}
 	id := w.levels[from].kept
-	var in Inherited
 	for i := from + 1; i <= level; i++ {
 		l := &w.levels[i]
-		structural := int(l.structural) - 1 // an extra counts as the child before it, as in NodeReader.Child
 		if !l.visible {
-			in = w.r.PassHidden(in, l.prod, structural, l.h)
 			continue
 		}
-		slot := l.next - 1
-		if !LargeSlot(l.list) {
-			slot += l.list
-		}
-		w.kept = append(w.kept, Kept{
-			Node:   Node{H: l.h, List: l.list, Slot: slot, Start: l.start, Alias: l.alias, Ordinal: l.vis - 1},
-			Parent: id,
-		})
+		w.kept = append(w.kept, Kept{Parent: id, list: l.list, index: l.next - 1})
 		id = uint32(len(w.kept) - 1)
-		w.r.SetInherited(&w.kept[id].Node, in, l.prod, structural)
-		l.kept, in = id, Inherited{}
+		l.kept = id
+		w.Read(i, &w.kept[id].Node)
 	}
 	return id
+}
+
+// Level returns the level of the current node. The start node is on level 0. Each level
+// below that has a child of the node on the level above it, which can be hidden.
+func (w *Walk) Level() int { return len(w.levels) - 1 }
+
+// Visible returns the ordinal of the node on a level, and whether that node is visible.
+func (w *Walk) Visible(level int) (ordinal uint32, ok bool) {
+	l := &w.levels[level]
+	return l.vis - 1, l.visible
+}
+
+// Read sets n to the visible node on a level below the start node, as NodeReader.Child
+// gives it. It leaves n.Tag alone.
+func (w *Walk) Read(level int, n *Node) {
+	l := &w.levels[level]
+	// Field by field: scan has often just stored these so, and a wider load waits for that.
+	n.Start.bytes, n.Start.row, n.Start.col = l.start.bytes, l.start.row, l.start.col
+	n.H, n.Alias, n.Ordinal, n.Field, n.CField = l.h, l.alias, l.vis-1, 0, 0
+	above := level - 1
+	for !w.levels[above].visible {
+		above--
+	}
+	var in Inherited
+	for i := above + 1; i < level; i++ {
+		hidden := &w.levels[i]
+		in = w.r.PassHidden(in, hidden.prod, int(hidden.structural)-1, hidden.h)
+	}
+	w.r.SetInherited(n, in, l.prod, int(l.structural)-1) // an extra counts as the child before it, as in NodeReader.Child
+}
+
+// SetRef holds a value of the caller for the node on a level, until the walk leaves that
+// node.
+func (w *Walk) SetRef(level int, ref any) {
+	for level >= len(w.refs) {
+		w.refs = append(w.refs, nil)
+	}
+	w.refs[level], w.levels[level].hasRef = ref, true
+}
+
+// Ref returns what SetRef holds for the node on a level, or nil.
+func (w *Walk) Ref(level int) any {
+	if !w.levels[level].hasRef {
+		return nil
+	}
+	return w.refs[level]
 }
 
 // Kept returns the node that Keep gave a number. The pointer is good until the next
 // Keep or Forget.
 func (w *Walk) Kept(id uint32) *Kept { return &w.kept[id] }
+
+// SameSlot reports whether two kept nodes are one node in C, where the id of a node is
+// the address of the slot that holds it (C/node.c:20).
+func (w *Walk) SameSlot(a, b uint32) bool {
+	x, y := &w.kept[a], &w.kept[b]
+	return x.Node.H == y.Node.H && x.list == y.list && x.index == y.index && x.Node.Start == y.Node.Start && x.Node.Alias == y.Node.Alias
+}
 
 // KeptCount returns how many nodes are recorded, the start node included.
 func (w *Walk) KeptCount() int { return len(w.kept) }

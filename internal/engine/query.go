@@ -203,17 +203,16 @@ type QueryMatch struct {
 type QueryCapture struct {
 	CaptureName string
 	Node        *Node
-	// TextOverride, when non-empty, replaces the node's source text for
-	// downstream consumers. It is set by the #strip! directive.
-	TextOverride string
-	// hasRangeOverride, when true, means the four fields below replace the
-	// node's own byte and point range for downstream consumers. It is set by
-	// the #offset! directive.
-	hasRangeOverride   bool
-	startByteOverride  uint32
-	endByteOverride    uint32
-	startPointOverride Point
-	endPointOverride   Point
+	// override is what a directive replaced; nil for most captures.
+	override *captureOverride
+}
+
+// captureOverride holds what the #strip! and #offset! directives replace in a capture.
+type captureOverride struct {
+	text                 string // when not empty, the text of the capture
+	hasRange             bool   // the range below replaces that of the node
+	startByte, endByte   uint32
+	startPoint, endPoint Point
 }
 
 // Text returns the effective text for this capture. If TextOverride is set
@@ -222,14 +221,16 @@ type QueryCapture struct {
 // adjusted range is returned. Otherwise the node's own source text is
 // returned.
 func (c QueryCapture) Text(source []byte) string {
-	if c.TextOverride != "" {
-		return c.TextOverride
-	}
-	if c.hasRangeOverride {
-		if source == nil || c.endByteOverride < c.startByteOverride || uint64(c.endByteOverride) > uint64(len(source)) {
-			return ""
+	if o := c.override; o != nil {
+		if o.text != "" {
+			return o.text
 		}
-		return string(source[c.startByteOverride:c.endByteOverride])
+		if o.hasRange {
+			if source == nil || o.endByte < o.startByte || uint64(o.endByte) > uint64(len(source)) {
+				return ""
+			}
+			return string(source[o.startByte:o.endByte])
+		}
 	}
 	if c.Node == nil {
 		return ""
@@ -242,8 +243,8 @@ func (c QueryCapture) Text(source []byte) string {
 // range is returned; otherwise the underlying node's own byte range is
 // returned.
 func (c QueryCapture) ByteRange() (start, end uint32) {
-	if c.hasRangeOverride {
-		return c.startByteOverride, c.endByteOverride
+	if o := c.override; o != nil && o.hasRange {
+		return o.startByte, o.endByte
 	}
 	if c.Node == nil {
 		return 0, 0
@@ -254,8 +255,8 @@ func (c QueryCapture) ByteRange() (start, end uint32) {
 // PointRange returns the effective start and end point for this capture, the
 // same way ByteRange returns byte offsets.
 func (c QueryCapture) PointRange() (start, end Point) {
-	if c.hasRangeOverride {
-		return c.startPointOverride, c.endPointOverride
+	if o := c.override; o != nil && o.hasRange {
+		return o.startPoint, o.endPoint
 	}
 	if c.Node == nil {
 		return Point{}, Point{}
@@ -278,11 +279,11 @@ func (c QueryCapture) Range() Range {
 // coordinates for trees produced by UTF-16 parse APIs. It honors a range
 // adjusted by the #offset! directive the same way ByteRange does.
 func (c QueryCapture) UTF16Range(tree *Tree) (UTF16Range, bool) {
-	if c.hasRangeOverride {
+	if o := c.override; o != nil && o.hasRange {
 		if tree == nil {
 			return UTF16Range{}, false
 		}
-		return tree.UTF16RangeForByteRange(c.startByteOverride, c.endByteOverride)
+		return tree.UTF16RangeForByteRange(o.startByte, o.endByte)
 	}
 	if c.Node == nil {
 		return UTF16Range{}, false

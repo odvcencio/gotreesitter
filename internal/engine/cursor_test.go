@@ -1157,8 +1157,8 @@ func TestQueryCaptureRepeatedZeroWidthSharedParentRecords(t *testing.T) {
 	}
 	// Make the shared parent record zero-width and duplicate it in slot 1 so
 	// root.Child(0) and root.Child(1) are two zero-width occurrences of the
-	// same shared parent record at byte 0, giving their children identical
-	// (H, List, Slot, Start, Alias).
+	// same shared parent record at byte 0, giving their children the same
+	// record, slot, start and alias.
 	sizePtr := (*ccore.Length)(unsafe.Pointer(coreRecordField(o, *first, "size").UnsafeAddr()))
 	padPtr := (*ccore.Length)(unsafe.Pointer(coreRecordField(o, *first, "padding").UnsafeAddr()))
 	oldSize, oldPad := *sizePtr, *padPtr
@@ -1180,8 +1180,8 @@ func TestQueryCaptureRepeatedZeroWidthSharedParentRecords(t *testing.T) {
 	if ca == nil || cb == nil || ca == cb || ca.Parent() != a || cb.Parent() != b {
 		t.Fatalf("setup: expected distinct children under distinct parents: ca=%p cb=%p", ca, cb)
 	}
-	if va, vb := *ca.core(), *cb.core(); va.H != vb.H || va.List != vb.List || va.Slot != vb.Slot || va.Start != vb.Start || va.Alias != vb.Alias {
-		t.Fatalf("setup: expected children to share (H, List, Slot, Start, Alias): %+v vs %+v", va, vb)
+	if va, vb := *ca.core(), *cb.core(); va.H != vb.H || va.Start != vb.Start || va.Alias != vb.Alias {
+		t.Fatalf("setup: expected children to share record, start and alias: %+v vs %+v", va, vb)
 	}
 
 	childType := ca.Type(tree.language)

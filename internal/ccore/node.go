@@ -54,24 +54,15 @@ type NodeTables struct {
 // not). The caller keeps the tree, and the store view that Tree.Reader returns,
 // alive. A reparse into the same store does not invalidate the nodes of an old tree
 // that is unchanged and still held.
-//
-// List and Slot name the slot that holds the node's handle in the child pages.
-// List is the child-list start of the record that holds the slot (see
-// Store.ChildSlots). When the list is not large the slot key is Slot alone,
-// which is List plus the index in the list; when the list is large
-// (LargeSlot(List)) the slot is the pair (List, Slot) and Slot is the index in
-// the list. For the root, List and Slot are 0 and mean nothing: tell the root
-// by Parent-less use (RootNode).
 type Node struct {
 	H       Handle
-	List    uint32
-	Slot    uint32
 	Start   Length
 	Alias   Symbol
 	Mask    uint32 // supertype bits of the hidden nodes between the visible parent and this node
 	Field   uint16 // field the node fills in its visible parent (C ts_node_field_name_for_child); 0 for none
 	CField  uint16 // field of the node as the tree cursor reports it (C ts_tree_cursor_current_field_id); 0 for none
 	Ordinal uint32 // index among the visible children of the visible parent
+	Tag     uint32 // belongs to the code that holds the node; a reader sets 0 and reads nothing from it
 }
 
 // Null reports whether n is C's null node.
@@ -265,11 +256,7 @@ func (it *childIter) next(out *Node) bool {
 	if it.idx > 0 {
 		it.pos = lenAdd(it.pos, s.padding(child))
 	}
-	slot := it.idx
-	if !LargeSlot(it.list) {
-		slot = it.list + it.idx
-	}
-	*out = Node{H: child, List: it.list, Slot: slot, Start: it.pos, Alias: alias}
+	*out = Node{H: child, Start: it.pos, Alias: alias}
 	it.pos = lenAdd(it.pos, s.size(child))
 	it.idx++
 	return true
@@ -664,7 +651,6 @@ func (r NodeReader) ChildrenHidden(n Node, dst []Node) ([]Node, bool) {
 	structural := uint32(0)
 	vis := uint32(0)
 	hidden := false
-	large := LargeSlot(list)
 	for i := uint32(0); i < count; i++ {
 		child := s.ChildHandle(list, count, i)
 		extra := s.extra(child)
@@ -679,18 +665,12 @@ func (r NodeReader) ChildrenHidden(n Node, dst []Node) ([]Node, bool) {
 			pos = lenAdd(pos, s.padding(child))
 		}
 		if s.visible(child) || alias != 0 {
-			slot := i
-			if !large {
-				slot = list + i
-			}
 			var f uint16
 			if !extra && len(fields) > 0 {
 				f = ownFieldIn(fields, int(structural)-1)
 			}
 			dst = append(dst, Node{
 				H:       child,
-				List:    list,
-				Slot:    slot,
 				Start:   pos,
 				Alias:   alias,
 				Field:   f,
@@ -809,7 +789,6 @@ func (r NodeReader) walkVisibleChildren(h Handle, start Length, depth int, visit
 	seq := r.seqOf(prod)
 	pos := start
 	structural := uint32(0)
-	large := LargeSlot(list)
 	for i := uint32(0); i < count; i++ {
 		child := s.ChildHandle(list, count, i)
 		var alias Symbol
@@ -823,11 +802,7 @@ func (r NodeReader) walkVisibleChildren(h Handle, start Length, depth int, visit
 			pos = lenAdd(pos, s.padding(child))
 		}
 		if s.visible(child) || alias != 0 {
-			slot := i
-			if !large {
-				slot = list + i
-			}
-			node := Node{H: child, List: list, Slot: slot, Start: pos, Alias: alias}
+			node := Node{H: child, Start: pos, Alias: alias}
 			if visit(node, depth) && s.VisibleChildCount(child) > 0 {
 				r.walkVisibleChildren(child, pos, depth+1, visit)
 			}
@@ -877,7 +852,6 @@ func (r NodeReader) ChildByFieldID(n Node, f uint16) (Node, bool) {
 		pos := n.Start
 		sidx := 0
 		vis := uint32(0)
-		large := LargeSlot(list)
 		for i := uint32(0); i < count; i++ {
 			child := s.ChildHandle(list, count, i)
 			if i > 0 {
@@ -896,15 +870,9 @@ func (r NodeReader) ChildByFieldID(n Node, f uint16) (Node, bool) {
 			relA := s.visible(child) || alias != 0
 			if !extra && curSidx == int(first.ChildIndex) {
 				if relA {
-					slot := i
-					if !large {
-						slot = list + i
-					}
 					own := ownFieldIn(entries, curSidx)
 					return Node{
 						H:       child,
-						List:    list,
-						Slot:    slot,
 						Start:   pos,
 						Alias:   alias,
 						Field:   own,

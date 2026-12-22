@@ -271,22 +271,16 @@ func (q *Query) StringValueForID(id uint32) (string, bool) {
 
 // QueryCapture is a single captured node within a match.
 type QueryCapture struct {
-	Name               string
-	Node               *Node
-	TextOverride       string
-	hasRangeOverride   bool
-	startByteOverride  uint32
-	endByteOverride    uint32
-	startPointOverride Point
-	endPointOverride   Point
+	Name     string
+	Node     *Node
+	override unsafe.Pointer
 }
 
 var (
-	_ [unsafe.Sizeof(QueryCapture{})]struct{}                = [unsafe.Sizeof(engine.QueryCapture{})]struct{}{}
-	_ [unsafe.Alignof(QueryCapture{})]struct{}               = [unsafe.Alignof(engine.QueryCapture{})]struct{}{}
-	_ [unsafe.Offsetof(QueryCapture{}.Name)]struct{}         = [unsafe.Offsetof(engine.QueryCapture{}.CaptureName)]struct{}{}
-	_ [unsafe.Offsetof(QueryCapture{}.Node)]struct{}         = [unsafe.Offsetof(engine.QueryCapture{}.Node)]struct{}{}
-	_ [unsafe.Offsetof(QueryCapture{}.TextOverride)]struct{} = [unsafe.Offsetof(engine.QueryCapture{}.TextOverride)]struct{}{}
+	_ [unsafe.Sizeof(QueryCapture{})]struct{}        = [unsafe.Sizeof(engine.QueryCapture{})]struct{}{}
+	_ [unsafe.Alignof(QueryCapture{})]struct{}       = [unsafe.Alignof(engine.QueryCapture{})]struct{}{}
+	_ [unsafe.Offsetof(QueryCapture{}.Name)]struct{} = [unsafe.Offsetof(engine.QueryCapture{}.CaptureName)]struct{}{}
+	_ [unsafe.Offsetof(QueryCapture{}.Node)]struct{} = [unsafe.Offsetof(engine.QueryCapture{}.Node)]struct{}{}
 )
 
 // ByteRange returns the effective start and end byte offsets for this

@@ -14,10 +14,9 @@ import (
 func TestCaptureListNoneOn32Bit(t *testing.T) {
 	for _, populated := range []bool{false, true} {
 		p := newCaptureListPool[*synthNode]()
-		var alloc uint64
 		var validID uint32
 		if populated {
-			validID = p.acquire(&alloc)
+			validID = p.acquire()
 			p.lists[validID] = append(p.lists[validID], GenericCapture[*synthNode]{Index: 0})
 		}
 		slotsBefore := append([]captureListSlot(nil), p.slots...)
@@ -104,8 +103,7 @@ func captureConsumptionCursor(lang *Language, n int) (*GenericCursor[*synthNode,
 	root := &synthNode{id: 0, sym: 6, named: true, startByte: 0, endByte: 1, children: []*synthNode{node}}
 	cur := NewGenericCursor[*synthNode, *synthCursor]()
 	cur.treeCursor = newSynthCursor(lang, root)
-	var alloc uint64
-	id := cur.pool.acquire(&alloc)
+	id := cur.pool.acquire()
 	caps := make([]GenericCapture[*synthNode], n)
 	for i := range caps {
 		caps[i] = synthCapture(node, 0)
@@ -281,8 +279,7 @@ func TestCaptureNodeOverflowReleasesPoolSlot(t *testing.T) {
 		root := &synthNode{id: 0, sym: 6, named: true, startByte: 0, endByte: 1, children: []*synthNode{node}}
 		cur := NewGenericCursor[*synthNode, *synthCursor]()
 		cur.treeCursor = newSynthCursor(lang, root)
-		var alloc uint64
-		id := cur.pool.acquire(&alloc)
+		id := cur.pool.acquire()
 		caps := make([]GenericCapture[*synthNode], n)
 		for i := range caps {
 			caps[i] = synthCapture(node, 0)

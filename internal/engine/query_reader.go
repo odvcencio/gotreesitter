@@ -167,23 +167,32 @@ func (publicQueryReader) NewCapture(name string, node *Node) QueryCapture {
 func (publicQueryReader) CaptureName(capture QueryCapture) string { return capture.CaptureName }
 func (publicQueryReader) CaptureNode(capture QueryCapture) *Node  { return capture.Node }
 func (publicQueryReader) CaptureTextOverride(capture QueryCapture) string {
-	return capture.TextOverride
+	if capture.override == nil {
+		return ""
+	}
+	return capture.override.text
 }
 func (publicQueryReader) SetCaptureTextOverride(capture *QueryCapture, text string) {
-	capture.TextOverride = text
+	o := captureOverride{}
+	if capture.override != nil {
+		o = *capture.override
+	}
+	o.text = text
+	capture.override = &o
 }
 func (publicQueryReader) CaptureRangeOverride(capture QueryCapture) (uint32, uint32, Point, Point, bool) {
-	if !capture.hasRangeOverride {
+	o := capture.override
+	if o == nil || !o.hasRange {
 		return 0, 0, Point{}, Point{}, false
 	}
-	return capture.startByteOverride, capture.endByteOverride, capture.startPointOverride, capture.endPointOverride, true
+	return o.startByte, o.endByte, o.startPoint, o.endPoint, true
 }
 func (publicQueryReader) SetCaptureRangeOverride(capture *QueryCapture, startByte, endByte uint32, startPoint, endPoint Point) {
-	capture.hasRangeOverride = true
-	capture.startByteOverride = startByte
-	capture.endByteOverride = endByte
-	capture.startPointOverride = startPoint
-	capture.endPointOverride = endPoint
+	o := captureOverride{hasRange: true, startByte: startByte, endByte: endByte, startPoint: startPoint, endPoint: endPoint}
+	if capture.override != nil {
+		o.text = capture.override.text
+	}
+	capture.override = &o
 }
 
 func queryValueCaptureText(c queryValueCapture[ccore.Node], rd ccore.NodeReader, source []byte) string {

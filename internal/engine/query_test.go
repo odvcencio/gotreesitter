@@ -3750,6 +3750,9 @@ func TestStripParseErrors(t *testing.T) {
 	}
 }
 
+// overrideText returns the text that #strip! gave a capture, or "".
+func overrideText(c QueryCapture) string { return publicQueryReader{}.CaptureTextOverride(c) }
+
 func TestStripApply(t *testing.T) {
 	source := []byte("__hello__world")
 	n := leaf(Symbol(1), true, 0, 14)
@@ -3770,13 +3773,13 @@ func TestStripApply(t *testing.T) {
 	if len(result) != 1 {
 		t.Fatalf("expected 1 capture, got %d", len(result))
 	}
-	if result[0].TextOverride != "helloworld" {
-		t.Errorf("TextOverride: got %q, want %q", result[0].TextOverride, "helloworld")
+	if overrideText(result[0]) != "helloworld" {
+		t.Errorf("text override: got %q, want %q", overrideText(result[0]), "helloworld")
 	}
 }
 
 func TestStripNoChange(t *testing.T) {
-	// When the regex doesn't match, TextOverride should remain empty.
+	// When the regex doesn't match, the text override should remain empty.
 	source := []byte("hello")
 	n := leaf(Symbol(1), true, 0, 5)
 
@@ -3793,8 +3796,8 @@ func TestStripNoChange(t *testing.T) {
 
 	result := applyStrip(pred, captures, source)
 
-	if result[0].TextOverride != "" {
-		t.Errorf("TextOverride should be empty when regex doesn't match, got %q", result[0].TextOverride)
+	if overrideText(result[0]) != "" {
+		t.Errorf("text override should be empty when regex doesn't match, got %q", overrideText(result[0]))
 	}
 }
 
@@ -3817,11 +3820,11 @@ func TestStripOnlyAffectsNamedCapture(t *testing.T) {
 
 	result := applyStrip(pred, captures, source)
 
-	if result[0].TextOverride != "foo" {
-		t.Errorf("target TextOverride: got %q, want %q", result[0].TextOverride, "foo")
+	if overrideText(result[0]) != "foo" {
+		t.Errorf("target text override: got %q, want %q", overrideText(result[0]), "foo")
 	}
-	if result[1].TextOverride != "" {
-		t.Errorf("other TextOverride should be empty, got %q", result[1].TextOverride)
+	if overrideText(result[1]) != "" {
+		t.Errorf("other text override should be empty, got %q", overrideText(result[1]))
 	}
 }
 
@@ -3840,8 +3843,8 @@ func TestStripNilRegex(t *testing.T) {
 	}
 
 	result := applyStrip(pred, captures, source)
-	if result[0].TextOverride != "" {
-		t.Errorf("nil regex should not set TextOverride, got %q", result[0].TextOverride)
+	if overrideText(result[0]) != "" {
+		t.Errorf("nil regex should not set a text override, got %q", overrideText(result[0]))
 	}
 }
 
@@ -3849,14 +3852,14 @@ func TestQueryCaptureText(t *testing.T) {
 	source := []byte("hello world")
 	n := leaf(Symbol(1), true, 0, 5) // "hello"
 
-	// Without TextOverride, Text() returns node text.
+	// Without a text override, Text() returns node text.
 	c := QueryCapture{CaptureName: "x", Node: n}
 	if got := c.Text(source); got != "hello" {
 		t.Errorf("Text() without override: got %q, want %q", got, "hello")
 	}
 
-	// With TextOverride, Text() returns the override.
-	c.TextOverride = "stripped"
+	// With a text override, Text() returns the override.
+	publicQueryReader{}.SetCaptureTextOverride(&c, "stripped")
 	if got := c.Text(source); got != "stripped" {
 		t.Errorf("Text() with override: got %q, want %q", got, "stripped")
 	}

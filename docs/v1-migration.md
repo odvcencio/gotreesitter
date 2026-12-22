@@ -273,6 +273,12 @@ if err != nil {
 }
 ```
 
+### 8. `QueryCapture.TextOverride` (after `v1.0.0-rc.4`)
+
+The field held the text that a `#strip!` or `#offset!` directive left of a capture.
+`capture.Text(source)` returns that text, and the text of the node if no directive
+changed it, as before.
+
 ## Before and after examples
 
 ### Removing route switches and forest opt-ins
