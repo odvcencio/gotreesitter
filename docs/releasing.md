@@ -39,6 +39,11 @@ Use the candidate and the previous release tag to prepare the documentation.
   and, for a prerelease, `The current prerelease is ...`). In `README.md` and
   the roadmap, update certification counts from that commit, including any
   grammar-specific limits on incremental parsing and included ranges.
+- For a prerelease, put the new version in the other files that name the current
+  one. `git grep -lE '1\.0\.0-?rc\.?N' -- ':!CHANGELOG.md'` lists them, with `N`
+  as the number of the current prerelease: the install and build commands in
+  `cmd/gotreesitter`, `docs/distribution.md`, `npm`, `python`, `rust` and
+  `wasm/npm`, and the package metadata.
 - Update the external scanner and grammar ownership guides for changed scanner
   or blob recipes. After publication, pin the docs site to the released module
   version and refresh its release catalog as described in step 11.

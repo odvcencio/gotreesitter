@@ -12,7 +12,7 @@ npm exec -- gotreesitter outline main.go
 ```
 
 The package is not published yet. Until it is, build the tarballs with
-`node npm/pack.mjs 1.0.0-rc.3 npm/dist/1.0.0-rc.3 --local` (see below) and
+`node npm/pack.mjs 1.0.0-rc.4 npm/dist/1.0.0-rc.4 --local` (see below) and
 install the `.tgz` files they produce.
 
 The binaries use `-tags gotreesitter_no_copyleft`: 202 languages are
@@ -65,15 +65,15 @@ TypeScript definitions (`gotreesitter.d.ts`). `executablePath()` and
 ## Build and smoke-check tarballs
 
 ```sh
-node npm/pack.mjs 1.0.0-rc.3 npm/dist/1.0.0-rc.3 --local
+node npm/pack.mjs 1.0.0-rc.4 npm/dist/1.0.0-rc.4 --local
 # Or build a subset of targets:
-node npm/pack.mjs 1.0.0-rc.3 npm/dist/1.0.0-rc.3 --local --targets linux-x64,darwin-arm64
+node npm/pack.mjs 1.0.0-rc.4 npm/dist/1.0.0-rc.4 --local --targets linux-x64,darwin-arm64
 ```
 
 Omit `--local` to build from the matching published Go module tag; this needs
-a tag that contains `serve` (none exists yet). Run
+v1.0.0-rc.3 or newer, the first tags with `serve`. Run
 `node npm/serve-smoke.mjs` with `GOTREESITTER_BIN` set to verify the persistent
 `Client` end-to-end, and
-`node npm/smoke-packed.mjs npm/dist/1.0.0-rc.3 "$(npm root -g)/npm/bin/npm-cli.js" npm/kotlin-smoke.mjs @m31labs/gotreesitter`
+`node npm/smoke-packed.mjs npm/dist/1.0.0-rc.4 "$(npm root -g)/npm/bin/npm-cli.js" npm/kotlin-smoke.mjs @m31labs/gotreesitter`
 to install the packed tarballs from a local registry and test them. Run it
 with no compiler on `PATH`.

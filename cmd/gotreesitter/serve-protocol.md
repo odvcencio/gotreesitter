@@ -1,9 +1,9 @@
 # Serve protocol v1
 
 Start a persistent worker with `gotreesitter serve` (or
-`gotreesitter serve -protocol-version 1`). `serve` is not in any release yet
-(first planned: v1.0.0-rc.3). Install it from `main` with
-`go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@main`.
+`gotreesitter serve -protocol-version 1`). `serve` is in v1.0.0-rc.3 and
+newer. `@latest` installs v0.59.0, which lacks it, so name the version:
+`go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@v1.0.0-rc.4`.
 
 The worker reads one JSON request per line (NDJSON) from `stdin` and writes one
 compact JSON response per line to `stdout`. Grammars, parsers, highlighters,
