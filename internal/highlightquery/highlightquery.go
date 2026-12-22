@@ -23,7 +23,11 @@ var inheritsDirective = sync.OnceValue(func() *regexp.Regexp {
 // "inherits: c" mid-file, and composing C again would only duplicate patterns.
 func InheritsFromQuery(query string) []string {
 	line, _, _ := strings.Cut(strings.TrimSpace(query), "\n")
-	m := inheritsDirective().FindStringSubmatch(strings.TrimSpace(line))
+	line = strings.TrimSpace(line)
+	if !strings.HasPrefix(line, ";") {
+		return nil
+	}
+	m := inheritsDirective().FindStringSubmatch(line)
 	if m == nil {
 		return nil
 	}
