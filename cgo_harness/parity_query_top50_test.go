@@ -38,12 +38,7 @@ func TestParityQueryExactTop50Generated(t *testing.T) {
 			if reason := paritySkipReason(tc.name); reason != "" {
 				t.Skipf("known mismatch: %s", reason)
 			}
-			queries := generatedExactQueriesForTop50Smoke(t, tc)
-			if len(queries) == 0 {
-				t.Skip("no generated exact query cases")
-			}
-			for _, qc := range queries {
-				qc := qc
+			for _, qc := range generatedExactQueriesForTop50Smoke(t, tc) {
 				t.Run(qc.name, func(t *testing.T) {
 					assertExactQueryParity(t, exactQueryCase{
 						name:   qc.name,
@@ -62,24 +57,9 @@ func generatedExactQueriesForTop50Smoke(t *testing.T, tc parityCase) []generated
 	src := normalizedSource(tc.name, tc.source)
 	cLang, err := ParityCLanguage(tc.name)
 	if err != nil {
-		if skipReason := parityReferenceSkipReason(err); skipReason != "" {
-			t.Skipf("skip C reference parser: %s", skipReason)
-		}
 		t.Fatalf("load C parser: %v", err)
 	}
-
-	cParser := sitter.NewParser()
-	defer cParser.Close()
-	if err := cParser.SetLanguage(cLang); err != nil {
-		if skipReason := parityReferenceSkipReason(err); skipReason != "" {
-			t.Skipf("skip C reference parser SetLanguage: %s", skipReason)
-		}
-		t.Fatalf("C SetLanguage: %v", err)
-	}
-	cTree := cParser.Parse(src, nil)
-	if cTree == nil || cTree.RootNode() == nil {
-		t.Fatal("C parser returned nil tree")
-	}
+	cTree := compactT3ParseC(t, cLang, src)
 	defer cTree.Close()
 
 	return generatedExactQueriesFromCTree(cTree.RootNode())

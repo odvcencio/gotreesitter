@@ -244,7 +244,7 @@ if [ "$lang" = json ]; then
   # The query-field comparison with C, one grammar for each process with GOGC=off (the
   # C binding aborted when all grammars shared a process; see the test). Each run needs a
   # positive count of compared patterns.
-  for ql in hack scss dockerfile haskell nushell; do
+  for ql in hack lua scss dockerfile haskell nushell; do
     run TestCcoreRouteQueryFieldConstraintsEqualC queries CCQUERY $route_env=TestCcoreRouteQueryFieldConstraintsEqualC CCORE_QUERIES=1 CCORE_QUERY_ONLY=$ql GOGC=off
   done
 fi

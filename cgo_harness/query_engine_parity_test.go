@@ -3,7 +3,6 @@
 package cgoharness
 
 import (
-	"fmt"
 	"math"
 	"regexp"
 	"strings"
@@ -25,7 +24,7 @@ func runInternalQueryOverCcore(
 	src []byte,
 	opts query.CompileOptions,
 	configure func(cur *query.Cursor),
-) (q *query.Query, matches []string, captures []string, exceeded bool, compileErr *query.CompileError, skipReason string) {
+) (q *query.Query, matches []string, captures []string, exceeded bool, compileErr *query.CompileError) {
 	t.Helper()
 	entry := grammars.DetectLanguageByName(langName)
 	if entry == nil {
@@ -34,17 +33,17 @@ func runInternalQueryOverCcore(
 	goLang := entry.Language()
 	cfg, err := bind.Config(goLang)
 	if err != nil {
-		return nil, nil, nil, false, nil, fmt.Sprintf("ccore does not serve %s: %v", langName, err)
+		t.Fatalf("ccore does not serve %s: %v", langName, err)
 	}
 	qLang := querylangtest.ForLanguage(goLang, cfg.Tables)
 	q, compileErr = query.CompileWithOptions(qLang, querySrc, opts)
 	if compileErr != nil {
-		return nil, nil, nil, false, compileErr, ""
+		return nil, nil, nil, false, compileErr
 	}
 
 	p, err := bind.New(goLang)
 	if err != nil {
-		return nil, nil, nil, false, nil, fmt.Sprintf("bind.New(%s): %v", langName, err)
+		t.Fatalf("bind.New(%s): %v", langName, err)
 	}
 	tree, stop := p.Parse(src)
 	if stop != "" || tree == nil {
@@ -85,7 +84,7 @@ func runInternalQueryOverCcore(
 			Capture: cur2.CaptureRecord(m.Captures[idx]),
 		}.String())
 	}
-	return q, matches, captures, exceeded, nil, ""
+	return q, matches, captures, exceeded, nil
 }
 
 func runPinnedCQueryRecords(
@@ -225,7 +224,7 @@ func normalizeParityDupSymIDs(records []string, lang *gotreesitter.Language) []s
 }
 
 // TestQueryEngineParityCorpus1 verifies internal/query over ccore.NodeReader
-// live against pinned C 0.27.1 across every ccore-supported case in corpus 1
+// live against pinned C 0.27.1 across every case in corpus 1
 // (including all 133 review cases) at L1, L2, L3, and L4.
 func TestQueryEngineParityCorpus1(t *testing.T) {
 	cases, err := query.ReadCorpus(queryCorpusPath)
@@ -233,7 +232,7 @@ func TestQueryEngineParityCorpus1(t *testing.T) {
 		t.Fatal(err)
 	}
 	reviewTotal, reviewEqual := 0, 0
-	allChecked, allEqual, skipped := 0, 0, 0
+	allChecked, allEqual := 0, 0
 
 	for i := range cases {
 		c := &cases[i]
@@ -249,11 +248,7 @@ func TestQueryEngineParityCorpus1(t *testing.T) {
 			cQuery.Close()
 		}
 
-		q, gotL3, gotL4, _, goErr, skipReason := runInternalQueryOverCcore(t, c.Language, c.Query, src, query.CompileOptions{}, nil)
-		if skipReason != "" {
-			skipped++
-			continue
-		}
+		q, gotL3, gotL4, _, goErr := runInternalQueryOverCcore(t, c.Language, c.Query, src, query.CompileOptions{}, nil)
 		allChecked++
 		isReview := false
 		for _, id := range c.IDs {
@@ -308,8 +303,7 @@ func TestQueryEngineParityCorpus1(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("live pinned-C parity: all=%d/%d equal (skipped=%d non-ccore), review=%d/%d equal",
-		allEqual, allChecked, skipped, reviewEqual, reviewTotal)
+	t.Logf("live pinned-C parity: all=%d/%d equal, review=%d/%d equal", allEqual, allChecked, reviewEqual, reviewTotal)
 	if reviewTotal != 133 || reviewEqual != 133 {
 		t.Fatalf("review parity = %d/%d, want 133/133", reviewEqual, reviewTotal)
 	}
@@ -396,7 +390,7 @@ call();
 		t.Fatalf("expected 11 known-difference query cases, got %d", len(allCases))
 	}
 
-	passed, skipped := 0, 0
+	passed := 0
 	for _, tc := range allCases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -409,11 +403,7 @@ call();
 			wantL2 := append([]string{query.Verdict{Accepted: true}.String()}, pinnedAnalysisRecords(cQuery, cLang)...)
 			cQuery.Close()
 
-			q, gotL3, gotL4, _, goErr, skipReason := runInternalQueryOverCcore(t, tc.lang, tc.query, src, query.CompileOptions{}, nil)
-			if skipReason != "" {
-				skipped++
-				t.Skip(skipReason)
-			}
+			q, gotL3, gotL4, _, goErr := runInternalQueryOverCcore(t, tc.lang, tc.query, src, query.CompileOptions{}, nil)
 			if goErr != nil {
 				t.Fatalf("internal/query rejected %s: %v", tc.name, goErr)
 			}
@@ -463,7 +453,7 @@ call();
 			t.Logf("%s: L3=%d matches, L4=%d captures — exact match with pinned C", tc.name, len(gotL3), len(gotL4))
 		})
 	}
-	t.Logf("known-difference query cases: passed=%d skipped=%d total=%d", passed, skipped, len(allCases))
+	t.Logf("known-difference query cases: passed=%d total=%d", passed, len(allCases))
 }
 
 // TestQueryEngineParitySchemeHighlight verifies scheme's highlight pattern
@@ -505,10 +495,7 @@ func TestQueryEngineParitySchemeHighlight(t *testing.T) {
 				}
 				cQuery.Close()
 
-				_, gotL3, gotL4, _, goErr, skipReason := runInternalQueryOverCcore(t, "scheme", qc.query, src, query.CompileOptions{}, nil)
-				if skipReason != "" {
-					t.Skip(skipReason)
-				}
+				_, gotL3, gotL4, _, goErr := runInternalQueryOverCcore(t, "scheme", qc.query, src, query.CompileOptions{}, nil)
 				if goErr != nil {
 					t.Fatalf("internal/query rejected scheme query %s: %v", qc.name, goErr)
 				}
@@ -605,7 +592,7 @@ func TestQueryEngineParityLimits(t *testing.T) {
 			}
 			cQuery.Close()
 
-			_, gotL3, gotL4, gotExceeded, goErr, skipReason := runInternalQueryOverCcore(t, tc.lang, tc.query, src, query.CompileOptions{}, func(cur *query.Cursor) {
+			_, gotL3, gotL4, gotExceeded, goErr := runInternalQueryOverCcore(t, tc.lang, tc.query, src, query.CompileOptions{}, func(cur *query.Cursor) {
 				if tc.byteRange != nil {
 					cur.SetByteRange(tc.byteRange[0], tc.byteRange[1])
 				}
@@ -621,9 +608,6 @@ func TestQueryEngineParityLimits(t *testing.T) {
 					cur.SetMatchLimit(tc.matchLimit)
 				}
 			})
-			if skipReason != "" {
-				t.Skip(skipReason)
-			}
 			if goErr != nil {
 				t.Fatalf("internal/query rejected: %v", goErr)
 			}
@@ -654,10 +638,7 @@ func TestQueryEngineParityFieldConstraints(t *testing.T) {
 				if cErr == nil {
 					cQuery.Close()
 				}
-				_, gotL3, gotL4, _, goErr, skipReason := runInternalQueryOverCcore(t, c.lang, pat, src, query.CompileOptions{}, nil)
-				if skipReason != "" {
-					t.Skip(skipReason)
-				}
+				_, gotL3, gotL4, _, goErr := runInternalQueryOverCcore(t, c.lang, pat, src, query.CompileOptions{}, nil)
 				if cErr != nil {
 					if goErr == nil {
 						t.Errorf("%s %q: C rejected (%v) but internal/query accepted", c.lang, pat, cErr)
