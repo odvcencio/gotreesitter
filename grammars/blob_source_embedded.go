@@ -1,4 +1,4 @@
-//go:build !grammar_blobs_external && !grammar_set_core && !grammar_subset
+//go:build !grammar_blobs_external && !grammar_set_core && !grammar_subset && !gotreesitter_no_copyleft
 
 package grammars
 

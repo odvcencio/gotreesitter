@@ -137,12 +137,14 @@ func registerBuiltinLanguages() {
 		GrammarSource:  GrammarSourceTS2GoBlob,
 		HighlightQuery: "(identifier) @variable\n\n;; Methods\n\n(method_declaration name: (identifier) @function)\n(local_function_statement name: (identifier) @function)\n\n;; Types\n\n(interface_declaration name: (identifier) @type)\n(class_declaration name: (identifier) @type)\n(enum_declaration name: (identifier) @type)\n(struct_declaration (identifier) @type)\n(record_declaration (identifier) @type)\n(namespace_declaration name: (identifier) @module)\n\n(generic_name (identifier) @type)\n(type_parameter (identifier) @property.definition)\n(parameter type: (identifier) @type)\n(type_argument_list (identifier) @type)\n(as_expression right: (identifier) @type)\n(is_expression right: (identifier) @type)\n\n(constructor_declaration name: (identifier) @constructor)\n(destructor_declaration name: (identifier) @constructor)\n\n(_ type: (identifier) @type)\n\n(base_list (identifier) @type)\n\n(predefined_type) @type.builtin\n\n;; Enum\n(enum_member_declaration (identifier) @property.definition)\n\n;; Literals\n\n[\n  (real_literal)\n  (integer_literal)\n] @number\n\n[\n  (character_literal)\n  (string_literal)\n  (raw_string_literal)\n  (verbatim_string_literal)\n  (interpolated_string_expression)\n  (interpolation_start)\n  (interpolation_quote)\n ] @string\n\n(escape_sequence) @string.escape\n\n[\n  (boolean_literal)\n  (null_literal)\n] @constant.builtin\n\n;; Comments\n\n(comment) @comment\n\n;; Tokens\n\n[\n  \";\"\n  \".\"\n  \",\"\n] @punctuation.delimiter\n\n[\n  \"--\"\n  \"-\"\n  \"-=\"\n  \"&\"\n  \"&=\"\n  \"&&\"\n  \"+\"\n  \"++\"\n  \"+=\"\n  \"<\"\n  \"<=\"\n  \"<<\"\n  \"<<=\"\n  \"=\"\n  \"==\"\n  \"!\"\n  \"!=\"\n  \"=>\"\n  \">\"\n  \">=\"\n  \">>\"\n  \">>=\"\n  \">>>\"\n  \">>>=\"\n  \"|\"\n  \"|=\"\n  \"||\"\n  \"?\"\n  \"??\"\n  \"??=\"\n  \"^\"\n  \"^=\"\n  \"~\"\n  \"*\"\n  \"*=\"\n  \"/\"\n  \"/=\"\n  \"%\"\n  \"%=\"\n  \":\"\n] @operator\n\n[\n  \"(\"\n  \")\"\n  \"[\"\n  \"]\"\n  \"{\"\n  \"}\"\n  (interpolation_brace)\n]  @punctuation.bracket\n\n;; Keywords\n\n[\n  (modifier)\n  \"this\"\n  (implicit_type)\n] @keyword\n\n[\n  \"add\"\n  \"alias\"\n  \"as\"\n  \"base\"\n  \"break\"\n  \"case\"\n  \"catch\"\n  \"checked\"\n  \"class\"\n  \"continue\"\n  \"default\"\n  \"delegate\"\n  \"do\"\n  \"else\"\n  \"enum\"\n  \"event\"\n  \"explicit\"\n  \"extern\"\n  \"finally\"\n  \"for\"\n  \"foreach\"\n  \"global\"\n  \"goto\"\n  \"if\"\n  \"implicit\"\n  \"interface\"\n  \"is\"\n  \"lock\"\n  \"namespace\"\n  \"notnull\"\n  \"operator\"\n  \"params\"\n  \"return\"\n  \"remove\"\n  \"sizeof\"\n  \"stackalloc\"\n  \"static\"\n  \"struct\"\n  \"switch\"\n  \"throw\"\n  \"try\"\n  \"typeof\"\n  \"unchecked\"\n  \"using\"\n  \"while\"\n  \"new\"\n  \"await\"\n  \"in\"\n  \"yield\"\n  \"get\"\n  \"set\"\n  \"when\"\n  \"out\"\n  \"ref\"\n  \"from\"\n  \"where\"\n  \"select\"\n  \"record\"\n  \"init\"\n  \"with\"\n  \"let\"\n] @keyword\n\n;; Attribute\n\n(attribute name: (identifier) @attribute)\n\n;; Parameters\n\n(parameter\n  name: (identifier) @variable.parameter)\n\n;; Type constraints\n\n(type_parameter_constraints_clause (identifier) @property.definition)\n\n;; Method calls\n\n(invocation_expression (member_access_expression name: (identifier) @function))\n",
 	})
-	Register(LangEntry{
-		Name:           "caddy",
-		Language:       CaddyLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(comment) @comment @spell\n\n[ \n  (env)\n  (argv)\n  (block_variable)\n  (placeholder)\n] @constant\n\n(value) @variable\n(directive (keyword) @attribute)\n(global_options (option (keyword) @attribute))\n\n(keyword) @keyword\n\n(boolean) @boolean\n\n(placeholder\n  [\n    \"{\"\n    \"}\"\n  ] @punctuation.special)\n\n\n[\n  (auto)\n] @variable.builtin\n\n[\n  (string_literal)\n  (quoted_string_literal)\n  (address)\n] @string\n\n[ \n  (matcher) \n  (route)\n  (snippet_name)\n] @string.special\n\n[\n  (numeric_literal)\n  (time)\n  (size)\n  (ip_literal)\n] @number\n\n[\n  \"{\"\n  \"}\"\n] @punctuation.bracket\n\n",
-	})
+	if copyleftGrammarsIncluded {
+		Register(LangEntry{
+			Name:           "caddy",
+			Language:       CaddyLanguage,
+			GrammarSource:  GrammarSourceTS2GoBlob,
+			HighlightQuery: "(comment) @comment @spell\n\n[ \n  (env)\n  (argv)\n  (block_variable)\n  (placeholder)\n] @constant\n\n(value) @variable\n(directive (keyword) @attribute)\n(global_options (option (keyword) @attribute))\n\n(keyword) @keyword\n\n(boolean) @boolean\n\n(placeholder\n  [\n    \"{\"\n    \"}\"\n  ] @punctuation.special)\n\n\n[\n  (auto)\n] @variable.builtin\n\n[\n  (string_literal)\n  (quoted_string_literal)\n  (address)\n] @string\n\n[ \n  (matcher) \n  (route)\n  (snippet_name)\n] @string.special\n\n[\n  (numeric_literal)\n  (time)\n  (size)\n  (ip_literal)\n] @number\n\n[\n  \"{\"\n  \"}\"\n] @punctuation.bracket\n\n",
+		})
+	}
 	Register(LangEntry{
 		Name:           "cairo",
 		Extensions:     []string{".cairo"},
@@ -317,13 +319,15 @@ func registerBuiltinLanguages() {
 		GrammarSource:  GrammarSourceTS2GoBlob,
 		HighlightQuery: "(comment) @comment @spell\n\n[\n  (addition)\n  (new_file)\n] @diff.plus\n\n[\n  (deletion)\n  (old_file)\n] @diff.minus\n\n(commit) @constant\n\n(location) @attribute\n\n(command\n  \"diff\" @function\n  (argument) @variable.parameter)\n\n(filename) @string.special.path\n\n(mode) @number\n\n([\n  \"..\"\n  \"+\"\n  \"++\"\n  \"+++\"\n  \"++++\"\n  \"-\"\n  \"--\"\n  \"---\"\n  \"----\"\n] @punctuation.special\n  (#set! priority 95))\n\n[\n  (binary_change)\n  (similarity)\n  (file_change)\n] @label\n\n(index\n  \"index\" @keyword)\n\n(similarity\n  (score) @number\n  \"%\" @number)\n",
 	})
-	Register(LangEntry{
-		Name:           "disassembly",
-		Extensions:     []string{".dis", ".dump"},
-		Language:       DisassemblyLanguage,
-		GrammarSource:  GrammarSourceGrammargenBlob,
-		HighlightQuery: "(byte) @constant\n\n[\n  (address)\n  (hexadecimal)\n  (integer)\n] @number\n\n(identifier) @variable\n\n(bad_instruction) @text.warning\n(code_location (identifier) @function.call)\n(comment) @comment\n(instruction) @function\n(memory_dump) @string\n\n[\"<\" \">\"] @punctuation.special\n[\"+\" \":\"] @punctuation.delimiter\n",
-	})
+	if copyleftGrammarsIncluded {
+		Register(LangEntry{
+			Name:           "disassembly",
+			Extensions:     []string{".dis", ".dump"},
+			Language:       DisassemblyLanguage,
+			GrammarSource:  GrammarSourceGrammargenBlob,
+			HighlightQuery: "(byte) @constant\n\n[\n  (address)\n  (hexadecimal)\n  (integer)\n] @number\n\n(identifier) @variable\n\n(bad_instruction) @text.warning\n(code_location (identifier) @function.call)\n(comment) @comment\n(instruction) @function\n(memory_dump) @string\n\n[\"<\" \">\"] @punctuation.special\n[\"+\" \":\"] @punctuation.delimiter\n",
+		})
+	}
 	Register(LangEntry{
 		Name:           "djot",
 		Extensions:     []string{".djot"},
@@ -716,13 +720,15 @@ func registerBuiltinLanguages() {
 		GrammarSource:  GrammarSourceTS2GoBlob,
 		HighlightQuery: "(jinja_expression) @keyword\n",
 	})
-	Register(LangEntry{
-		Name:           "jq",
-		Extensions:     []string{".jq"},
-		Language:       JqLanguage,
-		GrammarSource:  GrammarSourceGrammargenBlob,
-		HighlightQuery: "[\n \"and\"\n \"as\"\n \"break\"\n \"catch\"\n \"def\"\n \"elif\"\n \"else\"\n \"end\"\n \"foreach\"\n \"if\"\n \"import\"\n \"include\"\n \"label\"\n \"module\"\n \"or\"\n \"reduce\"\n \"then\"\n \"try\"\n ] @keyword\n",
-	})
+	if copyleftGrammarsIncluded {
+		Register(LangEntry{
+			Name:           "jq",
+			Extensions:     []string{".jq"},
+			Language:       JqLanguage,
+			GrammarSource:  GrammarSourceGrammargenBlob,
+			HighlightQuery: "[\n \"and\"\n \"as\"\n \"break\"\n \"catch\"\n \"def\"\n \"elif\"\n \"else\"\n \"end\"\n \"foreach\"\n \"if\"\n \"import\"\n \"include\"\n \"label\"\n \"module\"\n \"or\"\n \"reduce\"\n \"then\"\n \"try\"\n ] @keyword\n",
+		})
+	}
 	Register(LangEntry{
 		Name:           "jsdoc",
 		Language:       JsdocLanguage,
@@ -900,13 +906,15 @@ func registerBuiltinLanguages() {
 		GrammarSource:  GrammarSourceGrammargenBlob,
 		HighlightQuery: "(comment) @comment @spell\n(annot_atom doc: (static_string) @spell)\n\n[\n  \"forall\"\n  \"in\"\n  \"let\"\n  \"default\"\n  \"doc\"\n  \"rec\"\n  \"optional\"\n  \"priority\"\n  \"force\"\n  \"not_exported\"\n] @keyword\n\n\"fun\" @keyword.function\n\n\"import\" @include\n\n[ \"if\" \"then\" \"else\" ] @keyword.conditional\n\"match\" @keyword.conditional\n\n(types) @type\n\"Array\" @type.builtin\n\n; BUILTIN Constants\n(bool) @boolean\n\"null\" @constant.builtin\n(enum_tag) @constant\n\n\n(num_literal) @number\n[\n (infix_op)\n \"|>\"\n \"=\"\n \"&\"\n \"==\"\n \"/\"\n \"!=\"\n \"<\"\n \">\"\n] @operator\n\n(type_atom) @type\n\n(chunk_literal_single) @string\n(chunk_literal_multi) @string\n\n(str_esc_char) @string.escape\n\n[\n \"{\" \"}\"\n \"(\" \")\"\n \"[|\" \"|]\"\n \"[\" \"]\"\n] @punctuation.bracket\n\n[\n \",\"\n \".\"\n \":\"\n \"|\"\n \"->\"\n \"+\"\n \"-\"\n \"*\"\n] @punctuation.delimiter\n\n(multstr_start) @punctuation.bracket\n(multstr_end) @punctuation.bracket\n(interpolation_start) @punctuation.special\n(interpolation_end) @punctuation.special\n\n\n(builtin) @function.builtin\n\n(fun_expr\n  (pattern_fun\n    (ident) @parameter\n  )\n)\n\n; application where the head terms is an identifier: function arg1 arg2 arg3\n(applicative t1:\n  (applicative . (record_operand (atom (ident))) @function)\n)\n\n; application where the head terms is a record field path: foo.bar.function arg1 arg2 arg3\n(applicative t1:\n  (applicative . (record_operand (record_operation_chain)) @function)\n)\n(str_chunks) @string\n\n(_\n  (interpolation_start)\n  (term) @string.special\n)\n\n(field_path_elem)  @property\n\n(infix_expr\n  op: (infix_b_op_6)\n  t2: (infix_expr (applicative . (record_operand (record_operation_chain) @function )))\n)\n",
 	})
-	Register(LangEntry{
-		Name:           "nim",
-		Extensions:     []string{".nim", ".nims"},
-		Language:       NimLanguage,
-		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "; SPDX-FileCopyrightText: 2023 Leorize <leorize+oss@disroot.org>\n; SPDX-License-Identifier: MPL-2.0\n\n; Punctuations\n[ \".\" \";\" \",\" \":\" ] @punctuation.delimiter\n[ \"(\" \")\" \"[\" \"]\" \"{\" \"}\" \"{.\" \".}\" ] @punctuation.bracket\n\n; Operator by default, but could be overriden\n[ \"=\" ] @operator\n\n; Special\n(blank_identifier) @variable.builtin\n\n; Calls\n(call\n  function: [\n    (identifier) @function.call\n    (dot_expression\n      right: (identifier) @function.call)\n  ])\n(generalized_string\n  function: [\n    (identifier) @function.call\n    (dot_expression\n      right: (identifier) @function.call)\n  ])\n\n; Declarations\n(exported_symbol \"*\" @type.qualifier)\n(_ \"=\" @punctuation.delimiter [body: (_) value: (_)])\n(proc_declaration name: (_) @function)\n(func_declaration name: (_) @function)\n(converter_declaration name: (_) @function)\n(method_declaration name: (_) @method)\n(template_declaration name: (_) @function.macro)\n(macro_declaration name: (_) @function.macro)\n(symbol_declaration name: (_) @variable)\n(parameter_declaration\n  (symbol_declaration_list\n    (symbol_declaration name: (_) @parameter)))\n(_\n  [\n    type: [\n      (type_expression (identifier))\n      (type_expression (accent_quoted (identifier)))\n    ] @type\n    return_type: [\n      (type_expression (identifier))\n      (type_expression (accent_quoted (identifier)))\n    ] @type\n  ])\n\n; Exceptions\n[\n  \"try\"\n  \"except\"\n  \"finally\"\n  \"raise\"\n] @exception\n\n(except_branch values: (expression_list\n  [\n    (identifier) @type\n    (infix_expression\n      left: (identifier) @type\n      operator: \"as\"\n      right: (identifier) @variable)\n  ]))\n\n; Expressions\n(dot_expression\n  right: (identifier) @field)\n\n; Literal/comments\n[\n  (comment)\n  (block_comment)\n] @comment\n\n[\n  (documentation_comment)\n  (block_documentation_comment)\n] @comment.documentation\n\n(interpreted_string_literal) @string\n(long_string_literal) @string\n(raw_string_literal) @string\n(generalized_string) @string\n(char_literal) @character\n(escape_sequence) @string.escape\n(integer_literal) @number\n(float_literal) @float\n(custom_numeric_literal) @number\n(nil_literal) @constant.builtin\n\n; Keyword\n[\n  \"if\"\n  \"when\"\n  \"case\"\n  \"elif\"\n  \"else\"\n] @conditional\n\n(of_branch \"of\" @conditional)\n\n[\n  \"import\"\n  \"include\"\n  \"export\"\n] @include\n\n(import_from_statement \"from\" @include)\n(except_clause \"except\" @include)\n\n[\n  \"for\"\n  \"while\"\n  \"continue\"\n  \"break\"\n] @repeat\n\n(for \"in\" @repeat)\n\n[\n  \"macro\"\n  \"template\"\n  \"const\"\n  \"let\"\n  \"var\"\n  \"asm\"\n  \"bind\"\n  \"block\"\n  \"concept\"\n  \"defer\"\n  \"discard\"\n  \"distinct\"\n  \"do\"\n  \"enum\"\n  \"mixin\"\n  \"nil\"\n  \"object\"\n  \"out\"\n  \"ptr\"\n  \"ref\"\n  \"static\"\n  \"tuple\"\n  \"type\"\n] @keyword\n\n[\n  \"proc\"\n  \"func\"\n  \"method\"\n  \"converter\"\n  \"iterator\"\n] @keyword.function\n\n[\n  \"and\"\n  \"or\"\n  \"xor\"\n  \"not\"\n  \"div\"\n  \"mod\"\n  \"shl\"\n  \"shr\"\n  \"from\"\n  \"as\"\n  \"of\"\n  \"in\"\n  \"notin\"\n  \"is\"\n  \"isnot\"\n  \"cast\"\n] @keyword.operator\n\n[\n  \"return\"\n  \"yield\"\n] @keyword.return\n\n; Operators\n(infix_expression operator: _ @operator)\n(prefix_expression operator: _ @operator)\n\n",
-	})
+	if copyleftGrammarsIncluded {
+		Register(LangEntry{
+			Name:           "nim",
+			Extensions:     []string{".nim", ".nims"},
+			Language:       NimLanguage,
+			GrammarSource:  GrammarSourceTS2GoBlob,
+			HighlightQuery: "; SPDX-FileCopyrightText: 2023 Leorize <leorize+oss@disroot.org>\n; SPDX-License-Identifier: MPL-2.0\n\n; Punctuations\n[ \".\" \";\" \",\" \":\" ] @punctuation.delimiter\n[ \"(\" \")\" \"[\" \"]\" \"{\" \"}\" \"{.\" \".}\" ] @punctuation.bracket\n\n; Operator by default, but could be overriden\n[ \"=\" ] @operator\n\n; Special\n(blank_identifier) @variable.builtin\n\n; Calls\n(call\n  function: [\n    (identifier) @function.call\n    (dot_expression\n      right: (identifier) @function.call)\n  ])\n(generalized_string\n  function: [\n    (identifier) @function.call\n    (dot_expression\n      right: (identifier) @function.call)\n  ])\n\n; Declarations\n(exported_symbol \"*\" @type.qualifier)\n(_ \"=\" @punctuation.delimiter [body: (_) value: (_)])\n(proc_declaration name: (_) @function)\n(func_declaration name: (_) @function)\n(converter_declaration name: (_) @function)\n(method_declaration name: (_) @method)\n(template_declaration name: (_) @function.macro)\n(macro_declaration name: (_) @function.macro)\n(symbol_declaration name: (_) @variable)\n(parameter_declaration\n  (symbol_declaration_list\n    (symbol_declaration name: (_) @parameter)))\n(_\n  [\n    type: [\n      (type_expression (identifier))\n      (type_expression (accent_quoted (identifier)))\n    ] @type\n    return_type: [\n      (type_expression (identifier))\n      (type_expression (accent_quoted (identifier)))\n    ] @type\n  ])\n\n; Exceptions\n[\n  \"try\"\n  \"except\"\n  \"finally\"\n  \"raise\"\n] @exception\n\n(except_branch values: (expression_list\n  [\n    (identifier) @type\n    (infix_expression\n      left: (identifier) @type\n      operator: \"as\"\n      right: (identifier) @variable)\n  ]))\n\n; Expressions\n(dot_expression\n  right: (identifier) @field)\n\n; Literal/comments\n[\n  (comment)\n  (block_comment)\n] @comment\n\n[\n  (documentation_comment)\n  (block_documentation_comment)\n] @comment.documentation\n\n(interpreted_string_literal) @string\n(long_string_literal) @string\n(raw_string_literal) @string\n(generalized_string) @string\n(char_literal) @character\n(escape_sequence) @string.escape\n(integer_literal) @number\n(float_literal) @float\n(custom_numeric_literal) @number\n(nil_literal) @constant.builtin\n\n; Keyword\n[\n  \"if\"\n  \"when\"\n  \"case\"\n  \"elif\"\n  \"else\"\n] @conditional\n\n(of_branch \"of\" @conditional)\n\n[\n  \"import\"\n  \"include\"\n  \"export\"\n] @include\n\n(import_from_statement \"from\" @include)\n(except_clause \"except\" @include)\n\n[\n  \"for\"\n  \"while\"\n  \"continue\"\n  \"break\"\n] @repeat\n\n(for \"in\" @repeat)\n\n[\n  \"macro\"\n  \"template\"\n  \"const\"\n  \"let\"\n  \"var\"\n  \"asm\"\n  \"bind\"\n  \"block\"\n  \"concept\"\n  \"defer\"\n  \"discard\"\n  \"distinct\"\n  \"do\"\n  \"enum\"\n  \"mixin\"\n  \"nil\"\n  \"object\"\n  \"out\"\n  \"ptr\"\n  \"ref\"\n  \"static\"\n  \"tuple\"\n  \"type\"\n] @keyword\n\n[\n  \"proc\"\n  \"func\"\n  \"method\"\n  \"converter\"\n  \"iterator\"\n] @keyword.function\n\n[\n  \"and\"\n  \"or\"\n  \"xor\"\n  \"not\"\n  \"div\"\n  \"mod\"\n  \"shl\"\n  \"shr\"\n  \"from\"\n  \"as\"\n  \"of\"\n  \"in\"\n  \"notin\"\n  \"is\"\n  \"isnot\"\n  \"cast\"\n] @keyword.operator\n\n[\n  \"return\"\n  \"yield\"\n] @keyword.return\n\n; Operators\n(infix_expression operator: _ @operator)\n(prefix_expression operator: _ @operator)\n\n",
+		})
+	}
 	Register(LangEntry{
 		Name:           "ninja",
 		Extensions:     []string{".ninja"},

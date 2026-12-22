@@ -5,7 +5,7 @@ Rust client for the pure-Go `gotreesitter` executable, supporting both:
 - **Persistent worker sessions (`Client::serve`)** using [serve protocol v1](../cmd/gotreesitter/serve-protocol.md) — keeps one warm process caching decoded grammars, parsers, and compiled queries across `parse`, `query`, `query_batch`, `highlight`, `tags`, `outline`, `grep`, `load_blob_path`, and incremental `open`/`edit`/`query_document`/`close_document`. Use `Session::shutdown_with_timeout(Duration)` when you need a custom shutdown deadline (the default `shutdown()` and `Drop` wait up to 5 seconds before killing the child). On invalid JSON or a mismatched response `id`, the session shuts down and closes itself so subsequent requests cannot read stale frames.
 - **Single-shot batch queries (`Client::query_batch`)** using [batch query protocol v1](../npm/batch-protocol.md). On a nonzero exit, `QueryError::Exit { status, stdout, stderr }` retains any partial completed result lines written to `stdout`.
 
-Because a `gotreesitter_no_copyleft` binary registers 202 permissive grammars (Caddy, disassembly, jq, and Nim are not registered and their scanners are dropped; their compiled tables are still embedded), Rust projects can parse and query 200+ languages with zero C build time or `cc` cross-compilation setup.
+Because a `gotreesitter_no_copyleft` binary registers 202 permissive grammars (it leaves out Caddy, disassembly, jq, and Nim, including their tables, highlight queries, and scanners), Rust projects can parse and query 200+ languages with zero C build time or `cc` cross-compilation setup.
 
 ## Usage
 

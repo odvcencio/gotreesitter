@@ -71,7 +71,6 @@ var builtinGrammars = map[string]func() *grammargen.Grammar{
 	"liquid":             grammargen.LiquidGrammar,
 	"robot":              grammargen.RobotGrammar,
 	"hurl":               grammargen.HurlGrammar,
-	"jq":                 grammargen.JqGrammar,
 	"fsharp":             grammargen.FsharpGrammar,
 	"fish":               grammargen.FishGrammar,
 	"cobol":              grammargen.CobolGrammar,

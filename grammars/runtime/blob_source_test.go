@@ -42,4 +42,13 @@ func TestBlobSourcesPreserveCatalogSelectionAndErrors(t *testing.T) {
 	if _, err := readGrammarBlob("selected.bin"); !errors.Is(err, want) {
 		t.Fatalf("catalog error = %v, want %v", err, want)
 	}
+	// Neither data nor an error: the catalog does not hold the blob.
+	RegisterCatalog(func(string) ([]byte, func(), error) { return nil, nil, nil }, nil)
+	blob, err = readGrammarBlob("selected.bin")
+	if err != nil || string(blob.data) != "standalone" {
+		t.Fatalf("blob outside the catalog = %q, %v; want the standalone blob", blob.data, err)
+	}
+	if _, err := readGrammarBlob("absent.bin"); err == nil {
+		t.Fatal("blob outside the catalog and every provider did not fail")
+	}
 }

@@ -27,6 +27,7 @@ import (
 //	!external && grammar_set_core                            -> blob_source_embedded_core.go   (Core100 embedded)
 //	!external && !core && grammar_subset                     -> THIS FILE                      (selected blobs embedded)
 //	!external && !core && !grammar_subset                    -> blob_source_embedded.go        (all blobs embedded)
+//	the same && gotreesitter_no_copyleft                     -> blob_source_embedded_no_copyleft.go (all but the copyleft blobs)
 
 // subsetEmbeddedBlobs holds the embed.FS for each grammar blob selected via a
 // grammar_subset_<lang> build tag. Populated by z_subset_blob_embed_<lang>.go

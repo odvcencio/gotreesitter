@@ -67,11 +67,12 @@ it keeps the blobs embedded. Pairing `grammar_subset` with
 go build -tags gotreesitter_no_copyleft
 ```
 
-Removes the four copyleft-licensed grammars (`caddy`, `disassembly`, `jq`,
-`nim`) from the registry and leaves their hand-ported external scanners out
-of the build (jq has none). In the default embedding mode their blob bytes
-stay embedded in the binary, and importing a standalone `grammars/<name>`
-package still loads one. See
+Leaves out the four copyleft-licensed grammars (`caddy`, `disassembly`, `jq`,
+`nim`): the registry does not list them, and the binary holds none of their
+tables, highlight queries, or hand-ported external scanners (jq has no
+scanner). The tag works with `grammar_set_core` and `grammar_subset` too. A
+program that imports a standalone `grammars/<name>` package of one of the four
+still links that grammar's table. See
 [docs/licensing.md](licensing.md) for the details.
 
 ## Grammar cache tuning (long-lived processes)

@@ -194,53 +194,56 @@ With the tag set:
   (`{caddy,disassembly,nim}_no_copyleft_stub.go`) defines an empty
   `Register<Name>Support`, so the aggregate and standalone packages still
   compile and register nothing for these scanners.
-- In package `grammargen`, the Go DSL source of disassembly
-  (`disassembly_grammar.go`, `disassembly_tablebuild.go`) is excluded by
-  the tag. The jq DSL source (`grammargen/jq_grammar.go`) is not: it
-  compiles in every build and `cmd/grammargen` lists `jq` as a built-in
-  grammar.
+- Their compiled tables are not embedded. `go:embed` cannot exclude a file
+  from a pattern, so a tagged full build embeds the explicit list in
+  `grammars/blob_source_embedded_no_copyleft.go`, which
+  `cmd/gen_subset_blob_embeds` generates from
+  [licenses/grammars.json](../licenses/grammars.json). The `grammar_set_core`
+  and `grammar_subset` blob sources leave the four out as well.
+- The text of their highlight queries is not in the binary. The registry
+  entries of the four grammars sit behind the constant
+  `copyleftGrammarsIncluded`, so the compiler drops them.
+- In package `grammargen`, the Go DSL sources of disassembly
+  (`disassembly_grammar.go`, `disassembly_tablebuild.go`) and jq
+  (`jq_grammar.go`) are excluded by the tag, and `cmd/grammargen` does not
+  list the two grammars.
 - Because the generated lex tables and external lex states of caddy,
   disassembly, and nim register only through those stubbed functions, the
   linker drops them as well.
-- [`grammars/copyleft_language_set_test.go`](../grammars/copyleft_language_set_test.go)
-  checks the registry-exclusion half of this contract under both build
-  configurations.
 
-The tag has two known limits, both a direct consequence of this task's
-"do not move or delete grammars" scope:
+One text about Nim stays: the tags query in `grammars/tags_query_infer.go`. This
+project wrote it; the Nim grammar's repository has no tags query.
 
-1. **The embedded grammar blob bytes stay in the default-build binary.** In
-   the default build, gotreesitter embeds every grammar's compiled table
-   (`grammars/grammar_blobs/*.bin`) through one shared
-   `//go:embed grammar_blobs/*.bin` directive
-   (`grammars/blob_source_embedded.go`). `go:embed` has no per-file exclude
-   option, only include-globs and explicit file lists, so removing
-   caddy.bin, disassembly.bin, jq.bin, and nim.bin from the compiled binary
-   requires moving those four files to a separately embedded directory (see
-   "Moving to opt-in modules" below for the effort that takes). Until then,
-   the four grammars' table bytes ship in every default-build binary that
-   imports the aggregate `grammars` package, tagged or not; the tag
-   controls whether the registry returns them, not whether their bytes are
-   present in the compiled artifact. The other blob sources differ:
-   `grammar_subset` selects per-language blobs by `grammar_subset_<lang>`
-   tags, `grammar_set_core` uses an explicit blob list, and
-   `grammar_blobs_external` embeds none; exactly one blob source compiles
-   in a build.
-2. **A caller that bypasses the registry still reaches a degraded grammar.**
-   `grammars.CaddyLanguage()` (and the equivalent function for the other
-   three) still exists and still compiles under the tag, because it lives
-   in a file the tag does not exclude. Calling it directly returns a
-   `*gotreesitter.Language` decoded from the embedded blob, but with no
-   external scanner attached for caddy, disassembly, or nim (since the tag
-   excluded that scanner's registration), so every external token that
-   grammar defines goes unhandled. The same applies to the standalone
-   `grammars/caddy`, `grammars/disassembly`, `grammars/jq`, and
-   `grammars/nim` packages, which a caller can still import directly
-   regardless of this tag. The tag's guarantee is that
-   `AllLanguages`/`DetectLanguage` (the paths essentially every consumer
-   actually uses) never surface these four grammars, and that their scanner
-   source never compiles in; it is not a guarantee that no code path can
-   reach them at all.
+Four tests check this contract:
+
+- `TestReleaseToolsHoldNoCopyleftGrammar` in `cmd/gen_grammar_packages` builds
+  the three release tools with the tag and searches each binary for the four
+  grammars' tables, highlight queries, and code.
+- `TestCopyleftBlobsFollowBuildTag` in
+  [`grammars/copyleft_blob_embed_test.go`](../grammars/copyleft_blob_embed_test.go)
+  checks the full and the Core100 blob source: no copyleft table under the
+  tag, and a table for every language that the build registers.
+- `TestCopyleftExternalBlobsFollowBuildTag` in
+  [`grammars/blob_source_external_test.go`](../grammars/blob_source_external_test.go)
+  checks that a tagged build ignores the four tables in an external folder.
+- `TestCopyleftLanguageSetMatchesRegistry` in
+  [`grammars/copyleft_language_set_test.go`](../grammars/copyleft_language_set_test.go)
+  checks the registry under both build configurations.
+
+The tag covers the aggregate `grammars` package and the tools built from it.
+Two paths remain for a program that asks for one of the four by name:
+
+1. **A standalone package still brings its own grammar.** Importing
+   `grammars/caddy`, `grammars/disassembly`, `grammars/jq`, or `grammars/nim`
+   links that grammar's table into your binary, with or without the tag. Under
+   the tag, caddy, disassembly, and nim then have no external scanner, so every
+   external token that the grammar defines goes unhandled.
+2. **The loader functions still exist.** `grammars.CaddyLanguage()` and the
+   equivalent functions for the other three compile under the tag, so the API is
+   the same in every build. They panic with "failed to load grammar", because the
+   table is not in the binary, unless the program also imports the standalone
+   package. A build that reads its tables from a folder (`grammar_blobs_external`)
+   does the same, even if the folder has the table.
 
 ## Moving to opt-in modules: what it would cost
 
@@ -353,6 +356,13 @@ When `grammars/languages.lock` gains a new entry:
    [grammars/copyleft_language_set_no_copyleft.go](../grammars/copyleft_language_set_no_copyleft.go),
    and to `copyleftGrammarsUnderTest` in
    [grammars/copyleft_language_set_test.go](../grammars/copyleft_language_set_test.go).
+   Set `"copyleft": true` in its `licenses/grammars.json` entry and run
+   `go run ./cmd/gen_subset_blob_embeds`, which leaves its table out of tagged
+   builds. Wrap its entry in `grammars/registry_builtin_gen.go` in
+   `if copyleftGrammarsIncluded`, and tag its
+   `grammars/z_subset_registry_register_<name>.go` with
+   `&& !gotreesitter_no_copyleft`. If the grammar is in the Core100 set, embed
+   its table in `grammars/blob_source_embedded_core_copyleft.go`.
    Generated `*_lex_exact_gen.go`, `*_external_lex_states_gen.go`, and
    `*_reserved_words_gen.go` files already register on request via
    `register<Name><Table>()` called from `Register<Name>Support` rather than
