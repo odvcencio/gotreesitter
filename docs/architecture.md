@@ -57,9 +57,8 @@ unproven — such as uncertified custom or modified grammars, unregistered
 external scanners, caller `TokenSource` streams, explicit `ParseWorkLimits`,
 or UTF-16 old trees — the parser fails closed to a fresh parse on `internal/ccore`. When no edit occurred,
 `ParseIncremental` returns the existing tree handle with zero allocations.
-Length or point changes still require `Tree.Edit` to update coordinates in
-affected trailing subtrees, so incremental parsing is not an absolute `O(edit)`
-guarantee.
+`Tree.Edit` still goes along the child lists on the path to the change, so
+incremental parsing is not an absolute `O(edit)` guarantee.
 
 **Lexer and token sources** — `ts2go` and `grammargen` generate table-driven DFA
 lexers executed directly by `internal/ccore`. Four languages (`authzed`, `c`,

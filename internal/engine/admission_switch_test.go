@@ -1997,16 +1997,29 @@ func TestCcoreIncrFallbackCases(t *testing.T) {
 			return out, tree
 		}},
 		{"edit_over_budget", ccoreModesIncr, "edits_not_carried", func(t *testing.T, p *gts.Parser, tree *gts.Tree, src []byte) ([]byte, *gts.Tree) {
-			// A budget one byte above the pages the tree holds: the first page the edit
-			// claims is refused, the store of the core tree is poisoned, the edit does not
-			// reach it, and the reparse is a fresh parse by the core in a new store (counted
-			// as edits_not_carried, no route decline) that equals the present engine's.
+			// A second owner of the tree makes the edit copy its path. The budget is one byte
+			// above the pages the tree holds: the first page the edit claims is refused, the
+			// store of the core tree is poisoned, the edit does not reach it, and the reparse
+			// is a fresh parse by the core in a new store (counted as edits_not_carried, no
+			// route decline) that equals the present engine's.
+			t.Cleanup(tree.Copy().Release)
 			pages := CcoreTestEditBudget(tree, 1)
 			CcoreTestEditBudget(tree, int64(pages)+1)
 			out, e := ccoreInsert(src, 20, ' ')
 			tree.Edit(e)
 			if _, _, broken := CcoreTestLink(tree); !broken {
 				t.Fatal("an edit whose pages the budget refuses did not mark the link as broken")
+			}
+			return out, tree
+		}},
+		{"edit_in_place_over_budget", ccoreModesIncr, "", func(t *testing.T, p *gts.Parser, tree *gts.Tree, src []byte) ([]byte, *gts.Tree) {
+			// Nobody shares the tree, so the edit is made in place. It claims no page, and a
+			// tree that has used up its budget keeps its incremental reparses.
+			CcoreTestEditBudget(tree, 1)
+			out, e := ccoreInsert(src, 20, ' ')
+			tree.Edit(e)
+			if _, _, broken := CcoreTestLink(tree); broken {
+				t.Fatal("an edit in place was refused")
 			}
 			return out, tree
 		}},
@@ -4344,6 +4357,7 @@ func TestCcoreViewsRefusedEditForcesFresh(t *testing.T) {
 	if _, ok := CcoreTestViewHeaders(tree); !ok {
 		t.Fatal("parse did not return views")
 	}
+	defer tree.Copy().Release() // a second owner makes the edit copy its path, which takes pages
 	pages := CcoreTestEditBudget(tree, 1)
 	CcoreTestEditBudget(tree, int64(pages)+1)
 	next, edit := ccoreInsert(src, 3, ' ')

@@ -23,6 +23,32 @@ type shortcutMemo struct {
 	patchBytes int64
 	edit       editRange
 	edits      int
+	same       bool // the shortcut for edits of the same length is on
+	lengths    bool // the shortcut for edits that change the length of a line is on
+}
+
+// serves reports whether a shortcut can take the reparse after this edit. It
+// then needs the tree from before the edit, so the edit must not be made in place.
+func (m *shortcutMemo) serves(e *editRange) bool {
+	return m.same && e.keepsLength() || m.lengths && e.changesLength()
+}
+
+// keepsLength reports whether the edit replaces text in one line by as many bytes.
+func (e *editRange) keepsLength() bool {
+	return e.start.bytes < e.oldEnd.bytes && e.oldEnd.bytes == e.newEnd.bytes && e.inOneLine()
+}
+
+// changesLength reports whether the edit makes one line longer or shorter.
+func (e *editRange) changesLength() bool {
+	return e.start.bytes <= e.oldEnd.bytes && e.start.bytes <= e.newEnd.bytes && e.oldEnd.bytes != e.newEnd.bytes && e.inOneLine()
+}
+
+// inOneLine reports whether the old and the new text end in the line in which
+// they start, with columns that agree with their bytes.
+func (e *editRange) inOneLine() bool {
+	return e.oldEnd.row == e.start.row && e.newEnd.row == e.start.row &&
+		e.oldEnd.col >= e.start.col && e.newEnd.col >= e.start.col &&
+		e.oldEnd.col-e.start.col == e.oldEnd.bytes-e.start.bytes && e.newEnd.col-e.start.col == e.newEnd.bytes-e.start.bytes
 }
 
 func (m *shortcutMemo) retainedBytes() int64 {
@@ -71,8 +97,9 @@ func (p *Parser) shortcutDecline(reason string) bool {
 // shortcutFrame is one node of the paired walk: h in the edited tree, whose
 // has_changes mark says whether the edit touches the node, and b, the same node
 // in the unedited tree, which gives the positions, the lex state and the leaf
-// to compare with. An edit copies the nodes it marks and changes no child list,
-// so the two trees have the same shape.
+// to compare with. The edit copied the nodes it marks (Tree.EditInPlace leaves an
+// edit that a shortcut serves to the copy) and changed no child list, so the two
+// trees have the same shape.
 type shortcutFrame struct {
 	h       Handle
 	b       Handle
@@ -148,8 +175,11 @@ func (p *Parser) tryShortcut(src []byte, old Handle) bool {
 	if p.logf != nil {
 		return p.shortcutDecline("logger")
 	}
-	if m.edits != 1 || m.base == 0 {
+	if m.edits != 1 {
 		return p.shortcutDecline("no-memo")
+	}
+	if m.base == 0 { // no shortcut serves the edit, so it was made in place
+		return p.shortcutDecline("not-same-length")
 	}
 	if why := shortcutEditReasonOverlay(m.src, m.patches, src, m.edit); why != "" {
 		if p.lengthShortcutOn && (why == "not-same-length" || !p.shortcutOn) {
@@ -497,10 +527,7 @@ func (p *Parser) tryLengthShortcut(src []byte, old Handle) bool {
 
 func shortcutLengthEditReasonOverlay(base []byte, patches []shortcutPatch, src []byte, e editRange) string {
 	start, oldEnd, newEnd := e.start.bytes, e.oldEnd.bytes, e.newEnd.bytes
-	if start > oldEnd || start > newEnd || oldEnd == newEnd ||
-		e.oldEnd.row != e.start.row || e.newEnd.row != e.start.row ||
-		e.oldEnd.col < e.start.col || e.newEnd.col < e.start.col ||
-		e.oldEnd.col-e.start.col != oldEnd-start || e.newEnd.col-e.start.col != newEnd-start {
+	if !e.changesLength() {
 		return "not-same-length"
 	}
 	if uint64(oldEnd) > uint64(len(base)) || uint64(newEnd) > uint64(len(src)) ||
@@ -573,10 +600,7 @@ func shortcutEditReason(old, src []byte, e editRange) string {
 
 func shortcutEditReasonOverlay(base []byte, patches []shortcutPatch, src []byte, e editRange) string {
 	start, oldEnd, newEnd := e.start.bytes, e.oldEnd.bytes, e.newEnd.bytes
-	if start >= oldEnd || start > newEnd || oldEnd-start != newEnd-start ||
-		e.oldEnd.row != e.start.row || e.newEnd.row != e.start.row ||
-		e.oldEnd.col < e.start.col || e.newEnd.col < e.start.col ||
-		e.oldEnd.col-e.start.col != oldEnd-start || e.newEnd.col-e.start.col != newEnd-start {
+	if !e.keepsLength() {
 		return "not-same-length"
 	}
 	if uint64(oldEnd) > uint64(len(base)) || uint64(newEnd) > uint64(len(src)) || len(base) != len(src) {
@@ -805,7 +829,7 @@ func (p *Parser) buildNextShortcutMemo(src []byte) (*shortcutMemo, bool) {
 			if !ok {
 				return nil, false
 			}
-			return &shortcutMemo{src: p.shortcutMemo.src, patches: patches, patchBytes: patchBytes}, true
+			return &shortcutMemo{src: p.shortcutMemo.src, patches: patches, patchBytes: patchBytes, same: p.shortcutOn, lengths: p.lengthShortcutOn}, true
 		}
 	}
 	copied, ok := Make[byte](&p.led, len(src))
@@ -813,5 +837,5 @@ func (p *Parser) buildNextShortcutMemo(src []byte) (*shortcutMemo, bool) {
 		return nil, false
 	}
 	copy(copied, src)
-	return &shortcutMemo{src: copied}, true
+	return &shortcutMemo{src: copied, same: p.shortcutOn, lengths: p.lengthShortcutOn}, true
 }
