@@ -43,8 +43,9 @@ type Node struct {
 	owner  *treeOwner // owning tree backing (nil for zero-value Node)
 	parent *Node      // canonical visible parent occurrence (nil for root)
 	kids   atomic.Pointer[nodeKids]
-	val    ccore.Node // read it through core: Tree.Edit leaves all but Ordinal stale
+	val    ccore.Node // read it through core: Tree.Edit leaves it out of date
 	edits  uint32     // owner.nodeEdits when val was stored; readers load it atomically
+	ord    uint32     // index in parent; no edit changes it, so read this and not val.Ordinal
 }
 
 // nodeKids holds the children of a node that exist as Nodes, one slot for each
@@ -711,7 +712,7 @@ func (o *treeOwner) makeNodeLocked(parent *Node, value ccore.Node) *Node {
 	}
 	n := &o.nodeBlock[0]
 	o.nodeBlock = o.nodeBlock[1:]
-	n.owner, n.parent, n.val, n.edits = o, parent, value, o.nodeEdits
+	n.owner, n.parent, n.val, n.edits, n.ord = o, parent, value, o.nodeEdits, value.Ordinal
 	return n
 }
 
@@ -1298,7 +1299,7 @@ func (o *treeOwner) overlayState(n *Node) *overlayNodeState {
 		if cur.parent == nil {
 			break
 		}
-		ords = append(ords, cur.val.Ordinal)
+		ords = append(ords, cur.ord)
 		cur = cur.parent
 	}
 	if reachedRoot {
@@ -1347,7 +1348,7 @@ func (o *treeOwner) overlayStateLocked(ov *treeEditOverlay, n *Node) *overlayNod
 			return ov.root
 		}
 		kids := o.overlayChildrenAtLocked(ov, *parent.core(), pState, scratch[:0])
-		idx := int(target.val.Ordinal)
+		idx := int(target.ord)
 		if idx < 0 || idx >= len(kids) {
 			return pState
 		}
@@ -1476,6 +1477,9 @@ func (n *Node) supertypeMask() uint32 {
 	if s := n.owner.synthetic; s != nil {
 		return s.supertype
 	}
+	if !n.owner.isLiveCore() {
+		return 0
+	}
 	return n.core().Mask
 }
 
@@ -1521,17 +1525,16 @@ func (n *Node) setHasError(v bool) {
 }
 func (n *Node) setDirty(v bool) { n.setSyntheticFlag(nodeFlagDirty, v) }
 
+// nodeParentLink returns the parent of a hand-built node, and the node's index
+// there if it is known. A node of a parsed tree has its index in ord.
 func nodeParentLink(n *Node) (*Node, int, bool) {
 	if n == nil || n.parent == nil {
 		return nil, -1, false
 	}
-	if o := n.owner; o != nil && o.synthetic != nil {
-		if o.synthetic.childIndex >= 0 {
-			return n.parent, int(o.synthetic.childIndex), true
-		}
-		return n.parent, -1, false
+	if o := n.owner; o != nil && o.synthetic != nil && o.synthetic.childIndex >= 0 {
+		return n.parent, int(o.synthetic.childIndex), true
 	}
-	return n.parent, int(n.val.Ordinal), true
+	return n.parent, -1, false
 }
 
 func nodeEditRoot(n *Node) *Node {
@@ -2070,7 +2073,7 @@ func (n *Node) NextSibling() *Node {
 		return nil
 	}
 	if o := n.owner; o != nil && o.synthetic == nil {
-		return n.parent.Child(int(n.val.Ordinal) + 1)
+		return n.parent.Child(int(n.ord) + 1)
 	}
 	parent, index, ok := nodeParentLink(n)
 	if parent == nil {
@@ -2102,10 +2105,10 @@ func (n *Node) PrevSibling() *Node {
 		return nil
 	}
 	if o := n.owner; o != nil && o.synthetic == nil {
-		if n.val.Ordinal == 0 {
+		if n.ord == 0 {
 			return nil
 		}
-		return n.parent.Child(int(n.val.Ordinal) - 1)
+		return n.parent.Child(int(n.ord) - 1)
 	}
 	parent, index, ok := nodeParentLink(n)
 	if parent == nil {
@@ -2821,7 +2824,7 @@ func newSyntheticParentNode(sym Symbol, named bool, children []*Node, fieldIDs [
 		s.endPoint = children[len(children)-1].EndPoint()
 		for i, c := range children {
 			c.parent = n
-			c.val.Ordinal = uint32(i)
+			c.ord = uint32(i)
 			if c.owner != nil && c.owner.synthetic != nil {
 				c.owner.synthetic.childIndex = int32(i)
 			}
@@ -3129,7 +3132,7 @@ func cloneSyntheticSubtree(root *Node, off *treeOffset) *Node {
 			}
 			nc := cloneOne(oc)
 			nc.parent = p.nw
-			nc.val.Ordinal = uint32(i)
+			nc.ord = uint32(i)
 			nc.owner.synthetic.childIndex = int32(i)
 			kids[i] = nc
 			stack = append(stack, pair{old: oc, nw: nc})

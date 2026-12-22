@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"unsafe"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
 // testLanguage returns a minimal Language for use in tree tests.
@@ -29,6 +31,14 @@ func TestErrorRootReportsHasError(t *testing.T) {
 	root := tree.RootNode()
 	if !root.IsError() || !root.HasError() {
 		t.Fatal("a published ERROR root must report HasError")
+	}
+}
+
+// TestSupertypeMaskAfterRelease: it answers zero, like the public readers.
+func TestSupertypeMaskAfterRelease(t *testing.T) {
+	n := &Node{owner: &treeOwner{}, val: ccore.Node{H: 1, Mask: 1}} // the owner has no core tree any more
+	if mask := n.supertypeMask(); mask != 0 {
+		t.Fatalf("mask = %#x, want 0", mask)
 	}
 }
 

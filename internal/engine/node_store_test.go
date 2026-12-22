@@ -3,6 +3,8 @@ package engine_test
 import (
 	"fmt"
 	"math/rand"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -226,8 +228,166 @@ func TestTreeEditThenConcurrentReads(t *testing.T) {
 	}
 }
 
-// TestNodesAfterRelease: a node that the caller kept too long answers with zero
-// values, also when an edit left it out of date.
+// publicMethods returns the exported methods of typ but the ones in skip. The
+// tests below go through all of them, so a new method is covered from the start.
+func publicMethods(typ reflect.Type, skip ...string) []reflect.Method {
+	var out []reflect.Method
+next:
+	for i := range typ.NumMethod() {
+		for _, name := range skip {
+			if typ.Method(i).Name == name {
+				continue next
+			}
+		}
+		out = append(out, typ.Method(i))
+	}
+	return out
+}
+
+// call calls method m of on, with arguments that fit the start of a small JSON file.
+func call(t testing.TB, m reflect.Method, on any, lang *gts.Language, src []byte) []reflect.Value {
+	args := []reflect.Value{reflect.ValueOf(on)}
+	for i := 1; i < m.Type.NumIn(); i++ {
+		var arg any
+		switch in := m.Type.In(i); in {
+		case reflect.TypeFor[int]():
+			arg = 0
+		case reflect.TypeFor[uint32]():
+			arg = uint32(5)
+		case reflect.TypeFor[gts.Point]():
+			arg = gts.Point{Row: 1, Column: 3}
+		case reflect.TypeFor[gts.FieldID]():
+			arg = gts.FieldID(1)
+		case reflect.TypeFor[string]():
+			arg = "key"
+		case reflect.TypeFor[[]byte]():
+			arg = src
+		case reflect.TypeFor[*gts.Language]():
+			arg = lang
+		case reflect.TypeFor[gts.InputEdit](), reflect.TypeFor[*gts.Node](), reflect.TypeFor[*gts.Tree]():
+			arg = reflect.Zero(in).Interface()
+		default:
+			t.Errorf("%s takes a %s: add a value for it here", m.Name, in)
+			return nil
+		}
+		args = append(args, reflect.ValueOf(arg))
+	}
+	return m.Func.Call(args)
+}
+
+// text writes the answers of a call, and for a node its symbol and range.
+func text(answers []reflect.Value) string {
+	var out strings.Builder
+	node := func(n *gts.Node) {
+		if n == nil {
+			out.WriteString("no node ")
+			return
+		}
+		fmt.Fprint(&out, n.Symbol(), n.Range(), " ")
+	}
+	for _, v := range answers {
+		switch v := v.Interface().(type) {
+		case *gts.Node:
+			node(v)
+		case []*gts.Node:
+			for _, n := range v {
+				node(n)
+			}
+		case *gts.TreeCursor:
+			node(v.CurrentNode())
+		default:
+			fmt.Fprintf(&out, "%v ", v)
+		}
+	}
+	return out.String()
+}
+
+// TestEveryReaderOfAnOutOfDateNode calls each public method of a node that an
+// edit left out of date while another goroutine brings its siblings, and so the
+// node itself, up to date. Nothing else orders the two goroutines, so -race
+// reports a method that reads the node without asking for the update first, on
+// every run and whichever goroutine comes first.
+func TestEveryReaderOfAnOutOfDateNode(t *testing.T) {
+	type reader struct {
+		reflect.Method
+		on func(n *gts.Node, tree *gts.Tree) any
+	}
+	var readers []reader
+	for _, m := range publicMethods(reflect.TypeFor[*gts.Node](), "Edit") {
+		readers = append(readers, reader{m, func(n *gts.Node, _ *gts.Tree) any { return n }})
+	}
+	for _, m := range publicMethods(reflect.TypeFor[*gts.TreeCursor]()) {
+		readers = append(readers, reader{m, func(n *gts.Node, tree *gts.Tree) any { return gts.NewTreeCursor(n, tree) }})
+	}
+	lang := ccoreRouteLang(t, "json")
+	src := ccoreJSONSource(len(readers)) // one object for each reader
+	after, edit := ccoreInsert(src, 1, ' ')
+	for _, state := range []struct {
+		name string
+		edit func(tree *gts.Tree)
+	}{
+		{"Tree.Edit", func(tree *gts.Tree) { tree.Edit(edit) }},
+		{"Tree.Edit and Node.Edit", func(tree *gts.Tree) { tree.Edit(edit); tree.RootNode().Edit(edit) }},
+	} {
+		tree, err := ccoreRouteParser(lang).Parse(src)
+		if err != nil || tree == nil {
+			t.Fatal(err)
+		}
+		array := tree.RootNode().Child(0)
+		var objects [][]*gts.Node // the children of each object
+		for _, n := range array.Children() {
+			if n.Type(lang) == "object" {
+				objects = append(objects, n.Children())
+			}
+		}
+		if len(objects) != len(readers) {
+			t.Fatalf("%d objects for %d readers", len(objects), len(readers))
+		}
+		state.edit(tree) // leaves all these nodes out of date
+		twin := tree.Copy()
+		array.Child(0).StartByte() // brings the objects up to date, and not their children
+		for i, r := range readers {
+			brace, pair := objects[i][0], objects[i][1]
+			if !NodeOutOfDate(brace) || !NodeOutOfDate(pair) {
+				t.Fatalf("%s: the children of object %d are up to date before the first read", state.name, i)
+			}
+			var answers []reflect.Value
+			var both sync.WaitGroup
+			both.Add(2)
+			go func() { defer both.Done(); answers = call(t, r.Method, r.on(pair, tree), lang, after) }()
+			go func() { defer both.Done(); brace.StartByte() }()
+			both.Wait()
+			same := twin.RootNode().Child(0).Child(2*i + 1).Child(1)
+			if got, want := text(answers), text(call(t, r.Method, r.on(same, twin), lang, after)); got != want {
+				t.Errorf("%s: %s answers %q, want %q", state.name, r.Name, got, want)
+			}
+		}
+		twin.Release()
+		tree.Release()
+	}
+}
+
+// TestZeroNode: a Node that no tree made, and a cursor on it, answer without a panic.
+func TestZeroNode(t *testing.T) {
+	lang := ccoreRouteLang(t, "json")
+	try := func(m reflect.Method, on func() any) {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("%v.%s: %v", m.Type.In(0), m.Name, r)
+			}
+		}()
+		text(call(t, m, on(), lang, []byte("[1]")))
+	}
+	for _, m := range publicMethods(reflect.TypeFor[*gts.Node]()) {
+		try(m, func() any { return &gts.Node{} })
+	}
+	for _, m := range publicMethods(reflect.TypeFor[*gts.TreeCursor]()) {
+		try(m, func() any { return gts.NewTreeCursor(&gts.Node{}, nil) })
+	}
+}
+
+// TestNodesAfterRelease: a node that the caller kept too long answers like one
+// that no tree made, also when an edit left it out of date.
 func TestNodesAfterRelease(t *testing.T) {
 	lang := ccoreRouteLang(t, "json")
 	src := ccoreJSONSource(20)
@@ -240,10 +400,13 @@ func TestNodesAfterRelease(t *testing.T) {
 	tree.Edit(edit)
 	all[1].StartByte() // up to date; the nodes below it are not
 	tree.Release()
-	for i, n := range all {
-		if n.StartByte() != 0 || n.EndByte() != 0 || n.ChildCount() != 0 || n.Child(0) != nil || n.Children() != nil ||
-			n.NextSibling() != nil || n.IsNamed() || n.HasChanges() || n.FieldNameForChild(0, lang) != "" {
-			t.Fatalf("node %d answers after Release", i)
+	for _, m := range publicMethods(reflect.TypeFor[*gts.Node](), "Parent") {
+		want := text(call(t, m, &gts.Node{}, lang, src))
+		for i, n := range all {
+			if got := text(call(t, m, n, lang, src)); got != want {
+				t.Errorf("%s of node %d answers %q after Release, want %q", m.Name, i, got, want)
+				break
+			}
 		}
 	}
 }

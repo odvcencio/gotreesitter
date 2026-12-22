@@ -35,8 +35,10 @@ type TreeCursor struct {
 	tree  *Tree
 }
 
+// cursorRootValue is the core node of a cursor that starts at node, or none for
+// a node without a live core tree: a zero, hand-built or released one.
 func cursorRootValue(node *Node) ccore.Node {
-	if node == nil {
+	if node == nil || !node.owner.isLiveCore() {
 		return ccore.Node{}
 	}
 	return *node.core()
@@ -963,11 +965,7 @@ func (c *TreeCursor) Reset(node *Node) {
 	c.stack = c.stack[:1]
 	f := &c.stack[0]
 	f.exposed = node
-	if node != nil && node.owner != nil && node.owner.synthetic == nil {
-		f.value = *node.core()
-	} else {
-		f.value.Ordinal = 0
-	}
+	f.value = cursorRootValue(node)
 	if f.children != nil {
 		if cap(f.children) > maxCursorRetainedChildrenCap {
 			f.children = nil

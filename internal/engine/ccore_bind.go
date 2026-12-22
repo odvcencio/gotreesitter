@@ -2683,7 +2683,7 @@ var (
 )
 
 // ccorePublishTree publishes a core parse result as a lean Tree whose root is
-// a single 64-byte Node backed directly by ct, without converting the tree.
+// a single Node backed directly by ct, without converting the tree.
 // The Tree owns ct.
 func ccorePublishTree(ct *ccore.Tree, src []byte, lang *Language, st *ccoreLanguageTables, led *ccore.Ledger, end *ccoreConvEnd) *Tree {
 	if h := ccoreTestConvertHook.Load(); h != nil {
@@ -3042,7 +3042,7 @@ func snapshotNodeToSynthetic(root *Node) *Node {
 			oc := p.old.Child(i)
 			nc := makeOne(oc)
 			nc.parent = p.nw
-			nc.val.Ordinal = uint32(i)
+			nc.ord = uint32(i)
 			nc.owner.synthetic.childIndex = int32(i)
 			kids[i] = nc
 			f := nodeFieldIDAt(p.old, i)

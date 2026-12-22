@@ -244,6 +244,10 @@ func CcoreTestNodeCoreHandle(n *gts.Node) (uint64, bool, bool) {
 	return engine.CcoreTestNodeCoreHandle((*engine.Node)(unsafe.Pointer(n)))
 }
 
+func NodeOutOfDate(n *gts.Node) bool {
+	return engine.NodeOutOfDate((*engine.Node)(unsafe.Pointer(n)))
+}
+
 func ParseWithExpiredDeadlineForTests(p *gts.Parser, source []byte) (*gts.Tree, error) {
 	et, err := engine.ParseWithExpiredDeadlineForTests(engParser(p), source)
 	return pubTree(et), err

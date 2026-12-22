@@ -268,6 +268,9 @@ func CcoreTestFieldLookupVsReaders(t *Tree, lang *Language) (nodes, lookups int,
 
 func TreeExtraHandles(t *Tree) int { return int(t.extraHandles) }
 
+// NodeOutOfDate reports whether an edit left n to be brought up to date when it is read.
+func NodeOutOfDate(n *Node) bool { return atomic.LoadUint32(&n.edits) != n.owner.nodeEdits }
+
 func CcoreTestWrapScanner(sc ExternalScanner, wrap func(inner ExternalScanner) ExternalScanner) ExternalScanner {
 	if a, ok := sc.(*externalScannerOrderAdapter); ok {
 		b := *a
