@@ -4558,16 +4558,10 @@ func (c *captureNodes) known(ref query.NodeRef) *Node {
 func (c *captureNodes) nodeLocked(s *nodeStore, ref query.NodeRef) *Node {
 	if ref != query.Here {
 		kept := c.cur.Kept(ref)
-		return s.nodes.at(c.o.placeLocked(s, &kept.Node, kept.Parent))
+		n, _ := c.o.placeLocked(s, &kept.Node, kept.Parent)
+		return n
 	}
-	n := c.known(ref)
-	if n == nil {
-		var place uint32
-		n, place = c.o.newLocked(s)
-		walk := c.cur.Walk()
-		n.up = walk.Read(walk.Level(), &n.val)
-		s.publish(n, place)
-	}
+	n, _ := c.o.hereLocked(s, c.cur.Walk())
 	return n
 }
 
@@ -4932,13 +4926,17 @@ func nodeCursorFieldAt(parent *Node, childIdx int) FieldID {
 		}
 		return s.fieldIDs[childIdx]
 	}
-	if !o.isLiveCore() || parent.core().H == 0 || uint64(childIdx) >= 1<<32 {
+	if !o.isLiveCore() {
 		return 0
 	}
-	if kid := parent.kid(uint32(childIdx), allChildren); kid != nil {
+	c := *parent.core()
+	if c.H == 0 || uint64(childIdx) >= 1<<32 {
+		return 0
+	}
+	if kid := parent.kid(c, uint32(childIdx), allChildren); kid != nil {
 		return FieldID(kid.val.CField)
 	}
-	k, ok := o.rd.Child(*parent.core(), uint32(childIdx))
+	k, ok := o.rd.Child(c, uint32(childIdx))
 	if !ok {
 		return 0
 	}

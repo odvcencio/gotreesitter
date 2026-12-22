@@ -362,9 +362,25 @@ func TestLongListsInOneWalk(t *testing.T) {
 			}
 			return n, root.ChildCount()
 		},
+		"Child reverse": func(root *gts.Node) (n, want int) {
+			for i := root.ChildCount() - 1; i >= 0; i-- {
+				if root.Child(i) != nil {
+					n++
+				}
+			}
+			return n, root.ChildCount()
+		},
 		"NamedChild": func(root *gts.Node) (n, want int) {
 			for i := 0; root.NamedChild(i) != nil; i++ {
 				n++
+			}
+			return n, root.NamedChildCount()
+		},
+		"NamedChild reverse": func(root *gts.Node) (n, want int) {
+			for i := root.NamedChildCount() - 1; i >= 0; i-- {
+				if root.NamedChild(i) != nil {
+					n++
+				}
 			}
 			return n, root.NamedChildCount()
 		},

@@ -39,6 +39,7 @@ const maxNodeWalkLevels = 128 // 16 KiB
 // bits, the place in it. Block 0 does not exist, so that no value has the place 0.
 type blockList[T any] struct {
 	blocks atomic.Pointer[[][]T] // with room for more blocks
+	local  [][]T                 // same slice as blocks, accessed only under treeOwner.mu
 	last   uint32                // the number of the last block
 	spare  []T                   // the free end of the last block
 	next   uint32                // the place of spare[0]
@@ -60,23 +61,31 @@ func (l *blockList[T]) run(place uint32) []T {
 	return (*l.blocks.Load())[place>>placeBits][place&(1<<placeBits-1):]
 }
 
+// atLocked returns the value at a place while holding treeOwner.mu.
+func (l *blockList[T]) atLocked(place uint32) *T {
+	return &l.local[place>>placeBits][place&(1<<placeBits-1)]
+}
+
+// runLocked returns the values from a place to the end of its block while holding treeOwner.mu.
+func (l *blockList[T]) runLocked(place uint32) []T {
+	return l.local[place>>placeBits][place&(1<<placeBits-1):]
+}
+
 // take gives out n values next to each other. The blocks double up to limit, so that a tree of
 // which somebody reads one node does not pay for a hundred.
 func (l *blockList[T]) take(n, limit int) (values []T, place uint32) {
 	if n > len(l.spare) {
 		block := make([]T, max(n, min(limit, 4<<min(l.last, 7))))
-		var blocks [][]T
-		if p := l.blocks.Load(); p != nil {
-			blocks = *p
-		}
+		blocks := l.local
 		l.last++
 		if int(l.last) >= len(blocks) {
 			grown := make([][]T, 2*len(blocks)+4)
 			copy(grown, blocks)
 			grown[l.last] = block
+			l.local = grown
 			l.blocks.Store(&grown)
 		} else {
-			blocks[l.last] = block
+			l.local[l.last] = block
 		}
 		l.spare, l.next = block, l.last<<placeBits
 	}
@@ -98,9 +107,10 @@ func (s *nodeStore) place(index uint32) uint32 {
 	return page[index%uint32(len(page))].Load()
 }
 
-// publish makes the Node at a place the one for its Index.
-func (s *nodeStore) publish(n *Node, place uint32) {
-	number := n.val.Index / uint32(len(nodePage{}))
+// slotLocked returns the index-table slot for index, allocating a page if needed.
+// The caller must hold treeOwner.mu.
+func (s *nodeStore) slotLocked(index uint32) *atomic.Uint32 {
+	number := index / uint32(len(nodePage{}))
 	page := s.pages[number].Load()
 	if page == nil {
 		if len(s.spare) == 0 {
@@ -110,7 +120,7 @@ func (s *nodeStore) publish(n *Node, place uint32) {
 		page, s.spare = &s.spare[0], s.spare[1:]
 		s.pages[number].Store(page)
 	}
-	page[n.val.Index%uint32(len(page))].Store(place)
+	return &page[index%uint32(len(page))]
 }
 
 // nodeAt returns the Node with an Index if it exists.
@@ -133,10 +143,11 @@ func (o *treeOwner) nodeAt(index uint32) *Node {
 // The tree must be alive.
 func (o *treeOwner) lockNodes() *nodeStore {
 	o.mu.Lock()
-	s := o.nodes.Load()
+	s := o.nodesLocal
 	if s == nil {
 		count := 1 + uint64(o.rd.S.VisibleDescendants(o.root.val.H))
 		s = &nodeStore{pages: make([]atomic.Pointer[nodePage], (count+uint64(len(nodePage{}))-1)/uint64(len(nodePage{})))}
+		o.nodesLocal = s
 		o.nodes.Store(s)
 	}
 	return s
@@ -159,17 +170,17 @@ func (o *treeOwner) newLocked(s *nodeStore) (*Node, uint32) {
 	return n, place
 }
 
-// placeLocked returns the place of the Node for c, which a reader gave as a child of the node
+// placeLocked returns the Node and place for c, which a reader gave as a child of the node
 // with the Index up. It makes that Node if it does not exist.
-func (o *treeOwner) placeLocked(s *nodeStore, c *ccore.Node, up uint32) uint32 {
-	place := s.place(c.Index)
-	if place == 0 {
-		var n *Node
-		n, place = o.newLocked(s)
-		n.val, n.up = *c, up
-		s.publish(n, place)
+func (o *treeOwner) placeLocked(s *nodeStore, c *ccore.Node, up uint32) (*Node, uint32) {
+	slot := s.slotLocked(c.Index)
+	if place := slot.Load(); place != 0 {
+		return s.nodes.atLocked(place), place
 	}
-	return place
+	n, place := o.newLocked(s)
+	n.val, n.up = *c, up
+	slot.Store(place)
+	return n, place
 }
 
 // nodeOf returns the Node for c, which a reader gave as a child of the node with the Index up.
@@ -178,7 +189,7 @@ func (o *treeOwner) nodeOf(c *ccore.Node, up uint32) *Node {
 		return n
 	}
 	s := o.lockNodes()
-	n := s.nodes.at(o.placeLocked(s, c, up))
+	n, _ := o.placeLocked(s, c, up)
 	o.unlockNodes(s)
 	return n
 }
@@ -191,22 +202,22 @@ func (o *treeOwner) nodeFor(index uint32) *Node {
 	}
 	s := o.lockNodes()
 	if walk := o.walkLocked(s); walk.Goto(index) {
-		n = s.nodes.at(o.hereLocked(s, walk))
+		n, _ = o.hereLocked(s, walk)
 	}
 	o.unlockNodes(s)
 	return n
 }
 
 // hereLocked is placeLocked for the node that walk is on, which is below the root.
-func (o *treeOwner) hereLocked(s *nodeStore, walk *ccore.Walk) uint32 {
-	place := s.place(walk.Index())
-	if place == 0 {
-		var n *Node
-		n, place = o.newLocked(s)
-		n.up = walk.Read(walk.Level(), &n.val)
-		s.publish(n, place)
+func (o *treeOwner) hereLocked(s *nodeStore, walk *ccore.Walk) (*Node, uint32) {
+	slot := s.slotLocked(walk.Index())
+	if place := slot.Load(); place != 0 {
+		return s.nodes.atLocked(place), place
 	}
-	return place
+	n, place := o.newLocked(s)
+	n.up = walk.Read(walk.Level(), &n.val)
+	slot.Store(place)
+	return n, place
 }
 
 // next returns the sibling after n. It comes right after n and all that is below n.
@@ -226,7 +237,7 @@ func (o *treeOwner) next(n *Node) (next *Node) {
 	}
 	s := o.lockNodes()
 	if walk := o.walkLocked(s); walk.Goto(n.val.Index) && walk.NextSibling() {
-		next = s.nodes.at(o.hereLocked(s, walk))
+		next, _ = o.hereLocked(s, walk)
 	}
 	o.unlockNodes(s)
 	return next
@@ -251,7 +262,7 @@ func (o *treeOwner) prev(n *Node) *Node {
 		for walk.ParentIndex() != n.up {
 			walk.Goto(walk.ParentIndex())
 		}
-		prev = s.nodes.at(o.hereLocked(s, walk))
+		prev, _ = o.hereLocked(s, walk)
 	}
 	o.unlockNodes(s)
 	return prev
@@ -279,33 +290,8 @@ const (
 )
 
 // kid returns what child returned before, or nil.
-func (n *Node) kid(i uint32, of childList) *Node {
-	at := n.kids[of].Load()
-	if at == 0 {
-		return nil
-	}
-	s := n.owner.nodes.Load()
-	if s == nil {
-		return nil
-	}
-	kids := s.kids.run(at)
-	if i >= kids[0].Load() {
-		return nil
-	}
-	place := kids[1+i].Load()
-	if place == 0 {
-		return nil
-	}
-	return s.nodes.at(place)
-}
-
-// child returns the i-th child of n, or its i-th named child. It goes on from the child before
-// that one if it can: then a loop over all children takes one walk, however long the list is.
-func (n *Node) child(i uint32, of childList) *Node {
-	if kid := n.kid(i, of); kid != nil {
-		return kid
-	}
-	o, c := n.owner, *n.core()
+func (n *Node) kid(c ccore.Node, i uint32, of childList) *Node {
+	o := n.owner
 	count := o.rd.ChildCount(c)
 	if of == namedChildren {
 		count = o.rd.NamedChildCount(c)
@@ -313,42 +299,123 @@ func (n *Node) child(i uint32, of childList) *Node {
 	if i >= count {
 		return nil
 	}
-	s := o.lockNodes()
-	defer o.unlockNodes(s)
+	if of == allChildren && i == 0 {
+		return o.nodeAt(c.Index + 1)
+	}
 	at := n.kids[of].Load()
 	if at == 0 {
-		var list []atomic.Uint32
-		list, at = s.kids.take(1+int(count), maxKidBlock)
-		list[0].Store(count)
-		n.kids[of].Store(at)
+		return nil
 	}
-	kids := s.kids.run(at)[1:]
-	if place := kids[i].Load(); place != 0 {
-		return s.nodes.at(place)
+	s := o.nodes.Load()
+	if s == nil {
+		return nil
 	}
-	place := uint32(0)
-	if i == 0 || kids[i-1].Load() != 0 {
-		walk := o.walkLocked(s)
-		var ok bool
-		if i == 0 {
-			ok = walk.Goto(c.Index) && walk.FirstChild()
-		} else {
-			ok = walk.Goto(s.nodes.at(kids[i-1].Load()).val.Index) && walk.NextSibling()
-		}
-		for ok && of == namedChildren && !walk.Named() {
-			ok = walk.NextSibling()
-		}
-		if ok {
-			place = o.hereLocked(s, walk)
-		}
-	} else if k, ok := o.coreChild(c, i, of); ok {
-		place = o.placeLocked(s, &k, c.Index)
-	}
+	place := s.kids.run(at)[i].Load()
 	if place == 0 {
 		return nil
 	}
-	kids[i].Store(place)
 	return s.nodes.at(place)
+}
+
+// child returns the i-th child of n, or its i-th named child. It goes on from the child before
+// that one if it can, and sweeps backwards in one pass when reverse iteration is detected:
+// then a loop over all children in either order takes linear time, however long the list is.
+func (n *Node) child(c ccore.Node, i uint32, of childList) *Node {
+	o := n.owner
+	count := o.rd.ChildCount(c)
+	if of == namedChildren {
+		count = o.rd.NamedChildCount(c)
+	}
+	if i >= count {
+		return nil
+	}
+	if of == allChildren && i == 0 {
+		if kid := o.nodeAt(c.Index + 1); kid != nil {
+			return kid
+		}
+		s := o.lockNodes()
+		if place := s.place(c.Index + 1); place != 0 {
+			res := s.nodes.atLocked(place)
+			o.unlockNodes(s)
+			return res
+		}
+		if k, ok := o.coreChild(c, 0, allChildren); ok {
+			res, _ := o.placeLocked(s, &k, c.Index)
+			o.unlockNodes(s)
+			return res
+		}
+		o.unlockNodes(s)
+		return nil
+	}
+	at := n.kids[of].Load()
+	if at != 0 {
+		if s := o.nodes.Load(); s == nil {
+			return nil
+		} else if place := s.kids.run(at)[i].Load(); place != 0 {
+			return s.nodes.at(place)
+		}
+	}
+	s := o.lockNodes()
+	if at == 0 {
+		at = n.kids[of].Load()
+		if at == 0 {
+			_, at = s.kids.take(int(count), maxKidBlock)
+			n.kids[of].Store(at)
+		}
+	}
+	kids := s.kids.runLocked(at)
+	if place := kids[i].Load(); place != 0 {
+		res := s.nodes.atLocked(place)
+		o.unlockNodes(s)
+		return res
+	}
+	var res *Node
+	var place uint32
+	if i >= 4 {
+		if prev := kids[i-1].Load(); prev != 0 {
+			walk := o.walkLocked(s)
+			ok := walk.Goto(s.nodes.atLocked(prev).val.Index) && walk.NextSibling()
+			for ok && of == namedChildren && !walk.Named() {
+				ok = walk.NextSibling()
+			}
+			if ok {
+				res, place = o.hereLocked(s, walk)
+			}
+		} else if i+3 < count && kids[i+1].Load() != 0 && kids[i+2].Load() != 0 && kids[i+3].Load() != 0 {
+			var scratch [16]ccore.Node
+			all := o.rd.Children(c, scratch[:0])
+			var j uint32
+			for idx := range all {
+				if of == namedChildren && !o.rd.Named(all[idx]) {
+					continue
+				}
+				if j > i {
+					break
+				}
+				if of == allChildren && j == 0 {
+					o.placeLocked(s, &all[idx], c.Index)
+				} else if kids[j].Load() == 0 {
+					node, p := o.placeLocked(s, &all[idx], c.Index)
+					kids[j].Store(p)
+					if j == i {
+						res = node
+					}
+				}
+				j++
+			}
+			o.unlockNodes(s)
+			return res
+		} else if k, ok := o.coreChild(c, i, of); ok {
+			res, place = o.placeLocked(s, &k, c.Index)
+		}
+	} else if k, ok := o.coreChild(c, i, of); ok {
+		res, place = o.placeLocked(s, &k, c.Index)
+	}
+	if place != 0 {
+		kids[i].Store(place)
+	}
+	o.unlockNodes(s)
+	return res
 }
 
 // coreChild finds the i-th child of c, or its i-th named child, from c alone.
@@ -398,7 +465,7 @@ func (o *treeOwner) children(n *Node) []*Node {
 	s := o.lockNodes()
 	for i, kid := range o.rd.Children(c, scratch[:0]) {
 		if out[i] == nil {
-			out[i] = s.nodes.at(o.placeLocked(s, &kid, c.Index))
+			out[i], _ = o.placeLocked(s, &kid, c.Index)
 		}
 	}
 	o.unlockNodes(s)
@@ -417,7 +484,7 @@ func (o *treeOwner) refresh(n *Node) {
 	}
 	h, start := o.root.val.H, o.root.val.Start
 	if n.val.Index != 0 {
-		s := o.nodes.Load()
+		s := o.nodesLocal
 		walk := o.walkLocked(s)
 		if !walk.Goto(n.val.Index) {
 			return
@@ -431,7 +498,7 @@ func (o *treeOwner) refresh(n *Node) {
 				return
 			}
 			// Leave a Node alone that is up to date: another goroutine can be reading it.
-			if kid := s.nodes.at(place); kid.edits != o.nodeEdits {
+			if kid := s.nodes.atLocked(place); kid.edits != o.nodeEdits {
 				kid.val.H, kid.val.Start = h, start
 				atomic.StoreUint32(&kid.edits, o.nodeEdits)
 				refreshed++

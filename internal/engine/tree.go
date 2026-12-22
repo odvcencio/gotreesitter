@@ -46,8 +46,9 @@ type Node struct {
 	val   ccore.Node
 	up    uint32 // val.Index of the visible parent; a hand-built node has it in syntheticNode
 	edits uint32 // owner.nodeEdits of the edit that val is up to date with; readers load it atomically
-	// kids says for each childList where nodeStore.kids has how many children there are, and
-	// then the place of each that child returned. It is 0 as long as child returned none.
+	// kids says for each childList where nodeStore.kids holds the place of each child
+	// that child returned (no length prefix; allChildren slot 0 is unused because child 0
+	// is at val.Index+1). It is 0 as long as child returned none.
 	kids [2]atomic.Uint32
 }
 
@@ -640,9 +641,10 @@ type treeOwner struct {
 	overlay   *treeEditOverlay
 	synthetic *syntheticNode
 
-	mu        sync.Mutex
-	nodes     atomic.Pointer[nodeStore] // the nodes below root; nil while there is none
-	nodeEdits uint32                    // edits after which the nodes below root were left stale
+	mu         sync.Mutex
+	nodes      atomic.Pointer[nodeStore] // the nodes below root; nil while there is none
+	nodesLocal *nodeStore                // same store as nodes, accessed only while holding mu
+	nodeEdits  uint32                    // edits after which the nodes below root were left stale
 
 	released          atomic.Bool
 	rootForceHasError atomic.Bool
@@ -678,11 +680,12 @@ func (o *treeOwner) release() {
 	}
 	o.releaseCore()
 	o.mu.Lock()
-	if s := o.nodes.Load(); s != nil && s.walk != nil {
+	if s := o.nodesLocal; s != nil && s.walk != nil {
 		s.walk.Clear(maxNodeWalkLevels, 1)
 		nodeWalks.Put(s.walk)
 		s.walk = nil
 	}
+	o.nodesLocal = nil
 	o.nodes.Store(nil)
 	o.overlay = nil
 	o.root = nil
@@ -1403,13 +1406,17 @@ func nodeFieldIDAt(n *Node, i int) FieldID {
 		}
 		return s.fieldIDs[i]
 	}
-	if !o.isLiveCore() || n.core().H == 0 || uint64(i) >= 1<<32 {
+	if !o.isLiveCore() {
 		return 0
 	}
-	if kid := n.kid(uint32(i), allChildren); kid != nil {
+	c := *n.core()
+	if c.H == 0 || uint64(i) >= 1<<32 {
+		return 0
+	}
+	if kid := n.kid(c, uint32(i), allChildren); kid != nil {
 		return FieldID(kid.val.Field)
 	}
-	k, ok := o.rd.Child(*n.core(), uint32(i))
+	k, ok := o.rd.Child(c, uint32(i))
 	if !ok {
 		return 0
 	}
@@ -1871,10 +1878,14 @@ func (n *Node) Child(i int) *Node {
 		}
 		return s.children[i]
 	}
-	if !o.isLiveCore() || n.core().H == 0 || uint64(i) >= 1<<32 {
+	if !o.isLiveCore() {
 		return nil
 	}
-	return n.child(uint32(i), allChildren)
+	c := *n.core()
+	if c.H == 0 || uint64(i) >= 1<<32 {
+		return nil
+	}
+	return n.child(c, uint32(i), allChildren)
 }
 
 // NextSibling returns the next sibling node, or nil when this is the last child
@@ -1982,10 +1993,14 @@ func (n *Node) NamedChild(i int) *Node {
 		}
 		return nil
 	}
-	if !o.isLiveCore() || n.core().H == 0 || uint64(i) >= 1<<32 {
+	if !o.isLiveCore() {
 		return nil
 	}
-	return n.child(uint32(i), namedChildren)
+	c := *n.core()
+	if c.H == 0 || uint64(i) >= 1<<32 {
+		return nil
+	}
+	return n.child(c, uint32(i), namedChildren)
 }
 
 // ChildByFieldName returns the first child assigned to the given field name,

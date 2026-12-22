@@ -544,11 +544,13 @@ func CcoreTestNodeValues(t *Tree) (compared int, diff string) {
 			if up == nil {
 				continue
 			}
-			if kid := up.kid(uint32(i), allChildren); kid != nil && kid != n {
+			if kid := up.kid(parent, uint32(i), allChildren); kid != nil && kid != n {
 				return compared, fmt.Sprintf("child %d of node %d is another node than the one with its index", i, parent.Index)
 			}
-			if kid := up.kid(named-1, namedChildren); o.rd.Named(want) && kid != nil && kid != n {
-				return compared, fmt.Sprintf("named child %d of node %d is another node than the one with its index", named-1, parent.Index)
+			if o.rd.Named(want) {
+				if kid := up.kid(parent, named-1, namedChildren); kid != nil && kid != n {
+					return compared, fmt.Sprintf("named child %d of node %d is another node than the one with its index", named-1, parent.Index)
+				}
 			}
 		}
 	}
