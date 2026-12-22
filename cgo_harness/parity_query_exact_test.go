@@ -351,20 +351,9 @@ func exactQueryMatchesGoAndC(t *testing.T, tc exactQueryCase) ([]exactQueryMatch
 	defer releaseGoTree(goTree)
 	cLang, err := ParityCLanguage(tc.lang)
 	if err != nil {
-		if skipReason := parityReferenceSkipReason(err); skipReason != "" {
-			t.Skipf("skip C reference parser: %s", skipReason)
-		}
 		t.Fatalf("load C parser: %v", err)
 	}
-	cParser := sitter.NewParser()
-	defer cParser.Close()
-	if err := cParser.SetLanguage(cLang); err != nil {
-		t.Fatalf("C SetLanguage: %v", err)
-	}
-	cTree := cParser.Parse(src, nil)
-	if cTree == nil || cTree.RootNode() == nil {
-		t.Fatal("C parser returned nil tree")
-	}
+	cTree := compactT3ParseC(t, cLang, src)
 	defer cTree.Close()
 	var structuralErrs []string
 	compareNodes(goTree.RootNode(), goLang, cTree.RootNode(), "root", &structuralErrs)
@@ -717,69 +706,11 @@ func TestParityDescendantByteRangeBoundaries(t *testing.T) {
 
 func assertExactQueryParity(t *testing.T, tc exactQueryCase) {
 	t.Helper()
-
-	src := []byte(tc.source)
-	goTree, goLang, err := parseWithGo(parityCase{name: tc.lang, source: tc.source}, src, nil)
-	if err != nil {
-		t.Fatalf("Go parse error: %v", err)
+	goMatches, cMatches := exactQueryMatchesGoAndC(t, tc)
+	if !reflect.DeepEqual(goMatches, cMatches) {
+		t.Fatalf("matches differ for %s/%s\nQuery:\n%s\nGo:\n%s\nC:\n%s", tc.lang, tc.name,
+			strings.TrimSpace(tc.query), formatExactQueryMatches(goMatches), formatExactQueryMatches(cMatches))
 	}
-	defer releaseGoTree(goTree)
-
-	cLang, err := ParityCLanguage(tc.lang)
-	if err != nil {
-		if skipReason := parityReferenceSkipReason(err); skipReason != "" {
-			t.Skipf("skip C reference parser: %s", skipReason)
-		}
-		t.Fatalf("load C parser: %v", err)
-	}
-
-	cParser := sitter.NewParser()
-	defer cParser.Close()
-	if err := cParser.SetLanguage(cLang); err != nil {
-		if skipReason := parityReferenceSkipReason(err); skipReason != "" {
-			t.Skipf("skip C reference parser SetLanguage: %s", skipReason)
-		}
-		t.Fatalf("C SetLanguage: %v", err)
-	}
-	cTree := cParser.Parse(src, nil)
-	if cTree == nil || cTree.RootNode() == nil {
-		t.Fatal("C parser returned nil tree")
-	}
-	defer cTree.Close()
-
-	var structuralErrs []string
-	compareNodes(goTree.RootNode(), goLang, cTree.RootNode(), "root", &structuralErrs)
-
-	goMatches := collectGoExactQueryMatches(t, goLang, goTree, tc.query, src)
-	cMatches := collectCExactQueryMatches(t, cLang, cTree, tc.query, src)
-
-	queryMatches := reflect.DeepEqual(goMatches, cMatches)
-	if len(structuralErrs) == 0 && queryMatches {
-		return
-	}
-
-	var structuralReport string
-	if len(structuralErrs) > 0 {
-		structuralReport = fmt.Sprintf("\nStructural divergence:\n%s\nGo root: %s\nC root:  %s\nGo children:\n%s\nC children:\n%s",
-			firstLines(structuralErrs, 12),
-			goTree.RootNode().SExpr(goLang),
-			cTree.RootNode().ToSexp(),
-			formatGoRootChildren(goTree.RootNode(), goLang, src),
-			formatCRootChildren(cTree.RootNode(), src))
-	}
-
-	var queryReport string
-	if !queryMatches {
-		queryReport = fmt.Sprintf("\nQuery divergence:\nGo:\n%s\nC:\n%s",
-			formatExactQueryMatches(goMatches),
-			formatExactQueryMatches(cMatches))
-	}
-
-	t.Fatalf("exact query parity mismatch for %s/%s\nQuery:\n%s%s%s",
-		tc.lang, tc.name,
-		strings.TrimSpace(tc.query),
-		structuralReport,
-		queryReport)
 }
 
 func collectGoExactQueryMatches(t *testing.T, lang *gotreesitter.Language, tree *gotreesitter.Tree, queryStr string, source []byte) []exactQueryMatch {
@@ -879,40 +810,4 @@ func firstLines(lines []string, limit int) string {
 		return strings.Join(lines, "\n")
 	}
 	return strings.Join(lines[:limit], "\n") + fmt.Sprintf("\n... and %d more", len(lines)-limit)
-}
-
-func formatGoRootChildren(root *gotreesitter.Node, lang *gotreesitter.Language, source []byte) string {
-	if root == nil {
-		return "  <nil>"
-	}
-	var b strings.Builder
-	for i := 0; i < root.ChildCount(); i++ {
-		child := root.Child(i)
-		if child == nil {
-			fmt.Fprintf(&b, "  [%d] <nil>\n", i)
-			continue
-		}
-		fmt.Fprintf(&b, "  [%d] %s named=%v [%d-%d] %q\n",
-			i, child.Type(lang), child.IsNamed(), child.StartByte(), child.EndByte(), child.Text(source))
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
-func formatCRootChildren(root *sitter.Node, source []byte) string {
-	if root == nil {
-		return "  <nil>"
-	}
-	var b strings.Builder
-	for i := uint(0); i < uint(root.ChildCount()); i++ {
-		child := root.Child(i)
-		if child == nil {
-			fmt.Fprintf(&b, "  [%d] <nil>\n", i)
-			continue
-		}
-		start := uint32(child.StartByte())
-		end := uint32(child.EndByte())
-		fmt.Fprintf(&b, "  [%d] %s named=%v [%d-%d] %q\n",
-			i, child.Kind(), child.IsNamed(), start, end, string(source[start:end]))
-	}
-	return strings.TrimRight(b.String(), "\n")
 }

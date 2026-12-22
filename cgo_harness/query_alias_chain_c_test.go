@@ -47,10 +47,7 @@ func TestQueryAliasChainLockedC(t *testing.T) {
 		// Ten fresh internal/query compiles: each rebuilds the language
 		// analysis cache, so map iteration order varies between runs.
 		for i := 0; i < 10; i++ {
-			_, gMatches, gCaps, _, gErr, skip := runInternalQueryOverCcore(t, "javascript", tc.query, src, query.CompileOptions{}, nil)
-			if skip != "" {
-				t.Fatalf("internal/query route unavailable for javascript: %s (required to compare internal/query against pinned C for the alias-chain cases)", skip)
-			}
+			_, gMatches, gCaps, _, gErr := runInternalQueryOverCcore(t, "javascript", tc.query, src, query.CompileOptions{}, nil)
 			if (gErr != nil) != tc.goRejected {
 				t.Fatalf("q=%q iter=%d Go rejected=%v want %v (err=%v)", tc.query, i, gErr != nil, tc.goRejected, gErr)
 			}
