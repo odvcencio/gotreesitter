@@ -463,9 +463,9 @@ func (o *Outliner) collectOutlineCandidatesCore(
 	matchCount := uint32(0)
 	truncated := false
 
+	var nm query.NodeMatch
 	for {
-		nm, ok := cur.NextMatch()
-		if !ok {
+		if !cur.Next(&nm) {
 			if cur.DidExceedMatchLimit() {
 				truncated = true
 			}
@@ -538,7 +538,7 @@ func (o *Outliner) collectOutlineCandidatesCore(
 			for _, c := range nm.Captures {
 				caps = append(caps, queryValueCapture[ccore.Node]{
 					captureName: cq.CaptureNameForID(uint32(c.Index)),
-					Node: cur.Kept(c.Node).Node,
+					Node:        cur.Kept(c.Node).Node,
 				})
 			}
 			caps = coreApplyDirectives(q.patterns[pi].predicates, caps, rd, source)
@@ -826,12 +826,12 @@ func buildOutlineForestWithReader(candidates []outlineCandidate, ownerRules map[
 			owner = resolveOutlineOwner(ownerRules, candidate.node, candidate.nodeType, lang, source, report)
 		}
 		symbol := OutlineSymbol{
-			Kind:      candidate.kind,
-			SymbolName:      candidate.name,
-			NodeType:  candidate.nodeType,
-			Range:     candidate.rng,
-			NameRange: candidate.nameRange,
-			Owner:     owner,
+			Kind:       candidate.kind,
+			SymbolName: candidate.name,
+			NodeType:   candidate.nodeType,
+			Range:      candidate.rng,
+			NameRange:  candidate.nameRange,
+			Owner:      owner,
 		}
 		if kids := childrenOf[idx]; len(kids) > 0 {
 			symbol.Children = make([]OutlineSymbol, 0, len(kids))

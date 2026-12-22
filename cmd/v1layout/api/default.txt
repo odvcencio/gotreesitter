@@ -469,7 +469,7 @@ type Point struct { Row uint32 Column uint32 }
 type PointSkippableTokenSource interface { ByteSkippableTokenSource SkipToByteWithPoint(offset uint32, pt Point) Token }
 type ProductionSignature struct { LHS Symbol ProductionID uint16 RHS []Symbol }
 type Query struct { raw engine.Query }
-type QueryCapture struct { Name string Node *Node TextOverride string hasRangeOverride bool startByteOverride uint32 endByteOverride uint32 startPointOverride Point endPointOverride Point }
+type QueryCapture struct { Name string Node *Node override unsafe.Pointer }
 type QueryCursor struct { raw engine.QueryCursor }
 type QueryMatch struct { PatternIndex int Captures []QueryCapture }
 type QueryOption func(*queryCompileOptions)

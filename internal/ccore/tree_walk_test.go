@@ -23,6 +23,7 @@ func walkAll(t *testing.T, w *Walk, start Node) []walkLine {
 	w.Start(&v)
 	step, depth := WalkVisible, 0
 	entered := 0
+	refs := []any{nil} // [depth] -> what the walk must hold for the node there
 	for {
 		if entered++; entered > 1_000_000 {
 			t.Fatal("the walk does not end")
@@ -47,6 +48,12 @@ func walkAll(t *testing.T, w *Walk, start Node) []walkLine {
 			if parent, _, ok := w.ParentRange(); ok {
 				line.parentStart = parent.Bytes()
 			}
+			if depth > 0 {
+				if refs = append(refs[:depth], nil); len(out)%3 != 0 {
+					refs[depth] = len(out)
+				}
+				checkWalkLevels(t, w, node, refs)
+			}
 			out = append(out, line)
 		} else if !down {
 			t.Fatalf("a hidden node without a visible node below it: %+v", v)
@@ -70,6 +77,40 @@ func walkAll(t *testing.T, w *Walk, start Node) []walkLine {
 		if step == WalkNone {
 			return out
 		}
+	}
+}
+
+// checkWalkLevels checks what the walk says of the levels down to the current node, which
+// it has just entered. Then it sets the reference of that node to the last of refs.
+func checkWalkLevels(t *testing.T, w *Walk, node Node, refs []any) {
+	t.Helper()
+	level := w.Level()
+	if got := w.Ref(level); got != nil {
+		t.Fatalf("%+v: the walk holds %v for a node that it has just entered", node, got)
+	}
+	if ordinal, ok := w.Visible(level); !ok || ordinal != node.Ordinal {
+		t.Fatalf("%+v: visible %v, ordinal %d", node, ok, ordinal)
+	}
+	if id := w.Keep(); !w.SameSlot(id, id) || w.SameSlot(id, w.KeepParent()) {
+		t.Fatalf("%+v: SameSlot does not tell the node from its parent", node)
+	}
+	if last := refs[len(refs)-1]; last != nil {
+		w.SetRef(level, last)
+	}
+	depth := 0
+	for i := 1; i <= level; i++ {
+		if _, ok := w.Visible(i); !ok {
+			if got := w.Ref(i); got != nil {
+				t.Fatalf("%+v: the walk holds %v for the hidden node on level %d", node, got, i)
+			}
+			continue
+		}
+		if depth++; w.Ref(i) != refs[depth] {
+			t.Fatalf("%+v: the walk holds %v on level %d, want %v", node, w.Ref(i), i, refs[depth])
+		}
+	}
+	if depth != len(refs)-1 {
+		t.Fatalf("%+v: %d visible levels, want %d", node, depth, len(refs)-1)
 	}
 }
 
@@ -289,11 +330,12 @@ func TestWalkClear(t *testing.T) {
 	for step := w.Down(&v); step == WalkVisible || step == WalkHidden; step = w.Down(&v) {
 		if step == WalkVisible {
 			w.Kept(w.Keep()).Ref = t
+			w.SetRef(w.Level(), t)
 		}
 	}
-	levels, kept := cap(w.levels), cap(w.kept)
-	if len(w.levels) < 2 || len(w.kept) < 2 {
-		t.Fatalf("%d levels and %d kept nodes: nothing to clear", len(w.levels), len(w.kept))
+	levels, refs, kept := cap(w.levels), cap(w.refs), cap(w.kept)
+	if len(w.levels) < 2 || len(w.refs) < 2 || len(w.kept) < 2 {
+		t.Fatalf("%d levels, %d references and %d kept nodes: nothing to clear", len(w.levels), len(w.refs), len(w.kept))
 	}
 	w.Clear(levels, kept)
 	if len(w.levels) != 0 || cap(w.levels) != levels || len(w.kept) != 0 || cap(w.kept) != kept || w.r != (NodeReader{}) {
@@ -304,13 +346,53 @@ func TestWalkClear(t *testing.T) {
 			t.Fatal("a level still holds a child list")
 		}
 	}
+	for _, ref := range w.refs[:refs] {
+		if ref != nil {
+			t.Fatal("a level still holds the reference of a caller")
+		}
+	}
 	for _, k := range w.kept[:kept] {
 		if k.Ref != nil {
 			t.Fatal("a kept node still holds its Ref")
 		}
 	}
-	w.Clear(levels-1, kept-1)
-	if w.levels != nil || w.kept != nil {
-		t.Fatalf("buffers of %d and %d stayed above the limit", cap(w.levels), cap(w.kept))
+	w.Clear(min(levels, refs)-1, kept-1)
+	if w.levels != nil || w.refs != nil || w.kept != nil {
+		t.Fatalf("buffers of %d, %d and %d stayed above the limit", cap(w.levels), cap(w.refs), cap(w.kept))
+	}
+}
+
+// TestWalkSameSlot: a node of C is the slot that holds it. So one record in two slots is
+// two nodes, even if it is empty and both start at the same byte. The children of a parent
+// that is there twice have the same slots both times.
+func TestWalkSameSlot(t *testing.T) {
+	p := nodeTestParser(t, []SymbolMeta{{}, {Visible: true, Named: true}, {}, {}, {}, {Visible: true, Named: true}}, nil)
+	empty := p.newLeaf(1, Length{}, Length{}, 0, 0, false, false, false)
+	pair := p.newNode(4, []Handle{empty, empty}, 0) // hidden
+	r := NewNodeReader(&p.Store, &NodeTables{Base: p.t})
+	var w Walk
+	w.Reset(r, r.RootNode(p.newNode(5, []Handle{pair, pair}, 0)))
+	var ids []uint32
+	var v View
+	w.Start(&v)
+	for step := w.Down(&v); step != WalkNone; {
+		if step == WalkVisible {
+			ids = append(ids, w.Keep())
+		}
+		if step == WalkHidden && v.Children {
+			step = w.Down(&v)
+		} else {
+			step = w.Next(&v)
+		}
+	}
+	if len(ids) != 4 {
+		t.Fatalf("setup: %d nodes, want 4", len(ids))
+	}
+	for i, a := range ids {
+		for j, b := range ids {
+			if got, want := w.SameSlot(a, b), i%2 == j%2; got != want {
+				t.Errorf("SameSlot(%d, %d) = %v, want %v", i, j, got, want)
+			}
+		}
 	}
 }

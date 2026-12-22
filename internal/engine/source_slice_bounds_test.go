@@ -37,11 +37,7 @@ func TestSourceSliceBoundsUse64BitComparison(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name+"/QueryCaptureText", func(t *testing.T) {
-			c := QueryCapture{
-				hasRangeOverride:  true,
-				startByteOverride: tc.start,
-				endByteOverride:   tc.end,
-			}
+			c := QueryCapture{override: &captureOverride{hasRange: true, startByte: tc.start, endByte: tc.end}}
 			if got := c.Text(source); got != tc.want {
 				t.Fatalf("QueryCapture.Text() = %q, want %q", got, tc.want)
 			}

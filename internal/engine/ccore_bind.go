@@ -2952,7 +2952,7 @@ func (o *treeOwner) copyForTree(t *Tree) *Tree {
 		rootVal = rd.RootNode(ct.Root())
 	} else if t.root != nil {
 		rootVal = *t.root.core()
-		rootVal.Ordinal = 0
+		rootVal.Ordinal, rootVal.Tag = 0, 0
 	}
 	newRoot := &Node{
 		owner: newOwner,
@@ -3043,7 +3043,7 @@ func (o *treeOwner) copyForBorrowedTree(t *Tree) *Tree {
 	if !subtreeRooted {
 		rootVal = rd.RootNode(ct.Root())
 	} else {
-		rootVal.Ordinal = 0
+		rootVal.Ordinal, rootVal.Tag = 0, 0
 	}
 	newRoot := &Node{
 		owner: newOwner,
@@ -3225,7 +3225,7 @@ func snapshotNodeToSynthetic(root *Node) *Node {
 			oc := p.old.Child(i)
 			nc := makeOne(oc)
 			nc.parent = p.nw
-			nc.ord = uint32(i)
+			nc.val.Ordinal = uint32(i)
 			nc.owner.synthetic.childIndex = int32(i)
 			kids[i] = nc
 			f := nodeFieldIDAt(p.old, i)
@@ -3311,7 +3311,8 @@ func (o *treeOwner) refreshRoot() {
 	if c.Null() {
 		return
 	}
-	o.root.val, o.root.edits = c, o.nodeEdits
+	c.Tag = o.nodeEdits
+	o.root.val = c
 }
 
 // ccoreDirectOwnerOf returns n's owner when direct core reads (ccore.NodeReader)
@@ -4685,16 +4686,53 @@ func (c *captureNodes) node(ref query.NodeRef) *Node {
 	c.o.mu.Lock()
 	n := c.makeLocked(ref, &made)
 	c.o.mu.Unlock()
-	ccoreViewsMade.Add(made)
+	c.o.countMade(made)
 	return n
 }
 
 // known returns the Node of a capture if this run has asked for it before.
 func (c *captureNodes) known(ref query.NodeRef) *Node {
-	if ref == 0 {
-		return c.start
+	var n *Node
+	switch ref {
+	case 0:
+		n = c.start
+	case query.Here:
+		walk := c.cur.Walk()
+		n, _ = walk.Ref(walk.Level()).(*Node)
+	default:
+		n, _ = c.cur.Kept(ref).Ref.(*Node)
 	}
-	n, _ := c.cur.Kept(ref).Ref.(*Node)
+	return n
+}
+
+// hereLocked is makeLocked for the node that the query cursor is on, which is below the
+// start node. The walk of the cursor holds the Nodes on the way there.
+func (c *captureNodes) hereLocked(made *int64) *Node {
+	walk := c.cur.Walk()
+	level, n := walk.Level(), c.start
+	from := level - 1
+	for ; from > 0; from-- {
+		if above, ok := walk.Ref(from).(*Node); ok {
+			n = above
+			break
+		}
+	}
+	for i := from + 1; i <= level; i++ {
+		ordinal, visible := walk.Visible(i)
+		if !visible {
+			continue
+		}
+		slot := &c.o.kidsLocked(n).slots[ordinal]
+		kid := slot.Load()
+		if kid == nil {
+			kid = c.o.newNodeLocked(n)
+			walk.Read(i, &kid.val)
+			slot.Store(kid)
+			*made++
+		}
+		n = kid
+		walk.SetRef(i, n)
+	}
 	return n
 }
 
@@ -4702,8 +4740,11 @@ func (c *captureNodes) makeLocked(ref query.NodeRef, made *int64) *Node {
 	if n := c.known(ref); n != nil {
 		return n
 	}
+	if ref == query.Here {
+		return c.hereLocked(made)
+	}
 	kept := c.cur.Kept(ref)
-	n, isNew := c.o.internLocked(kept.Node, c.makeLocked(query.NodeRef(kept.Parent), made))
+	n, isNew := c.o.internLocked(&kept.Node, c.makeLocked(query.NodeRef(kept.Parent), made))
 	if isNew {
 		*made++
 	}
@@ -4727,9 +4768,18 @@ func (c *captureNodes) appendTo(dst []QueryCapture, cq *query.Query, captures []
 	}
 	if locked {
 		c.o.mu.Unlock()
-		ccoreViewsMade.Add(made)
+		c.o.countMade(made)
 	}
 	return dst
+}
+
+// roomForCaptures returns captures if need more fit behind them, else a new slice: the
+// matches that a query returned hold on to the old one.
+func roomForCaptures(captures []QueryCapture, need int) []QueryCapture {
+	if len(captures)+need <= cap(captures) {
+		return captures
+	}
+	return make([]QueryCapture, 0, max(need, min(256, max(16, 2*cap(captures)))))
 }
 
 func installOwnerArmPredFilter(
@@ -4822,11 +4872,8 @@ func (o *treeOwner) executeQueryWithCursor(
 	var capSlab []QueryCapture
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 
-	for {
-		nm, ok := cur.NextMatch()
-		if !ok {
-			break
-		}
+	var nm query.NodeMatch
+	for cur.Next(&nm) {
 		pi := int(nm.PatternIndex)
 		if q.isPatternDisabled(pi) {
 			continue
@@ -4838,15 +4885,10 @@ func (o *treeOwner) executeQueryWithCursor(
 			}
 		}
 
-		need := len(nm.Captures)
 		var caps []QueryCapture
+		capSlab = roomForCaptures(capSlab, len(nm.Captures))
 		start := len(capSlab)
-		if need > 0 {
-			if len(capSlab)+need > cap(capSlab) {
-				allocSize := max(need, 256)
-				capSlab = make([]QueryCapture, 0, allocSize)
-				start = 0
-			}
+		if len(nm.Captures) > 0 {
 			capSlab = nodes.appendTo(capSlab, cq, nm.Captures)
 			caps = capSlab[start:len(capSlab):len(capSlab)]
 		}
@@ -4903,11 +4945,8 @@ func (o *treeOwner) highlightMatches(
 	}
 	var scratchCaps []QueryCapture
 
-	for {
-		nm, ok := cur.NextMatch()
-		if !ok {
-			break
-		}
+	var nm query.NodeMatch
+	for cur.Next(&nm) {
 		pi := int(nm.PatternIndex)
 		if q.isPatternDisabled(pi) {
 			continue
@@ -5195,6 +5234,8 @@ func (tc *rootNodeTreeCursor) HasChildWithField(fieldID uint16) bool {
 
 func (tc *rootNodeTreeCursor) Capture() *Node { return tc.node() }
 
+func (tc *rootNodeTreeCursor) Here() *Node { return tc.node() }
+
 func (tc *rootNodeTreeCursor) CaptureParent() (n *Node, startByte, endByte uint32) {
 	n = tc.parent()
 	return n, n.StartByte(), n.EndByte()
@@ -5262,24 +5303,17 @@ func (q *Query) executeNodesWithCursor(
 	var capSlab []QueryCapture
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 
-	for {
-		nm, ok := nc.NextMatch()
-		if !ok {
-			break
-		}
+	var nm query.GenericMatch[*Node]
+	for nc.Next(&nm) {
 		pi := int(nm.PatternIndex)
 		if q.isPatternDisabled(pi) {
 			continue
 		}
 		meta := &metaList[pi]
-		need := len(nm.Captures)
 		var caps []QueryCapture
+		capSlab = roomForCaptures(capSlab, len(nm.Captures))
 		start := len(capSlab)
-		if need > 0 {
-			if len(capSlab)+need > cap(capSlab) {
-				capSlab = make([]QueryCapture, 0, max(need, 256))
-				start = 0
-			}
+		if len(nm.Captures) > 0 {
 			for _, c := range nm.Captures {
 				capSlab = append(capSlab, QueryCapture{
 					CaptureName: cq.CaptureNameForID(uint32(c.Index)),
@@ -5421,9 +5455,9 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 	}
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 
+	var nm query.NodeMatch
 	for {
-		nm, ok := cur.NextMatch()
-		if !ok {
+		if !cur.Next(&nm) {
 			if cur.DidExceedMatchLimit() {
 				c.didExceedMatchLim = true
 			}
@@ -5442,14 +5476,10 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 			}
 		}
 
-		need := len(nm.Captures)
 		var caps []QueryCapture
+		c.coreCapSlab = roomForCaptures(c.coreCapSlab, len(nm.Captures))
 		start := len(c.coreCapSlab)
-		if need > 0 {
-			if len(c.coreCapSlab)+need > cap(c.coreCapSlab) {
-				c.coreCapSlab = make([]QueryCapture, 0, max(need, 64))
-				start = 0
-			}
+		if len(nm.Captures) > 0 {
 			c.coreCapSlab = c.coreNodes.appendTo(c.coreCapSlab, cq, nm.Captures)
 			caps = c.coreCapSlab[start:len(c.coreCapSlab):len(c.coreCapSlab)]
 		}
@@ -5477,9 +5507,9 @@ func (c *QueryCursor) nextMatchCoreNode() (QueryMatch, bool) {
 	nc := c.coreNodeCursor
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 
+	var nm query.GenericMatch[*Node]
 	for {
-		nm, ok := nc.NextMatch()
-		if !ok {
+		if !nc.Next(&nm) {
 			if nc.DidExceedMatchLimit() {
 				c.didExceedMatchLim = true
 			}
@@ -5491,14 +5521,10 @@ func (c *QueryCursor) nextMatchCoreNode() (QueryMatch, bool) {
 			continue
 		}
 		meta := &c.coreMeta[pi]
-		need := len(nm.Captures)
 		var caps []QueryCapture
+		c.coreCapSlab = roomForCaptures(c.coreCapSlab, len(nm.Captures))
 		start := len(c.coreCapSlab)
-		if need > 0 {
-			if len(c.coreCapSlab)+need > cap(c.coreCapSlab) {
-				c.coreCapSlab = make([]QueryCapture, 0, max(need, 64))
-				start = 0
-			}
+		if len(nm.Captures) > 0 {
 			for _, capItem := range nm.Captures {
 				c.coreCapSlab = append(c.coreCapSlab, QueryCapture{
 					CaptureName: cq.CaptureNameForID(uint32(capItem.Index)),

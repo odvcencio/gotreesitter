@@ -137,6 +137,8 @@ func (tc *synthCursor) HasChildWithField(fid uint16) bool {
 }
 
 func (tc *synthCursor) Capture() *synthNode { return tc.node() }
+
+func (tc *synthCursor) Here() *synthNode { return tc.node() }
 func (tc *synthCursor) CaptureParent() (*synthNode, uint32, uint32) {
 	parent := tc.parent()
 	return parent, parent.startByte, parent.endByte

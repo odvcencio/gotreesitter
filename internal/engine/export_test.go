@@ -269,7 +269,7 @@ func CcoreTestFieldLookupVsReaders(t *Tree, lang *Language) (nodes, lookups int,
 func TreeExtraHandles(t *Tree) int { return int(t.extraHandles) }
 
 // NodeOutOfDate reports whether an edit left n to be brought up to date when it is read.
-func NodeOutOfDate(n *Node) bool { return atomic.LoadUint32(&n.edits) != n.owner.nodeEdits }
+func NodeOutOfDate(n *Node) bool { return atomic.LoadUint32(&n.val.Tag) != n.owner.nodeEdits }
 
 func CcoreTestWrapScanner(sc ExternalScanner, wrap func(inner ExternalScanner) ExternalScanner) ExternalScanner {
 	if a, ok := sc.(*externalScannerOrderAdapter); ok {
@@ -518,7 +518,9 @@ func CcoreTestNodeValues(t *Tree) (compared int, diff string) {
 				continue
 			}
 			compared++
-			if got := *kid.core(); got != want[i] || kid.parent != n || kid.owner != o {
+			got := *kid.core()
+			got.Tag = 0 // the reader leaves it alone
+			if got != want[i] || kid.parent != n || kid.owner != o {
 				return compared, fmt.Sprintf("child %d of a node at byte %d: have %+v, the core gives %+v", i, n.StartByte(), got, want[i])
 			}
 			work = append(work, kid)

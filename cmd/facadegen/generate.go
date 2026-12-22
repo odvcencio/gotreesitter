@@ -1153,6 +1153,12 @@ func (g *generator) emitStructType(b *bytes.Buffer, name string, st *types.Struc
 				// Use exact underlying basic type (e.g. uint8 for tokenLexFlags)
 				fieldType = named.Underlying().String()
 			}
+			if ptr, ok := f.Type().(*types.Pointer); ok {
+				if named, ok := ptr.Elem().(*types.Named); ok && named.Obj().Pkg() == g.engPkg && !named.Obj().Exported() {
+					imports["unsafe"] = true
+					fieldType = "unsafe.Pointer"
+				}
+			}
 		}
 		if tag != "" {
 			fmt.Fprintf(b, "\t%s %s `%s`\n", rootName, fieldType, tag)

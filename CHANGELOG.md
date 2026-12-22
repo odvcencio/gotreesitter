@@ -9,6 +9,15 @@ versioning.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **`QueryCapture.TextOverride` is gone.** Call `capture.Text(source)`: it returns the text that a `#strip!` or `#offset!` directive left, and the text of the node if there is no directive, as before.
+
+### Performance
+
+- A highlight query after an edit takes 20 to 39% less time (median 27%) and 13 to 41% less memory on the ten files measured. `Highlighter.HighlightTree` takes 18 to 36% less time on the same files (median 23%). A pattern that looks at one node only, such as `(identifier) @variable`, no longer keeps a match state, and the query looks up the position of such a node without a copy. A `Node` takes 64 bytes instead of 80.
+- `InjectionParser.ParseIncremental` needs memory in proportion to the depth of nested injections, and no longer to its square. At a depth of 200 it allocates 0.96 MB instead of 5.1 MB.
+
 ## [1.0.0-rc.4] - 2026-12-22
 
 ### Highlights

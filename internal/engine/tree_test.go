@@ -59,7 +59,7 @@ func TestNodeLayoutSizeBudget(t *testing.T) {
 		unsafe.Sizeof(cur),
 		unsafe.Sizeof(fr),
 	)
-	const wantNode = 80
+	const wantNode = 64
 	if got != wantNode {
 		t.Fatalf("Node size = %d, want %d", got, wantNode)
 	}

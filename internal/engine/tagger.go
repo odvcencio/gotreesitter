@@ -311,11 +311,8 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 	var tags []Tag
 	matchedAny := false
 
-	for {
-		nm, ok := cur.NextMatch()
-		if !ok {
-			break
-		}
+	var nm query.NodeMatch
+	for cur.Next(&nm) {
 		pi := int(nm.PatternIndex)
 		if q.isPatternDisabled(pi) {
 			continue

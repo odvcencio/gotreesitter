@@ -43,9 +43,10 @@ type Node struct {
 	owner  *treeOwner // owning tree backing (nil for zero-value Node)
 	parent *Node      // canonical visible parent occurrence (nil for root)
 	kids   atomic.Pointer[nodeKids]
-	val    ccore.Node // read it through core: Tree.Edit leaves it out of date
-	edits  uint32     // owner.nodeEdits when val was stored; readers load it atomically
-	ord    uint32     // index in parent; no edit changes it, so read this and not val.Ordinal
+	// val is what the core says about the node. Tree.Edit leaves H and Start out of date,
+	// so read them through core. Tag is owner.nodeEdits of the edit that they are up to
+	// date with; readers load it atomically. An edit does not change the other fields.
+	val ccore.Node
 }
 
 // nodeKids holds the children of a node that exist as Nodes, one slot for each
@@ -65,7 +66,7 @@ func (n *Node) kid(ord uint32) *Node {
 
 // core returns n's core node, up to date with every Tree.Edit.
 func (n *Node) core() *ccore.Node {
-	if atomic.LoadUint32(&n.edits) != n.owner.nodeEdits {
+	if atomic.LoadUint32(&n.val.Tag) != n.owner.nodeEdits {
 		n.owner.refresh(n)
 	}
 	return &n.val
@@ -704,15 +705,16 @@ func (o *treeOwner) blockSize(limit int) int {
 	return size
 }
 
-// makeNodeLocked makes the child of parent that value describes.
-func (o *treeOwner) makeNodeLocked(parent *Node, value ccore.Node) *Node {
+// newNodeLocked makes a child of parent. The caller fills in what val says of it, except
+// Tag, and then stores the node in its slot.
+func (o *treeOwner) newNodeLocked(parent *Node) *Node {
 	if len(o.nodeBlock) == 0 {
 		o.nodeBlock = make([]Node, o.blockSize(maxNodeBlock))
 		o.nodeBytes += uint64(len(o.nodeBlock)) * uint64(unsafe.Sizeof(Node{}))
 	}
 	n := &o.nodeBlock[0]
 	o.nodeBlock = o.nodeBlock[1:]
-	n.owner, n.parent, n.val, n.edits, n.ord = o, parent, value, o.nodeEdits, value.Ordinal
+	n.owner, n.parent, n.val.Tag = o, parent, o.nodeEdits
 	return n
 }
 
@@ -721,7 +723,9 @@ func (o *treeOwner) kidsLocked(parent *Node) *nodeKids {
 	if k := parent.kids.Load(); k != nil {
 		return k
 	}
-	o.refreshLocked(parent)
+	if parent.val.Tag != o.nodeEdits {
+		o.refreshLocked(parent)
+	}
 	count := int(o.rd.ChildCount(parent.val))
 	if len(o.kidBlock) == 0 {
 		o.kidBlock = make([]nodeKids, o.blockSize(maxNodeBlock))
@@ -743,7 +747,7 @@ func (o *treeOwner) kidsLocked(parent *Node) *nodeKids {
 
 // internLocked returns the child of parent at c.Ordinal, and makes it from c if
 // it does not exist.
-func (o *treeOwner) internLocked(c ccore.Node, parent *Node) (n *Node, made bool) {
+func (o *treeOwner) internLocked(c *ccore.Node, parent *Node) (n *Node, made bool) {
 	k := o.kidsLocked(parent)
 	if uint64(c.Ordinal) >= uint64(len(k.slots)) {
 		return nil, false
@@ -752,10 +756,19 @@ func (o *treeOwner) internLocked(c ccore.Node, parent *Node) (n *Node, made bool
 	if n = slot.Load(); n != nil {
 		return n, false
 	}
-	n = o.makeNodeLocked(parent, c)
+	n = o.newNodeLocked(parent)
+	n.val = *c
+	n.val.Tag = o.nodeEdits
 	slot.Store(n)
-	o.made.Add(1)
 	return n, true
+}
+
+// countMade counts nodes that were made below the root.
+func (o *treeOwner) countMade(n int64) {
+	if n != 0 {
+		o.made.Add(n)
+		ccoreViewsMade.Add(n)
+	}
 }
 
 func (o *treeOwner) intern(c ccore.Node, parent *Node) *Node {
@@ -763,10 +776,10 @@ func (o *treeOwner) intern(c ccore.Node, parent *Node) *Node {
 		return n
 	}
 	o.mu.Lock()
-	n, made := o.internLocked(c, parent)
+	n, made := o.internLocked(&c, parent)
 	o.mu.Unlock()
 	if made {
-		ccoreViewsMade.Add(1)
+		o.countMade(1)
 	}
 	return n
 }
@@ -785,7 +798,7 @@ func (o *treeOwner) internChildren(kids []ccore.Node, parent *Node) []*Node {
 	o.mu.Lock()
 	for i := range kids {
 		if out[i] == nil {
-			n, made := o.internLocked(kids[i], parent)
+			n, made := o.internLocked(&kids[i], parent)
 			out[i] = n
 			if made {
 				created++
@@ -793,7 +806,7 @@ func (o *treeOwner) internChildren(kids []ccore.Node, parent *Node) []*Node {
 		}
 	}
 	o.mu.Unlock()
-	ccoreViewsMade.Add(created)
+	o.countMade(created)
 	return out
 }
 
@@ -814,28 +827,28 @@ func (o *treeOwner) refreshLocked(n *Node) {
 	}
 	var chainBuf [32]*Node
 	chain := chainBuf[:0]
-	for p := n; p != nil && p.edits != o.nodeEdits; p = p.parent {
+	for p := n; p != nil && p.val.Tag != o.nodeEdits; p = p.parent {
 		chain = append(chain, p)
 	}
 	refreshed := int64(0)
 	var kidBuf [16]ccore.Node
 	for i := len(chain) - 1; i >= 0; i-- {
 		stale := chain[i]
-		if stale.edits == o.nodeEdits {
+		if stale.val.Tag == o.nodeEdits {
 			continue // the pass for a sibling's parent did it
 		}
 		if stale.parent == nil { // a copy that the caller made of the root
-			stale.val = o.root.val
-			atomic.StoreUint32(&stale.edits, o.nodeEdits)
+			stale.val.H, stale.val.Start = o.root.val.H, o.root.val.Start
+			atomic.StoreUint32(&stale.val.Tag, o.nodeEdits)
 			continue
 		}
 		now := o.rd.Children(stale.parent.val, kidBuf[:0])
 		slots := stale.parent.kids.Load().slots
 		for j := range slots {
 			// Skip a kid that is up to date: another goroutine can be reading it.
-			if kid := slots[j].Load(); kid != nil && kid.edits != o.nodeEdits {
-				kid.val = now[j]
-				atomic.StoreUint32(&kid.edits, o.nodeEdits)
+			if kid := slots[j].Load(); kid != nil && kid.val.Tag != o.nodeEdits {
+				kid.val.H, kid.val.Start = now[j].H, now[j].Start
+				atomic.StoreUint32(&kid.val.Tag, o.nodeEdits)
 				refreshed++
 			}
 		}
@@ -1299,7 +1312,7 @@ func (o *treeOwner) overlayState(n *Node) *overlayNodeState {
 		if cur.parent == nil {
 			break
 		}
-		ords = append(ords, cur.ord)
+		ords = append(ords, cur.val.Ordinal)
 		cur = cur.parent
 	}
 	if reachedRoot {
@@ -1348,7 +1361,7 @@ func (o *treeOwner) overlayStateLocked(ov *treeEditOverlay, n *Node) *overlayNod
 			return ov.root
 		}
 		kids := o.overlayChildrenAtLocked(ov, *parent.core(), pState, scratch[:0])
-		idx := int(target.ord)
+		idx := int(target.val.Ordinal)
 		if idx < 0 || idx >= len(kids) {
 			return pState
 		}
@@ -2073,7 +2086,7 @@ func (n *Node) NextSibling() *Node {
 		return nil
 	}
 	if o := n.owner; o != nil && o.synthetic == nil {
-		return n.parent.Child(int(n.ord) + 1)
+		return n.parent.Child(int(n.val.Ordinal) + 1)
 	}
 	parent, index, ok := nodeParentLink(n)
 	if parent == nil {
@@ -2105,10 +2118,10 @@ func (n *Node) PrevSibling() *Node {
 		return nil
 	}
 	if o := n.owner; o != nil && o.synthetic == nil {
-		if n.ord == 0 {
+		if n.val.Ordinal == 0 {
 			return nil
 		}
-		return n.parent.Child(int(n.ord) - 1)
+		return n.parent.Child(int(n.val.Ordinal) - 1)
 	}
 	parent, index, ok := nodeParentLink(n)
 	if parent == nil {
@@ -2642,7 +2655,7 @@ func newSyntheticParentNode(sym Symbol, named bool, children []*Node, fieldIDs [
 		s.endPoint = children[len(children)-1].EndPoint()
 		for i, c := range children {
 			c.parent = n
-			c.ord = uint32(i)
+			c.val.Ordinal = uint32(i)
 			if c.owner != nil && c.owner.synthetic != nil {
 				c.owner.synthetic.childIndex = int32(i)
 			}
@@ -2840,7 +2853,7 @@ func cloneNodeWithOffset(root *Node, offsetBytes uint32, offsetExtent Point) *No
 		if !subtreeRooted {
 			rootVal = rd.RootNode(cpCT.Root())
 		} else {
-			rootVal.Ordinal = 0
+			rootVal.Ordinal, rootVal.Tag = 0, 0
 		}
 		newRoot := &Node{
 			owner: newOwner,
@@ -2950,7 +2963,7 @@ func cloneSyntheticSubtree(root *Node, off *treeOffset) *Node {
 			}
 			nc := cloneOne(oc)
 			nc.parent = p.nw
-			nc.ord = uint32(i)
+			nc.val.Ordinal = uint32(i)
 			nc.owner.synthetic.childIndex = int32(i)
 			kids[i] = nc
 			stack = append(stack, pair{old: oc, nw: nc})

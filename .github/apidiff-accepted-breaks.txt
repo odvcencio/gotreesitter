@@ -661,3 +661,4 @@
 - WithCallArgumentRules: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
 - WithDeclarationRules: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
 - WithSignatureRules: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
+- QueryCapture.TextOverride: removed	#2144	call capture.Text(source); it returns the text that #strip! or #offset! left

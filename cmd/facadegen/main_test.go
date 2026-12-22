@@ -281,6 +281,29 @@ func TestFacadegenRejectsNestedHostAdaptedTypes(t *testing.T) {
 	}
 }
 
+// TestFacadegenPrivatePointerField: the facade cannot name a private type of the engine.
+// A private field that points to one is an unsafe.Pointer there, which the garbage
+// collector follows as well.
+func TestFacadegenPrivatePointerField(t *testing.T) {
+	engPkg := types.NewPackage(enginePkgPath, "engine")
+	private := types.NewNamed(types.NewTypeName(token.NoPos, engPkg, "hidden", nil), types.NewStruct(nil, nil), nil)
+	st := types.NewStruct([]*types.Var{
+		types.NewField(token.NoPos, engPkg, "Text", types.Typ[types.String], false),
+		types.NewField(token.NoPos, engPkg, "extra", types.NewPointer(private), false),
+	}, nil)
+	var buf bytes.Buffer
+	imports := map[string]bool{}
+	if err := (&generator{engPkg: engPkg}).emitStructType(&buf, "Holder", st, imports, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), "type Holder struct {\n\tText string\n\textra unsafe.Pointer\n}\n\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if !imports["unsafe"] {
+		t.Error("the import of unsafe is missing")
+	}
+}
+
 func TestWriteFileAtomicReplacesExistingAndLeavesNoTempFiles(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "tree.go")

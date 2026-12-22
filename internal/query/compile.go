@@ -122,7 +122,20 @@ type patternEntry struct {
 	stepIndex    uint16
 	patternIndex uint16
 	isRooted     bool
+	start        startKind // not in C; indexPatterns sets it
 }
+
+// startKind says what it takes to start a match of a pattern at a node.
+type startKind uint8
+
+const (
+	// startState adds a state, which goes on from there.
+	startState startKind = iota
+	// matchNode tests the step. If the node passes, the match is complete.
+	matchNode
+	// matchSymbol is matchNode for a step that asks for nothing but the symbol.
+	matchSymbol
+)
 
 // queryPattern is C QueryPattern (C/query.c:166-172).
 type queryPattern struct {
@@ -193,8 +206,8 @@ type Query struct {
 	language                          *Language
 	wildcardRootPatternCount          uint16
 	hasSkippedWildcardRoot            bool
-	hasSupertypeStep                  bool     // a step asks for a supertype
-	firstPattern                      []uint32 // [symbol] -> 1 + the first index in patternMap for it, 0 for none; see indexPatterns
+	hasSupertypeStep                  bool        // a step asks for a supertype
+	patternRanges                     [][2]uint32 // [symbol] -> where its entries in patternMap start and end; see indexPatterns
 	// Compile-time scratch, cleared when compilation ends; none of it is
 	// part of the compiled plan, and queryStep keeps C's 32-byte width.
 	// repeatSteps lists the repeat pass-through steps of the pattern being
@@ -555,34 +568,102 @@ func (q *Query) indexPatterns() {
 			break
 		}
 	}
-	q.firstPattern = nil
-	bySymbol := q.patternMap[min(int(q.wildcardRootPatternCount), len(q.patternMap)):]
+	q.setStartKinds()
+	first := min(int(q.wildcardRootPatternCount), len(q.patternMap))
 	symbols := 0 // without the sentinels at the top of the range, which patternMapSearch finds
-	for _, entry := range bySymbol {
+	for _, entry := range q.patternMap[first:] {
 		if symbol := q.steps[entry.stepIndex].symbol; symbol < SymNeverMatch {
 			symbols = max(symbols, int(symbol)+1)
 		}
 	}
-	first := make([]uint32, symbols)
-	for i, entry := range bySymbol {
-		if symbol := int(q.steps[entry.stepIndex].symbol); symbol < symbols && first[symbol] == 0 {
-			first[symbol] = uint32(q.wildcardRootPatternCount) + uint32(i) + 1
+	q.patternRanges = make([][2]uint32, symbols)
+	for i := first; i < len(q.patternMap); {
+		symbol, end := q.steps[q.patternMap[i].stepIndex].symbol, q.patternsEnd(i)
+		if int(symbol) < symbols && q.patternRanges[symbol][1] == 0 {
+			q.patternRanges[symbol] = [2]uint32{uint32(i), uint32(end)}
 		}
+		i = end
 	}
-	q.firstPattern = first
 }
 
-// firstPatternFor returns the index in patternMap of the first pattern whose root
-// step has symbol.
-func (q *Query) firstPatternFor(symbol uint16) (uint32, bool) {
-	if int(symbol) < len(q.firstPattern) {
-		index := q.firstPattern[symbol]
-		return index - 1, index != 0
+// patternsEnd returns the end of the entries in patternMap that have the symbol of entry i.
+func (q *Query) patternsEnd(i int) int {
+	symbol := q.steps[q.patternMap[i].stepIndex].symbol
+	for i++; i < len(q.patternMap) && q.steps[q.patternMap[i].stepIndex].symbol == symbol; i++ {
 	}
-	if symbol < SymNeverMatch && q.firstPattern != nil {
-		return 0, false
+	return i
+}
+
+// patternsFor returns the patterns whose first step has symbol, in order.
+func (q *Query) patternsFor(symbol uint16) []patternEntry {
+	if int(symbol) < len(q.patternRanges) {
+		found := q.patternRanges[symbol]
+		return q.patternMap[found[0]:found[1]]
 	}
-	return q.patternMapSearch(symbol)
+	if symbol < SymNeverMatch {
+		return nil
+	}
+	i, found := q.patternMapSearch(symbol)
+	if !found {
+		return nil
+	}
+	return q.patternMap[i:q.patternsEnd(int(i))]
+}
+
+// setStartKinds finds the patterns of one node, and those that are a choice between
+// single nodes. A state for such a pattern ends at the node where it starts. So if no two
+// entries of the pattern accept one node, no other state can compete with it there
+// (C/query.c:4525-4600), and a match needs no state.
+func (q *Query) setStartKinds() {
+	if len(q.steps) > math.MaxUint16 {
+		return // the indexes of steps wrap, as in C: leave this to the states
+	}
+	type use struct {
+		entries          int
+		wildcard, states bool
+	}
+	uses := make([]use, len(q.patterns))
+	for i := range q.patternMap {
+		entry := &q.patternMap[i]
+		symbol, u := q.steps[entry.stepIndex].symbol, &uses[entry.patternIndex]
+		u.entries++
+		u.wildcard = u.wildcard || symbol == wildcardSymbol
+		if i > 0 { // the map is in the order of symbols, then of patterns
+			last := &q.patternMap[i-1]
+			u.states = u.states || last.patternIndex == entry.patternIndex && q.steps[last.stepIndex].symbol == symbol
+		}
+		u.states = u.states || !q.endsAfter(int(entry.stepIndex))
+	}
+	for i := range q.patternMap {
+		entry := &q.patternMap[i]
+		step, u := &q.steps[entry.stepIndex], &uses[entry.patternIndex]
+		switch {
+		case u.states || u.wildcard && u.entries > 1:
+			entry.start = startState
+		case step.symbol == wildcardSymbol || step.symbol == SymNeverMatch || !entry.isRooted || step.isMissing ||
+			step.isLastChild || step.supertypeSymbol != 0 || step.field != 0 || step.negatedFieldListID != 0:
+			entry.start = matchNode
+		default:
+			entry.start = matchSymbol
+		}
+	}
+}
+
+// endsAfter reports whether a match that starts at a step is complete once that step
+// has matched.
+func (q *Query) endsAfter(index int) bool {
+	step := &q.steps[index]
+	if step.depth != 0 || step.armPredID != 0 || step.isPassThrough || step.isDeadEnd || index+1 >= len(q.steps) {
+		return false
+	}
+	next := &q.steps[index+1]
+	for hops := 0; next.isDeadEnd && next.armPredID == 0 && next.alternativeIndex != NoStep; hops++ {
+		if hops == len(q.steps) {
+			return false // a cycle
+		}
+		next = &q.steps[next.alternativeIndex]
+	}
+	return next.depth == DoneDepth && next.armPredID == 0 && next.alternativeIndex == NoStep && !next.isPassThrough
 }
 
 // patternMapInsert is C ts_query__pattern_map_insert (C/query.c:1281-1306).

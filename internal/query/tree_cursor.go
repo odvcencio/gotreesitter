@@ -1,6 +1,8 @@
 package query
 
 import (
+	"math"
+
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
@@ -67,8 +69,10 @@ type TreeCursor[N comparable] interface {
 	HasChildWithField(fieldID uint16) bool
 
 	// Capture returns the current node, and CaptureParent its visible parent with
-	// the bytes where that starts and ends.
+	// the bytes where that starts and ends. Here is Capture for a caller that needs the
+	// node only until the next step.
 	Capture() N
+	Here() N
 	CaptureParent() (n N, startByte, endByte uint32)
 	// Forget says that live holds the only captures still in use. It can change the
 	// form of their nodes. It returns how many nodes the cursor still keeps.
@@ -85,6 +89,10 @@ type TreeCursor[N comparable] interface {
 // valid until the next call of NextMatch, NextCapture, RemoveMatch or Exec, as the
 // captures of a match are, and not after ClearTree. The start node of Exec is 0.
 type NodeRef uint32
+
+// Here is the NodeRef of the node that the cursor is on, unless that is the start node.
+// The cursor has no record of it yet.
+const Here NodeRef = math.MaxUint32
 
 // ccoreTreeCursor walks a tree of the core without making a node on the heap.
 type ccoreTreeCursor struct {
@@ -182,6 +190,13 @@ func (tc *ccoreTreeCursor) Ranges(node, parent *NodeRange) bool {
 
 func (tc *ccoreTreeCursor) Capture() NodeRef { return NodeRef(tc.walk.Keep()) }
 
+func (tc *ccoreTreeCursor) Here() NodeRef {
+	if tc.walk.AtStart() {
+		return 0
+	}
+	return Here
+}
+
 func (tc *ccoreTreeCursor) CaptureParent() (n NodeRef, startByte, endByte uint32) {
 	start, end, _ := tc.walk.ParentRange()
 	return NodeRef(tc.walk.KeepParent()), start.Bytes(), end.Bytes()
@@ -203,15 +218,18 @@ func (tc *ccoreTreeCursor) Forget(live [][]NodeCapture) int {
 	return tc.walk.KeptCount()
 }
 
-func (tc *ccoreTreeCursor) node(n NodeRef) ccore.Node { return tc.walk.Kept(uint32(n)).Node }
+func (tc *ccoreTreeCursor) node(n NodeRef) (node ccore.Node) {
+	if n != Here {
+		return tc.walk.Kept(uint32(n)).Node
+	}
+	tc.walk.Read(tc.walk.Level(), &node)
+	return node
+}
 
 // SameNode compares what C compares as the id of a node (`left.id == right.id`,
 // C/query.c:3671 and :3708). A record that a tree shares gives its children the same
 // id in both places, so two kept nodes can be the same.
-func (tc *ccoreTreeCursor) SameNode(a, b NodeRef) bool {
-	x, y := tc.node(a), tc.node(b)
-	return x.H == y.H && x.List == y.List && x.Slot == y.Slot && x.Start == y.Start && x.Alias == y.Alias
-}
+func (tc *ccoreTreeCursor) SameNode(a, b NodeRef) bool { return tc.walk.SameSlot(uint32(a), uint32(b)) }
 
 func (tc *ccoreTreeCursor) NodeStartPoint(n NodeRef) Point {
 	row, col := tc.reader.StartPoint(tc.node(n))
