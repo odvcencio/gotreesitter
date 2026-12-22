@@ -33,6 +33,7 @@ versioning.
 ### Fixed
 
 - A standalone `grammars/<name>` package now loads beside the aggregate `grammars` package in a build whose catalog leaves that grammar out. With `-tags grammar_set_core`, for example, `grammars/jq` used to panic.
+- A file no longer comes back without a tree because its scanner state is too large to save. `v1.0.0-rc.3` refused such files with `core parse stopped: external scanner checkpoint incomplete`: for example Python code with more than 511 indentation levels, and F# or Starlark code with a line that is indented by 256 columns. `v0.59.0` parsed them. The parse now goes on with the part of the state that the scanner saves, so the tree is the one that C gives.
 
 ## [1.0.0-rc.3] - 2026-12-20
 

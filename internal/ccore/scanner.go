@@ -42,12 +42,8 @@ type ExtScan struct {
 	StateLen             int    // bytes of the serialized scanner state written to buf
 	LookaheadEnd         uint32 // C ts_lexer_finish lookahead end, set even when no token was found
 	DidGetColumn         bool   // the scanner read the column (C Lexer.did_get_column)
-	CheckpointIncomplete bool   // the port's encoding omitted data needed to resume scanning
+	CheckpointIncomplete bool   // the scanner did not save all of its state (Tree.ScannerStateLost)
 }
-
-// StopScannerCheckpoint is returned before the core can retain or compare an
-// incomplete scanner checkpoint.
-const StopScannerCheckpoint = "external scanner checkpoint incomplete"
 
 // ExtScanner runs a language's external scanner.
 //
@@ -90,6 +86,7 @@ type scannerState struct {
 	rowsDone  bool
 	active    bool // some lex mode has an external lex state; false: every hook returns at once
 	inited    bool
+	stateLost bool    // Tree.ScannerStateLost of the tree that this parse builds
 	res       ExtScan // scratch for one scan
 	scans     int     // callbacks since the last forced limit check
 	every     int     // callbacks between two forced checks (SetScanCheckEvery); 0 means defaultScanCheckEvery
@@ -353,8 +350,7 @@ func (p *Parser) lexExternal(version int, parseState uint16, mode LexMode, cur L
 		return false
 	}
 	if res.CheckpointIncomplete {
-		p.stop = StopScannerCheckpoint
-		return false
+		e.stateLost = true // the parse goes on with what was saved, as in C
 	}
 	tok := res.Token
 	n := res.StateLen

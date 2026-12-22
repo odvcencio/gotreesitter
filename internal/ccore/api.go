@@ -274,6 +274,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 		reuseRoot = 0
 		p.shortcutMemo = shortcutMemo{}
 	}
+	p.ext.stateLost = reuseRoot != 0 && old.c.stateLost
 	p.beginParse(old == nil)
 	p.ops = 0
 	p.multiOps = 0
@@ -290,6 +291,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	t := &Tree{c: c.newCell(p.finished), rd: p.Store}
 	t.c.shortcut = nextMemo
 	t.c.includedRanges = included
+	t.c.stateLost = p.ext.stateLost
 	t.rd.fresh, t.rd.logging, t.rd.led = false, false, nil
 	t.rd.owner = t.c
 	published = true

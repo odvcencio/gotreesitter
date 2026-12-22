@@ -1,6 +1,7 @@
 package grammars
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -22,75 +23,49 @@ func findHTMLElementStartingAt(root *gotreesitter.Node, lang *gotreesitter.Langu
 	return nil
 }
 
+// The scanner can save 203 of these tags in the 1,024 bytes that C gives it. With more tags
+// the parse goes on without the rest, as in C.
 func TestParseHTMLDeeplyNestedCustomKeepsRecoveredInnerRange(t *testing.T) {
 	lang := HtmlLanguage()
-	// 4 (header) + 1 (div) + 203*5 (<abc>) = 1020 < 1024 is the exact maximum
-	// custom-tag stack depth that fits in TREE_SITTER_SERIALIZATION_BUFFER_SIZE
-	// without losing state.
-	src := []byte("<div>\n" + strings.Repeat("<abc>", 203) + "\n</div>\n")
+	for _, count := range []int{203, 204, 900} {
+		t.Run(fmt.Sprintf("%d_tags", count), func(t *testing.T) {
+			src := []byte("<div>\n" + strings.Repeat("<abc>", count) + "\n</div>\n")
 
-	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.Parse(src)
-	if err != nil {
-		t.Fatalf("Parse() error = %v", err)
-	}
-	if tree == nil || tree.RootNode() == nil {
-		t.Fatal("Parse() returned nil root")
-	}
-	defer tree.Release()
-	root := tree.RootNode()
-	if got, want := root.Type(lang), "document"; got != want {
-		t.Fatalf("root.Type = %q, want %q", got, want)
-	}
-	if root.HasError() {
-		t.Fatal("root.HasError = true, want false")
-	}
-
-	outer := root.Child(0)
-	if outer == nil || outer.ChildCount() < 3 {
-		t.Fatalf("outer = %#v, childCount = %d, want >= 3", outer, outer.ChildCount())
-	}
-	inner := outer.Child(1)
-	endTag := outer.Child(2)
-	if inner == nil || endTag == nil || endTag.ChildCount() == 0 {
-		t.Fatalf("unexpected outer children: inner=%#v endTag=%#v", inner, endTag)
-	}
-	closeTok := endTag.Child(0)
-	if closeTok == nil {
-		t.Fatal("endTag.Child(0) = nil")
-	}
-	if got, want := inner.EndByte(), closeTok.StartByte(); got != want {
-		t.Fatalf("inner.EndByte = %d, want %d", got, want)
-	}
-	if got, want := inner.EndPoint(), closeTok.StartPoint(); got != want {
-		t.Fatalf("inner.EndPoint = %#v, want %#v", got, want)
-	}
-}
-
-func TestParseHTMLDeeplyNestedCustomFailsClosedWhenCheckpointIncomplete(t *testing.T) {
-	lang := HtmlLanguage()
-	tests := []struct {
-		name  string
-		count int
-	}{
-		{name: "204_tags_overflows_1024", count: 204}, // 4 + 1 + 204*5 = 1025 >= 1024
-		{name: "900_tags_deep_overflow", count: 900},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			src := []byte("<div>\n" + strings.Repeat("<abc>", tc.count) + "\n</div>\n")
 			parser := gotreesitter.NewParser(lang)
 			tree, err := parser.Parse(src)
-			if err == nil || !strings.Contains(err.Error(), "external scanner checkpoint incomplete") {
-				if tree != nil {
-					tree.Release()
-				}
-				t.Fatalf("Parse() error = %v, want external scanner checkpoint incomplete", err)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
 			}
-			if tree != nil {
-				tree.Release()
-				t.Fatal("Parse() unexpectedly returned a tree for incomplete checkpoint")
+			if tree == nil || tree.RootNode() == nil {
+				t.Fatal("Parse() returned nil root")
+			}
+			defer tree.Release()
+			root := tree.RootNode()
+			if got, want := root.Type(lang), "document"; got != want {
+				t.Fatalf("root.Type = %q, want %q", got, want)
+			}
+			if root.HasError() {
+				t.Fatal("root.HasError = true, want false")
+			}
+
+			outer := root.Child(0)
+			if outer == nil || outer.ChildCount() < 3 {
+				t.Fatalf("outer = %#v, childCount = %d, want >= 3", outer, outer.ChildCount())
+			}
+			inner := outer.Child(1)
+			endTag := outer.Child(2)
+			if inner == nil || endTag == nil || endTag.ChildCount() == 0 {
+				t.Fatalf("unexpected outer children: inner=%#v endTag=%#v", inner, endTag)
+			}
+			closeTok := endTag.Child(0)
+			if closeTok == nil {
+				t.Fatal("endTag.Child(0) = nil")
+			}
+			if got, want := inner.EndByte(), closeTok.StartByte(); got != want {
+				t.Fatalf("inner.EndByte = %d, want %d", got, want)
+			}
+			if got, want := inner.EndPoint(), closeTok.StartPoint(); got != want {
+				t.Fatalf("inner.EndPoint = %#v, want %#v", got, want)
 			}
 		})
 	}

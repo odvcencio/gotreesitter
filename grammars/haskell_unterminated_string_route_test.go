@@ -6,81 +6,62 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
-	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 )
 
-func TestHaskellIncompleteLayoutCheckpointFallsBack(t *testing.T) {
+// The Haskell scanner saves nothing when its state does not fit into the 1,024 bytes that C
+// gives it (C scanner.c:3417-3432). C goes on without the state and returns a tree with an
+// error, and so does the core. By rule D8 a reparse then keeps C's result as long as the old
+// or the new tree has an error. Between two trees without an error it is a fresh parse, and
+// that clears the mark.
+func TestHaskellLayoutAboveScannerStateLimit(t *testing.T) {
 	lang := grammars.HaskellLanguage()
-	const prefix = "module M where\nf = "
-	const open = "let { x = "
-	const close = " } in x"
-	const depth = 120
-	const extra = 12
-	const checkpointDecline = "scanner_checkpoint_incomplete"
-	opening := prefix + strings.Repeat(open, depth)
-	closing := strings.Repeat(close, depth)
-	baseSource := []byte(opening + "1" + closing)
-	replacement := strings.Repeat(open, extra) + "1" + strings.Repeat(close, extra)
-	expanded := []byte(opening + replacement + closing)
-	start := uint32(len(opening))
-	column := start - uint32(strings.IndexByte(opening, '\n')+1)
-	edit := gotreesitter.InputEdit{
-		StartByte: start, OldEndByte: start + 1, NewEndByte: start + uint32(len(replacement)),
-		StartPoint:  gotreesitter.Point{Row: 1, Column: column},
-		OldEndPoint: gotreesitter.Point{Row: 1, Column: column + 1},
-		NewEndPoint: gotreesitter.Point{Row: 1, Column: column + uint32(len(replacement))},
+	source := func(levels int, tail string) []byte {
+		return []byte("module M where\nf = " + strings.Repeat("let { x = ", levels) + "1" + strings.Repeat(" } in x", levels) + tail)
 	}
-	digest := func(tree *gotreesitter.Tree, err error, size int) string {
+	check := func(tree *gotreesitter.Tree, err error, size int, wantError bool) {
 		t.Helper()
 		if err != nil || tree == nil {
 			t.Fatalf("parse failed: %v", err)
 		}
 		root := tree.RootNode()
-		if root.HasError() || root.StartByte() != 0 || root.EndByte() != uint32(size) {
-			t.Fatalf("want a clean tree covering %d bytes, got hasError=%t span=%d..%d", size, root.HasError(), root.StartByte(), root.EndByte())
+		if root.HasError() != wantError || root.StartByte() != 0 || root.EndByte() != uint32(size) {
+			t.Fatalf("got hasError=%t span=%d..%d, want hasError=%t span=0..%d", root.HasError(), root.StartByte(), root.EndByte(), wantError, size)
 		}
-		inspection, err := benchfixtures.InspectGoTree(root, lang)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return inspection.SHA256
 	}
 
 	parser := gotreesitter.NewParser(lang)
-	_, initialFresh, _ := bind.RouteCounters()
-	base, err := parser.Parse(baseSource)
-	digest(base, err, len(baseSource))
-	defer base.Release()
-	before, freshBefore, incrBefore := bind.RouteCounters()
-	if freshBefore != initialFresh+1 {
-		t.Fatal("the certified route did not serve the complete layout control")
-	}
+	above := source(132, "")
+	fresh, err := parser.Parse(above)
+	check(fresh, err, len(above), true)
+	fresh.Release()
 
-	fresh, err := parser.Parse(expanded)
-	if err == nil || !strings.Contains(err.Error(), "external scanner checkpoint incomplete") {
-		t.Fatalf("fresh incomplete checkpoint err = %v, want external scanner checkpoint incomplete", err)
+	text := source(120, "")
+	tree, err := parser.Parse(text)
+	check(tree, err, len(text), false)
+	for _, step := range []struct {
+		name      string
+		next      []byte
+		wantError bool
+		wantFresh int64
+		wantReuse int64
+	}{
+		{"above the limit", above, true, 0, 1},
+		{"back below it, from a tree with an error", source(120, ""), false, 0, 1},
+		{"from a tree without an error that came from it", source(120, " "), false, 1, 0},
+		{"after the fresh parse", source(120, "  "), false, 0, 1},
+	} {
+		_, freshBefore, reuseBefore := bind.RouteCounters()
+		tree.Edit(spliceTestEdit(text, step.next))
+		reparsed, err := parser.ParseIncremental(step.next, tree)
+		check(reparsed, err, len(step.next), step.wantError)
+		_, freshAfter, reuseAfter := bind.RouteCounters()
+		if freshAfter-freshBefore != step.wantFresh || reuseAfter-reuseBefore != step.wantReuse {
+			t.Errorf("%s: %d fresh parses and %d results of reuse, want %d and %d", step.name,
+				freshAfter-freshBefore, reuseAfter-reuseBefore, step.wantFresh, step.wantReuse)
+		}
+		tree.Release()
+		text, tree = step.next, reparsed
 	}
-	if fresh != nil {
-		fresh.Release()
-		t.Fatal("fresh incomplete checkpoint unexpectedly returned a tree")
-	}
-	after, freshAfter, incrAfter := bind.RouteCounters()
-	if after[checkpointDecline] <= before[checkpointDecline] || freshAfter != freshBefore || incrAfter != incrBefore {
-		t.Fatal("the certified route did not decline the incomplete fresh layout checkpoint")
-	}
-
-	base.Edit(edit)
-	incremental, err := parser.ParseIncremental(expanded, base)
-	if err == nil || !strings.Contains(err.Error(), "external scanner checkpoint incomplete") {
-		t.Fatalf("incremental incomplete checkpoint err = %v, want external scanner checkpoint incomplete", err)
-	}
-	if incremental != nil && incremental != base {
-		incremental.Release()
-		t.Fatal("incremental incomplete checkpoint unexpectedly returned a tree")
-	}
-	end, freshEnd, incrEnd := bind.RouteCounters()
-	if end[checkpointDecline] <= after[checkpointDecline] || freshEnd != freshAfter || incrEnd != incrAfter {
-		t.Fatal("the certified route did not decline the incomplete edited layout checkpoint")
-	}
+	tree.Release()
 }
