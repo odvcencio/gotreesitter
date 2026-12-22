@@ -54,7 +54,7 @@ func ccoreRelease(sp *bindtest.Parser, t bindtest.Tree) {
 // ccorePairedFresh measures fresh parses of src in Go-C-C-Go cycles: every
 // iteration parses with the core, twice with C, and with the core again, each
 // parse timed alone. It reports the mean time per parse of each side and their
-// ratio.
+// ratio. C runs through the CGo binding; BenchmarkRuntimes also times plain C.
 func ccorePairedFresh(b *testing.B, sp *bindtest.Parser, cp *sitter.Parser, src []byte) {
 	goParse := func() int64 {
 		t0 := time.Now()
@@ -96,7 +96,8 @@ func ccoreP99(v []int64) float64 {
 // file in Go-C-C-Go cycles and reports the per-iteration latency distribution:
 // the mean and the 99th percentile of the edit and reparse, and of the same with
 // the release of the old trees counted (the core's release; C frees its trees
-// inside Close, which is timed with it). Workloads run in seeded order.
+// inside Close, which is timed with it). C runs through the CGo binding.
+// Workloads run in seeded order.
 func BenchmarkCcoreBigEditCycle(b *testing.B) {
 	gl, cl := ccoreLanguages(b, "go")
 	src, names, srcs, edits := ccoreBigEdits(b)

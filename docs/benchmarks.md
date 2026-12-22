@@ -118,6 +118,24 @@ consume those same runtime and grammar sources. The former
 `treesitter_c_bench`/`treesitter_c_parity` binding split is a harness defect,
 not an accepted source of two oracles.
 
+### Two C baselines
+
+The same C runtime and grammar can run in two ways, and the times differ a lot.
+Every "versus C" time names the one it used:
+
+- **CGo binding**: C through the official Go binding,
+  `github.com/tree-sitter/go-tree-sitter`, which is what a Go program would use
+  instead of gotreesitter. The binding gives the C runtime an allocator that
+  calls back into Go, so every C allocation and release crosses into Go.
+- **Plain C**: a C program, [`cgo_harness/pure_c/plain_c.c`](../cgo_harness/pure_c/plain_c.c),
+  in a process of its own. It has one thread, the C library's allocator, and a
+  runtime built with `-O3 -DNDEBUG`. No Go code runs in it.
+
+A result that beats the CGo binding does not show that gotreesitter is faster
+than C. Report both ratios. These C times are CGo binding times:
+`BenchmarkCcore`, the editor-latency gate, and `go_c` and `c.ns_per_op` in the
+cliff report.
+
 ## Canonical real-Go full-parse matrix
 
 The real-Go full-parse benchmarks use immutable snapshots of clean,
@@ -250,6 +268,49 @@ cd cgo_harness
 GOMAXPROCS=1 go test . -run '^$' -tags treesitter_c_bench \
   -bench '^BenchmarkCTreeSitterGoParseFull$' -benchmem -count=1 -benchtime=750ms
 ```
+
+### Compare gotreesitter, the CGo binding and plain C
+
+`BenchmarkRuntimes` in `cgo_harness` times two operations in all three runtimes:
+
+- `op=parse`: a fresh parse and the release of its tree.
+- `op=keystroke`: what an editor does after each key. It changes one byte of the
+  tree that the last highlight query read, reparses, releases the old tree, and
+  runs the grammar's highlight query on the new tree. `edit-ns/op` is the time up
+  to the query, and `highlight-query-ns/op` is the time of the query.
+
+The order matters. gotreesitter builds a node the first time that a query returns
+it, and `Tree.Edit` updates the built nodes that the edit changes or shifts. C does
+neither. A benchmark that edits a tree nobody has read, or that runs a query twice
+on one tree, leaves that work out. The editor-latency lane edits unread trees, so
+its times are lower than the edits in an editor that highlights with queries.
+
+The benchmark uses the query API because all three runtimes have it. It is not the
+fastest way to highlight with gotreesitter: `Highlighter` reads the tree without
+building nodes, so the next edit has none to update.
+
+The benchmark fails when the runtimes disagree on a node or a match. The `B/op` and
+`allocs/op` of plain C count only the Go code that drives it.
+
+`GTS_CLIFF_LANGUAGE` names a fixture from the
+[cliff fixtures](../internal/benchfixtures/testdata/cliffs/README.md), such as
+`go_debug_elf`. The output path must not already exist:
+
+```sh
+bash cgo_harness/docker/run_parity_in_docker.sh -- "cd /workspace/cgo_harness &&
+  GTS_CLIFF_LANGUAGE=go_debug_elf bash ../scripts/run_randomized_benchmarks.sh \
+    --package . --tags treesitter_c_parity --bench-regex '^BenchmarkRuntimes\$' \
+    --output /workspace/harness_out/runtimes.txt"
+benchstat -col /runtime harness_out/runtimes.txt
+```
+
+The nightly cliff report runs the same operations on all 38 fixtures and puts
+the table in its job summary, with the two halves of a keystroke as "edit" and
+"highlight query". It uses a shared runner, so its times show direction only.
+
+The highlight query runs without its text predicates, such as `#match?`. The C
+library only hands predicates to its caller, so plain C would otherwise do less
+work than the other two.
 
 Correctness and performance are gated separately. For Go-vs-C real-corpus
 timing, see [`cgo_harness/perf_scan`](../cgo_harness/perf_scan/README.md); its

@@ -18,7 +18,7 @@ Apply the rules D6 to D13 and all correctness, performance, graduation, and rele
 | D10 | Gate performance with deterministic counters first, then randomized timing. Work counters must not rise; reuse counters must not fall. |
 | D11 | Keep the v1 API small. Move diagnostics into `internal/diag`; the sibling `cgo_harness` module can import that path. |
 | D12 | Version the grammar format independently from engine releases. |
-| D13 | Apply an engine floor to all 206 grammars, tuned targets to the top 50, and stretch targets to the top 20. |
+| D13 | Measure speed against plain C, not against C through a Go binding. Apply an engine floor to all 206 grammars, an edit-latency limit to the top 50, and the plain C target to the cliff fixtures. |
 
 Three more rules have no ID:
 
@@ -173,13 +173,20 @@ The 2% threshold defines the ledger's failure tolerance; it does not replace D10
 Across the typical-file corpus for all 206 grammars, require median candidate/legacy time at most 1.0 and worst at most 1.15.
 Include declined files. Preserve the sealed Go results and reduce the route sanity test's `maxRatio` from 6.0 to 1.15.
 
-| D13 layer | Scope | Directional targets for v1.0 |
+| D13 layer | Scope | Targets for v1.0 |
 | --- | --- | --- |
-| Engine floor | All 206 | Median at most 3x C; no file above 5x; no cliff failures. Generic scanner certification supplies reuse. |
-| Tuned | Top 50 | Median at most 2.5x C; no language above 4x; 99th-percentile edit latency at most 20 ms at 137 KiB. |
-| Stretch | Top 20 | Full parse at most 2x C; edit latency at or below C. |
+| Engine floor | All 206 grammars | Full parse: median at most 3x plain C; no file above 5x; no cliff failures. Generic scanner certification supplies reuse. |
+| Edit latency | Top 50 | 99th percentile at 137 KiB: at most 20 ms, or at most 1.5x plain C where plain C itself needs more than 20 ms. |
+| Plain C target | The [cliff fixtures](../internal/benchfixtures/testdata/cliffs/README.md): 38 files in 23 grammars | Full parse, edit, and highlight query, each on its own: median at most 1.0x plain C; no file above 1.5x. |
 
-The engine-floor and tuned targets block the v1.0 release. Targets after v1.0 stay directional.
+"C" in these targets is always plain C: a C program in its own process, built with `-O3 -DNDEBUG`.
+C through the CGo binding takes about twice as long, so a ratio against the binding does not count.
+An edit changes a tree that a highlight query has read, and the highlight query is the first one on the new tree.
+[Compare gotreesitter, the CGo binding and plain C](benchmarks.md#compare-gotreesitter-the-cgo-binding-and-plain-c) gives the method and the command.
+Judge a release from the randomized benchmark, not from the nightly report, because the nightly runs on a shared runner.
+A language without a cliff fixture has no result against the plain C target yet.
+
+All three layers block the v1.0 release.
 The existing hard failures and ratchets remain mandatory.
 
 #### R3: Counter-ledger changes
@@ -210,8 +217,8 @@ Serialize local runs with `flock` on one shared lock file, for example `flock /t
 
 - Graduate every top-50 language and delete legacy.
 - Graduate every other grammar that the legacy engine supports. Record a known difference only for a grammar that is proven infeasible, with a witness, the blocking mechanism, the reason no generic mechanism serves it, and the repository owner's approval.
-- Meet the D13 engine-floor and tuned speed targets. They block v1.0.
-- Require subtree reuse for every top-50 language and 99th-percentile edit latency at most 20 ms at 137 KiB.
+- Meet the D13 speed targets. They block v1.0.
+- Require subtree reuse for every top-50 language.
 - Reach recovery parity on at least 60 of 79 cases. Always match C's `HasError` result.
 - Publish the v1 API, versioning policy, and grammar format v1.
 - Publish the dashboard for all 206 grammars.

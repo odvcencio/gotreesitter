@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -58,8 +57,10 @@ type cliffRoute struct {
 	NSPerOp     int64                       `json:"ns_per_op"`
 	AllocsPerOp float64                     `json:"allocs_per_op"`
 	BPerOp      uint64                      `json:"b_per_op"`
-	GoC         float64                     `json:"go_c"`
-	Failures    []string                    `json:"failures,omitempty"`
+	// GoC is the fresh-parse ratio to C through the CGo binding. The report's
+	// Comparison also has the ratio to plain C.
+	GoC      float64  `json:"go_c"`
+	Failures []string `json:"failures,omitempty"`
 }
 
 type cliffC struct {
@@ -67,13 +68,14 @@ type cliffC struct {
 	LexedTokens             uint64                      `json:"lexed_tokens"`
 	MultiVersionLexedTokens uint64                      `json:"multi_version_lexed_tokens"`
 
-	Frontier    benchfixtures.CliffFrontier `json:"frontier"`
-	HasError    bool                        `json:"has_error"`
-	RootEnd     uint32                      `json:"root_end"`
-	TreeSHA256  string                      `json:"tree_sha256"`
-	NSPerOp     int64                       `json:"ns_per_op"`
-	AllocsPerOp float64                     `json:"allocs_per_op"`
-	BPerOp      uint64                      `json:"b_per_op"`
+	Frontier   benchfixtures.CliffFrontier `json:"frontier"`
+	HasError   bool                        `json:"has_error"`
+	RootEnd    uint32                      `json:"root_end"`
+	TreeSHA256 string                      `json:"tree_sha256"`
+	// NSPerOp and the allocation counts measure C through the CGo binding.
+	NSPerOp     int64   `json:"ns_per_op"`
+	AllocsPerOp float64 `json:"allocs_per_op"`
+	BPerOp      uint64  `json:"b_per_op"`
 }
 
 // cliffReport is the JSON row for one fixture. SourceKind and Source name where
@@ -99,6 +101,10 @@ type cliffReport struct {
 	MaxRSSKiB       int64        `json:"max_rss_kib"`
 	C               cliffC       `json:"c"`
 	Routes          []cliffRoute `json:"routes"`
+	// Comparison times gotreesitter next to the CGo binding and plain C. A row
+	// without one says in ComparisonError why the comparison stopped.
+	Comparison      *runtimeComparison `json:"comparison,omitempty"`
+	ComparisonError string             `json:"comparison_error,omitempty"`
 }
 
 // TestCliffReport is the report-only cliff detector of the performance gate in docs/v1-design.md.
@@ -165,7 +171,13 @@ func TestCliffReport(t *testing.T) {
 		route.MatchesC = route.TreeSHA256 == row.C.TreeSHA256
 		route.Failures = benchfixtures.CliffFailures(route.Frontier, c.Frontier)
 		row.Routes = []cliffRoute{route}
-		measureCliffTiming(t, &row, goLanguage, cLanguage, source, parse, seeds)
+		// A failed comparison ends the subtest only, so the rest of the row survives.
+		t.Run("runtimes", func(t *testing.T) {
+			measureCliffTiming(failureRecorder{t, &row.ComparisonError}, &row, comparedInput{
+				grammar: fixture.Grammar, goLanguage: goLanguage, cLanguage: cLanguage,
+				source: source, highlights: goEntry.HighlightQuery, parse: parse,
+			}, seeds)
+		})
 		var usage syscall.Rusage
 		if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
 			t.Fatal(err)
@@ -217,9 +229,54 @@ func TestCliffReportMeasuresCertifiedJSON(t *testing.T) {
 	if !route.Accepted || !route.MatchesC || !route.Frontier.Measured || route.Tokens == 0 || route.NewNodes <= 1 || route.NSPerOp <= 0 {
 		t.Fatalf("incomplete ccore report: %+v", route)
 	}
+	if report.Comparison == nil || report.ComparisonError != "" {
+		t.Fatalf("the report has no comparison: %q", report.ComparisonError)
+	}
+	for name, times := range map[string]runtimeTimes{
+		"parse": report.Comparison.Parse, "edit": report.Comparison.Edit, "highlight query": report.Comparison.HighlightQuery,
+	} {
+		if times.GotreesitterNS <= 0 || times.CGoBindingNS <= 0 || times.PlainCNS <= 0 || times.OverCGoBinding <= 0 || times.OverPlainC <= 0 {
+			t.Errorf("%s comparison is incomplete: %+v", name, times)
+		}
+	}
+	if report.Comparison.HighlightMatches == 0 {
+		t.Error("the compared highlight query matched nothing")
+	}
+	// The older fields keep their meaning: C through the CGo binding.
+	if route.GoC != report.Comparison.Parse.OverCGoBinding || report.C.NSPerOp != report.Comparison.Parse.CGoBindingNS {
+		t.Errorf("go_c %v and c.ns_per_op %d differ from the CGo binding comparison %+v", route.GoC, report.C.NSPerOp, report.Comparison.Parse)
+	}
 }
 
-func loadCliffSource(t *testing.T, fixture cliffFixture) []byte {
+// stoppedTest ends its goroutine on a failure, as a test does, but does not fail.
+type stoppedTest struct{ testing.TB }
+
+func (stoppedTest) Fatal(...any)          { runtime.Goexit() }
+func (stoppedTest) Fatalf(string, ...any) { runtime.Goexit() }
+
+// A comparison that stops must say why and leave the rest of the row alone.
+func TestFailedComparisonKeepsTheRow(t *testing.T) {
+	goLanguage, cLanguage := ccoreLanguages(t, "json")
+	source := []byte(`{"a": [1, 2, {"b": null}]}`)
+	row := cliffReport{Routes: make([]cliffRoute, 1)}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		measureCliffTiming(failureRecorder{stoppedTest{t}, &row.ComparisonError}, &row, comparedInput{
+			grammar: "json", goLanguage: goLanguage, cLanguage: cLanguage, source: source, highlights: "(no_such_node) @x",
+			parse: func(parser *gts.Parser) (*gts.Tree, error) { return parser.Parse(source) },
+		}, 1)
+	}()
+	<-stopped
+	if row.Comparison != nil || !strings.Contains(row.ComparisonError, "no_such_node") {
+		t.Errorf("the row has the comparison %+v and the error %q, want no comparison and an error about no_such_node", row.Comparison, row.ComparisonError)
+	}
+	if row.Routes[0].NSPerOp <= 0 || row.C.NSPerOp <= 0 {
+		t.Errorf("the row lost its parse times: Go %d ns, C %d ns", row.Routes[0].NSPerOp, row.C.NSPerOp)
+	}
+}
+
+func loadCliffSource(t testing.TB, fixture cliffFixture) []byte {
 	t.Helper()
 	sourcePath := filepath.Join("..", "internal", "benchfixtures", "testdata", "cliffs", fixture.File)
 	archive, err := os.ReadFile(sourcePath)
@@ -359,73 +416,67 @@ func measureCliffGo(t *testing.T, language *gts.Language, parse func(*gts.Parser
 	return row
 }
 
-func measureCliffTiming(t *testing.T, row *cliffReport, goLanguage *gts.Language, cLanguage *sitter.Language, source []byte, parse func(*gts.Parser) (*gts.Tree, error), seeds int) {
+// failureRecorder keeps the message of the failure that ends a test.
+type failureRecorder struct {
+	testing.TB
+	message *string
+}
+
+func (r failureRecorder) Fatal(arguments ...any) {
+	r.Helper()
+	*r.message = strings.TrimSpace(fmt.Sprintln(arguments...))
+	r.TB.Fatal(arguments...)
+}
+
+func (r failureRecorder) Fatalf(format string, arguments ...any) {
+	r.Helper()
+	*r.message = fmt.Sprintf(format, arguments...)
+	r.TB.Fatalf(format, arguments...)
+}
+
+func measureCliffTiming(t testing.TB, row *cliffReport, input comparedInput, seeds int) {
 	t.Helper()
-	goParser := gts.NewParser(goLanguage)
-	cParser := sitter.NewParser()
-	defer cParser.Close()
-	if err := cParser.SetLanguage(cLanguage); err != nil {
-		t.Fatal(err)
-	}
+	parse := input.parse
 	_, freshBefore, _ := bind.RouteCounters()
 	var goCalls int64
-	goParse := func() {
+	input.parse = func(parser *gts.Parser) (*gts.Tree, error) {
 		goCalls++
-		tree, err := parse(goParser)
-		if err != nil || tree == nil {
-			t.Fatalf("timed Go parse: %v", err)
-		}
-		if tree.ParseStoppedEarly() {
-			reason := tree.ParseStopReason()
-			tree.Release()
-			t.Fatalf("timed Go parse stopped early: %s", reason)
-		}
-		tree.Release()
+		return parse(parser)
 	}
-	cParse := func() {
-		tree := cParser.Parse(source, nil)
-		if tree == nil {
-			t.Fatal("timed C parse returned nil")
+	random := rand.New(rand.NewSource(1))
+	var comparison runtimeComparison
+	work := compareRuntimes(t, input, func(name string, operation comparedOperation) {
+		if name == "parse" {
+			row.Routes[0].AllocsPerOp, row.Routes[0].BPerOp = cliffAllocations(operation[0])
+			row.C.AllocsPerOp, row.C.BPerOp = cliffAllocations(operation[1])
 		}
-		tree.Close()
-	}
-	row.Routes[0].AllocsPerOp = testing.AllocsPerRun(1, goParse)
-	row.C.AllocsPerOp = testing.AllocsPerRun(1, cParse)
-	measureBytes := func(run func()) uint64 {
-		runtime.GC()
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		for index := 0; index < 3; index++ {
-			run()
-		}
-		runtime.ReadMemStats(&after)
-		return (after.TotalAlloc - before.TotalAlloc) / 3
-	}
-	row.Routes[0].BPerOp = measureBytes(goParse)
-	row.C.BPerOp = measureBytes(cParse)
-	var samples [2][]int64
-	for seed := 0; seed < seeds; seed++ {
-		first := rand.New(rand.NewSource(int64(seed + 1))).Intn(2)
-		for _, engine := range [4]int{first, 1 - first, 1 - first, first} {
-			start := time.Now()
-			if engine == 1 {
-				cParse()
-			} else {
-				goParse()
+		times := timeRuntimes(random, seeds, operationsPerSample(operation), operation)
+		switch name {
+		case "parse":
+			comparison.Parse = times[0]
+			row.Routes[0].NSPerOp, row.C.NSPerOp = times[0].GotreesitterNS, times[0].CGoBindingNS
+			row.Routes[0].GoC = times[0].OverCGoBinding
+			if _, freshAfter, _ := bind.RouteCounters(); freshAfter-freshBefore != goCalls {
+				t.Fatalf("measured %d fresh ccore parses, want %d", freshAfter-freshBefore, goCalls)
 			}
-			samples[engine] = append(samples[engine], time.Since(start).Nanoseconds())
+		case "keystroke":
+			comparison.Edit, comparison.HighlightQuery = times[0], times[1]
 		}
-	}
-	_, freshAfter, _ := bind.RouteCounters()
-	if freshAfter-freshBefore != goCalls {
-		t.Fatalf("measured %d fresh ccore parses, want %d", freshAfter-freshBefore, goCalls)
-	}
-	for index := range samples {
-		sort.Slice(samples[index], func(a, b int) bool { return samples[index][a] < samples[index][b] })
-	}
-	row.Routes[0].NSPerOp = samples[0][len(samples[0])/2]
-	row.C.NSPerOp = samples[1][len(samples[1])/2]
-	row.Routes[0].GoC = float64(row.Routes[0].NSPerOp) / float64(row.C.NSPerOp)
+	})
+	comparison.EditAt = work.editAt
+	comparison.HighlightMatches, comparison.HighlightCaptures = work.matches, work.captures
+	row.Comparison = &comparison
+}
+
+// cliffAllocations returns the Go heap allocations and bytes of one operation.
+func cliffAllocations(run func(count int) []time.Duration) (allocs float64, bytes uint64) {
+	allocs = testing.AllocsPerRun(1, func() { run(1) })
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	run(3)
+	runtime.ReadMemStats(&after)
+	return allocs, (after.TotalAlloc - before.TotalAlloc) / 3
 }
 
 func TestCliffCSuccessfulLexFrontier(t *testing.T) {

@@ -796,6 +796,10 @@ This runs:
 
 ## Run Full Claim Suite (3-way, multi-size, repeated)
 
+This suite covers one generated Go source. For real files in 22 grammars, with
+highlight queries, use `BenchmarkRuntimes`
+([docs/benchmarks.md](../docs/benchmarks.md#compare-gotreesitter-the-cgo-binding-and-plain-c)).
+
 `./pure_c/run_claim_suite.sh` repeats benchmarks for `gotreesitter` (pure Go),
 the C runtime through cgo, and the C runtime compiled directly with GCC, and
 writes a median-based `report.md` (set `RUNS` and `SIZES` to change the

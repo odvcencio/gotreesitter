@@ -88,13 +88,16 @@ The generated fixtures are gotreesitter's own output and fall under its MIT lice
 
 ## Reading a report
 
-Each fixture writes one JSON report. It holds a `c` block for the C oracle and a `routes` array with one Go route, `ccore`.
+Each fixture writes one JSON report. It holds a `c` block for the C oracle, a `routes` array with one Go route, `ccore`, and a `comparison` block.
+The `comparison` block times a fresh parse and the two halves of a keystroke in gotreesitter, the CGo binding and plain C: `edit` changes one byte of a tree that a highlight query has read and reparses, and `highlight_query` is the first query on the new tree. [docs/benchmarks.md](../../../../docs/benchmarks.md#compare-gotreesitter-the-cgo-binding-and-plain-c) says why the order matters and defines both C baselines.
+A report whose comparison failed has a `comparison_error` instead, for example when the runtimes disagree on a match.
+`summary.md`, in the same artifact and in the job summary, shows the `comparison` blocks of all fixtures as one table.
 Read each field by its kind:
 
 - Deterministic fields, which repeat exactly between runs: `tokens`, `new_nodes`, `frontier` (`max_live` and `multi_share`), `stop`, `has_error`, `root_end`, the tree hashes (`tree_sha256`), and the tree-equals-C flag (`matches_locked_c_tree`).
 - Approximate fields: `allocs_per_op`, `b_per_op`, and `max_rss_kib`. They change between identical runs; do not use them as exact counters.
-- Directional fields: `ns_per_op` and `go_c`. Timing evidence comes only from `scripts/run_randomized_benchmarks.sh` (AGENTS.md, section 8).
+- Directional fields: `ns_per_op`, `go_c` and every time and ratio in `comparison`. `go_c` and the `ns_per_op` of the `c` block measure the CGo binding, not plain C. Timing evidence comes only from `scripts/run_randomized_benchmarks.sh` (AGENTS.md, section 8).
 - Unmeasured rows: a row with `frontier.measured` false has no frontier counts.
-- Full parses only: the report has no reuse counters, so an incremental pull request still needs the counter ledger (`internal/benchfixtures/counter_ledger.json`).
-- Error-recovery rows: check `has_error` before you read a row's counters as a clean parse. Some rows have an `ERROR` on C itself, such as `cpp_sample` (the `FMT_TRY` and `FMT_CATCH` macros) and `html`. Others have an `ERROR` on a Go route while C is clean, such as `kotlin_sample`. Those rows measure error recovery, not clean parsing.
-- The latest nightly: run `gh run list --workflow cliff-report.yml --event schedule --branch main --limit 1`, then `gh run download <id> -p 'cliff-report-nightly-*'`. A nightly turns red when a report is missing or the fixture table check fails, so do not read a red run as a baseline. Add `--status success` to the list command to skip red runs.
+- No reuse counters: `comparison.edit` is only a time, so an incremental pull request still needs the counter ledger (`internal/benchfixtures/counter_ledger.json`).
+- Error-recovery rows: check `has_error` before you read a row's counters as a clean parse. Two fixtures have an `ERROR` in C and in gotreesitter: `cpp_sample` (the `FMT_TRY` and `FMT_CATCH` macros) and `html`. They measure error recovery, not clean parsing. A row with an `ERROR` on a Go route alone would show a parser defect.
+- The latest nightly: run `gh run list --workflow cliff-report.yml --event schedule --branch main --limit 1`, then `gh run download <id> -p 'cliff-report-nightly-*'`. A nightly turns red when a report, its comparison or `summary.md` is missing, or when the fixture table check fails, so do not read a red run as a baseline. Add `--status success` to the list command to skip red runs.
