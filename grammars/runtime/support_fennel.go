@@ -10,7 +10,6 @@ var fennelRuntimeOnce sync.Once
 func RegisterFennelSupport() {
 	fennelRuntimeOnce.Do(func() {
 		registerFennelScanner()
-		registerFennelLexExact()
 		registerFennelExternalLexStates()
 		RegisterExternalScanner("fennel", FennelExternalScanner{})
 	})

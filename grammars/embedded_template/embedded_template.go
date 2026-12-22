@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "d2287e24f8ba911851d94095a10b2357e5d6cf60887637c8eb350de887934cdb"
 
 func init() {
-	grammarruntime.RegisterEmbedded_templateSupport()
 	grammarruntime.RegisterBlob("embedded_template", grammarblobs.Embedded_template)
 }
 

@@ -1,0 +1,8 @@
+# What C does at the end of input in each of the 148 states of ts_lex in
+# tree-sitter-fish src/parser.c at fa2143f5d66a9eb6c007ba9173525ea7aaafe788
+# (The Unlicense), SHA-256 9e0b21465ab23b6b0e74f939b63f786f96a37db8d7113c666f4ecc1cc698e03c.
+# A line "31 33" says that C steps from state 31 to state 33. In a state without a
+# line C takes no step. internal/lexexact read the steps from the whole file.
+0 33
+31 33
+32 33

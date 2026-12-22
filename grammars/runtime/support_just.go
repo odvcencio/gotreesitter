@@ -10,7 +10,6 @@ var justRuntimeOnce sync.Once
 func RegisterJustSupport() {
 	justRuntimeOnce.Do(func() {
 		registerJustScanner()
-		registerJustLexExact()
 		registerJustExternalLexStates()
 		RegisterExternalScanner("just", JustExternalScanner{})
 	})

@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "167d433e348593b0f5d4085ab8f3b83ad86d8ac69b8064902bac1e617a9b1048"
 
 func init() {
-	grammarruntime.RegisterGit_rebaseSupport()
 	grammarruntime.RegisterBlob("git_rebase", grammarblobs.Git_rebase)
 }
 

@@ -48,6 +48,7 @@ func registerBuiltinLanguages() {
 		"package golang", "grammarblobs.Go", `grammarruntime.Language("go.bin")`,
 		"func HighlightQuery() string { return highlightQuery }", `const highlightQuery = "(comment) @comment\n"`,
 		"func TagsQuery() string { return tagsQuery }", `const tagsQuery = "(function_declaration name: (identifier) @name) @definition.function\n"`,
+		"func init() {\n\tgrammarruntime.RegisterBlob(\"go\", grammarblobs.Go)\n}\n",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("Go wrapper lacks %q", want)

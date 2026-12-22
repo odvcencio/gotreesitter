@@ -9,7 +9,6 @@ var authzedRuntimeOnce sync.Once
 // RegisterAuthzedSupport registers the runtime support for authzed.
 func RegisterAuthzedSupport() {
 	authzedRuntimeOnce.Do(func() {
-		registerAuthzedLexExact()
 		registerBuiltinTokenSourceFactory("authzed", NewAuthzedTokenSourceOrEOF)
 	})
 }

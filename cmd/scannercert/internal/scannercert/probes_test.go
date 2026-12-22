@@ -33,9 +33,7 @@ import (
 // asked value's static type implements ExternalScanner. It does not see a
 // question put through an any value or a conversion to any, or asked by an
 // assertion to a type parameter, and it does not read a package below internal/
-// that receives the scanner as any. incr.LengthNeutralScannerEdit is one such
-// package function: it asks for ExternalScannerLengthNeutralASCIIClass, and it
-// needs an edit, so only incremental reuse reaches it.
+// that receives the scanner as any.
 // TestScannerProbesMissQuestionsAskedThroughOtherTypes pins the first three
 // limits, so that extending the scan is a deliberate change.
 

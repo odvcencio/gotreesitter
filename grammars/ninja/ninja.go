@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "fb0c3615273459d48d6206642714c6f2166fce9ce3ccc44c5d25452af7ffeb33"
 
 func init() {
-	grammarruntime.RegisterNinjaSupport()
 	grammarruntime.RegisterBlob("ninja", grammarblobs.Ninja)
 }
 

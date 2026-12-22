@@ -177,8 +177,6 @@ func TestCompactDecodedLanguageConcurrentCompaction(t *testing.T) {
 		go func(lang *gotreesitter.Language) {
 			defer wg.Done()
 			compactDecodedLanguage(lang)
-			// Also exercise the locking delegator concurrently.
-			_ = internGrammarString(strings.Clone("compact_shared_name"))
 		}(langs[i])
 	}
 	wg.Wait()

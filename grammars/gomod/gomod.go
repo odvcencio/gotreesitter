@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "8633fbac9d82a49459a6737e317d053e0d6038e6aa35ca7a6cc3b12f4402aeb6"
 
 func init() {
-	grammarruntime.RegisterGomodSupport()
 	grammarruntime.RegisterBlob("gomod", grammarblobs.Gomod)
 }
 

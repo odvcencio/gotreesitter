@@ -10,7 +10,6 @@ var haxeRuntimeOnce sync.Once
 func RegisterHaxeSupport() {
 	haxeRuntimeOnce.Do(func() {
 		registerHaxeScanner()
-		registerHaxeLexExact()
 		registerHaxeExternalLexStates()
 		RegisterExternalScanner("haxe", HaxeExternalScanner{})
 	})

@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "fa554613483e424f9926550e8505c4cd0624e69e5569871ecbce64dd6f5bdc50"
 
 func init() {
-	grammarruntime.RegisterCylcSupport()
 	grammarruntime.RegisterBlob("cylc", grammarblobs.Cylc)
 }
 

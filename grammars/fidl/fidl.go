@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "16bf0c31416b920e8dee88071ba28c01cbf4fa68758f20a1f66064e2073301cf"
 
 func init() {
-	grammarruntime.RegisterFidlSupport()
 	grammarruntime.RegisterBlob("fidl", grammarblobs.Fidl)
 }
 

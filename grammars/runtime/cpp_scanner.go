@@ -7,10 +7,6 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
-// SupportsCheckpointReadDependencies certifies the raw-string scanner's
-// forward reads for native reuse; rollback retains every observed byte.
-func (CppExternalScanner) SupportsCheckpointReadDependencies() bool { return true }
-
 // External token indexes for the cpp grammar. This is the external index
 // (the position of the token in the grammar's `externals: [...]` list),
 // which is exactly what tree-sitter's `valid_symbols` array and C's
@@ -125,9 +121,6 @@ func (CppExternalScanner) Deserialize(payload any, buf []byte) {
 
 func (CppExternalScanner) SupportsIncrementalReuse() bool       { return true }
 func (CppExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
-
-// Delimiter checkpoints certify clean production boundaries, not recovery.
-func (CppExternalScanner) SupportsIncrementalReuseFromErrorTree() bool { return false }
 
 func (s CppExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, cppTokenCount)

@@ -10,7 +10,6 @@ var editorconfigRuntimeOnce sync.Once
 func RegisterEditorconfigSupport() {
 	editorconfigRuntimeOnce.Do(func() {
 		registerEditorconfigScanner()
-		registerEditorconfigLexExact()
 		registerEditorconfigExternalLexStates()
 		RegisterExternalScanner("editorconfig", EditorconfigExternalScanner{})
 	})

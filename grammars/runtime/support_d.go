@@ -10,7 +10,6 @@ var dRuntimeOnce sync.Once
 func RegisterDSupport() {
 	dRuntimeOnce.Do(func() {
 		registerDScanner()
-		registerDLexExact()
 		registerDExternalLexStates()
 		RegisterExternalScanner("d", DExternalScanner{})
 	})

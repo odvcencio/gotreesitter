@@ -10,7 +10,6 @@ var rRuntimeOnce sync.Once
 func RegisterRSupport() {
 	rRuntimeOnce.Do(func() {
 		registerRScanner()
-		registerRLexExact()
 		registerRExternalLexStates()
 		RegisterExternalScanner("r", RExternalScanner{})
 	})

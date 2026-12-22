@@ -13,7 +13,9 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "602e74e7cf4d118c290ee3e8241479d4c363e2ebc3798047bb5d5581e43c5e26"
 
-func init() { ; grammarruntime.RegisterBlob("make", grammarblobs.Make) }
+func init() {
+	grammarruntime.RegisterBlob("make", grammarblobs.Make)
+}
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("make.bin") }

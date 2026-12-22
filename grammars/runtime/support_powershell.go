@@ -10,7 +10,6 @@ var powershellRuntimeOnce sync.Once
 func RegisterPowershellSupport() {
 	powershellRuntimeOnce.Do(func() {
 		registerPowershellScanner()
-		registerPowershellLexExact()
 		registerPowershellExternalLexStates()
 		RegisterExternalScanner("powershell", PowershellExternalScanner{})
 	})

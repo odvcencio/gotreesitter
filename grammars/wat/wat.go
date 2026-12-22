@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "f88667b8c1eeb8d473e62449cc8538251b93bd498b40646bf70e311b6f2483e7"
 
 func init() {
-	grammarruntime.RegisterWatSupport()
 	grammarruntime.RegisterBlob("wat", grammarblobs.Wat)
 }
 

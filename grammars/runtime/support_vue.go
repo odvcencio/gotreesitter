@@ -10,7 +10,6 @@ var vueRuntimeOnce sync.Once
 func RegisterVueSupport() {
 	vueRuntimeOnce.Do(func() {
 		registerVueScanner()
-		registerVueLexExact()
 		registerVueExternalLexStates()
 		RegisterExternalScanner("vue", VueExternalScanner{})
 	})

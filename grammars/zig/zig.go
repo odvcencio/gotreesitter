@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "02ae2f46c611a6e8aca87308c4168f2bb029df2312368d61292baa90a1222bfa"
 
 func init() {
-	grammarruntime.RegisterZigSupport()
 	grammarruntime.RegisterBlob("zig", grammarblobs.Zig)
 }
 

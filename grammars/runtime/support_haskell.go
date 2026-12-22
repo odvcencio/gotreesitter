@@ -10,7 +10,6 @@ var haskellRuntimeOnce sync.Once
 func RegisterHaskellSupport() {
 	haskellRuntimeOnce.Do(func() {
 		registerHaskellScanner()
-		registerHaskellLexExact()
 		RegisterExternalScanner("haskell", HaskellExternalScanner{})
 	})
 }

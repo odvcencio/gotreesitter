@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "c1d146eda32bcf3e2f0f7ef8fe8a952cdb06a5fd9b056a74a3b2809c3df8d285"
 
 func init() {
-	grammarruntime.RegisterTextprotoSupport()
 	grammarruntime.RegisterBlob("textproto", grammarblobs.Textproto)
 }
 

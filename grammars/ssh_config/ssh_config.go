@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "5ea73da96dba4306904bcb5bd2cc59f29102319cc8c581699cfe72f323ed42e7"
 
 func init() {
-	grammarruntime.RegisterSsh_configSupport()
 	grammarruntime.RegisterBlob("ssh_config", grammarblobs.Ssh_config)
 }
 

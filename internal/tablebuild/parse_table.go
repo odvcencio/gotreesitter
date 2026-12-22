@@ -234,21 +234,12 @@ type parseStateQueueEntry struct {
 	precedingAuxiliarySymbols []auxiliarySymbolInfo
 }
 
-// ParseTableBuilderError is build_parse_table.rs: enum ParseTableBuilderError.
-// The variants are *ConflictError, *AmbiguousExtraError,
-// *ImproperNonTerminalExtraError and *StateCountError.
-type ParseTableBuilderError interface {
-	error
-	parseTableBuilderError()
-}
-
 // ImproperNonTerminalExtraError is ParseTableBuilderError::ImproperNonTerminalExtra.
 type ImproperNonTerminalExtraError struct{ Name string }
 
 func (e *ImproperNonTerminalExtraError) Error() string {
 	return fmt.Sprintf("The non-terminal rule `%s` is used in a non-terminal `extra` rule, which is not allowed.", e.Name)
 }
-func (*ImproperNonTerminalExtraError) parseTableBuilderError() {}
 
 // StateCountError is ParseTableBuilderError::StateCount.
 type StateCountError struct{ Count int }
@@ -256,7 +247,6 @@ type StateCountError struct{ Count int }
 func (e *StateCountError) Error() string {
 	return fmt.Sprintf("State count `%d` exceeds the max value 65535.", e.Count)
 }
-func (*StateCountError) parseTableBuilderError() {}
 
 // GeneratorPanicError reports an input on which the generator panics (an
 // index out of range or an unwrap of None). The port stops with this error

@@ -10,7 +10,6 @@ var luaRuntimeOnce sync.Once
 func RegisterLuaSupport() {
 	luaRuntimeOnce.Do(func() {
 		registerLuaScanner()
-		registerLuaLexExact()
 		RegisterExternalScanner("lua", LuaExternalScanner{})
 		RegisterExternalLexStates("lua", luaExternalLexStates)
 	})

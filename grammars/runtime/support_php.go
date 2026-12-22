@@ -10,7 +10,6 @@ var phpRuntimeOnce sync.Once
 func RegisterPhpSupport() {
 	phpRuntimeOnce.Do(func() {
 		registerPhpScanner()
-		registerPhpLexExact()
 		registerPhpExternalLexStates()
 		registerPhpReservedWords()
 		RegisterExternalScanner("php", PhpExternalScanner{})

@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "e241430b0c9c511627f3be445d420c0b12dd85ee892182eb6026c2b16e4090bb"
 
 func init() {
-	grammarruntime.RegisterFacilitySupport()
 	grammarruntime.RegisterBlob("facility", grammarblobs.Facility)
 }
 

@@ -10,7 +10,6 @@ var wolframRuntimeOnce sync.Once
 func RegisterWolframSupport() {
 	wolframRuntimeOnce.Do(func() {
 		registerWolframScanner()
-		registerWolframLexExact()
 		RegisterExternalScanner("wolfram", WolframExternalScanner{})
 	})
 }

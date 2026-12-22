@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "5dd9bf5a5ef245e5135d18f3d6931e1e23ea8bf35a6d82d55099853d2529f5ca"
 
 func init() {
-	grammarruntime.RegisterCapnpSupport()
 	grammarruntime.RegisterBlob("capnp", grammarblobs.Capnp)
 }
 

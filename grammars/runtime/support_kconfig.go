@@ -10,7 +10,6 @@ var kconfigRuntimeOnce sync.Once
 func RegisterKconfigSupport() {
 	kconfigRuntimeOnce.Do(func() {
 		registerKconfigScanner()
-		registerKconfigLexExact()
 		registerKconfigExternalLexStates()
 		RegisterExternalScanner("kconfig", KconfigExternalScanner{})
 	})

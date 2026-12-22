@@ -10,7 +10,6 @@ var nixRuntimeOnce sync.Once
 func RegisterNixSupport() {
 	nixRuntimeOnce.Do(func() {
 		registerNixScanner()
-		registerNixLexExact()
 		RegisterExternalScanner("nix", NixExternalScanner{})
 	})
 }

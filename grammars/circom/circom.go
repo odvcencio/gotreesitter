@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "8f7bd16e83e79d077afd3966458034b3c8a2d08f66dbbec50f09590b253da985"
 
 func init() {
-	grammarruntime.RegisterCircomSupport()
 	grammarruntime.RegisterBlob("circom", grammarblobs.Circom)
 }
 

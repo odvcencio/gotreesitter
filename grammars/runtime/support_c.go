@@ -9,7 +9,6 @@ var cRuntimeOnce sync.Once
 // RegisterCSupport registers the runtime support for c.
 func RegisterCSupport() {
 	cRuntimeOnce.Do(func() {
-		registerCLexExact()
 		registerBuiltinTokenSourceFactory("c", NewCTokenSourceOrEOF)
 	})
 }

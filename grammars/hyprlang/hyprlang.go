@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "80a841b901b5b253ac6f35cb0177b91f1523883cb88126e4eb5d4b7648c84e3b"
 
 func init() {
-	grammarruntime.RegisterHyprlangSupport()
 	grammarruntime.RegisterBlob("hyprlang", grammarblobs.Hyprlang)
 }
 

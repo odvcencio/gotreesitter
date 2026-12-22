@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "df13c3a058b5dd710422693ad891a3c60c528104fc9e93dc6fc300384f4d0666"
 
 func init() {
-	grammarruntime.RegisterTurtleSupport()
 	grammarruntime.RegisterBlob("turtle", grammarblobs.Turtle)
 }
 

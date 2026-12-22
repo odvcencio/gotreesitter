@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "5454bc5ec4d9dae85bf75928f6eeaa92d39a470be2a1523661fd230719262f24"
 
 func init() {
-	grammarruntime.RegisterGitignoreSupport()
 	grammarruntime.RegisterBlob("gitignore", grammarblobs.Gitignore)
 }
 

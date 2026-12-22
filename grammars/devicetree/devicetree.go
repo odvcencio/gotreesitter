@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "18590bbd84052b379125a23cce333a085b039986604a1a8e06f691670da37b6a"
 
 func init() {
-	grammarruntime.RegisterDevicetreeSupport()
 	grammarruntime.RegisterBlob("devicetree", grammarblobs.Devicetree)
 }
 

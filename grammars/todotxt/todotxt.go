@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "2111b370f85f2a936f93656d4e78b2e414106ddef66d7405c959fc121e730dea"
 
 func init() {
-	grammarruntime.RegisterTodotxtSupport()
 	grammarruntime.RegisterBlob("todotxt", grammarblobs.Todotxt)
 }
 

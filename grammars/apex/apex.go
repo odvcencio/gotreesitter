@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "da3fb73c566dfd31b82a230b7ee6163cb012871999206f126e6e9643d7bd7751"
 
 func init() {
-	grammarruntime.RegisterApexSupport()
 	grammarruntime.RegisterBlob("apex", grammarblobs.Apex)
 }
 

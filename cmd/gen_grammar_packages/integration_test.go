@@ -364,7 +364,7 @@ func TestResolvedTagsQueriesMatchAllBuiltins(t *testing.T) {
 // copyleftGrammarSymbols returns, for each grammar that licenses/grammars.json
 // marks copyleft, a pattern that matches its gotreesitter symbols: its package
 // path (grammars/jq.Language) or a Go identifier that has the name as a whole
-// word (caddyLexExact, (*NimExternalScanner).Scan). A standalone binary must
+// word (caddyExternalLexStates, (*NimExternalScanner).Scan). A standalone binary must
 // link only its own grammar: the runtime support of the copyleft grammars
 // registers in grammarruntime.Register<Name>Support, which it never calls.
 func copyleftGrammarSymbols(t *testing.T) map[string]*regexp.Regexp {
@@ -455,10 +455,10 @@ func TestReleaseToolsHoldNoCopyleftGrammar(t *testing.T) {
 	}
 }
 
-var runtimePerGrammarSymbolRe = regexp.MustCompile(`grammars/runtime\.(?:register([A-Z][A-Za-z0-9]*)(?:Scanner|ScannerSpec|ScanMode|LexExact|ExternalLexStates|ReservedWords)|([a-z][A-Za-z0-9]*)(?:LexExact|ExternalLexStates|ReservedWords)|Register([A-Z][A-Za-z0-9_]*)Support|\(\*?([A-Z][A-Za-z0-9]*)ExternalScanner\)|New([A-Z][A-Za-z0-9]*)TokenSource)(?:\b|\.|$)`)
+var runtimePerGrammarSymbolRe = regexp.MustCompile(`grammars/runtime\.(?:register([A-Z][A-Za-z0-9]*)(?:Scanner|ScannerSpec|ScanMode|ExternalLexStates|ReservedWords)|([a-z][A-Za-z0-9]*)(?:ExternalLexStates|ReservedWords)|Register([A-Z][A-Za-z0-9_]*)Support|\(\*?([A-Z][A-Za-z0-9]*)ExternalScanner\)|New([A-Z][A-Za-z0-9]*)TokenSource)(?:\b|\.|$)`)
 
 // assertNoUnrelatedRuntimeSupport checks that a standalone binary does not link
-// another grammar's scanner, lex-exact, external-lex-states, reserved-words,
+// another grammar's scanner, external-lex-states, reserved-words,
 // token-source factory, or Register<Name>Support symbols from grammars/runtime.
 func assertNoUnrelatedRuntimeSupport(t *testing.T, name string, symbols []byte) {
 	t.Helper()

@@ -10,7 +10,6 @@ var fortranRuntimeOnce sync.Once
 func RegisterFortranSupport() {
 	fortranRuntimeOnce.Do(func() {
 		registerFortranScanner()
-		registerFortranLexExact()
 		registerFortranExternalLexStates()
 		RegisterExternalScanner("fortran", FortranExternalScanner{})
 	})

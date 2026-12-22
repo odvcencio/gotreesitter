@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/odvcencio/gotreesitter/internal/lexexact"
@@ -125,9 +127,8 @@ func TestLexEOFEdgeFollowsCAtEndOfInput(t *testing.T) {
 // TestLexEOFEdgeFishExcerpt checks the fish lexer states that gave the shipped
 // fish blob an end-of-input edge to state 142 (word) where C takes no step:
 // `set x 1` without a final newline lexed 1 as word instead of integer. The
-// expected edges are C's: the exact-lexer record of the pinned parser.c
-// (testdata/fish_lex_eof_excerpt.lexx) holds C's step at the end of input
-// for every fish lex state.
+// expected edges are C's: testdata/fish_lex_eof_steps.txt holds C's step at the
+// end of input for every fish lex state, read from the whole pinned parser.c.
 func TestLexEOFEdgeFishExcerpt(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("testdata", "fish_lex_eof_excerpt.c"))
 	if err != nil {
@@ -137,21 +138,31 @@ func TestLexEOFEdgeFishExcerpt(t *testing.T) {
 	got := extractedEOFEdges(t, excerpt)
 	wantByState := map[int]int{30: -1, 31: 33, 33: -1, 54: -1, 61: -1, 63: -1, 141: -1, 142: -1}
 
-	record, err := os.ReadFile(filepath.Join("testdata", "fish_lex_eof_excerpt.lexx"))
+	table, err := os.ReadFile(filepath.Join("testdata", "fish_lex_eof_steps.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec, err := lexexact.Decode(record)
-	if err != nil {
-		t.Fatal(err)
+	stepOfC := map[int]int{}
+	for _, line := range strings.Split(strings.TrimSpace(string(table)), "\n") {
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		var state, target int
+		if n, err := fmt.Sscanf(line, "%d %d", &state, &target); n != 2 || err != nil {
+			t.Fatalf("bad line %q: %v", line, err)
+		}
+		stepOfC[state] = target
+	}
+	if len(stepOfC) == 0 {
+		t.Fatal("the table holds no step")
 	}
 	for state, want := range wantByState {
 		fullC := -1
-		if step, ok := lexexact.UnpackStep(rec.Main.OnEOF[state]); ok {
-			fullC = step.Target
+		if target, ok := stepOfC[state]; ok {
+			fullC = target
 		}
 		if fullC != want {
-			t.Fatalf("state %d: expected edge %d disagrees with C's step %d in fish.lexx", state, want, fullC)
+			t.Fatalf("state %d: expected edge %d disagrees with C's step %d in fish_lex_eof_steps.txt", state, want, fullC)
 		}
 		if got[state] != want {
 			t.Errorf("state %d: EOF edge %d, C steps to %d at the end of input", state, got[state], want)

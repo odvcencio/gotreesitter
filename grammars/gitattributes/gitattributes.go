@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "a5cd1c3dc2fde3c54854c896631bd2284e0550b47debbd127825925df3149401"
 
 func init() {
-	grammarruntime.RegisterGitattributesSupport()
 	grammarruntime.RegisterBlob("gitattributes", grammarblobs.Gitattributes)
 }
 

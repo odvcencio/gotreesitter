@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "2b0cb9226cfd5572896992d2947851b6ebb4b7e641a4a88eabcc38af1470a9ce"
 
 func init() {
-	grammarruntime.RegisterMesonSupport()
 	grammarruntime.RegisterBlob("meson", grammarblobs.Meson)
 }
 

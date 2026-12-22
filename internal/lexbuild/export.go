@@ -90,9 +90,6 @@ func wordsEqual(a, b []uint64) bool {
 // Len is rules.rs: fn TokenSet::len.
 func (s *TokenSet) Len() int { return len(s.symbols()) }
 
-// IsEmpty is rules.rs: fn TokenSet::is_empty.
-func (s *TokenSet) IsEmpty() bool { return s.Len() == 0 }
-
 // Key returns a string that is equal for equal sets (equal as Equal reports).
 func (s *TokenSet) Key() string {
 	b := make([]byte, 0, 16)
@@ -162,9 +159,6 @@ func (a *Analysis) DoesConflict(i, j int) bool { return a.conflicts.doesConflict
 func (a *Analysis) DoesMatchShorterOrLonger(i, j int) bool {
 	return a.conflicts.doesMatchShorterOrLonger(i, j)
 }
-
-// DoesOverlap is token_conflicts.rs: fn TokenConflictMap::does_overlap.
-func (a *Analysis) DoesOverlap(i, j int) bool { return a.conflicts.doesOverlap(i, j) }
 
 // Coincident is coincident_tokens.rs: fn CoincidentTokenIndex::contains.
 func (a *Analysis) Coincident(x, y Symbol) bool { return a.coinc.containsPair(x, y) }

@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "0d418940878b4eea5f8ef620da0d1de37dde9e0a183eb16a7a6ef11310b58769"
 
 func init() {
-	grammarruntime.RegisterFaustSupport()
 	grammarruntime.RegisterBlob("faust", grammarblobs.Faust)
 }
 

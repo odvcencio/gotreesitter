@@ -350,17 +350,11 @@ func TestGraduationCauseDeclines(t *testing.T) {
 	sample, _ := gradSample(t, c.name)
 	sc := c.lang.ExternalScanner
 	reuse, hasReuse := sc.(interface{ SupportsIncrementalReuse() bool })
-	errReuse, hasErr := sc.(interface {
-		SupportsIncrementalReuseFromErrorTree() bool
-	})
-	reuseVal, errVal := "n/a", "n/a"
+	reuseVal := "n/a"
 	if hasReuse {
 		reuseVal = fmt.Sprint(reuse.SupportsIncrementalReuse())
 	}
-	if hasErr {
-		errVal = fmt.Sprint(errReuse.SupportsIncrementalReuseFromErrorTree())
-	}
-	fmt.Printf("GRADCAUSE scanner lang=%s scanner_type=%T implements_IncrementalReuseExternalScanner=%t supports_incremental_reuse=%s implements_ErrorTreeIncrementalReuseExternalScanner=%t supports_reuse_from_error_tree=%s\n", c.name, sc, hasReuse, reuseVal, hasErr, errVal)
+	fmt.Printf("GRADCAUSE scanner lang=%s scanner_type=%T implements_IncrementalReuseExternalScanner=%t supports_incremental_reuse=%s\n", c.name, sc, hasReuse, reuseVal)
 	chain := gradChain(sample)
 	p := gradRoute(c.lang)
 	var tree *g.Tree

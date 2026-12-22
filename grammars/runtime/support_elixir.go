@@ -10,7 +10,6 @@ var elixirRuntimeOnce sync.Once
 func RegisterElixirSupport() {
 	elixirRuntimeOnce.Do(func() {
 		registerElixirScanner()
-		registerElixirLexExact()
 		registerElixirExternalLexStates()
 		RegisterExternalScanner("elixir", ElixirExternalScanner{})
 	})

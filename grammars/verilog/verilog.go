@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "682ff05390536f2b592828178ff600291a148835c7a72aa2af8871fb470e2e62"
 
 func init() {
-	grammarruntime.RegisterVerilogSupport()
 	grammarruntime.RegisterBlob("verilog", grammarblobs.Verilog)
 }
 

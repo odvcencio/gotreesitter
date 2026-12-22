@@ -10,7 +10,6 @@ var wgslRuntimeOnce sync.Once
 func RegisterWgslSupport() {
 	wgslRuntimeOnce.Do(func() {
 		registerWgslScanner()
-		registerWgslLexExact()
 		registerWgslExternalLexStates()
 		RegisterExternalScanner("wgsl", WgslExternalScanner{})
 	})
