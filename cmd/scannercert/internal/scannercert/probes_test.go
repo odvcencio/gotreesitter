@@ -378,8 +378,7 @@ var onlyIncrementalProbes = map[string]string{
 	"reflect.ValueOf":                   "ccore nil-scanner validation (internal/engine/ccore_scanner.go)",
 	"type *externalScannerOrderAdapter": "ccore order-adapter unwrapping (internal/engine/ccore_scanner.go)",
 	"type engineExternalScanner":        "root facade unwrapping of engine-owned scanner adapters (external.go)",
-	"UnwrapHostScanner":                 "engine unwrapping of root host external scanner bridge (internal/engine/ccore_scanner.go, language_host.go)",
-	"UnwrapEngineScanner":               "engine unwrapping of root engine scanner wrapper (internal/engine/ccore_scanner.go)",
+	"type hostExternalScanner":          "root facade unwrapping of the scanners it gave to the engine (external.go)",
 }
 
 // adapterFile holds the root's own scanner wrapper. Its probes ask about the

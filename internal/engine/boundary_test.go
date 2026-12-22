@@ -428,8 +428,8 @@ func (s hostBridgeTwoRangeScanner) Scan(_ any, l *gts.ExternalLexer, valid []boo
 func TestHostExternalScannerBridgeZeroAllocsAndIdentity(t *testing.T) {
 	pubPlain := hostBridgePlainScanner{sym: 1}
 	engPlain := engine.WrapHostScanner(pubPlain)
-	if _, ok := engPlain.(engine.HostExternalScanner); !ok {
-		t.Fatalf("WrapHostScanner(pubPlain) type = %T, want engine.HostExternalScanner", engPlain)
+	if reflect.TypeOf(engPlain) == reflect.TypeOf(pubPlain) {
+		t.Fatalf("WrapHostScanner(pubPlain) type = %T, want a wrapper", engPlain)
 	}
 	if got := engine.CcoreTestUnwrapAnyScanner(engPlain); got != pubPlain {
 		t.Fatalf("unwrapAnyScanner(hostExternalScanner) = %#v, want %#v", got, pubPlain)

@@ -223,6 +223,7 @@ func init() {
 		},
 		WrapExternalScanner:   wrapExternalScannerAny,
 		UnwrapExternalScanner: unwrapExternalScannerAny,
+		UnwrapScanner:         unwrapScanner,
 		UnwrapLanguage: func(v any) *engine.Language {
 			if l, ok := v.(*Language); ok {
 				return l.engine()

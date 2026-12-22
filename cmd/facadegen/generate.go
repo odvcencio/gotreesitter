@@ -55,11 +55,9 @@ var engineInternalExports = map[string]bool{
 	"EncodeLanguageBlobV3":               true,
 	"EncodeLanguageBlobV3Payload":        true,
 	"EncodeLanguageBlobV3WithCompressor": true,
-	"EngineScannerWrapper":               true,
 	"FirstDescendantByTypeCore":          true,
 	"FirstDescendantTextCore":            true,
 	"HasCoreTreeDirectCheck":             true,
-	"HostExternalScanner":                true,
 	"LanguageCacheLoad":                  true,
 	"LanguageCacheLoadOrStore":           true,
 	"LanguageFields":                     true,
@@ -1054,6 +1052,7 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 	}
 	b.WriteString("\t\tWrapExternalScanner: wrapExternalScannerAny,\n")
 	b.WriteString("\t\tUnwrapExternalScanner: unwrapExternalScannerAny,\n")
+	b.WriteString("\t\tUnwrapScanner: unwrapScanner,\n")
 	b.WriteString("\t\tUnwrapLanguage: func(v any) *engine.Language {\n")
 	b.WriteString("\t\t\tif l, ok := v.(*Language); ok {\n\t\t\t\treturn l.engine()\n\t\t\t}\n\t\t\treturn nil\n")
 	b.WriteString("\t\t},\n")
@@ -2036,7 +2035,6 @@ func (h hostExternalScanner) Scan(payload any, raw *scanner.Lexer, validSymbols 
 	}
 	return h.sc.Scan(payload, el, validSymbols)
 }
-func (h hostExternalScanner) UnwrapHostScanner() any { return h.sc }
 
 type engineExternalScanner struct {
 	raw engine.ExternalScanner
@@ -2053,7 +2051,6 @@ func (e engineExternalScanner) Scan(payload any, lexer *ExternalLexer, validSymb
 	}
 	return e.raw.Scan(payload, raw, validSymbols)
 }
-func (e engineExternalScanner) UnwrapEngineScanner() engine.ExternalScanner { return e.raw }
 
 func wrapExternalScanner(sc ExternalScanner) engine.ExternalScanner {
 	if sc == nil {
@@ -2093,6 +2090,16 @@ func unwrapExternalScanner(es engine.ExternalScanner) ExternalScanner {
 
 func unwrapExternalScannerAny(es engine.ExternalScanner) any {
 	return unwrapExternalScanner(es)
+}
+
+func unwrapScanner(sc any) (inner any, ok bool) {
+	switch s := sc.(type) {
+	case hostExternalScanner:
+		return s.sc, true
+	case engineExternalScanner:
+		return s.raw, true
+	}
+	return nil, false
 }
 `
 

@@ -20,15 +20,6 @@ type ExternalScanner interface {
 	Scan(payload any, lexer *scanner.Lexer, validSymbols []bool) bool
 }
 
-// HostExternalScanner is implemented by root's zero-allocation adapter around
-// a public gotreesitter.ExternalScanner so scanmode.Lookup, Snapshot,
-// SameConfig, and custom-scanner equality observe the exact concrete scanner
-// value registered or supplied by the caller.
-type HostExternalScanner interface {
-	ExternalScanner
-	UnwrapHostScanner() any
-}
-
 // ExternalScannerState holds serialized state for an external scanner between
 // incremental parse runs.
 type ExternalScannerState struct {
@@ -158,6 +149,11 @@ type LanguageHost struct {
 	DecodeGob             func(r io.Reader) (*Language, error)
 	NewHostLanguage       func(f *LanguageFields) *Language
 	HostSizeof            func() int64
+
+	// UnwrapScanner takes the host's wrapper off a scanner, of either package. It has to
+	// name the types of its wrappers: every reparse calls it, and for an assertion to an
+	// interface the Go runtime allocates at some of the calls.
+	UnwrapScanner func(sc any) (inner any, ok bool)
 }
 
 var (
@@ -253,9 +249,6 @@ func WrapHostScanner(v any) ExternalScanner {
 func UnwrapHostScanner(sc ExternalScanner) any {
 	if sc == nil {
 		return nil
-	}
-	if h, ok := sc.(HostExternalScanner); ok {
-		return h.UnwrapHostScanner()
 	}
 	if langHost != nil && langHost.UnwrapExternalScanner != nil {
 		return langHost.UnwrapExternalScanner(sc)

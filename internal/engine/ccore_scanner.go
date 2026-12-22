@@ -24,25 +24,17 @@ import (
 // exported method lands on a root type and in the API snapshots) over a language's
 // ExternalScanner. The payload is created on the first Scan and destroyed by
 // Close.
-// EngineScannerWrapper is implemented by root's wrapper around an
-// engine-created ExternalScanner (such as *externalScannerOrderAdapter) so
-// ccoreScannerMatches and WrapExternalScanner can unwrap it with zero
-// allocations.
-type EngineScannerWrapper interface {
-	UnwrapEngineScanner() ExternalScanner
-}
-
+// unwrapAnyScanner returns the scanner inside the wrappers of the host, which is the one that
+// scanmode knows and that a user has set.
 func unwrapAnyScanner(v any) any {
-	for {
-		switch s := v.(type) {
-		case EngineScannerWrapper:
-			v = s.UnwrapEngineScanner()
-		case HostExternalScanner:
-			v = s.UnwrapHostScanner()
-		default:
-			return v
+	for langHost != nil && langHost.UnwrapScanner != nil {
+		inner, ok := langHost.UnwrapScanner(v)
+		if !ok {
+			break
 		}
+		v = inner
 	}
+	return v
 }
 
 type ccoreExtScanner struct {
@@ -112,13 +104,10 @@ func ccoreScannerMatches(st *ccoreLanguageTables, rawSC any) bool {
 	if !st.scannerPresent || st.scannerError != "" {
 		return !st.scannerPresent && rawSC == nil
 	}
-	sc := rawSC
+	rawInner := unwrapAnyScanner(rawSC)
 	var private any = st.scanner
 	for {
-		if w, ok := sc.(EngineScannerWrapper); ok {
-			sc = w.UnwrapEngineScanner()
-		}
-		original, ok := sc.(*externalScannerOrderAdapter)
+		original, ok := rawInner.(*externalScannerOrderAdapter)
 		if !ok {
 			break
 		}
@@ -130,9 +119,8 @@ func ccoreScannerMatches(st *ccoreLanguageTables, rawSC any) bool {
 			original.targetGrammar != copyAdapter.targetGrammar || original.targetGrammarValid != copyAdapter.targetGrammarValid {
 			return false
 		}
-		sc, private = original.inner, copyAdapter.inner
+		rawInner, private = unwrapAnyScanner(original.inner), copyAdapter.inner
 	}
-	rawInner := unwrapAnyScanner(sc)
 	rawPrivate := unwrapAnyScanner(private)
 	if isNilValue(rawInner) || isNilValue(rawPrivate) || reflect.TypeOf(rawInner) != st.scannerType || reflect.TypeOf(rawPrivate) != st.scannerType {
 		return false
@@ -174,9 +162,6 @@ func isNilValue(v any) bool {
 func ccoreScannerChain(sc ExternalScanner) (reg scanmode.Registered, registered bool, layers int, reason string) {
 	for {
 		if isNilValue(sc) {
-			return scanmode.Registered{}, false, 0, errScannerNil
-		}
-		if h, ok := sc.(HostExternalScanner); ok && isNilValue(h.UnwrapHostScanner()) {
 			return scanmode.Registered{}, false, 0, errScannerNil
 		}
 		a, isAdapter := sc.(*externalScannerOrderAdapter)

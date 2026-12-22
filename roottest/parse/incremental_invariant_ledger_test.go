@@ -224,22 +224,20 @@ var noEditAllocCalls int
 // windows (3*runs calls in all, or twice that when a repeat runs)
 // and returns the total malloc count across the whole measurement.
 // The counted variants also return the actual measured calls.
-// A few thousand warmup calls absorb one-time runtime costs (for example Go building an interface
-// type-switch cache on a rare call-site miss in scanner unwrapping,
-// which mallocs exactly once on the measuring goroutine). At most one
-// stray allocation across the whole measurement is tolerated, and
-// only when a repeat of the full measurement reads zero; taking the
+// Ten warmup calls absorb what only the first calls do. A stray allocation
+// of the process, for example of a finalizer, is tolerated only when a
+// repeat of the full measurement reads zero; taking the
 // minimum window instead would hide a periodic allocation whose
 // period is longer than one window (for example every 150 calls in
 // 3 windows of 100). GOMAXPROCS is pinned to 1 as in
 // testing.AllocsPerRun. The invariant this backs is that a reparse
 // without edits allocates nothing (AGENTS.md; docs/v1-design.md).
 func totalNoEditMallocs(runs int, f func()) uint64 {
-	return totalNoEditMallocsWindows(3000, 3, runs, f)
+	return totalNoEditMallocsWindows(10, 3, runs, f)
 }
 
 func totalNoEditMallocsCounted(runs int, f func()) (uint64, int) {
-	return totalNoEditMallocsWindowsCounted(3000, 3, runs, f)
+	return totalNoEditMallocsWindowsCounted(10, 3, runs, f)
 }
 
 // totalNoEditMallocsWindows is totalNoEditMallocs with explicit warmup,
@@ -455,5 +453,56 @@ func TestIncrementalNoEditAllocations(t *testing.T) {
 				t.Fatalf("no-edit reparse allocated %d times across %d measured calls, want 0", allocations, measuredCalls)
 			}
 		})
+	}
+}
+
+// TestNoEditReparseNeverAllocates records every allocation of many reparses without an edit
+// and names the code that made it. Counting a few hundred calls does not find an assertion to
+// an interface type: the Go runtime builds a cache for it at about one call in a thousand, and
+// anew for each type of scanner that a program uses.
+func TestNoEditReparseNeverAllocates(t *testing.T) {
+	noEditAllocMu.Lock()
+	defer noEditAllocMu.Unlock()
+	defer func(rate int) { runtime.MemProfileRate = rate }(runtime.MemProfileRate)
+	for _, name := range []string{"bash", "css", "javascript", "less", "python", "ruby", "scss", "toml", "typescript", "yaml"} {
+		runtime.MemProfileRate = 0
+		parser := gts.NewParser(grammars.DetectLanguageByName(name).Language())
+		source := []byte(grammars.ParseSmokeSample(name))
+		old, err := parser.Parse(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 20000; i++ {
+			next, err := parser.ParseIncremental(source, old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next.Release()
+			runtime.MemProfileRate = 1 // from the second call on
+		}
+		runtime.MemProfileRate = 0
+		old.Release()
+	}
+
+	runtime.GC()
+	runtime.GC() // the profile can be two collections old
+	records := make([]runtime.MemProfileRecord, 1000)
+	n, ok := runtime.MemProfile(records, true)
+	for !ok {
+		records = make([]runtime.MemProfileRecord, n+50)
+		n, ok = runtime.MemProfile(records, true)
+	}
+	for i := range records[:n] {
+		var stack strings.Builder
+		frames := runtime.CallersFrames(records[i].Stack())
+		for more := true; more; {
+			var frame runtime.Frame
+			frame, more = frames.Next()
+			fmt.Fprintf(&stack, "\n\t%s:%d", frame.Function, frame.Line)
+		}
+		if s := stack.String(); records[i].AllocObjects != 0 &&
+			strings.Contains(s, t.Name()) && strings.Contains(s, ").ParseIncremental:") {
+			t.Errorf("%d allocations at%s", records[i].AllocObjects, s)
+		}
 	}
 }
