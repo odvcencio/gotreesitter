@@ -270,8 +270,18 @@ func (b *v3AllocBudget) reserve(count int, elemBytes int64) error {
 		return nil
 	}
 	c := int64(count)
-	if elemBytes > 0 && c > b.remaining/elemBytes {
-		return fmt.Errorf("allocation budget exceeded: count=%d elem=%d remaining=%d", count, elemBytes, b.remaining)
+	if elemBytes > 0 {
+		if c <= 1<<40 && elemBytes <= 1<<20 {
+			need := c * elemBytes
+			if need > b.remaining {
+				return fmt.Errorf("allocation budget exceeded: count=%d elem=%d remaining=%d", count, elemBytes, b.remaining)
+			}
+			b.remaining -= need
+			return nil
+		}
+		if c > b.remaining/elemBytes {
+			return fmt.Errorf("allocation budget exceeded: count=%d elem=%d remaining=%d", count, elemBytes, b.remaining)
+		}
 	}
 	b.remaining -= c * elemBytes
 	return nil
@@ -1322,14 +1332,26 @@ func decodeSmallTablesV3(data []byte, budget *v3AllocBudget) ([]uint16, []uint32
 		// A section is a group count, and for each group an action, a symbol count and
 		// the symbols.
 		spt := make([]uint16, 0, min(nSecs+2*valS.varints()+symS.varints(), maxSaneLanguageTableCount))
+		gcData, gcPos := gcS.data, gcS.pos
+		valData, valPos := valS.data, valS.pos
+		scData, scPos := scS.data, scS.pos
+		symData, symPos := symS.data, symS.pos
 		for si := 0; si < nSecs; si++ {
 			if len(spt) > maxSaneLanguageTableCount {
 				return nil, nil, fmt.Errorf("small_tables structured: table exceeds sane limit")
 			}
 			secStarts[si] = uint32(len(spt))
-			gcU := gcS.u()
-			if gcS.err != nil {
-				return nil, nil, gcS.err
+			var gcU uint64
+			if gcPos < len(gcData) && gcData[gcPos] < 0x80 {
+				gcU = uint64(gcData[gcPos])
+				gcPos++
+			} else {
+				gcS.pos = gcPos
+				gcU = gcS.u()
+				if gcS.err != nil {
+					return nil, nil, gcS.err
+				}
+				gcPos = gcS.pos
 			}
 			if gcU > 0xFFFF {
 				return nil, nil, fmt.Errorf("small_tables structured: groupCount %d overflows uint16", gcU)
@@ -1341,48 +1363,112 @@ func decodeSmallTablesV3(data []byte, budget *v3AllocBudget) ([]uint16, []uint32
 			spt = append(spt, gc)
 			var prevVal uint16
 			for g := 0; g < int(gc); g++ {
+				var vDelta int64
+				if valPos < len(valData) && valData[valPos] < 0x80 {
+					b := valData[valPos]
+					valPos++
+					vDelta = int64(b>>1) ^ -int64(b&1)
+				} else {
+					valS.pos = valPos
+					vDelta = valS.s()
+					if valS.err != nil {
+						return nil, nil, valS.err
+					}
+					valPos = valS.pos
+				}
 				var v64 int64
 				if g == 0 {
-					v64 = valS.s()
+					v64 = vDelta
 				} else {
-					v64 = int64(prevVal) + valS.s()
-				}
-				if valS.err != nil {
-					return nil, nil, valS.err
+					v64 = int64(prevVal) + vDelta
 				}
 				if v64 < 0 || v64 > 0xFFFF {
 					return nil, nil, fmt.Errorf("small_tables structured: action %d out of uint16 range", v64)
 				}
 				v := uint16(v64)
 				prevVal = v
-				sc := scS.uIntBounded(0xFFFF)
-				if scS.err != nil {
-					return nil, nil, scS.err
+				var scU uint64
+				if scPos < len(scData) && scData[scPos] < 0x80 {
+					scU = uint64(scData[scPos])
+					scPos++
+				} else {
+					scS.pos = scPos
+					scU = scS.u()
+					if scS.err != nil {
+						return nil, nil, scS.err
+					}
+					scPos = scS.pos
 				}
+				if scU > 0xFFFF {
+					return nil, nil, fmt.Errorf("small_tables structured: count %d exceeds bound %d", scU, 0xFFFF)
+				}
+				sc := int(scU)
 				if !scS.reserve(2+sc, 2) {
 					return nil, nil, scS.err
 				}
-				spt = append(spt, v, uint16(sc))
-				var prevSym uint16
-				for k := 0; k < sc; k++ {
-					var s64 int64
-					if k == 0 {
-						s64 = symS.s()
+				off := len(spt)
+				need := 2 + sc
+				if cap(spt)-off < need {
+					newCap := cap(spt) * 2
+					if newCap < off+need {
+						newCap = off + need
+					}
+					grown := make([]uint16, off+need, newCap)
+					copy(grown, spt)
+					spt = grown
+				} else {
+					spt = spt[:off+need]
+				}
+				spt[off] = v
+				spt[off+1] = uint16(sc)
+				if sc > 0 {
+					dst := spt[off+2 : off+need]
+					var sDelta int64
+					if symPos < len(symData) && symData[symPos] < 0x80 {
+						b := symData[symPos]
+						symPos++
+						sDelta = int64(b>>1) ^ -int64(b&1)
 					} else {
-						s64 = int64(prevSym) + 1 + symS.s()
+						symS.pos = symPos
+						sDelta = symS.s()
+						if symS.err != nil {
+							return nil, nil, symS.err
+						}
+						symPos = symS.pos
 					}
-					if symS.err != nil {
-						return nil, nil, symS.err
-					}
+					s64 := sDelta
 					if s64 < 0 || s64 > 0xFFFF {
 						return nil, nil, fmt.Errorf("small_tables structured: symbol %d out of uint16 range", s64)
 					}
-					s := uint16(s64)
-					prevSym = s
-					spt = append(spt, s)
+					prevSym := uint16(s64)
+					dst[0] = prevSym
+					for k := 1; k < sc; k++ {
+						if symPos < len(symData) && symData[symPos] < 0x80 {
+							b := symData[symPos]
+							symPos++
+							sDelta = int64(b>>1) ^ -int64(b&1)
+						} else {
+							symS.pos = symPos
+							sDelta = symS.s()
+							if symS.err != nil {
+								return nil, nil, symS.err
+							}
+							symPos = symS.pos
+						}
+						s64 = int64(prevSym) + 1 + sDelta
+						if s64 < 0 || s64 > 0xFFFF {
+							return nil, nil, fmt.Errorf("small_tables structured: symbol %d out of uint16 range", s64)
+						}
+						prevSym = uint16(s64)
+						dst[k] = prevSym
+					}
 				}
 			}
 		}
+		gcS.pos = gcPos
+		valS.pos = valPos
+		scS.pos = scPos
+		symS.pos = symPos
 		mLen := mapS.uIntBounded(maxSaneLanguageTableCount)
 		if !mapS.reserve(mLen, 4) {
 			return nil, nil, mapS.err
@@ -1526,6 +1612,14 @@ func decodeParseActionsColV3(p []byte, budget *v3AllocBudget) ([]ParseActionEntr
 	if !sr.reserve(n, 32) {
 		return nil, sr.err
 	}
+	var actPool []ParseAction
+	if len(tagS.data) > 0 {
+		if !sr.reserve(len(tagS.data), 24) {
+			return nil, sr.err
+		}
+		actPool = make([]ParseAction, 0, len(tagS.data))
+	}
+	emptyActions := []ParseAction{}
 	out := make([]ParseActionEntry, n)
 	for i := 0; i < n; i++ {
 		h := hdrS.u()
@@ -1544,61 +1638,67 @@ func decodeParseActionsColV3(p []byte, budget *v3AllocBudget) ([]ParseActionEntr
 		}
 		var acts []ParseAction
 		if !isNil {
-			if !hdrS.reserve(m, 24) {
-				return nil, hdrS.err
-			}
-			acts = make([]ParseAction, m)
-			for j := 0; j < m; j++ {
-				t := tagS.byte()
-				if tagS.err != nil {
-					return nil, tagS.err
+			if m == 0 {
+				acts = emptyActions
+			} else {
+				if m > len(tagS.data)-tagS.pos {
+					return nil, fmt.Errorf("parse_actions: entry action count %d exceeds remaining tags %d", m, len(tagS.data)-tagS.pos)
 				}
-				pa := ParseAction{
-					Type:       ParseActionType(t & 0x3),
-					Extra:      t&4 != 0,
-					ExtraChain: t&8 != 0,
-					Repetition: t&16 != 0,
+				start := len(actPool)
+				actPool = actPool[:start+m]
+				acts = actPool[start : start+m : start+m]
+				for j := 0; j < m; j++ {
+					t := tagS.byte()
+					if tagS.err != nil {
+						return nil, tagS.err
+					}
+					pa := ParseAction{
+						Type:       ParseActionType(t & 0x3),
+						Extra:      t&4 != 0,
+						ExtraChain: t&8 != 0,
+						Repetition: t&16 != 0,
+					}
+					if t&128 != 0 {
+						pa.Type = ParseActionType(extraS.byte())
+						st := extraS.u()
+						sym := extraS.u()
+						if st > 0xFFFFFFFF || sym > 0xFFFF {
+							return nil, fmt.Errorf("parse_actions: extra field overflow state=%d symbol=%d", st, sym)
+						}
+						pa.State = StateID(st)
+						pa.Symbol = Symbol(sym)
+						pa.ChildCount = extraS.byte()
+					} else if pa.Type == ParseActionShift || pa.Type == ParseActionRecover {
+						st := shiftStateS.u()
+						if st > 0xFFFFFFFF {
+							return nil, fmt.Errorf("parse_actions: state %d overflows uint32", st)
+						}
+						pa.State = StateID(st)
+					} else if pa.Type == ParseActionReduce {
+						sym := redSymS.u()
+						cc := redChildS.u()
+						if sym > 0xFFFF || cc > 0xFF {
+							return nil, fmt.Errorf("parse_actions: reduce overflow symbol=%d childCount=%d", sym, cc)
+						}
+						pa.Symbol = Symbol(sym)
+						pa.ChildCount = uint8(cc)
+					}
+					if t&32 != 0 {
+						dp := dynValS.s()
+						if dp < -32768 || dp > 32767 {
+							return nil, fmt.Errorf("parse_actions: dynamic precedence %d overflows int16", dp)
+						}
+						pa.DynamicPrecedence = int16(dp)
+					}
+					if t&64 != 0 {
+						pid := prodValS.u()
+						if pid > 0xFFFF {
+							return nil, fmt.Errorf("parse_actions: production ID %d overflows uint16", pid)
+						}
+						pa.ProductionID = uint16(pid)
+					}
+					acts[j] = pa
 				}
-				if t&128 != 0 {
-					pa.Type = ParseActionType(extraS.byte())
-					st := extraS.u()
-					sym := extraS.u()
-					if st > 0xFFFFFFFF || sym > 0xFFFF {
-						return nil, fmt.Errorf("parse_actions: extra field overflow state=%d symbol=%d", st, sym)
-					}
-					pa.State = StateID(st)
-					pa.Symbol = Symbol(sym)
-					pa.ChildCount = extraS.byte()
-				} else if pa.Type == ParseActionShift || pa.Type == ParseActionRecover {
-					st := shiftStateS.u()
-					if st > 0xFFFFFFFF {
-						return nil, fmt.Errorf("parse_actions: state %d overflows uint32", st)
-					}
-					pa.State = StateID(st)
-				} else if pa.Type == ParseActionReduce {
-					sym := redSymS.u()
-					cc := redChildS.u()
-					if sym > 0xFFFF || cc > 0xFF {
-						return nil, fmt.Errorf("parse_actions: reduce overflow symbol=%d childCount=%d", sym, cc)
-					}
-					pa.Symbol = Symbol(sym)
-					pa.ChildCount = uint8(cc)
-				}
-				if t&32 != 0 {
-					dp := dynValS.s()
-					if dp < -32768 || dp > 32767 {
-						return nil, fmt.Errorf("parse_actions: dynamic precedence %d overflows int16", dp)
-					}
-					pa.DynamicPrecedence = int16(dp)
-				}
-				if t&64 != 0 {
-					pid := prodValS.u()
-					if pid > 0xFFFF {
-						return nil, fmt.Errorf("parse_actions: production ID %d overflows uint16", pid)
-					}
-					pa.ProductionID = uint16(pid)
-				}
-				acts[j] = pa
 			}
 		}
 		out[i] = ParseActionEntry{Reusable: reusable, Actions: acts}

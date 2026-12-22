@@ -9,9 +9,28 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 
 	"github.com/odvcencio/gotreesitter/internal/lexrun"
 )
+
+var gzipReaderPool sync.Pool
+
+func acquireGzipReader(r io.Reader) (*gzip.Reader, error) {
+	if pooled, ok := gzipReaderPool.Get().(*gzip.Reader); ok {
+		if err := pooled.Reset(r); err != nil {
+			gzipReaderPool.Put(pooled)
+			return nil, err
+		}
+		return pooled, nil
+	}
+	return gzip.NewReader(r)
+}
+
+func releaseGzipReader(gzr *gzip.Reader) {
+	_ = gzr.Close()
+	gzipReaderPool.Put(gzr)
+}
 
 // LoadLanguage deserializes a compressed grammar blob into a Language.
 // Blobs are produced by EncodeLanguageBlob, grammargen.Generate, or the
@@ -63,11 +82,11 @@ func decodeLanguageBlobInner(data []byte) (*Language, LanguageBlobInfo, error) {
 	if compressedV3, isV3, err := UnwrapLanguageBlobV3(enveloped); err != nil {
 		return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: %w", err)
 	} else if isV3 {
-		gzr, err := gzip.NewReader(bytes.NewReader(compressedV3))
+		gzr, err := acquireGzipReader(bytes.NewReader(compressedV3))
 		if err != nil {
 			return nil, LanguageBlobInfo{}, fmt.Errorf("open gzip: %w", err)
 		}
-		defer gzr.Close()
+		defer releaseGzipReader(gzr)
 
 		raw, err := ReadAllGzipWithSizeHint(gzr, compressedV3)
 		if err != nil {
@@ -93,11 +112,11 @@ func decodeLanguageBlobInner(data []byte) (*Language, LanguageBlobInfo, error) {
 	if err != nil {
 		return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: %w", err)
 	}
-	gzr, err := gzip.NewReader(bytes.NewReader(compressed))
+	gzr, err := acquireGzipReader(bytes.NewReader(compressed))
 	if err != nil {
 		return nil, LanguageBlobInfo{}, fmt.Errorf("open gzip: %w", err)
 	}
-	defer gzr.Close()
+	defer releaseGzipReader(gzr)
 
 	raw, err := ReadAllGzipWithSizeHint(gzr, compressed)
 	if err != nil {
@@ -203,18 +222,34 @@ func ReadAllGzipWithSizeHint(r io.Reader, compressed []byte) ([]byte, error) {
 	if len(compressed) >= 4 {
 		isize := int64(binary.LittleEndian.Uint32(compressed[len(compressed)-4:]))
 		if isize > 0 && isize < gzipSizeHintCap && isize <= limit {
-			raw := make([]byte, 0, isize)
-			var buf [32 * 1024]byte
+			bufCap := isize + 1
+			if bufCap > limit+1 {
+				bufCap = limit + 1
+			}
+			raw := make([]byte, bufCap)
+			total := 0
 			for {
-				n, readErr := limited.Read(buf[:])
-				if n > 0 {
-					raw = append(raw, buf[:n]...)
+				if total == len(raw) {
+					if int64(total) > limit {
+						return nil, fmt.Errorf("%w: exceeded %d bytes", ErrDecompressedBlobTooLarge, limit)
+					}
+					rest, readErr := io.ReadAll(limited)
+					if readErr != nil {
+						return nil, readErr
+					}
+					raw = append(raw[:total], rest...)
 					if int64(len(raw)) > limit {
 						return nil, fmt.Errorf("%w: exceeded %d bytes", ErrDecompressedBlobTooLarge, limit)
 					}
+					return raw, nil
+				}
+				n, readErr := limited.Read(raw[total:])
+				total += n
+				if int64(total) > limit {
+					return nil, fmt.Errorf("%w: exceeded %d bytes", ErrDecompressedBlobTooLarge, limit)
 				}
 				if readErr == io.EOF {
-					return raw, nil
+					return raw[:total], nil
 				}
 				if readErr != nil {
 					return nil, readErr
