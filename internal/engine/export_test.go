@@ -430,6 +430,15 @@ func CcoreTestSupportedViewSelection(selection string) (bool, error) {
 // which CcoreTestViewsOn's variadic argument controls independently of views.
 func CcoreTestShortcutOffForTest() bool { return ccoreTestShortcutOff.Load() }
 
+// CcoreTestLocal switches the local reparse and returns what switches it back.
+func CcoreTestLocal(on bool) func() {
+	prev := ccoreTestLocal.Swap(on)
+	return func() { ccoreTestLocal.Store(prev) }
+}
+
+// CcoreTestQuickReparses counts the reparses that did not go through the whole text.
+func CcoreTestQuickReparses() int64 { return ccoreShortcutReparses.Load() }
+
 // CcoreTestNodeCoreHandle returns the core handle behind a public node and
 // whether it names a heap record (an even handle) rather than an inline leaf.
 func CcoreTestNodeCoreHandle(n *Node) (handle uint64, heap bool, ok bool) {

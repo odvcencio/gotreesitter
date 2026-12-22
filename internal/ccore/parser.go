@@ -129,6 +129,9 @@ type Parser struct {
 	streamTok         StreamToken        // scratch token for streamLex
 	cacheStreamCursor uint32             // streamCursor at which cacheTok was lexed
 	repeatInline      [32]Handle         // inline scratch for top-level repeat roots in findMulti
+
+	local localRun  // local.go
+	notes noteTaker // local_notes.go
 }
 
 // NewParser returns a parser for the language described by c, or an error
@@ -241,6 +244,7 @@ func (p *Parser) selectWith(left, right Handle, cand *rec, kids []Handle) bool {
 	if le > 0 {
 		return true
 	}
+	p.notes.shapeAt = 0
 	var c int
 	if cand != nil {
 		c = p.compareCandidate(left, rsym, kids)
@@ -309,6 +313,10 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 			continue
 		}
 		parent := p.newNode(sym, children, productionID)
+		p.notes.shapeEnd = maxByte
+		if len(pop) > 1 {
+			p.noteMet(p.heads[version].node, slice.subtrees)
+		}
 		p.putBuf(slice.subtrees)
 		for i+1 < len(pop) {
 			next := pop[i+1]
@@ -324,6 +332,7 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 			} else {
 				p.trail2 = p.trail2[:0]
 			}
+			p.noteMet(p.heads[version].node, next.subtrees)
 			p.putBuf(next.subtrees)
 		}
 		r := p.rec(parent)
@@ -337,6 +346,9 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 			r.parseState = state
 		}
 		r.dynamicPrecedence += dynPrec
+		if p.notes.on && p.notes.shapeEnd < r.padding.bytes+r.size.bytes {
+			p.noteShape(parent, p.nodes[p.heads[sliceVersion].node].position.bytes)
+		}
 		p.push(sliceVersion, parent, false, next)
 		for _, t := range p.trailing {
 			p.push(sliceVersion, t, false, next)
@@ -426,6 +438,8 @@ func (p *Parser) accept(version int, lookahead Handle) {
 	} else {
 		p.acceptedNonEOF = true
 	}
+	for p.local.on && p.growStack() {
+	}
 	pop := p.iter(version, popAll, 0)
 	for i := range pop {
 		trees := pop[i].subtrees
@@ -464,6 +478,9 @@ func (p *Parser) accept(version int, lookahead Handle) {
 					prodID = p.recMeta(tree).productionID
 				}
 				root = p.newNode(p.symbol(tree), spliced, prodID)
+				if len(pop) > 1 {
+					p.noteMet(p.heads[version].node, trees)
+				}
 				p.putBuf(spliced)
 				break
 			}
@@ -473,8 +490,14 @@ func (p *Parser) accept(version int, lookahead Handle) {
 			finBytes, rootBytes := p.totalSize(p.finished).bytes, p.totalSize(root).bytes
 			if rootBytes > finBytes {
 				p.finished = root
-			} else if rootBytes == finBytes && p.selectTree(p.finished, root) {
-				p.finished = root
+			} else if rootBytes == finBytes {
+				p.notes.shapeEnd = maxByte
+				if p.selectTree(p.finished, root) {
+					p.finished = root
+				}
+				if p.notes.on && p.notes.shapeEnd < rootBytes {
+					p.noteShape(p.finished, 0)
+				}
 			}
 		} else {
 			p.finished = root
@@ -498,6 +521,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	}
 	if len(p.heads) > 1 {
 		p.multiOps++
+	}
+	if p.notes.on && p.notes.several != (len(p.heads) > 1) {
+		p.noteVersions()
 	}
 	if p.ops++; p.stepSlow && !p.checkStepSlow() {
 		return false
@@ -524,8 +550,16 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	var laSym Symbol
 	didReuse := false
 	if allowReuse && p.reuseActive {
-		lookahead = p.reuseNode(version, &state, position, lastExternal, &entry, &laSym)
-		didReuse = lookahead != 0
+		if p.local.first != 0 {
+			lookahead, laSym = p.local.first, p.symbol(p.local.first)
+			entry, p.local.first = p.tableEntry(state, laSym), 0
+		} else if !p.local.on || p.cacheTok == 0 || p.cacheAt != position { // else a version that is gone has read the token
+			lookahead = p.reuseNode(version, &state, position, lastExternal, &entry, &laSym)
+			didReuse = lookahead != 0
+			if didReuse && p.local.on { // the other versions find it as if the lexer had read it
+				p.cacheTok, p.cacheAt, p.ext.cacheLast = p.firstLeaf(lookahead), position, lastExternal
+			}
+		}
 	}
 	if lookahead == 0 && (p.streamProv == nil || p.cacheStreamCursor == p.heads[version].streamCursor) {
 		lookahead = p.cachedToken(state, position, lastExternal, &entry)
@@ -541,6 +575,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	}
 	needsLex := lookahead == 0
 	for {
+		if didReuse && p.local.on && p.localDone() {
+			return true
+		}
 		if needsLex {
 			needsLex = false
 			var ok bool
@@ -558,6 +595,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				p.tokens++
 				if len(p.heads) > 1 {
 					p.multiTokens++
+				}
+				if p.notes.several {
+					p.noteReach(position, lookahead)
 				}
 			} else {
 				laSym = 0
@@ -637,6 +677,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				}
 				continue
 			}
+		}
+		if len(actions) > 1 && p.notes.on && !p.notes.several && severalActions(actions) {
+			p.noteSeveral(position, lookahead)
 		}
 		didReduce := false
 		lastReduction := -1
@@ -747,6 +790,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		}
 		if lastReduction >= 0 {
 			p.renumber(lastReduction, version)
+			if len(p.heads) > 1 && p.notes.on && !p.notes.several {
+				p.noteSeveral(position, lookahead)
+			}
 			if p.stepSlow && !p.checkReduceWorkLimits() {
 				return false
 			}
@@ -1015,7 +1061,16 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 	}
 	p.src = src
 	attemptTokens, attemptCalls := 0, 0
-	if old != 0 && (p.shortcutOn || p.lengthShortcutOn) && p.includedRanges == nil {
+	if p.local.allowed && old != 0 && p.notes.was != nil && p.logf == nil && len(p.includedDifferences) == 0 {
+		if p.tryLocal(src, old) {
+			return ""
+		}
+		attemptTokens, attemptCalls = p.tokens, p.lexCalls
+		if p.stop == stopProgress {
+			return p.stop
+		}
+	}
+	if old != 0 && !p.local.allowed && (p.shortcutOn || p.lengthShortcutOn) && p.includedRanges == nil {
 		p.stop = ""
 		// A taken shortcut returns before the resets below, so the counters it
 		// does not set itself start at zero here.
@@ -1043,6 +1098,7 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 	p.shifts, p.reductions, p.lexCalls, p.tokens, p.maxVersions, p.multiTokens = 0, 0, attemptCalls, attemptTokens, 0, 0
 	p.maxProcessed, p.selectCandidates = 0, 0
 	p.compressions = 0
+	p.startNotes(0)
 	p.extReset(old == 0)
 	defer p.extFinish()
 	base := p.nodeNew(-1, 0, false, 1)
@@ -1276,6 +1332,7 @@ func (p *Parser) bufferBytes() int {
 	n += cap(p.seen) * hs
 	n += cap(p.reachBits) * int(unsafe.Sizeof(uint64(0))) // the mark bits of findMultiBits
 	n += cap(p.reduceSet)*int(unsafe.Sizeof(reduceAction{})) + cap(p.rn)*int(unsafe.Sizeof(reusableEntry{}))
+	n += p.local.bytes() + p.notes.bytes()
 	// the scanner side the core owns: the serialized state of every external leaf,
 	// the serialization buffer and the derived valid-symbol rows (not the payload the
 	// language's own scanner holds)

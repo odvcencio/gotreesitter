@@ -375,6 +375,9 @@ func (p *Parser) iter(version int, mode int, goal uint32) []stackSlice {
 			} else {
 				pop = p.nodes[node].linkCount == 0
 			}
+			if p.nodes[node].linkCount == 0 && !pop && p.local.on && !p.growStack() {
+				p.local.lost = true
+			}
 			stop = stop || p.nodes[node].linkCount == 0
 			if pop {
 				subs := it.subtrees
