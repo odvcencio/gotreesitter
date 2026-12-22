@@ -20,10 +20,6 @@ import (
 // ccore_bind.go converts. Nothing in this file parses; ccore_bind.go hands the
 // hook to internal/ccore/bind, which the equality tests in cgo_harness use.
 
-// ccoreExtScanner serves ccore.ExtScanner (through bind.NewFuncScanner, so that no
-// exported method lands on a root type and in the API snapshots) over a language's
-// ExternalScanner. The payload is created on the first Scan and destroyed by
-// Close.
 // unwrapAnyScanner returns the scanner inside the wrappers of the host, which is the one that
 // scanmode knows and that a user has set.
 func unwrapAnyScanner(v any) any {
@@ -37,6 +33,10 @@ func unwrapAnyScanner(v any) any {
 	return v
 }
 
+// ccoreExtScanner serves ccore.ExtScanner (through bind.NewFuncScanner, so that no
+// exported method lands on a root type and in the API snapshots) over a language's
+// ExternalScanner. The payload is created on the first Scan and destroyed by
+// Close.
 type ccoreExtScanner struct {
 	sc          ExternalScanner
 	payload     any
