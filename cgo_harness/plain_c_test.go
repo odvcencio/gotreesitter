@@ -249,4 +249,13 @@ func TestPlainCAgreesWithTheBinding(t *testing.T) {
 	if err := startPlainC(t, "json", texts).query("(no_such_node) @x"); err == nil {
 		t.Error("plain C accepted a query with an unknown node type")
 	}
+
+	// Reusing one plain C session for repeated texts, open, and query commands
+	// must free prior allocations cleanly and keep answers matching.
+	plain.must(fmt.Sprintf("texts %d %d", len(texts[0]), len(texts[1])), texts[0], texts[1])
+	if err := plain.query(text); err != nil {
+		t.Fatal(err)
+	}
+	plain.open()
+	agree("after repeated texts/query/open", 0)
 }

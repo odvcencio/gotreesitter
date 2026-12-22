@@ -153,7 +153,10 @@ int main(int argc, char **argv) {
     if (!strcmp(command, "texts")) {
       for (int i = 0; i < 2; i++) lengths[i] = read_number();
       getchar();  // the end of the command line
-      for (int i = 0; i < 2; i++) texts[i] = read_bytes(lengths[i]);
+      for (int i = 0; i < 2; i++) {
+        free(texts[i]);
+        texts[i] = read_bytes(lengths[i]);
+      }
       printf("ok\n");
     } else if (!strcmp(command, "parse")) {
       uint32_t count = read_number();
@@ -165,6 +168,11 @@ int main(int argc, char **argv) {
       }
       printf("ok %" PRId64 "\n", now() - start);
     } else if (!strcmp(command, "open")) {
+      if (tree) {
+        ts_tree_delete(tree);
+        tree = NULL;
+      }
+      current = 0;
       tree = ts_parser_parse_string(parser, NULL, texts[0], lengths[0]);
       if (!tree) fail("the parse returned no tree");
       printf("ok\n");
@@ -203,6 +211,10 @@ int main(int argc, char **argv) {
       getchar();
       char *source = read_bytes(length);
       TSQueryError problem;
+      if (query) {
+        ts_query_delete(query);
+        query = NULL;
+      }
       query = ts_query_new(language, source, length, &offset, &problem);
       free(source);
       if (!query) fail("the grammar does not accept the query");

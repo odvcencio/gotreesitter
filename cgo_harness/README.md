@@ -796,7 +796,7 @@ This runs:
 
 ## Run Full Claim Suite (3-way, multi-size, repeated)
 
-This suite covers one generated Go source. For real files in 22 grammars, with
+This suite covers one generated Go source. For 38 fixtures in 23 grammars, with
 highlight queries, use `BenchmarkRuntimes`
 ([docs/benchmarks.md](../docs/benchmarks.md#compare-gotreesitter-the-cgo-binding-and-plain-c)).
 

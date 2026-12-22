@@ -74,6 +74,26 @@ func operationsPerSample(operation comparedOperation) int {
 	return int((minSampleTime + plain - 1) / plain)
 }
 
+func medianDuration(values []time.Duration) int64 {
+	if len(values) == 0 {
+		return 0
+	}
+	sorted := slices.Sorted(slices.Values(values))
+	middle := len(sorted) / 2
+	if len(sorted)%2 == 0 {
+		low, high := sorted[middle-1].Nanoseconds(), sorted[middle].Nanoseconds()
+		return low + (high-low)/2
+	}
+	return sorted[middle].Nanoseconds()
+}
+
+func safeRatio(numerator, denominator int64) float64 {
+	if denominator == 0 {
+		return 0
+	}
+	return float64(numerator) / float64(denominator)
+}
+
 // timeRuntimes takes two samples of each runtime per round and returns the times
 // of each part of the operation. A round runs the runtimes in a random order and
 // then in the reverse order, so a slow drift of the host hits every runtime alike.
@@ -94,13 +114,12 @@ func timeRuntimes(random *rand.Rand, rounds, count int, operation comparedOperat
 	for part := range times {
 		var median [3]int64
 		for runtime := range samples {
-			sorted := slices.Sorted(slices.Values(samples[runtime][part]))
-			median[runtime] = sorted[len(sorted)/2].Nanoseconds()
+			median[runtime] = medianDuration(samples[runtime][part])
 		}
 		times[part] = runtimeTimes{
 			GotreesitterNS: median[0], CGoBindingNS: median[1], PlainCNS: median[2],
-			OverCGoBinding: float64(median[0]) / float64(median[1]),
-			OverPlainC:     float64(median[0]) / float64(median[2]),
+			OverCGoBinding: safeRatio(median[0], median[1]),
+			OverPlainC:     safeRatio(median[0], median[2]),
 		}
 	}
 	return times
@@ -115,6 +134,9 @@ type comparedInput struct {
 	highlights string
 	// parse is gotreesitter's fresh parse of source.
 	parse func(*gts.Parser) (*gts.Tree, error)
+	// parseIncremental is gotreesitter's incremental reparse of text from old.
+	// When nil, compareRuntimes calls parser.ParseIncremental.
+	parseIncremental func(*gts.Parser, []byte, *gts.Tree) (*gts.Tree, error)
 }
 
 // comparedWork describes the work that the runtimes agreed on.
@@ -186,7 +208,7 @@ func compareRuntimes(tb testing.TB, input comparedInput, measure func(name strin
 		tb.Fatal(err)
 	}
 
-	goTree, err := goParser.Parse(source)
+	goTree, err := input.parse(goParser)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -215,10 +237,16 @@ func compareRuntimes(tb testing.TB, input comparedInput, measure func(name strin
 			return parts
 		}
 	}
+	parseIncremental := input.parseIncremental
+	if parseIncremental == nil {
+		parseIncremental = func(parser *gts.Parser, text []byte, old *gts.Tree) (*gts.Tree, error) {
+			return parser.ParseIncremental(text, old)
+		}
+	}
 	keystroke := comparedOperation{keystrokes(func() {
 		held[0] ^= 1
 		goTree.Edit(step.Edit)
-		next, err := goParser.ParseIncremental(texts[held[0]], goTree)
+		next, err := parseIncremental(goParser, texts[held[0]], goTree)
 		if err != nil {
 			tb.Fatal(err)
 		}
@@ -311,11 +339,33 @@ func BenchmarkRuntimes(b *testing.B) {
 		b.Fatalf("unknown GTS_CLIFF_LANGUAGE %q", selected)
 	}
 	source := loadCliffInput(b, inputs[at])
+	goEntry := grammars.DetectLanguageByName(inputs[at].Grammar)
+	if goEntry == nil {
+		b.Fatalf("Go grammar %q unavailable", inputs[at].Grammar)
+	}
 	goLanguage, cLanguage := ccoreLanguages(b, inputs[at].Grammar)
+	parse := func(parser *gts.Parser) (*gts.Tree, error) { return parser.Parse(source) }
+	var parseIncremental func(*gts.Parser, []byte, *gts.Tree) (*gts.Tree, error)
+	switch tokenSource := os.Getenv("GTS_CLIFF_TOKEN_SOURCE"); tokenSource {
+	case "":
+	case "registered":
+		if goEntry.TokenSourceFactory == nil {
+			b.Fatalf("%s has no registered token source", inputs[at].Grammar)
+		}
+		parse = func(parser *gts.Parser) (*gts.Tree, error) {
+			return parser.ParseWithTokenSource(source, goEntry.TokenSourceFactory(source, goLanguage))
+		}
+		parseIncremental = func(parser *gts.Parser, text []byte, old *gts.Tree) (*gts.Tree, error) {
+			return parser.ParseIncrementalWithTokenSource(text, old, goEntry.TokenSourceFactory(text, goLanguage))
+		}
+	default:
+		b.Fatalf("unknown GTS_CLIFF_TOKEN_SOURCE %q", tokenSource)
+	}
 	compareRuntimes(b, comparedInput{
 		grammar: inputs[at].Grammar, goLanguage: goLanguage, cLanguage: cLanguage, source: source,
-		highlights: grammars.DetectLanguageByName(inputs[at].Grammar).HighlightQuery,
-		parse:      func(parser *gts.Parser) (*gts.Tree, error) { return parser.Parse(source) },
+		highlights:       goEntry.HighlightQuery,
+		parse:            parse,
+		parseIncremental: parseIncremental,
 	}, func(name string, operation comparedOperation) {
 		var cases []benchorder.Case
 		for i, runtime := range comparedRuntimes {
@@ -476,13 +526,17 @@ func gotreesitterMatches(query *gts.Query, tree *gts.Tree, language *gts.Languag
 // firstDifference describes the first line in which two listings differ.
 func firstDifference(got, want string) string {
 	wanted := strings.Split(want, "\n")
-	for i, line := range strings.Split(got, "\n") {
+	gotLines := strings.Split(got, "\n")
+	for i, line := range gotLines {
 		if i >= len(wanted) {
 			return fmt.Sprintf("line %d is %q, want no more lines", i+1, line)
 		}
 		if line != wanted[i] {
 			return fmt.Sprintf("line %d is %q, want %q", i+1, line, wanted[i])
 		}
+	}
+	if len(gotLines) < len(wanted) {
+		return fmt.Sprintf("line %d is missing, want %q", len(gotLines)+1, wanted[len(gotLines)])
 	}
 	return "one listing ends early"
 }
@@ -690,9 +744,28 @@ func TestFirstDifference(t *testing.T) {
 		{"0 a 1 2\n1 b 3 4\n", "0 a 1 2\n1 c 3 4\n", `line 2 is "1 b 3 4", want "1 c 3 4"`},
 		{"0 a 1 2\n", "0 a 1 2\n1 c 3 4\n", `line 2 is "", want "1 c 3 4"`},
 		{"0 a 1 2\n1 b 3 4\n", "0 a 1 2\n", `line 2 is "1 b 3 4", want ""`},
+		{"0 a 1 2", "0 a 1 2\n1 c 3 4", `line 2 is missing, want "1 c 3 4"`},
 	} {
 		if description := firstDifference(tc.got, tc.want); description != tc.description {
 			t.Errorf("firstDifference(%q, %q) = %q, want %q", tc.got, tc.want, description, tc.description)
 		}
+	}
+}
+
+func TestMedianDurationAndSafeRatio(t *testing.T) {
+	if got := medianDuration(nil); got != 0 {
+		t.Errorf("medianDuration(nil) = %d, want 0", got)
+	}
+	if got := medianDuration([]time.Duration{30, 10, 20}); got != 20 {
+		t.Errorf("medianDuration(odd) = %d, want 20", got)
+	}
+	if got := medianDuration([]time.Duration{40, 10, 30, 20}); got != 25 {
+		t.Errorf("medianDuration(even) = %d, want 25", got)
+	}
+	if got := safeRatio(10, 0); got != 0 {
+		t.Errorf("safeRatio(10, 0) = %v, want 0", got)
+	}
+	if got := safeRatio(10, 4); got != 2.5 {
+		t.Errorf("safeRatio(10, 4) = %v, want 2.5", got)
 	}
 }

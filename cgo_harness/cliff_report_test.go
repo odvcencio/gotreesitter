@@ -155,6 +155,7 @@ func TestCliffReport(t *testing.T) {
 			OnDefaultBranch: onDefaultBranch, COracleCommit: COracleRuntimeCommit, Seeds: seeds, C: c,
 		}
 		parse := func(parser *gts.Parser) (*gts.Tree, error) { return parser.Parse(source) }
+		var parseIncremental func(*gts.Parser, []byte, *gts.Tree) (*gts.Tree, error)
 		switch row.TokenSource = os.Getenv("GTS_CLIFF_TOKEN_SOURCE"); row.TokenSource {
 		case "":
 		case "registered":
@@ -163,6 +164,9 @@ func TestCliffReport(t *testing.T) {
 			}
 			parse = func(parser *gts.Parser) (*gts.Tree, error) {
 				return parser.ParseWithTokenSource(source, goEntry.TokenSourceFactory(source, goLanguage))
+			}
+			parseIncremental = func(parser *gts.Parser, text []byte, old *gts.Tree) (*gts.Tree, error) {
+				return parser.ParseIncrementalWithTokenSource(text, old, goEntry.TokenSourceFactory(text, goLanguage))
 			}
 		default:
 			t.Fatalf("unknown GTS_CLIFF_TOKEN_SOURCE %q", row.TokenSource)
@@ -175,7 +179,7 @@ func TestCliffReport(t *testing.T) {
 		t.Run("runtimes", func(t *testing.T) {
 			measureCliffTiming(failureRecorder{t, &row.ComparisonError}, &row, comparedInput{
 				grammar: fixture.Grammar, goLanguage: goLanguage, cLanguage: cLanguage,
-				source: source, highlights: goEntry.HighlightQuery, parse: parse,
+				source: source, highlights: goEntry.HighlightQuery, parse: parse, parseIncremental: parseIncremental,
 			}, seeds)
 		})
 		var usage syscall.Rusage
