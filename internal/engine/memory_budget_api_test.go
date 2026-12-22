@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -34,8 +35,6 @@ func parseStopWithMemoryBudget(t *testing.T, parse func([]byte) (*gts.Tree, erro
 // against a 1 MiB default budget.
 func TestParserSetMemoryBudgetBytesOverridesDefault(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
-	ResetParseEnvConfigCacheForTests()
-	defer ResetParseEnvConfigCacheForTests()
 
 	source := memoryBudgetWitnessSource()
 	parser := gts.NewParser(grammars.GoLanguage())
@@ -69,8 +68,6 @@ func TestParserSetMemoryBudgetBytesOverridesDefault(t *testing.T) {
 // configured budget on each checkout.
 func TestParserPoolMemoryBudgetBytesOption(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
-	ResetParseEnvConfigCacheForTests()
-	defer ResetParseEnvConfigCacheForTests()
 
 	source := memoryBudgetWitnessSource()
 	lang := grammars.GoLanguage()
@@ -91,8 +88,6 @@ func TestParserPoolMemoryBudgetBytesOption(t *testing.T) {
 // size-scaled default must let it finish.
 func TestDefaultMemoryBudgetScalesWithInput(t *testing.T) {
 	t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "")
-	ResetParseEnvConfigCacheForTests()
-	defer ResetParseEnvConfigCacheForTests()
 	restore := SetParseMemoryBudgetFloorMBForTest(1)
 	defer restore()
 
@@ -107,5 +102,53 @@ func TestDefaultMemoryBudgetScalesWithInput(t *testing.T) {
 	fixed.SetMemoryBudgetBytes(1 << 20)
 	if got := parseStopWithMemoryBudget(t, fixed.Parse, source); got != gts.ParseStopMemoryBudget {
 		t.Fatalf("fixed 1 MiB budget: stop = %q, want %q", got, gts.ParseStopMemoryBudget)
+	}
+}
+
+// TestParseReadsTheMemoryLimitsOnce: os.Getenv takes a lock that all parses of the process
+// share, so a parse reads each of the two variables once.
+func TestParseReadsTheMemoryLimitsOnce(t *testing.T) {
+	reads, restore := CountMemoryEnvReadsForTest()
+	defer restore()
+	for _, tt := range []struct {
+		name, lang string
+		source     []byte
+	}{
+		{"small", "json", ccoreJSONSource(2)},
+		{"large", "json", ccoreJSONSource(4000)},
+		{"small with a scanner", "python", []byte("x = 1\n")},
+		{"large with a scanner", "python", []byte(strings.Repeat("x = 1\n", 20000))},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			parser := ccoreRouteParser(ccoreRouteLang(t, tt.lang))
+			check := func(what string, wantBudget int64) {
+				t.Helper()
+				if budget, ceiling := reads(); budget != wantBudget || ceiling != 1 {
+					t.Errorf("%s read the budget %d times and the ceiling %d times, want %d and 1", what, budget, ceiling, wantBudget)
+				}
+			}
+			reads()
+			tree, err := parser.Parse(tt.source)
+			if err != nil || tree.ParseStopReason() != gts.ParseStopAccepted {
+				t.Fatalf("parse: %v", err)
+			}
+			check("Parse", 1)
+			next, edit := ccoreInsert(tt.source, len(tt.source)-1, ' ')
+			tree.Edit(edit)
+			edited, err := parser.ParseIncremental(next, tree)
+			if err != nil || edited.ParseStopReason() != gts.ParseStopAccepted {
+				t.Fatalf("parse after an edit: %v", err)
+			}
+			check("ParseIncremental", 1)
+			tree.Release()
+			edited.Release()
+			// A budget of the parser takes precedence, so the variable does not matter.
+			parser.SetMemoryBudgetBytes(1 << 30)
+			if tree, err = parser.Parse(tt.source); err != nil {
+				t.Fatal(err)
+			}
+			check("Parse with a budget of its own", 0)
+			tree.Release()
+		})
 	}
 }

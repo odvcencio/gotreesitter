@@ -43,10 +43,6 @@ func engLang(l *gts.Language) *engine.Language {
 	return engine.UnwrapHostLanguage(l)
 }
 
-func ResetParseEnvConfigCacheForTests() {
-	engine.ResetParseEnvConfigCacheForTests()
-}
-
 func SetParseMemoryBudgetFloorMBForTest(mb int) func() {
 	return engine.SetParseMemoryBudgetFloorMBForTest(mb)
 }
@@ -226,6 +222,10 @@ func CcoreTestViewsOn(on bool, shortcutOff ...bool) func() {
 
 func CcoreTestViewCounters() (int64, int64, map[string]int64) {
 	return engine.CcoreTestViewCounters()
+}
+
+func CountMemoryEnvReadsForTest() (reads func() (budget, ceiling int64), restore func()) {
+	return engine.CountMemoryEnvReadsForTest()
 }
 
 func CcoreTestCountNodes(on bool) (restore func()) { return engine.CcoreTestCountNodes(on) }
