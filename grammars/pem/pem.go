@@ -13,10 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "afaf4a55f8c21f3f93c467557e5e9ac97cbeb0c5841531eb3273bdac1ae0cbe7"
 
-func init() {
-	grammarruntime.RegisterPemSupport()
-	grammarruntime.RegisterBlob("pem", grammarblobs.Pem)
-}
+func init() { ; grammarruntime.RegisterBlob("pem", grammarblobs.Pem) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("pem.bin") }

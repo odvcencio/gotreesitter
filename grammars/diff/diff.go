@@ -13,10 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "f8113b8432846dfa3c73a24a905c59d18c6ab87d3856d6693a792bc643d63048"
 
-func init() {
-	grammarruntime.RegisterDiffSupport()
-	grammarruntime.RegisterBlob("diff", grammarblobs.Diff)
-}
+func init() { ; grammarruntime.RegisterBlob("diff", grammarblobs.Diff) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("diff.bin") }

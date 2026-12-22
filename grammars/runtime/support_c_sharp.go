@@ -10,7 +10,6 @@ var cSharpRuntimeOnce sync.Once
 func RegisterC_sharpSupport() {
 	cSharpRuntimeOnce.Do(func() {
 		registerCSharpScanner()
-		registerCSharpLexExact()
 		registerCSharpExternalLexStates()
 		RegisterExternalScanner("c_sharp", CSharpExternalScanner{})
 	})

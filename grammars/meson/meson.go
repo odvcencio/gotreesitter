@@ -13,10 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "2b0cb9226cfd5572896992d2947851b6ebb4b7e641a4a88eabcc38af1470a9ce"
 
-func init() {
-	grammarruntime.RegisterMesonSupport()
-	grammarruntime.RegisterBlob("meson", grammarblobs.Meson)
-}
+func init() { ; grammarruntime.RegisterBlob("meson", grammarblobs.Meson) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("meson.bin") }

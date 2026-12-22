@@ -13,10 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "fe18481ee128e7283ea6a7cb7f5e63984fb8bf37f7fb1230014698e7076b09c0"
 
-func init() {
-	grammarruntime.RegisterTwigSupport()
-	grammarruntime.RegisterBlob("twig", grammarblobs.Twig)
-}
+func init() { ; grammarruntime.RegisterBlob("twig", grammarblobs.Twig) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("twig.bin") }

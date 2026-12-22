@@ -10,7 +10,6 @@ var racketRuntimeOnce sync.Once
 func RegisterRacketSupport() {
 	racketRuntimeOnce.Do(func() {
 		registerRacketScanner()
-		registerRacketLexExact()
 		RegisterExternalScanner("racket", RacketExternalScanner{})
 	})
 }

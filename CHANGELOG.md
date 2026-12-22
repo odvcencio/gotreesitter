@@ -9,6 +9,14 @@ versioning.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **75 functions `Register<Name>Support` are gone from `grammars/runtime`**, such as `RegisterJsonSupport` and `RegisterZigSupport`. These grammars need only their table, so the functions registered nothing that a parse used. Delete the call; `LoadLanguage` works without it. Grammars with a scanner, such as Python, keep theirs.
+
+### Performance
+
+- Programs that import `grammars` start with less. They allocate 508 KiB in 1,960 allocations at start instead of 1,155 KiB in 4,125, keep 377 KiB instead of 879 KiB, and are 512 KB smaller. The WASM runtime is 629 KB smaller. Each grammar registered a record of its C lexer that no parse ever read; the records are gone.
+
 ## [1.0.0-rc.4] - 2026-12-22
 
 ### Highlights

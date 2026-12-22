@@ -13,10 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "f94607ee768df5bbdc9d32f324bb10c35d47b038ba9a80e4a860989c3a571018"
 
-func init() {
-	grammarruntime.RegisterAsmSupport()
-	grammarruntime.RegisterBlob("asm", grammarblobs.Asm)
-}
+func init() { ; grammarruntime.RegisterBlob("asm", grammarblobs.Asm) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("asm.bin") }

@@ -10,7 +10,6 @@ var djotRuntimeOnce sync.Once
 func RegisterDjotSupport() {
 	djotRuntimeOnce.Do(func() {
 		registerDjotScanner()
-		registerDjotLexExact()
 		RegisterExternalScanner("djot", DjotExternalScanner{})
 	})
 }

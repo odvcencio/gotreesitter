@@ -13,10 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "0ca7034acec793cba061f6412c12d877d87b71f63fd8ae876eea959496c8551a"
 
-func init() {
-	grammarruntime.RegisterSoliditySupport()
-	grammarruntime.RegisterBlob("solidity", grammarblobs.Solidity)
-}
+func init() { ; grammarruntime.RegisterBlob("solidity", grammarblobs.Solidity) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("solidity.bin") }

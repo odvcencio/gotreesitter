@@ -10,7 +10,6 @@ var markdownInlineRuntimeOnce sync.Once
 func RegisterMarkdown_inlineSupport() {
 	markdownInlineRuntimeOnce.Do(func() {
 		registerMarkdownInlineScanner()
-		registerMarkdownInlineLexExact()
 		RegisterExternalScanner("markdown_inline", MarkdownInlineExternalScanner{})
 	})
 }

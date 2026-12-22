@@ -13,10 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "b0de66fc1e6d49ece724080d188dba778c9a8530a375da2466e8067f107133d6"
 
-func init() {
-	grammarruntime.RegisterGroovySupport()
-	grammarruntime.RegisterBlob("groovy", grammarblobs.Groovy)
-}
+func init() { ; grammarruntime.RegisterBlob("groovy", grammarblobs.Groovy) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("groovy.bin") }

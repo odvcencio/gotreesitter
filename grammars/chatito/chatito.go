@@ -13,10 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "33656edc33f53e052fde228e38330afa500fcb688973dbd3edb88619fe7d002d"
 
-func init() {
-	grammarruntime.RegisterChatitoSupport()
-	grammarruntime.RegisterBlob("chatito", grammarblobs.Chatito)
-}
+func init() { ; grammarruntime.RegisterBlob("chatito", grammarblobs.Chatito) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("chatito.bin") }

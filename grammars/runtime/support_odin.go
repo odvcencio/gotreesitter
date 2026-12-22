@@ -10,7 +10,6 @@ var odinRuntimeOnce sync.Once
 func RegisterOdinSupport() {
 	odinRuntimeOnce.Do(func() {
 		registerOdinScanner()
-		registerOdinLexExact()
 		registerOdinExternalLexStates()
 		RegisterExternalScanner("odin", OdinExternalScanner{})
 	})

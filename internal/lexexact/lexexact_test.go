@@ -2,11 +2,9 @@ package lexexact
 
 import (
 	"crypto/sha256"
-	"errors"
 	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -338,13 +336,11 @@ func fullExample(t *testing.T) *Tables {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tab.BlobSHA256 = sha256.Sum256([]byte("blob"))
 	return tab
 }
 
-func TestRoundTrip(t *testing.T) {
+func TestExtractedTables(t *testing.T) {
 	tab := fullExample(t)
-	// The extractor must have filled the tables: known values of fullExample.
 	if want := []uint32{2, 1, 0, 4}; !reflect.DeepEqual(tab.Main.Accept, want) {
 		t.Fatalf("Accept = %v, want %v", tab.Main.Accept, want)
 	}
@@ -354,141 +350,6 @@ func TestRoundTrip(t *testing.T) {
 	if want := []uint32{7, 0, 0, 0}; !reflect.DeepEqual(tab.Main.OnInvalid, want) {
 		t.Fatalf("OnInvalid = %v, want %v", tab.Main.OnInvalid, want)
 	}
-	b, err := tab.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := Decode(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, tab) {
-		t.Errorf("round trip differs:\n got %+v\nwant %+v", got, tab)
-	}
-	if err := got.Validate(4, 0); err != nil {
-		t.Errorf("Validate: %v", err)
-	}
-	if err := got.Validate(5, 0); !errors.Is(err, ErrFormat) {
-		t.Errorf("Validate with a wrong state count: %v", err)
-	}
-	b2, _ := got.Encode()
-	if string(b) != string(b2) {
-		t.Error("encoding is not deterministic")
-	}
-}
-
-func TestRoundTripOwnRanges(t *testing.T) {
-	tab := &Tables{Version: Version}
-	tab.Main = Func{
-		Accept: []uint32{0, 3}, OnEOF: []uint32{2 << 1, 0}, OnInvalid: []uint32{0, 1<<1 | 1},
-		Trans: [][]Range{{{Lo: 0, Hi: 0x10FFFF, Target: 1, Skip: true}}, {{Lo: 'a', Hi: 'z', Target: 0}, {Lo: 0x100, Hi: 0x100, Target: 1}}},
-		Start: []uint32{0, 1, 0},
-	}
-	b, err := tab.Encode()
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := Decode(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, tab) {
-		t.Errorf("differs:\n got %+v\nwant %+v", got, tab)
-	}
-	if err := got.Validate(99, 0); err != nil {
-		t.Errorf("own ranges are exempt from the state-count check: %v", err)
-	}
-}
-
-func TestDecodeRejects(t *testing.T) {
-	ex := fullExample(t)
-	if ex.Main.OnEOF[0] == 0 || ex.Main.Accept[0] == 0 || ex.Main.OnInvalid[0] == 0 {
-		t.Fatalf("extraction returned zero tables: %+v", ex.Main)
-	}
-	good, _ := ex.Encode()
-	mut := func(f func(b []byte) []byte) []byte { return f(append([]byte(nil), good...)) }
-	hdr := len(Magic) + 1 + 64
-	cases := map[string][]byte{
-		"empty":         nil,
-		"bad magic":     mut(func(b []byte) []byte { b[0] = 'X'; return b }),
-		"bad version":   mut(func(b []byte) []byte { b[len(Magic)] = 2; return b }),
-		"truncated":     good[:len(good)-1],
-		"trailing byte": append(append([]byte(nil), good...), 0),
-		"huge count":    mut(func(b []byte) []byte { b[hdr] = 0xff; return append(b[:hdr+1], 0xff, 0xff, 0xff, 0x0f) }),
-		// state count 4; the first OnEOF entry is the 5th varint after it
-		"step code 1 in OnEOF":     append(append([]byte(nil), good[:hdr]...), 1, 0, 1, 0, 0, 0, 0),
-		"step code 1 in OnInvalid": append(append([]byte(nil), good[:hdr]...), 1, 0, 0, 1, 0, 0, 0),
-		"target outside":           mut(func(b []byte) []byte { b[hdr+1+4+0] = 0x7e; return b }),
-	}
-	for name, b := range cases {
-		if _, err := Decode(b); !errors.Is(err, ErrFormat) {
-			t.Errorf("%s: err = %v", name, err)
-		}
-	}
-	if _, err := Decode(good); err != nil {
-		t.Errorf("good record: %v", err)
-	}
-}
-
-func TestRegistry(t *testing.T) {
-	var k [32]byte
-	k[0] = 7
-	t.Cleanup(func() {
-		regMu.Lock()
-		delete(reg, k)
-		regMu.Unlock()
-	})
-	if _, ok := Lookup(k); ok {
-		t.Fatal("unexpected record")
-	}
-	Register(k, []byte("abc"))
-	if b, ok := Lookup(k); !ok || string(b) != "abc" {
-		t.Errorf("Lookup = %q %v", b, ok)
-	}
-	defer func() {
-		if recover() == nil {
-			t.Error("second Register did not panic")
-		}
-	}()
-	Register(k, []byte("def"))
-}
-
-func TestRegistryOwnsRecords(t *testing.T) {
-	k := sha256.Sum256([]byte("lexexact registry ownership test"))
-	t.Cleanup(func() {
-		regMu.Lock()
-		delete(reg, k)
-		regMu.Unlock()
-	})
-	input := []byte("record")
-	Register(k, input)
-	input[0] = 'X'
-	first, ok := Lookup(k)
-	if !ok || string(first) != "record" {
-		t.Errorf("input mutation changed record: %q, present=%t", first, ok)
-	}
-	if len(first) == 0 {
-		t.Fatal("missing record bytes")
-	}
-	first[1] = 'X'
-	second, ok := Lookup(k)
-	if !ok || string(second) != "record" {
-		t.Errorf("lookup mutation changed record: %q, present=%t", second, ok)
-	}
-
-	// Callers may modify their own lookup results concurrently.
-	var wg sync.WaitGroup
-	for i := 0; i < 4; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for j := 0; j < 100; j++ {
-				b, _ := Lookup(k)
-				b[0] = 'Y'
-			}
-		}()
-	}
-	wg.Wait()
 }
 
 func TestCheckTransitions(t *testing.T) {

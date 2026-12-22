@@ -13,10 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "16bf0c31416b920e8dee88071ba28c01cbf4fa68758f20a1f66064e2073301cf"
 
-func init() {
-	grammarruntime.RegisterFidlSupport()
-	grammarruntime.RegisterBlob("fidl", grammarblobs.Fidl)
-}
+func init() { ; grammarruntime.RegisterBlob("fidl", grammarblobs.Fidl) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("fidl.bin") }

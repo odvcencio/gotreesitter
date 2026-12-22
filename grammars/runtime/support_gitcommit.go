@@ -10,7 +10,6 @@ var gitcommitRuntimeOnce sync.Once
 func RegisterGitcommitSupport() {
 	gitcommitRuntimeOnce.Do(func() {
 		registerGitcommitScanner()
-		registerGitcommitLexExact()
 		registerGitcommitExternalLexStates()
 		RegisterExternalScanner("gitcommit", GitcommitExternalScanner{})
 	})

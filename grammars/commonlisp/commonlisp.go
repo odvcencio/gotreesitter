@@ -13,10 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "aae9ac12832f80bfa1d6a0be408d3482494b36d2c73c695ef4d9c1972b5a46e5"
 
-func init() {
-	grammarruntime.RegisterCommonlispSupport()
-	grammarruntime.RegisterBlob("commonlisp", grammarblobs.Commonlisp)
-}
+func init() { ; grammarruntime.RegisterBlob("commonlisp", grammarblobs.Commonlisp) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("commonlisp.bin") }

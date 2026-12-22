@@ -10,7 +10,6 @@ var agdaRuntimeOnce sync.Once
 func RegisterAgdaSupport() {
 	agdaRuntimeOnce.Do(func() {
 		registerAgdaScanner()
-		registerAgdaLexExact()
 		RegisterExternalScanner("agda", AgdaExternalScanner{})
 	})
 }

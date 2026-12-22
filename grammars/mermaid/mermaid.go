@@ -13,10 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "a0fd20be110cd823bc02dce84c06c54cdf8107810b8fad4d0ba75932073e904f"
 
-func init() {
-	grammarruntime.RegisterMermaidSupport()
-	grammarruntime.RegisterBlob("mermaid", grammarblobs.Mermaid)
-}
+func init() { ; grammarruntime.RegisterBlob("mermaid", grammarblobs.Mermaid) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("mermaid.bin") }

@@ -13,10 +13,7 @@ import (
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "5ea73da96dba4306904bcb5bd2cc59f29102319cc8c581699cfe72f323ed42e7"
 
-func init() {
-	grammarruntime.RegisterSsh_configSupport()
-	grammarruntime.RegisterBlob("ssh_config", grammarblobs.Ssh_config)
-}
+func init() { ; grammarruntime.RegisterBlob("ssh_config", grammarblobs.Ssh_config) }
 
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language("ssh_config.bin") }

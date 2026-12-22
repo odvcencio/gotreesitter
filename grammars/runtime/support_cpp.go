@@ -10,7 +10,6 @@ var cppRuntimeOnce sync.Once
 func RegisterCppSupport() {
 	cppRuntimeOnce.Do(func() {
 		registerCppScanner()
-		registerCppLexExact()
 		registerCppExternalLexStates()
 		registerBuiltinTokenSourceFactory("cpp", NewCTokenSourceOrEOF)
 		RegisterExternalScanner("cpp", CppExternalScanner{})

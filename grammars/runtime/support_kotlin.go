@@ -10,7 +10,6 @@ var kotlinRuntimeOnce sync.Once
 func RegisterKotlinSupport() {
 	kotlinRuntimeOnce.Do(func() {
 		registerKotlinScanner()
-		registerKotlinLexExact()
 		registerKotlinExternalLexStates()
 		RegisterExternalScanner("kotlin", KotlinExternalScanner{})
 	})

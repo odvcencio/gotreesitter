@@ -10,7 +10,6 @@ var markdownRuntimeOnce sync.Once
 func RegisterMarkdownSupport() {
 	markdownRuntimeOnce.Do(func() {
 		registerMarkdownScanner()
-		registerMarkdownLexExact()
 		RegisterExternalScanner("markdown", MarkdownExternalScanner{})
 	})
 }

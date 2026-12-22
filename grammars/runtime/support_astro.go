@@ -10,7 +10,6 @@ var astroRuntimeOnce sync.Once
 func RegisterAstroSupport() {
 	astroRuntimeOnce.Do(func() {
 		registerAstroScanner()
-		registerAstroLexExact()
 		registerAstroExternalLexStates()
 		RegisterExternalScanner("astro", AstroExternalScanner{})
 	})

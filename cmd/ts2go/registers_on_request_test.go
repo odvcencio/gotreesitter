@@ -5,13 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/odvcencio/gotreesitter/internal/lexexact"
 )
 
 // TestGeneratedTablesRegisterOnRequest checks every generated runtime table
-// kind (external lex states, exact lexer, and reserved words): all grammars
-// register from register<Name><Table>, which Register<Name>Support calls, and
+// kind (external lex states and reserved words): all grammars register from
+// register<Name><Table>, which Register<Name>Support calls, and
 // never from init.
 func TestGeneratedTablesRegisterOnRequest(t *testing.T) {
 	externalLexStates := func(name string) string {
@@ -24,9 +22,6 @@ func TestGeneratedTablesRegisterOnRequest(t *testing.T) {
 			t.Fatal(err)
 		}
 		return string(data)
-	}
-	lexExact := func(name string) string {
-		return generateLexExactGo(safeFileBase(name), name, &lexexact.Tables{Version: 1})
 	}
 	reservedWords := func(name string) string {
 		dir := t.TempDir()
@@ -48,9 +43,6 @@ func TestGeneratedTablesRegisterOnRequest(t *testing.T) {
 		{"json", externalLexStates("json"), "func registerJsonExternalLexStates() {\n\tRegisterExternalLexStates("},
 		{"caddy", externalLexStates("caddy"), "func registerCaddyExternalLexStates() {\n\tRegisterExternalLexStates("},
 		{"c_sharp", externalLexStates("c_sharp"), "func registerCSharpExternalLexStates() {\n\tRegisterExternalLexStates("},
-		{"json", lexExact("json"), "func registerJsonLexExact() {\n\tlexexact.Register("},
-		{"nim", lexExact("nim"), "func registerNimLexExact() {\n\tlexexact.Register("},
-		{"c_sharp", lexExact("c_sharp"), "func registerCSharpLexExact() {\n\tlexexact.Register("},
 		{"python", reservedWords("python"), "func registerPythonReservedWords() {\n\tRegisterReservedWords("},
 	} {
 		if !strings.Contains(tc.code, tc.want) {

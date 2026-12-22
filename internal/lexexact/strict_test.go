@@ -13,21 +13,18 @@ import (
 // A step code of 1 decodes to target -1 and is refused in either step table.
 func TestStepCodeWithNegativeTargetIsRefused(t *testing.T) {
 	for _, tab := range []*Tables{
-		{Version: Version, Main: Func{Accept: []uint32{0}, OnEOF: []uint32{1}, OnInvalid: []uint32{0}}},
-		{Version: Version, Main: Func{Accept: []uint32{0}, OnEOF: []uint32{0}, OnInvalid: []uint32{1}}},
+		{Main: Func{Accept: []uint32{0}, OnEOF: []uint32{1}, OnInvalid: []uint32{0}}},
+		{Main: Func{Accept: []uint32{0}, OnEOF: []uint32{0}, OnInvalid: []uint32{1}}},
 	} {
-		if err := tab.Validate(1, 0); !errors.Is(err, ErrFormat) {
-			t.Errorf("Validate: %v", err)
-		}
-		if _, err := tab.Encode(); !errors.Is(err, ErrFormat) {
-			t.Errorf("Encode: %v", err)
+		if err := tab.validate(); !errors.Is(err, ErrFormat) {
+			t.Errorf("validate: %v", err)
 		}
 	}
 }
 
-// Validate, Encode and Decode share one validation; bounds are compared as uint64.
-func TestSharedValidation(t *testing.T) {
-	own := func(f Func) *Tables { return &Tables{Version: Version, Main: f} }
+// Bounds are compared as uint64.
+func TestValidation(t *testing.T) {
+	own := func(f Func) *Tables { return &Tables{Main: f} }
 	base := func() Func {
 		return Func{Accept: []uint32{0}, OnEOF: []uint32{0}, OnInvalid: []uint32{0},
 			Trans: [][]Range{{{Lo: 0, Hi: 5, Target: 0}}}, Start: []uint32{0}}
@@ -49,15 +46,12 @@ func TestSharedValidation(t *testing.T) {
 	f.Trans = [][]Range{{{Lo: 0, Hi: 0x110000, Target: 0}}}
 	bad["range above U+10FFFF"] = own(f)
 	bad["end-of-input self cycle"] = own(Func{Accept: []uint32{0}, OnEOF: []uint32{2}, OnInvalid: []uint32{0}})
-	if err := own(base()).Validate(1, 0); err != nil {
+	if err := own(base()).validate(); err != nil {
 		t.Fatalf("good own table: %v", err)
 	}
 	for name, tab := range bad {
-		if err := tab.Validate(1, 0); !errors.Is(err, ErrFormat) {
-			t.Errorf("%s: Validate = %v", name, err)
-		}
-		if _, err := tab.Encode(); !errors.Is(err, ErrFormat) {
-			t.Errorf("%s: Encode = %v", name, err)
+		if err := tab.validate(); !errors.Is(err, ErrFormat) {
+			t.Errorf("%s: validate = %v", name, err)
 		}
 	}
 }
@@ -103,26 +97,6 @@ func TestMapOnlyFunctionWithoutStateZero(t *testing.T) {
 	}
 	if _, err := parseInc(cfile("", "case 1:\n ADVANCE_MAP('a', 2);\n END_STATE();"), StandardHeader); err == nil {
 		t.Error("a map target without a case was accepted")
-	}
-}
-
-// The checked build compares the blob transitions with the C text.
-func TestBuildChecksBlobTransitions(t *testing.T) {
-	c := cfile("", "case 0:\n if (lookahead == 'a') ADVANCE(1);\n END_STATE();\n case 1:\n END_STATE();")
-	src := mustParse(t, c, StandardHeader)
-	good := [][]Transition{{{Lo: 'a', Hi: 'a', Next: 1}}, nil}
-	if _, err := Build(src, c, good, nil); err != nil {
-		t.Fatalf("matching blob: %v", err)
-	}
-	omit := [][]Transition{nil, nil}
-	if _, err := Build(src, c, omit, nil); err == nil || !strings.Contains(err.Error(), "blob differs") {
-		t.Errorf("blob without 'a': err = %v", err)
-	}
-	if _, err := Build(src, c, good, [][]Transition{nil}); err == nil {
-		t.Error("keyword states without a keyword function accepted")
-	}
-	if _, err := BuildUnchecked(src, c); err != nil {
-		t.Errorf("BuildUnchecked: %v", err)
 	}
 }
 
@@ -178,7 +152,7 @@ func TestEmitCRoundTrip(t *testing.T) {
 
 func ownExample(t *testing.T) *Tables {
 	t.Helper()
-	return &Tables{Version: Version,
+	return &Tables{
 		Main: Func{
 			Accept: []uint32{0, 3, 1}, OnEOF: []uint32{2 << 1, 0, 0}, OnInvalid: []uint32{0, 1<<1 | 1, 0},
 			Trans: [][]Range{
@@ -201,7 +175,7 @@ func TestEmitCCompiles(t *testing.T) {
 		t.Skip("no C compiler")
 	}
 	fixtures := emitFixtures(t)
-	fixtures["end token only"] = &Tables{Version: Version, Main: Func{Accept: []uint32{1}, OnEOF: []uint32{0}, OnInvalid: []uint32{0}}}
+	fixtures["end token only"] = &Tables{Main: Func{Accept: []uint32{1}, OnEOF: []uint32{0}, OnInvalid: []uint32{0}}}
 	for name, rec := range fixtures {
 		compileEmitted(t, cc, name, rec)
 	}
@@ -232,36 +206,6 @@ func compileEmitted(t *testing.T, cc, name string, rec *Tables) {
 	t.Logf("%s: %s: ok", name, strings.Join(cmd.Args[:4], " ")+" lex.c")
 }
 
-// json's committed record, when the tree has it, round-trips through C and compiles.
-func TestEmitCJsonRecord(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "grammars", "runtime", "lex_exact", "json.lexx"))
-	if err != nil {
-		t.Skip("no committed json record in this tree")
-	}
-	rec, err := Decode(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, h, err := EmitC(rec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	src, err := parseInc(c, h)
-	if err != nil {
-		t.Fatal(err)
-	}
-	back, err := BuildUnchecked(src, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(back.Main, rec.Main) || !reflect.DeepEqual(back.Keyword, rec.Keyword) {
-		t.Error("json record does not round-trip through C")
-	}
-	if cc, err := exec.LookPath("cc"); err == nil {
-		compileEmitted(t, cc, "json", rec)
-	}
-}
-
 // The limits of the representable domain round-trip; one past them is refused.
 func TestEmitCDomainLimits(t *testing.T) {
 	zero := func(n int) Func {
@@ -275,11 +219,11 @@ func TestEmitCDomainLimits(t *testing.T) {
 	own.Trans[65535] = []Range{{Lo: 1, Hi: 2, Target: 65535}}
 	own.Start = []uint32{65535}
 	for name, rec := range map[string]*Tables{
-		"65536 states, symbol 65535": {Version: Version, Main: atLimit},
-		"65536 own states":           {Version: Version, Main: own},
+		"65536 states, symbol 65535": {Main: atLimit},
+		"65536 own states":           {Main: own},
 	} {
-		if err := rec.Validate(65536, 0); err != nil {
-			t.Fatalf("%s: Validate: %v", name, err)
+		if err := rec.validate(); err != nil {
+			t.Fatalf("%s: validate: %v", name, err)
 		}
 		c, h, err := EmitC(rec)
 		if err != nil {
@@ -298,17 +242,11 @@ func TestEmitCDomainLimits(t *testing.T) {
 		}
 	}
 	over := map[string]*Tables{
-		"accept code 65537": {Version: Version, Main: Func{Accept: []uint32{65537}, OnEOF: []uint32{0}, OnInvalid: []uint32{0}}},
-		"65537 states":      {Version: Version, Main: zero(65537)},
-		"keyword 65537":     {Version: Version, Main: zero(1), Keyword: zero(65537)},
+		"accept code 65537": {Main: Func{Accept: []uint32{65537}, OnEOF: []uint32{0}, OnInvalid: []uint32{0}}},
+		"65537 states":      {Main: zero(65537)},
+		"keyword 65537":     {Main: zero(1), Keyword: zero(65537)},
 	}
 	for name, rec := range over {
-		if err := rec.Validate(len(rec.Main.Accept), len(rec.Keyword.Accept)); !errors.Is(err, ErrFormat) {
-			t.Errorf("%s: Validate = %v", name, err)
-		}
-		if _, err := rec.Encode(); !errors.Is(err, ErrFormat) {
-			t.Errorf("%s: Encode = %v", name, err)
-		}
 		if _, _, err := EmitC(rec); !errors.Is(err, ErrFormat) {
 			t.Errorf("%s: EmitC = %v", name, err)
 		}

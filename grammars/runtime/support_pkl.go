@@ -10,7 +10,6 @@ var pklRuntimeOnce sync.Once
 func RegisterPklSupport() {
 	pklRuntimeOnce.Do(func() {
 		registerPklScanner()
-		registerPklLexExact()
 		registerPklExternalLexStates()
 		registerPklReservedWords()
 		RegisterExternalScanner("pkl", PklExternalScanner{})
