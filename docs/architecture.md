@@ -54,9 +54,10 @@ incremental reuse and included ranges (`Fresh`, `Recover`, `Incr`, `Ranges`),
 118/118 external scanners are certified (`Scanner`), and all 206 also carry
 `ErrReuse` for incremental reuse through syntax errors. Whenever reuse is
 unproven — such as uncertified custom or modified grammars, unregistered
-external scanners, caller `TokenSource` streams, explicit `ParseWorkLimits`,
-or UTF-16 old trees — the parser fails closed to a fresh parse on `internal/ccore`. When no edit occurred,
-`ParseIncremental` returns the existing tree handle with zero allocations.
+external scanners, caller `TokenSource` streams, or explicit
+`ParseWorkLimits` — the parser fails closed to a fresh parse on `internal/ccore`.
+When no edit occurred, `ParseIncremental` returns the existing tree handle with zero
+allocations.
 `Tree.Edit` still goes along the child lists on the path to the change, so
 incremental parsing is not an absolute `O(edit)` guarantee.
 

@@ -193,11 +193,8 @@ func TestExecuteQueryJSONCapsWorkAndReportsTruncation(t *testing.T) {
 }
 
 // The bridge parses fresh and then incrementally over UTF-16, and the incremental
-// tree must equal a fresh parse of the edited source. Every tree from a UTF-16
-// entry point is marked InputEncodingUTF16, and the core declines incremental
-// service for such old trees (old_encoding fallback), so the edited parse below is
-// served fresh today. The test pins that exact route; a follow-up core change
-// serving UTF-16 old trees incrementally must flip it to incremental.
+// tree must equal a fresh parse of the edited source. The initial parse is served
+// fresh and the edited parse is served incrementally.
 func TestRuntimeLanguageIncrementalUTF16MatchesFresh(t *testing.T) {
 	entry := grammars.DetectLanguageByName("c")
 	if entry == nil {
@@ -225,7 +222,6 @@ func TestRuntimeLanguageIncrementalUTF16MatchesFresh(t *testing.T) {
 		t.Fatalf("apply UTF-16 edit: changed=%v edit=%+v", changed, edit)
 	}
 	counts1 := snapshotBridgeCoreCounts()
-	fallbacksBefore := bind.IncrFallbacks()
 	newTree, err := loaded.parseUTF16Units(parser, newSource, oldTree)
 	if err != nil {
 		t.Fatalf("incremental parse: %v", err)
@@ -235,43 +231,19 @@ func TestRuntimeLanguageIncrementalUTF16MatchesFresh(t *testing.T) {
 	}
 	defer newTree.Release()
 	counts2 := snapshotBridgeCoreCounts()
-	fallbacksAfter := bind.IncrFallbacks()
 	if newTree.RootNode() == nil || newTree.RootNode().HasError() {
 		t.Fatalf("incremental parse returned invalid tree: %v", newTree.RootNode())
 	}
-	// The initial parse must increase the fresh total alone. The edited
-	// parse is served fresh alone today: the core declines UTF-16 old
-	// trees with the old_encoding fallback (see the test comment), so pin
-	// fresh alone with exactly one old_encoding fallback and no other
-	// movement. The engine follow-up serving UTF-16 old trees
-	// incrementally flips this to incremental alone.
+	// The initial parse must increase the fresh total alone, the edited parse the
+	// incremental total alone.
 	if verdict := bridgeCounterVerdict(counts0, counts1); verdict != "fresh" {
 		t.Fatalf("core verdict for initial parse = %q (%+v -> %+v), want fresh alone", verdict, counts0, counts1)
 	}
 	if problem := initialFreshDeltaProblem(counts0, counts1); problem != "" {
 		t.Fatalf("%s (%+v -> %+v)", problem, counts0, counts1)
 	}
-	if verdict := bridgeCounterVerdict(counts1, counts2); verdict != "fresh" {
-		t.Fatalf("core verdict for edited parse = %q (%+v -> %+v), want fresh alone (engine follow-up: serve UTF-16 old trees incrementally); core incr fallbacks=%v -> %v", verdict, counts1, counts2, fallbacksBefore, fallbacksAfter)
-	}
-	if delta := counts2.Fresh - counts1.Fresh; delta != 1 {
-		t.Fatalf("edited parse fresh delta = %d, want exactly 1 (engine follow-up: serve UTF-16 old trees incrementally); core incr fallbacks=%v -> %v", delta, fallbacksBefore, fallbacksAfter)
-	}
-	if got := fallbacksAfter["old_encoding"] - fallbacksBefore["old_encoding"]; got != 1 {
-		t.Fatalf("edited parse old_encoding fallback delta = %d, want exactly 1 (engine follow-up: serve UTF-16 old trees incrementally); core incr fallbacks=%v -> %v", got, fallbacksBefore, fallbacksAfter)
-	}
-	for reason, after := range fallbacksAfter {
-		if reason == "old_encoding" {
-			continue
-		}
-		if after != fallbacksBefore[reason] {
-			t.Fatalf("edited parse fallback %q delta = %d, want 0 (engine follow-up: serve UTF-16 old trees incrementally); core incr fallbacks=%v -> %v", reason, after-fallbacksBefore[reason], fallbacksBefore, fallbacksAfter)
-		}
-	}
-	for reason, before := range fallbacksBefore {
-		if _, ok := fallbacksAfter[reason]; !ok && before != 0 {
-			t.Fatalf("edited parse fallback %q disappeared (%d -> 0), want no change other than old_encoding (engine follow-up: serve UTF-16 old trees incrementally); core incr fallbacks=%v -> %v", reason, before, fallbacksBefore, fallbacksAfter)
-		}
+	if verdict := bridgeCounterVerdict(counts1, counts2); verdict != "incremental" || counts2.Incremental-counts1.Incremental != 1 {
+		t.Fatalf("core verdict for edited parse = %q (%+v -> %+v), want one incremental parse; core incr fallbacks=%v", verdict, counts1, counts2, bind.IncrFallbacks())
 	}
 	fresh, err := loaded.parseUTF16Units(newParser(), newSource, nil)
 	if err != nil {

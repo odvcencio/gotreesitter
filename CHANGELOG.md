@@ -30,6 +30,7 @@ versioning.
 - Queries on different trees no longer slow each other down through a shared counter. With eight goroutines that each run a highlight query on a tree of their own, a query takes 12 to 25% less time (two runs, under different load).
 - A parse reads the memory-budget variable and the process-heap ceiling of the environment once each. It made 6 to 11 such reads, each behind a lock that all parses of the process share. With eight goroutines, an edit of a small JSON file takes about 10% less time; a single goroutine gains nothing measurable on files of 10 KB and more.
 - The WASM runtime returns the results of `open`, `update`, `query`, `queryDocument` and `highlight` much faster. They cross to JavaScript as one JSON string; before, Go set each property with a call of its own. An `update` takes 0.20 to 0.30 times as long as before on seven files of 20 to 145 KB (median 0.23, in Node 26): 51 ms instead of 226 ms for a Go file of 140 KB with 11,119 highlights. The results are the same.
+- `ParseIncrementalUTF16` and its variants reuse the old tree. Before, they parsed the whole text again. The WASM runtime does this at every keystroke. One edit with its reparse takes 0.10 to 0.37 times as long as before on the ten files measured (11 to 145 KB, median 0.22).
 
 ### Fixed
 
