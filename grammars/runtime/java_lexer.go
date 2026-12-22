@@ -5,10 +5,10 @@ package grammarruntime
 import (
 	"bytes"
 	"fmt"
-	"sync"
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/coresource"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // JavaTokenSource is a lexer bridge for tree-sitter-java.
@@ -56,7 +56,7 @@ type javaLexerTables struct {
 	maxLiteralLen  int
 }
 
-var javaLexerTablesCache sync.Map // map[*gotreesitter.Language]*javaLexerTables
+type javaLexerTablesKey struct{}
 
 // NewJavaTokenSource creates a token source for Java source text.
 func NewJavaTokenSource(src []byte, lang *gotreesitter.Language) (*JavaTokenSource, error) {
@@ -321,7 +321,7 @@ func (ts *JavaTokenSource) resumePendingAt(target int) (gotreesitter.Token, bool
 }
 
 func (ts *JavaTokenSource) buildSymbolTables() {
-	if cached, ok := javaLexerTablesCache.Load(ts.lang); ok {
+	if cached, ok := engine.LanguageCacheLoad(ts.lang, javaLexerTablesKey{}); ok {
 		ts.applyLexerTables(cached.(*javaLexerTables))
 		return
 	}
@@ -378,7 +378,7 @@ func (ts *JavaTokenSource) buildSymbolTables() {
 		literalSymbols: literalSymbols,
 		maxLiteralLen:  maxLiteralLen,
 	}
-	if actual, loaded := javaLexerTablesCache.LoadOrStore(ts.lang, tables); loaded {
+	if actual, loaded := engine.LanguageCacheLoadOrStore(ts.lang, javaLexerTablesKey{}, tables); loaded {
 		ts.applyLexerTables(actual.(*javaLexerTables))
 		return
 	}

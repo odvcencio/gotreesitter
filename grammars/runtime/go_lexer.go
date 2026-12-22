@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"go/scanner"
 	"go/token"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // GoTokenSource bridges Go's standard library scanner to tree-sitter's
@@ -96,7 +96,7 @@ type goLexerTables struct {
 	keywordIotaSymbol                 gotreesitter.Symbol
 }
 
-var goLexerTablesCache sync.Map // map[*gotreesitter.Language]*goLexerTables
+type goLexerTablesKey struct{}
 
 const goTokenTableSize = 256
 
@@ -698,7 +698,7 @@ func (ts *GoTokenSource) buildMaps() error {
 	if ts.lang == nil {
 		return fmt.Errorf("go lexer: language is nil")
 	}
-	if cached, ok := goLexerTablesCache.Load(ts.lang); ok {
+	if cached, ok := engine.LanguageCacheLoad(ts.lang, goLexerTablesKey{}); ok {
 		ts.applyLexerTables(cached.(*goLexerTables))
 		return nil
 	}
@@ -943,7 +943,7 @@ func (ts *GoTokenSource) buildMaps() error {
 		keywordIotaSymbol:                 ts.keywordIotaSymbol,
 	}
 
-	if actual, loaded := goLexerTablesCache.LoadOrStore(ts.lang, tables); loaded {
+	if actual, loaded := engine.LanguageCacheLoadOrStore(ts.lang, goLexerTablesKey{}, tables); loaded {
 		ts.applyLexerTables(actual.(*goLexerTables))
 	}
 	return nil
