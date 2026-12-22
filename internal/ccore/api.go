@@ -282,7 +282,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 		p.notes.was = nil
 	}
 	// The notes of a tree need those of every node that it takes from an old tree.
-	p.notes.on = p.local.allowed && p.includedRanges == nil && p.streamProv == nil && len(src) < 1<<31 && (reuseRoot == 0 || p.notes.was != nil)
+	p.notes.on = p.local.allowed && p.includedRanges == nil && p.streamProv == nil && len(src) <= 1<<31-1 && (reuseRoot == 0 || p.notes.was != nil)
 	if !p.notes.on {
 		p.notes.was = nil
 	}
