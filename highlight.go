@@ -100,6 +100,23 @@ func (h *Highlighter) HighlightIncrementalUTF16Bytes(source []byte, oldTree *Tre
 	return sliceCast[engine.UTF16HighlightRange, UTF16HighlightRange](r0), (*Tree)(unsafe.Pointer(r1)), wrapEngineError(r2)
 }
 
+// HighlightTreeRange highlights the bytes from startByte up to endByte of a tree that is
+// already parsed, for example the lines that an editor shows. It returns what Highlight
+// returns for the whole source, cut at both ends of the range. The query goes only
+// through the nodes that touch the range, and only the injected documents that touch it
+// are parsed.
+func (h *Highlighter) HighlightTreeRange(tree *Tree, startByte uint32, endByte uint32) []HighlightRange {
+	r0 := (*engine.Highlighter)(unsafe.Pointer(h)).HighlightTreeRange((*engine.Tree)(unsafe.Pointer(tree)), startByte, endByte)
+	return sliceCast[engine.HighlightRange, HighlightRange](r0)
+}
+
+// HighlightTreeRangeUTF16 is like HighlightTreeRange for a UTF-16 tree and a range in
+// code units. A range that ends inside a surrogate pair includes the pair.
+func (h *Highlighter) HighlightTreeRangeUTF16(tree *Tree, startCodeUnit uint32, endCodeUnit uint32) []UTF16HighlightRange {
+	r0 := (*engine.Highlighter)(unsafe.Pointer(h)).HighlightTreeRangeUTF16((*engine.Tree)(unsafe.Pointer(tree)), startCodeUnit, endCodeUnit)
+	return sliceCast[engine.UTF16HighlightRange, UTF16HighlightRange](r0)
+}
+
 // HighlightTreeUTF16 executes the highlighter query against an already parsed
 // UTF-16 tree. It lets editor runtimes share one persistent parse tree across
 // syntax highlighting, tags, and ad-hoc queries.
