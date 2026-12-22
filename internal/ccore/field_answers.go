@@ -50,7 +50,7 @@ func (r NodeReader) FieldAnswers(parent Node, fields []uint16, maxWork int, edge
 		inherited, cursor uint16
 	}
 	var stack [64]frame
-	stack[0] = frame{it: r.iterate(parent)}
+	stack[0] = frame{it: r.iterate(parent, 0)}
 	depth, used, out := 1, 0, 0
 	for depth > 0 {
 		top := &stack[depth-1]
@@ -109,7 +109,7 @@ func (r NodeReader) FieldAnswers(parent Node, fields []uint16, maxWork int, edge
 		if depth == len(stack) || !validProduction(child.H) {
 			return nil, nil, nil, false
 		}
-		stack[depth] = frame{it: r.iterate(child), inherited: inherited, cursor: cursor}
+		stack[depth] = frame{it: r.iterate(child, 0), inherited: inherited, cursor: cursor}
 		depth++
 	}
 	if out != len(edges) {

@@ -924,6 +924,7 @@ func arithmeticCoreView(t *testing.T, src string) *Tree {
 	return tree
 }
 
+// TestCcoreViewsSharedSlot: a record that is at two places of a tree has a Node for each.
 func TestCcoreViewsSharedSlot(t *testing.T) {
 	tree := arithmeticCoreView(t, "1+2")
 	defer tree.Release()
@@ -935,27 +936,58 @@ func TestCcoreViewsSharedSlot(t *testing.T) {
 	if !ok {
 		t.Fatal("missing child")
 	}
-	// Two parents with the same record, as a shared subtree gives.
-	parent1 := o.intern(child, tree.root)
-	parent2 := &Node{owner: o, parent: tree.root, val: parent1.val}
-	leaf, ok := o.rd.Child(child, 0)
-	if !ok {
-		t.Fatal("missing grandchild")
+	first := o.nodeOf(&child, 0)
+	child.Index++
+	second := o.nodeOf(&child, first.val.Index)
+	if first == second || first.Parent() != tree.root || second.Parent() != first || first.val.H != second.val.H {
+		t.Fatal("a record at two places does not have a Node with its own parent for each")
 	}
-	first := o.intern(leaf, parent1)
-	second := o.intern(leaf, parent2)
-	if first == second || first.parent != parent1 || second.parent != parent2 || o.intern(leaf, parent2) != second {
-		t.Fatal("a shared record did not get a stable node for each parent")
+	if o.nodeOf(&child, first.val.Index) != second || o.nodeAt(first.val.Index) != first {
+		t.Fatal("a place got another Node the second time")
 	}
-	// The same record again at another place under one parent.
-	child.Ordinal++
-	third := o.intern(child, tree.root)
-	if third == nil || third == parent1 || third.parent != tree.root || third.val.Ordinal != child.Ordinal || o.intern(child, tree.root) != third {
-		t.Fatal("a repeated record under one parent did not keep its place")
+	for _, index := range []uint32{o.rd.S.VisibleDescendants(tree.root.val.H) + 1, 1 << 20, 1<<32 - 1} {
+		if n := o.nodeFor(index); n != nil {
+			t.Fatalf("there is a node with the index %d behind the last one: %v", index, n)
+		}
 	}
-	child.Ordinal = uint32(o.rd.ChildCount(*tree.root.core()))
-	if n := o.intern(child, tree.root); n != nil {
-		t.Fatalf("a place that the parent does not have gave a node: %v", n)
+}
+
+// TestBlockListPlaces: a value keeps its address and its place while the list grows, and no
+// place is given out twice. A run that is longer than a block has a block for itself.
+func TestBlockListPlaces(t *testing.T) {
+	type run struct {
+		values []int
+		place  uint32
+	}
+	var l blockList[int]
+	var runs []run
+	for i := 0; i < 2000; i++ {
+		n := 1 + i%7
+		if i%500 == 499 {
+			n = 1500
+		}
+		values, place := l.take(n, maxKidBlock)
+		if len(values) != n || cap(values) != n || place == 0 {
+			t.Fatalf("run %d: %d values with room for %d at place %d, want %d", i, len(values), cap(values), place, n)
+		}
+		for j := range values {
+			if values[j] != 0 {
+				t.Fatalf("run %d: value %d was given out before, to run %d", i, j, values[j]-1)
+			}
+			values[j] = i + 1
+		}
+		runs = append(runs, run{values, place})
+	}
+	for i, r := range runs {
+		got := l.run(r.place)
+		if l.at(r.place) != &r.values[0] || len(got) < len(r.values) || &got[len(r.values)-1] != &r.values[len(r.values)-1] {
+			t.Fatalf("run %d is no longer at place %d", i, r.place)
+		}
+		for j, v := range r.values {
+			if v != i+1 {
+				t.Fatalf("run %d: value %d belongs to run %d", i, j, v-1)
+			}
+		}
 	}
 }
 

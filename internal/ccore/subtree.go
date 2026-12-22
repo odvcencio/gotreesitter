@@ -338,6 +338,9 @@ func (p *Store) Children(h Handle) []Handle {
 }
 func (p *Store) ErrorCost(h Handle) uint32 { return p.errorCost(h) }
 
+// VisibleDescendants is how many visible nodes are below h.
+func (p *Store) VisibleDescendants(h Handle) uint32 { return p.visibleDescendants(h) }
+
 // VisibleChildCount is C ts_subtree_visible_child_count (C/subtree.h:323): the
 // visible children of h, with hidden children counted through. It is 0 for a leaf:
 // a leaf with scanner state stores other data in the field (C reads it only when

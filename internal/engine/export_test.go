@@ -269,7 +269,7 @@ func CcoreTestFieldLookupVsReaders(t *Tree, lang *Language) (nodes, lookups int,
 func TreeExtraHandles(t *Tree) int { return int(t.extraHandles) }
 
 // NodeOutOfDate reports whether an edit left n to be brought up to date when it is read.
-func NodeOutOfDate(n *Node) bool { return atomic.LoadUint32(&n.val.Tag) != n.owner.nodeEdits }
+func NodeOutOfDate(n *Node) bool { return atomic.LoadUint32(&n.edits) != n.owner.nodeEdits }
 
 func CcoreTestWrapScanner(sc ExternalScanner, wrap func(inner ExternalScanner) ExternalScanner) ExternalScanner {
 	if a, ok := sc.(*externalScannerOrderAdapter); ok {
@@ -452,7 +452,7 @@ func CcoreTestViewHeaders(t *Tree) (int64, bool) {
 	if o == nil || !o.isLiveCore() {
 		return 0, false
 	}
-	return o.made.Load(), true
+	return 1 + int64(CcoreTestViewTable(t)), true
 }
 
 // HighlighterTestTree runs h's highlight query on a tree that is already parsed
@@ -469,27 +469,35 @@ func CcoreTestSparseOff() func() {
 	return func() { ccoreTestSparseOff.Store(prev) }
 }
 
-// CcoreTestViewTable counts the nodes below the root that exist, by walking the
-// child lists that lead to them.
+// CcoreTestViewTable counts the nodes below the root that exist.
 func CcoreTestViewTable(t *Tree) (nodes int) {
 	o := t.ccoreOwnerOf()
-	if o == nil || !o.isLiveCore() {
+	if o == nil || !o.isLiveCore() || o.nodes.Load() == nil {
 		return 0
 	}
-	work := []*Node{o.root}
-	for len(work) > 0 {
-		n := work[len(work)-1]
-		work = work[:len(work)-1]
-		if k := n.kids.Load(); k != nil {
-			for i := range k.slots {
-				if kid := k.slots[i].Load(); kid != nil {
+	s := o.nodes.Load()
+	for i := range s.pages {
+		if page := s.pages[i].Load(); page != nil {
+			for j := range page {
+				if page[j].Load() != 0 {
 					nodes++
-					work = append(work, kid)
 				}
 			}
 		}
 	}
+	if int64(nodes) != s.made {
+		panic(fmt.Sprintf("%d nodes made and %d in the store", s.made, nodes))
+	}
 	return nodes
+}
+
+// CcoreTestNodeBlocks returns the first node of each block of memory.
+func CcoreTestNodeBlocks(t *Tree) (first []*Node) {
+	s := t.owner.nodes.Load()
+	for _, block := range (*s.nodes.blocks.Load())[1 : s.nodes.last+1] {
+		first = append(first, &block[0])
+	}
+	return first
 }
 
 // CcoreTestNodeValues compares every node below the root that exists with what
@@ -500,31 +508,38 @@ func CcoreTestNodeValues(t *Tree) (compared int, diff string) {
 	if o == nil || !o.isLiveCore() {
 		return 0, "the tree has no core"
 	}
-	work := []*Node{o.root}
+	work := []ccore.Node{*o.root.core()}
 	for len(work) > 0 {
-		n := work[len(work)-1]
+		parent := work[len(work)-1]
 		work = work[:len(work)-1]
-		k := n.kids.Load()
-		if k == nil {
-			continue
-		}
-		want := o.rd.Children(*n.core(), nil)
-		if len(want) != len(k.slots) {
-			return compared, fmt.Sprintf("a node with %d children has %d slots", len(want), len(k.slots))
-		}
-		for i := range k.slots {
-			kid := k.slots[i].Load()
-			if kid == nil {
+		named := uint32(0)
+		for i, want := range o.rd.Children(parent, nil) {
+			if o.rd.Named(want) {
+				named++
+			}
+			work = append(work, want)
+			n := o.nodeAt(want.Index)
+			if n == nil {
 				continue
 			}
 			compared++
-			got := *kid.core()
-			got.Tag = 0 // the reader leaves it alone
-			if got != want[i] || kid.parent != n || kid.owner != o {
-				return compared, fmt.Sprintf("child %d of a node at byte %d: have %+v, the core gives %+v", i, n.StartByte(), got, want[i])
+			if got := *n.core(); got != want || n.up != parent.Index || n.owner != o {
+				return compared, fmt.Sprintf("child %d of node %d: have %+v below %d, the core gives %+v", i, parent.Index, got, n.up, want)
 			}
-			work = append(work, kid)
+			up := o.nodeAt(parent.Index)
+			if up == nil {
+				continue
+			}
+			if kid := up.kid(uint32(i), allChildren); kid != nil && kid != n {
+				return compared, fmt.Sprintf("child %d of node %d is another node than the one with its index", i, parent.Index)
+			}
+			if kid := up.kid(named-1, namedChildren); o.rd.Named(want) && kid != nil && kid != n {
+				return compared, fmt.Sprintf("named child %d of node %d is another node than the one with its index", named-1, parent.Index)
+			}
 		}
+	}
+	if nodes := CcoreTestViewTable(t); nodes != compared {
+		return compared, fmt.Sprintf("the store has %d nodes, and %d of them are in the tree", nodes, compared)
 	}
 	return compared, ""
 }
@@ -615,7 +630,7 @@ func CcoreTestEager(t *Tree) *Tree {
 		anyField, anyCursorDiff := false, false
 		for i, kv := range kidsVal {
 			kn := makeNode(kv, false)
-			kn.parent = cur.n
+			kn.owner.synthetic.parent = cur.n
 			kn.val.Ordinal = uint32(i)
 			kn.owner.synthetic.childIndex = int32(i)
 			kids[i] = kn

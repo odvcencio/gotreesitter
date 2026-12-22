@@ -167,17 +167,9 @@ func (c *TreeCursor) CurrentNode() *Node {
 	if root == nil || root.owner == nil || !root.owner.isLiveCore() {
 		return nil
 	}
-	o := root.owner
-	k := top - 1
-	for k > 0 && c.stack[k].exposed == nil {
-		k--
-	}
-	parent := c.stack[k].exposed
-	for i := k + 1; i <= top; i++ {
-		parent = o.intern(c.stack[i].value, parent)
-		c.stack[i].exposed = parent
-	}
-	return parent
+	n := root.owner.nodeOf(&c.stack[top].value, c.stack[top-1].value.Index)
+	c.stack[top].exposed = n
+	return n
 }
 
 // Depth returns the cursor's current depth (0 at the root). Returns 0 for

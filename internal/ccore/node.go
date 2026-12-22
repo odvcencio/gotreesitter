@@ -62,7 +62,7 @@ type Node struct {
 	Field   uint16 // field the node fills in its visible parent (C ts_node_field_name_for_child); 0 for none
 	CField  uint16 // field of the node as the tree cursor reports it (C ts_tree_cursor_current_field_id); 0 for none
 	Ordinal uint32 // index among the visible children of the visible parent
-	Tag     uint32 // belongs to the code that holds the node; a reader sets 0 and reads nothing from it
+	Index   uint32 // how many visible nodes come before it in document order: C's descendant index (C/tree_cursor.h); 0 for the root
 }
 
 // Null reports whether n is C's null node.
@@ -225,18 +225,29 @@ type childIter struct {
 	prod       uint16
 	seq        []Symbol
 	pos        Length
+	index      uint32 // Node.Index of the next visible node
 }
 
-// iterate is C ts_node_iterate_children (C/node.c:57).
-func (r NodeReader) iterate(n Node) childIter {
+// iterate is C ts_node_iterate_children (C/node.c:57). The first visible node below n has
+// the given index: see firstBelow.
+func (r NodeReader) iterate(n Node, index uint32) childIter {
 	list, count := r.S.ChildSlots(n.H)
 	if count == 0 {
 		return childIter{r: r}
 	}
 	prod := r.S.ProductionID(n.H)
-	it := childIter{r: r, list: list, count: count, prod: prod, pos: n.Start}
+	it := childIter{r: r, list: list, count: count, prod: prod, pos: n.Start, index: index}
 	it.seq = r.seqOf(prod)
 	return it
+}
+
+// firstBelow returns the index of the first visible node below n. Of a hidden node, Index is
+// that number already (C ts_tree_cursor_iterate_children, C/tree_cursor.c:49).
+func firstBelow(n *Node, visible bool) uint32 {
+	if visible {
+		return n.Index + 1
+	}
+	return n.Index
 }
 
 // next is C ts_node_child_iterator_next (C/node.c:80).
@@ -256,9 +267,13 @@ func (it *childIter) next(out *Node) bool {
 	if it.idx > 0 {
 		it.pos = lenAdd(it.pos, s.padding(child))
 	}
-	*out = Node{H: child, Start: it.pos, Alias: alias}
+	*out = Node{H: child, Start: it.pos, Alias: alias, Index: it.index}
 	it.pos = lenAdd(it.pos, s.size(child))
 	it.idx++
+	it.index += s.visibleDescendants(child) // C/tree_cursor.c:88
+	if alias != 0 || s.visible(child) {
+		it.index++
+	}
 	return true
 }
 
@@ -365,11 +380,11 @@ func (r NodeReader) child(self Node, target uint32, anon bool) (Node, bool) {
 // the named children differently from the named visible children in sequence.
 func (r NodeReader) childQ(self Node, target uint32, anon bool) (Node, bool, bool) {
 	quirk := false
-	cur := self
+	cur, below := self, self.Index+1
 	var in Inherited
 	var vis uint32
 	for {
-		it := r.iterate(cur)
+		it := r.iterate(cur, below)
 		var child Node
 		index := uint32(0)
 		descended := false
@@ -395,7 +410,7 @@ func (r NodeReader) childQ(self Node, target uint32, anon bool) (Node, bool, boo
 				if relA { // a visible node: it is the visible parent of what follows
 					in.cField, in.mask, vis = 0, 0, 0
 				}
-				cur = child
+				cur, below = child, firstBelow(&child, relA)
 				target = gi
 				descended = true
 				break
@@ -421,11 +436,11 @@ func (r NodeReader) childQ(self Node, target uint32, anon bool) (Node, bool, boo
 // Child gives them, and ends with the last relevant one, which C returns. If there is none it
 // appends nothing, and C returns n.
 func (r NodeReader) Descend(n Node, anon bool, side func(start, end Length) int, path []Node) []Node {
-	relevant := len(path)
+	relevant, below := len(path), n.Index+1
 	var in Inherited
 	var vis uint32
 	for {
-		it := r.iterate(n)
+		it := r.iterate(n, below)
 		var child Node
 		for {
 			if !it.next(&child) {
@@ -444,7 +459,8 @@ func (r NodeReader) Descend(n Node, anon bool, side func(start, end Length) int,
 				vis += r.S.VisibleChildCount(child.H)
 			}
 		}
-		if r.relevant(&child, true) {
+		visible := r.relevant(&child, true)
+		if visible {
 			child.Ordinal = vis
 			r.SetInherited(&child, in, it.prod, int(it.structural)-1)
 			path = append(path, child)
@@ -455,7 +471,7 @@ func (r NodeReader) Descend(n Node, anon bool, side func(start, end Length) int,
 		} else {
 			in = r.PassHidden(in, it.prod, int(it.structural)-1, child.H)
 		}
-		n = child
+		n, below = child, firstBelow(&child, visible)
 	}
 }
 
@@ -482,7 +498,7 @@ func (r NodeReader) CanHaveLaterSiblingsWithThisField(self Node, target uint32) 
 	levels := inline[:0]
 	cur := self
 	for {
-		it := r.iterate(cur)
+		it := r.iterate(cur, 0)
 		var child Node
 		index := uint32(0)
 		descended := false
@@ -553,7 +569,7 @@ func (r NodeReader) VisitFieldStops(self Node, ledger *Ledger, visit func(uint32
 		level fieldLevel // this hidden node's entry in its parent's child list
 	}
 	var inline [16]frame
-	frames := append(inline[:0], frame{it: r.iterate(self)})
+	frames := append(inline[:0], frame{it: r.iterate(self, 0)})
 	var i uint32
 	for len(frames) > 0 {
 		top := &frames[len(frames)-1]
@@ -575,7 +591,7 @@ func (r NodeReader) VisitFieldStops(self Node, ledger *Ledger, visit func(uint32
 			i++
 		} else if r.relevantCount(&child, true) > 0 {
 			var ok bool
-			frames, ok = Push(ledger, frames, frame{it: r.iterate(child), level: level})
+			frames, ok = Push(ledger, frames, frame{it: r.iterate(child, 0), level: level})
 			if !ok {
 				return false
 			}
@@ -649,7 +665,7 @@ func (r NodeReader) ChildrenHidden(n Node, dst []Node) ([]Node, bool) {
 	}
 	pos := n.Start
 	structural := uint32(0)
-	vis := uint32(0)
+	vis, index := uint32(0), n.Index+1
 	hidden := false
 	for i := uint32(0); i < count; i++ {
 		child := s.ChildHandle(list, count, i)
@@ -676,8 +692,10 @@ func (r NodeReader) ChildrenHidden(n Node, dst []Node) ([]Node, bool) {
 				Field:   f,
 				CField:  f,
 				Ordinal: vis,
+				Index:   index,
 			})
 			vis++
+			index += 1 + s.visibleDescendants(child)
 		} else if s.VisibleChildCount(child) > 0 {
 			var f uint16
 			if len(fields) > 0 {
@@ -692,10 +710,11 @@ func (r NodeReader) ChildrenHidden(n Node, dst []Node) ([]Node, bool) {
 				cur = 0
 			}
 			var subHidden bool
-			dst, vis, subHidden = r.childrenHiddenSubtree(child, pos, inh, cur, r.superBit(child), vis, dst)
+			dst, vis, subHidden = r.childrenHiddenSubtree(Node{H: child, Start: pos, Index: index}, inh, cur, r.superBit(child), vis, dst)
 			if subHidden {
 				hidden = true
 			}
+			index += s.visibleDescendants(child)
 		}
 		pos = lenAdd(pos, s.size(child))
 	}
@@ -704,7 +723,7 @@ func (r NodeReader) ChildrenHidden(n Node, dst []Node) ([]Node, bool) {
 
 // childrenHiddenSubtree flattens a hidden subtree with visible descendants
 // iteratively, matching C ts_node_child_iterator_next (C/node.c:80).
-func (r NodeReader) childrenHiddenSubtree(h Handle, start Length, inherited, curInh uint16, mask uint32, vis uint32, dst []Node) ([]Node, uint32, bool) {
+func (r NodeReader) childrenHiddenSubtree(n Node, inherited, curInh uint16, mask uint32, vis uint32, dst []Node) ([]Node, uint32, bool) {
 	type frame struct {
 		it        childIter
 		inherited uint16
@@ -713,7 +732,7 @@ func (r NodeReader) childrenHiddenSubtree(h Handle, start Length, inherited, cur
 	}
 	var stack [15]frame
 	st := append(stack[:0], frame{
-		it:        r.iterate(Node{H: h, Start: start}),
+		it:        r.iterate(n, n.Index),
 		inherited: inherited,
 		curInh:    curInh,
 		mask:      mask,
@@ -753,7 +772,7 @@ func (r NodeReader) childrenHiddenSubtree(h Handle, start Length, inherited, cur
 			} else if f != 0 {
 				cur = f
 			}
-			next := frame{it: r.iterate(child), inherited: inh, curInh: cur, mask: top.mask | r.superBit(child.H)}
+			next := frame{it: r.iterate(child, child.Index), inherited: inh, curInh: cur, mask: top.mask | r.superBit(child.H)}
 			st = append(st, next) // top is not used after this
 		}
 	}
@@ -776,18 +795,18 @@ func (r NodeReader) WalkVisible(n Node, visit func(Node, int) bool) {
 	if r.S.VisibleChildCount(n.H) == 0 {
 		return
 	}
-	r.walkVisibleChildren(n.H, n.Start, 1, visit)
+	r.walkVisibleChildren(n, n.Index+1, 1, visit)
 }
 
-func (r NodeReader) walkVisibleChildren(h Handle, start Length, depth int, visit func(Node, int) bool) {
+func (r NodeReader) walkVisibleChildren(n Node, index uint32, depth int, visit func(Node, int) bool) {
 	s := r.S
-	list, count := s.ChildSlots(h)
+	list, count := s.ChildSlots(n.H)
 	if count == 0 {
 		return
 	}
-	prod := s.ProductionID(h)
+	prod := s.ProductionID(n.H)
 	seq := r.seqOf(prod)
-	pos := start
+	pos := n.Start
 	structural := uint32(0)
 	for i := uint32(0); i < count; i++ {
 		child := s.ChildHandle(list, count, i)
@@ -801,14 +820,16 @@ func (r NodeReader) walkVisibleChildren(h Handle, start Length, depth int, visit
 		if i > 0 {
 			pos = lenAdd(pos, s.padding(child))
 		}
+		node := Node{H: child, Start: pos, Alias: alias, Index: index}
 		if s.visible(child) || alias != 0 {
-			node := Node{H: child, Start: pos, Alias: alias}
+			index++
 			if visit(node, depth) && s.VisibleChildCount(child) > 0 {
-				r.walkVisibleChildren(child, pos, depth+1, visit)
+				r.walkVisibleChildren(node, index, depth+1, visit)
 			}
 		} else if s.VisibleChildCount(child) > 0 {
-			r.walkVisibleChildren(child, pos, depth, visit)
+			r.walkVisibleChildren(node, index, depth, visit)
 		}
+		index += s.visibleDescendants(child)
 		pos = lenAdd(pos, s.size(child))
 	}
 }
@@ -851,7 +872,7 @@ func (r NodeReader) ChildByFieldID(n Node, f uint16) (Node, bool) {
 		seq := r.seqOf(prod)
 		pos := n.Start
 		sidx := 0
-		vis := uint32(0)
+		vis, index := uint32(0), n.Index+1
 		for i := uint32(0); i < count; i++ {
 			child := s.ChildHandle(list, count, i)
 			if i > 0 {
@@ -878,15 +899,18 @@ func (r NodeReader) ChildByFieldID(n Node, f uint16) (Node, bool) {
 						Field:   own,
 						CField:  own,
 						Ordinal: vis,
+						Index:   index,
 					}, true
 				}
 				break
 			}
 			if relA {
 				vis++
+				index++
 			} else {
 				vis += s.VisibleChildCount(child)
 			}
+			index += s.visibleDescendants(child)
 			pos = lenAdd(pos, s.size(child))
 		}
 	}

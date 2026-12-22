@@ -18,7 +18,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
@@ -2242,7 +2241,6 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 		val:   rd.RootNode(ct.Root()),
 	}
 	owner.root = root
-	owner.made.Store(1)
 	var ranges []Range
 	if len(included) > 0 {
 		ranges = append([]Range(nil), included...)
@@ -2888,7 +2886,6 @@ func ccorePublishTree(ct *ccore.Tree, src []byte, lang *Language, st *ccoreLangu
 		val:   rd.RootNode(ct.Root()),
 	}
 	owner.root = root
-	owner.made.Store(1)
 	markPublishedRootError(root)
 	t := &Tree{
 		root:           root,
@@ -2938,14 +2935,13 @@ func (o *treeOwner) copyForTree(t *Tree) *Tree {
 		rootVal = rd.RootNode(ct.Root())
 	} else if t.root != nil {
 		rootVal = *t.root.core()
-		rootVal.Ordinal, rootVal.Tag = 0, 0
+		rootVal.Ordinal, rootVal.Index = 0, 0
 	}
 	newRoot := &Node{
 		owner: newOwner,
 		val:   rootVal,
 	}
 	newOwner.root = newRoot
-	newOwner.made.Store(1)
 	if o.overlay != nil {
 		o.overlay.mu.RLock()
 		ops := append([]overlayOp(nil), o.overlay.ops...)
@@ -3029,14 +3025,13 @@ func (o *treeOwner) copyForBorrowedTree(t *Tree) *Tree {
 	if !subtreeRooted {
 		rootVal = rd.RootNode(ct.Root())
 	} else {
-		rootVal.Ordinal, rootVal.Tag = 0, 0
+		rootVal.Ordinal, rootVal.Index = 0, 0
 	}
 	newRoot := &Node{
 		owner: newOwner,
 		val:   rootVal,
 	}
 	newOwner.root = newRoot
-	newOwner.made.Store(1)
 	if o.overlay != nil {
 		o.overlay.mu.RLock()
 		ops := append([]overlayOp(nil), o.overlay.ops...)
@@ -3210,7 +3205,7 @@ func snapshotNodeToSynthetic(root *Node) *Node {
 		for i := 0; i < count; i++ {
 			oc := p.old.Child(i)
 			nc := makeOne(oc)
-			nc.parent = p.nw
+			nc.owner.synthetic.parent = p.nw
 			nc.val.Ordinal = uint32(i)
 			nc.owner.synthetic.childIndex = int32(i)
 			kids[i] = nc
@@ -3262,33 +3257,6 @@ func snapshotNodeToSynthetic(root *Node) *Node {
 	return newRoot
 }
 
-func (o *treeOwner) retainedBytes() uint64 {
-	if o == nil {
-		return 0
-	}
-	o.mu.Lock()
-	total := uint64(ccorePublishBaseBytes) + o.nodeBytes
-	o.mu.Unlock()
-	if ov := o.overlay; ov != nil {
-		ov.mu.RLock()
-		total += uint64(unsafe.Sizeof(treeEditOverlay{})) + uint64(cap(ov.ops))*uint64(unsafe.Sizeof(overlayOp{}))
-		if ov.root != nil {
-			var ovStack [32]*overlayNodeState
-			walk := append(ovStack[:0], ov.root)
-			for len(walk) > 0 {
-				st := walk[len(walk)-1]
-				walk = walk[:len(walk)-1]
-				total += uint64(unsafe.Sizeof(overlayNodeState{}))
-				if len(st.kids) > 0 {
-					walk = append(walk, st.kids...)
-				}
-			}
-		}
-		ov.mu.RUnlock()
-	}
-	return total
-}
-
 func (o *treeOwner) refreshRoot() {
 	if o == nil || o.root == nil || o.ct == nil || o.rd.S == nil || o.subtreeRooted {
 		return
@@ -3297,8 +3265,7 @@ func (o *treeOwner) refreshRoot() {
 	if c.Null() {
 		return
 	}
-	c.Tag = o.nodeEdits
-	o.root.val = c
+	o.root.val, o.root.edits = c, o.nodeEdits
 }
 
 // ccoreDirectOwnerOf returns n's owner when direct core reads (ccore.NodeReader)
@@ -4653,108 +4620,68 @@ func ccorePairEqPredicate(caps []query.NodeCapture, leftID, rightID uint16, posi
 	}
 }
 
-// captureNodes finds the Node of each capture of one query run. The query cursor keeps
-// it with the captured node, so that every capture of a node gives the same Node, and
-// takes the owner's lock at most once.
+// captureNodes finds the Node of each capture of one query run.
 type captureNodes struct {
 	o     *treeOwner
 	cur   *query.Cursor
 	start *Node // the node that the query ran on
 }
 
-// node returns the Node of a capture. It makes only that node and its ancestors, from
-// what the query cursor recorded.
+// node returns the Node of a capture. It makes only that node, from what the query cursor
+// says of it.
 func (c *captureNodes) node(ref query.NodeRef) *Node {
-	if n := c.known(ref); n != nil {
-		return n
+	n := c.known(ref)
+	if n == nil {
+		s := c.o.lockNodes()
+		n = c.nodeLocked(s, ref)
+		c.o.unlockNodes(s)
 	}
-	made := int64(0)
-	c.o.mu.Lock()
-	n := c.makeLocked(ref, &made)
-	c.o.mu.Unlock()
-	c.o.countMade(made)
 	return n
 }
 
-// known returns the Node of a capture if this run has asked for it before.
+// known returns the Node of a capture if it exists.
 func (c *captureNodes) known(ref query.NodeRef) *Node {
-	var n *Node
 	switch ref {
 	case 0:
-		n = c.start
+		return c.start
 	case query.Here:
+		return c.o.nodeAt(c.cur.Walk().Index())
+	}
+	return c.o.nodeAt(c.cur.Kept(ref).Node.Index)
+}
+
+func (c *captureNodes) nodeLocked(s *nodeStore, ref query.NodeRef) *Node {
+	if ref != query.Here {
+		kept := c.cur.Kept(ref)
+		return s.nodes.at(c.o.placeLocked(s, &kept.Node, kept.Parent))
+	}
+	n := c.known(ref)
+	if n == nil {
+		var place uint32
+		n, place = c.o.newLocked(s)
 		walk := c.cur.Walk()
-		n, _ = walk.Ref(walk.Level()).(*Node)
-	default:
-		n, _ = c.cur.Kept(ref).Ref.(*Node)
+		n.up = walk.Read(walk.Level(), &n.val)
+		s.publish(n, place)
 	}
 	return n
 }
 
-// hereLocked is makeLocked for the node that the query cursor is on, which is below the
-// start node. The walk of the cursor holds the Nodes on the way there.
-func (c *captureNodes) hereLocked(made *int64) *Node {
-	walk := c.cur.Walk()
-	level, n := walk.Level(), c.start
-	from := level - 1
-	for ; from > 0; from-- {
-		if above, ok := walk.Ref(from).(*Node); ok {
-			n = above
-			break
-		}
-	}
-	for i := from + 1; i <= level; i++ {
-		ordinal, visible := walk.Visible(i)
-		if !visible {
-			continue
-		}
-		slot := &c.o.kidsLocked(n).slots[ordinal]
-		kid := slot.Load()
-		if kid == nil {
-			kid = c.o.newNodeLocked(n)
-			walk.Read(i, &kid.val)
-			slot.Store(kid)
-			*made++
-		}
-		n = kid
-		walk.SetRef(i, n)
-	}
-	return n
-}
-
-func (c *captureNodes) makeLocked(ref query.NodeRef, made *int64) *Node {
-	if n := c.known(ref); n != nil {
-		return n
-	}
-	if ref == query.Here {
-		return c.hereLocked(made)
-	}
-	kept := c.cur.Kept(ref)
-	n, isNew := c.o.internLocked(&kept.Node, c.makeLocked(query.NodeRef(kept.Parent), made))
-	if isNew {
-		*made++
-	}
-	kept.Ref = n
-	return n
-}
-
-// appendTo appends the captures of one match to dst with their Nodes.
+// appendTo appends the captures of one match to dst with their Nodes. It takes the lock of
+// the tree at most once.
 func (c *captureNodes) appendTo(dst []QueryCapture, cq *query.Query, captures []query.NodeCapture) []QueryCapture {
-	made, locked := int64(0), false
+	var s *nodeStore
 	for i := range captures {
 		n := c.known(captures[i].Node)
 		if n == nil {
-			if !locked {
-				c.o.mu.Lock()
-				locked = true
+			if s == nil {
+				s = c.o.lockNodes()
 			}
-			n = c.makeLocked(captures[i].Node, &made)
+			n = c.nodeLocked(s, captures[i].Node)
 		}
 		dst = append(dst, QueryCapture{CaptureName: cq.CaptureNameForID(uint32(captures[i].Index)), Node: n})
 	}
-	if locked {
-		c.o.mu.Unlock()
-		c.o.countMade(made)
+	if s != nil {
+		c.o.unlockNodes(s)
 	}
 	return dst
 }
@@ -5103,8 +5030,8 @@ func nodeCursorFieldAt(parent *Node, childIdx int) FieldID {
 	if !o.isLiveCore() || parent.core().H == 0 || uint64(childIdx) >= 1<<32 {
 		return 0
 	}
-	if cached := parent.kid(uint32(childIdx)); cached != nil {
-		return FieldID(cached.core().CField)
+	if kid := parent.kid(uint32(childIdx), allChildren); kid != nil {
+		return FieldID(kid.val.CField)
 	}
 	k, ok := o.rd.Child(*parent.core(), uint32(childIdx))
 	if !ok {
@@ -5990,19 +5917,19 @@ func (q *Query) coreMatchesNodePredicatesList(
 // or with parentOnly whether its parent has. The start node of the query and the nodes
 // above it count too.
 func coreHasAncestor(cur *query.Cursor, ref query.NodeRef, types []string, parentOnly bool, rd ccore.NodeReader, startNode *Node, lang *Language) bool {
-	for ref != 0 {
-		ref = query.NodeRef(cur.Kept(ref).Parent)
-		if coreNodeMatchesAnyType(rd, cur.Kept(ref).Node, types, lang) {
-			return true
-		}
-		if parentOnly {
-			return false
+	if ref != 0 {
+		walk := cur.At(ref)
+		for level := walk.Level(); level > 0; {
+			var above ccore.Node
+			if above, level = walk.Above(level); coreNodeMatchesAnyType(rd, above, types, lang) {
+				return true
+			}
+			if parentOnly {
+				return false
+			}
 		}
 	}
-	if startNode == nil {
-		return false
-	}
-	for p := startNode.parent; p != nil; p = p.Parent() {
+	for p := startNode.Parent(); p != nil; p = p.Parent() {
 		if nodeTypeMatchesAnyWithReader(p, types, lang, publicQueryReader{}) {
 			return true
 		}
