@@ -18,7 +18,7 @@ Apply the rules D6 to D13 and all correctness, performance, graduation, and rele
 | D10 | Gate performance with deterministic counters first, then randomized timing. Work counters must not rise; reuse counters must not fall. |
 | D11 | Keep the v1 API small. Move diagnostics into `internal/diag`; the sibling `cgo_harness` module can import that path. |
 | D12 | Version the grammar format independently from engine releases. |
-| D13 | Measure speed against plain C, not against C through a Go binding. Apply an engine floor to all 206 grammars, an edit-latency limit to the top 50, and the plain C target to the cliff fixtures. |
+| D13 | Measure speed against plain C, not against C through a Go binding. Apply an engine floor to all 206 grammars, tuned targets to the top 50, and the plain C target to the cliff fixtures. |
 
 Three more rules have no ID:
 
@@ -176,7 +176,7 @@ Include declined files. Preserve the sealed Go results and reduce the route sani
 | D13 layer | Scope | Targets for v1.0 |
 | --- | --- | --- |
 | Engine floor | All 206 grammars | Full parse: median at most 3x plain C; no file above 5x; no cliff failures. Generic scanner certification supplies reuse. |
-| Edit latency | Top 50 | 99th percentile at 137 KiB: at most 20 ms, or at most 1.5x plain C where plain C itself needs more than 20 ms. |
+| Tuned | Top 50 | Full parse: median at most 2.5x plain C; no language above 4x. 99th-percentile edit latency at most 20 ms at 137 KiB. |
 | Plain C target | The [cliff fixtures](../internal/benchfixtures/testdata/cliffs/README.md): 38 files in 23 grammars | Full parse, edit, and highlight query, each on its own: median at most 1.0x plain C; no file above 1.5x. |
 
 "C" in these targets is always plain C: a C program in its own process, built with `-O3 -DNDEBUG`.
@@ -218,7 +218,7 @@ Serialize local runs with `flock` on one shared lock file, for example `flock /t
 - Graduate every top-50 language and delete legacy.
 - Graduate every other grammar that the legacy engine supports. Record a known difference only for a grammar that is proven infeasible, with a witness, the blocking mechanism, the reason no generic mechanism serves it, and the repository owner's approval.
 - Meet the D13 speed targets. They block v1.0.
-- Require subtree reuse for every top-50 language.
+- Require subtree reuse for every top-50 language and 99th-percentile edit latency at most 20 ms at 137 KiB.
 - Reach recovery parity on at least 60 of 79 cases. Always match C's `HasError` result.
 - Publish the v1 API, versioning policy, and grammar format v1.
 - Publish the dashboard for all 206 grammars.

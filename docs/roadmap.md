@@ -151,14 +151,13 @@ The [v1.0 release gate](v1-design.md#v10-release-gate) checklist:
 - Every other grammar certified, or recorded as an owner-approved known
   difference — **done** (`206/206` certified, `0` fresh-tree differences).
 - The D13 speed targets met against plain C: the engine floor for all 206
-  grammars, and a median at or below plain C for a parse, an edit, and a
-  highlight query on the cliff fixtures. Parsing meets the plain C target. Edits
-  and highlight queries do not.
+  grammars, the tuned targets for the top 50, and a median at or below plain C
+  for a parse, an edit, and a highlight query on the cliff fixtures. Parsing
+  meets the plain C target. Edits and highlight queries do not.
 - Subtree reuse for every top-50 grammar — **done** (`Incr` certificates for
   50/50); W5 exemption list empty — **done** (`0`,
   [#1940](https://github.com/odvcencio/gotreesitter/pull/1940));
-  99th-percentile edit latency at 137 KiB of at most 20 ms, or at most 1.5x
-  plain C where plain C itself needs more than 20 ms — open.
+  99th-percentile edit latency at most 20 ms at 137 KiB — open.
 - Recovery parity on at least 60 of 79 cases, and 100% `HasError` agreement
   (currently **79 of 79** and ratcheted in CI; see
   [C parity boards](c-parity-boards.md#recovery)).
