@@ -10,10 +10,10 @@ const packScript = fileURLToPath(new URL('./pack.mjs', import.meta.url));
 const work = mkdtempSync(join(tmpdir(), 'gotreesitter-wasm-smoke-'));
 
 try {
-  execFileSync('node', [packScript, '1.0.0-rc.3', work], { stdio: 'inherit' });
+  execFileSync('node', [packScript, '1.0.0-rc.4', work], { stdio: 'inherit' });
   const unpacked = join(work, 'unpacked');
   execFileSync('mkdir', ['-p', unpacked]);
-  execFileSync('tar', ['-xzf', join(work, 'm31labs-gotreesitter-wasm-1.0.0-rc.3.tgz'), '-C', unpacked]);
+  execFileSync('tar', ['-xzf', join(work, 'm31labs-gotreesitter-wasm-1.0.0-rc.4.tgz'), '-C', unpacked]);
 
   const entryURL = pathToFileURL(join(unpacked, 'package', 'index.mjs')).href;
   const { init } = await import(entryURL);

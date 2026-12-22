@@ -18,7 +18,7 @@ func main() {
 		"parse":            js.FuncOf(parse),
 		"highlight":        js.FuncOf(highlight),
 		"highlightQueries": js.FuncOf(highlightQueries),
-		"version":          js.ValueOf("1.0.0-rc.3"),
+		"version":          js.ValueOf("1.0.0-rc.4"),
 	}))
 
 	// Keep alive

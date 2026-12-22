@@ -9,11 +9,20 @@ versioning.
 
 ## [Unreleased]
 
+## [1.0.0-rc.4] - 2026-12-22
+
+### Highlights
+
+- **2.8×–8.7× faster cold first-use highlighting & viewport range highlighting ([#2131](https://github.com/odvcencio/gotreesitter/issues/2131), [#2139](https://github.com/odvcencio/gotreesitter/pull/2139), [#2141](https://github.com/odvcencio/gotreesitter/pull/2141))**: From process start to highlights (`GOMAXPROCS=1`), Swift drops 456 ms → 54 ms (peak RSS 124 MB → 66 MB), C# 219 ms → 25 ms, TypeScript 56 ms → 10.5 ms, Rust 52 ms → 9.7 ms, Bash 45 ms → 13.2 ms, and Go 13.9 ms → 4.9 ms; new `Highlighter.HighlightTreeRange` and `HighlightTreeRangeUTF16` highlight an 8 KB viewport of a 177 KB Go file in 0.4 ms instead of 9 ms.
+- **3.0×–4.6× faster post-edit highlighting, 3× smaller small trees, & faster external scanners ([#2133](https://github.com/odvcencio/gotreesitter/pull/2133), [#2136](https://github.com/odvcencio/gotreesitter/pull/2136), [#2138](https://github.com/odvcencio/gotreesitter/pull/2138), [#2141](https://github.com/odvcencio/gotreesitter/pull/2141))**: Single-walk query cursor and on-demand node refresh cut a 140 KB Go keystroke from 20 ms / 37,481 allocs to 4.5 ms / 546 allocs; 1 KB Go trees drop 328 KB → 110 KB; 100k-item position lookups drop 28 ms → 2 µs (0 allocs); and external scanners drop 8 KB HTML/Bash allocations from 12,215/5,479 to 14/11 while caching the current character (-27% Bash parse time).
+- **Full `gotreesitter_no_copyleft` exclusion, plain-C benchmarks, & expanded C parity ([#2134](https://github.com/odvcencio/gotreesitter/pull/2134), [#2135](https://github.com/odvcencio/gotreesitter/pull/2135), [#2140](https://github.com/odvcencio/gotreesitter/pull/2140), [#2141](https://github.com/odvcencio/gotreesitter/pull/2141))**: Copyleft-free builds omit all tables, queries, and sources for caddy, disassembly, jq, and nim; the benchmark harness adds a plain-C baseline across 38 files; and CI now verifies 52-step C edit sessions (`TestParityEditSession`) and C descendant-lookup parity (`TestParityDescendantLookups`).
+
 ### Upgrade notes
 
 - **`Node` must not be copied by value.** A `Node` now holds an atomic pointer to its children, so `go vet` reports code such as `n := *node`. Keep the `*Node` that the API returns.
 - `GOTREESITTER_GRAMMAR_TRANSITION_INTERN_LIMIT` has no effect any more. The grammar loader no longer keeps a pool of lexer transition lists, so there is nothing to limit.
 - **For an empty range, `DescendantForByteRange`, `DescendantForPointRange` and their named and UTF-16 variants now return the node that C returns.** It can be a larger node than before, because C goes into a hidden node that ends or begins at that place. In the `just` sample, for example, bytes 11 to 11 give the `recipe_body` and no longer its `text`. To get the smallest node at an offset, call `NodeAtByte` or `NamedNodeAtByte`; their results have not changed.
+- **Multi-stack iteration counter fields changed from `uint64` to `int`.** Callers that assign those public parse-profile counter fields to `uint64` variables or depend on their `uint64` type must adapt to `int` ([#2128](https://github.com/odvcencio/gotreesitter/pull/2128)).
 
 ### Performance
 
@@ -31,14 +40,24 @@ versioning.
 
 - `Highlighter.HighlightTreeRange` and `HighlightTreeRangeUTF16` highlight a part of a parsed tree, such as the lines that an editor shows. The result is that of the whole document, cut at both ends of the range. For 8 KB in the middle of a 177 KB Go file they take 0.4 ms, where the whole file takes 9 ms.
 - A comparison with plain C on 38 files. The nightly cliff report compared gotreesitter only with C called through its Go binding (CGo), which takes about twice as long as a C program for the same parse. It now times a parse and a keystroke in gotreesitter, the CGo binding, and a plain C program. A keystroke is a one-byte edit of a tree that a highlight query has read, the reparse, and the highlight query on the new tree. `BenchmarkRuntimes` in `cgo_harness` does the same for one file. See [docs/benchmarks.md](docs/benchmarks.md#two-c-baselines).
+- `TestParityEditSession` in `cgo_harness`, comparing 52-step incremental edit sessions and changed ranges against pinned C in smoke and exhaustive CI shards ([#2140](https://github.com/odvcencio/gotreesitter/pull/2140)), and `TestParityDescendantLookups`, verifying byte- and point-range descendant lookups against pinned C ([#2141](https://github.com/odvcencio/gotreesitter/pull/2141)).
+- Multi-stack iteration counters exposed on public parse profiles to distinguish multi-stack parser work ([#2128](https://github.com/odvcencio/gotreesitter/pull/2128)).
 
 ### Changed
 
 - **`gotreesitter_no_copyleft` builds hold nothing of the four copyleft grammars**: the tag used to drop caddy, disassembly, jq, and nim from the registry and to leave out their scanners, but their compiled tables and highlight queries stayed in the binary, and so did the jq grammar source in `grammargen`. All of it is now left out, also with `grammar_set_core` and `grammar_subset`. Release binaries use this tag. Under the tag, `grammars.CaddyLanguage()`, `DisassemblyLanguage()`, `JqLanguage()`, and `NimLanguage()` now panic unless the program imports the standalone `grammars/<name>` package.
+- Restored the D13 tuned top-50 speed gate in `docs/roadmap.md` and `docs/v1-design.md` ([#2137](https://github.com/odvcencio/gotreesitter/pull/2137)), retired 199 unused files and A0 census manifests ([#2140](https://github.com/odvcencio/gotreesitter/pull/2140)), and clarified retired issue #454 evidence and Rust CLI version requirements ([#2130](https://github.com/odvcencio/gotreesitter/pull/2130)).
 
 ### Fixed
 
 - A standalone `grammars/<name>` package now loads beside the aggregate `grammars` package in a build whose catalog leaves that grammar out. With `-tags grammar_set_core`, for example, `grammars/jq` used to panic.
+- Hardened parser, lexer, and query validation: validated keyword lexer tables, bounded integer conversions, isolated injected highlight queries by language, propagated work and memory limits to child parsers, handled empty included ranges, rejected symbol-table sentinel overflow, and used unsigned bounds checks on 32-bit platforms ([#2128](https://github.com/odvcencio/gotreesitter/pull/2128)).
+- Rejected malformed or oversized regex and grammar inputs in `grammargen`, preserved reserved-word declarations during JavaScript grammar import, and flagged incomplete scanner checkpoints when serialization truncates or exceeds limits ([#2129](https://github.com/odvcencio/gotreesitter/pull/2129)).
+
+### Evidence
+
+- Pull requests included since `v1.0.0-rc.3`: [#2128](https://github.com/odvcencio/gotreesitter/pull/2128), [#2129](https://github.com/odvcencio/gotreesitter/pull/2129), [#2130](https://github.com/odvcencio/gotreesitter/pull/2130), [#2133](https://github.com/odvcencio/gotreesitter/pull/2133), [#2134](https://github.com/odvcencio/gotreesitter/pull/2134), [#2135](https://github.com/odvcencio/gotreesitter/pull/2135), [#2136](https://github.com/odvcencio/gotreesitter/pull/2136), [#2137](https://github.com/odvcencio/gotreesitter/pull/2137), [#2138](https://github.com/odvcencio/gotreesitter/pull/2138), [#2139](https://github.com/odvcencio/gotreesitter/pull/2139), [#2140](https://github.com/odvcencio/gotreesitter/pull/2140), [#2141](https://github.com/odvcencio/gotreesitter/pull/2141).
+- Release gate & receipt verification: `cmd/releasegate` (`policy-facts.json`, Arbiter `.github/policy/release.arb`), Ed25519 receipt `hypha-receipt:2026-12-22:v1-0-0-rc-4`, and manual `ci [tier: heavy]` workflow run on the `v1.0.0-rc.4` candidate commit on `main`.
 
 ## [1.0.0-rc.3] - 2026-12-20
 
@@ -3372,7 +3391,8 @@ focused on current releases:
 - [v0.24.1 – v0.44.0](docs/changelog/archive-2.md)
 - [v0.1.0 – v0.24.0](docs/changelog/archive-3.md)
 
-[Unreleased]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.3...HEAD
+[Unreleased]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.4...HEAD
+[1.0.0-rc.4]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/odvcencio/gotreesitter/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/odvcencio/gotreesitter/compare/v0.59.0...v1.0.0-rc.1
