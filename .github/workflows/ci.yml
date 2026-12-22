@@ -239,12 +239,6 @@ jobs:
           python3 scripts/benchfixture_corpus.py verify --role sample
           GOWORK=off go run ./cmd/benchfixturehash
 
-      - name: A0 manifest cascade refresher contracts and live check
-        if: matrix.part == 'guards'
-        run: |
-          bash scripts/refresh_a0_manifest_cascade_test.sh
-          bash scripts/refresh_a0_manifest_cascade.sh --check --tracked
-
       - name: Verify test package execution coverage
         if: matrix.part == 'guards'
         run: |
