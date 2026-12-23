@@ -31,7 +31,11 @@ func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, span highl
 		if part.start >= part.end {
 			continue
 		}
-		layer := h.injectedLayers[injectedLayerKey{ctx.lang, ctx.querySource, string(ctx.source)}]
+		var layer *injectedLayer
+		key := injectedLayerKey{ctx.lang, ctx.cacheKey, ctx.querySource, string(ctx.source)}
+		if ctx.tokenSourceFactory == nil {
+			layer = h.injectedLayers[key]
+		}
 		if layer == nil {
 			found, whole, err := h.collectInjectedHighlightRanges(ctx, part, strict)
 			if err != nil {
@@ -42,7 +46,7 @@ func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, span highl
 				if h.injectedLayers == nil {
 					h.injectedLayers = make(map[injectedLayerKey]*injectedLayer)
 				}
-				h.injectedLayers[injectedLayerKey{ctx.lang, ctx.querySource, string(ctx.source)}] = layer
+				h.injectedLayers[key] = layer
 			}
 		}
 		layer.call = h.injectedCalls
@@ -54,6 +58,7 @@ func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, span highl
 // injectedLayerKey is everything that the highlights of an injected document depend on.
 type injectedLayerKey struct {
 	lang        *Language
+	cacheKey    string
 	querySource string
 	text        string
 }

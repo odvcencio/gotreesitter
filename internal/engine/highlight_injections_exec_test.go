@@ -83,7 +83,7 @@ func TestInjectedLayersAreKept(t *testing.T) {
 		return h
 	}
 	kept := func(h *Highlighter, text string) *injectedLayer {
-		return h.injectedLayers[injectedLayerKey{childLang, `(NUMBER) @number`, text}]
+		return h.injectedLayers[injectedLayerKey{childLang, injectedHighlightCacheKey(childLang, "child"), `(NUMBER) @number`, text}]
 	}
 
 	h := newHighlighter()
@@ -129,6 +129,21 @@ func TestInjectedLayersAreKept(t *testing.T) {
 	h = newHighlighter()
 	if got := formatHighlightRanges(h.Highlight([]byte("[1]"))); got != "0-1:doc 1-2:number 2-3:doc" || len(h.injectedLayers) != 0 {
 		t.Errorf("with a token source of the caller: highlights %s, %d documents kept, want none", got, len(h.injectedLayers))
+	}
+
+	factory = nil
+	h = newHighlighter()
+	h.Highlight([]byte("[1]"))
+	if kept(h, "1") == nil {
+		t.Fatal("expected [1] to be kept when factory is nil")
+	}
+	called := 0
+	factory = func([]byte) TokenSource {
+		called++
+		return &oneNumberSource{}
+	}
+	if got := formatHighlightRanges(h.Highlight([]byte("[1]"))); got != "0-1:doc 1-2:number 2-3:doc" || called != 1 || len(h.injectedLayers) != 0 {
+		t.Errorf("same highlighter switched to custom token source: highlights %s, called=%d, kept=%d, want called=1 kept=0", got, called, len(h.injectedLayers))
 	}
 }
 
