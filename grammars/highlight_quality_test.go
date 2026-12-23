@@ -17,18 +17,12 @@ const highlightColorFloor = 3
 // an entry that now meets the floor, so the entry must be deleted.
 //
 // Most of these ship the only query that their upstream repository has, or no
-// query at all. The census found no MIT, Apache-2.0 or BSD replacement that
-// compiles against the locked grammar. The helix queries for verilog and wat
-// are MPL-2.0; copyleft sources stay out while copyleft grammars become opt-in.
+// query at all, and no MIT, Apache-2.0 or BSD replacement compiles against the
+// locked grammar. A query for them would have to be written here, as the ones
+// under "own" in licenses/highlight_queries.json were.
 var highlightColorFloorExempt = map[string]string{
 	"cobol":             "upstream ships no highlight query; one-line stub",
 	"jinja2":            "upstream ships no highlight query; one-line stub",
-	"wolfram":           "upstream query is one line",
-	"prolog":            "only candidate (helix) uses a field the locked grammar lacks",
-	"crystal":           "only candidate (helix) uses a node the locked grammar lacks",
-	"jq":                "only candidate (nvim) uses the node \"index\", which the locked grammar lacks",
-	"verilog":           "only candidate (helix) is MPL-2.0",
-	"wat":               "only candidate (helix) is MPL-2.0",
 	"eex":               "upstream and nvim queries are two patterns",
 	"embedded_template": "upstream and nvim queries are two color captures",
 }

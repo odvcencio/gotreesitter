@@ -4,7 +4,7 @@ gotreesitter's own source code uses the MIT license. See [LICENSE](../LICENSE).
 
 gotreesitter also embeds grammar tables from 206 upstream tree-sitter
 grammar repositories, hand-ported Go external scanners for 118 of them,
-and 14 highlight query files copied from 8 upstream repositories. This document
+and 15 highlight query files copied from 8 upstream repositories. This document
 records each repository's confirmed license, explains the GPL-3.0 and
 MPL-2.0 cases, and describes the `gotreesitter_no_copyleft` build tag.
 
@@ -21,6 +21,7 @@ holder (where one is stated), the license file URL, and the confirmation
 method.
 
 [licenses/highlight_queries.json](../licenses/highlight_queries.json) is the matching audit for the highlight queries in `grammars/highlight_queries/` that were copied from upstream repositories.
+Queries written for this repository are listed there under `own`. They need no notice.
 
 [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES) is generated from those audits.
 Run this command after you edit either audit file:
