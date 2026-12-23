@@ -29,7 +29,6 @@ var highlightColorFloorExempt = map[string]string{
 	"jq":                "only candidate (nvim) uses the node \"index\", which the locked grammar lacks",
 	"verilog":           "only candidate (helix) is MPL-2.0",
 	"wat":               "only candidate (helix) is MPL-2.0",
-	"markdown_inline":   "the Markdown injection layer depends on this query; upgrade it with the fence tests",
 	"eex":               "upstream and nvim queries are two patterns",
 	"embedded_template": "upstream and nvim queries are two color captures",
 }
