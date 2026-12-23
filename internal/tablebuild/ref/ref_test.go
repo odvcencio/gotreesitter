@@ -39,7 +39,7 @@ func TestCompareNamesFirstField(t *testing.T) {
 	}
 	// The digest form names the same record.
 	d = CompareDigests(port, SectionDigests(ref))
-	if d == nil || d.Section != "L4 state" || d.Index != 1 || d.RefDigest != Digest(ref[2]) || d.Field != -1 {
+	if d == nil || d.Section != "L4 state" || d.Index != 1 || d.RefMark != digestLines(ref[2:3]).Marks || d.Field != -1 {
 		t.Fatalf("digest divergence %+v", d)
 	}
 	if CompareDigests(ref, SectionDigests(ref)) != nil {
@@ -47,10 +47,40 @@ func TestCompareNamesFirstField(t *testing.T) {
 	}
 }
 
-func TestDigestIsFirstEightBytesOfSHA256(t *testing.T) {
-	// sha256("abc") = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
-	if got := Digest("abc"); got != "ba7816bf8f01cfea" {
-		t.Fatalf("Digest(abc) = %s", got)
+func TestDigestLines(t *testing.T) {
+	// sha256("abc") = ba7816bf8f01cfea..., sha256("de") = 959a45d44e6fcf58...
+	// Sum is the first half of sha256(ba7816bf8f01cfea 959a45d44e6fcf58).
+	if got, want := digestLines([]string{"abc", "de"}), (SectionDigest{Sum: "7d31ad6dbb264e70a665555436d68764", Marks: "ba95"}); got != want {
+		t.Fatalf("digestLines = %+v, want %+v", got, want)
+	}
+}
+
+// Two lines can have the same mark. The section's Sum still tells them apart.
+func TestCompareDigestsWithEqualMarks(t *testing.T) {
+	ref := []string{line("L4", "state", "0", "a"), line("L4", "state", "1", "a")}
+	want := SectionDigests(ref)
+	for i := 0; i < 10000; i++ {
+		port := []string{ref[0], line("L4", "state", "1", "b"+itoa(i))}
+		if digestLines(port).Marks != want["L4 state"].Marks {
+			continue
+		}
+		d := CompareDigests(port, want)
+		if d == nil || d.Section != "L4 state" || d.Index != -1 || !strings.Contains(d.String(), "the marks of all 2 records are equal") {
+			t.Fatalf("a changed line with an equal mark: %v", d)
+		}
+		return
+	}
+	t.Fatal("found no line with an equal mark")
+}
+
+func TestSectionOfNamesTheFieldOfL6(t *testing.T) {
+	for l, want := range map[string]string{
+		line("L4", "state", "0", "1=A1[S1]"):  "L4 state",
+		line("L6", "field", "LexModes", "ab"): "L6 field LexModes",
+	} {
+		if got := SectionOf(l); got != want {
+			t.Errorf("SectionOf(%q) = %q, want %q", l, got, want)
+		}
 	}
 }
 
@@ -126,34 +156,19 @@ func TestCompareGeneratedNamesTheTable(t *testing.T) {
 func TestDigestFileRoundTrip(t *testing.T) {
 	lines := []string{line("L4", "state", "0", "1=A1[S1]"), line("L0", "name", `"t"`)}
 	f := &DigestFile{Grammar: "t", Commit: "c", Generator: "g", Eligible: true, Sources: map[string]string{"parser.c": "x"}, Sections: SectionDigests(lines)}
-	b := f.Marshal()
-	if string(f.Marshal()) != string(b) {
-		t.Fatal("Marshal is not stable")
+	b, err := f.Marshal()
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, size := range []int{1, 20000} {
-		// size records give a small file (plain) and a large one (gzip).
-		var many []string
-		for i := 0; i < size; i++ {
-			many = append(many, line("L3", "state", itoa(i), "1=A1[S1]"))
-		}
-		f.Sections = SectionDigests(append(append([]string(nil), lines...), many...))
-		name, data, err := f.Encode()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := len(f.Marshal()) > GzipAbove; (name == DigestGzName) != want {
-			t.Fatalf("%d records: wrote %s for %d bytes of text", size, name, len(f.Marshal()))
-		}
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
-			t.Fatal(err)
-		}
-		back, text, err := ReadDigestDir(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !reflect.DeepEqual(back, f) || string(text) != string(f.Marshal()) {
-			t.Fatalf("%d records: round trip through %s differs", size, name)
-		}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, DigestName), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	back, text, err := ReadDigestDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back, f) || string(text) != string(b) {
+		t.Fatalf("read back:\n%s\n%+v, want %+v", text, back, f)
 	}
 }

@@ -28,7 +28,7 @@ import (
 // Two modes:
 //
 //  1. Pure-Go (default): the port's records are compared with committed
-//     digests, the files of stage 0 (testdata/<grammar>/digests.json[.gz]),
+//     digests, the files of stage 0 (testdata/<grammar>/digests.json),
 //     of which only the L2 sections are read.
 //  2. Reference mode, with TABLEBUILD_REF set to a reference set written by
 //     cgo_harness/docker/tablebuild_reference.sh: the test reads
@@ -184,22 +184,17 @@ func (b *l2Build) errorStateRecord() string {
 
 func isL2(section string) bool { return strings.HasPrefix(section, "L2 ") }
 
-// l2Digests returns the committed L2 digests of a grammar.
-func l2Digests(t *testing.T, name string) map[string][]string {
+// refSections returns the committed digests of the sections that keep selects.
+func refSections(t *testing.T, name string, keep func(section string) bool) map[string]ref.SectionDigest {
 	t.Helper()
 	dir := filepath.Join("testdata", name)
 	f, _, err := ref.ReadDigestDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]string{}
-	for s, d := range f.Sections {
-		if isL2(s) {
-			want[s] = d
-		}
-	}
+	want := f.Select(keep)
 	if len(want) == 0 {
-		t.Fatalf("%s has no L2 sections", dir)
+		t.Fatalf("%s has none of the sections", dir)
 	}
 	return want
 }
@@ -213,7 +208,7 @@ func TestL2(t *testing.T) {
 			port := b.records()
 			logL2(t, b, port)
 			if refRoot == "" {
-				if d := ref.CompareDigests(port, l2Digests(t, name)); d != nil {
+				if d := ref.CompareDigests(port, refSections(t, name, isL2)); d != nil {
 					t.Fatalf("L2 differs from the committed digests:\n%s", d)
 				}
 				return
@@ -222,7 +217,7 @@ func TestL2(t *testing.T) {
 			if d := ref.Compare(port, refL2); d != nil {
 				t.Errorf("L2 differs from %s:\n%s", filepath.Join(refRoot, name, "parser.c"), d)
 			}
-			if d := ref.CompareDigests(refL2, l2Digests(t, name)); d != nil {
+			if d := ref.CompareDigests(refL2, refSections(t, name, isL2)); d != nil {
 				t.Errorf("the committed L2 digests differ from the reference (reference shown as port):\n%s", d)
 			}
 		})

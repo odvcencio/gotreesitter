@@ -26,7 +26,7 @@ import (
 // Two modes, as for layer L2:
 //
 //  1. Pure-Go (default): the records are compared with committed digests:
-//     the digest files of stage 0 (testdata/<grammar>/digests.json[.gz]),
+//     the digest files of stage 0 (testdata/<grammar>/digests.json),
 //     of which the L3 and numbering sections are read.
 //  2. Reference mode, with TABLEBUILD_REF set to a reference set written by
 //     cgo_harness/docker/tablebuild_reference.sh: the test reads
@@ -123,28 +123,10 @@ func (b *l3Build) numberingRecords(t testing.TB) []string {
 	return ref.Without(lines, func(s string) bool { return !isNumbering(s) })
 }
 
-// l3Digests returns the committed digests of a grammar's L3 and numbering
-// sections.
-func l3Digests(t *testing.T, name string) map[string][]string {
-	t.Helper()
-	dir := filepath.Join("testdata", name)
-	f, _, err := ref.ReadDigestDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string][]string{}
-	for s, d := range f.Sections {
-		if isL3(s) || isNumbering(s) {
-			want[s] = d
-		}
-	}
-	if len(want) == 0 {
-		t.Fatalf("%s has no L3 sections", dir)
-	}
-	return want
-}
-
 func isL3(section string) bool { return strings.HasPrefix(section, "L3 ") }
+
+// isL3Ref selects what TestL3 compares: the L3 and the numbering sections.
+func isL3Ref(section string) bool { return isL3(section) || isNumbering(section) }
 
 func TestL3(t *testing.T) {
 	refRoot := os.Getenv(l2RefEnv)
@@ -162,7 +144,7 @@ func TestL3(t *testing.T) {
 			}
 			port = append(port, b.numberingRecords(t)...)
 			if refRoot == "" {
-				if d := ref.CompareDigests(port, l3Digests(t, name)); d != nil {
+				if d := ref.CompareDigests(port, refSections(t, name, isL3Ref)); d != nil {
 					t.Fatalf("L3 differs from the committed digests:\n%s", d)
 				}
 				return
@@ -173,7 +155,7 @@ func TestL3(t *testing.T) {
 			if d := ref.Compare(port, refLines); d != nil {
 				t.Errorf("L3 differs from %s (L3 sections) and parser.c (the others):\n%s", filepath.Join(refRoot, name, "parser-noopt.c"), d)
 			}
-			if d := ref.CompareDigests(refLines, l3Digests(t, name)); d != nil {
+			if d := ref.CompareDigests(refLines, refSections(t, name, isL3Ref)); d != nil {
 				t.Errorf("the committed L3 digests differ from the reference (reference shown as port):\n%s", d)
 			}
 		})
