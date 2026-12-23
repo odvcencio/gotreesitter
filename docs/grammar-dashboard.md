@@ -237,10 +237,10 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `tmux` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `d48505779956` |
 | `todotxt` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `2111b370f85f` |
 | `toml` | top-50 (#24) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `a012151a0872` |
-| `tsx` | top-50 (#2) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `e6448a3c983f` |
+| `tsx` | top-50 (#2) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `df7651e42f35` |
 | `turtle` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `df13c3a058b5` |
 | `twig` | top-100 (#83) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 21/0/2 | fresh | `fe18481ee128` |
-| `typescript` | top-50 (#1) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `3a072e3cc5ed` |
+| `typescript` | top-50 (#1) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `869f6cc09b4b` |
 | `typst` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `14bbe2c2859f` |
 | `uxntal` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | token-stable | - | 23/0/0 | own | `9383fd05183b` |
 | `v` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `923951180425` |

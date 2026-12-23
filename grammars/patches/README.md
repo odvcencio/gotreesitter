@@ -18,7 +18,14 @@ confirmed correctness gap that must be shipped before its next release.
   ``String.raw`\x` ``, ``String.raw`\u945` ``, and
   ``String.raw`C:\Users\a b\.t3\x` ``) via `_tagged_template_string` aliased
   to `template_string`, while keeping strict escapes in regular strings and
-  untagged templates (#1669 / tree-sitter-javascript#337); and
+  untagged templates (#1669 / tree-sitter-javascript#337);
+- accepts contextual `as` and `satisfies` bindings immediately after `let`
+  (including `let as = 1;`, `let satisfies = 1;`, `let as: number = 1;`,
+  `let as!: number;`, and `for (let as of/in xs) {}`) via hidden
+  `_contextual_lexical_declaration` / `_contextual_variable_declarator`
+  aliases, while preserving `as_expression` / `satisfies_expression` and
+  static `{lexical_declaration, primary_expression}` precedence for normal
+  `let` declarations (#2120); and
 - accepts `unique` as an expression identifier while preserving `unique symbol`.
 
 Required and optional tuple names use the identifier token, single-word

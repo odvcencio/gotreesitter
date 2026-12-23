@@ -1,18 +1,21 @@
 diff --git a/common/define-grammar.js b/common/define-grammar.js
-index efb0b76..1140a82 100644
+index efb0b76..0bc15f7 100644
 --- a/common/define-grammar.js
 +++ b/common/define-grammar.js
-@@ -71,6 +71,9 @@ module.exports = function defineGrammar(dialect) {
+@@ -71,6 +71,12 @@ module.exports = function defineGrammar(dialect) {
      ]),
  
      conflicts: ($, previous) => previous.concat([
 +      [$._tuple_parameter_name, $.predefined_type],
 +      [$._tuple_parameter_name, $.primary_type],
 +      [$._tuple_parameter_name, $.index_type_query],
++      [$._contextual_lexical_declaration, $.primary_expression],
++      [$._contextual_lexical_declaration, $._for_header, $.primary_expression],
++      [$._contextual_variable_declarator, $._for_header],
        [$.call_expression, $.instantiation_expression, $.binary_expression],
        [$.call_expression, $.instantiation_expression, $.binary_expression, $.unary_expression],
        [$.call_expression, $.instantiation_expression, $.binary_expression, $.update_expression],
-@@ -178,7 +181,12 @@ module.exports = function defineGrammar(dialect) {
+@@ -178,7 +184,12 @@ module.exports = function defineGrammar(dialect) {
          )),
          prec('template_call', seq(
            field('function', choice($.primary_expression, $.new_expression)),
@@ -26,7 +29,15 @@ index efb0b76..1140a82 100644
          )),
          prec('member', seq(
            field('function', $.primary_expression),
-@@ -656,6 +664,15 @@ module.exports = function defineGrammar(dialect) {
+@@ -467,6 +478,7 @@ module.exports = function defineGrammar(dialect) {
+ 
+       declaration: ($, previous) => choice(
+         previous,
++        alias($._contextual_lexical_declaration, $.lexical_declaration),
+         $.function_signature,
+         $.abstract_class_declaration,
+         $.module,
+@@ -656,6 +668,15 @@ module.exports = function defineGrammar(dialect) {
  
        override_modifier: _ => 'override',
  
@@ -42,7 +53,7 @@ index efb0b76..1140a82 100644
        required_parameter: $ => seq(
          $._parameter_name,
          field('type', optional($.type_annotation)),
-@@ -730,13 +747,23 @@ module.exports = function defineGrammar(dialect) {
+@@ -730,13 +751,23 @@ module.exports = function defineGrammar(dialect) {
          prec(-1, alias($._type_query_call_expression_in_type_annotation, $.call_expression)),
        ),
  
@@ -68,7 +79,7 @@ index efb0b76..1140a82 100644
          '?',
          field('type', $.type_annotation),
        ),
-@@ -771,6 +798,7 @@ module.exports = function defineGrammar(dialect) {
+@@ -771,6 +802,7 @@ module.exports = function defineGrammar(dialect) {
          $.array_type,
          $.tuple_type,
          $.flow_maybe_type,
@@ -76,7 +87,7 @@ index efb0b76..1140a82 100644
          $.type_query,
          $.index_type_query,
          alias($.this, $.this_type),
-@@ -876,6 +904,17 @@ module.exports = function defineGrammar(dialect) {
+@@ -876,6 +908,17 @@ module.exports = function defineGrammar(dialect) {
          )),
          field('arguments', $.arguments),
        ),
@@ -94,7 +105,7 @@ index efb0b76..1140a82 100644
        _type_query_instantiation_expression: $ => seq(
          field('function', choice(
            $.import,
-@@ -892,6 +931,7 @@ module.exports = function defineGrammar(dialect) {
+@@ -892,6 +935,7 @@ module.exports = function defineGrammar(dialect) {
            alias($._type_query_member_expression, $.member_expression),
            alias($._type_query_call_expression, $.call_expression),
            alias($._type_query_instantiation_expression, $.instantiation_expression),
@@ -102,7 +113,7 @@ index efb0b76..1140a82 100644
            $.identifier,
            $.this,
          ),
-@@ -962,22 +1002,44 @@ module.exports = function defineGrammar(dialect) {
+@@ -962,22 +1006,44 @@ module.exports = function defineGrammar(dialect) {
          choice('{', '{|'),
          optional(seq(
            optional(choice(',', ';')),
@@ -157,7 +168,7 @@ index efb0b76..1140a82 100644
        call_signature: $ => $._call_signature,
  
        property_signature: $ => seq(
-@@ -1004,6 +1066,7 @@ module.exports = function defineGrammar(dialect) {
+@@ -1004,6 +1070,7 @@ module.exports = function defineGrammar(dialect) {
  
        type_parameter: $ => seq(
          optional('const'),
@@ -165,7 +176,7 @@ index efb0b76..1140a82 100644
          field('name', $._type_identifier),
          field('constraint', optional($.constraint)),
          field('value', optional($.default_type)),
-@@ -1088,12 +1151,24 @@ module.exports = function defineGrammar(dialect) {
+@@ -1088,12 +1155,116 @@ module.exports = function defineGrammar(dialect) {
          'boolean',
          'string',
          'symbol',
@@ -176,6 +187,98 @@ index efb0b76..1140a82 100644
          'readonly',
          previous,
        ),
++
++      _contextual_variable_declarator: $ => choice(
++        seq(
++          field('name', choice(
++            alias('as', $.identifier),
++            alias('satisfies', $.identifier),
++          )),
++          field('type', optional($.type_annotation)),
++          optional($._initializer),
++        ),
++        prec('declaration', seq(
++          field('name', choice(
++            alias('as', $.identifier),
++            alias('satisfies', $.identifier),
++          )),
++          '!',
++          field('type', $.type_annotation),
++        )),
++      ),
++
++      _contextual_lexical_declaration: $ => seq(
++        field('kind', 'let'),
++        seq(
++          alias($._contextual_variable_declarator, $.variable_declarator),
++          repeat(seq(',', $.variable_declarator)),
++        ),
++        $._semicolon,
++      ),
++
++      for_statement: $ => seq(
++        'for',
++        '(',
++        choice(
++          field('initializer', choice(
++            $.lexical_declaration,
++            alias($._contextual_lexical_declaration, $.lexical_declaration),
++            $.variable_declaration,
++          )),
++          seq(
++            field('initializer', $._expressions),
++            ';',
++          ),
++          field('initializer', $.empty_statement),
++        ),
++        field('condition', choice(
++          seq(
++            $._expressions,
++            ';',
++          ),
++          $.empty_statement,
++        )),
++        field('increment', optional($._expressions)),
++        ')',
++        field('body', $.statement),
++      ),
++
++      _for_header: $ => seq(
++        '(',
++        choice(
++          field('left', choice(
++            $._lhs_expression,
++            $.parenthesized_expression,
++          )),
++          seq(
++            field('kind', 'var'),
++            field('left', choice(
++              $.identifier,
++              $._destructuring_pattern,
++            )),
++            optional($._initializer),
++          ),
++          seq(
++            field('kind', choice('let', 'const')),
++            field('left', choice(
++              $.identifier,
++              $._destructuring_pattern,
++            )),
++            optional($._automatic_semicolon),
++          ),
++          seq(
++            field('kind', 'let'),
++            field('left', choice(
++              alias('as', $.identifier),
++              alias('satisfies', $.identifier),
++            )),
++            optional($._automatic_semicolon),
++          ),
++        ),
++        field('operator', choice('in', 'of')),
++        field('right', $._expressions),
++        ')',
++      ),
 +
 +      _tagged_template_string: $ => seq(
 +        '`',
