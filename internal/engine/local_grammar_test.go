@@ -10,6 +10,7 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammargen"
 	_ "github.com/odvcencio/gotreesitter/grammargen/grammarjs"
+	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 )
 
 // Small ambiguous grammars for the local reparse (internal/ccore/local.go). A real grammar
@@ -59,6 +60,11 @@ func localGrammar(rules string, old bool) (*gts.Language, error) {
 		CcoreTestSetBlob(lang, sha256.Sum256([]byte(fmt.Sprint(old, src))))
 	}
 	return lang, err
+}
+
+// localCertify lets the parser reuse the trees of a small grammar, those with an error too.
+func localCertify() func() {
+	return CcoreTestCertify(ccoreModesIncr|certified.ErrReuse, "ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState")
 }
 
 // localRules has an example for each rule that keeps a local reparse from a wrong tree, or
@@ -187,6 +193,16 @@ var localRules = []struct {
 		root: $ => repeat($.n1),
 		n1: $ => choice(seq(',', $.id), $._n2, 'b'),
 		_n2: $ => seq(repeat($._n2), $.n1, $.id),`},
+	{rule: "after an error too, what a version has read counts if the parser went on in two ways", text: "⟦,→⟧{kn-x;a;a;a;a;⟪a→!⟫;a;}", lang: `
+		root: $ => repeat($.n1),
+		n1: $ => choice(seq('{', repeat($.n1), '}'), seq(choice('a', '!'), ';'), seq('k', $.n3, '-', 'x', ';'), prec.dynamic(1, seq('k', $.n2, '-', /x[a;]*!/, ';'))),
+		n2: $ => 'n',
+		n3: $ => 'n',`},
+	{rule: "also if versions that the error made were still alive", text: strings.Repeat("z", 210) + "⟦→;⟧{kn-x;" + strings.Repeat("a;", 20) + "⟪a→!⟫;a;}", lang: `
+		root: $ => repeat($.n1),
+		n1: $ => choice(seq('{', repeat($.n1), '}'), seq(choice('a', '!', /z+/), ';'), seq('k', $.n3, '-', 'x', ';'), prec.dynamic(1, seq('k', $.n2, '-', /x[a;]*!/, ';'))),
+		n2: $ => 'n',
+		n3: $ => 'n',`},
 }
 
 // localSteps reads the edits of an example: the text before them, and the edits before each
@@ -226,12 +242,10 @@ func localSteps(marked string) (src string, steps [][]func(string) (string, gts.
 
 // TestLocalReparseRules parses the examples again after their edits.
 func TestLocalReparseRules(t *testing.T) {
-	defer CcoreTestLocal(true)()
 	for _, c := range localRules {
 		lt := &localTester{t: t, name: c.rule}
 		if strings.Contains(c.lang, "=>") {
-			restore := ccoreCertifyIncr()
-			defer restore()
+			defer localCertify()()
 			lang, err := localGrammar(c.lang, c.old)
 			if err != nil {
 				t.Fatalf("%s: %v", c.rule, err)
@@ -461,9 +475,8 @@ func (g *randomGrammar) body(i int) randomRule {
 	}}
 }
 
-// randomReparses edits texts of the random grammar that the seed makes. Whenever the old tree
-// was right, a local reparse must give the tree of a fresh parse. It returns the number of
-// local reparses.
+// randomReparses edits texts of the random grammar that the seed makes, and takes an edit that
+// makes an error back again. It returns the number of local reparses.
 func randomReparses(t *testing.T, seed int64) (local int) {
 	g := newRandomGrammar(seed)
 	old := g.Intn(2) == 0
@@ -471,7 +484,8 @@ func randomReparses(t *testing.T, seed int64) (local int) {
 	if err != nil {
 		t.Fatalf("seed %d: %v in\n%s", seed, err, g.js())
 	}
-	lt := &localTester{t: t, name: "local", lang: lang, parser: gts.NewParser(lang)}
+	name := fmt.Sprintf("seed %d, tables of grammargen %v, with\n%s", seed, old, g.js())
+	lt := &localTester{t: t, name: name, lang: lang, parser: gts.NewParser(lang)}
 	for texts := 3; texts > 0; texts-- {
 		src := g.text()
 		tree := lt.parse(src)
@@ -497,22 +511,12 @@ func randomReparses(t *testing.T, seed int64) (local int) {
 				next, e = localEdit(next, start, end, b.String())
 				tree.Edit(e)
 			}
-			got, quick := lt.reparse(next, tree)
-			fresh := lt.parse(next)
-			tree.Release()
-			if quick {
+			var quick bool
+			if tree, quick = lt.step(src, next, tree); quick {
 				local++
-				if lt.text(got) != lt.text(fresh) {
-					t.Fatalf("seed %d, tables of grammargen %v: %q -> %q: the local reparse gives\n%s\nwant\n%s\nwith\n%s", seed, old, src, next, lt.text(got), lt.text(fresh), g.js())
-				}
-				fresh.Release()
-			} else { // a reparse through the whole text can be wrong, as in C
-				got.Release()
-				got = fresh
 			}
-			if tree = got; tree.RootNode().HasError() || len(next) > 200 {
-				tree.Release()
-				tree = lt.parse(src)
+			if tree.RootNode().HasError() || len(next) > 200 {
+				tree = lt.back(next, src, tree)
 				continue
 			}
 			src = next
@@ -524,8 +528,7 @@ func randomReparses(t *testing.T, seed int64) (local int) {
 
 // TestLocalReparseInRandomGrammars looks for a local reparse that goes wrong.
 func TestLocalReparseInRandomGrammars(t *testing.T) {
-	defer CcoreTestLocal(true)()
-	defer ccoreCertifyIncr()()
+	defer localCertify()()
 	grammars, local := 150, 0
 	if raceEnabled {
 		grammars = 30
@@ -542,8 +545,7 @@ func TestLocalReparseInRandomGrammars(t *testing.T) {
 func FuzzLocalReparse(f *testing.F) {
 	f.Add(int64(-1))
 	f.Fuzz(func(t *testing.T, seed int64) {
-		defer CcoreTestLocal(true)()
-		defer ccoreCertifyIncr()()
+		defer localCertify()()
 		randomReparses(t, seed)
 	})
 }

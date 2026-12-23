@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind/bindtest"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -163,28 +162,6 @@ func gradMeasureWorkFixture(t *testing.T, c *gradCtx, fx gradWorkFixture) ([]gra
 	ct.Close()
 	defer cn.Close()
 
-	rp := gradRoute(c.lang)
-	rt, err := rp.Parse(src)
-	if err != nil || rt == nil {
-		t.Fatalf("item 6 fixture=%s route parse error=%v", fx.ID, err)
-	}
-	rt.Edit(*st)
-	_, _, v0 := bind.ViewCounters()
-	_, _, route0 := bind.RouteCounters()
-	rn, rprof, err := rp.ParseIncrementalProfiled(stSrc, rt)
-	_, _, route1 := bind.RouteCounters()
-	_, _, v1 := bind.ViewCounters()
-	if err != nil || rn == nil {
-		t.Fatalf("item 6 fixture=%s route edit error=%v", fx.ID, err)
-	}
-	if rt != rn {
-		rt.Release()
-	}
-	defer rn.Release()
-	shortcutDelta := v1["shortcut_reparses"] - v0["shortcut_reparses"]
-	editShortcut := shortcutDelta == 1
-	runtime := rn.ParseRuntime()
-
 	lp := gradDefault(c.lang)
 	lt, err := lp.Parse(src)
 	if err != nil || lt == nil {
@@ -204,12 +181,7 @@ func gradMeasureWorkFixture(t *testing.T, c *gradCtx, fx gradWorkFixture) ([]gra
 	}
 	ln.Release()
 
-	isLengthEdit := st.OldEndByte != st.NewEndByte
-	sameLenEdit := st.OldEndByte == st.NewEndByte && st.OldEndPoint == st.NewEndPoint
-	singleLineLenEdit := isLengthEdit && st.StartPoint.Row == st.OldEndPoint.Row && st.StartPoint.Row == st.NewEndPoint.Row
 	core := ccoreNew(c.lang)
-	core.SetShortcut(editShortcut)
-	core.SetLengthShortcut(editShortcut && singleLineLenEdit)
 	if stop := core.Parse(src, nil); stop != "" {
 		return nil, "", fmt.Sprintf("na:fixture %s core stop=%s", fx.ID, stop)
 	}
@@ -233,30 +205,17 @@ func gradMeasureWorkFixture(t *testing.T, c *gradCtx, fx gradWorkFixture) ([]gra
 		return nil, "", fmt.Sprintf("na:fixture %s core stop=%s", fx.ID, stop)
 	}
 	inc := read()
-	coreShortcut := core.ShortcutTaken()
 	core.Release(nt)
 
-	validSameLen := editShortcut && sameLenEdit && shortcutDelta == 1 && ccoreViewsEnabled() &&
-		rprof.ReusedSubtrees == 1 && rprof.ReusedBytes == uint64(len(stSrc))
 	rows := []gradWorkRow{
 		{FixtureID: fx.ID, Phase: "fresh", Row: gradCounterRow{name: fx.ID, cLex: fullLex, cWidth: fullWidth, cCreated: cFresh.Total(), cCountersOn: countersOn, coreTokens: full.tokens, coreRecords: full.records, coreWidth: full.width, coreSelected: full.selected}},
-		{FixtureID: fx.ID, Phase: "edit", Row: gradCounterRow{name: fx.EditID, shortcut: editShortcut, lengthShortcut: editShortcut && isLengthEdit, validSameLenShortcut: validSameLen, cLex: editLex, cWidth: editWidth, cCreated: cEdit.Total(), cCountersOn: countersOn, coreTokens: inc.tokens, coreRecords: inc.records, coreWidth: inc.width, coreSelected: inc.selected}},
-	}
-	if shortcutDelta < 0 || shortcutDelta > 1 || coreShortcut != editShortcut ||
-		(editShortcut && sameLenEdit && (route1-route0 != 1 || !ccoreViewsEnabled() || !validSameLen ||
-			runtime.TokensConsumed != inc.tokens || uint64(runtime.MaxStacksSeen) != inc.width)) {
-		return rows, "", fmt.Sprintf("fail:fixture %s invalid shortcut delta=%d core_shortcut=%t route_incremental=%d route_tokens=%d route_versions=%d core_tokens=%d core_width=%d", fx.ID, shortcutDelta, coreShortcut, route1-route0, runtime.TokensConsumed, runtime.MaxStacksSeen, inc.tokens, inc.width)
-	}
-	if editShortcut {
-		if divs := compactT3StructuralDivergences(rn.RootNode(), c.lang, cn.RootNode()); len(divs) != 0 {
-			return rows, "", fmt.Sprintf("fail:fixture %s shortcut tree differs from C: %s", fx.ID, compactT3FormatDivergence(divs[0]))
-		}
+		{FixtureID: fx.ID, Phase: "edit", Row: gradCounterRow{name: fx.EditID, cLex: editLex, cWidth: editWidth, cCreated: cEdit.Total(), cCountersOn: countersOn, coreTokens: inc.tokens, coreRecords: inc.records, coreWidth: inc.width, coreSelected: inc.selected}},
 	}
 	line := func(label string, cr coreRead, cl, cw int, cc sitter.SubtreeCreations, def [3]uint64) string {
 		return fmt.Sprintf("%s_%s_core=[tokens=%d records=%d width=%d] %s_%s_core_records=[leaves=%d nodes=%d copies=%d select_candidates=%d] %s_%s_c=[tokens=%d creations=%d width=%d] %s_%s_c_creations=[leaves=%d nodes=%d clones=%d scratch=%d] %s_%s_default=[tokens=%d nodes=%d versions=%d]",
 			fx.ID, label, cr.tokens, cr.records, cr.width, fx.ID, label, cr.leaves, cr.nodes, cr.copies, cr.selected,
 			fx.ID, label, cl, cc.Total(), cw, fx.ID, label, cc.Leaves, cc.Nodes, cc.Clones, cc.Scratch, fx.ID, label, def[0], def[1], def[2])
 	}
-	report := fmt.Sprintf("%s %s edit_shortcut=%t counters=%t", line("fresh", full, fullLex, fullWidth, cFresh, lFull), line("edit", inc, editLex, editWidth, cEdit, lEdit), editShortcut, countersOn)
+	report := fmt.Sprintf("%s %s counters=%t", line("fresh", full, fullLex, fullWidth, cFresh, lFull), line("edit", inc, editLex, editWidth, cEdit, lEdit), countersOn)
 	return rows, report, ""
 }

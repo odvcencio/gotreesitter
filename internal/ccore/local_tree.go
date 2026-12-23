@@ -260,7 +260,7 @@ func (p *Parser) withKid(h Handle, slot uint32, kid Handle) Handle {
 }
 
 // remake is a copy of the node o with other children: those from a to oldEnd are now those
-// from a to newEnd.
+// from a to newEnd. The new tree takes the rest over.
 func (p *Parser) remake(o Handle, kids []Handle, a, oldEnd, newEnd uint32) Handle {
 	was := *p.rec(o)
 	dyn := was.dynamicPrecedence
@@ -270,6 +270,7 @@ func (p *Parser) remake(o Handle, kids []Handle, a, oldEnd, newEnd uint32) Handl
 	for _, kid := range kids[a:newEnd] {
 		dyn += p.dynPrec(kid)
 	}
+	p.reusedNodes += len(kids) - int(newEnd-a)
 	h, r := p.newNodeRec(was.symbol, kids, p.recMeta(o).productionID)
 	p.sameNode(r, &was)
 	r.dynamicPrecedence = dyn
@@ -314,9 +315,9 @@ func (p *Parser) finishLocal(root Handle, ok bool) bool {
 	return true
 }
 
-// keepBytes counts n bytes of old nodes as one reused node.
+// keepBytes counts n bytes of old nodes.
 func (p *Parser) keepBytes(n uint32) {
 	if n != 0 {
-		p.reusedNodes, p.reusedBytes, p.largestReuse = p.reusedNodes+1, p.reusedBytes+uint64(n), max(p.largestReuse, n)
+		p.reusedBytes, p.largestReuse = p.reusedBytes+uint64(n), max(p.largestReuse, n)
 	}
 }

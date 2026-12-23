@@ -334,11 +334,8 @@ defer tree2.Release()
 Release the old tree and the new tree once each, and the old one before the next
 `Edit`. The two trees share the subtrees that did not change. `Edit` writes into
 the tree when no other tree shares what it changes, as C does, and otherwise
-copies the path to the change first, so the other tree stays as it was. It also
-copies the path when the next parse may return the tree from before the edit.
-Some grammars, such as JSON, allow that for the first edit after a parse, if the
-edit replaces text within a line and keeps its length. Do not edit or release the
-old tree while `ParseIncremental` is reading it.
+copies the path to the change first, so the other tree stays as it was. Do not
+edit or release the old tree while `ParseIncremental` is reading it.
 
 All 206 built-in grammars are certified for clean incremental subtree reuse and
 included-range parsing on `internal/ccore` (`206/206` `Incr` and `Ranges`), all
@@ -354,7 +351,14 @@ for the other cases listed here. See
 [external-scanners.md#incremental-reuse](external-scanners.md#incremental-reuse)
 and the [grammar status dashboard](grammar-dashboard.md).
 
-Reuse does not make the work depend on the edit alone. `Tree.Edit` goes down the
+In a file without a syntax error, `ParseIncremental` usually reads only the text
+around the change. It starts next to the change and stops as soon as the rest of
+the old tree fits again. If the old or the new text has a syntax error anywhere,
+or if the change reaches far, such as an opened comment, it goes through the whole
+file and reuses the old subtrees on the way, as C always does. That takes longer
+in a longer file.
+
+Even so, the work does not depend on the edit alone. `Tree.Edit` goes down the
 path to the change and along the child lists on that path, so it takes longer in
 a very long list. It does not visit the rest of the tree: a `*Node` that you hold
 is brought up to date when you next read it.

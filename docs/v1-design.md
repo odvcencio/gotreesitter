@@ -68,18 +68,17 @@ Require all of these results on the candidate commit:
 1. Generate a receipt with zero unexplained fresh mismatches against the C commit pinned at M1.
 2. Pass the invariant gate for the 72-step session and 16 sites per edit class.
    For a certificate with the ErrReuse mode, a step on an error tree follows the error half of D8: the shipped parser serves it incrementally, and its incremental tree equals C's incremental tree and its fresh tree equals C's fresh tree.
-3. On each incremental step, require the shipped parser's subtree reuse count to equal C's count on the same tree history.
+3. With local reparses switched off, require on each incremental step that the parser's subtree reuse count equals C's count on the same tree history.
    Require positive reuse on clean steps once scanner certification covers the scanner class.
-   A same-length edit may return the old tree without a parse when the result equals C's in everything a caller can see. The shortcut must reuse every byte.
-   For reuse counts, the C comparison keeps its pre-edit tree on a shortcut and starts fresh when the shipped parser does.
-   Replay the clean edit session with shortcuts disabled and require exact reuse counts against C reparsing each step.
+   For reuse counts, the C comparison starts fresh when the parser does.
+   Then replay the same sessions with the parser as shipped. A local reparse (`internal/ccore/local.go`) starts and stops near the edit, so its counts differ from C's.
+   Require on each step that the result equals C's in everything a caller can see, and that the parser reads at most 512 tokens more than C: a local reparse gives up after 512 steps.
 4. Record zero corpus declines, or give every decline an artifact deny entry and a reopening condition.
-5. Compare the work counters with pinned C on the same history, on every fixture and its pinned edit:
+5. With local reparses switched off, compare the work counters with pinned C on the same history, on every fixture and its pinned edit:
    lex exactly the tokens that C lexes, and process exactly C's maximum version width (the count at C's `process version` event).
    Keep new heap records at most 1.10 times C's subtree creations plus 16 (C's heap leaves, internal nodes and clones made during the parse, counted by a test-only instrumented build of the pinned oracle).
    This overhead was declared on 21 Nov 2026, before any grammar was measured against it, and does not change to fit a result.
    Report the default engine's tokens, new nodes and maximum live versions alongside; they do not gate.
-   A same-length edit that returns the old tree may lex fewer tokens than C, and at least one.
 6. Keep the 20-seed median time at or below legacy at 32 KiB, 137 KiB, and 1 MiB.
 7. Keep peak resident set size (RSS) at 1 MiB at or below legacy.
 8. Pass crash, memory-budget, out-of-memory, and race checks in the dedicated container.
@@ -205,6 +204,10 @@ Run this gate for every language the change can affect:
 - An `ERROR` root implies `HasError()`.
 - The root covers the input, or the stop reason explains the gap.
 - A reparse without edits allocates nothing.
+
+Run each edit session twice: with local reparses switched off, so that the parser goes through the whole text as C does, and with the parser as shipped.
+Where C has to confirm an error tree, compare the visible tree and the hidden subtree records.
+After a local reparse, compare the visible tree only: a local reparse can group hidden nodes in another way than C.
 
 These four checks apply to the public parse API. For a language that `internal/ccore` serves, run them through the public route that serves it.
 The core's own `ParseWith` hands out a new tree handle on every call, also for an unedited tree; `TestNoEditReparseAllocations` in `internal/ccore` pins how many objects that allocates.

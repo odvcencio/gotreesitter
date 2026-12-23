@@ -30,6 +30,18 @@ type cell struct {
 	includedRanges *rangeArray   // immutable, guarded by store.mu
 	notes          *notes        // how the parser came to the tree, or nil; immutable, guarded by store.mu
 	noted          byteEdit      // the edit of the tree after those notes, or noEdit; guarded by store.mu
+	local          bool          // a local reparse made this tree or one before it that it can have nodes from; immutable
+}
+
+// Local reports whether a local reparse made the tree or one before it that it can have nodes
+// from. Its hidden nodes need not be those of C then. Its visible nodes are.
+func (t *Tree) Local() bool { return t.c.local }
+
+// wholeLine reports whether an edit has to change every node on its line that depends on its
+// column (planEdit). A broken tree without a local reparse has C's shape. Its next reparse
+// must do what C does, so its edit must too.
+func (cl *cell) wholeLine(s *Store, root Handle) bool {
+	return cl.notes != nil && (cl.local || s.errorCost(root) == 0)
 }
 
 // noteEdit keeps the notes of a tree right after an edit.
@@ -291,7 +303,7 @@ func (t *Tree) Copy() *Tree {
 	n.rd.owner = n.c
 	n.c.gen, n.c.stateLost = t.c.gen, t.c.stateLost
 	n.c.includedRanges = t.c.includedRanges
-	n.c.notes, n.c.noted = t.c.notes, t.c.noted
+	n.c.notes, n.c.noted, n.c.local = t.c.notes, t.c.noted, t.c.local
 	c.pending = append(c.pending, op{kind: opRetain, h: root, gen: t.c.gen})
 	if t.c.shortcut != nil {
 		memo := *t.c.shortcut
@@ -396,7 +408,7 @@ func (t *Tree) EditInPlace(e Edit) bool {
 		return false
 	}
 	var buf [editStepsOnStack]editStep
-	steps, grown, ok := t.rd.planEdit(buf[:0], root, edit, true)
+	steps, grown, ok := t.rd.planEdit(buf[:0], root, edit, true, cl.wholeLine(&t.rd, root))
 	if !ok {
 		return false
 	}
@@ -546,6 +558,7 @@ func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 	}
 	c.mu.Lock() // the edit allocator's current pages may have been added after this tree's headers were taken
 	s.syncLocked()
+	line := cl.wholeLine(s, old)
 	c.mu.Unlock()
 	c.fire("edit")
 	span := e.lengths()
@@ -553,7 +566,7 @@ func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 		included = editIncludedRanges(included, span, led)
 	}
 	var stepsBuf [editStepsOnStack]editStep
-	steps, _, _ := s.planEdit(stepsBuf[:0], old, span, false)
+	steps, _, _ := s.planEdit(stepsBuf[:0], old, span, false, line)
 	armed = true // from the first subtree allocation until publication, a failure poisons the store
 	t.lastEdit = s.copyPlan(steps)
 	root := old

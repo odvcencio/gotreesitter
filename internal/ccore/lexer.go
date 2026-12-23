@@ -531,7 +531,7 @@ func (p *Parser) canReuseFirstLeafFields(state uint16, leafSym Symbol, leafState
 
 // C/parser.c:703 ts_parser__get_cached_token.
 func (p *Parser) cachedToken(state uint16, position uint32, lastExternal Handle, entry **ActionEntry) Handle {
-	if p.cacheTok != 0 && p.cacheAt == position && p.extStateEq(p.ext.cacheLast, lastExternal) {
+	if p.tokenCached(position, lastExternal) {
 		e := p.tableEntry(state, p.symbol(p.cacheTok))
 		*entry = e
 		if p.canReuseFirstLeaf(state, p.cacheTok, e) {
@@ -539,6 +539,12 @@ func (p *Parser) cachedToken(state uint16, position uint32, lastExternal Handle,
 		}
 	}
 	return 0
+}
+
+// tokenCached reports whether the last token was read at position after lastExternal. A token
+// without text leaves the position as it is, but the state of the external scanner can be new.
+func (p *Parser) tokenCached(position uint32, lastExternal Handle) bool {
+	return p.cacheTok != 0 && p.cacheAt == position && p.extStateEq(p.ext.cacheLast, lastExternal)
 }
 
 // lexErrorSkip is the error branch of C/parser.c:505 ts_parser__lex after

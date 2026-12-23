@@ -302,6 +302,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	t := &Tree{c: c.newCell(p.finished), rd: p.Store}
 	t.c.shortcut = nextMemo
 	t.c.notes, t.c.noted = p.notes.made, noEdit
+	t.c.local = p.local.done || reuseRoot != 0 && old.c.local
 	t.c.includedRanges = included
 	t.c.stateLost = p.ext.stateLost || reuseRoot != 0 && old.c.stateLost
 	t.rd.fresh, t.rd.logging, t.rd.led = false, false, nil
