@@ -10,8 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf16"
-	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter"
 )
@@ -110,11 +108,9 @@ func loadEmbeddedLanguage(blobName string) *gotreesitter.Language {
 // WASM bundle and the caller knows the language name.
 func LoadLanguage(name string, data []byte) (*gotreesitter.Language, error) {
 	// Decode through the same post-decode repairs as the embedded cache
-	// (decodeLanguageBlobData): table compaction, the no-lookahead
-	// lex-mode repair, and the JS/TS, Dart and Dhall symbol repairs. The
-	// symbol repairs return early for a name they do not recognise, and the
-	// remaining repairs are name-independent, so an unknown name simply gets
-	// the generic repairs.
+	// (decodeLanguageBlobData): the no-lookahead lex-mode repair, which does
+	// not depend on the name, and the JS/TS and Dart symbol repairs, which
+	// return early for a name they do not recognise.
 	lang, err := decodeLanguageBlobData(canonicalLanguageName(name), data)
 	if err != nil {
 		return nil, err
@@ -510,108 +506,10 @@ func decodeLanguageBlobData(blobName string, data []byte) (*gotreesitter.Languag
 	if err != nil {
 		return nil, fmt.Errorf("decode grammar blob %q: %w", blobName, err)
 	}
-	compactDecodedLanguage(lang)
 	repairNoLookaheadLexModes(lang)
 	repairJavaScriptTypeScriptOptionalChainTokenSymbol(blobName, lang)
 	repairDartCollapsedLeafTokenSymbols(blobName, lang)
-	repairDhallUnicodeAnonymousSymbolNames(blobName, lang)
-
 	return lang, nil
-}
-
-func repairDhallUnicodeAnonymousSymbolNames(blobName string, lang *gotreesitter.Language) {
-	if lang == nil {
-		return
-	}
-	name := strings.TrimSuffix(blobName, ".bin")
-	if slash := strings.LastIndexAny(name, "/\\"); slash >= 0 {
-		name = name[slash+1:]
-	}
-	if name != "dhall" {
-		return
-	}
-	for i := range lang.SymbolNames {
-		if i >= len(lang.SymbolMetadata) {
-			break
-		}
-		meta := lang.SymbolMetadata[i]
-		if !meta.Visible || meta.Named || !strings.Contains(lang.SymbolNames[i], `\u`) {
-			continue
-		}
-		normalized := decodeDhallAnonymousUnicodeEscapes(lang.SymbolNames[i])
-		if normalized == lang.SymbolNames[i] {
-			continue
-		}
-		lang.SymbolNames[i] = normalized
-		lang.SymbolMetadata[i].Name = normalized
-	}
-}
-
-func decodeDhallAnonymousUnicodeEscapes(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		r, next, ok := parseDhallAnonymousUnicodeEscape(s, i)
-		if ok {
-			b.WriteRune(r)
-			i = next
-			continue
-		}
-		b.WriteByte(s[i])
-		i++
-	}
-	return b.String()
-}
-
-func parseDhallAnonymousUnicodeEscape(s string, i int) (rune, int, bool) {
-	if i+2 > len(s) || s[i] != '\\' || s[i+1] != 'u' {
-		return 0, i, false
-	}
-	if i+2 < len(s) && s[i+2] == '{' {
-		end := strings.IndexByte(s[i+3:], '}')
-		if end < 0 {
-			return 0, i, false
-		}
-		hex := s[i+3 : i+3+end]
-		if hex == "" {
-			return 0, i, false
-		}
-		r, ok := parseDhallAnonymousUnicodeHex(hex)
-		if !ok || utf16.IsSurrogate(r) {
-			return 0, i, false
-		}
-		return r, i + 3 + end + 1, true
-	}
-	if i+6 > len(s) {
-		return 0, i, false
-	}
-	r, ok := parseDhallAnonymousUnicodeHex(s[i+2 : i+6])
-	if !ok {
-		return 0, i, false
-	}
-	if utf16.IsSurrogate(r) {
-		if r < 0xD800 || r > 0xDBFF || i+12 > len(s) || s[i+6] != '\\' || s[i+7] != 'u' {
-			return 0, i, false
-		}
-		r2, ok := parseDhallAnonymousUnicodeHex(s[i+8 : i+12])
-		if !ok || r2 < 0xDC00 || r2 > 0xDFFF {
-			return 0, i, false
-		}
-		return utf16.DecodeRune(r, r2), i + 12, true
-	}
-	return r, i + 6, true
-}
-
-func parseDhallAnonymousUnicodeHex(hex string) (rune, bool) {
-	n, err := strconv.ParseUint(hex, 16, 32)
-	if err != nil {
-		return 0, false
-	}
-	r := rune(n)
-	if !utf8.ValidRune(r) && !utf16.IsSurrogate(r) {
-		return 0, false
-	}
-	return r, true
 }
 
 func repairJavaScriptTypeScriptOptionalChainTokenSymbol(blobName string, lang *gotreesitter.Language) {

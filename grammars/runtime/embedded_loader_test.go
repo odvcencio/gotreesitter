@@ -180,7 +180,7 @@ func TestDecodeLanguageBlobDataInfersGeneratedRepeatAuxMetadata(t *testing.T) {
 	}
 }
 
-func TestDhallUnicodeAnonymousSymbolNamesDecodeOnLoad(t *testing.T) {
+func TestDhallArrowHasItsRealName(t *testing.T) {
 	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
 
 	lang := DhallLanguage()
@@ -203,19 +203,5 @@ func TestDhallUnicodeAnonymousSymbolNamesDecodeOnLoad(t *testing.T) {
 	}
 	if _, ok := lang.SymbolByName(`\u2192`); ok {
 		t.Fatal("DhallLanguage still exposes escaped arrow symbol name")
-	}
-}
-
-func TestDecodeDhallAnonymousUnicodeEscapesPreservesInvalidEscapes(t *testing.T) {
-	cases := []string{
-		`\uZZZZ`,
-		`\u219`,
-		`\uD83D`,
-		`\u{}`,
-	}
-	for _, tc := range cases {
-		if got := decodeDhallAnonymousUnicodeEscapes(tc); got != tc {
-			t.Fatalf("decodeDhallAnonymousUnicodeEscapes(%q) = %q, want unchanged", tc, got)
-		}
 	}
 }

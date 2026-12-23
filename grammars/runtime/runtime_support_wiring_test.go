@@ -12,14 +12,13 @@ import (
 
 // TestRuntimeSupportWiring enforces two invariants on grammars/runtime:
 //  1. No per-grammar func init() exists in non-test files (only package-level
-//     configuration in embedded_loader.go and language_compact.go is allowed).
+//     configuration in embedded_loader.go is allowed).
 //  2. Every unexported per-grammar func register<Name><Table>() defined in
 //     grammars/runtime is called from a support_<name>.go file, so that no
 //     registration can silently be left out.
 func TestRuntimeSupportWiring(t *testing.T) {
 	allowedInitFiles := map[string]bool{
-		"embedded_loader.go":  true,
-		"language_compact.go": true,
+		"embedded_loader.go": true,
 	}
 
 	entries, err := os.ReadDir(".")

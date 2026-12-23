@@ -502,6 +502,5 @@ specification and [versioning.md](versioning.md) for `v1.x` compatibility rules.
   blob standalone (running `InferGeneratedRepeatAuxMetadata`).
   `grammars.LoadLanguage(name, data)` and the built-in embedded loaders
   (`grammars.<Lang>Language()`, `grammars/<name>.Language()`) decode through
-  `decodeLanguageBlobData`, which also runs table compaction,
-  `repairNoLookaheadLexModes` and built-in decode repairs, and then attach the
-  registered external scanner.
+  `decodeLanguageBlobData`, which also runs `repairNoLookaheadLexModes` and
+  built-in decode repairs, and then attach the registered external scanner.
