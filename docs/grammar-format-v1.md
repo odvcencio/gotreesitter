@@ -287,6 +287,12 @@ After validation, `LoadLanguage` runs `InferGeneratedRepeatAuxMetadata(lang)` to
 populate `SymbolMetadata.GeneratedRepeatAux` on older blobs that predate that
 field.
 
+It also completes blobs that `ts2go` wrote. At the end of an extra that is a rule
+of its own, such as a nested comment, the parser reduces without reading a token.
+`parser.c` says so with the lexer state `(TSStateId)(-1)`; `ts2go` stores 0, and
+`LoadLanguage` finds these states from the parse table. A blob that stores the mark
+(`LexState` 65535) for one state stores it for all, and stays as it is.
+
 ### Question marks in symbol names
 
 Both payload formats spell a question mark in a symbol name as `\?`, as
@@ -298,18 +304,14 @@ this spelling and the decoders undo it, so `Language.SymbolNames` and
 
 ### Loader entry points
 
-- **`gotreesitter.LoadLanguage(data []byte)`**: Decodes and validates the blob
-  with no registry dependency (running `InferGeneratedRepeatAuxMetadata`).
-  Recommended for standalone custom DSL blobs.
-- **`grammars.LoadLanguage(name string, data []byte)`**: Decodes through
-  `decodeLanguageBlobData` (the same repairs as the built-in loaders below),
-  then calls `AttachLanguageSupport(name, lang)` to attach the external
-  scanner registered for `name`.
+- **`gotreesitter.LoadLanguage(data []byte)`**: Decodes, validates and completes
+  the blob as described above, with no registry dependency. Recommended for
+  standalone custom DSL blobs.
+- **`grammars.LoadLanguage(name string, data []byte)`**: Calls
+  `gotreesitter.LoadLanguage`, then `AttachLanguageSupport(name, lang)` to attach
+  the external scanner registered for `name`.
 - **Built-in embedded language loaders** (`grammars.<Lang>Language()`,
-  `grammars/<name>.Language()`): Decode embedded blobs through
-  `decodeLanguageBlobData`, which additionally runs
-  `repairNoLookaheadLexModes` and built-in decode repairs before attaching
-  the registered external scanner.
+  `grammars/<name>.Language()`): Do the same with the embedded blobs.
 
 ## Orthogonal versioning: Grammar ABI (`LanguageVersion`)
 

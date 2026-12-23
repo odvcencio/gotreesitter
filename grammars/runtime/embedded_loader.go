@@ -107,8 +107,6 @@ func loadEmbeddedLanguage(blobName string) *gotreesitter.Language {
 // when loading blobs that came from BlobByName, grammar_subset, or a remote
 // WASM bundle and the caller knows the language name.
 func LoadLanguage(name string, data []byte) (*gotreesitter.Language, error) {
-	// Decode through the same post-decode repair as the embedded cache
-	// (decodeLanguageBlobData).
 	lang, err := decodeLanguageBlobData(canonicalLanguageName(name), data)
 	if err != nil {
 		return nil, err
@@ -477,8 +475,8 @@ func decodeEmbeddedLanguage(blobName string) (*gotreesitter.Language, [32]byte, 
 }
 
 // DecodeAndCertifyLanguageBlob decodes a raw grammar blob and reproduces
-// every step of the embedded loader: the post-decode table repair
-// (decodeLanguageBlobData), then the registered scanner.
+// every step of the embedded loader: gotreesitter.LoadLanguage, then the
+// registered scanner.
 //
 // name is both the scanner registry key and lang.Name; the two stay one value
 // regardless of what the blob itself embeds, so a scanner attach and an
@@ -487,7 +485,7 @@ func decodeEmbeddedLanguage(blobName string) (*gotreesitter.Language, [32]byte, 
 // A tool that measures a shipped or candidate grammars/grammar_blobs/*.bin
 // file directly (cmd/grammar_update_guard) should
 // decode through this function instead of assembling the steps itself, so a
-// future decode-time repair cannot silently drift its measurement away from
+// later change of the steps cannot silently drift its measurement away from
 // the language a parser actually uses.
 func DecodeAndCertifyLanguageBlob(name string, data []byte) (*gotreesitter.Language, error) {
 	lang, err := decodeLanguageBlobData(name, data)
@@ -504,267 +502,5 @@ func decodeLanguageBlobData(blobName string, data []byte) (*gotreesitter.Languag
 	if err != nil {
 		return nil, fmt.Errorf("decode grammar blob %q: %w", blobName, err)
 	}
-	repairNoLookaheadLexModes(lang)
 	return lang, nil
-}
-
-// repairNoLookaheadLexModes reconstructs C's END_OF_NON_TERMINAL_EXTRA
-// ((TSStateId)(-1)) lex-mode sentinels that ts2go blobs store as 0.
-//
-// HEURISTIC: Tree-sitter's C generator emits END_OF_NON_TERMINAL_EXTRA only
-// for states that end a non-terminal extra, never for ordinary EOF reductions
-// (such as reducing the start symbol or a trailing top-level definition).
-// Candidate states have an EOF-only reduce action; we mark only those whose
-// reduced symbol is a non-terminal extra (a symbol with a self-loop
-// GOTO(s, sym) == s) or a helper non-terminal whose every GOTO lands in an
-// already-marked no-lookahead state (fixed-point closure, covering nested
-// rules such as Scala's using_directive inside comment and ReScript's
-// decorator_arguments inside decorator).
-func repairNoLookaheadLexModes(lang *gotreesitter.Language) {
-	if lang == nil || len(lang.LexModes) == 0 || len(lang.ParseActions) == 0 {
-		return
-	}
-	stateLimit := len(lang.LexModes)
-	if int(lang.StateCount) < stateLimit {
-		stateLimit = int(lang.StateCount)
-	}
-	denseLimit := int(lang.LargeStateCount)
-	if denseLimit == 0 {
-		denseLimit = len(lang.ParseTable)
-	}
-	table := lang.SmallParseTable
-	var candidates []int
-	var candidateEOFs []uint16
-	var alreadyNoLookahead map[int]bool
-	for state := 0; state < stateLimit; state++ {
-		if lang.LexModes[state].LexStateIndex() == ^uint32(0) {
-			if alreadyNoLookahead == nil {
-				alreadyNoLookahead = make(map[int]bool)
-			}
-			alreadyNoLookahead[state] = true
-			continue
-		}
-		var eofIdx uint16
-		onlyEOF := true
-		if state < denseLimit {
-			if state >= len(lang.ParseTable) {
-				continue
-			}
-			row := lang.ParseTable[state]
-			if len(row) == 0 {
-				continue
-			}
-			eofIdx = row[0]
-			if eofIdx == 0 {
-				continue
-			}
-			end := len(row)
-			if int(lang.TokenCount) < end {
-				end = int(lang.TokenCount)
-			}
-			for sym := 1; sym < end; sym++ {
-				if row[sym] != 0 {
-					onlyEOF = false
-					break
-				}
-			}
-		} else {
-			smallIdx := state - int(lang.LargeStateCount)
-			if smallIdx < 0 || smallIdx >= len(lang.SmallParseTableMap) {
-				continue
-			}
-			offset := int(lang.SmallParseTableMap[smallIdx])
-			if offset >= len(table) {
-				continue
-			}
-			groupCount := int(table[offset])
-			pos := offset + 1
-			eofFound := false
-			for g := 0; g < groupCount && onlyEOF; g++ {
-				if pos+1 >= len(table) {
-					break
-				}
-				sectionValue := table[pos]
-				symbolCount := int(table[pos+1])
-				pos += 2
-				for j := 0; j < symbolCount; j++ {
-					if pos >= len(table) {
-						break
-					}
-					sym := table[pos]
-					pos++
-					if sym == 0 {
-						if !eofFound {
-							eofIdx = sectionValue
-							eofFound = true
-						}
-					} else if uint32(sym) < lang.TokenCount && sectionValue != 0 {
-						onlyEOF = false
-						break
-					}
-				}
-			}
-		}
-		if !onlyEOF || eofIdx == 0 || int(eofIdx) >= len(lang.ParseActions) {
-			continue
-		}
-		eofEntry := lang.ParseActions[eofIdx]
-		if len(eofEntry.Actions) == 0 {
-			continue
-		}
-		allReduce := true
-		for _, act := range eofEntry.Actions {
-			if act.Type != gotreesitter.ParseActionReduce {
-				allReduce = false
-				break
-			}
-		}
-		if allReduce {
-			candidates = append(candidates, state)
-			candidateEOFs = append(candidateEOFs, eofIdx)
-		}
-	}
-	if len(candidates) == 0 {
-		return
-	}
-
-	type symGotoInfo struct {
-		hasSelfGoto    bool
-		nonSelfTargets []int
-		seenTarget     map[int]struct{}
-	}
-	symGotos := make(map[gotreesitter.Symbol]*symGotoInfo, len(candidates))
-	candidateActions := make([][]gotreesitter.ParseAction, len(candidates))
-	var maxSym uint16
-	for i, eofIdx := range candidateEOFs {
-		acts := lang.ParseActions[eofIdx].Actions
-		candidateActions[i] = acts
-		for _, act := range acts {
-			if _, ok := symGotos[act.Symbol]; !ok {
-				symGotos[act.Symbol] = &symGotoInfo{}
-				if uint16(act.Symbol) > maxSym {
-					maxSym = uint16(act.Symbol)
-				}
-			}
-		}
-	}
-
-	// The scan of the small tables below looks at every cell: find its symbol by index.
-	wanted := make([]bool, int(maxSym)+1)
-	for sym := range symGotos {
-		wanted[uint16(sym)] = true
-	}
-
-	recordGoto := func(fromState int, sym gotreesitter.Symbol, target int) {
-		if target == 0 {
-			return
-		}
-		info, ok := symGotos[sym]
-		if !ok {
-			return
-		}
-		if target == fromState {
-			info.hasSelfGoto = true
-			return
-		}
-		if info.seenTarget == nil {
-			info.seenTarget = make(map[int]struct{})
-		}
-		if _, dup := info.seenTarget[target]; !dup {
-			info.seenTarget[target] = struct{}{}
-			info.nonSelfTargets = append(info.nonSelfTargets, target)
-		}
-	}
-
-	for sym := range symGotos {
-		for s := 0; s < denseLimit && s < stateLimit; s++ {
-			if s < len(lang.ParseTable) && int(sym) < len(lang.ParseTable[s]) {
-				recordGoto(s, sym, int(lang.ParseTable[s][sym]))
-			} else if lang.LargeStateGotos != nil {
-				if dst, ok := lang.LargeStateGotos[uint64(s)<<32|uint64(sym)]; ok {
-					recordGoto(s, sym, int(dst))
-				}
-			}
-		}
-	}
-	for s := denseLimit; s < stateLimit; s++ {
-		smallIdx := s - int(lang.LargeStateCount)
-		if smallIdx < 0 || smallIdx >= len(lang.SmallParseTableMap) {
-			continue
-		}
-		offset := int(lang.SmallParseTableMap[smallIdx])
-		if offset >= len(table) {
-			continue
-		}
-		groupCount := int(table[offset])
-		pos := offset + 1
-		for g := 0; g < groupCount; g++ {
-			if pos+1 >= len(table) {
-				break
-			}
-			sectionValue := int(table[pos])
-			symbolCount := int(table[pos+1])
-			pos += 2
-			for j := 0; j < symbolCount; j++ {
-				if pos >= len(table) {
-					break
-				}
-				if sym := table[pos]; sym <= maxSym && wanted[sym] {
-					recordGoto(s, gotreesitter.Symbol(sym), sectionValue)
-				}
-				pos++
-			}
-		}
-	}
-
-	noLookahead := alreadyNoLookahead
-	if noLookahead == nil {
-		noLookahead = make(map[int]bool, len(candidates))
-	}
-	symIsExtraEnd := func(sym gotreesitter.Symbol) bool {
-		info := symGotos[sym]
-		if info == nil {
-			return false
-		}
-		if info.hasSelfGoto {
-			return true
-		}
-		if len(info.nonSelfTargets) == 0 {
-			return false
-		}
-		for _, dst := range info.nonSelfTargets {
-			if !noLookahead[dst] {
-				return false
-			}
-		}
-		return true
-	}
-	for {
-		changed := false
-		for i, st := range candidates {
-			if noLookahead[st] {
-				continue
-			}
-			allExtraEnd := true
-			for _, act := range candidateActions[i] {
-				if !symIsExtraEnd(act.Symbol) {
-					allExtraEnd = false
-					break
-				}
-			}
-			if allExtraEnd {
-				noLookahead[st] = true
-				changed = true
-			}
-		}
-		if !changed {
-			break
-		}
-	}
-
-	for _, st := range candidates {
-		if noLookahead[st] {
-			lang.LexModes[st].SetLexStateIndex(^uint32(0))
-		}
-	}
 }
