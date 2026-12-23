@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.D }
 // TagsQuery returns the tree-sitter tags query for d.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(interface_declaration (identifier) @name) @definition.interface\n(class_declaration (identifier) @name) @definition.class\n(struct_declaration (identifier) @name) @definition.struct\n(enum_declaration (identifier) @name) @definition.type\n(enum_member (identifier) @name) @definition.enum_member\n(function_declaration (identifier) @name) @definition.function"
+const tagsQuery = "(interface_declaration (identifier) @name) @definition.interface\n(class_declaration (identifier) @name) @definition.class\n(struct_declaration (identifier) @name) @definition.struct\n(enum_declaration (identifier) @name) @definition.type\n(enum_member (identifier) @name) @definition.enum_member\n(function_declaration (identifier) @name) @definition.function\n(call_expression . (identifier) @name) @reference.call\n(call_expression . (type (identifier) @name .)) @reference.call\n(call_expression . (type (template_instance (identifier) @name) .)) @reference.call"

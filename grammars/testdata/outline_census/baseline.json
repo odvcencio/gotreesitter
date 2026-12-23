@@ -86,8 +86,12 @@
       "language": "bash",
       "tier": "T1",
       "tags_query_non_empty": true,
-      "smoke_capture_count": 0,
-      "real_corpus_present": true
+      "smoke_capture_count": 2,
+      "real_corpus_present": true,
+      "smoke_capture_names": [
+        "name",
+        "reference.call"
+      ]
     },
     {
       "language": "bass",
@@ -215,8 +219,12 @@
       "language": "cmake",
       "tier": "T1",
       "tags_query_non_empty": true,
-      "smoke_capture_count": 0,
-      "real_corpus_present": true
+      "smoke_capture_count": 2,
+      "real_corpus_present": true,
+      "smoke_capture_names": [
+        "name",
+        "reference.call"
+      ]
     },
     {
       "language": "cobol",
@@ -462,7 +470,7 @@
       "language": "elixir",
       "tier": "T1",
       "tags_query_non_empty": true,
-      "smoke_capture_count": 12,
+      "smoke_capture_count": 8,
       "smoke_capture_names": [
         "_head",
         "definition.function",
@@ -549,8 +557,12 @@
       "language": "fish",
       "tier": "T1",
       "tags_query_non_empty": true,
-      "smoke_capture_count": 0,
-      "real_corpus_present": true
+      "smoke_capture_count": 2,
+      "real_corpus_present": true,
+      "smoke_capture_names": [
+        "name",
+        "reference.call"
+      ]
     },
     {
       "language": "foam",
@@ -919,10 +931,11 @@
       "language": "kotlin",
       "tier": "T1",
       "tags_query_non_empty": true,
-      "smoke_capture_count": 2,
+      "smoke_capture_count": 4,
       "smoke_capture_names": [
         "definition.function",
-        "name"
+        "name",
+        "reference.call"
       ],
       "real_corpus_present": true
     },

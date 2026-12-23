@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.Fish }
 // TagsQuery returns the tree-sitter tags query for fish.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(function_definition name: (word) @name) @definition.function"
+const tagsQuery = "(function_definition name: (word) @name) @definition.function\n(command name: (word) @name) @reference.call"

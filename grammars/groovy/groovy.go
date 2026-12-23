@@ -27,4 +27,4 @@ func HighlightQuery() string { return highlightqueries.Groovy }
 // TagsQuery returns the tree-sitter tags query for groovy.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(class_definition (identifier) @name) @definition.class\n(function_definition (identifier) @name . (parameter_list)) @definition.function"
+const tagsQuery = "(class_definition (identifier) @name) @definition.class\n(function_definition (identifier) @name . (parameter_list)) @definition.function\n(function_call function: [(identifier) @name (dotted_identifier (identifier) @name .)]) @reference.call\n(juxt_function_call function: [(identifier) @name (dotted_identifier (identifier) @name .)]) @reference.call"

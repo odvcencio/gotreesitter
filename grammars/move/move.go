@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.Move }
 // TagsQuery returns the tree-sitter tags query for move.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(function_declaration (identifier) @name) @definition.function\n(enum_declaration (identifier) @name) @definition.type"
+const tagsQuery = "(function_declaration (identifier) @name) @definition.function\n(enum_declaration (identifier) @name) @definition.type\n(call_expression function: (name_access_chain (identifier) @name .)) @reference.call\n(dot_expression field: (identifier) @name arguments: (_)) @reference.call"

@@ -190,6 +190,12 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(trait_declaration (name) @name) @definition.trait",
 		"(enum_declaration (name) @name) @definition.type",
 		"(enum_case (name) @name) @definition.enum_member",
+		"(function_call_expression function: [(name) @name (qualified_name (name) @name)]) @reference.call",
+		"(member_call_expression name: (name) @name) @reference.call",
+		"(nullsafe_member_call_expression name: (name) @name) @reference.call",
+		"(scoped_call_expression name: (name) @name) @reference.call",
+		"(object_creation_expression [(name) @name (qualified_name (name) @name)]) @reference.class",
+		"(namespace_definition name: (namespace_name) @name) @definition.module",
 	}, "\n"),
 
 	// Erlang: function clauses nest the name one level inside
@@ -204,6 +210,7 @@ var inferredTagsQueryOverrides = map[string]string{
 	"erlang": strings.Join([]string{
 		"(fun_decl (function_clause (atom) @name)) @definition.function",
 		"(record_decl (atom) @name) @definition.record",
+		"(call expr: (atom) @name) @reference.call",
 	}, "\n"),
 
 	// OCaml: "name"/"pattern" fields resolve type_binding and let_binding
@@ -221,6 +228,8 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(exception_definition (constructor_declaration (constructor_name) @name)) @definition.exception",
 		"(class_definition (class_binding (class_name) @name)) @definition.class",
 		"(method_definition (method_name) @name) @definition.method",
+		"(application_expression function: (value_path (value_name) @name)) @reference.call",
+		"(application_expression function: (method_invocation method: (method_name) @name)) @reference.call",
 	}, "\n"),
 
 	// F#'s type_definition wraps its name in a concrete _type_defn_body subtype
@@ -233,11 +242,19 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(namespace name: (long_identifier) @name) @definition.module",
 		"(module_defn (identifier) @name) @definition.module",
 		"(exception_definition exception_name: (long_identifier) @name) @definition.exception",
+		"(application_expression . (long_identifier_or_op . (identifier) @name .)) @reference.call",
+		"(application_expression . (long_identifier_or_op (long_identifier (identifier) @name .))) @reference.call",
 	}, "\n"),
 
 	// Bash and fish both expose a "name" field on function_definition.
-	"bash": "(function_definition name: (word) @name) @definition.function",
-	"fish": "(function_definition name: (word) @name) @definition.function",
+	"bash": strings.Join([]string{
+		"(function_definition name: (word) @name) @definition.function",
+		"(command name: (command_name (word) @name)) @reference.call",
+	}, "\n"),
+	"fish": strings.Join([]string{
+		"(function_definition name: (word) @name) @definition.function",
+		"(command name: (word) @name) @reference.call",
+	}, "\n"),
 
 	// GraphQL: no fields at all in this grammar (verified: lang.FieldNames
 	// is empty), so every row is positional. Each definition node's own
@@ -271,6 +288,11 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(method (identifier) @name) @definition.method",
 		"(singleton_method (identifier) @name) @definition.method",
 		"(assignment left: (constant) @name) @definition.constant",
+		"(class name: (scope_resolution name: (constant) @name)) @definition.class",
+		"(module name: (scope_resolution name: (constant) @name)) @definition.module",
+		"(method name: [(constant) (setter) (operator)] @name) @definition.method",
+		"(singleton_method name: [(constant) (setter) (operator)] @name) @definition.method",
+		"(call method: [(identifier) (constant)] @name) @reference.call",
 	}, "\n"),
 
 	// Kotlin: class_declaration is reused for classes, interfaces, AND enum
@@ -292,6 +314,10 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(function_declaration (simple_identifier) @name) @definition.function",
 		"(enum_entry (simple_identifier) @name) @definition.enum_member",
 		"(type_alias (type_identifier) @name) @definition.type",
+		"(call_expression . (simple_identifier) @name) @reference.call",
+		"(call_expression . (navigation_expression (navigation_suffix (simple_identifier) @name))) @reference.call",
+		`(class_declaration "class" (type_identifier) @name .) @definition.class`,
+		`(class_declaration "class" (type_identifier) @name [(primary_constructor) (delegation_specifier) (type_parameters) (type_constraints)] .) @definition.class`,
 	}, "\n"),
 
 	// Swift: the same class_declaration reuse as Kotlin (class, struct, AND
@@ -308,6 +334,10 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(protocol_function_declaration (simple_identifier) @name) @definition.method",
 		"(function_declaration (simple_identifier) @name) @definition.function",
 		"(enum_entry (simple_identifier) @name) @definition.enum_member",
+		"(call_expression . (simple_identifier) @name) @reference.call",
+		"(call_expression . (navigation_expression suffix: (navigation_suffix suffix: (simple_identifier) @name))) @reference.call",
+		`(init_declaration "init" @name) @definition.constructor`,
+		"(typealias_declaration . name: (type_identifier) @name) @definition.type",
 	}, "\n"),
 
 	// Scala: trait/class/object/enum/function/def all carry an explicit
@@ -323,6 +353,10 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(function_declaration name: (identifier) @name) @definition.function",
 		"(function_definition name: (identifier) @name) @definition.function",
 		"(simple_enum_case (identifier) @name) @definition.enum_member",
+		"(call_expression function: [(identifier) @name (field_expression field: (identifier) @name)]) @reference.call",
+		"(call_expression function: (generic_function function: [(identifier) @name (field_expression field: (identifier) @name)])) @reference.call",
+		"(instance_expression (type_identifier) @name) @reference.class",
+		"(type_definition name: (type_identifier) @name) @definition.type",
 	}, "\n"),
 
 	// Dart: class_definition already fires through the shared table, but
@@ -339,8 +373,17 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(enum_constant (identifier) @name) @definition.enum_member",
 		"(mixin_declaration (identifier) @name) @definition.mixin",
 		"(function_signature (identifier) @name) @definition.function",
-		"(constructor_signature (identifier) @name) @definition.constructor",
+		"(constructor_signature (identifier) @name . (formal_parameter_list)) @definition.constructor",
 		"(getter_signature (identifier) @name) @definition.method",
+		"(constant_constructor_signature (identifier) @name . (formal_parameter_list)) @definition.constructor",
+		"(factory_constructor_signature (identifier) @name . (formal_parameter_list)) @definition.constructor",
+		"((identifier) @name @reference.call . (selector (argument_part)))",
+		"((selector (unconditional_assignable_selector (identifier) @name)) @reference.call . (selector (argument_part)))",
+		"((selector (conditional_assignable_selector (identifier) @name)) @reference.call . (selector (argument_part)))",
+		"((unconditional_assignable_selector (identifier) @name) @reference.call . (selector (argument_part)))",
+		"(cascade_section (cascade_selector (identifier) @name) . (argument_part)) @reference.call",
+		"(new_expression (type_identifier) @name) @reference.class",
+		"(setter_signature name: (identifier) @name) @definition.method",
 	}, "\n"),
 
 	// Zig: struct/enum literals carry no name of their own -- the name
@@ -356,6 +399,7 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(variable_declaration (identifier) @name (struct_declaration)) @definition.type",
 		"(variable_declaration (identifier) @name (enum_declaration)) @definition.enum",
 		"(function_declaration . (identifier) @name) @definition.function",
+		"(call_expression function: [(identifier) @name (field_expression member: (identifier) @name)]) @reference.call",
 	}, "\n"),
 
 	// Elixir: defmodule/def/defp/defmacro are ordinary calls, not distinct
@@ -368,11 +412,10 @@ var inferredTagsQueryOverrides = map[string]string{
 	"elixir": strings.Join([]string{
 		`(call (identifier) @_head (arguments (alias) @name) (#eq? @_head "defmodule")) @definition.module`,
 		`(call (identifier) @_head (arguments (call (identifier) @name)) (#any-of? @_head "def" "defp" "defmacro")) @definition.function`,
-		// Carried over from the shared table's generic call reference so an
-		// override does not regress reference coverage the shared inference
-		// already gave Elixir (every construct, defmodule/def included, is
-		// itself a "call" node in this grammar).
-		"(call (identifier) @name) @reference.call",
+		// Every construct is a "call" node in this grammar, so the macros
+		// that define or import something are left out by name.
+		`((call (identifier) @name) @reference.call (#not-any-of? @name "def" "defp" "defmacro" "defmacrop" "defguard" "defguardp" "defdelegate" "defmodule" "defprotocol" "defimpl" "defstruct" "defexception" "alias" "import" "require" "use"))`,
+		"(call target: (dot right: (identifier) @name)) @reference.call",
 	}, "\n"),
 
 	// Julia: every definition wraps its name one to two levels deep
@@ -400,6 +443,8 @@ var inferredTagsQueryOverrides = map[string]string{
 	"groovy": strings.Join([]string{
 		"(class_definition (identifier) @name) @definition.class",
 		"(function_definition (identifier) @name . (parameter_list)) @definition.function",
+		"(function_call function: [(identifier) @name (dotted_identifier (identifier) @name .)]) @reference.call",
+		"(juxt_function_call function: [(identifier) @name (dotted_identifier (identifier) @name .)]) @reference.call",
 	}, "\n"),
 
 	// Solidity: contract/interface/library/struct/enum/function/modifier/
@@ -416,6 +461,9 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(function_definition name: (identifier) @name) @definition.function",
 		"(modifier_definition name: (identifier) @name) @definition.method",
 		"(event_definition name: (identifier) @name) @definition.event",
+		"(call_expression function: (expression [(identifier) @name (member_expression property: (identifier) @name)])) @reference.call",
+		"(modifier_invocation (identifier) @name) @reference.call",
+		"(new_expression name: (type_name (user_defined_type (identifier) @name))) @reference.class",
 	}, "\n"),
 
 	// Nim: type_declaration wraps the symbol name in type_symbol_declaration
@@ -455,6 +503,7 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(enum_def . (constant) @name) @definition.enum",
 		"(method_def (identifier) @name) @definition.method",
 		"(const_assign (constant) @name) @definition.constant",
+		"(call method: (identifier) @name) @reference.call",
 	}, "\n"),
 
 	// D: interface/class/function already fire through the shared table
@@ -469,6 +518,9 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(enum_declaration (identifier) @name) @definition.type",
 		"(enum_member (identifier) @name) @definition.enum_member",
 		"(function_declaration (identifier) @name) @definition.function",
+		"(call_expression . (identifier) @name) @reference.call",
+		"(call_expression . (type (identifier) @name .)) @reference.call",
+		"(call_expression . (type (template_instance (identifier) @name) .)) @reference.call",
 	}, "\n"),
 
 	// V: interface/function(including methods, whose receiver is a nested
@@ -483,6 +535,7 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(enum_field_definition (identifier) @name) @definition.enum_member",
 		"(function_declaration (identifier) @name) @definition.function",
 		"(const_declaration (const_definition (identifier) @name)) @definition.constant",
+		"(call_expression name: [(reference_expression (identifier) @name) (selector_expression field: (reference_expression (identifier) @name))]) @reference.call",
 	}, "\n"),
 
 	// Thrift: the shared table only ever reached the one function_definition
@@ -529,6 +582,7 @@ var inferredTagsQueryOverrides = map[string]string{
 	"cmake": strings.Join([]string{
 		"(function_def (function_command (function) (argument_list . (argument (unquoted_argument) @name)))) @definition.function",
 		"(macro_def (macro_command (macro) (argument_list . (argument (unquoted_argument) @name)))) @definition.macro",
+		"(normal_command (identifier) @name) @reference.call",
 	}, "\n"),
 
 	// PowerShell: function_name is a dedicated node type. class_statement's
@@ -548,6 +602,8 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(class_method_definition (simple_name) @name) @definition.method",
 		"(enum_statement (simple_name) @name) @definition.enum",
 		"(enum_member (simple_name) @name) @definition.enum_member",
+		"(command command_name: (command_name) @name) @reference.call",
+		"(invokation_expression (member_name (simple_name) @name)) @reference.call",
 	}, "\n"),
 
 	// SQL: create_index_statement and create_trigger_statement carry a
@@ -564,6 +620,7 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(create_type_statement (identifier) @name) @definition.type",
 		"(create_sequence (identifier) @name) @definition.sequence",
 		"(create_trigger_statement name: (identifier) @name) @definition.trigger",
+		"(function_call function: [(identifier) @name (dotted_name (identifier) @name .)]) @reference.call",
 	}, "\n"),
 
 	// Protobuf: message/enum/service/rpc each wrap their name in a
@@ -615,6 +672,8 @@ var inferredTagsQueryOverrides = map[string]string{
 	"move": strings.Join([]string{
 		"(function_declaration (identifier) @name) @definition.function",
 		"(enum_declaration (identifier) @name) @definition.type",
+		"(call_expression function: (name_access_chain (identifier) @name .)) @reference.call",
+		"(dot_expression field: (identifier) @name arguments: (_)) @reference.call",
 	}, "\n"),
 	// Prisma: a call has no property_identifier or member_expression callee.
 	"prisma": strings.Join([]string{
@@ -676,6 +735,30 @@ var inferredTagsQueryOverrides = map[string]string{
 	"lua": strings.Join([]string{
 		"(function_declaration (identifier) @name) @definition.function",
 		"(function_declaration (dot_index_expression (identifier) @name .)) @definition.method",
+		"(function_declaration name: (method_index_expression method: (identifier) @name)) @definition.method",
+		"(function_call name: [(identifier) @name (dot_index_expression field: (identifier) @name) (method_index_expression method: (identifier) @name)]) @reference.call",
+	}, "\n"),
+
+	// Without these entries the shared table gives the three languages
+	// definitions but no calls.
+	"luau": strings.Join([]string{
+		"(function_declaration (identifier) @name) @definition.function",
+		"(type_definition (identifier) @name) @definition.type",
+		"(function_declaration name: [(dot_index_expression field: (identifier) @name) (method_index_expression method: (identifier) @name)]) @definition.method",
+		"(function_call name: [(identifier) @name (dot_index_expression field: (identifier) @name) (method_index_expression method: (identifier) @name)]) @reference.call",
+	}, "\n"),
+	"teal": strings.Join([]string{
+		"(interface_declaration (identifier) @name) @definition.interface",
+		"(enum_declaration (identifier) @name) @definition.type",
+		"(function_statement name: [(identifier) @name (function_name entry: (identifier) @name .)]) @definition.function",
+		"(function_statement name: (function_name method: (identifier) @name)) @definition.method",
+		"(record_declaration name: (identifier) @name) @definition.type",
+		"(type_declaration name: (identifier) @name) @definition.type",
+		"(function_call called_object: [(identifier) @name (index key: (identifier) @name) (method_index key: (identifier) @name)]) @reference.call",
+	}, "\n"),
+	"wgsl": strings.Join([]string{
+		"(function_declaration (identifier) @name) @definition.function",
+		"(type_constructor_or_function_call_expression (type_declaration (identifier) @name)) @reference.call",
 	}, "\n"),
 }
 

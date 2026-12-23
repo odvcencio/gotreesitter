@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.Luau }
 // TagsQuery returns the tree-sitter tags query for luau.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(function_declaration (identifier) @name) @definition.function\n(function_definition (identifier) @name) @definition.function\n(type_definition (identifier) @name) @definition.type"
+const tagsQuery = "(function_declaration (identifier) @name) @definition.function\n(type_definition (identifier) @name) @definition.type\n(function_declaration name: [(dot_index_expression field: (identifier) @name) (method_index_expression method: (identifier) @name)]) @definition.method\n(function_call name: [(identifier) @name (dot_index_expression field: (identifier) @name) (method_index_expression method: (identifier) @name)]) @reference.call"

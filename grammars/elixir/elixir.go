@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.Elixir }
 // TagsQuery returns the tree-sitter tags query for elixir.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(call (identifier) @_head (arguments (alias) @name) (#eq? @_head \"defmodule\")) @definition.module\n(call (identifier) @_head (arguments (call (identifier) @name)) (#any-of? @_head \"def\" \"defp\" \"defmacro\")) @definition.function\n(call (identifier) @name) @reference.call"
+const tagsQuery = "(call (identifier) @_head (arguments (alias) @name) (#eq? @_head \"defmodule\")) @definition.module\n(call (identifier) @_head (arguments (call (identifier) @name)) (#any-of? @_head \"def\" \"defp\" \"defmacro\")) @definition.function\n((call (identifier) @name) @reference.call (#not-any-of? @name \"def\" \"defp\" \"defmacro\" \"defmacrop\" \"defguard\" \"defguardp\" \"defdelegate\" \"defmodule\" \"defprotocol\" \"defimpl\" \"defstruct\" \"defexception\" \"alias\" \"import\" \"require\" \"use\"))\n(call target: (dot right: (identifier) @name)) @reference.call"
