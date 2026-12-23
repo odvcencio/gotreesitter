@@ -1,6 +1,7 @@
 package ccore
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"unsafe"
@@ -136,6 +137,32 @@ func TestEditStackAndHeapFallback(t *testing.T) {
 			nt.Release()
 		})
 	}
+}
+
+// TestMergeWalk: a merge can meet every version except those that were halted or paused in their
+// own turn, in the order of the list.
+func TestMergeWalk(t *testing.T) {
+	var p Parser
+	for _, status := range []uint8{headActive, headHalted, headPaused, headShifted, headAwaitingSkip, headDominated, headHalted, headActive} {
+		p.heads = append(p.heads, stackHead{status: status})
+	}
+	check := func(when string, want ...int) {
+		t.Helper()
+		var walk []int
+		for k := 0; p.mergeCandidate(k) < len(p.heads); k++ {
+			walk = append(walk, p.mergeCandidate(k))
+		}
+		if !slices.Equal(walk, want) || p.haltedCount() != 2 {
+			t.Errorf("%s: the walk is %v and %d are halted, want %v and 2", when, walk, p.haltedCount(), want)
+		}
+	}
+	check("before the first turn", 0, 1, 2, 3, 4, 5, 6, 7)
+	for version := 0; version < 6; version++ {
+		p.endTurn(version)
+	}
+	check("after six turns", 0, 3, 4, 5, 6, 7)
+	p.endRound()
+	check("after the round", 0, 1, 2, 3, 4, 5, 6, 7)
 }
 
 func TestNodeNewInlineLeafMatchesAccessors(t *testing.T) {
