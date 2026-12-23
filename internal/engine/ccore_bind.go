@@ -4481,60 +4481,47 @@ func ccorePairEqPredicate(caps []query.NodeCapture, leftID, rightID uint16, posi
 
 // captureNodes finds the Node of each capture of one query run.
 type captureNodes struct {
-	o     *treeOwner
+	nodeMaker
 	cur   *query.Cursor
 	start *Node // the node that the query ran on
 }
 
-// node returns the Node of a capture. It makes only that node, from what the query cursor
-// says of it.
+func newCaptureNodes(o *treeOwner, cur *query.Cursor, start *Node) captureNodes {
+	return captureNodes{nodeMaker: nodeMaker{o: o}, cur: cur, start: start}
+}
+
+// node returns the Node of a capture. If it does not exist, it makes only that node, from
+// what the query cursor says of it.
 func (c *captureNodes) node(ref query.NodeRef) *Node {
-	n := c.known(ref)
-	if n == nil {
-		s := c.o.lockNodes()
-		n = c.nodeLocked(s, ref)
-		c.o.unlockNodes(s)
-	}
-	return n
-}
-
-// known returns the Node of a capture if it exists.
-func (c *captureNodes) known(ref query.NodeRef) *Node {
-	switch ref {
-	case 0:
+	if ref == 0 {
 		return c.start
-	case query.Here:
-		return c.o.nodeAt(c.cur.Walk().Index())
 	}
-	return c.o.nodeAt(c.cur.Kept(ref).Node.Index)
+	var kept *ccore.Kept
+	var index uint32
+	if ref == query.Here {
+		index = c.cur.Walk().Index()
+	} else {
+		kept = c.cur.Kept(ref)
+		index = kept.Node.Index
+	}
+	slot := c.slot(index)
+	if place := slot.Load(); place != 0 {
+		return c.s.nodes.at(place)
+	}
+	n := c.spare()
+	if kept != nil {
+		n.val, n.up = kept.Node, kept.Parent
+	} else {
+		walk := c.cur.Walk()
+		n.up = walk.Read(walk.Level(), &n.val)
+	}
+	return c.publish(slot, n)
 }
 
-func (c *captureNodes) nodeLocked(s *nodeStore, ref query.NodeRef) *Node {
-	if ref != query.Here {
-		kept := c.cur.Kept(ref)
-		n, _ := c.o.placeLocked(s, &kept.Node, kept.Parent)
-		return n
-	}
-	n, _ := c.o.hereLocked(s, c.cur.Walk())
-	return n
-}
-
-// appendTo appends the captures of one match to dst with their Nodes. It takes the lock of
-// the tree at most once.
+// appendTo appends the captures of one match to dst with their Nodes.
 func (c *captureNodes) appendTo(dst []QueryCapture, cq *query.Query, captures []query.NodeCapture) []QueryCapture {
-	var s *nodeStore
 	for i := range captures {
-		n := c.known(captures[i].Node)
-		if n == nil {
-			if s == nil {
-				s = c.o.lockNodes()
-			}
-			n = c.nodeLocked(s, captures[i].Node)
-		}
-		dst = append(dst, QueryCapture{CaptureName: cq.CaptureNameForID(uint32(captures[i].Index)), Node: n})
-	}
-	if s != nil {
-		c.o.unlockNodes(s)
+		dst = append(dst, QueryCapture{CaptureName: cq.CaptureNameForID(uint32(captures[i].Index)), Node: c.node(captures[i].Node)})
 	}
 	return dst
 }
@@ -4562,7 +4549,7 @@ func installOwnerArmPredFilter(
 		return
 	}
 	var armCaps []QueryCapture
-	nodes := captureNodes{o: o, cur: cur, start: startNode}
+	nodes := newCaptureNodes(o, cur, startNode)
 	cur.SetArmPredicateFilter(func(armID uint16, caps []query.NodeCapture) bool {
 		idx := int(armID) - 1
 		if idx < 0 || idx >= len(armPreds) {
@@ -4630,7 +4617,7 @@ func (o *treeOwner) executeQueryWithCursor(
 	}
 	cur.Exec(cq, o.rd, startVal)
 
-	nodes := captureNodes{o: o, cur: cur, start: root}
+	nodes := newCaptureNodes(o, cur, root)
 	if len(armPreds) > 0 {
 		installOwnerArmPredFilter(cur, o, q, cq, armPreds, root, lang, source)
 	}
@@ -4674,6 +4661,7 @@ func (o *treeOwner) executeQueryWithCursor(
 			Captures:     caps,
 		})
 	}
+	nodes.finish()
 	return dst, cur, true
 }
 
@@ -4705,7 +4693,7 @@ func (o *treeOwner) highlightMatches(
 
 	priorities := highlightPatternPriorities(q)
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
-	nodes := captureNodes{o: o, cur: cur, start: root}
+	nodes := newCaptureNodes(o, cur, root)
 	if len(armPreds) > 0 {
 		installOwnerArmPredFilter(cur, o, q, cq, armPreds, root, lang, source)
 	}
@@ -4770,6 +4758,7 @@ func (o *treeOwner) highlightMatches(
 			})
 		}
 	}
+	nodes.finish()
 	return cur, true
 }
 
@@ -4829,7 +4818,8 @@ func (tc *rootNodeTreeCursor) Start(v *query.NodeView) {
 	}
 }
 
-func (tc *rootNodeTreeCursor) Down(v *query.NodeView) query.TreeStep {
+// Down and Next report visible nodes only, so there is nothing to go through.
+func (tc *rootNodeTreeCursor) Down(v *query.NodeView, _ bool) query.TreeStep {
 	top := tc.node()
 	if top.ChildCount() == 0 {
 		return query.TreeStepNone
@@ -4843,7 +4833,7 @@ func (tc *rootNodeTreeCursor) Down(v *query.NodeView) query.TreeStep {
 	return query.TreeStepVisible
 }
 
-func (tc *rootNodeTreeCursor) Next(v *query.NodeView) query.TreeStep {
+func (tc *rootNodeTreeCursor) Next(v *query.NodeView, _ bool) query.TreeStep {
 	parent := tc.parent()
 	if parent == nil {
 		return query.TreeStepNone
@@ -5158,7 +5148,7 @@ func (c *QueryCursor) initCore() bool {
 		if len(armPreds) > 0 {
 			installOwnerArmPredFilter(cur, o, c.query, cq, armPreds, c.coreStartNode, c.lang, c.source)
 		}
-		c.coreNodes = captureNodes{o: o, cur: cur, start: c.coreStartNode}
+		c.coreNodes = newCaptureNodes(o, cur, c.coreStartNode)
 		c.coreQuery = cq
 		c.coreMeta = metaList
 		c.coreArmPreds = armPreds
@@ -5207,6 +5197,7 @@ func (c *QueryCursor) initCore() bool {
 // make its buffers again. The matches that were returned do not depend on it.
 func (c *QueryCursor) endCore() {
 	cur := c.coreCursor
+	c.coreNodes.finish()
 	c.coreCursor, c.coreNodes = nil, captureNodes{}
 	releaseCoreQueryCursor(cur)
 }

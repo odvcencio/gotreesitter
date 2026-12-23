@@ -282,6 +282,10 @@ func CcoreTestNodeValues(t *gts.Tree) (compared int, diff string) {
 	return engine.CcoreTestNodeValues(engTree(t))
 }
 
+func CcoreTestNodePlaces(t *gts.Tree) (places int) {
+	return engine.CcoreTestNodePlaces(engTree(t))
+}
+
 func CcoreTestNodeBlocks(t *gts.Tree) (first []*gts.Node) {
 	for _, n := range engine.CcoreTestNodeBlocks(engTree(t)) {
 		first = append(first, (*gts.Node)(unsafe.Pointer(n)))

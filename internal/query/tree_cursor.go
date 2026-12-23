@@ -55,9 +55,11 @@ func (s *NodeStatus) HasSupertype(sym uint16) bool {
 type TreeCursor[N comparable] interface {
 	// Start reports the start node, Down goes to the first child, and Next to the
 	// next sibling, or else to the visible parent. Each reports where it arrives.
+	// With through, Down and Next go on from a hidden node to the first visible one
+	// below it, but stop at one that is NodeView.Odd.
 	Start(*NodeView)
-	Down(*NodeView) TreeStep
-	Next(*NodeView) TreeStep
+	Down(v *NodeView, through bool) TreeStep
+	Next(v *NodeView, through bool) TreeStep
 
 	// AtStart, Status, Ranges, ParentIsError and HasChildWithField answer for the
 	// current node. Status fills in the supertypes only on request. Ranges reports
@@ -134,16 +136,22 @@ func (tc *ccoreTreeCursor) Start(v *NodeView) {
 	tc.publish(v)
 }
 
-func (tc *ccoreTreeCursor) Down(v *NodeView) TreeStep {
+func (tc *ccoreTreeCursor) Down(v *NodeView, through bool) TreeStep {
 	step := tc.walk.Down(v)
+	for step == TreeStepHidden && through && !v.Odd {
+		step = tc.walk.Down(v)
+	}
 	if step == TreeStepVisible {
 		tc.publish(v)
 	}
 	return step
 }
 
-func (tc *ccoreTreeCursor) Next(v *NodeView) TreeStep {
+func (tc *ccoreTreeCursor) Next(v *NodeView, through bool) TreeStep {
 	step := tc.walk.Next(v)
+	for step == TreeStepHidden && through && !v.Odd {
+		step = tc.walk.Down(v)
+	}
 	if step == TreeStepVisible {
 		tc.publish(v)
 	}

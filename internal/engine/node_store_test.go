@@ -530,6 +530,146 @@ func TestQueryNodesShareBlocks(t *testing.T) {
 	}
 }
 
+// TestQueryTakesOnlyThePlacesItNeeds: a query takes places for nodes ahead of time. At its end
+// it gives back those it did not use, and if the caller stops before the end, at most as many
+// are lost as it used.
+func TestQueryTakesOnlyThePlacesItNeeds(t *testing.T) {
+	lang := ccoreRouteLang(t, "json")
+	src := ccoreJSONSource(300)
+	tree, err := ccoreRouteParser(lang).Parse(src)
+	if err != nil || tree == nil {
+		t.Fatal(err)
+	}
+	defer tree.Release()
+	made := 0
+	for _, source := range []string{"(pair) @a", "(object) @a", "(pair key: (_) @a)", "(_) @a"} {
+		before := CcoreTestViewTable(tree)
+		queryAllNodes(t, tree, lang, source)
+		made = CcoreTestViewTable(tree)
+		if places := CcoreTestNodePlaces(tree); made == before || places != made {
+			t.Errorf("%s: %d new nodes, and %d places for %d nodes; want new ones and a place for each", source, made-before, places, made)
+		}
+	}
+	q, err := gts.NewQuery("(pair) @a", lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stop := range []int{1, 2, 3, 10, 100, 299} {
+		twin := tree.Copy()
+		cursor := q.Exec(twin.RootNode(), lang, src)
+		for range stop {
+			if _, ok := cursor.NextMatch(); !ok {
+				t.Fatalf("fewer than %d matches", stop)
+			}
+		}
+		if places, made := CcoreTestNodePlaces(twin), CcoreTestViewTable(twin); made != stop || places > 2*made {
+			t.Errorf("stopped after %d matches: %d places for %d nodes, want at most twice as many", stop, places, made)
+		}
+		twin.Release()
+	}
+}
+
+// TestQueriesInTurnKeepTheirNodes: when a query ends and another one has taken places behind
+// its own, the places that it did not use must stay unused. Otherwise the next query would
+// write its nodes over those of the other one.
+func TestQueriesInTurnKeepTheirNodes(t *testing.T) {
+	lang := ccoreRouteLang(t, "json")
+	for _, items := range []int{3, 10, 50, 300} {
+		src := ccoreJSONSource(items)
+		tree, err := ccoreRouteParser(lang).Parse(src)
+		if err != nil || tree == nil {
+			t.Fatal(err)
+		}
+		var cursors []*gts.QueryCursor
+		for _, source := range []string{"(pair key: (_) @a)", "(pair value: (_) @a)"} {
+			q, err := gts.NewQuery(source, lang)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cursors = append(cursors, q.Exec(tree.RootNode(), lang, src))
+		}
+		for more := true; more; {
+			for _, cursor := range cursors {
+				_, more = cursor.NextMatch()
+			}
+		}
+		pairs := CcoreTestViewTable(tree)
+		if places := CcoreTestNodePlaces(tree); pairs == 0 || places == pairs {
+			t.Fatalf("%d items: %d places for %d nodes: the test needs a query that left some unused", items, places, pairs)
+		}
+		queryAllNodes(t, tree, lang, "(_) @a")
+		if n, diff := CcoreTestNodeValues(tree); diff != "" || n <= pairs {
+			t.Errorf("%d items: %d nodes after %d: %s", items, n, pairs, diff)
+		}
+		tree.Release()
+	}
+}
+
+// TestConcurrentQueriesMakeEachNodeOnce: queries make nodes without the lock of the tree. When
+// several of them, and other readers, want the same nodes of a new tree at the same time, all
+// of them must get the same *Node.
+func TestConcurrentQueriesMakeEachNodeOnce(t *testing.T) {
+	lang := ccoreRouteLang(t, "json")
+	src := ccoreJSONSource(400)
+	q, err := gts.NewQuery("(_) @node", lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		tree, err := ccoreRouteParser(lang).Parse(src)
+		if err != nil || tree == nil {
+			t.Fatal(err)
+		}
+		const queries = 6
+		found := make([][]*gts.Node, queries)
+		var others [2][]*gts.Node
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		run := func(f func()) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				f()
+			}()
+		}
+		for i := range found {
+			run(func() {
+				cursor := q.Exec(tree.RootNode(), lang, src)
+				for m, ok := cursor.NextMatch(); ok; m, ok = cursor.NextMatch() {
+					found[i] = append(found[i], m.Captures[0].Node)
+				}
+			})
+		}
+		run(func() { others[0] = ccoreSparseAll(tree) })
+		run(func() {
+			for cursor, ok := gts.NewTreeCursorFromTree(tree), true; ok; ok = cursor.GotoFirstChild() || cursor.GotoNextSibling() {
+				others[1] = append(others[1], cursor.CurrentNode())
+			}
+		})
+		close(start)
+		wg.Wait()
+		known := map[*gts.Node]bool{}
+		for _, n := range ccoreSparseAll(tree) {
+			known[n] = true
+		}
+		if len(found[0]) < 1000 || len(others[1]) < 2 {
+			t.Fatalf("a query found %d nodes and a cursor %d: the test needs more", len(found[0]), len(others[1]))
+		}
+		for i, nodes := range append(found, others[:]...) {
+			for j, n := range nodes {
+				if !known[n] || i < queries && n != found[0][j] {
+					t.Fatalf("reader %d has another *Node for its node %d, %s at %d", i, j, n.Type(lang), n.StartByte())
+				}
+			}
+		}
+		if diff := func() string { _, diff := CcoreTestNodeValues(tree); return diff }(); diff != "" {
+			t.Fatal(diff)
+		}
+		tree.Release()
+	}
+}
+
 // TestTreeEditLeavesNodesUntilRead: Tree.Edit does not touch the nodes that
 // exist. Reading one brings it up to date, and with it only its ancestors and
 // their children.

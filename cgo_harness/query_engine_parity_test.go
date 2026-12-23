@@ -24,6 +24,7 @@ func runInternalQueryOverCcore(
 	src []byte,
 	opts query.CompileOptions,
 	configure func(cur *query.Cursor),
+	edits ...ccore.Edit, // of the tree, before the query
 ) (q *query.Query, matches []string, captures []string, exceeded bool, compileErr *query.CompileError) {
 	t.Helper()
 	entry := grammars.DetectLanguageByName(langName)
@@ -50,6 +51,9 @@ func runInternalQueryOverCcore(
 		t.Fatalf("ccore parse %s stopped: %q", langName, stop)
 	}
 	defer tree.Release()
+	for _, e := range edits {
+		tree.Edit(e)
+	}
 
 	reader := ccore.NewNodeReader(tree.Reader(), cfg.Nodes)
 	root := reader.RootNode(tree.Root())
@@ -93,6 +97,7 @@ func runPinnedCQueryRecords(
 	querySrc string,
 	src []byte,
 	configure func(cur *sitter.QueryCursor),
+	edits ...ccore.Edit, // of the tree, before the query
 ) (cLang *sitter.Language, cQuery *sitter.Query, matches []string, captures []string, exceeded bool, qErr *sitter.QueryError) {
 	t.Helper()
 	var err error
@@ -117,6 +122,14 @@ func runPinnedCQueryRecords(
 		t.Fatalf("C parse %s returned nil tree", langName)
 	}
 	defer cTree.Close()
+	for _, e := range edits {
+		cTree.Edit(&sitter.InputEdit{
+			StartByte: uint(e.StartByte), OldEndByte: uint(e.OldEndByte), NewEndByte: uint(e.NewEndByte),
+			StartPosition:  sitter.Point{Row: uint(e.StartRow), Column: uint(e.StartCol)},
+			OldEndPosition: sitter.Point{Row: uint(e.OldEndRow), Column: uint(e.OldEndCol)},
+			NewEndPosition: sitter.Point{Row: uint(e.NewEndRow), Column: uint(e.NewEndCol)},
+		})
+	}
 
 	names := cQuery.CaptureNames()
 
@@ -524,6 +537,8 @@ func TestQueryEngineParityLimits(t *testing.T) {
 		pointRange *[2]query.Point
 		maxDepth   *uint32
 		matchLimit uint32
+		edits      []ccore.Edit
+		want       int // matches, if not 0
 	}
 	u32 := func(v uint32) *uint32 { return &v }
 
@@ -563,6 +578,16 @@ func TestQueryEngineParityLimits(t *testing.T) {
 			query:     `(expression_statement) @a (expression_statement) @b`,
 			byteRange: &[2]uint32{25, 36},
 		},
+		// An edit without points gives a hidden node of the list an end in row 0 and column 0.
+		// To C such a node is in no range, so the numbers below it are not found.
+		{
+			name:   "json_edit_without_points",
+			lang:   "json",
+			source: `1 2 3 4 5 6 7 8`,
+			query:  `(number) @n`,
+			edits:  []ccore.Edit{{StartByte: 2, OldEndByte: 3, NewEndByte: 4}},
+			want:   6,
+		},
 	}
 
 	for _, tc := range cases {
@@ -586,7 +611,7 @@ func TestQueryEngineParityLimits(t *testing.T) {
 				if tc.matchLimit != 0 {
 					cur.SetMatchLimit(uint(tc.matchLimit))
 				}
-			})
+			}, tc.edits...)
 			if cErr != nil {
 				t.Fatalf("C rejected: %v", cErr)
 			}
@@ -607,9 +632,12 @@ func TestQueryEngineParityLimits(t *testing.T) {
 				if tc.matchLimit != 0 {
 					cur.SetMatchLimit(tc.matchLimit)
 				}
-			})
+			}, tc.edits...)
 			if goErr != nil {
 				t.Fatalf("internal/query rejected: %v", goErr)
+			}
+			if tc.want != 0 && len(wantL3) != tc.want {
+				t.Errorf("C has %d matches, want %d: the case does not test what it says", len(wantL3), tc.want)
 			}
 			if gotExceeded != wantExceeded {
 				t.Fatalf("DidExceedMatchLimit: got %v, want %v", gotExceeded, wantExceeded)

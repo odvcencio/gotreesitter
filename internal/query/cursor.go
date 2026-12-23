@@ -1123,7 +1123,7 @@ func (c *GenericCursor[N, TC]) leaveNode() (didMatch bool) {
 	if c.onVisibleNode && len(c.states) != 0 && (c.depth == 0 || c.deepest > c.depth) {
 		didMatch = c.leaveStates()
 	}
-	switch c.treeCursor.Next(&c.node) {
+	switch c.treeCursor.Next(&c.node, c.through()) {
 	case TreeStepVisible:
 		if !c.onVisibleNode {
 			c.depth++
@@ -1229,7 +1229,7 @@ func (c *GenericCursor[N, TC]) enterNode(stopOnDefiniteStep bool) (didMatch bool
 
 // descend goes to the first child of the current node.
 func (c *GenericCursor[N, TC]) descend() {
-	switch c.treeCursor.Down(&c.node) {
+	switch c.treeCursor.Down(&c.node, c.through()) {
 	case TreeStepVisible:
 		c.depth++
 		c.onVisibleNode = true
@@ -1238,6 +1238,13 @@ func (c *GenericCursor[N, TC]) descend() {
 	default:
 		c.ascending = true
 	}
+}
+
+// through reports whether the tree cursor may go on from a hidden node to the first visible
+// one below it. That is all enterNode does with a hidden node, unless a range, a start depth
+// or a work budget must be checked there too.
+func (c *GenericCursor[N, TC]) through() bool {
+	return !c.ranged && c.maxStartDepth == math.MaxUint32 && c.workBudget == 0
 }
 
 // nodeStatus returns the status of the current node. Most nodes need none, because no

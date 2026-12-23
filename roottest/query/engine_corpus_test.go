@@ -2,6 +2,7 @@ package query_test
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"runtime"
 	"sort"
@@ -290,19 +291,24 @@ func TestQueryEngineCorpusL1ToL4(t *testing.T) {
 		}
 		root := reader.RootNode(tree.Root())
 
-		cursor.Exec(q, reader, root)
-		var gotL3 []string
-		for {
-			m, ok := cursor.NextMatchWithText(src)
-			if !ok {
-				break
-			}
-			gotL3 = append(gotL3, cursor.MatchRecord(m).String())
-		}
 		eqL3 := true
-		if d, ok := query.FirstDifference(query.LayerMatches, c.L3, gotL3); ok {
-			eqL3 = false
-			diffs = append(diffs, fmt.Sprintf("%s (%s): %s", c.ID(), c.Language, d))
+		// With a work budget the cursor stops at each hidden node, and otherwise it goes on
+		// from there to a visible one.
+		for _, budget := range []uint64{math.MaxUint64, 0} {
+			cursor.SetWorkBudget(budget)
+			cursor.Exec(q, reader, root)
+			var gotL3 []string
+			for {
+				m, ok := cursor.NextMatchWithText(src)
+				if !ok {
+					break
+				}
+				gotL3 = append(gotL3, cursor.MatchRecord(m).String())
+			}
+			if d, ok := query.FirstDifference(query.LayerMatches, c.L3, gotL3); ok {
+				eqL3 = false
+				diffs = append(diffs, fmt.Sprintf("%s (%s), work budget %d: %s", c.ID(), c.Language, budget, d))
+			}
 		}
 		recordOutcome(c, query.LayerMatches, eqL3)
 
