@@ -323,7 +323,7 @@ func TestCheckQueryFiles(t *testing.T) {
 			if tc.files != nil {
 				tc.files(files)
 			}
-			err := checkQueryFiles(writeFiles(t, files), sources)
+			err := checkQueryFiles(writeFiles(t, files), sources, nil)
 			if tc.want == nil {
 				if err != nil {
 					t.Fatal(err)
@@ -335,14 +335,48 @@ func TestCheckQueryFiles(t *testing.T) {
 	}
 
 	t.Run("directory is missing", func(t *testing.T) {
-		wantError(t, checkQueryFiles(filepath.Join(t.TempDir(), "absent"), fixtureSources()), []string{"read ", "absent"})
+		wantError(t, checkQueryFiles(filepath.Join(t.TempDir(), "absent"), fixtureSources(), nil), []string{"read ", "absent"})
 	})
 	t.Run("every problem is reported", func(t *testing.T) {
 		files := fixtureFiles()
 		files["a.scm"] = headerA + "; Change: none.\n" + body // audit says modified
 		files["b.scm"] = headerB + body                       // no Change line
-		wantError(t, checkQueryFiles(writeFiles(t, files), fixtureSources()), []string{"2 problem(s)", "a.scm", "b.scm"})
+		wantError(t, checkQueryFiles(writeFiles(t, files), fixtureSources(), nil), []string{"2 problem(s)", "a.scm", "b.scm"})
 	})
+}
+
+// TestCheckOwnQueryFiles covers the files that were written for this repository: the audit
+// lists them under "own", their header says so, and they have no other source.
+func TestCheckOwnQueryFiles(t *testing.T) {
+	own := ownQueryHeader + "\n"
+	for _, tc := range []struct {
+		name string
+		own  []string
+		text string   // of c.scm, which does not exist if this is empty
+		want []string // nil means the files agree with the audit
+	}{
+		{"agree", []string{"c.scm"}, own + body, nil},
+		{"no header", []string{"c.scm"}, body, []string{"c.scm", ownQueryHeader}},
+		{"header names a source", []string{"c.scm"}, own + headerB + body, []string{"c.scm", "contradicts"}},
+		{"a source lists the file too", []string{"b.scm"}, "", []string{"own lists b.scm", "source"}},
+		{"file is missing", []string{"c.scm"}, "", []string{"not in", "c.scm"}},
+		{"listed twice", []string{"c.scm", "c.scm"}, own + body, []string{"own lists c.scm twice"}},
+		{"name with a directory", []string{"sub/c.scm"}, "", []string{"sub/c.scm", "list .scm file names"}},
+		{"header, but not in the audit", nil, own + body, []string{"no source for 1 file", "c.scm", `"own"`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := fixtureFiles()
+			if tc.text != "" {
+				files["c.scm"] = tc.text
+			}
+			err := checkQueryFiles(writeFiles(t, files), fixtureSources(), tc.own)
+			if tc.want != nil {
+				wantError(t, err, tc.want)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 func TestQueryHeader(t *testing.T) {

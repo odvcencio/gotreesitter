@@ -46,6 +46,7 @@ versioning.
 
 ### Added
 
+- Crystal, jq, Prolog, Verilog, WebAssembly text and Wolfram have a full highlight query. The query of their grammar repository colored one or two kinds of text, such as numbers, and left comments and strings plain.
 - **`Highlighter` colors the code in web pages.** `<script>` and `<style>` in HTML, Angular, Astro, Blade, Svelte and Vue get the colors of JavaScript, TypeScript, JSON, CSS, SCSS or Less, by their `lang` or `type` attribute. So do the expressions in Astro, Svelte and Vue templates and the code at the top of an Astro file. Before, all of this was plain text. The first page with a script loads the JavaScript grammar. Call `RegisterHighlighterInjection` to change what a language does.
 - More queries written for Neovim compile. New are `#not-lua-match?`, `#contains?` and `#not-contains?`, which look for a plain text, and `(#set! @capture key value)`. Such a `#set!` belongs to one capture, so `SetValues` and highlight priorities ignore it. Of nvim-treesitter's 189 highlight queries for languages of this module, 176 compile instead of 163.
 - A Markdown code fence can name its language by a file extension, such as `kt`, `cs`, `jsx`, `hs` or `tf`. Such code used to stay plain.

@@ -79,9 +79,14 @@ type querySource struct {
 	Files []queryFile `json:"files"`
 }
 
-// queryAudit mirrors licenses/highlight_queries.json.
+// ownQueryHeader opens a query file that was written for this repository.
+const ownQueryHeader = "; Source: this repository."
+
+// queryAudit mirrors licenses/highlight_queries.json. Own names the query files
+// that were written for this repository; they need no notice.
 type queryAudit struct {
 	SourceCount int           `json:"source_count"`
+	Own         []string      `json:"own"`
 	Sources     []querySource `json:"sources"`
 }
 
@@ -136,7 +141,7 @@ func run(check bool) error {
 	if err := checkQueryAudit(queries); err != nil {
 		return err
 	}
-	if err := checkQueryFiles(queryDir, queries.Sources); err != nil {
+	if err := checkQueryFiles(queryDir, queries.Sources, queries.Own); err != nil {
 		return err
 	}
 
@@ -274,11 +279,11 @@ type queryUse struct {
 }
 
 // checkQueryFiles fails loudly when the embedded query files and the audit
-// disagree: every .scm file in dir needs a recorded source, every recorded
-// file must exist, and each file's header comment must say what the audit
-// records. THIRD_PARTY_NOTICES takes its attribution from the audit; the
+// disagree: every .scm file in dir needs a recorded source or a place in own,
+// every recorded file must exist, and each file's header comment must say what
+// the audit records. THIRD_PARTY_NOTICES takes its attribution from the audit; the
 // headers keep that attribution true to the files.
-func checkQueryFiles(dir string, sources []querySource) error {
+func checkQueryFiles(dir string, sources []querySource, own []string) error {
 	dirEntries, err := os.ReadDir(dir)
 	if err != nil {
 		return fmt.Errorf("read %s: %w", dir, err)
@@ -313,23 +318,38 @@ func checkQueryFiles(dir string, sources []querySource) error {
 		}
 	}
 
+	isOwn := map[string]bool{}
+	for _, name := range own {
+		switch {
+		case name != filepath.Base(name) || !strings.HasSuffix(name, ".scm"):
+			return fmt.Errorf("%s: own lists %q; list .scm file names inside %s", queryAuditPath, name, dir)
+		case isOwn[name]:
+			return fmt.Errorf("%s: own lists %s twice", queryAuditPath, name)
+		case len(uses[name]) > 0:
+			return fmt.Errorf("%s: own lists %s, which source %q lists too", queryAuditPath, name, uses[name][0].source.Name)
+		case !onDisk[name]:
+			stale = append(stale, name)
+		}
+		isOwn[name] = true
+	}
+
 	var missing []string
 	for name := range onDisk {
-		if len(uses[name]) == 0 {
+		if len(uses[name]) == 0 && !isOwn[name] {
 			missing = append(missing, name)
 		}
 	}
 	sort.Strings(missing)
 	sort.Strings(stale)
 	if len(missing) > 0 {
-		return fmt.Errorf("%s has no source for %d file(s) in %s: %s (record where each was copied from)", queryAuditPath, len(missing), dir, strings.Join(missing, ", "))
+		return fmt.Errorf("%s has no source for %d file(s) in %s: %s (record where each was copied from, or list it under \"own\")", queryAuditPath, len(missing), dir, strings.Join(missing, ", "))
 	}
 	if len(stale) > 0 {
 		return fmt.Errorf("%s lists %d file(s) that are not in %s: %s", queryAuditPath, len(stale), dir, strings.Join(stale, ", "))
 	}
 
-	names := make([]string, 0, len(uses))
-	for name := range uses {
+	names := make([]string, 0, len(onDisk))
+	for name := range onDisk {
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -339,7 +359,12 @@ func checkQueryFiles(dir string, sources []querySource) error {
 		if err != nil {
 			return fmt.Errorf("read query file %s: %w", name, err)
 		}
-		problems = append(problems, checkQueryHeader(name, queryHeader(string(data)), uses[name])...)
+		header := queryHeader(string(data))
+		if isOwn[name] {
+			problems = append(problems, checkOwnQueryHeader(name, header)...)
+			continue
+		}
+		problems = append(problems, checkQueryHeader(name, header, uses[name])...)
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("%d problem(s) between the file headers in %s and %s:\n  %s", len(problems), dir, queryAuditPath, strings.Join(problems, "\n  "))
@@ -395,6 +420,25 @@ func (u queryUse) namedBy(line string) bool {
 		strings.TrimSpace(head[1]) == strings.TrimSpace(u.file.Upstream) &&
 		strings.TrimSpace(tail[0]) == strings.TrimSpace(u.source.Ref) &&
 		strings.TrimSpace(spdx) == "("+strings.TrimSpace(u.source.SPDX)+")"
+}
+
+// checkOwnQueryHeader wants the line that says where the file comes from, and no
+// other source beside it.
+func checkOwnQueryHeader(name string, header []string) []string {
+	var problems []string
+	found := false
+	for _, line := range header {
+		switch {
+		case line == ownQueryHeader:
+			found = true
+		case strings.HasPrefix(line, "; Source:"):
+			problems = append(problems, fmt.Sprintf("%s: header line %q contradicts %s, which lists the file under \"own\"", name, line, queryAuditPath))
+		}
+	}
+	if !found {
+		problems = append(problems, fmt.Sprintf("%s: no %q line, but %s lists the file under \"own\"", name, ownQueryHeader, queryAuditPath))
+	}
+	return problems
 }
 
 // checkQueryHeader compares one query file's header with the sources that
