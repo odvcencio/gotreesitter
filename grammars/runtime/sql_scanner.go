@@ -12,7 +12,16 @@ const (
 	sqlTokDollarTagStart = 0 // "_dollar_quoted_string_tag" — opening $tag$
 	sqlTokContent        = 1 // "content" — body between tags
 	sqlTokDollarTagEnd   = 2 // "_dollar_quoted_string_end_tag" — closing $tag$
+	sqlTokenCount        = 3
 )
+
+// sqlDefaultSymTable records the symbols that the shipped sql.bin assigns to the externals, in
+// sqlTok* order. Only a scanner that is not bound to a Language uses it.
+var sqlDefaultSymTable = [sqlTokenCount]gotreesitter.Symbol{
+	285, // _dollar_quoted_string_tag
+	286, // content
+	287, // _dollar_quoted_string_end_tag
+}
 
 // C saves the scanner as one "started" byte and the tag, and gives up when the
 // tag and that byte would not fit in TREE_SITTER_SERIALIZATION_BUFFER_SIZE (1024)
@@ -84,23 +93,36 @@ func (s *sqlScannerState) CheckpointIncomplete() bool {
 // This is a Go port of the C external scanner from DerekStride/tree-sitter-sql.
 // The scanner handles PostgreSQL dollar-quoted strings: $tag$..content..$tag$.
 // It uses state to remember the opening tag so the closing tag can be matched.
+//
+// symbols holds the symbol of each token in the Language that this scanner is bound to
+// (see ExternalScannerForLanguage).
 type sqlExternalScanner struct {
+	symbols                [sqlTokenCount]gotreesitter.Symbol
 	grammarBlobSHA256      [32]byte
 	grammarIdentityPresent bool
 }
 
-// ExternalScannerForLanguage binds SQL identity to the exact compressed blob.
+// ExternalScannerForLanguage binds the scanner's tokens to the external symbols of the
+// language by position, and SQL identity to the exact compressed blob.
 // A language without that identity keeps the scanner functional but fails
 // closed at the identity-aware incremental reuse boundary.
 func (sqlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	scanner := sqlExternalScanner{}
+	scanner := sqlExternalScanner{symbols: sqlDefaultSymTable}
 	if lang != nil {
+		copy(scanner.symbols[:], lang.ExternalSymbols)
 		if sum, ok := lang.GrammarBlobSHA256(); ok {
 			scanner.grammarBlobSHA256 = sum
 			scanner.grammarIdentityPresent = true
 		}
 	}
 	return scanner
+}
+
+func (s sqlExternalScanner) symbolTable() *[sqlTokenCount]gotreesitter.Symbol {
+	if s.symbols == ([sqlTokenCount]gotreesitter.Symbol{}) {
+		return &sqlDefaultSymTable
+	}
+	return &s.symbols
 }
 
 func (sqlExternalScanner) Create() any {
@@ -154,12 +176,9 @@ func (sqlExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
 func (sqlExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sqlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc sqlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*sqlScannerState)
-	lang := SqlLanguage()
-	tagStartSym := lang.ExternalSymbols[sqlTokDollarTagStart]
-	contentSym := lang.ExternalSymbols[sqlTokContent]
-	tagEndSym := lang.ExternalSymbols[sqlTokDollarTagEnd]
+	syms := sc.symbolTable()
 
 	// scanner.cc:109: start tag. C writes the tag it read into its state even when
 	// the scan fails (scanner.cc:73), but then started stays false and nothing reads
@@ -173,13 +192,13 @@ func (sqlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, v
 		s.tag = tag
 		s.started = true
 		lexer.MarkEnd()
-		lexer.SetResultSymbol(tagStartSym)
+		lexer.SetResultSymbol(syms[sqlTokDollarTagStart])
 		return true
 	}
 
 	// scanner.cc:113: content, up to the full matching tag.
 	if sqlValid(validSymbols, sqlTokContent) && s.started {
-		return scanSqlDollarContent(lexer, s.tag, contentSym)
+		return scanSqlDollarContent(lexer, s.tag, syms[sqlTokContent])
 	}
 
 	// scanner.cc:117: end tag.
@@ -190,7 +209,7 @@ func (sqlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, v
 		// scanner.cc:119-120: started ends, the tag stays.
 		s.started = false
 		lexer.MarkEnd()
-		lexer.SetResultSymbol(tagEndSym)
+		lexer.SetResultSymbol(syms[sqlTokDollarTagEnd])
 		return true
 	}
 

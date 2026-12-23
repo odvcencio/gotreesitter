@@ -29,12 +29,6 @@ import (
 // python's spec externals match the blob's display names exactly on the
 // current blob (zero drift), so TestPythonExternalScannerSpecOrderMatchesBlob
 // asserts that directly instead of adding a pin table.
-//
-// sql does not use bindExternalScannerSpec at all: it resolves symbols
-// dynamically from lang.ExternalSymbols at Scan time (see sql_scanner.go),
-// so it is structurally immune to absolute-ID drift regardless of spec
-// order. TestSqlExternalScannerSpecOrderIsInformational only logs its
-// display-name drift for visibility.
 
 func TestCSharpExternalScannerBindsPositionally(t *testing.T) {
 	lang := Language("c_sharp")
@@ -127,29 +121,15 @@ func TestPythonExternalScannerSpecOrderMatchesBlob(t *testing.T) {
 	}
 }
 
-func TestSqlExternalScannerSpecOrderIsInformational(t *testing.T) {
-	spec, ok := LookupExternalScannerSpec("sql")
-	if !ok {
-		t.Fatal("no ExternalScannerSpec registered for sql")
-	}
+func TestSqlExternalScannerBindsPositionally(t *testing.T) {
 	lang := Language("sql")
-	n := min(len(spec.Externals), len(lang.ExternalSymbols))
-	mismatches := 0
-	for i := 0; i < n; i++ {
-		sym := lang.ExternalSymbols[i]
-		actual := ""
-		if int(sym) < len(lang.SymbolNames) {
-			actual = lang.SymbolNames[sym]
-		}
-		if actual != spec.Externals[i] {
-			mismatches++
-			t.Logf("sql external[%d]: spec name %q, blob display name %q (informational: sql resolves symbols from lang.ExternalSymbols at Scan time, so display-name drift here is not a correctness risk)", i, spec.Externals[i], actual)
-		}
+	if got := len(lang.ExternalSymbols); got != sqlTokenCount {
+		t.Fatalf("sql has %d externals, want the %d tokens of the scanner", got, sqlTokenCount)
 	}
-	if len(spec.Externals) != len(lang.ExternalSymbols) {
-		t.Errorf("sql spec declares %d externals but the blob exposes %d; sql's sqlTok* indexes assume the two counts match", len(spec.Externals), len(lang.ExternalSymbols))
+	scanner := sqlExternalScanner{}.ExternalScannerForLanguage(lang).(sqlExternalScanner)
+	if got, want := scanner.symbols, sqlDefaultSymTable; got != want {
+		t.Fatalf("sql post-bind symbols = %v, want default table %v", got, want)
 	}
-	t.Logf("sql: %d/%d external display names differ from the spec's rule names", mismatches, n)
 }
 
 func TestBeancountExternalScannerBindsPositionally(t *testing.T) {
