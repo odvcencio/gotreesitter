@@ -73,7 +73,8 @@ type recSidePage struct {
 // them, and its sweep clears them before the tree is published, so they are zero
 // between parses. They are not flags of the record, because then a parse that builds
 // most of the tree again would have to write to every new record three more times: to
-// mark it, to clear the mark, and to clear new. Here 512 records share a cache line.
+// mark it, to clear the mark, and to clear new. Here a cache line has the marks of 170
+// records.
 type recMarks struct {
 	made     uint64 // the running parse allocated the record
 	reached  uint64 // the finished tree has the record (findMulti)
