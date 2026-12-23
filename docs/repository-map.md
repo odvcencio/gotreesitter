@@ -98,7 +98,6 @@ go run ./cmd/facadegen -check  # verify; also the default
 | `npm/`, `python/`, `rust/` | Node, Python, and Rust CLI bindings |
 | `roottest/` | Root-package black-box test packages (`admission`, `bench`, `highlight`, `parse`, `query`) so CI lanes can target them independently; fuzz seed corpora move alongside moved fuzz tests (`cmd/v1layout` checks this) |
 | `overlay/` | Cheap per-worker views of a set of parsed files (shared base trees, incremental derivation) |
-| `cmd/parity_report/parity_report.pgo` | Current profile-guided optimization (PGO) input; CI builds with `-pgo=cmd/parity_report/parity_report.pgo` |
 | `.github/policy/` | Release policy (`release.arb`, `release.test.arb`) evaluated by `.github/workflows/release.yml` |
 | `wasm/` | Browser runtime and `grammargen` WebAssembly targets |
 | `scripts/` | Bounded host-side maintenance helpers and `scripts/swarms/` review prompts; heavy correctness work stays in Docker or CI |
