@@ -306,7 +306,7 @@ func query(this js.Value, args []js.Value) interface{} {
 				res["errorOffset"] = off
 			}
 		}
-		return jsObject(res)
+		return res
 	}
 
 	tree, parseErr := loaded.parseUTF16(source)
@@ -456,28 +456,19 @@ func queryDocument(this js.Value, args []js.Value) interface{} {
 				res["errorOffset"] = off
 			}
 		}
-		return jsObject(res)
+		return res
 	}
 	return toJS(newQueryResult(executeQueryJSON(q, document.tree, document.runtime.language, maxQueryMatches)))
 }
 
+// ok and err return small results as Go maps, which syscall/js converts to JavaScript objects.
 func ok(extra map[string]interface{}) interface{} {
 	extra["ok"] = true
-	return jsObject(extra)
+	return extra
 }
 
 func err(msg string) interface{} {
-	return jsObject(map[string]interface{}{"ok": false, "error": msg})
-}
-
-// jsObject sets each field through syscall/js. TinyGo's js.ValueOf takes only numbers,
-// strings, booleans and JavaScript values.
-func jsObject(fields map[string]interface{}) js.Value {
-	object := js.Global().Get("Object").New()
-	for key, value := range fields {
-		object.Set(key, value)
-	}
-	return object
+	return map[string]interface{}{"ok": false, "error": msg}
 }
 
 // toJS converts a result that can hold thousands of entries. It crosses as one JSON string,
