@@ -29,10 +29,8 @@ func stringBeatsImmediatePatternGrammar() *Grammar {
 // Tree-sitter ranks the two by implicit precedence: 2 for a string and 1 for
 // an immediate pattern (expand_tokens.rs get_implicit_precedence;
 // token_conflicts.rs prefer_token compares it after explicit precedence).
-// Before the fix the immediate pattern had a priority bonus of -500, so it
-// won, and `f()\ng()` parsed with an ERROR.
 func TestLexStringBeatsImmediatePatternOnSameSpan(t *testing.T) {
-	checkTreesWithBothBuilders(t, stringBeatsImmediatePatternGrammar, []builderTreeCase{
+	checkTrees(t, stringBeatsImmediatePatternGrammar, []builderTreeCase{
 		{"", "(source_file)"},
 		{"f()", "(source_file (call (identifier)))"},
 		{"f()\n", "(source_file (call (identifier)))"},
@@ -60,10 +58,9 @@ func immediatePatternTwinGrammar() *Grammar {
 // TestLexImmediatePatternBeatsPlainTwinOnSameSpan checks that a
 // token.immediate() pattern beats a plain pattern that matches the same
 // text: implicit precedence 1 against 0 (expand_tokens.rs
-// get_implicit_precedence). Before the fix the plain pattern won the tie by
-// extraction order, and `ab.cd` split into two names.
+// get_implicit_precedence).
 func TestLexImmediatePatternBeatsPlainTwinOnSameSpan(t *testing.T) {
-	checkTreesWithBothBuilders(t, immediatePatternTwinGrammar, []builderTreeCase{
+	checkTrees(t, immediatePatternTwinGrammar, []builderTreeCase{
 		{"", "(source_file)"},
 		{"ab", "(source_file (name (alpha)))"},
 		{"ab.cd", "(source_file (name (alpha) (imm_alpha)))"},
@@ -75,7 +72,7 @@ func TestLexImmediatePatternBeatsPlainTwinOnSameSpan(t *testing.T) {
 // token.immediate() character class and a token(prec(1, ...)) escape
 // sequence. The escape sequence is longer and has the higher explicit
 // precedence, so it must win after a backslash (token_conflicts.rs
-// prefer_transition). Commit eea65775f fixed this case; it must stay fixed.
+// prefer_transition).
 func charLiteralGrammar() *Grammar {
 	g := NewGrammar("char_literal_escape")
 	g.Define("source_file", Repeat(Sym("char")))
@@ -89,10 +86,9 @@ func charLiteralGrammar() *Grammar {
 	return g
 }
 
-// TestLexEscapeBeatsImmediateCharacter checks that removing the -500 bonus
-// from pattern-bodied immediate tokens keeps the C char_literal behaviour.
+// TestLexEscapeBeatsImmediateCharacter checks the C char_literal behaviour.
 func TestLexEscapeBeatsImmediateCharacter(t *testing.T) {
-	checkTreesWithBothBuilders(t, charLiteralGrammar, []builderTreeCase{
+	checkTrees(t, charLiteralGrammar, []builderTreeCase{
 		{"", "(source_file)"},
 		{"'a'", "(source_file (char (character)))"},
 		{`'\n'`, "(source_file (char (escape)))"},
@@ -120,10 +116,9 @@ func choiceAlternativeGrammar() *Grammar {
 // precedence. Tree-sitter extracts "GET" as a string token (2) and the
 // pattern as a pattern token (0) (extract_tokens.rs), so "GET" beats the
 // immediate word (1) and "FOO" loses to it (token_conflicts.rs
-// prefer_token). One precedence for the whole grammargen terminal gets one
-// of the two wrong.
+// prefer_token).
 func TestLexChoiceAlternativesKeepTheirImplicitPrecedence(t *testing.T) {
-	checkTreesWithBothBuilders(t, choiceAlternativeGrammar, []builderTreeCase{
+	checkTrees(t, choiceAlternativeGrammar, []builderTreeCase{
 		{"", "(source_file)"},
 		{"GET;", "(source_file (command (method)))"},
 		{"FOO;", "(source_file (word_list (word)))"},
@@ -160,7 +155,7 @@ func tokenOrderGrammar() *Grammar {
 // order). The anonymous escape in _escape comes first, so `\a` is not an
 // escape_sequence node; `\n` matches only escape_sequence.
 func TestLexSameSpanTieFollowsTreeSitterTokenOrder(t *testing.T) {
-	checkTreesWithBothBuilders(t, tokenOrderGrammar, []builderTreeCase{
+	checkTrees(t, tokenOrderGrammar, []builderTreeCase{
 		{"", "(source_file)"},
 		{`"\a"`, "(source_file (string))"},
 		{`"\n"`, "(source_file (string (escape_sequence)))"},

@@ -339,6 +339,77 @@ line; with the grammar's tables that is an `ERROR` node.
 `LangEntry.TokenSourceFactory` is nil for every built-in language. Code that checks it
 for nil needs no change.
 
+### 10. One table builder in `grammargen` (after `v1.0.0-rc.4`)
+
+`grammargen` builds tables with its port of the tree-sitter generator, which
+`TableBuilder = TableBuilderTreeSitter` used to select. The builder that ran without
+that setting is gone. The tables now equal those that `tree-sitter generate` v0.27.1
+writes for the same grammar. Grammar files that an earlier version wrote still load and
+parse.
+
+**Migration**, if you build grammars with `grammargen`:
+
+1. Delete the lines that set one of these fields of `Grammar`. They tuned the old
+   builder: `AllExternalTokensInRecovery`, `BinaryRepeatForParents`, `BinaryRepeatMode`,
+   `CCompatibleParseActions`, `ChoiceLiftThreshold`, `CompactParseStates`,
+   `DefaultAliasDisplays`, `EffectiveProductionMetadata`, `EnableLRSplitting`,
+   `ExactPrefixStates`, `ExplicitLexerEOF`, `ExternalLexerOnly`,
+   `ExternalReduceFollowLookaheads`, `FlattenGeneratedRepeatAux`,
+   `PreferExpressionOperatorIdentifierReduces`, `PreferParenthesizedCallDoBlockReduces`,
+   `PreferPreciseExternalLexStates`, `PreferRemoteCallOperatorReduces`,
+   `PreferStabClauseLeftArrowReduces`, `PreserveHiddenChoicePassthrough`,
+   `PreserveKeywordIdentifierConflicts`, `PriorityInlinePatterns`,
+   `RecoveryLookaheadTokens`, `ReuseRepeatAuxForParents`, `SeparateErrorLexMode`,
+   `SuppressEquivalentExternalReduceLookaheads`, `TableBuilder`, `TableBuilderExactEOF`
+   and `WantsForest`.
+2. Build the grammar. What tree-sitter refuses is now an error:
+   - `Unresolved conflict …`: neither precedence nor associativity decides, and the
+     grammar does not declare the conflict. The old builder picked one reading without a
+     word. Add each list of rules that the error names with `SetConflicts`, or give the
+     rules a precedence. A declared conflict keeps every reading, and the parser follows
+     them all until one fails.
+   - `The rule … matches the empty string`: use the rule as `Optional(Sym(…))` and let
+     it match at least one token.
+   - `Non-terminal symbol … cannot be used as the word token`: `Word` must name a rule
+     that is one token. Put `Token(…)` around it, or name another rule.
+   - `Reserved word … must be a token`: the word must occur in the grammar.
+3. Write your grammar file and your tests' expected trees again. Look symbols up by name:
+   their numbers change.
+
+```go
+// Before
+g.EnableLRSplitting = true
+g.BinaryRepeatMode = true
+lang, err := grammargen.GenerateLanguage(g)
+// After
+g.SetConflicts([]string{"call_expression", "type_expression"})
+lang, err := grammargen.GenerateLanguage(g)
+```
+
+Also gone or changed:
+
+- `Normalize`, `NormalizedGrammar`, `LRTables` and the types they are made of
+  (`Production`, `SymbolInfo`, `SymbolKind`, `Assoc`, `TerminalPattern`, `AliasInfo`,
+  `FieldAssign`), `ConflictDiag`, `ConflictKind`, `ExtraChainSyntheticStateBudgetError`,
+  `YAMLCoreGrammar`, and the fields `Conflicts`, `SplitCandidates` and `SplitResult` of
+  `GenerateReport`. A grammar without an undeclared conflict builds; one with a conflict
+  returns an error that describes it.
+- `MarkdownGrammar` is the upstream grammar without changes. If you extend it, use the
+  upstream names of its rules.
+- `Language.LanguageVersion` is always 15. A grammar without supertypes and reserved
+  words used to get 14. For a C runtime that takes 14 at most, set it to 14 before you
+  call `EmitC`; that works for the same grammars as before.
+- `grammar.json` files have no `"gotreesitter": {"wantsForest": …}` entry any more. The
+  importer ignores it.
+- `cmd/grammargen` no longer has `-lr-split`, `-table-builder`, `doctor -conflicts`, the
+  grammar `yaml-core`, and the entries `conflicts`, `glr_conflicts` and
+  `conflict_details` of `doctor -format json`.
+- The environment variables `GTS_GRAMMARGEN_DISABLE_LEX_MINIMIZE`,
+  `GTS_GRAMMARGEN_TRACE_PHASES`, `GOT_DEBUG_SPLIT`, `GOT_DEBUG_LALR`,
+  `GOT_DEBUG_LALR_LOOKAHEADS`, `GOT_LALR_LR0_STATE_BUDGET`, `GOT_LALR_LR0_CORE_BUDGET`,
+  `GOT_LR_EXTRA_CHAIN_STATE_BUDGET` and `GOT_LR_PRECISE_EXTERNAL_STATE_BUDGET` have no
+  effect.
+
 ## Before and after examples
 
 ### Removing route switches and forest opt-ins

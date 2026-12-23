@@ -148,10 +148,6 @@ func TestReservedAndNamedPrecRoundTrip(t *testing.T) {
 		}
 	}
 
-	// Verify legacy Normalize still compiles the grammar cleanly.
-	if _, err := GenerateLanguage(g); err != nil {
-		t.Fatalf("GenerateLanguage(legacy Normalize) failed: %v", err)
-	}
 }
 
 func TestImportGrammarJSONReservedWordSetsPreservedWithoutRESERVED(t *testing.T) {
@@ -189,56 +185,29 @@ func TestImportGrammarJSONReservedWordSetsPreservedWithoutRESERVED(t *testing.T)
 	}
 }
 
+// A reserved word is not read as an identifier, and it stays a keyword where the
+// grammar expects it.
 func TestGenerateLanguageReservedWordSets(t *testing.T) {
-	lang, err := GenerateLanguage(reservedWordGrammar())
-	if err != nil {
-		t.Fatalf("GenerateLanguage failed: %v", err)
-	}
-
-	if lang.LanguageVersion < 15 {
-		t.Fatalf("LanguageVersion = %d, want >= 15", lang.LanguageVersion)
-	}
-	if lang.MaxReservedWordSetSize == 0 || len(lang.ReservedWords) == 0 {
-		t.Fatalf("reserved words missing: stride=%d len=%d", lang.MaxReservedWordSetSize, len(lang.ReservedWords))
-	}
-
-	wordSym, ok := lang.SymbolByName("identifier")
-	if !ok {
-		t.Fatal("missing identifier symbol")
-	}
-	kwIfSym, ok := lang.SymbolByName("if")
-	if !ok {
-		t.Fatal("missing if symbol")
-	}
-
-	var reservedState gotreesitter.StateID
-	var keywordState gotreesitter.StateID
-	for state := gotreesitter.StateID(1); int(state) < len(lang.LexModes); state++ {
-		wordAction := lookupActionIndexForLanguage(lang, state, wordSym)
-		ifAction := lookupActionIndexForLanguage(lang, state, kwIfSym)
-		if reservedState == 0 && wordAction != 0 && ifAction == 0 {
-			reservedState = state
+	for _, reserve := range []bool{true, false} {
+		g := reservedWordGrammar()
+		g.SetExtras(Pat(`\s`))
+		if !reserve {
+			g.ReservedWordSets = nil
 		}
-		if keywordState == 0 && ifAction != 0 {
-			keywordState = state
+		lang := mustGenerate(t, g)
+		if got := lang.MaxReservedWordSetSize != 0; got != reserve {
+			t.Errorf("reserve %v: the largest set has %d words", reserve, lang.MaxReservedWordSetSize)
 		}
-	}
-
-	if reservedState == 0 {
-		t.Fatal("did not find a state where identifier is valid and if is reserved")
-	}
-	if lang.LexModes[reservedState].ReservedWordSetID == 0 {
-		t.Fatalf("state %d ReservedWordSetID = 0, want non-zero", reservedState)
-	}
-	if !reservedSetContains(lang, reservedState, kwIfSym) {
-		t.Fatalf("state %d reserved set does not contain if", reservedState)
-	}
-
-	if keywordState == 0 {
-		t.Fatal("did not find a state where if is a valid keyword token")
-	}
-	if reservedSetContains(lang, keywordState, kwIfSym) {
-		t.Fatalf("state %d reserves if even though it is explicitly valid there", keywordState)
+		for src, wantError := range map[string]bool{"x name": false, "y if": false, "x if": reserve} {
+			tree, err := gotreesitter.NewParser(lang).Parse([]byte(src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := tree.RootNode().HasError(); got != wantError {
+				t.Errorf("reserve %v: %q has an error: %v, want %v: %s", reserve, src, got, wantError, tree.RootNode().SExpr(lang))
+			}
+			tree.Release()
+		}
 	}
 }
 
@@ -280,32 +249,4 @@ func reservedWordGrammar() *Grammar {
 		Rules: []*Rule{Str("if")},
 	}}
 	return g
-}
-
-func reservedSetContains(lang *gotreesitter.Language, state gotreesitter.StateID, sym gotreesitter.Symbol) bool {
-	if lang == nil || int(state) >= len(lang.LexModes) || lang.MaxReservedWordSetSize == 0 {
-		return false
-	}
-	setID := lang.LexModes[state].ReservedWordSetID
-	if setID == 0 {
-		return false
-	}
-	stride := int(lang.MaxReservedWordSetSize)
-	start := int(setID) * stride
-	end := start + stride
-	if start < 0 || start >= len(lang.ReservedWords) {
-		return false
-	}
-	if end > len(lang.ReservedWords) {
-		end = len(lang.ReservedWords)
-	}
-	for _, entry := range lang.ReservedWords[start:end] {
-		if entry == 0 {
-			break
-		}
-		if entry == sym {
-			return true
-		}
-	}
-	return false
 }

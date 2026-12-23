@@ -125,9 +125,9 @@ func TestEmitCDeclaresRuntimeTables(t *testing.T) {
 
 // TestEmitCSmallParseGroupsHoldOneSymbolKind checks the invariant directly
 // and checks that the fixture really has a terminal action index equal to a
-// goto state in one state, so the runtime test below covers the regrouping.
+// goto state in one state.
 func TestEmitCSmallParseGroupsHoldOneSymbolKind(t *testing.T) {
-	lang, err := GenerateLanguageForC(emitcQueryGrammar())
+	lang, err := GenerateLanguageForC(CalcGrammar())
 	if err != nil {
 		t.Fatalf("GenerateLanguage: %v", err)
 	}
@@ -575,9 +575,9 @@ func TestEmitCFieldMapOffsetOverflow(t *testing.T) {
 	}
 }
 
-// Two hidden nonterminals sharing one named alias target, with no
-// dynamic alias-map rows, must still map to the alias target in the emitted
-// C public symbol map so pinned query analysis can find the parent.
+// Two hidden rules that always appear under one alias both have the alias as
+// their name. The public symbol map must send both to one symbol, so that a
+// query for the alias finds either.
 func TestEmitCSingletonAliasPublicMapping(t *testing.T) {
 	g := NewGrammar("singleton_alias_test")
 	g.Define("root", Choice(
@@ -591,14 +591,11 @@ func TestEmitCSingletonAliasPublicMapping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateLanguageForC: %v", err)
 	}
-	t.Logf("symbols=%v metadata=%+v", lang.SymbolNames, lang.SymbolMetadata)
-	t.Logf("aliasSeq=%v nontermAlias=%v sigs=%+v", lang.AliasSequences, lang.NonTerminalAliasMap, lang.ProductionSignatures)
 	code, err := EmitC("singleton_alias_test", lang)
 	if err != nil {
 		t.Fatalf("EmitC: %v", err)
 	}
-	for _, hidden := range []string{"sym__a", "sym__b"} {
-		want := "  [" + hidden + "] = sym_box,"
+	for _, want := range []string{"  [sym_box] = sym_box,", "  [sym_box2] = sym_box,"} {
 		if !strings.Contains(code, want) {
 			t.Errorf("public symbol map lacks %q", want)
 		}

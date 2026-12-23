@@ -22,32 +22,13 @@ func TestExtendGrammarCopiesImportMetadata(t *testing.T) {
 	base.Precedences = [][]PrecEntry{
 		{{Name: "call"}, {IsSymbol: true, Name: "program"}},
 	}
-	base.EffectiveProductionMetadata = true
-	base.ExternalLexerOnly = true
-	base.ExplicitLexerEOF = true
-	base.AllExternalTokensInRecovery = true
-	base.CCompatibleParseActions = true
-	base.EnableLRSplitting = true
-	base.BinaryRepeatMode = true
-	base.BinaryRepeatForParents = []string{"program"}
-	base.FlattenGeneratedRepeatAux = true
-	base.ReuseRepeatAuxForParents = []string{"program", "statement_list"}
-	base.PreferExpressionOperatorIdentifierReduces = true
-	base.PreferParenthesizedCallDoBlockReduces = true
-	base.PreferRemoteCallOperatorReduces = true
-	base.PreferStabClauseLeftArrowReduces = true
-	base.PreferPreciseExternalLexStates = true
-	base.CompactParseStates = true
-	base.ChoiceLiftThreshold = 16
-	base.ExactPrefixStates = 2048
-	base.DefaultAliasDisplays = []string{"_capture_expression"}
-	base.PreserveHiddenChoicePassthrough = []string{"_capture_expression"}
+	base.EmptyReserved = true
+	base.Version = [3]uint8{1, 2, 3}
+	base.PreservePrimaryStateIDs = true
 	base.Test("identifier", "abc", "")
 
 	extended := ExtendGrammar("extended", base, func(g *Grammar) {
 		g.Rules["identifier"].Value = `[A-Z]+`
-		g.DefaultAliasDisplays[0] = "_updated_capture"
-		g.BinaryRepeatForParents[0] = "statement"
 		g.Extras[0].Value = `[ \t]+`
 		g.Externals[0].Value = "_different_external"
 		g.ReservedWordSets[0].Rules[0].Value = "when"
@@ -57,50 +38,8 @@ func TestExtendGrammarCopiesImportMetadata(t *testing.T) {
 	if extended.Name != "extended" {
 		t.Fatalf("extended.Name = %q, want extended", extended.Name)
 	}
-	if !extended.EffectiveProductionMetadata || !extended.ExternalLexerOnly || !extended.ExplicitLexerEOF || !extended.CCompatibleParseActions || !extended.EnableLRSplitting || !extended.BinaryRepeatMode {
-		t.Fatalf("extension did not inherit generator mode flags")
-	}
-	if !extended.AllExternalTokensInRecovery {
-		t.Fatal("extension did not inherit the recovery external-token mask")
-	}
-	if base.DefaultAliasDisplays[0] != "_capture_expression" || extended.DefaultAliasDisplays[0] != "_updated_capture" {
-		t.Fatal("extension did not copy default alias displays independently")
-	}
-	if !slices.Equal(extended.BinaryRepeatForParents, []string{"statement"}) || !slices.Equal(base.BinaryRepeatForParents, []string{"program"}) {
-		t.Fatalf("extension did not copy binary-repeat parents independently: base %v, extension %v", base.BinaryRepeatForParents, extended.BinaryRepeatForParents)
-	}
-	if !extended.FlattenGeneratedRepeatAux {
-		t.Fatalf("extension did not inherit generated repeat flattening flag")
-	}
-	if !extended.PreferExpressionOperatorIdentifierReduces {
-		t.Fatalf("extension did not inherit operator-identifier reduce preference flag")
-	}
-	if !extended.PreferParenthesizedCallDoBlockReduces {
-		t.Fatalf("extension did not inherit parenthesized-call do-block reduce preference flag")
-	}
-	if !extended.PreferRemoteCallOperatorReduces {
-		t.Fatalf("extension did not inherit remote-call operator reduce preference flag")
-	}
-	if !extended.PreferStabClauseLeftArrowReduces {
-		t.Fatalf("extension did not inherit stab-clause-left arrow reduce preference flag")
-	}
-	if !extended.PreferPreciseExternalLexStates {
-		t.Fatalf("extension did not inherit precise external lex-state preference flag")
-	}
-	if !extended.CompactParseStates {
-		t.Fatalf("extension did not inherit compact parser-state preference flag")
-	}
-	if !slices.Equal(extended.ReuseRepeatAuxForParents, []string{"program", "statement_list"}) {
-		t.Fatalf("ReuseRepeatAuxForParents = %v, want [program statement_list]", extended.ReuseRepeatAuxForParents)
-	}
-	if extended.ChoiceLiftThreshold != 16 {
-		t.Fatalf("ChoiceLiftThreshold = %d, want 16", extended.ChoiceLiftThreshold)
-	}
-	if extended.ExactPrefixStates != 2048 {
-		t.Fatalf("ExactPrefixStates = %d, want 2048", extended.ExactPrefixStates)
-	}
-	if !slices.Equal(extended.PreserveHiddenChoicePassthrough, []string{"_capture_expression"}) {
-		t.Fatalf("PreserveHiddenChoicePassthrough = %v, want [_capture_expression]", extended.PreserveHiddenChoicePassthrough)
+	if !extended.EmptyReserved || !extended.PreservePrimaryStateIDs || extended.Version != base.Version {
+		t.Fatalf("extension did not inherit EmptyReserved, PreservePrimaryStateIDs and Version: %+v", extended)
 	}
 	if got := extended.Word; got != "identifier" {
 		t.Fatalf("Word = %q, want identifier", got)
@@ -142,28 +81,7 @@ func TestEmitGrammarGoIncludesImportMetadata(t *testing.T) {
 	g.Precedences = [][]PrecEntry{
 		{{Name: "call"}, {IsSymbol: true, Name: "program"}},
 	}
-	g.EffectiveProductionMetadata = true
-	g.ExternalLexerOnly = true
-	g.ExplicitLexerEOF = true
-	g.CCompatibleParseActions = true
-	g.SeparateErrorLexMode = true
-	g.AllExternalTokensInRecovery = true
-	g.RecoveryLookaheadTokens = []string{":"}
-	g.EnableLRSplitting = true
-	g.BinaryRepeatMode = true
-	g.BinaryRepeatForParents = []string{"program"}
-	g.FlattenGeneratedRepeatAux = true
-	g.ReuseRepeatAuxForParents = []string{"program"}
-	g.PreferExpressionOperatorIdentifierReduces = true
-	g.PreferParenthesizedCallDoBlockReduces = true
-	g.PreferRemoteCallOperatorReduces = true
-	g.PreferStabClauseLeftArrowReduces = true
-	g.PreferPreciseExternalLexStates = true
-	g.CompactParseStates = true
-	g.ChoiceLiftThreshold = 8
-	g.ExactPrefixStates = 2048
-	g.DefaultAliasDisplays = []string{"_capture_expression"}
-	g.PreserveHiddenChoicePassthrough = []string{"_capture_expression"}
+	g.Version = [3]uint8{1, 2, 3}
 	g.Test("valid identifier", "abc", "(program (identifier))")
 	g.TestError("invalid identifier", "123")
 
@@ -176,51 +94,13 @@ func TestEmitGrammarGoIncludesImportMetadata(t *testing.T) {
 		"g.ReservedWordSets = []ReservedWordSet{",
 		"g.Precedences = [][]PrecEntry{",
 		"{IsSymbol: true, Name: \"program\"}",
-		"g.EffectiveProductionMetadata = true",
-		"g.ExternalLexerOnly = true",
-		"g.ExplicitLexerEOF = true",
-		"g.CCompatibleParseActions = true",
-		"g.SeparateErrorLexMode = true",
-		"g.AllExternalTokensInRecovery = true",
-		"g.RecoveryLookaheadTokens = []string{",
-		"g.EnableLRSplitting = true",
-		"g.BinaryRepeatMode = true",
-		"g.BinaryRepeatForParents = []string{",
-		"g.FlattenGeneratedRepeatAux = true",
-		"g.ReuseRepeatAuxForParents = []string{",
-		"\"program\"",
-		"g.PreferExpressionOperatorIdentifierReduces = true",
-		"g.PreferParenthesizedCallDoBlockReduces = true",
-		"g.PreferRemoteCallOperatorReduces = true",
-		"g.PreferStabClauseLeftArrowReduces = true",
-		"g.PreferPreciseExternalLexStates = true",
-		"g.CompactParseStates = true",
-		"g.ChoiceLiftThreshold = 8",
-		"g.ExactPrefixStates = 2048",
-		"g.DefaultAliasDisplays = []string{",
-		"g.PreserveHiddenChoicePassthrough = []string{",
-		"\"_capture_expression\"",
+		"g.Version = [3]uint8{1, 2, 3}",
 		"g.Test(\"valid identifier\", \"abc\", \"(program (identifier))\")",
 		"g.TestError(\"invalid identifier\", \"123\")",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("emitted source missing %q:\n%s", want, text)
 		}
-	}
-}
-
-func TestExpandInlineRulesPreservesHiddenChoicePassthrough(t *testing.T) {
-	g := NewGrammar("metadata")
-	g.Define("program", Sym("inline_rule"))
-	g.Define("inline_rule", Sym("_capture_expression"))
-	g.Define("_capture_expression", Choice(Sym("identifier"), Seq(Sym("&"), Sym("identifier"))))
-	g.Define("identifier", Pat(`[a-z]+`))
-	g.SetInline("inline_rule")
-	g.PreserveHiddenChoicePassthrough = []string{"_capture_expression"}
-
-	expanded := expandInlineRules(g)
-	if !slices.Equal(expanded.PreserveHiddenChoicePassthrough, []string{"_capture_expression"}) {
-		t.Fatalf("PreserveHiddenChoicePassthrough = %v, want [_capture_expression]", expanded.PreserveHiddenChoicePassthrough)
 	}
 }
 
@@ -318,125 +198,6 @@ func TestImportedKotlinSwiftGrammarsAreExtendable(t *testing.T) {
 				t.Fatalf("base grammar was mutated through extension")
 			}
 		})
-	}
-}
-
-func TestImportedJavaScriptTypeScriptTSXFortranGrammarConstructors(t *testing.T) {
-	tests := []struct {
-		name         string
-		grammar      *Grammar
-		rules        int
-		binaryRepeat bool
-		externals    []string
-	}{
-		{
-			name:         "javascript",
-			grammar:      JavaScriptGrammar(),
-			rules:        143,
-			binaryRepeat: true,
-			externals: []string{
-				"_automatic_semicolon",
-				"_template_chars",
-				"_ternary_qmark",
-				"html_comment",
-				"||",
-				"escape_sequence",
-				"regex_pattern",
-				"jsx_text",
-			},
-		},
-		{
-			name:         "typescript",
-			grammar:      TypeScriptGrammar(),
-			rules:        237,
-			binaryRepeat: true,
-			externals: []string{
-				"_automatic_semicolon",
-				"_template_chars",
-				"_ternary_qmark",
-				"html_comment",
-				"||",
-				"escape_sequence",
-				"regex_pattern",
-				"jsx_text",
-				"_function_signature_automatic_semicolon",
-				"__error_recovery",
-			},
-		},
-		{
-			name:         "tsx",
-			grammar:      TSXGrammar(),
-			rules:        237,
-			binaryRepeat: true,
-			externals: []string{
-				"_automatic_semicolon",
-				"_template_chars",
-				"_ternary_qmark",
-				"html_comment",
-				"||",
-				"escape_sequence",
-				"regex_pattern",
-				"jsx_text",
-				"_function_signature_automatic_semicolon",
-				"__error_recovery",
-			},
-		},
-		{
-			name:         "fortran",
-			grammar:      FortranGrammar(),
-			rules:        329,
-			binaryRepeat: true,
-			externals: []string{
-				"&",
-				"_integer_literal",
-				"_float_literal",
-				"_boz_literal",
-				"_string_literal",
-				"_string_literal_kind",
-				"_external_end_of_statement",
-				"_preproc_unary_operator",
-				"hollerith_constant",
-				"_do_label",
-				"do_label_virtual",
-				"_do_label_continue",
-			},
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.grammar.Name != tc.name {
-				t.Fatalf("%s grammar name = %q", tc.name, tc.grammar.Name)
-			}
-			if len(tc.grammar.Rules) != tc.rules {
-				t.Fatalf("%s rule count = %d, want %d", tc.name, len(tc.grammar.Rules), tc.rules)
-			}
-			if tc.grammar.BinaryRepeatMode != tc.binaryRepeat {
-				t.Fatalf("%s BinaryRepeatMode = %v, want %v", tc.name, tc.grammar.BinaryRepeatMode, tc.binaryRepeat)
-			}
-			if got := externalRuleNames(tc.grammar); !slices.Equal(got, tc.externals) {
-				t.Fatalf("%s externals = %v, want %v", tc.name, got, tc.externals)
-			}
-		})
-	}
-
-	if JSXGrammar().Name != "javascript" {
-		t.Fatalf("JSXGrammar().Name = %q, want javascript", JSXGrammar().Name)
-	}
-	if JSGrammar().Name != "javascript" || JavascriptGrammar().Name != "javascript" {
-		t.Fatalf("JavaScript aliases did not return javascript grammar")
-	}
-	if !JavaScriptGrammar().FlattenGeneratedRepeatAux {
-		t.Fatalf("JavaScriptGrammar did not enable generated repeat aux flattening")
-	}
-	if !slices.Equal(JavaScriptGrammar().ReuseRepeatAuxForParents, []string{"jsx_opening_element", "jsx_self_closing_element"}) {
-		t.Fatalf("JavaScriptGrammar repeat aux reuse parents = %v", JavaScriptGrammar().ReuseRepeatAuxForParents)
-	}
-	if TSGrammar().Name != "typescript" || TypescriptGrammar().Name != "typescript" {
-		t.Fatalf("TypeScript aliases did not return typescript grammar")
-	}
-	if TsxGrammar().Name != "tsx" {
-		t.Fatalf("TsxGrammar().Name = %q, want tsx", TsxGrammar().Name)
 	}
 }
 

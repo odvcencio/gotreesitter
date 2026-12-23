@@ -14,13 +14,11 @@ import (
 )
 
 type sourceFlags struct {
-	jsInput      string
-	jsCLIInput   string
-	jsonInput    string
-	grammarFile  string
-	lrSplit      bool
-	tableBuilder string
-	args         []string
+	jsInput     string
+	jsCLIInput  string
+	jsonInput   string
+	grammarFile string
+	args        []string
 }
 
 type sampleFlags struct {
@@ -117,8 +115,6 @@ func registerSourceFlags(fs *flag.FlagSet, src *sourceFlags) {
 	fs.StringVar(&src.jsCLIInput, "js-cli", "", "path to grammar.js; requires tree-sitter CLI 0.26+ and a JavaScript runtime; executes arbitrary JavaScript")
 	fs.StringVar(&src.jsonInput, "json", "", "path to a resolved tree-sitter grammar.json file to import")
 	fs.StringVar(&src.grammarFile, "grammar", "", "path to a .grammar file to parse")
-	fs.BoolVar(&src.lrSplit, "lr-split", false, "enable LR(1) state splitting before generation")
-	fs.StringVar(&src.tableBuilder, "table-builder", "", "table builder backend (e.g. tree-sitter)")
 }
 
 func registerSampleFlags(fs *flag.FlagSet, sample *sampleFlags) {
@@ -137,22 +133,13 @@ func registerParseOptionFlags(fs *flag.FlagSet, opts *parseOptions) {
 
 func loadCommandGrammar(src sourceFlags) (*grammargen.Grammar, string) {
 	cfg := cliConfig{
-		jsInput:      src.jsInput,
-		jsCLIInput:   src.jsCLIInput,
-		jsonInput:    src.jsonInput,
-		grammarFile:  src.grammarFile,
-		lrSplit:      src.lrSplit,
-		tableBuilder: src.tableBuilder,
-		args:         src.args,
+		jsInput:     src.jsInput,
+		jsCLIInput:  src.jsCLIInput,
+		jsonInput:   src.jsonInput,
+		grammarFile: src.grammarFile,
+		args:        src.args,
 	}
-	g, name := loadGrammar(cfg)
-	if cfg.lrSplit {
-		g.EnableLRSplitting = true
-	}
-	if cfg.tableBuilder != "" {
-		g.TableBuilder = cfg.tableBuilder
-	}
-	return g, name
+	return loadGrammar(cfg)
 }
 
 func readSample(sample sampleFlags, required bool) ([]byte, string, bool) {
@@ -251,12 +238,10 @@ func runDoctorCommand(args []string) {
 	var src sourceFlags
 	var sample sampleFlags
 	var opts parseOptions
-	var conflictLimit int
 	fs := flag.NewFlagSet("grammargen doctor", flag.ExitOnError)
 	registerSourceFlags(fs, &src)
 	registerSampleFlags(fs, &sample)
 	registerParseOptionFlags(fs, &opts)
-	fs.IntVar(&conflictLimit, "conflicts", 0, "print the first N conflict diagnostics")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: grammargen doctor [flags] <grammar-name>")
 		fmt.Fprintln(os.Stderr, "       grammargen doctor -json <grammar.json> [-sample <file>]")
@@ -268,9 +253,6 @@ func runDoctorCommand(args []string) {
 	}
 	src.args = fs.Args()
 	validateParseOptions(opts)
-	if conflictLimit < 0 {
-		exitf("-conflicts must be >= 0")
-	}
 
 	g, name := loadCommandGrammar(src)
 	failed := false
@@ -284,7 +266,6 @@ func runDoctorCommand(args []string) {
 	if err != nil {
 		exitf("Generate: failed: %v", err)
 	}
-	glrConflicts := countGLRConflicts(rpt.Conflicts)
 
 	testStatus := "none"
 	var testError string
@@ -321,7 +302,7 @@ func runDoctorCommand(args []string) {
 	steps := nextSteps(name, src, ok)
 	switch opts.format {
 	case "text":
-		printDoctorText(name, g, warnings, rpt, glrConflicts, conflictLimit, testStatus, testError, ok, sampleName, len(input), sampleReport, golden, steps, opts.runtime)
+		printDoctorText(name, g, warnings, rpt, testStatus, testError, ok, sampleName, len(input), sampleReport, golden, steps, opts.runtime)
 	case "json":
 		writeJSON(doctorJSONReport{
 			Grammar: name,
@@ -331,14 +312,11 @@ func runDoctorCommand(args []string) {
 				Warnings: warnings,
 			},
 			Generate: generateJSON{
-				OK:              true,
-				Symbols:         rpt.SymbolCount,
-				States:          rpt.StateCount,
-				Tokens:          rpt.TokenCount,
-				BlobBytes:       len(rpt.Blob),
-				Conflicts:       len(rpt.Conflicts),
-				GLRConflicts:    glrConflicts,
-				ConflictDetails: conflictDetails(rpt.Conflicts, g, conflictLimit),
+				OK:        true,
+				Symbols:   rpt.SymbolCount,
+				States:    rpt.StateCount,
+				Tokens:    rpt.TokenCount,
+				BlobBytes: len(rpt.Blob),
 			},
 			EmbeddedTests: testsJSON{
 				Status: testStatus,
@@ -558,23 +536,11 @@ func writeJSON(v interface{}) {
 	}
 }
 
-func countGLRConflicts(conflicts []grammargen.ConflictDiag) int {
-	count := 0
-	for _, c := range conflicts {
-		if strings.Contains(c.Resolution, "GLR") {
-			count++
-		}
-	}
-	return count
-}
-
 func printDoctorText(
 	name string,
 	g *grammargen.Grammar,
 	warnings []string,
 	rpt *grammargen.GenerateReport,
-	glrConflicts int,
-	conflictLimit int,
 	testStatus string,
 	testError string,
 	hasSample bool,
@@ -600,12 +566,6 @@ func printDoctorText(
 	fmt.Printf("States:   %d\n", rpt.StateCount)
 	fmt.Printf("Tokens:   %d\n", rpt.TokenCount)
 	fmt.Printf("Blob:     %d bytes\n", len(rpt.Blob))
-	fmt.Printf("Conflicts: %d resolved", len(rpt.Conflicts))
-	if glrConflicts > 0 {
-		fmt.Printf(" (%d kept for GLR)", glrConflicts)
-	}
-	fmt.Println()
-	printConflictDetails(rpt.Conflicts, g, conflictLimit)
 
 	switch testStatus {
 	case "none":
@@ -648,31 +608,6 @@ func printParseStatus(status parseStatus, runtime bool) {
 	fmt.Println(status.SExpr)
 }
 
-func printConflictDetails(conflicts []grammargen.ConflictDiag, g *grammargen.Grammar, limit int) {
-	for _, detail := range conflictDetails(conflicts, g, limit) {
-		fmt.Println()
-		fmt.Println(detail)
-	}
-}
-
-func conflictDetails(conflicts []grammargen.ConflictDiag, g *grammargen.Grammar, limit int) []string {
-	if limit <= 0 || len(conflicts) == 0 {
-		return nil
-	}
-	if limit > len(conflicts) {
-		limit = len(conflicts)
-	}
-	ng, err := grammargen.Normalize(g)
-	if err != nil {
-		return []string{"conflict detail unavailable: " + err.Error()}
-	}
-	details := make([]string, 0, limit)
-	for i := 0; i < limit; i++ {
-		details = append(details, fmt.Sprintf("[%d] %s", i+1, conflicts[i].String(ng)))
-	}
-	return details
-}
-
 type doctorJSONReport struct {
 	Grammar       string       `json:"grammar"`
 	Rules         int          `json:"rules"`
@@ -689,14 +624,11 @@ type validateJSON struct {
 }
 
 type generateJSON struct {
-	OK              bool     `json:"ok"`
-	Symbols         int      `json:"symbols"`
-	States          int      `json:"states"`
-	Tokens          int      `json:"tokens"`
-	BlobBytes       int      `json:"blob_bytes"`
-	Conflicts       int      `json:"conflicts"`
-	GLRConflicts    int      `json:"glr_conflicts"`
-	ConflictDetails []string `json:"conflict_details,omitempty"`
+	OK        bool `json:"ok"`
+	Symbols   int  `json:"symbols"`
+	States    int  `json:"states"`
+	Tokens    int  `json:"tokens"`
+	BlobBytes int  `json:"blob_bytes"`
 }
 
 type testsJSON struct {
@@ -800,23 +732,21 @@ func canonicalParityName(name string) string {
 
 func normalizeSubcommandArgs(args []string) []string {
 	valueFlags := map[string]bool{
-		"bin":           true,
-		"c":             true,
-		"conflicts":     true,
-		"expect":        true,
-		"format":        true,
-		"func":          true,
-		"go":            true,
-		"js":            true,
-		"js-cli":        true,
-		"json":          true,
-		"json-out":      true,
-		"grammar":       true,
-		"pkg":           true,
-		"sample":        true,
-		"table-builder": true,
-		"text":          true,
-		"write-expect":  true,
+		"bin":          true,
+		"c":            true,
+		"expect":       true,
+		"format":       true,
+		"func":         true,
+		"go":           true,
+		"js":           true,
+		"js-cli":       true,
+		"json":         true,
+		"json-out":     true,
+		"grammar":      true,
+		"pkg":          true,
+		"sample":       true,
+		"text":         true,
+		"write-expect": true,
 	}
 	var flags []string
 	var positionals []string

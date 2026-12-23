@@ -269,7 +269,7 @@ critical path:
 - **EmitC lexer parity** (`grammargen_stable`, heavy tier, step
   "EmitC lexer parity ran (no skips)"): runs
   `go test ./grammargen -run '^TestEmitC' -count=1 -v` without `-race` and
-  requires a top-level PASS line for each of 17 named tests through
+  requires a top-level PASS line for each of 30 named tests through
   `require_test_passes.py`, so a failed, skipped, or missing test fails
   the step.
 - **`parity_report -strict`** (`parity_report`, light tier, step

@@ -6,11 +6,8 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-// These tests cover the alias-materialization bug fixed in
-// enumerateAlternatives's RuleAlias case and substituteInlineRefsDepth
-// (normalize.go), and the visible bare-string token/nonterminal
-// classification fixed in isPlainVisibleNamedLeafStringLiteral
-// (normalize.go).
+// These tests cover nested aliases, and rules that are only a string: a
+// visible one is a token, a hidden one is not.
 //
 // The underlying tree-sitter C compiler rules, confirmed empirically against
 // tree-sitter CLI 0.26.6 and cross-checked against the real, pinned SQL

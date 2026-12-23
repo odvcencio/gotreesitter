@@ -130,7 +130,7 @@ var swiftCorpusExpectations = map[string]swiftCorpusExpectation{
 	},
 	"swift-algorithms_Chunked.swift": {
 		status: swiftCorpusClean,
-		// Ratcheted after grammargen's normalize.go regained the -10000
+		// Ratcheted after grammargen regained the -10000
 		// immediate bonus for named string-bodied token.immediate()
 		// terminals (commit d78ffcdf2): the sibling-statement-after-a-
 		// nested-if-chain shape this row tracked was a downstream symptom
@@ -140,13 +140,13 @@ var swiftCorpusExpectations = map[string]swiftCorpusExpectation{
 	},
 	"swift-algorithms_FlattenCollection.swift": {
 		status: swiftCorpusClean,
-		// Ratcheted after grammargen's normalize.go regained the -10000
+		// Ratcheted after grammargen regained the -10000
 		// immediate bonus for named string-bodied token.immediate()
 		// terminals (commit d78ffcdf2); see swift-algorithms_Chunked.swift.
 	},
 	"swift-algorithms_Stride.swift": {
 		status: swiftCorpusClean,
-		// Ratcheted after grammargen's normalize.go regained the -10000
+		// Ratcheted after grammargen regained the -10000
 		// immediate bonus for named string-bodied token.immediate()
 		// terminals (commit d78ffcdf2); see swift-algorithms_Chunked.swift.
 	},

@@ -997,7 +997,6 @@ func JqGrammar() *Grammar {
 		},
 	}
 
-	g.TableBuilder = TableBuilderTreeSitter
 	// tree-sitter-jq's tree-sitter.json, version 1.0.2.
 	g.Version = [3]uint8{1, 0, 2}
 

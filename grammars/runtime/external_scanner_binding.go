@@ -121,9 +121,7 @@ var (
 	externalBindingDebug     bool
 )
 
-// externalBindingDebugEnabled reports whether GOT_DEBUG_EXTERNAL_BINDING=1 is set,
-// matching the repo's env-gated stderr debug idiom (cf. the GOT_DEBUG_* /
-// GOT_EAGER_DEFAULT_REDUCE_DEBUG toggles elsewhere in the tree).
+// externalBindingDebugEnabled reports whether GOT_DEBUG_EXTERNAL_BINDING=1 is set.
 func externalBindingDebugEnabled() bool {
 	externalBindingDebugOnce.Do(func() {
 		externalBindingDebug = os.Getenv("GOT_DEBUG_EXTERNAL_BINDING") == "1"

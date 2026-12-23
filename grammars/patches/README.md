@@ -64,8 +64,8 @@ tagged-template invalid backslash escape support (`_tagged_template_string`,
 aliased to `template_string` in `call_expression`) to `grammar.js` for
 differential testing against the owned JavaScript Go DSL
 (`grammargen/javascript_tablebuild.go`). The C oracle regenerates
-`src/parser.c` with `tree-sitter 0.27.1` so both sides match
-`TableBuilderTreeSitter`. Remove it when pinned upstream `tree-sitter-javascript`
+`src/parser.c` with `tree-sitter 0.27.1`, the version that grammargen's tables
+match. Remove it when pinned upstream `tree-sitter-javascript`
 resolves issue 337.
 
 `tree-sitter-yaml-multiline-quoted-scalars.patch` repairs quoted scalar
@@ -80,8 +80,8 @@ the correction.
 `method_declaration`, matching `tree-sitter/tree-sitter-go#198` on top of the
 Go commit pinned in `../languages.lock`. The owned Go DSL
 (`grammargen/go_grammar.go`, `applyGoMethodTypeParameters`) contains the same
-overlay, and the C oracle regenerates `src/parser.c` with `tree-sitter 0.27.1`
-so both sides match `TableBuilderTreeSitter`. Keep the C oracle patch until the
+overlay, and the C oracle regenerates `src/parser.c` with `tree-sitter 0.27.1`,
+the version that grammargen's tables match. Keep the C oracle patch until the
 pinned upstream Go commit includes `type_parameters` on `method_declaration`.
 
 `tree-sitter-go-syntax.patch` applies after the Go method patch. Its first hunk
@@ -115,8 +115,8 @@ defaults (`[T = int]`, `[T: Bound = int]`, `[*Ts = *tuple[...]]`, `[**P = [...]]
 to generic `function_definition`, `class_definition`, and `type_alias_statement`
 declarations, matching `tree-sitter/tree-sitter-python#366` and the owned
 Python DSL (`grammargen/python_tablebuild.go`, `applyPythonPEP696TypeParameterDefaults`).
-The C oracle regenerates `src/parser.c` with `tree-sitter 0.27.1` so both sides
-match `TableBuilderTreeSitter`. Remove this patch when the pinned upstream Python
+The C oracle regenerates `src/parser.c` with `tree-sitter 0.27.1`, the version
+that grammargen's tables match. Remove this patch when the pinned upstream Python
 grammar includes PEP 696 type parameter defaults.
 
 `tree-sitter-make-function-variables.patch` accepts bare variable references
@@ -149,7 +149,7 @@ nodes. Dropping `word` restores incremental subtree reuse while preserving the
 symbol table, external scanner symbols, and Fish keyword tokenization via
 maximal-munch lexical precedence. The owned Go DSL (`grammargen/fish_grammar.go`)
 contains the same change, and the C oracle regenerates `src/parser.c` with
-`tree-sitter 0.27.1` so both sides match `TableBuilderTreeSitter`.
+`tree-sitter 0.27.1`, the version that grammargen's tables match.
 
 The following six differential C-oracle overlays repair upstream C scanner
 defects for `GrammarMaintenanceOwn` grammars whose canonical sources live in

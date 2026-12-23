@@ -89,6 +89,10 @@ func TestKotlinGrammarExtendSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile: %v", err)
 	}
+	// The end of a statement comes from the external scanner.
+	if !grammars.AdaptScannerForLanguage("kotlin", lang) {
+		t.Fatal("the Kotlin scanner does not fit the generated language")
+	}
 	parser := gotreesitter.NewParser(lang)
 	tree, err := parser.Parse([]byte(`val x = 1`))
 	if err != nil {

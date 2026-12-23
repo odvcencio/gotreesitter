@@ -2,8 +2,8 @@
 
 package grammargen
 
-// GoGrammar returns the older Go recipe, compiled by grammargen's
-// own table builder. It carries the same overlays as GoCoreGrammar.
+// GoGrammar returns the older Go recipe, which takes the end of a statement
+// from an external token. It carries the same overlays as GoCoreGrammar.
 func GoGrammar() *Grammar {
 	g := goUpstreamGrammar(false)
 	applyGoMethodTypeParameters(g)
@@ -2698,14 +2698,6 @@ func goUpstreamGrammar(core bool) *Grammar {
 
 	g.SetSupertypes("_expression", "_type", "_simple_type", "_statement", "_simple_statement")
 
-	if !core {
-		g.SeparateErrorLexMode = true
-
-		g.RecoveryLookaheadTokens = []string{
-			":",
-		}
-	}
-
 	return g
 }
 
@@ -2719,11 +2711,10 @@ func goTerminator(core bool) *Rule {
 	return Choice(Sym("_automatic_semicolon"), Str(";"))
 }
 
-// goUpstreamCoreGrammar builds the unmodified pinned upstream Go grammar with
-// no external token and internal/tablebuild enabled.
+// goUpstreamCoreGrammar builds the unmodified pinned upstream Go grammar, which
+// has no external token.
 func goUpstreamCoreGrammar() *Grammar {
 	g := goUpstreamGrammar(true)
-	g.TableBuilder = TableBuilderTreeSitter
 	// tree-sitter-go's tree-sitter.json, version 0.25.0.
 	g.Version = [3]uint8{0, 25, 0}
 	return g
@@ -2731,7 +2722,7 @@ func goUpstreamCoreGrammar() *Grammar {
 
 // GoCoreGrammar builds Go's canonical owned grammar: the pinned upstream grammar
 // text plus the source overlays in docs/grammar-ownership.md, with no external
-// token and internal/tablebuild enabled.
+// token.
 func GoCoreGrammar() *Grammar {
 	g := goUpstreamCoreGrammar()
 	applyGoMethodTypeParameters(g)

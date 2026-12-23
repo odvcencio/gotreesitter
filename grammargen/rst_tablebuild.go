@@ -6,7 +6,6 @@ package grammargen
 // internal/tablebuild builds its tables identically to tree-sitter v0.27.1.
 func RstGrammar() *Grammar {
 	g := rstUpstreamGrammar()
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{0, 2, 0}
 	return g
 }

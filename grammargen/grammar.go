@@ -35,16 +35,6 @@ type Rule struct {
 	Children []*Rule // sub-rules
 	Prec     int     // precedence value (used when Value == "" on prec rules)
 	Named    bool    // for alias: whether the alias is a named node
-
-	// inlineSplice is non-zero on every node of a rule body that SetInline
-	// expansion put in place of a reference: the id of that substitution. A
-	// node of a nested substitution keeps the id of its own, innermost,
-	// substitution. inlineCopy tells apart the copies that a later pass
-	// makes of one spliced body (reinstanceInlineSplices,
-	// inlinePassthroughRefsCtxSeen). Production.spliceGaps is computed from
-	// both.
-	inlineSplice int
-	inlineCopy   int
 }
 
 // TestCase is an embedded grammar test case.
@@ -73,50 +63,24 @@ type ReservedWordSet struct {
 
 // Grammar is the top-level grammar definition.
 type Grammar struct {
-	Name                                       string
-	Rules                                      map[string]*Rule
-	RuleOrder                                  []string // order rules were defined (first = start rule)
-	Extras                                     []*Rule
-	Conflicts                                  [][]string
-	Externals                                  []*Rule
-	Inline                                     []string
-	Word                                       string
-	ReservedWordSets                           []ReservedWordSet
-	EmptyReserved                              bool // grammar.json holds an empty "reserved" object; ExportGrammarJSON writes it back
-	Supertypes                                 []string
-	Tests                                      []TestCase    // embedded test cases
-	EffectiveProductionMetadata                bool          // Intern effective aliases and inherited fields by first completed LR item.
-	ExternalLexerOnly                          bool          // the external scanner owns tokens and whitespace, leaving unconditional builtin end
-	ExplicitLexerEOF                           bool          // encode C-style EOF transitions and treat a bare NUL terminal as a byte; a grammar with a bare NUL terminal is built this way even when this is false
-	CCompatibleParseActions                    bool          // order shifts last and honor precedence in derived keyword conflicts
-	AllExternalTokensInRecovery                bool          // enable every external scanner token in the error lexer state
-	SeparateErrorLexMode                       bool          // deprecated: a separate error-recovery lex mode is now always emitted; retained for compatibility
-	RecoveryLookaheadTokens                    []string      // additional terminals allowed by reduce-follow and missing-token lookahead analysis
-	EnableLRSplitting                          bool          // opt-in: attempt LR(1) state splitting for merge pathology
-	BinaryRepeatMode                           bool          // use tree-sitter's binary repeat helper shape (aux→seq(aux,aux)|inner)
-	BinaryRepeatForParents                     []string      // use binary repeats only for these parent rules when BinaryRepeatMode is off
-	FlattenGeneratedRepeatAux                  bool          // allow generated repeat helpers to participate in hidden-choice flattening
-	ReuseRepeatAuxForParents                   []string      // parent rule names whose repeat helpers may be shared by canonical body
-	PreserveKeywordIdentifierConflicts         bool          // keep keyword-as-identifier S/R ambiguity for grammars like Fortran
-	PreferExpressionOperatorIdentifierReduces  bool          // prefer expression/binary-operator reduces over operator_identifier shifts for Elixir-style operators
-	PreferParenthesizedCallDoBlockReduces      bool          // prefer completed parenthesized calls over same-line do_block shifts for Elixir-style calls
-	PreferRemoteCallOperatorReduces            bool          // prefer completed remote calls before Elixir-style binary operator shifts
-	PreferStabClauseLeftArrowReduces           bool          // prefer completed stab-clause left operands before Elixir-style -> shifts
-	PreferPreciseExternalLexStates             bool          // prefer LR(1)-precise external lex rows when merged rows lose scanner context
-	CompactParseStates                         bool          // minimize equivalent parser states after conflict resolution
-	ExactPrefixStates                          int           // keep this many LR(1) states exact before merge compaction
-	Precedences                                [][]PrecEntry // ordered precedence levels (each level: earlier = higher prec)
-	ChoiceLiftThreshold                        int           // if >0, lift inline CHOICE nodes with more alternatives than this into auxiliary nonterminals to prevent production explosion
-	SuppressEquivalentExternalReduceLookaheads bool          // suppress external scanner validity for duplicate reduce-only lookaheads
-	ExternalReduceFollowLookaheads             []string      // external token names that may be valid after reducing in the current state
-	PriorityInlinePatterns                     []string      // anonymous pattern terminals that should win same-length ties against named tokens
-	DefaultAliasDisplays                       []string      // hidden rule names whose single alias remains visible on recovery nodes
-	PreserveHiddenChoicePassthrough            []string      // hidden choice rules whose single-symbol reductions must not be flattened away
-	Version                                    [3]uint8      // the grammar's semantic version (major, minor, patch; tree-sitter.json); the tree-sitter table builder writes it into the Language
-	TableBuilder                               string        // "" builds tables with the legacy passes; TableBuilderTreeSitter builds them with internal/tablebuild
-	TableBuilderExactEOF                       bool          // no effect: the tree-sitter builder now always writes C's end-of-input step (including ADVANCE_MAP(0, ...)); kept as exported API
-	PreservePrimaryStateIDs                    bool          // keep tablebuild's ts_primary_state_ids in encoded blobs so query analysis matches C without partition-refinement drift
-	WantsForest                                bool          // opt this grammar's assembled Language into the GSS-forest GLR fast path (see gotreesitter.Language.WantsForest)
+	Name             string
+	Rules            map[string]*Rule
+	RuleOrder        []string // order rules were defined (first = start rule)
+	Extras           []*Rule
+	Conflicts        [][]string
+	Externals        []*Rule
+	Inline           []string
+	Word             string
+	ReservedWordSets []ReservedWordSet
+	EmptyReserved    bool // grammar.json holds an empty "reserved" object; ExportGrammarJSON writes it back
+	Supertypes       []string
+	Tests            []TestCase    // embedded test cases
+	Precedences      [][]PrecEntry // ordered precedence levels (each level: earlier = higher prec)
+	Version          [3]uint8      // the grammar's semantic version (major, minor, patch; tree-sitter.json), written into the Language
+
+	// PreservePrimaryStateIDs keeps ts_primary_state_ids in the encoded blob, so
+	// that query analysis matches C without partition-refinement drift.
+	PreservePrimaryStateIDs bool
 }
 
 // NewGrammar creates a new grammar with the given name.
@@ -374,49 +338,21 @@ func Braces(rule *Rule) *Rule {
 //	})
 func ExtendGrammar(name string, base *Grammar, customize func(g *Grammar)) *Grammar {
 	g := &Grammar{
-		Name:                               name,
-		Rules:                              make(map[string]*Rule, len(base.Rules)),
-		RuleOrder:                          make([]string, len(base.RuleOrder)),
-		Extras:                             make([]*Rule, len(base.Extras)),
-		Conflicts:                          make([][]string, len(base.Conflicts)),
-		Externals:                          make([]*Rule, len(base.Externals)),
-		Inline:                             make([]string, len(base.Inline)),
-		Word:                               base.Word,
-		ReservedWordSets:                   cloneReservedWordSets(base.ReservedWordSets),
-		EmptyReserved:                      base.EmptyReserved,
-		Supertypes:                         make([]string, len(base.Supertypes)),
-		Tests:                              make([]TestCase, len(base.Tests)),
-		EffectiveProductionMetadata:        base.EffectiveProductionMetadata,
-		ExternalLexerOnly:                  base.ExternalLexerOnly,
-		ExplicitLexerEOF:                   base.ExplicitLexerEOF,
-		CCompatibleParseActions:            base.CCompatibleParseActions,
-		AllExternalTokensInRecovery:        base.AllExternalTokensInRecovery,
-		SeparateErrorLexMode:               base.SeparateErrorLexMode,
-		RecoveryLookaheadTokens:            append([]string(nil), base.RecoveryLookaheadTokens...),
-		EnableLRSplitting:                  base.EnableLRSplitting,
-		BinaryRepeatMode:                   base.BinaryRepeatMode,
-		BinaryRepeatForParents:             append([]string(nil), base.BinaryRepeatForParents...),
-		TableBuilder:                       base.TableBuilder,
-		TableBuilderExactEOF:               base.TableBuilderExactEOF,
-		Version:                            base.Version,
-		FlattenGeneratedRepeatAux:          base.FlattenGeneratedRepeatAux,
-		ReuseRepeatAuxForParents:           make([]string, len(base.ReuseRepeatAuxForParents)),
-		PreserveKeywordIdentifierConflicts: base.PreserveKeywordIdentifierConflicts,
-		PreferExpressionOperatorIdentifierReduces:  base.PreferExpressionOperatorIdentifierReduces,
-		PreferParenthesizedCallDoBlockReduces:      base.PreferParenthesizedCallDoBlockReduces,
-		PreferRemoteCallOperatorReduces:            base.PreferRemoteCallOperatorReduces,
-		PreferStabClauseLeftArrowReduces:           base.PreferStabClauseLeftArrowReduces,
-		PreferPreciseExternalLexStates:             base.PreferPreciseExternalLexStates,
-		CompactParseStates:                         base.CompactParseStates,
-		ExactPrefixStates:                          base.ExactPrefixStates,
-		Precedences:                                clonePrecedenceLevels(base.Precedences),
-		ChoiceLiftThreshold:                        base.ChoiceLiftThreshold,
-		SuppressEquivalentExternalReduceLookaheads: base.SuppressEquivalentExternalReduceLookaheads,
-		ExternalReduceFollowLookaheads:             append([]string(nil), base.ExternalReduceFollowLookaheads...),
-		PriorityInlinePatterns:                     append([]string(nil), base.PriorityInlinePatterns...),
-		DefaultAliasDisplays:                       append([]string(nil), base.DefaultAliasDisplays...),
-		PreserveHiddenChoicePassthrough:            append([]string(nil), base.PreserveHiddenChoicePassthrough...),
-		WantsForest:                                base.WantsForest,
+		Name:                    name,
+		Rules:                   make(map[string]*Rule, len(base.Rules)),
+		RuleOrder:               make([]string, len(base.RuleOrder)),
+		Extras:                  make([]*Rule, len(base.Extras)),
+		Conflicts:               make([][]string, len(base.Conflicts)),
+		Externals:               make([]*Rule, len(base.Externals)),
+		Inline:                  make([]string, len(base.Inline)),
+		Word:                    base.Word,
+		ReservedWordSets:        cloneReservedWordSets(base.ReservedWordSets),
+		EmptyReserved:           base.EmptyReserved,
+		Supertypes:              make([]string, len(base.Supertypes)),
+		Tests:                   make([]TestCase, len(base.Tests)),
+		Precedences:             clonePrecedenceLevels(base.Precedences),
+		Version:                 base.Version,
+		PreservePrimaryStateIDs: base.PreservePrimaryStateIDs,
 	}
 
 	// Deep copy rules.
@@ -437,7 +373,6 @@ func ExtendGrammar(name string, base *Grammar, customize func(g *Grammar)) *Gram
 	copy(g.Inline, base.Inline)
 	copy(g.Supertypes, base.Supertypes)
 	copy(g.Tests, base.Tests)
-	copy(g.ReuseRepeatAuxForParents, base.ReuseRepeatAuxForParents)
 
 	// Let the caller customize.
 	customize(g)
@@ -478,4 +413,17 @@ func cloneReservedWordSets(src []ReservedWordSet) []ReservedWordSet {
 	return out
 }
 
-// cloneRule is defined in regex.go — reused here for grammar composition.
+// cloneRule creates a deep copy of a Rule.
+func cloneRule(r *Rule) *Rule {
+	if r == nil {
+		return nil
+	}
+	cp := *r
+	if len(r.Children) > 0 {
+		cp.Children = make([]*Rule, len(r.Children))
+		for i, c := range r.Children {
+			cp.Children[i] = cloneRule(c)
+		}
+	}
+	return &cp
+}

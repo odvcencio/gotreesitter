@@ -64,11 +64,11 @@ func EmitC(name string, lang *gotreesitter.Language) (string, error) {
 	emitSupertypes(&b, lang, cNames)
 	mainLexOpts := lexEmitOptions{}
 	mainLexOpts.skipStartByEntry, mainLexOpts.afterWSByStart = cSkipStartMappings(lang)
-	emitLexFunctionEx(&b, "ts_lex", lang.LexStates, cNames, mainLexStartStates(lang), lang.LexerStateAcceptsEndBeforeEOF, mainLexOpts)
+	emitLexFunction(&b, "ts_lex", lang.LexStates, cNames, mainLexStartStates(lang), lang.LexerStateAcceptsEndBeforeEOF, mainLexOpts)
 	if len(lang.KeywordLexStates) > 0 {
 		// The keyword lexer is always invoked with state 0 (see
 		// ts_parser__call_keyword_lex_fn), and keywords never synthesize EOF.
-		emitLexFunctionEx(&b, "ts_lex_keywords", lang.KeywordLexStates, cNames, nil, nil, lexEmitOptions{})
+		emitLexFunction(&b, "ts_lex_keywords", lang.KeywordLexStates, cNames, nil, nil, lexEmitOptions{})
 	}
 	if len(lang.ExternalSymbols) > 0 {
 		emitExternalScanner(&b, name, lang, cNames)
@@ -688,77 +688,14 @@ func emitAliasSequences(b *strings.Builder, lang *gotreesitter.Language, cNames 
 // ts_language_symbol_for_name (which every query compilation calls), and in
 // query analysis. A symbol maps to the first symbol with the same name and
 // namedness, which is the mapping gotreesitter's own query engine uses.
-//
-// Exception: a hidden symbol whose every production occurrence is
-// aliased to one same target (and which has no dynamic alias-map row to
-// override this) maps to that target. Two hidden nonterminals sharing the
-// single alias "box" otherwise keep their hidden names in this fallback
-// (C/language.h:266-279: a matching dynamic row overrides the public range;
-// with no row, the range is wrong) and pinned C query analysis cannot find
-// the "box" parent (C/query.c:1922-1928). The Go representation is
-// unchanged: singleton alias rows stay omitted there.
 func emitSymbolMap(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
-	singleton := cSingletonAliasTargets(lang)
 	fmt.Fprintf(b, "static const TSSymbol ts_symbol_map[] = {\n")
 	for i := range lang.SymbolNames {
 		named := i < len(lang.SymbolMetadata) && lang.SymbolMetadata[i].Named
 		public := lang.PublicSymbolForNamedness(gotreesitter.Symbol(i), named)
-		if tgt, ok := singleton[i]; ok && (i >= len(lang.NonTerminalAliasMap) || len(lang.NonTerminalAliasMap[i]) == 0) {
-			public = gotreesitter.Symbol(tgt)
-		}
 		fmt.Fprintf(b, "  [%s] = %s,\n", cNames[i], cNames[public])
 	}
 	fmt.Fprintf(b, "};\n\n")
-}
-
-// cSingletonAliasTargets derives, from production signatures and their alias
-// sequences, the symbols that are always aliased to a single target: every
-// signature occurrence of the symbol must carry the same nonzero alias, and
-// the symbol must be hidden. Anything less certain (mixed targets, any
-// unaliased occurrence, no signatures) yields no mapping for that symbol.
-func cSingletonAliasTargets(lang *gotreesitter.Language) map[int]int {
-	if len(lang.ProductionSignatures) == 0 || len(lang.AliasSequences) == 0 {
-		return nil
-	}
-	targets := make(map[int]int)
-	bad := make(map[int]bool)
-	for _, sig := range lang.ProductionSignatures {
-		var seq []gotreesitter.Symbol
-		if int(sig.ProductionID) < len(lang.AliasSequences) {
-			seq = lang.AliasSequences[sig.ProductionID]
-		}
-		for child, sym := range sig.RHS {
-			if int(sym) >= len(lang.SymbolNames) {
-				continue
-			}
-			var tgt gotreesitter.Symbol
-			if child < len(seq) {
-				tgt = seq[child]
-			}
-			if tgt == 0 || int(tgt) >= len(lang.SymbolNames) {
-				bad[int(sym)] = true
-				continue
-			}
-			if prev, ok := targets[int(sym)]; ok && prev != int(tgt) {
-				bad[int(sym)] = true
-				continue
-			}
-			targets[int(sym)] = int(tgt)
-		}
-	}
-	out := make(map[int]int)
-	for sym, tgt := range targets {
-		if bad[sym] || tgt == sym {
-			continue
-		}
-		// Hidden symbols only: this repairs the public fallback for
-		// wrappers that never display under their own name.
-		if sym < len(lang.SymbolMetadata) && lang.SymbolMetadata[sym].Visible {
-			continue
-		}
-		out[sym] = tgt
-	}
-	return out
 }
 
 // emitNonTerminalAliasMap writes ts_non_terminal_alias_map. Each entry is a
@@ -1348,17 +1285,13 @@ func emitSupertypes(b *strings.Builder, lang *gotreesitter.Language, cNames []st
 }
 
 // lexEmitOptions carries the after-whitespace SKIP routing for the main
-// lexer. Empty for the keyword lexer and direct callers.
+// lexer. Empty for the keyword lexer.
 type lexEmitOptions struct {
 	skipStartByEntry map[int]int
 	afterWSByStart   map[int]int
 }
 
-func emitLexFunction(b *strings.Builder, funcName string, states []gotreesitter.LexState, cNames []string, startStates map[int]bool, acceptsEnd func(int) bool) {
-	emitLexFunctionEx(b, funcName, states, cNames, startStates, acceptsEnd, lexEmitOptions{})
-}
-
-func emitLexFunctionEx(b *strings.Builder, funcName string, states []gotreesitter.LexState, cNames []string, startStates map[int]bool, acceptsEnd func(int) bool, opts lexEmitOptions) {
+func emitLexFunction(b *strings.Builder, funcName string, states []gotreesitter.LexState, cNames []string, startStates map[int]bool, acceptsEnd func(int) bool, opts lexEmitOptions) {
 	needTracking := false
 	for _, st := range states {
 		if st.AcceptToken > 0 {
@@ -1409,9 +1342,9 @@ func emitLexFunctionEx(b *strings.Builder, funcName string, states []gotreesitte
 	modeStarts := sortedIntKeys(startStates)
 
 	// When any state already carries an explicit EOF transition or explicit
-	// ts_builtin_sym_end acceptance (e.g. TableBuilderTreeSitter or
-	// ExplicitLexerEOF), EOF handling is authoritative per state and EmitC must
-	// not synthesize ts_builtin_sym_end on start states whose EOF edge is -1.
+	// ts_builtin_sym_end acceptance, as in tables of internal/tablebuild, EOF
+	// handling is authoritative per state and EmitC must not synthesize
+	// ts_builtin_sym_end on start states whose EOF edge is -1.
 	explicitEOF := false
 	for i, st := range states {
 		if st.AcceptEOF || st.EOF >= 0 || (acceptsEnd != nil && acceptsEnd(i)) {
