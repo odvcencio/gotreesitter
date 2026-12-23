@@ -15,6 +15,46 @@ interfaces, and deprecated synthetic node constructors.
 For long-term `v1.x` compatibility guarantees, see [versioning.md](versioning.md).
 For the binary grammar blob contract, see [grammar-format-v1.md](grammar-format-v1.md).
 
+## If the compiler reports a missing name
+
+These are the removed names that we found in use in public code.
+
+| Missing name | What to do |
+| --- | --- |
+| `ExtractDefinitionSpans`, `ExtractCalls`, `ExtractHeritage`, `ExtractImports`, `NewFactProgram`, `FactAll`, `DefinitionSpan`, `CallRef`, `HeritageRef`, `ImportRef` | Import them from canopy, see [below](#fact-functions-from-canopy). |
+| `Parser.SetAdmissionCandidateRoute`, `Language.WantsForest`, `Language.CRecoveryCostCompetitionEnabledByDefault`, `DiagnoseCRecoveryGate` | Delete the line. One parser serves every language, so there is nothing to select. |
+| `Parser.ParseForestExperimental` | Call `Parser.Parse`. |
+| `DrainArenaPools` | Delete the call. Released trees leave at most 128 MiB for the next parse, and memory that no parse has used for 30 seconds is dropped. |
+| `QueryCapture.TextOverride` | Call `capture.Text(source)`, see [section 8](#8-querycapturetextoverride-after-v100-rc4). |
+| `NewLeafNode`, `NewParentNode` | Parse a short text, see [the example](#replacing-newleafnode--newparentnode-in-tests). |
+| `ParseRuntime.StackDepthLimit` | Delete the line. The limit no longer exists. |
+| `ResetParseEnvConfigCacheForTests` | Delete the call. Every parse reads the environment variables again. |
+| `grammars.LookupExternalLexStates` | Load the grammar file with `grammars.LoadLanguage(name, data)`. It attaches the scanner and needs no such table. If your project holds copies of our grammar files, copy them again from the new version: with older copies, every edit parses the whole text. |
+| `grammars/runtime.TokenSourceFactory`, `grammars.NewJSONTokenSourceOrEOF` | Call `Parser.Parse`. No built-in language needs a lexer of its own, see [section 9](#9-hand-written-lexers-after-v100-rc4). |
+
+### Fact functions from canopy
+
+The functions that list definitions, calls, imports and heritage are now in the package
+`m31labs.dev/canopy/pkg/facts`.
+
+1. Run `go get m31labs.dev/canopy@main`. The package is newer than canopy v0.19.0, and
+   canopy needs Go 1.26.
+2. Write `facts.` instead of `gotreesitter.` before these names:
+
+```go
+import "m31labs.dev/canopy/pkg/facts"
+
+// Before
+calls := gotreesitter.ExtractCalls(tree)
+// After
+calls := facts.ExtractCalls(tree)
+```
+
+The functions take and return the same as before. Some structs have new fields, so name
+the fields when you build one. `tree.EnclosingDefinition(offset)` is now
+`facts.EnclosingDefinition(tree, offset)`, and `DeclarationRules`, `SignatureRules` and
+`CallArgumentRules` moved from `grammars` to `facts`.
+
 ## Summary of runtime changes
 
 - **Universal parser core (`internal/ccore`)**: All **206 of 206** bundled
@@ -44,7 +84,7 @@ For the binary grammar blob contract, see [grammar-format-v1.md](grammar-format-
   `SignatureRule`, `CallArgumentRule`, `ExtractDefinitionSpans`, `ExtractCalls`,
   `ExtractHeritage`, `EnclosingDefinition`, `Tree.EnclosingDefinition`,
   `ExtractImports*`, and `grammars.{DeclarationRules,SignatureRules,CallArgumentRules}`
-  moved to `m31labs.dev/canopy/pkg/facts` (`https://github.com/odvcencio/canopy/pull/40`).
+  moved to `m31labs.dev/canopy/pkg/facts`, see [the steps](#fact-functions-from-canopy).
 - **Zero-`*Node`-header consumer fast paths**: `Tagger.TagTree` and
   `Outliner.OutlineTree` traverse parsed `internal/ccore` trees directly
   through `ccore.NodeReader` without interning public `*Node` headers. Trees
