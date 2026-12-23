@@ -17,7 +17,8 @@ var symbolNameLanguages = map[string]bool{"dart": true, "hack": true, "kotlin": 
 // TestParitySymbolNames compares the name of each symbol with the name in C
 // (ts_language_symbol_name, C/language.c:263), whether it is visible, and
 // whether a visible symbol is named (C/language.c:297 does not say it for a
-// hidden one).
+// hidden one). It also compares the number of symbols, so it finds a symbol
+// that only one side has.
 func TestParitySymbolNames(t *testing.T) {
 	type symbol struct {
 		name           string
@@ -47,8 +48,9 @@ func TestParitySymbolNames(t *testing.T) {
 			return symbol{cLang.NodeKindForId(id), cLang.NodeKindIsVisible(id), cLang.NodeKindIsNamed(id)}
 		}
 		count := int(cLang.NodeKindCount())
-		if len(lang.SymbolNames) < count || len(lang.SymbolMetadata) < count {
-			t.Errorf("%s: %d symbol names and %d metadata entries, C has %d symbols", entry.Name, len(lang.SymbolNames), len(lang.SymbolMetadata), count)
+		// The hidden symbols of grammargen are its own, see below.
+		if got := len(lang.SymbolNames); got != len(lang.SymbolMetadata) || got < count || got > count && !lang.GeneratedByGrammargen {
+			t.Errorf("%s: %d symbol names and %d metadata entries, C has %d symbols", entry.Name, got, len(lang.SymbolMetadata), count)
 			continue
 		}
 		languages++

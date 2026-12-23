@@ -83,6 +83,22 @@ func TestSymbolByNameFindsParsedTokens(t *testing.T) {
 	}
 }
 
+// TestLoaderAddsNoSymbols compares the names of a loaded grammar with those of
+// its file. The loader used to append "?.", "?" and "null" to these grammars
+// when it did not find them. No node could have such a symbol.
+func TestLoaderAddsNoSymbols(t *testing.T) {
+	for _, name := range []string{"dart", "javascript", "tsx", "typescript"} {
+		file, err := gotreesitter.LoadLanguage(BlobByName(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lang := DetectLanguageByName(name).Language()
+		if !slices.Equal(lang.SymbolNames, file.SymbolNames) || len(lang.SymbolMetadata) != len(lang.SymbolNames) {
+			t.Errorf("%s: %d names and %d metadata entries, the file has %d names", name, len(lang.SymbolNames), len(lang.SymbolMetadata), len(file.SymbolNames))
+		}
+	}
+}
+
 // TestSymbolNamesSurviveEncoding writes a loaded grammar with
 // EncodeLanguageBlob and reads it back: the names are the same, and writing
 // leaves the names of the grammar in memory alone. The grammars have no

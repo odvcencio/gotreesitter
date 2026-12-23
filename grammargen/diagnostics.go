@@ -1612,8 +1612,6 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 	lang.Name = g.Name
 	restoreAnonymousNames(lang)
 
-	repairGeneratedCompatibilitySymbols(lang)
-
 	if len(keywordLexStates) > 0 {
 		lang.KeywordLexStates = keywordLexStates
 		lang.KeywordCaptureToken = gotreesitter.Symbol(ng.WordSymbolID)
