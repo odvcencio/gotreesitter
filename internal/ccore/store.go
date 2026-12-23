@@ -64,10 +64,9 @@ const (
 // extra presize allocation while letting [recPageLen]rec remain an exact
 // 64-byte-aligned 64 KiB array.
 type recSidePage struct {
-	refs   [recPageLen]uint32
-	meta   [recPageLen]recMeta
-	marks  [recPageLen / 64]recMarks
-	logged bool // the page is in storeCore.touched
+	refs  [recPageLen]uint32
+	meta  [recPageLen]recMeta
+	marks [recPageLen / 64]recMarks
 }
 
 // recMarks are the marks of 64 records, one bit for each. An incremental parse sets
@@ -83,7 +82,12 @@ type recMarks struct {
 
 // marksOf returns the marks that hold h's bit, and the bit.
 func (s *Store) marksOf(h Handle) (*recMarks, uint64) {
-	return &s.refs[h>>(recShift+1)].marks[(h>>7)&(recPageLen/64-1)], 1 << ((h >> 1) & 63)
+	return s.marksAt(uint32(h >> 7)), 1 << ((h >> 1) & 63)
+}
+
+// marksAt returns the marks of the records from 64*group on.
+func (s *Store) marksAt(group uint32) *recMarks {
+	return &s.refs[group>>(recShift-6)].marks[group&(recPageLen/64-1)]
 }
 
 var (
@@ -163,8 +167,8 @@ type storeCore struct {
 	freedEditRecs []uint32
 	freedEditSt   [numStClasses][]uint32
 
-	// The record pages in which the running parse made a record (guarded by the lease).
-	// Their marks say which records.
+	// The groups of 64 records in which the running parse made one (guarded by the lease).
+	// The marks of a group (marksAt) say which records.
 	touched []uint32
 	lease   sync.Mutex // held by a parse from its start to its exit
 
@@ -1073,26 +1077,22 @@ func (s *Store) sweep(all bool) {
 	hk := c.hook.Load()
 	c.beginFree()
 	for i := len(c.touched) - 1; i >= 0; i-- { // about from the highest record to the lowest: see flushFree
-		page := c.touched[i]
-		side := s.refs[page]
-		for j := len(side.marks) - 1; j >= 0; j-- {
-			m := &side.marks[j]
-			dead := m.made
-			if !all {
-				dead &^= m.reached
-			}
-			*m = recMarks{}
-			for dead != 0 {
-				bit := uint32(bits.Len64(dead) - 1)
-				dead &^= 1 << bit
-				if hk != nil {
-					(*hk)("sweep-record")
-				}
-				idx := page<<recShift | uint32(j)<<6 | bit
-				s.freeRecord(idx, s.recAt(idx), &side.refs[idx&recMask])
-			}
+		group := c.touched[i]
+		m := s.marksAt(group)
+		dead := m.made
+		if !all {
+			dead &^= m.reached
 		}
-		side.logged = false
+		*m = recMarks{}
+		for dead != 0 {
+			bit := uint32(bits.Len64(dead) - 1)
+			dead &^= 1 << bit
+			if hk != nil {
+				(*hk)("sweep-record")
+			}
+			idx := group<<6 | bit
+			s.freeRecord(idx, s.recAt(idx), &s.refs[idx>>recShift].refs[idx&recMask])
+		}
 	}
 	c.touched = c.touched[:0]
 	s.flushFree()
@@ -1100,11 +1100,9 @@ func (s *Store) sweep(all bool) {
 
 // forgetWalk clears the marks of the last findMulti, so that another one can start.
 func (s *Store) forgetWalk() {
-	for _, page := range s.core.touched {
-		for j := range s.refs[page].marks {
-			m := &s.refs[page].marks[j]
-			m.reached, m.balanced = 0, 0
-		}
+	for _, group := range s.core.touched {
+		m := s.marksAt(group)
+		m.reached, m.balanced = 0, 0
 	}
 }
 
@@ -1152,6 +1150,10 @@ func (s *Store) freeKidList(start, n uint32, edit bool) {
 	} else if !edit {
 		class, _ := kidClass(n)
 		free := c.freeKid[class]
+		if c.batch.kids&(1<<class) == 0 {
+			c.batch.kids |= 1 << class
+			c.batch.kid[class] = len(free)
+		}
 		if len(free) == cap(free) {
 			free = fgrow(s.led, free, 1)
 		}
@@ -1172,36 +1174,38 @@ func (s *Store) pushKidList(r *rec, head *[numKidClasses]uint32) {
 	head[class] = start
 }
 
-// freeCounts are the lengths of the parse's free lists.
+// freeCounts are the lengths of the parse's free lists before a batch of frees. The batch
+// notes the length of a list when it adds the first entry, and sets the bit of its class,
+// because most batches are small and use few of the lists.
 type freeCounts struct {
-	rec int
-	kid [numKidClasses]int
-	st  [numStClasses]int
+	rec          int
+	kids, states uint32
+	kid          [numKidClasses]int
+	st           [numStClasses]int
 }
 
 // beginFree begins a batch of frees, and flushFree ends it.
 func (c *storeCore) beginFree() {
-	c.batch.rec = len(c.freeRec)
-	for i := range c.freeKid {
-		c.batch.kid[i] = len(c.freeKid[i])
-	}
-	for i := range c.freeSt {
-		c.batch.st[i] = len(c.freeSt[i])
-	}
+	c.batch.rec, c.batch.kids, c.batch.states = len(c.freeRec), 0, 0
 }
 
 // flushFree puts what the batch freed in descending order of address, so that the parse
 // takes the lowest first. A tree that a parse builds from freed memory then lies in memory
-// in the order in which it was built, like a tree in new pages. The order of a few records,
-// which is what a small edit frees, makes no difference.
+// in the order in which it was built, like a tree in new pages. For the child lists and
+// the states that pays only when a batch frees much of a tree: a small edit would spend
+// more time on sorting its lists than it saves.
 func (s *Store) flushFree() {
-	if c := s.core; len(c.freeRec)-c.batch.rec > 32 {
-		s.sortFree(c.freeRec, c.batch.rec)
-		for i := range c.freeKid {
-			s.sortFree(c.freeKid[i], c.batch.kid[i])
+	const sortLists = 1024 // records
+	c := s.core
+	s.sortFree(c.freeRec, c.batch.rec)
+	if len(c.freeRec)-c.batch.rec >= sortLists {
+		for set := c.batch.kids; set != 0; set &= set - 1 {
+			class := bits.TrailingZeros32(set)
+			s.sortFree(c.freeKid[class], c.batch.kid[class])
 		}
-		for i := range c.freeSt {
-			s.sortFree(c.freeSt[i], c.batch.st[i])
+		for set := c.batch.states; set != 0; set &= set - 1 {
+			class := bits.TrailingZeros32(set)
+			s.sortFree(c.freeSt[class], c.batch.st[class])
 		}
 	}
 	s.flushFreeEdit()
@@ -1209,9 +1213,6 @@ func (s *Store) flushFree() {
 
 // sortFree sorts the free list from the entry kept on, or all of it when most of it is new.
 func (s *Store) sortFree(free []uint32, kept int) {
-	if len(free) == kept {
-		return
-	}
 	if kept < len(free)/2 {
 		kept = 0
 	}
@@ -1328,6 +1329,10 @@ func (s *Store) freeStateBytes(off, n uint32, edit bool) {
 		}
 		c.freedEditSt[class] = append(c.freedEditSt[class], off)
 		return
+	}
+	if c.batch.states&(1<<class) == 0 {
+		c.batch.states |= 1 << class
+		c.batch.st[class] = len(c.freeSt[class])
 	}
 	if len(c.freeSt[class]) == cap(c.freeSt[class]) {
 		c.freeSt[class] = fgrow(s.led, c.freeSt[class], 1)
@@ -1643,7 +1648,7 @@ func DropPooledPages() {
 
 // scratchBytes is the memory the store core keeps for reclamation and the allocation log,
 // by capacity: the free lists, the batches of what the edit allocator freed, the sort
-// scratch, the walk stack, the pages a parse touched, and the queues of operations. It
+// scratch, the walk stack, the groups a parse touched, and the queues of operations. It
 // stays with the store between requests, so a request's account starts with it.
 func (c *storeCore) scratchBytes() int {
 	if c == nil {
