@@ -56,14 +56,12 @@ const (
 
 var newlineBytes = []byte{'\n'}
 
-// lexState is the compact, pointer-free representation of LexDFAState (24 bytes
-// vs 40 bytes) whose transitions live contiguously in Tables.lexTrans. The 3
-// trailing bytes pack wide self-loop stop metadata without growing the struct.
+// lexState is LexDFAState without the transitions, which a scan needs only for
+// a character outside ASCII. The last bytes describe a wide self-loop.
 type lexState struct {
-	transStart     uint32
-	transLen       uint32
 	def            int32
 	eof            int32
+	end            int32 // the step at the end of input when eof is -1: ccNulNext, else def
 	acceptToken    Symbol
 	acceptPriority int16
 	flags          uint8
@@ -72,34 +70,28 @@ type lexState struct {
 	wideStop1      byte
 }
 
-// computeLexWideSelfLoop detects whether stateIdx is a non-skipping self-loop
-// for invalid UTF-8 (-1), all non-ASCII code points (0x80..0x10FFFF), and all
-// ASCII bytes except at most 2 non-NUL ASCII stop bytes (plus optional 0x00).
-// Matches scanDFA16's exact transition precedence (Trans in order, ccInvalidNext
-// for -1, then Default).
-func lexInvalidTransition(trans []LexTrans, sorted bool) (int32, bool) {
+// lexInvalidTransition is the step on lookahead -1 (an ill-formed UTF-8
+// sequence) without the default step.
+func lexInvalidTransition(trans []LexTrans) (int32, bool) {
 	for i := range trans {
-		tr := &trans[i]
-		if sorted && tr.Lo > -1 {
-			break
-		}
-		if -1 >= tr.Lo && -1 <= tr.Hi {
+		if tr := &trans[i]; tr.Has(-1) {
 			if tr.Next >= 0 {
-				return tr.Next, tr.Skip
+				return int32(tr.Next), tr.Skip
 			}
 			break
 		}
 	}
-	return ccInvalidNextTransSorted(trans, sorted)
+	return ccInvalidNextTrans(trans)
 }
 
-func computeLexWideSelfLoop(stateIdx int32, st *LexDFAState) (wf uint8, stop0, stop1 byte) {
-	invNext, invSkip := lexInvalidTransition(st.Trans, false)
-	return computeLexWideSelfLoopWithInv(stateIdx, st, invNext, invSkip)
-}
-
-func computeLexWideSelfLoopWithInv(stateIdx int32, st *LexDFAState, invNext int32, invSkip bool) (wf uint8, stop0, stop1 byte) {
+// computeLexWideSelfLoop detects whether stateIdx is a non-skipping self-loop
+// for invalid UTF-8 (-1), all non-ASCII code points (0x80..0x10FFFF), and all
+// ASCII bytes except at most 2 non-NUL ASCII stop bytes (plus optional 0x00).
+// Matches scanDFA16's exact transition precedence (Trans in order, ccInvalidNext
+// for -1, then Default). end is the state's step at the end of input.
+func computeLexWideSelfLoop(stateIdx int32, st *LexDFAState, end int32) (wf uint8, stop0, stop1 byte) {
 	// 1. Check lookahead -1 (invalid UTF-8 byte).
+	invNext, invSkip := lexInvalidTransition(st.Trans)
 	invSkip = invSkip && invNext >= 0
 	if invNext < 0 && st.Default >= 0 {
 		invNext, invSkip = st.Default, false
@@ -115,25 +107,19 @@ func computeLexWideSelfLoopWithInv(stateIdx int32, st *LexDFAState, invNext int3
 	nSpans := 0
 	for i := range st.Trans {
 		tr := &st.Trans[i]
-		if tr.Hi < 0x80 || tr.Lo > 0x10FFFF {
-			continue
+		for _, r := range tr.Ranges() {
+			if r.Hi < 0x80 || r.Lo > 0x10FFFF {
+				continue
+			}
+			if tr.Next != int(stateIdx) || tr.Skip {
+				return 0, 0, 0
+			}
+			if nSpans == len(nonAscii) {
+				return 0, 0, 0
+			}
+			nonAscii[nSpans] = span{lo: max(r.Lo, 0x80), hi: min(r.Hi, 0x10FFFF)}
+			nSpans++
 		}
-		if tr.Next != stateIdx || tr.Skip {
-			return 0, 0, 0
-		}
-		lo := tr.Lo
-		if lo < 0x80 {
-			lo = 0x80
-		}
-		hi := tr.Hi
-		if hi > 0x10FFFF {
-			hi = 0x10FFFF
-		}
-		if nSpans == len(nonAscii) {
-			return 0, 0, 0
-		}
-		nonAscii[nSpans] = span{lo: lo, hi: hi}
-		nSpans++
 	}
 	if st.Default != stateIdx {
 		if nSpans == 0 {
@@ -169,9 +155,8 @@ func computeLexWideSelfLoopWithInv(stateIdx int32, st *LexDFAState, invNext int3
 	for c := rune(0); c < 128; c++ {
 		next, skip := int32(-1), false
 		for i := range st.Trans {
-			tr := &st.Trans[i]
-			if c >= tr.Lo && c <= tr.Hi {
-				next, skip = tr.Next, tr.Skip
+			if tr := &st.Trans[i]; tr.Has(c) {
+				next, skip = int32(tr.Next), tr.Skip
 				break
 			}
 		}
@@ -200,8 +185,7 @@ func computeLexWideSelfLoopWithInv(stateIdx int32, st *LexDFAState, invNext int3
 	if nlSelf {
 		wf |= lexWideNLSelf
 	}
-	if st.AcceptToken == 0 && !st.Skip && !st.AcceptEOF && !st.AcceptEnd &&
-		st.EOF < 0 && st.Default < 0 && ccNulNextTrans(st.Trans) < 0 {
+	if st.AcceptToken == 0 && !st.Skip && !st.AcceptEOF && !st.AcceptEnd && st.EOF < 0 && end < 0 {
 		wf |= lexWideDeadEOF
 	}
 	return wf | lexWideValid, stop0, stop1
@@ -325,101 +309,34 @@ func scanWideSelfRun(tail []byte, wf uint8, stop0, stop1 byte) int {
 // flag in bit 31), or LexAsciiNoMatch. It is what the root package's
 // buildLexAsciiTable gives for the same states.
 func BuildLexAscii(states []LexDFAState) [][128]int32 {
-	return buildLexAscii(states, false)
-}
-
-func buildLexAscii(states []LexDFAState, sorted bool) [][128]int32 {
-	if len(states) == 0 {
-		return make([][128]int32, 0)
-	}
-	var emptyRow [128]int32
-	for c := range emptyRow {
-		emptyRow[c] = LexAsciiNoMatch
+	var empty [128]int32
+	for c := range empty {
+		empty[c] = LexAsciiNoMatch
 	}
 	tbl := make([][128]int32, len(states))
-	var rowByKey map[transSliceKey]int
-	for si := range states {
-		ts := states[si].Trans
-		if len(ts) == 0 {
-			tbl[si] = emptyRow
-			continue
-		}
-		if len(ts) > 1 {
-			if rowByKey == nil {
-				rowByKey = make(map[transSliceKey]int, min(len(states), 64))
-			}
-			key := transSliceKey{ptr: &ts[0], n: len(ts)}
-			if prev, ok := rowByKey[key]; ok {
-				tbl[si] = tbl[prev]
-				continue
-			}
-			row := &tbl[si]
-			*row = emptyRow
-			remaining := 128
-			for ti := range ts {
-				if remaining == 0 {
-					break
-				}
-				tr := &ts[ti]
-				if tr.Lo >= 128 {
-					if sorted {
-						break
-					}
-					continue
-				}
-				if tr.Hi < 0 {
-					continue
-				}
-				lo, hi := tr.Lo, tr.Hi
-				if lo < 0 {
-					lo = 0
-				}
-				if hi > 127 {
-					hi = 127
-				}
-				v := tr.Next
-				if tr.Skip {
-					v |= LexAsciiSkipBit
-				}
-				for c := int(lo); c <= int(hi); c++ {
-					if row[c] == LexAsciiNoMatch {
-						row[c] = v
-						remaining--
-					}
-				}
-			}
-			rowByKey[key] = si
-			continue
-		}
-		row := &tbl[si]
-		*row = emptyRow
-		tr := &ts[0]
-		if tr.Hi < 0 || tr.Lo >= 128 {
-			continue
-		}
-		lo, hi := tr.Lo, tr.Hi
-		if lo < 0 {
-			lo = 0
-		}
-		if hi > 127 {
-			hi = 127
-		}
-		v := tr.Next
-		if tr.Skip {
-			v |= LexAsciiSkipBit
-		}
-		for c := int(lo); c <= int(hi); c++ {
-			row[c] = v
-		}
+	for i := range states {
+		tbl[i] = empty
+		fillLexAscii(&tbl[i], states[i].Trans, LexAsciiNoMatch, LexAsciiSkipBit)
 	}
 	return tbl
 }
 
-// LexTrans maps a character range (inclusive) to a next state.
-type LexTrans struct {
-	Lo, Hi rune
-	Next   int32
-	Skip   bool // C SKIP(state): consume the character and reset the token start
+// fillLexAscii enters the first transition of each ASCII character into row.
+func fillLexAscii[E int16 | int32](row *[128]E, ts []LexTrans, none, skipBit E) {
+	for i := range ts {
+		t := &ts[i]
+		v := E(t.Next)
+		if t.Skip {
+			v |= skipBit
+		}
+		for _, r := range t.asciiRanges() {
+			for c := max(r.Lo, 0); c <= min(r.Hi, 127); c++ {
+				if row[c] == none {
+					row[c] = v
+				}
+			}
+		}
+	}
 }
 
 // LexDFAState is one state of the lex automaton (one case of ts_lex).
@@ -575,9 +492,8 @@ func scanDFAWithImmediate(states []LexDFAState, ascii [][128]int32, src []byte, 
 			}
 		} else {
 			for i := range st.Trans {
-				tr := &st.Trans[i]
-				if r >= tr.Lo && r <= tr.Hi {
-					nextState = tr.Next
+				if tr := &st.Trans[i]; tr.Has(r) {
+					nextState = int32(tr.Next)
 					skipTransition = tr.Skip
 					break
 				}
@@ -729,7 +645,7 @@ func scanKeywordAscii16(states []lexState, ascii [][128]int16, src []byte, start
 			}
 		}
 		if scanPos >= len(src) {
-			if st.eof >= 0 || st.def >= 0 || st.transLen > 0 {
+			if st.eof >= 0 || st.end >= 0 {
 				return 0, 0, false
 			}
 			break
@@ -759,14 +675,14 @@ func scanKeywordAscii16(states []lexState, ascii [][128]int16, src []byte, start
 	return acceptSym, uint32(acceptPos), true
 }
 
-// scanDFA16 is scanDFA over the flattened, pointer-free lexState/LexTrans pool
-// and the compact 16-bit ASCII fast-path table (256 bytes/state instead of 512).
-// Precondition: len(ascii) == len(states) and len(states) <= lexAscii16MaxStates.
-func scanDFA16(states []lexState, trans []LexTrans, ascii [][128]int16, src []byte, startState uint32, startPos int, startRow, startCol uint32, out *Token, fail *[2]Length) bool {
-	return scanDFA16WithImmediate(states, trans, ascii, src, startState, startPos, startRow, startCol, nil, false, out, fail)
+// scanDFA16 is scanDFA over the compact states and the compact 16-bit ASCII
+// fast-path table (256 bytes/state instead of 512); dfa has the transitions.
+// Precondition: len(ascii) == len(dfa) == len(states) and len(states) <= lexAscii16MaxStates.
+func scanDFA16(states []lexState, dfa []LexDFAState, ascii [][128]int16, src []byte, startState uint32, startPos int, startRow, startCol uint32, out *Token, fail *[2]Length) bool {
+	return scanDFA16WithImmediate(states, dfa, ascii, src, startState, startPos, startRow, startCol, nil, false, out, fail)
 }
 
-func scanDFA16WithImmediate(states []lexState, trans []LexTrans, ascii [][128]int16, src []byte, startState uint32, startPos int, startRow, startCol uint32, immediate []bool, disallowImmediate bool, out *Token, fail *[2]Length) bool {
+func scanDFA16WithImmediate(states []lexState, dfa []LexDFAState, ascii [][128]int16, src []byte, startState uint32, startPos int, startRow, startCol uint32, immediate []bool, disallowImmediate bool, out *Token, fail *[2]Length) bool {
 	curState := int32(startState)
 	if len(states) == 0 || len(ascii) < len(states) || uint(curState) >= uint(len(states)) {
 		*out = Token{}
@@ -845,15 +761,11 @@ func scanDFA16WithImmediate(states []lexState, trans []LexTrans, ascii [][128]in
 				}
 				continue
 			}
-			next := ccNulNextTrans(trans[st.transStart : st.transStart+st.transLen])
-			if next < 0 {
-				next = st.def
-			}
-			if next < 0 {
+			if st.end < 0 {
 				break
 			}
 			eofHops++
-			curState = next
+			curState = st.end
 			continue
 		}
 		eofHops = 0
@@ -879,18 +791,17 @@ func scanDFA16WithImmediate(states []lexState, trans []LexTrans, ascii [][128]in
 			r = -1
 		}
 		{
-			stTrans := trans[st.transStart : st.transStart+st.transLen]
-			for i := range stTrans {
-				tr := &stTrans[i]
-				if r >= tr.Lo && r <= tr.Hi {
-					nextState = tr.Next
+			trans := dfa[curState].Trans
+			for i := range trans {
+				if tr := &trans[i]; tr.Has(r) {
+					nextState = int32(tr.Next)
 					skipTransition = tr.Skip
 					break
 				}
 			}
-		}
-		if nextState < 0 && r < 0 {
-			nextState, skipTransition = ccInvalidNextTrans(trans[st.transStart : st.transStart+st.transLen])
+			if nextState < 0 && r < 0 {
+				nextState, skipTransition = ccInvalidNextTrans(trans)
+			}
 		}
 		skipTransition = skipTransition && nextState >= 0
 		if nextState < 0 && st.def >= 0 {
@@ -1047,19 +958,12 @@ func ccInvalidNext(st *LexDFAState) (int32, bool) {
 }
 
 func ccInvalidNextTrans(trans []LexTrans) (int32, bool) {
-	return ccInvalidNextTransSorted(trans, false)
-}
-
-func ccInvalidNextTransSorted(trans []LexTrans, sorted bool) (int32, bool) {
-	var cand [ccInvalidSlots]int32
+	var cand [ccInvalidSlots]int
 	var skip [ccInvalidSlots]bool
 	n := 0
 	for i := range trans {
 		t := &trans[i]
-		if t.Lo != 1 {
-			if sorted && t.Lo > 1 {
-				break
-			}
+		if !t.startsAtOne() {
 			continue
 		}
 		seen := false
@@ -1085,27 +989,44 @@ func ccInvalidNextTransSorted(trans []LexTrans, sorted bool) (int32, bool) {
 	var fromZero [ccInvalidSlots]bool
 	for i := range trans {
 		t := &trans[i]
-		if t.Lo == 0 && t.Hi == 0 {
-			continue
-		}
 		for j := 0; j < n; j++ {
-			if cand[j] != t.Next {
-				continue
+			if cand[j] == t.Next {
+				t.coverage(&covered[j], &fromZero[j])
+				break
 			}
-			covered[j] += int64(t.Hi) - int64(t.Lo) + 1
-			if t.Lo == 0 {
-				fromZero[j] = true
-			}
-			break
 		}
 	}
 	// cand is in the order of each target's first range that starts at 1.
 	for j := 0; j < n; j++ {
 		if covered[j] >= ccInvalidCover && !fromZero[j] {
-			return cand[j], skip[j]
+			return int32(cand[j]), skip[j]
 		}
 	}
 	return -1, false
+}
+
+// startsAtOne reports whether a range of the set starts at code point 1.
+func (t *LexTrans) startsAtOne() bool {
+	for _, r := range t.Ranges() {
+		if r.Lo >= 1 {
+			return r.Lo == 1
+		}
+	}
+	return false
+}
+
+// coverage adds the number of characters of the set to covered, without a
+// lone [0,0], and sets fromZero when another range starts at 0.
+func (t *LexTrans) coverage(covered *int64, fromZero *bool) {
+	for _, r := range t.Ranges() {
+		if r.Lo == 0 && r.Hi == 0 {
+			continue
+		}
+		*covered += int64(r.Hi) - int64(r.Lo) + 1
+		if r.Lo == 0 {
+			*fromZero = true
+		}
+	}
 }
 
 // ccInvalidNextAll is ccInvalidNext without the limit on the number of
@@ -1122,12 +1043,12 @@ func ccInvalidNextAll(st *LexDFAState) (int32, bool) {
 func ccInvalidNextAllTrans(trans []LexTrans) (int32, bool) {
 	for i := range trans {
 		t := &trans[i]
-		if t.Lo != 1 {
+		if !t.startsAtOne() {
 			continue
 		}
 		again := false
 		for j := 0; j < i; j++ {
-			if trans[j].Lo == 1 && trans[j].Next == t.Next {
+			if trans[j].Next == t.Next && trans[j].startsAtOne() {
 				again = true
 				break
 			}
@@ -1138,17 +1059,12 @@ func ccInvalidNextAllTrans(trans []LexTrans) (int32, bool) {
 		var covered int64
 		fromZero := false
 		for k := range trans {
-			u := &trans[k]
-			if u.Next != t.Next || u.Lo == 0 && u.Hi == 0 {
-				continue
-			}
-			covered += int64(u.Hi) - int64(u.Lo) + 1
-			if u.Lo == 0 {
-				fromZero = true
+			if u := &trans[k]; u.Next == t.Next {
+				u.coverage(&covered, &fromZero)
 			}
 		}
 		if covered >= ccInvalidCover && !fromZero {
-			return t.Next, t.Skip
+			return int32(t.Next), t.Skip
 		}
 	}
 	return -1, false
@@ -1217,19 +1133,30 @@ func ccNulNext(st *LexDFAState) int32 {
 }
 
 func ccNulNextTrans(trans []LexTrans) int32 {
-	run := 0
-	for run < len(trans) {
-		t := &trans[run]
-		if t.Skip || t.Hi-t.Lo > 1 || t.Hi > 0xFFFF {
+	// run counts the leading simple ranges. at and k are the transition and its
+	// range that end the run.
+	run, at, k := 0, 0, 0
+	for ; at < len(trans); at++ {
+		rs := trans[at].Ranges()
+		k = 0
+		for k < len(rs) && !trans[at].Skip && rs[k].Hi-rs[k].Lo <= 1 && rs[k].Hi <= 0xFFFF {
+			k++
+		}
+		run += k
+		if k < len(rs) {
 			break
 		}
-		run++
 	}
-	if run < len(trans) && !trans[run].Skip {
-		next, lo := trans[run].Next, trans[run].Lo
+	if at < len(trans) && !trans[at].Skip {
+		next, lo := trans[at].Next, trans[at].Ranges()[k].Lo
 		for run > 0 {
-			prev := &trans[run-1]
-			if prev.Next != next || prev.Hi+1 >= lo {
+			if k == 0 {
+				at--
+				k = len(trans[at].Ranges())
+			}
+			k--
+			prev := trans[at].Ranges()[k]
+			if trans[at].Next != next || prev.Hi+1 >= lo {
 				break
 			}
 			run--
@@ -1239,9 +1166,15 @@ func ccNulNextTrans(trans []LexTrans) int32 {
 	if run < ccNulMapRanges {
 		return -1
 	}
-	for i := 0; i < run; i++ {
-		if t := &trans[i]; t.Lo == 0 {
-			return t.Next
+	for i := range trans {
+		for _, r := range trans[i].Ranges() {
+			if run == 0 {
+				return -1
+			}
+			run--
+			if r.Lo == 0 {
+				return int32(trans[i].Next)
+			}
 		}
 	}
 	return -1

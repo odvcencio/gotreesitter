@@ -46,7 +46,7 @@ func (p *Parser) scanWithImmediate(lexState uint32, pos int, row, col uint32, di
 		return p.scanProv.Scan(lexState, pos, row, col, out, &p.fail)
 	}
 	if len(p.t.lexStates) != 0 && len(p.t.LexAscii16) == len(p.t.lexStates) {
-		return scanDFA16WithImmediate(p.t.lexStates, p.t.lexTrans, p.t.LexAscii16, p.src, lexState, pos, row, col, p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
+		return scanDFA16WithImmediate(p.t.lexStates, p.t.LexStates, p.t.LexAscii16, p.src, lexState, pos, row, col, p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
 	}
 	return scanDFAWithImmediate(p.t.LexStates, p.t.LexAscii, p.src, lexState, pos, row, col, p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
 }
@@ -465,7 +465,7 @@ retry:
 		var keyword bool
 		if p.includedRanges == nil {
 			if len(p.t.kwLexStates) != 0 && len(p.t.KeywordLexAscii16) == len(p.t.kwLexStates) {
-				keyword = scanDFA16(p.t.kwLexStates, p.t.kwLexTrans, p.t.KeywordLexAscii16, p.src, 0, int(tok.StartByte), tok.StartRow, tok.StartCol, kt, &p.kwFail)
+				keyword = scanDFA16(p.t.kwLexStates, p.t.KeywordLexStates, p.t.KeywordLexAscii16, p.src, 0, int(tok.StartByte), tok.StartRow, tok.StartCol, kt, &p.kwFail)
 			} else {
 				keyword = scanDFA(p.t.KeywordLexStates, p.t.KeywordLexAscii, p.src, 0, int(tok.StartByte), tok.StartRow, tok.StartCol, kt, &p.kwFail)
 			}

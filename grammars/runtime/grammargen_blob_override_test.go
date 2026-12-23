@@ -1,10 +1,7 @@
 package grammarruntime
 
 import (
-	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
-	"encoding/gob"
 	"os"
 	"path/filepath"
 	"testing"
@@ -282,17 +279,11 @@ func TestJsonLanguageUsesPreferredGrammargenBlobOverride(t *testing.T) {
 	}
 }
 
-func encodeLanguageBlobForTest(t *testing.T, lang interface{}) []byte {
+func encodeLanguageBlobForTest(t *testing.T, lang *gotreesitter.Language) []byte {
 	t.Helper()
-
-	var buf bytes.Buffer
-	gzw := gzip.NewWriter(&buf)
-	if err := gob.NewEncoder(gzw).Encode(lang); err != nil {
-		_ = gzw.Close()
+	blob, err := gotreesitter.EncodeLanguageBlob(lang)
+	if err != nil {
 		t.Fatalf("encode override grammar blob: %v", err)
 	}
-	if err := gzw.Close(); err != nil {
-		t.Fatalf("close override grammar gzip writer: %v", err)
-	}
-	return buf.Bytes()
+	return blob
 }

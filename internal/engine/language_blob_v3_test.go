@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
 func buildRichTestLanguageFields() *LanguageFields {
@@ -436,47 +434,18 @@ func TestDecodeV3TransitionOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	folded := slices.Clone(states)
+	foldLexStates(folded)
+	for i := range states {
+		if got, want := len(decoded[i].Transitions), len(folded[i].Transitions); got != want {
+			t.Fatalf("state %d: decoded to %d transitions, want %d: %+v", i, got, want, decoded[i].Transitions)
+		}
+	}
+	decoded = PlainLexStates(decoded)
 	for i := range states {
 		if !slices.Equal(decoded[i].Transitions, states[i].Transitions) {
 			t.Fatalf("state %d: decoded %+v, want %+v", i, decoded[i].Transitions, states[i].Transitions)
 		}
-	}
-}
-
-func TestCcoreLexStatesShareSlicesAndRespectLengths(t *testing.T) {
-	backing := []LexTransition{
-		{Lo: '0', Hi: '9', NextState: 2},
-		{Lo: '_', Hi: '_', NextState: 3},
-		{Lo: 'a', Hi: 'z', NextState: 1},
-	}
-	in := []LexState{
-		{Default: -1, EOF: -1, Transitions: backing[:2]},
-		{Default: -1, EOF: -1, Transitions: backing[:2]},
-		{Default: -1, EOF: -1, Transitions: backing[:3]},
-	}
-	out, sorted := ccoreLexStates(in, nil)
-	if !sorted {
-		t.Fatal("expected sorted=true for ascending transitions")
-	}
-	if len(out[0].Trans) != 2 || len(out[1].Trans) != 2 || len(out[2].Trans) != 3 {
-		t.Fatalf("unexpected lengths: %d %d %d", len(out[0].Trans), len(out[1].Trans), len(out[2].Trans))
-	}
-	if &out[0].Trans[0] != &out[1].Trans[0] {
-		t.Fatal("equal transition slices should share backing storage")
-	}
-	if out[2].Trans[2].Next != 1 {
-		t.Fatalf("longer slice sharing prefix was truncated: %+v", out[2].Trans)
-	}
-	// Verify flattenLexStates sees the 2-index slices as contiguous.
-	tbl := &ccore.Tables{LexStates: out}
-	tbl.SetLexTransSorted(sorted)
-	tbl.Prepare()
-
-	_, unsorted := ccoreLexStates([]LexState{
-		{Default: -1, EOF: -1, Transitions: []LexTransition{{Lo: 'z', Hi: 'z', NextState: 1}, {Lo: 'a', Hi: 'a', NextState: 2}}},
-	}, nil)
-	if unsorted {
-		t.Fatal("expected sorted=false for descending transitions")
 	}
 }
 

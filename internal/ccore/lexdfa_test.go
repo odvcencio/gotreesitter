@@ -136,10 +136,10 @@ func TestScanInvalidByte(t *testing.T) {
 // rule on every state.
 func TestInvalidNextManyTargets(t *testing.T) {
 	const full = 0x110000 - 256
-	half := func(next int32) LexTrans { return LexTrans{Lo: 1, Hi: full / 2, Next: next} }
+	half := func(next int) LexTrans { return LexTrans{Lo: 1, Hi: full / 2, Next: next} }
 	// One qualifying target first, then sixteen targets of half the size.
 	trans := []LexTrans{{Lo: 1, Hi: full, Next: 1}}
-	for next := int32(2); next <= 17; next++ {
+	for next := 2; next <= 17; next++ {
 		trans = append(trans, half(next))
 	}
 	st := LexDFAState{Default: -1, EOF: -1, Trans: trans}
@@ -179,7 +179,7 @@ func TestInvalidNextManyTargets(t *testing.T) {
 	// Nine targets with a range starting at 1: the rule goes on to
 	// ccInvalidNextAll and still finds the only qualifying one, the last.
 	st.Trans = nil
-	for next := int32(1); next <= 8; next++ {
+	for next := 1; next <= 8; next++ {
 		st.Trans = append(st.Trans, LexTrans{Lo: 1, Hi: 100, Next: next})
 	}
 	st.Trans = append(st.Trans, LexTrans{Lo: 1, Hi: full, Next: 9})
@@ -209,7 +209,7 @@ func TestInvalidNextThreshold(t *testing.T) {
 // ccNulNext rebuilds the generator's ADVANCE_MAP from the blob's ranges. The
 // first two lists are pinned lex states as the blob holds them.
 func TestNulNextFollowsTheGeneratorsMap(t *testing.T) {
-	one := func(c rune, next int32) LexTrans { return LexTrans{Lo: c, Hi: c, Next: next} }
+	one := func(c rune, next int) LexTrans { return LexTrans{Lo: c, Hi: c, Next: next} }
 	cases := []struct {
 		name  string
 		trans []LexTrans
@@ -292,7 +292,7 @@ func TestInvalidNextFormsAgree(t *testing.T) {
 		var st LexDFAState
 		targets := 1 + rnd(12)
 		for i, n := 0, 1+rnd(24); i < n; i++ {
-			tr := LexTrans{Next: int32(1 + rnd(targets)), Skip: rnd(4) == 0}
+			tr := LexTrans{Next: 1 + rnd(targets), Skip: rnd(4) == 0}
 			switch rnd(6) {
 			case 0:
 				tr.Lo, tr.Hi = 0, 0
@@ -381,7 +381,7 @@ func TestScanMultilineASCIIFastLoopMatchesScalar(t *testing.T) {
 	}
 	ascii := BuildLexAscii(states)
 	ascii16 := BuildLexAscii16(states)
-	flatStates, flatTrans := flattenLexStates(states)
+	flatStates := flattenLexStates(states)
 
 	inputs := []string{
 		"",
@@ -401,7 +401,7 @@ func TestScanMultilineASCIIFastLoopMatchesScalar(t *testing.T) {
 			var failScalar, failAscii, fail16 [2]Length
 			okScalar := scanDFA(states, nil, src, 0, pos, row, col, &tokScalar, &failScalar)
 			okAscii := scanDFA(states, ascii, src, 0, pos, row, col, &tokAscii, &failAscii)
-			ok16 := scanDFA16(flatStates, flatTrans, ascii16, src, 0, pos, row, col, &tok16, &fail16)
+			ok16 := scanDFA16(flatStates, states, ascii16, src, 0, pos, row, col, &tok16, &fail16)
 			if okAscii != okScalar || tokAscii != tokScalar || failAscii != failScalar {
 				t.Fatalf("input %q pos=%d: ascii (%v %+v %+v) != scalar (%v %+v %+v)",
 					s, pos, okAscii, tokAscii, failAscii, okScalar, tokScalar, failScalar)
@@ -483,7 +483,7 @@ func TestScanDFA16WideSelfLoopMatchesScalar(t *testing.T) {
 		},
 	}
 
-	flatStates, flatTrans := flattenLexStates(states)
+	flatStates := flattenLexStates(states)
 	ascii := BuildLexAscii(states)
 	ascii16 := BuildLexAscii16(states)
 
@@ -538,7 +538,7 @@ func TestScanDFA16WideSelfLoopMatchesScalar(t *testing.T) {
 			var failScalar, failAscii, fail16 [2]Length
 			okScalar := scanDFA(states, nil, src, 0, pos, row, col, &tokScalar, &failScalar)
 			okAscii := scanDFA(states, ascii, src, 0, pos, row, col, &tokAscii, &failAscii)
-			ok16 := scanDFA16(flatStates, flatTrans, ascii16, src, 0, pos, row, col, &tok16, &fail16)
+			ok16 := scanDFA16(flatStates, states, ascii16, src, 0, pos, row, col, &tok16, &fail16)
 			if okAscii != okScalar || tokAscii != tokScalar || failAscii != failScalar {
 				t.Fatalf("input len=%d pos=%d: ascii (%v %+v %+v) != scalar (%v %+v %+v)",
 					len(s), pos, okAscii, tokAscii, failAscii, okScalar, tokScalar, failScalar)
@@ -609,16 +609,17 @@ func TestScanKeywordAscii16MatchesScanDFA16(t *testing.T) {
 		{"func", 0, true},
 		{"function", 0, true},
 		{"foo", 0, true},
+		{"i", 0, true}, // ends in a state with transitions
 		{"xif", 1, true},
 		{"for\xc3\xa9", 0, false}, // non-ASCII inside scan -> fallback
-		{"s x", 0, false},       // skip transition -> fallback
-		{"e", 0, false},         // EOF transition at end -> fallback
+		{"s x", 0, false},         // skip transition -> fallback
+		{"e", 0, false},           // EOF transition at end -> fallback
 	}
 	for _, tc := range cases {
 		src := []byte(tc.src)
 		var wantTok Token
 		var wantFail [2]Length
-		wantOK := scanDFA16(tbl.kwLexStates, tbl.kwLexTrans, tbl.KeywordLexAscii16, src, 0, tc.startPos, 0, uint32(tc.startPos), &wantTok, &wantFail)
+		wantOK := scanDFA16(tbl.kwLexStates, tbl.KeywordLexStates, tbl.KeywordLexAscii16, src, 0, tc.startPos, 0, uint32(tc.startPos), &wantTok, &wantFail)
 
 		v0 := tbl.KeywordLexAscii16[0][src[tc.startPos]]
 		if v0 == lexAscii16NoMatch || v0 < 0 {
@@ -650,62 +651,8 @@ func TestScanKeywordAscii16MatchesScanDFA16(t *testing.T) {
 		}
 		var tok Token
 		var fail [2]Length
-		if scanDFA16(tbl.kwLexStates, tbl.kwLexTrans, tbl.KeywordLexAscii16, src, 0, 0, 0, 0, &tok, &fail) {
+		if scanDFA16(tbl.kwLexStates, tbl.KeywordLexStates, tbl.KeywordLexAscii16, src, 0, 0, 0, 0, &tok, &fail) {
 			t.Fatalf("%q: scanDFA16 matched %+v, want no match", s, tok)
-		}
-	}
-}
-
-func TestSharedLexTransPrefixDistinctLengths(t *testing.T) {
-	backing := []LexTrans{
-		{Lo: 'a', Hi: 'z', Next: 1},
-		{Lo: '0', Hi: '9', Next: 2},
-		{Lo: 0x80, Hi: 0x10FFFF, Next: 1},
-		{Lo: '_', Hi: '_', Next: 0},
-	}
-	shared := []LexDFAState{
-		{Default: -1, EOF: -1, Trans: backing[:2]},
-		{Default: -1, EOF: -1, Trans: backing[:2]}, // exact duplicate
-		{Default: -1, EOF: -1, Trans: backing[:4]}, // same &backing[0], longer len
-		{Default: -1, EOF: -1, Trans: backing[:1]}, // same &backing[0], shorter len
-	}
-	unshared := make([]LexDFAState, len(shared))
-	for i := range shared {
-		cp := make([]LexTrans, len(shared[i].Trans))
-		copy(cp, shared[i].Trans)
-		unshared[i] = shared[i]
-		unshared[i].Trans = cp
-	}
-
-	fs, fp := flattenLexStates(shared)
-	fu, fup := flattenLexStates(unshared)
-	if fs[0].transStart != fs[1].transStart || fs[0].transLen != fs[1].transLen {
-		t.Fatalf("duplicate states did not share trans span: %+v vs %+v", fs[0], fs[1])
-	}
-	for i := range fs {
-		got := fp[fs[i].transStart : fs[i].transStart+fs[i].transLen]
-		want := fup[fu[i].transStart : fu[i].transStart+fu[i].transLen]
-		if len(got) != len(want) {
-			t.Fatalf("state %d len=%d, want %d", i, len(got), len(want))
-		}
-		for j := range got {
-			if got[j] != want[j] {
-				t.Fatalf("state %d[%d]=%+v, want %+v", i, j, got[j], want[j])
-			}
-		}
-		if fs[i].wideFlags != fu[i].wideFlags || fs[i].wideStop0 != fu[i].wideStop0 || fs[i].wideStop1 != fu[i].wideStop1 {
-			t.Fatalf("state %d wide loop mismatch: %+v vs %+v", i, fs[i], fu[i])
-		}
-	}
-
-	a16s, a16u := BuildLexAscii16(shared), BuildLexAscii16(unshared)
-	a32s, a32u := BuildLexAscii(shared), BuildLexAscii(unshared)
-	for i := range shared {
-		if a16s[i] != a16u[i] {
-			t.Fatalf("BuildLexAscii16 state %d mismatch", i)
-		}
-		if a32s[i] != a32u[i] {
-			t.Fatalf("BuildLexAscii state %d mismatch", i)
 		}
 	}
 }
@@ -742,42 +689,5 @@ func TestFlattenParseTablesContiguousAndNonContiguous(t *testing.T) {
 	nonContig.flattenParseTables()
 	if nonContig.smallGotoSpan[0] != contig.smallGotoSpan[0] || nonContig.smallGotoSpan[1] != contig.smallGotoSpan[1] {
 		t.Fatalf("non-contiguous goto spans mismatch: %+v vs %+v", nonContig.smallGotoSpan, contig.smallGotoSpan)
-	}
-}
-
-func TestSortedLexFastPathsMatchUnsorted(t *testing.T) {
-	states := []LexDFAState{
-		{
-			Default: -1, EOF: -1,
-			Trans: []LexTrans{
-				{Lo: 1, Hi: 0x10FFFF, Next: 1},
-			},
-		},
-		{
-			Default: -1, EOF: -1,
-			Trans: []LexTrans{
-				{Lo: ' ', Hi: ' ', Next: 0, Skip: true},
-				{Lo: 'a', Hi: 'z', Next: 2},
-				{Lo: 0x00C0, Hi: 0x024F, Next: 2},
-				{Lo: 0x4E00, Hi: 0x9FFF, Next: 2},
-			},
-		},
-	}
-	fsS, _ := flattenLexStatesSorted(states, true)
-	fsU, _ := flattenLexStatesSorted(states, false)
-	for i := range states {
-		if fsS[i] != fsU[i] {
-			t.Fatalf("state %d flattened mismatch: %+v vs %+v", i, fsS[i], fsU[i])
-		}
-	}
-	a16S, a16U := buildLexAscii16(states, true), buildLexAscii16(states, false)
-	a32S, a32U := buildLexAscii(states, true), buildLexAscii(states, false)
-	for i := range states {
-		if a16S[i] != a16U[i] {
-			t.Fatalf("buildLexAscii16 state %d mismatch", i)
-		}
-		if a32S[i] != a32U[i] {
-			t.Fatalf("buildLexAscii state %d mismatch", i)
-		}
 	}
 }

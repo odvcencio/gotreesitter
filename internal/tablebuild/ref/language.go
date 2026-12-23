@@ -39,8 +39,8 @@ func languageField(name string) int {
 
 // languageRecords writes one L6 record per exported field of the Language, in
 // struct order: the field name and the digest of a canonical text of its
-// value (see writeValue). The text spells symbol names as a grammar file does
-// (see fileName).
+// value (see writeValue). The text has symbol names and lexer transitions as a
+// grammar file does (see fileName and gts.LexState.PlainTransitions).
 func languageRecords(lang *gts.Language) []string {
 	names, metadata := slices.Clone(lang.SymbolNames), slices.Clone(lang.SymbolMetadata)
 	for i := range names {
@@ -49,9 +49,18 @@ func languageRecords(lang *gts.Language) []string {
 	for i := range metadata {
 		metadata[i].Name = fileName(metadata[i].Name)
 	}
-	spelled := map[int]reflect.Value{
-		languageField("SymbolNames"):    reflect.ValueOf(names),
-		languageField("SymbolMetadata"): reflect.ValueOf(metadata),
+	plain := func(states []gts.LexState) reflect.Value {
+		states = slices.Clone(states)
+		for i := range states {
+			states[i].Transitions = states[i].PlainTransitions()
+		}
+		return reflect.ValueOf(states)
+	}
+	inFile := map[int]reflect.Value{
+		languageField("SymbolNames"):      reflect.ValueOf(names),
+		languageField("SymbolMetadata"):   reflect.ValueOf(metadata),
+		languageField("LexStates"):        plain(lang.LexStates),
+		languageField("KeywordLexStates"): plain(lang.KeywordLexStates),
 	}
 	v := reflect.ValueOf(lang).Elem()
 	t := v.Type()
@@ -61,7 +70,7 @@ func languageRecords(lang *gts.Language) []string {
 		if !f.IsExported() || l6Skipped[i] {
 			continue
 		}
-		value, ok := spelled[i]
+		value, ok := inFile[i]
 		if !ok {
 			value = v.Field(i)
 		}

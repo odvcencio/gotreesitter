@@ -435,10 +435,10 @@ func (l *Lexer) scanContiguousInto(startState uint32, startPos int, startRow, st
 				skipTransition = v&lexAsciiSkipBit != 0
 			}
 		} else {
-			for i := range st.Transitions {
-				tr := &st.Transitions[i]
-				if r >= tr.Lo && r <= tr.Hi {
-					nextState = int32(tr.NextState)
+			trans := coreLexTrans(st.Transitions)
+			for i := range trans {
+				if tr := &trans[i]; tr.Has(r) {
+					nextState = int32(tr.Next)
 					skipTransition = tr.Skip
 					break
 				}

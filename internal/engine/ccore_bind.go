@@ -144,67 +144,23 @@ var (
 	_ [ccore.LexAsciiSkipBit - lexAsciiSkipBit]struct{}
 )
 
-// ccoreLexStates converts the root's lex states once per language, packing
-// all transitions into one contiguous slab.
-type lexTransKey struct {
-	ptr *LexTransition
-	n   int
-}
-
-func ccoreLexStates(in []LexState, endStates []bool) ([]ccore.LexDFAState, bool) {
+// ccoreLexStates returns lex states for the core. They share the transition
+// lists with the language, except the lists that are not folded yet.
+func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
 	out := make([]ccore.LexDFAState, len(in))
-	if len(in) == 0 {
-		return out, true
-	}
-	seen := make(map[lexTransKey]int, min(len(in), 64))
-	totalTrans := 0
-	for i := range in {
-		ts := in[i].Transitions
-		if len(ts) == 0 {
-			continue
-		}
-		key := lexTransKey{ptr: &ts[0], n: len(ts)}
-		if _, ok := seen[key]; !ok {
-			seen[key] = totalTrans
-			totalTrans += len(ts)
-		}
-	}
-	var pool []ccore.LexTrans
-	if totalTrans > 0 {
-		pool = make([]ccore.LexTrans, totalTrans)
-	}
-	allSorted := true
+	var f lexListFolder
 	for i := range in {
 		st := &in[i]
-		o := ccore.LexDFAState{
+		out[i] = ccore.LexDFAState{
 			AcceptToken: ccore.Symbol(st.AcceptToken), AcceptPriority: st.AcceptPriority,
-			Skip: st.Skip, AcceptEOF: st.AcceptEOF, Default: int32(st.Default), EOF: int32(st.EOF),
+			Skip: st.Skip, AcceptEOF: st.AcceptEOF, AcceptEnd: i < len(endStates) && endStates[i],
+			Default: int32(st.Default), EOF: int32(st.EOF),
 		}
-		o.AcceptEnd = i < len(endStates) && endStates[i]
-		if ts := st.Transitions; len(ts) != 0 {
-			key := lexTransKey{ptr: &ts[0], n: len(ts)}
-			off := seen[key]
-			// Use a 2-index slice so flattenLexStates can verify contiguity via cap(base).
-			var shared []ccore.LexTrans
-			if off >= 0 {
-				shared = pool[off : off+len(ts)]
-				for j := range ts {
-					tr := &ts[j]
-					if j > 0 && tr.Lo < ts[j-1].Lo {
-						allSorted = false
-					}
-					shared[j] = ccore.LexTrans{Lo: tr.Lo, Hi: tr.Hi, Next: int32(tr.NextState), Skip: tr.Skip}
-				}
-				seen[key] = -off - 1
-			} else {
-				off = -off - 1
-				shared = pool[off : off+len(ts)]
-			}
-			o.Trans = shared
+		if len(st.Transitions) != 0 {
+			out[i].Trans = coreLexTrans(f.fold(st.Transitions))
 		}
-		out[i] = o
 	}
-	return out, allSorted
+	return out
 }
 
 const (
@@ -528,19 +484,16 @@ func buildCcoreTables(lang *Language) *ccore.Tables {
 		MaxReservedWordSetSize: lang.maxReservedWordSetSize(),
 		ExternalLexStates:      lang.externalLexStates(),
 	}
-	lexStates, lexSorted := ccoreLexStates(lang.lexStates(), lang.lexerEndStates)
-	t.LexStates = lexStates
+	t.LexStates = ccoreLexStates(lang.lexStates(), lang.lexerEndStates)
 	for _, imm := range lang.immediateTokens() {
 		if imm {
 			t.ImmediateTokens = append([]bool(nil), lang.immediateTokens()...)
 			break
 		}
 	}
-	kwSorted := true
 	if len(lang.keywordLexStates()) != 0 {
-		t.KeywordLexStates, kwSorted = ccoreLexStates(lang.keywordLexStates(), nil)
+		t.KeywordLexStates = ccoreLexStates(lang.keywordLexStates(), nil)
 	}
-	t.SetLexTransSorted(lexSorted && kwSorted)
 	if n := lang.lenLargeStateGotos(); n > 0 {
 		t.LargeStateGotos = make(map[uint64]uint32, n)
 		lang.iterLargeStateGotos(func(k uint64, v StateID) bool {
@@ -808,23 +761,26 @@ func (c *configSum) pairs(v []ccore.SmallPair) {
 	}
 }
 
-func hashLexTransitions(ts []LexTransition) [4]uint64 {
+// hashLexTransitions is the checksum of the n character ranges of a list.
+func hashLexTransitions(ts []LexTransition, n int) [4]uint64 {
 	const mul = 0x9e3779b97f4a7c15
 	var l0, l1, l2, l3 uint64
-	i := 0
-	for ; i+1 < len(ts); i += 2 {
-		t0, t1 := ts[i], ts[i+1]
-		l0 = bits.RotateLeft64((l0^(uint64(uint32(t0.Lo))|uint64(uint32(t0.Hi))<<32))*mul, 29)
-		l1 = bits.RotateLeft64((l1^(uint64(t0.NextState)<<1|bit(t0.Skip, 0)))*mul, 29)
-		l2 = bits.RotateLeft64((l2^(uint64(uint32(t1.Lo))|uint64(uint32(t1.Hi))<<32))*mul, 29)
-		l3 = bits.RotateLeft64((l3^(uint64(t1.NextState)<<1|bit(t1.Skip, 0)))*mul, 29)
+	odd := false
+	for i, trans := 0, coreLexTrans(ts); i < len(trans); i++ {
+		target := uint64(trans[i].Next)<<1 | bit(trans[i].Skip, 0)
+		for _, r := range trans[i].Ranges() {
+			chars := uint64(uint32(r.Lo)) | uint64(uint32(r.Hi))<<32
+			if odd {
+				l2 = bits.RotateLeft64((l2^chars)*mul, 29)
+				l3 = bits.RotateLeft64((l3^target)*mul, 29)
+			} else {
+				l0 = bits.RotateLeft64((l0^chars)*mul, 29)
+				l1 = bits.RotateLeft64((l1^target)*mul, 29)
+			}
+			odd = !odd
+		}
 	}
-	if i < len(ts) {
-		t0 := ts[i]
-		l0 = bits.RotateLeft64((l0^(uint64(uint32(t0.Lo))|uint64(uint32(t0.Hi))<<32))*mul, 29)
-		l1 = bits.RotateLeft64((l1^(uint64(t0.NextState)<<1|bit(t0.Skip, 0)))*mul, 29)
-	}
-	words := uint64(len(ts)) * 2
+	words := uint64(n) * 2
 	return [4]uint64{
 		bits.RotateLeft64((l0^words)*mul, 29),
 		bits.RotateLeft64((l1^words)*mul, 29),
@@ -931,7 +887,7 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 		w.u(uint64(m.LexState) | uint64(m.ExternalLexState)<<16 | uint64(m.ReservedWordSetID)<<32 | uint64(m.AfterWhitespaceLexState)<<48)
 		w.u(uint64(m.LexStateID) | uint64(m.AfterWhitespaceLexStateID)<<32)
 	}
-	transHash := make(map[lexTransKey][4]uint64, min(len(l.lexStates()), 64))
+	transHash := make(map[lexListKey][4]uint64, min(len(l.lexStates()), 64))
 	for pass, states := range [][]LexState{l.lexStates(), l.keywordLexStates()} {
 		w.s("lexstates")
 		w.u(uint64(pass))
@@ -940,12 +896,13 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 			w.u(uint64(st.AcceptToken) | uint64(uint16(st.AcceptPriority))<<16 | bit(st.Skip, 32) | bit(st.AcceptEOF, 33))
 			w.u(uint64(st.Default))
 			w.u(uint64(st.EOF))
-			w.u(uint64(len(st.Transitions)))
-			if len(st.Transitions) > 2 {
-				key := lexTransKey{ptr: &st.Transitions[0], n: len(st.Transitions)}
+			n := lexRangeCount(st.Transitions)
+			w.u(uint64(n))
+			if n > 2 {
+				key := lexListKey{&st.Transitions[0], len(st.Transitions)}
 				h, ok := transHash[key]
 				if !ok {
-					h = hashLexTransitions(st.Transitions)
+					h = hashLexTransitions(st.Transitions, n)
 					transHash[key] = h
 				}
 				w.u(h[0])
@@ -953,7 +910,7 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 				w.u(h[2])
 				w.u(h[3])
 			} else {
-				for _, t := range st.Transitions {
+				for _, t := range st.PlainTransitions() {
 					w.u(uint64(uint32(t.Lo)) | uint64(uint32(t.Hi))<<32)
 					w.u(uint64(t.NextState)<<1 | bit(t.Skip, 0))
 				}

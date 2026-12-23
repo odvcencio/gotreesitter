@@ -283,9 +283,9 @@ func includedLexTransition(st *LexDFAState, ascii [][128]int32, ascii16 [][128]i
 			return st.Default, false
 		}
 	}
-	for _, tr := range st.Trans {
-		if ch >= tr.Lo && ch <= tr.Hi {
-			return tr.Next, tr.Skip
+	for i := range st.Trans {
+		if tr := &st.Trans[i]; tr.Has(ch) {
+			return int32(tr.Next), tr.Skip
 		}
 	}
 	if ch < 0 {

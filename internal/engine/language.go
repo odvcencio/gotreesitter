@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
+	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/lexrun"
 )
 
@@ -101,13 +102,19 @@ func (l *Language) SetLexerEndStates(indices []uint32) error {
 	return nil
 }
 
-// LexTransition maps a character range to a next state.
+// LexTransition maps characters to a next state. Lo and Hi are the first and
+// the last of them. In a language that LoadLanguage returned, a transition can
+// have several ranges with gaps between them. LexState.PlainTransitions
+// returns one transition for each range. The ranges are not in a public field:
+// write a loaded language with EncodeLanguageBlob, because encoding/gob would
+// leave them out.
 type LexTransition struct {
-	Lo, Hi    rune // inclusive character range
+	Lo, Hi    rune
 	NextState int
 	// Skip mirrors tree-sitter's SKIP(state): consume the matched rune
 	// and continue lexing while resetting token start.
 	Skip bool
+	set  *[]struct{ Lo, Hi rune } // the ranges, if there are several: a ccore.LexSet
 }
 
 // LexMode maps a parser state to its lexer configuration.
@@ -376,21 +383,24 @@ func (l *Language) buildKeywordLexPrefilter() keywordLexPrefilter {
 		if st.Default >= 0 {
 			return keywordLexPrefilter{allowAll: true}
 		}
-		for _, tr := range st.Transitions {
-			if tr.NextState < 0 {
+		for i := range st.Transitions {
+			tr := &coreLexTrans(st.Transitions)[i]
+			if tr.Next < 0 {
 				continue
 			}
-			if tr.Lo < 0 || tr.Hi > 0x7F || tr.Hi < tr.Lo {
-				// Non-ASCII (or malformed) ranges cannot be represented in the
-				// 256-bit first set without risking a false negative.
-				return keywordLexPrefilter{allowAll: true}
-			}
-			if f.depth == 0 {
-				for c := tr.Lo; c <= tr.Hi; c++ {
-					filter.first[c/64] |= uint64(1) << uint(c%64)
+			for _, r := range tr.Ranges() {
+				if r.Lo < 0 || r.Hi > 0x7F || r.Hi < r.Lo {
+					// Non-ASCII (or malformed) ranges cannot be represented in the
+					// 256-bit first set without risking a false negative.
+					return keywordLexPrefilter{allowAll: true}
+				}
+				if f.depth == 0 {
+					for c := r.Lo; c <= r.Hi; c++ {
+						filter.first[c/64] |= uint64(1) << uint(c%64)
+					}
 				}
 			}
-			queue = append(queue, frame{state: tr.NextState, depth: f.depth + 1})
+			queue = append(queue, frame{state: tr.Next, depth: f.depth + 1})
 		}
 	}
 	if !filter.hasAny {
@@ -424,42 +434,7 @@ func (l *Language) LexModeStarts() []LexModeStart {
 }
 
 func buildLexAsciiTable(states []LexState) [][128]int32 {
-	tbl := make([][128]int32, len(states))
-	for si := range states {
-		row := &tbl[si]
-		for c := 0; c < 128; c++ {
-			row[c] = lexAsciiNoMatch
-		}
-		remaining := 128
-		for ti := range states[si].Transitions {
-			if remaining == 0 {
-				break
-			}
-			tr := &states[si].Transitions[ti]
-			if tr.Hi < 0 || tr.Lo >= 128 {
-				continue
-			}
-			lo := tr.Lo
-			if lo < 0 {
-				lo = 0
-			}
-			hi := tr.Hi
-			if hi > 127 {
-				hi = 127
-			}
-			v := int32(tr.NextState)
-			if tr.Skip {
-				v |= lexAsciiSkipBit
-			}
-			for c := int(lo); c <= int(hi); c++ {
-				if row[c] == lexAsciiNoMatch {
-					row[c] = v
-					remaining--
-				}
-			}
-		}
-	}
-	return tbl
+	return ccore.BuildLexAscii(ccoreLexStates(states, nil))
 }
 
 // Version returns the tree-sitter language ABI version.
@@ -616,8 +591,21 @@ func languageParseActionsSize(actions []ParseActionEntry) int64 {
 
 func languageLexStatesSize(states []LexState) int64 {
 	size := languageSliceSize(states)
+	lists := make(map[*LexTransition]bool)
+	sets := make(map[*ccore.LexSet]bool)
 	for _, state := range states {
-		size += languageSliceSize(state.Transitions)
+		ts := state.Transitions
+		if len(ts) == 0 || lists[&ts[0]] {
+			continue
+		}
+		lists[&ts[0]] = true
+		size += languageSliceSize(ts)
+		for _, t := range coreLexTrans(ts) {
+			if s := t.Set; s != nil && !sets[s] {
+				sets[s] = true
+				size += int64(unsafe.Sizeof(*s)) + languageSliceSize(s.Ranges)
+			}
+		}
 	}
 	return size
 }

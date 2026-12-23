@@ -1506,7 +1506,7 @@ func emitLexFunctionEx(b *strings.Builder, funcName string, states []gotreesitte
 		//     from a fresh token state (and the correct after-whitespace
 		//     mode). A skip-accept state with a viable real-token
 		//     continuation is rejected earlier.
-		for _, tr := range st.Transitions {
+		for _, tr := range st.PlainTransitions() {
 			cond := charCondition(tr.Lo, tr.Hi)
 			switch {
 			case tr.Skip:

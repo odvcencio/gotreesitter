@@ -76,6 +76,7 @@ var engineInternalExports = map[string]bool{
 	"NodeFieldIDAt":                      true,
 	"ParseConfig":                        true,
 	"ParserPoolConfig":                   true,
+	"PlainLexStates":                     true,
 	"PrimeStandaloneGobTypes":            true,
 	"QueryCompileOptions":                true,
 	"RegisterHighlightFragmentWrapper":   true,
@@ -2140,6 +2141,10 @@ func encodeHostLanguageGob(host unsafe.Pointer, w io.Writer, stripLargeStateGoto
 	}
 	names, metadata := engine.StoredSymbolNames(l.SymbolNames, sliceCast[SymbolMetadata, engine.SymbolMetadata](l.SymbolMetadata))
 	l.SymbolNames, l.SymbolMetadata = names, sliceCast[engine.SymbolMetadata, SymbolMetadata](metadata)
+	plain := func(states []LexState) []LexState {
+		return sliceCast[engine.LexState, LexState](engine.PlainLexStates(sliceCast[LexState, engine.LexState](states)))
+	}
+	l.LexStates, l.KeywordLexStates = plain(l.LexStates), plain(l.KeywordLexStates)
 	return gob.NewEncoder(w).Encode(l)
 }
 
