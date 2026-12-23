@@ -410,8 +410,10 @@ func TestLongListsInOneWalk(t *testing.T) {
 			}
 			return least
 		}
-		// 16 times the length: 16 times as long, or 256 times if each call starts anew.
-		if a, b := best(small), best(large); b > 64*a {
+		// 16 times the length: 16 times as long, or 256 times if each call starts anew. The
+		// long list then takes about a second. Less than 0.1 s says nothing: on Windows the
+		// clock can stand still for some milliseconds.
+		if a, b := best(small), best(large); b > 64*a && b > 100*time.Millisecond {
 			t.Errorf("%s: %v for 500 opened arrays and %v for 8,000", name, a, b)
 		}
 	}
