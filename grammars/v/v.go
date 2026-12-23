@@ -27,4 +27,4 @@ func HighlightQuery() string { return highlightqueries.V }
 // TagsQuery returns the tree-sitter tags query for v.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(interface_declaration (identifier) @name) @definition.interface\n(struct_declaration (identifier) @name) @definition.struct\n(enum_declaration (identifier) @name) @definition.type\n(enum_field_definition (identifier) @name) @definition.enum_member\n(function_declaration (identifier) @name) @definition.function\n(const_declaration (const_definition (identifier) @name)) @definition.constant"
+const tagsQuery = "(interface_declaration (identifier) @name) @definition.interface\n(struct_declaration (identifier) @name) @definition.struct\n(enum_declaration (identifier) @name) @definition.type\n(enum_field_definition (identifier) @name) @definition.enum_member\n(function_declaration (identifier) @name) @definition.function\n(const_declaration (const_definition (identifier) @name)) @definition.constant\n(call_expression name: [(reference_expression (identifier) @name) (selector_expression field: (reference_expression (identifier) @name))]) @reference.call"

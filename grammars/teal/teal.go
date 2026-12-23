@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.Teal }
 // TagsQuery returns the tree-sitter tags query for teal.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(interface_declaration (identifier) @name) @definition.interface\n(enum_declaration (identifier) @name) @definition.type"
+const tagsQuery = "(interface_declaration (identifier) @name) @definition.interface\n(enum_declaration (identifier) @name) @definition.type\n(function_statement name: [(identifier) @name (function_name entry: (identifier) @name .)]) @definition.function\n(function_statement name: (function_name method: (identifier) @name)) @definition.method\n(record_declaration name: (identifier) @name) @definition.type\n(type_declaration name: (identifier) @name) @definition.type\n(function_call called_object: [(identifier) @name (index key: (identifier) @name) (method_index key: (identifier) @name)]) @reference.call"

@@ -27,4 +27,4 @@ func HighlightQuery() string { return highlightqueries.Zig }
 // TagsQuery returns the tree-sitter tags query for zig.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(variable_declaration (identifier) @name (struct_declaration)) @definition.type\n(variable_declaration (identifier) @name (enum_declaration)) @definition.enum\n(function_declaration . (identifier) @name) @definition.function"
+const tagsQuery = "(variable_declaration (identifier) @name (struct_declaration)) @definition.type\n(variable_declaration (identifier) @name (enum_declaration)) @definition.enum\n(function_declaration . (identifier) @name) @definition.function\n(call_expression function: [(identifier) @name (field_expression member: (identifier) @name)]) @reference.call"

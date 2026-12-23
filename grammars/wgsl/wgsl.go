@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.Wgsl }
 // TagsQuery returns the tree-sitter tags query for wgsl.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(function_declaration (identifier) @name) @definition.function"
+const tagsQuery = "(function_declaration (identifier) @name) @definition.function\n(type_constructor_or_function_call_expression (type_declaration (identifier) @name)) @reference.call"

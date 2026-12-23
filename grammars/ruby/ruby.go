@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.Ruby }
 // TagsQuery returns the tree-sitter tags query for ruby.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(class (constant) @name) @definition.class\n(module (constant) @name) @definition.module\n(method (identifier) @name) @definition.method\n(singleton_method (identifier) @name) @definition.method\n(assignment left: (constant) @name) @definition.constant"
+const tagsQuery = "(class (constant) @name) @definition.class\n(module (constant) @name) @definition.module\n(method (identifier) @name) @definition.method\n(singleton_method (identifier) @name) @definition.method\n(assignment left: (constant) @name) @definition.constant\n(class name: (scope_resolution name: (constant) @name)) @definition.class\n(module name: (scope_resolution name: (constant) @name)) @definition.module\n(method name: [(constant) (setter) (operator)] @name) @definition.method\n(singleton_method name: [(constant) (setter) (operator)] @name) @definition.method\n(call method: [(identifier) (constant)] @name) @reference.call"

@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.Cmake }
 // TagsQuery returns the tree-sitter tags query for cmake.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(function_def (function_command (function) (argument_list . (argument (unquoted_argument) @name)))) @definition.function\n(macro_def (macro_command (macro) (argument_list . (argument (unquoted_argument) @name)))) @definition.macro"
+const tagsQuery = "(function_def (function_command (function) (argument_list . (argument (unquoted_argument) @name)))) @definition.function\n(macro_def (macro_command (macro) (argument_list . (argument (unquoted_argument) @name)))) @definition.macro\n(normal_command (identifier) @name) @reference.call"

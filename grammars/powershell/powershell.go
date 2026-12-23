@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.Powershell }
 // TagsQuery returns the tree-sitter tags query for powershell.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(function_statement (function_name) @name) @definition.function\n(class_statement (simple_name) @name) @definition.class\n(class_method_definition (simple_name) @name) @definition.method\n(enum_statement (simple_name) @name) @definition.enum\n(enum_member (simple_name) @name) @definition.enum_member"
+const tagsQuery = "(function_statement (function_name) @name) @definition.function\n(class_statement (simple_name) @name) @definition.class\n(class_method_definition (simple_name) @name) @definition.method\n(enum_statement (simple_name) @name) @definition.enum\n(enum_member (simple_name) @name) @definition.enum_member\n(command command_name: (command_name) @name) @reference.call\n(invokation_expression (member_name (simple_name) @name)) @reference.call"

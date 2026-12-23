@@ -52,6 +52,7 @@ versioning.
 - **`Highlighter` colors the code in web pages.** `<script>` and `<style>` in HTML, Angular, Astro, Blade, Svelte and Vue get the colors of JavaScript, TypeScript, JSON, CSS, SCSS or Less, by their `lang` or `type` attribute. So do the expressions in Astro, Svelte and Vue templates and the code at the top of an Astro file. Before, all of this was plain text. The first page with a script loads the JavaScript grammar. Call `RegisterHighlighterInjection` to change what a language does.
 - More queries written for Neovim compile. New are `#not-lua-match?`, `#contains?` and `#not-contains?`, which look for a plain text, and `(#set! @capture key value)`. Such a `#set!` belongs to one capture, so `SetValues` and highlight priorities ignore it. Of nvim-treesitter's 189 highlight queries for languages of this module, 176 compile instead of 163.
 - A Markdown code fence can name its language by a file extension, such as `kt`, `cs`, `jsx`, `hs` or `tf`. Such code used to stay plain.
+- **Tags find calls in 25 more languages**, among them Bash, Dart, Kotlin, Lua, OCaml, PHP, PowerShell, Ruby, Scala, SQL and Swift. They had definitions only. They also find more definitions: Kotlin classes without a body, `class A::B`, operators and setters in Ruby, `init` in Swift, `const` and `factory` constructors in Dart, functions and records in Teal. Elixir's `def`, `defp` and `defmodule` no longer count as calls.
 
 ### Fixed
 

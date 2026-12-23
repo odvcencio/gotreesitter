@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.Erlang }
 // TagsQuery returns the tree-sitter tags query for erlang.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(fun_decl (function_clause (atom) @name)) @definition.function\n(record_decl (atom) @name) @definition.record"
+const tagsQuery = "(fun_decl (function_clause (atom) @name)) @definition.function\n(record_decl (atom) @name) @definition.record\n(call expr: (atom) @name) @reference.call"
