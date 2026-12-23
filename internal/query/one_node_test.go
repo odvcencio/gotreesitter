@@ -84,6 +84,8 @@ type queryRun struct {
 	setup  func(*GenericCursor[*synthNode, *synthCursor])
 	next   func(step int) bool // whether to call NextCapture and not NextMatch
 	remove func(step int) bool // whether to call RemoveMatch for the match just read
+	drop   func(step int) bool // whether to call RemoveStartedMatches first
+	limit  func(step int) bool // whether to set the limit stateForEachMatch first
 }
 
 func (r queryRun) matches(t *testing.T, q *Query, root *synthNode, limit uint32) (out []string, stateless int) {
@@ -97,6 +99,12 @@ func (r queryRun) matches(t *testing.T, q *Query, root *synthNode, limit uint32)
 	for step := 0; ; step++ {
 		if step > 100_000 {
 			t.Fatal("the cursor does not stop")
+		}
+		if r.drop != nil && r.drop(step) {
+			cur.RemoveStartedMatches()
+		}
+		if r.limit != nil && r.limit(step) {
+			cur.SetMatchLimit(stateForEachMatch)
 		}
 		var m GenericMatch[*synthNode]
 		var ok bool

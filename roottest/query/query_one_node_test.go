@@ -13,7 +13,8 @@ import (
 
 // TestOneNodeMatchesAllGrammars runs the queries of each grammar twice over its sample.
 // The second run has a match limit that no query reaches. It makes the cursor give each
-// match a state, as C does. Both runs must return the same matches in the same order.
+// match a state, and each pattern states of its own, as C does. Both runs must return the
+// same matches in the same order.
 func TestOneNodeMatchesAllGrammars(t *testing.T) {
 	queries, stateless, all := 0, 0, 0
 	for _, entry := range grammars.AllLanguages() {
