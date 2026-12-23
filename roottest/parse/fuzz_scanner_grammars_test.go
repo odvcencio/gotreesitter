@@ -354,7 +354,7 @@ func TestScannerFuzzReportsAPanic(t *testing.T) {
 		t.Errorf("a scanner that panics: error %v, want one that the fuzz targets report", err)
 	}
 
-	for _, err := range []error{nil, errors.New("gotreesitter: core parse stopped: external scanner checkpoint incomplete")} {
+	for _, err := range []error{nil, errors.New("gotreesitter: core parse stopped: needs recovery: lexer made no progress")} {
 		if scannerFuzzPanicked(err) {
 			t.Errorf("error %v counts as a panic", err)
 		}
