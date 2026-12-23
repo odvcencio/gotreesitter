@@ -14,7 +14,7 @@ import (
 // blob regen as long as the externals list itself does not reorder;
 // concrete numeric gotreesitter.Symbol IDs are NOT stable (they shift
 // whenever the grammar's total symbol count changes), so this scanner never
-// hardcodes them -- see the symbols field on PowershellExternalScanner below.
+// hardcodes them -- see the symbols field on powershellExternalScanner below.
 const (
 	powershellTokStatementTerminator = 0
 	powershellTokBareDashes          = 1
@@ -51,22 +51,22 @@ var powershellExternalScannerSpec = ExternalScannerSpec{
 func registerPowershellScanner() {
 	RegisterExternalScannerSpec(powershellExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(PowershellExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(PowershellExternalScanner)
+	scanmode.RegisterScanner(powershellExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(powershellExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(PowershellExternalScanner), right.(PowershellExternalScanner)
+		a, b := left.(powershellExternalScanner), right.(powershellExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// PowershellExternalScanner handles statement termination detection and bare
+// powershellExternalScanner handles statement termination detection and bare
 // dash arguments for PowerShell. A statement terminator is a zero-width token
 // that fires when the next significant character is EOF, }, ;, ), or newline.
 // A bare dash argument is a `-` or `--` followed by whitespace or the end of
 // the command.
-type PowershellExternalScanner struct {
+type powershellExternalScanner struct {
 	symbols         [powershellTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -75,39 +75,39 @@ type PowershellExternalScanner struct {
 // loaded Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers powershell's external symbol.
-func (PowershellExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := PowershellExternalScanner{symbols: powershellDefaultSymTable}
+func (powershellExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := powershellExternalScanner{symbols: powershellDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, powershellExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (PowershellExternalScanner) Create() any                           { return nil }
-func (PowershellExternalScanner) Destroy(payload any)                   {}
-func (PowershellExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (PowershellExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (powershellExternalScanner) Create() any                           { return nil }
+func (powershellExternalScanner) Destroy(payload any)                   {}
+func (powershellExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (powershellExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // SupportsIncrementalReuse certifies changed-edit subtree reuse. The scanner
 // has no payload and recognizes only a statement terminator or bare dashes from the current
 // lookahead and parser-provided valid-symbol set.
-func (PowershellExternalScanner) SupportsIncrementalReuse() bool { return true }
+func (powershellExternalScanner) SupportsIncrementalReuse() bool { return true }
 
 // ExternalScannerIsStateless discharges the scanner-quiescence proof: Create
 // returns nil, serialization is empty, and Scan reads no parse history or
 // mutable package state. Skipped whitespace is local lexer input, not scanner
 // state, so every reuse boundary begins from the same state as a fresh parse.
-func (PowershellExternalScanner) ExternalScannerIsStateless() bool { return true }
+func (powershellExternalScanner) ExternalScannerIsStateless() bool { return true }
 
 // PreservesStateOnScanFailure is true because there is no persisted payload to
 // mutate. This also lets scanner retries avoid a pointless snapshot attempt.
-func (PowershellExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (powershellExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 // Scan ports airbus-cert/tree-sitter-powershell src/scanner.c
 // tree_sitter_powershell_external_scanner_scan 1:1. The bare dashes scan runs
 // first because the statement terminator consumes nothing and would otherwise
 // win over a `--`.
-func (s PowershellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s powershellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, powershellTokenCount)
 	if s.scanBareDashes(lexer, validSymbols) {
 		return true
@@ -115,7 +115,7 @@ func (s PowershellExternalScanner) Scan(payload any, lexer *gotreesitter.Externa
 	return s.scanStatementTerminator(lexer, validSymbols)
 }
 
-func (s PowershellExternalScanner) scanStatementTerminator(lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s powershellExternalScanner) scanStatementTerminator(lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if !powershellValid(validSymbols, powershellTokStatementTerminator) {
 		return false
 	}
@@ -134,7 +134,7 @@ func (s PowershellExternalScanner) scanStatementTerminator(lexer *gotreesitter.E
 	}
 }
 
-func (s PowershellExternalScanner) scanBareDashes(lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s powershellExternalScanner) scanBareDashes(lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if !powershellValid(validSymbols, powershellTokBareDashes) {
 		return false
 	}
@@ -158,7 +158,7 @@ func (s PowershellExternalScanner) scanBareDashes(lexer *gotreesitter.ExternalLe
 	return false
 }
 
-func (s PowershellExternalScanner) symbolTable() *[powershellTokenCount]gotreesitter.Symbol {
+func (s powershellExternalScanner) symbolTable() *[powershellTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([powershellTokenCount]gotreesitter.Symbol{}) {
 		return &powershellDefaultSymTable
 	}

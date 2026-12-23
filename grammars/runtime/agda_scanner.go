@@ -63,12 +63,12 @@ func registerAgdaScanner() {
 	// seeds 1 & 2, SCANDIFF_HOSTILE=off): the pinned C scanner aborts on forged
 	// even-length states (scanner.c:285 assert(size == length)) and underflows
 	// indents when forged states lack a leading 0 (scanner.c:205-209).
-	scanmode.RegisterScanner(AgdaExternalScanner{}, (*agdaState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(AgdaExternalScanner)
+	scanmode.RegisterScanner(agdaExternalScanner{}, (*agdaState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(agdaExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(AgdaExternalScanner), right.(AgdaExternalScanner)
+		a, b := left.(agdaExternalScanner), right.(agdaExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -88,7 +88,7 @@ func (s *agdaState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// AgdaExternalScanner handles newline/indent/dedent for Agda.
+// agdaExternalScanner handles newline/indent/dedent for Agda.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -97,7 +97,7 @@ func (s *agdaState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type AgdaExternalScanner struct {
+type agdaExternalScanner struct {
 	symbols         [agdaTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -106,30 +106,30 @@ type AgdaExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers agda's external symbols.
-func (AgdaExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := AgdaExternalScanner{symbols: agdaDefaultSymTable}
+func (agdaExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := agdaExternalScanner{symbols: agdaDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, agdaExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s AgdaExternalScanner) symbolTable() *[agdaTokenCount]gotreesitter.Symbol {
+func (s agdaExternalScanner) symbolTable() *[agdaTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([agdaTokenCount]gotreesitter.Symbol{}) {
 		return &agdaDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (AgdaExternalScanner) Create() any {
+func (agdaExternalScanner) Create() any {
 	return &agdaState{indents: []uint16{0}}
 }
 
-func (AgdaExternalScanner) Destroy(payload any) {}
+func (agdaExternalScanner) Destroy(payload any) {}
 
 const agdaCSerializationBufferSize = 1024
 
-func (AgdaExternalScanner) Serialize(payload any, buf []byte) int {
+func (agdaExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*agdaState)
 	s.serializationIncomplete = false
 	// C/src/scanner.c:232-250
@@ -151,7 +151,7 @@ func (AgdaExternalScanner) Serialize(payload any, buf []byte) int {
 	return off
 }
 
-func (AgdaExternalScanner) Deserialize(payload any, buf []byte) {
+func (agdaExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*agdaState)
 	s.serializationIncomplete = false
 	// C/src/scanner.c:252-286: does not clear s.tokens.
@@ -174,7 +174,7 @@ func (AgdaExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc AgdaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc agdaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*agdaState)
 
 	validSymbols = validByToken(validSymbols, sc.externalToToken, agdaTokenCount)

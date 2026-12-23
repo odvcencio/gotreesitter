@@ -10,6 +10,6 @@ var wgslRuntimeOnce sync.Once
 func RegisterWgslSupport() {
 	wgslRuntimeOnce.Do(func() {
 		registerWgslScanner()
-		RegisterExternalScanner("wgsl", WgslExternalScanner{})
+		RegisterExternalScanner("wgsl", wgslExternalScanner{})
 	})
 }

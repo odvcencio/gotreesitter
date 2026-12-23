@@ -10,6 +10,6 @@ var kotlinRuntimeOnce sync.Once
 func RegisterKotlinSupport() {
 	kotlinRuntimeOnce.Do(func() {
 		registerKotlinScanner()
-		RegisterExternalScanner("kotlin", KotlinExternalScanner{})
+		RegisterExternalScanner("kotlin", kotlinExternalScanner{})
 	})
 }

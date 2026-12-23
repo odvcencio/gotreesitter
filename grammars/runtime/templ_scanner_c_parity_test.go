@@ -10,7 +10,7 @@ import "testing"
 // false. A failed attempt may consume input, and the next attempt starts from
 // there, as in C.
 func TestTemplScanFallsThroughLikeC(t *testing.T) {
-	scanner := TemplExternalScanner{}
+	scanner := templExternalScanner{}
 	valid := make([]bool, templTokenCount)
 	valid[templTokSwitchElemText] = true
 	valid[templTokElemText] = true
@@ -35,7 +35,7 @@ func TestTemplScanFallsThroughLikeC(t *testing.T) {
 // (scanner.c:62-71), so the "<" that does not continue the keyword "if " stays
 // unread, ends the switch text and is a terminator.
 func TestTemplKeywordHelperLeavesMismatchUnreadLikeC(t *testing.T) {
-	scanner := TemplExternalScanner{}
+	scanner := templExternalScanner{}
 	valid := make([]bool, templTokenCount)
 	valid[templTokSwitchElemText] = true
 	valid[templTokElemText] = true
@@ -47,7 +47,7 @@ func TestTemplKeywordHelperLeavesMismatchUnreadLikeC(t *testing.T) {
 // the NUL in "a\x00;" does not end the css value, which then ends at the ";"
 // (scanner.c:124-130, the css value loop).
 func TestTemplNulIsNotTheEndLikeC(t *testing.T) {
-	scanner := TemplExternalScanner{}
+	scanner := templExternalScanner{}
 	valid := make([]bool, templTokenCount)
 	valid[templTokCssPropertyValue] = true
 	got := portScan(scanner, scanner.Create(), "a\x00;", valid)
@@ -58,7 +58,7 @@ func TestTemplNulIsNotTheEndLikeC(t *testing.T) {
 // skipped before a token is the C locale's six characters. " x" gives
 // text that starts at byte 0 in C (the no-break space is not white space).
 func TestTemplWhitespaceIsCLocaleLikeC(t *testing.T) {
-	scanner := TemplExternalScanner{}
+	scanner := templExternalScanner{}
 	valid := make([]bool, templTokenCount)
 	valid[templTokElemText] = true
 	got := portScan(scanner, scanner.Create(), " x", valid)

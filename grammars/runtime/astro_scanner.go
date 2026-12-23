@@ -102,12 +102,12 @@ var astroExternalScannerSpec = ExternalScannerSpec{
 
 func registerAstroScanner() {
 	RegisterExternalScannerSpec(astroExternalScannerSpec)
-	scanmode.RegisterScanner(AstroExternalScanner{}, (*astroState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(AstroExternalScanner)
+	scanmode.RegisterScanner(astroExternalScanner{}, (*astroState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(astroExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(AstroExternalScanner), right.(AstroExternalScanner)
+		a, b := left.(astroExternalScanner), right.(astroExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -119,7 +119,7 @@ type astroState struct {
 
 func (s *astroState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
-// AstroExternalScanner handles Astro-specific external scanning:
+// astroExternalScanner handles Astro-specific external scanning:
 // HTML tag tracking, fragment tags, frontmatter, JS expressions,
 // backtick strings, interpolation, and permissible text.
 //
@@ -130,7 +130,7 @@ func (s *astroState) CheckpointIncomplete() bool { return !s.checkpointComplete 
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type AstroExternalScanner struct {
+type astroExternalScanner struct {
 	symbols         [astroTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -139,37 +139,37 @@ type AstroExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers astro's external symbols.
-func (AstroExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := AstroExternalScanner{symbols: astroDefaultSymTable}
+func (astroExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := astroExternalScanner{symbols: astroDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, astroExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s AstroExternalScanner) symbolTable() *[astroTokenCount]gotreesitter.Symbol {
+func (s astroExternalScanner) symbolTable() *[astroTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([astroTokenCount]gotreesitter.Symbol{}) {
 		return &astroDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (AstroExternalScanner) Create() any { return &astroState{} }
-func (AstroExternalScanner) Destroy(any) {}
+func (astroExternalScanner) Create() any { return &astroState{} }
+func (astroExternalScanner) Destroy(any) {}
 
-func (AstroExternalScanner) Serialize(payload any, buf []byte) int {
+func (astroExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*astroState)
 	n, complete := astroSerializeExact(s.exactTags, buf)
 	s.checkpointComplete = complete
 	return n
 }
 
-func (AstroExternalScanner) Deserialize(payload any, buf []byte) {
+func (astroExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*astroState)
 	s.exactTags = astroDeserializeExact(s.exactTags, buf)
 }
 
-func (s AstroExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s astroExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*astroState)
 
 	validSymbols = validByToken(validSymbols, s.externalToToken, astroTokenCount)

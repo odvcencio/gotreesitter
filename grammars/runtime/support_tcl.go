@@ -10,6 +10,6 @@ var tclRuntimeOnce sync.Once
 func RegisterTclSupport() {
 	tclRuntimeOnce.Do(func() {
 		registerTclScanner()
-		RegisterExternalScanner("tcl", TclExternalScanner{})
+		RegisterExternalScanner("tcl", tclExternalScanner{})
 	})
 }

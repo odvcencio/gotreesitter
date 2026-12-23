@@ -85,20 +85,20 @@ var jsExternalScannerSpec = ExternalScannerSpec{
 }
 
 func registerJavascriptScanner() {
-	scanmode.RegisterScanner(JavaScriptExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(JavaScriptExternalScanner)
+	scanmode.RegisterScanner(javaScriptExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(javaScriptExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(JavaScriptExternalScanner), right.(JavaScriptExternalScanner)
+		a, b := left.(javaScriptExternalScanner), right.(javaScriptExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 	RegisterExternalScannerSpec(jsExternalScannerSpec)
 }
 
-// JavaScriptExternalScanner handles automatic semicolons, template strings,
+// javaScriptExternalScanner handles automatic semicolons, template strings,
 // JSX text, ternary question marks, and HTML comments for JavaScript.
-type JavaScriptExternalScanner struct {
+type javaScriptExternalScanner struct {
 	symbols         [jsTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -118,36 +118,36 @@ const (
 // not come from the exact blob those absolute IDs were pinned against (e.g.
 // a grammargen regeneration that shifts the automaton's overall symbol
 // numbering) — see bindExternalScannerSymbolNames.
-func (JavaScriptExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := JavaScriptExternalScanner{symbols: jsDefaultSymTable}
+func (javaScriptExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := javaScriptExternalScanner{symbols: jsDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, jsExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (JavaScriptExternalScanner) Create() any                           { return nil }
-func (JavaScriptExternalScanner) Destroy(payload any)                   {}
-func (JavaScriptExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (JavaScriptExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (javaScriptExternalScanner) Create() any                           { return nil }
+func (javaScriptExternalScanner) Destroy(payload any)                   {}
+func (javaScriptExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (javaScriptExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // Template, JSX, regex, comment, and ASI decisions are fully determined by
 // local lookahead plus validSymbols. The scanner retains no cross-token state.
-func (JavaScriptExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (JavaScriptExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (JavaScriptExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (javaScriptExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (javaScriptExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (javaScriptExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 // symbolTable returns the per-Language-bound result-symbol table, falling
 // back to the pinned defaults when Scan is invoked on an unbound scanner
 // value (s.symbols is still its zero value).
-func (s JavaScriptExternalScanner) symbolTable() *[jsTokenCount]gotreesitter.Symbol {
+func (s javaScriptExternalScanner) symbolTable() *[jsTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([jsTokenCount]gotreesitter.Symbol{}) {
 		return &jsDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (s JavaScriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s javaScriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, jsTokenCount)
 	symbols := s.symbolTable()
 

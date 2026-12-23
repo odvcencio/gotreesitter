@@ -101,12 +101,12 @@ var svelteExternalScannerSpec = ExternalScannerSpec{
 
 func registerSvelteScanner() {
 	RegisterExternalScannerSpec(svelteExternalScannerSpec)
-	scanmode.RegisterScanner(SvelteExternalScanner{}, (*svelteState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(SvelteExternalScanner)
+	scanmode.RegisterScanner(svelteExternalScanner{}, (*svelteState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(svelteExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(SvelteExternalScanner), right.(SvelteExternalScanner)
+		a, b := left.(svelteExternalScanner), right.(svelteExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -118,7 +118,7 @@ type svelteState struct {
 
 func (s *svelteState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
-// SvelteExternalScanner handles HTML tag tracking plus Svelte-specific
+// svelteExternalScanner handles HTML tag tracking plus Svelte-specific
 // raw text scanning (for expression blocks like {#each}, {@html}, etc.)
 // and special sigil characters (@, #, /, :).
 //
@@ -129,7 +129,7 @@ func (s *svelteState) CheckpointIncomplete() bool { return !s.checkpointComplete
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type SvelteExternalScanner struct {
+type svelteExternalScanner struct {
 	symbols         [svelteTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -138,48 +138,48 @@ type SvelteExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers svelte's external symbols.
-func (SvelteExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := SvelteExternalScanner{symbols: svelteDefaultSymTable}
+func (svelteExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := svelteExternalScanner{symbols: svelteDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, svelteExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s SvelteExternalScanner) symbolTable() *[svelteTokenCount]gotreesitter.Symbol {
+func (s svelteExternalScanner) symbolTable() *[svelteTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([svelteTokenCount]gotreesitter.Symbol{}) {
 		return &svelteDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (SvelteExternalScanner) Create() any { return &svelteState{} }
-func (SvelteExternalScanner) Destroy(any) {}
+func (svelteExternalScanner) Create() any { return &svelteState{} }
+func (svelteExternalScanner) Destroy(any) {}
 
-func (SvelteExternalScanner) Serialize(payload any, buf []byte) int {
+func (svelteExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*svelteState)
 	n, complete := htmlSerializeC(s.ctags, buf)
 	s.checkpointComplete = complete
 	return n
 }
 
-func (SvelteExternalScanner) Deserialize(payload any, buf []byte) {
+func (svelteExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*svelteState)
 	s.ctags = htmlDeserializeC(s.ctags, buf)
 }
 
 // SupportsIncrementalReuse certifies the scanner's state for changed edits: the saved state is
 // the exact tag stack (scanner.c serialize), and a scan changes it only on success.
-func (SvelteExternalScanner) SupportsIncrementalReuse() bool { return true }
+func (svelteExternalScanner) SupportsIncrementalReuse() bool { return true }
 
 // UsesExternalScannerCheckpoints selects exact tag-stack checkpoints.
-func (SvelteExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
+func (svelteExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
 // PreservesStateOnScanFailure holds because the tag stack changes only on the successful
 // implicit-end, self-closing, start-tag and end-tag routes.
-func (SvelteExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (svelteExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (s SvelteExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s svelteExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*svelteState)
 
 	validSymbols = validByToken(validSymbols, s.externalToToken, svelteTokenCount)

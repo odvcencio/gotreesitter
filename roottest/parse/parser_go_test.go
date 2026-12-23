@@ -1384,6 +1384,18 @@ func TestGoMergePerKeyCapNormalizeGoStaysCleanAtSteadyState(t *testing.T) {
 	})
 }
 
+// cssScanner returns the CSS scanner bound to lang.
+func cssScanner(t *testing.T, lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	t.Helper()
+	scanner, ok := grammarruntime.LookupExternalScanner("css").(interface {
+		ExternalScannerForLanguage(*gotreesitter.Language) gotreesitter.ExternalScanner
+	})
+	if !ok {
+		t.Fatal("no CSS scanner that binds to a language is registered")
+	}
+	return scanner.ExternalScannerForLanguage(lang)
+}
+
 func TestCcoreScannerConfigurationInvalidatesOldTree(t *testing.T) {
 	data, err := os.ReadFile(repoRootPath("grammars", "grammar_blobs", "css.bin"))
 	if err != nil {
@@ -1394,7 +1406,7 @@ func TestCcoreScannerConfigurationInvalidatesOldTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	makeScanner := func() gotreesitter.ExternalScanner {
-		return (grammarruntime.CssExternalScanner{}).ExternalScannerForLanguage(lang)
+		return cssScanner(t, lang)
 	}
 	lang.ExternalScanner = makeScanner()
 	first, err := bind.Config(lang)
@@ -1425,7 +1437,7 @@ func TestCcoreScannerConfigurationInvalidatesOldTree(t *testing.T) {
 		t.Fatal("no CSS external symbols")
 	}
 	changedLanguage.ExternalSymbols[0]++
-	lang.ExternalScanner = (grammarruntime.CssExternalScanner{}).ExternalScannerForLanguage(changedLanguage)
+	lang.ExternalScanner = cssScanner(t, changedLanguage)
 	changed, err := bind.Config(lang)
 	if err != nil {
 		t.Fatal(err)
@@ -1466,7 +1478,7 @@ func TestCcoreConfigHashLoadedScanner(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l.ExternalScanner = (grammarruntime.CssExternalScanner{}).ExternalScannerForLanguage(l)
+		l.ExternalScanner = cssScanner(t, l)
 		return l
 	}
 	first, second := load(), load()
@@ -1491,7 +1503,7 @@ func TestCcoreConfigHashLoadedScanner(t *testing.T) {
 		t.Fatal("no external symbols")
 	}
 	binding.ExternalSymbols[0]++
-	first.ExternalScanner = (grammarruntime.CssExternalScanner{}).ExternalScannerForLanguage(binding)
+	first.ExternalScanner = cssScanner(t, binding)
 	c, err = bind.ConfigHash(first)
 	if err != nil || a == c {
 		t.Fatalf("changed scanner configuration: %v", err)

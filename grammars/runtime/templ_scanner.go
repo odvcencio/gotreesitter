@@ -77,7 +77,7 @@ func (s *templState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// TemplExternalScanner handles CSS property values, script blocks, and element text for templ.
+// templExternalScanner handles CSS property values, script blocks, and element text for templ.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -86,7 +86,7 @@ func (s *templState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type TemplExternalScanner struct {
+type templExternalScanner struct {
 	symbols         [templTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -95,31 +95,31 @@ type TemplExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers templ's external symbols.
-func (TemplExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := TemplExternalScanner{symbols: templDefaultSymTable}
+func (templExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := templExternalScanner{symbols: templDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, templExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s TemplExternalScanner) symbolTable() *[templTokenCount]gotreesitter.Symbol {
+func (s templExternalScanner) symbolTable() *[templTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([templTokenCount]gotreesitter.Symbol{}) {
 		return &templDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (TemplExternalScanner) Create() any         { return &templState{} }
-func (TemplExternalScanner) Destroy(payload any) {}
+func (templExternalScanner) Create() any         { return &templState{} }
+func (templExternalScanner) Destroy(payload any) {}
 
-func (TemplExternalScanner) Serialize(payload any, buf []byte) int {
+func (templExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*templState)
 	s.serializationIncomplete = s.sawAtSymbol
 	return 0 // minimal state
 }
 
-func (TemplExternalScanner) Deserialize(payload any, buf []byte) {
+func (templExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*templState)
 	s.serializationIncomplete = false
 	// The C scanner writes its state byte but returns a serialized length of zero,
@@ -132,7 +132,7 @@ func (TemplExternalScanner) Deserialize(payload any, buf []byte) {
 	s.sawAtSymbol = buf[0] == 1
 }
 
-func (sc TemplExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc templExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, templTokenCount)
 	syms := sc.symbolTable()
 
@@ -319,12 +319,12 @@ func templIsImportExprTerminator(ch rune) bool {
 func templValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
 
 func registerTemplScanMode() {
-	scanmode.RegisterScanner(TemplExternalScanner{}, (*templState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(TemplExternalScanner)
+	scanmode.RegisterScanner(templExternalScanner{}, (*templState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(templExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(TemplExternalScanner), right.(TemplExternalScanner)
+		a, b := left.(templExternalScanner), right.(templExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }

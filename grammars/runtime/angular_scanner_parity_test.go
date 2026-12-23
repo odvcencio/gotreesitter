@@ -34,13 +34,13 @@ func angularWithTimeout(t *testing.T, f func()) {
 
 // TestAngularScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestAngularScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "angular", AngularExternalScanner{})
+	checkRegisteredScanner(t, "angular", angularExternalScanner{})
 }
 
 // TestAngularCustomTag128AndInterpolationFollowC verifies C/src/tag.h:134-139
 // (INTERPOLATION=126, CUSTOM=128, END_=129) and C/src/scanner.c:32-119 unsigned-byte wire format.
 func TestAngularCustomTag128AndInterpolationFollowC(t *testing.T) {
-	sc := AngularExternalScanner{}
+	sc := angularExternalScanner{}
 	st := sc.Create()
 
 	portWantScan(t, "custom tag", portScan(sc, st, "app-card>", angularValidMask(angularTokStartTagName)), true, angularSymOf(angularTokStartTagName), 8)
@@ -62,7 +62,7 @@ func TestAngularCustomTag128AndInterpolationFollowC(t *testing.T) {
 
 // TestAngularSelfClosingAndEmptyQuotedStringFollowC covers C/src/scanner.c:299-310 and :393-404.
 func TestAngularSelfClosingAndEmptyQuotedStringFollowC(t *testing.T) {
-	sc := AngularExternalScanner{}
+	sc := angularExternalScanner{}
 	portWantScan(t, "empty stack self-close", portScanAt(sc, sc.Create(), "T/>", 1, angularValidMask(angularTokSelfClosingTagDelim)), true, angularSymOf(angularTokStartTagName), 3)
 	portWantScan(t, "empty quoted string", portScan(sc, sc.Create(), `""`, angularValidMask(angularTokEmptyQuotedString)), true, angularSymOf(angularTokEmptyQuotedString), 2)
 	portWantScan(t, "control flow start", portScan(sc, sc.Create(), "@if", angularValidMask(angularTokControlFlowStart)), true, angularSymOf(angularTokControlFlowStart), 1)
@@ -71,7 +71,7 @@ func TestAngularSelfClosingAndEmptyQuotedStringFollowC(t *testing.T) {
 // TestAngularSerializeLimitFollowC verifies C/src/scanner.c:32-119 truncation at 1024 bytes
 // and CheckpointIncomplete reporting.
 func TestAngularSerializeLimitFollowC(t *testing.T) {
-	sc := AngularExternalScanner{}
+	sc := angularExternalScanner{}
 	st := sc.Create().(*angularState)
 	for i := 0; i < 5; i++ {
 		st.exactTags = append(st.exactTags, angularExactTag{typ: angularExactCustom, name: bytesRepeat('A', 255)})
@@ -93,7 +93,7 @@ func TestAngularSerializeLimitFollowC(t *testing.T) {
 
 // TestAngularEmptyInputAndNoFinalNewlineTerminate exercises empty and unterminated inputs under a timeout.
 func TestAngularEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
-	sc := AngularExternalScanner{}
+	sc := angularExternalScanner{}
 	angularWithTimeout(t, func() {
 		inputs := []string{"", "<", "</", "<!", "<!--", "<!-- x", "<div", "{{", "}}", "@", `"`, `""`, "a"}
 		for _, src := range inputs {

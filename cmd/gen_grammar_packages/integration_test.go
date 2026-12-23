@@ -364,7 +364,7 @@ func TestResolvedTagsQueriesMatchAllBuiltins(t *testing.T) {
 // copyleftGrammarSymbols returns, for each grammar that licenses/grammars.json
 // marks copyleft, a pattern that matches its gotreesitter symbols: its package
 // path (grammars/jq.Language) or a Go identifier that has the name as a whole
-// word (caddyExternalLexStates, (*NimExternalScanner).Scan). A standalone binary must
+// word (caddyExternalLexStates, nimExternalScanner.Scan). A standalone binary must
 // link only its own grammar: the runtime support of the copyleft grammars
 // registers in grammarruntime.Register<Name>Support, which it never calls.
 func copyleftGrammarSymbols(t *testing.T) map[string]*regexp.Regexp {

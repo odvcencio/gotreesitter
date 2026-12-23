@@ -91,12 +91,12 @@ func registerXmlScanner() {
 	RegisterExternalScannerSpec(xmlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on the
 	// safe-state runs: the pinned C scanner itself fails on forged saved states.
-	scanmode.RegisterScanner(XMLExternalScanner{}, (*xmlScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(XMLExternalScanner)
+	scanmode.RegisterScanner(xMLExternalScanner{}, (*xmlScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(xMLExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(XMLExternalScanner), right.(XMLExternalScanner)
+		a, b := left.(xMLExternalScanner), right.(xMLExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -114,7 +114,7 @@ func (s *xmlScannerState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// XMLExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-xml.
+// xMLExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-xml.
 //
 // This is a Go port of the C external scanner from tree-sitter-xml
 // (https://github.com/tree-sitter-grammars/tree-sitter-xml). The scanner manages
@@ -129,7 +129,7 @@ func (s *xmlScannerState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type XMLExternalScanner struct {
+type xMLExternalScanner struct {
 	symbols         [xmlTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -138,31 +138,31 @@ type XMLExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers xml's external symbols.
-func (XMLExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := XMLExternalScanner{symbols: xmlDefaultSymTable}
+func (xMLExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := xMLExternalScanner{symbols: xmlDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, xmlExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s XMLExternalScanner) symbolTable() *[xmlTokenCount]gotreesitter.Symbol {
+func (s xMLExternalScanner) symbolTable() *[xmlTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([xmlTokenCount]gotreesitter.Symbol{}) {
 		return &xmlDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (XMLExternalScanner) Create() any {
+func (xMLExternalScanner) Create() any {
 	return &xmlScannerState{}
 }
 
-func (XMLExternalScanner) Destroy(payload any) {}
+func (xMLExternalScanner) Destroy(payload any) {}
 
 // xmlSerializationBufferSize is TREE_SITTER_SERIALIZATION_BUFFER_SIZE.
 const xmlSerializationBufferSize = 1024
 
-func (XMLExternalScanner) Serialize(payload any, buf []byte) int {
+func (xMLExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*xmlScannerState)
 	s.serializationIncomplete = false
 	tagCount := len(s.tags)
@@ -212,7 +212,7 @@ func (XMLExternalScanner) Serialize(payload any, buf []byte) int {
 	return size
 }
 
-func (XMLExternalScanner) Deserialize(payload any, buf []byte) {
+func (xMLExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*xmlScannerState)
 	s.serializationIncomplete = false
 	s.tags = s.tags[:0]
@@ -264,7 +264,7 @@ func (XMLExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (s XMLExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s xMLExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*xmlScannerState)
 
 	validSymbols = validByToken(validSymbols, s.externalToToken, xmlTokenCount)

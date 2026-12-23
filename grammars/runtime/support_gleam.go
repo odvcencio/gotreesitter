@@ -10,6 +10,6 @@ var gleamRuntimeOnce sync.Once
 func RegisterGleamSupport() {
 	gleamRuntimeOnce.Do(func() {
 		registerGleamScanner()
-		RegisterExternalScanner("gleam", GleamExternalScanner{})
+		RegisterExternalScanner("gleam", gleamExternalScanner{})
 	})
 }

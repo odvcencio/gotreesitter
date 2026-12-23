@@ -7,7 +7,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
-// TomlExternalScanner is a faithful port of tree-sitter-toml's src/scanner.c
+// tomlExternalScanner is a faithful port of tree-sitter-toml's src/scanner.c
 // (pinned commit 342d9be207c2dba869b9967124c679b5e6fd0ebe).
 //
 // The C scanner is stateless. It handles two things:
@@ -76,17 +76,17 @@ var tomlExternalScannerSpec = ExternalScannerSpec{
 func registerTomlScanner() {
 	RegisterExternalScannerSpec(tomlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(TomlExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(TomlExternalScanner)
+	scanmode.RegisterScanner(tomlExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(tomlExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(TomlExternalScanner), right.(TomlExternalScanner)
+		a, b := left.(tomlExternalScanner), right.(tomlExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// TomlExternalScanner ports tree-sitter-toml's stateless external scanner.
+// tomlExternalScanner ports tree-sitter-toml's stateless external scanner.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -95,7 +95,7 @@ func registerTomlScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type TomlExternalScanner struct {
+type tomlExternalScanner struct {
 	symbols         [tomlTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -104,21 +104,21 @@ type TomlExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers toml's external symbols.
-func (TomlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := TomlExternalScanner{symbols: tomlDefaultSymTable}
+func (tomlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := tomlExternalScanner{symbols: tomlDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, tomlExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (TomlExternalScanner) Create() any                      { return nil }
-func (TomlExternalScanner) Destroy(payload any)              {}
-func (TomlExternalScanner) SupportsIncrementalReuse() bool   { return true }
-func (TomlExternalScanner) ExternalScannerIsStateless() bool { return true }
+func (tomlExternalScanner) Create() any                      { return nil }
+func (tomlExternalScanner) Destroy(payload any)              {}
+func (tomlExternalScanner) SupportsIncrementalReuse() bool   { return true }
+func (tomlExternalScanner) ExternalScannerIsStateless() bool { return true }
 
-func (TomlExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (TomlExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (tomlExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (tomlExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // tomlScanMultilineStringEnd mirrors
 // tree_sitter_toml_external_scanner_scan_multiline_string_end in scanner.c.
@@ -155,7 +155,7 @@ func tomlScanMultilineStringEnd(lexer *gotreesitter.ExternalLexer, validSymbols 
 	return true
 }
 
-func (s TomlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s tomlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, tomlTokenCount)
 	syms := s.symbolTable()
 
@@ -188,7 +188,7 @@ func (s TomlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 	return false
 }
 
-func (s TomlExternalScanner) symbolTable() *[tomlTokenCount]gotreesitter.Symbol {
+func (s tomlExternalScanner) symbolTable() *[tomlTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([tomlTokenCount]gotreesitter.Symbol{}) {
 		return &tomlDefaultSymTable
 	}

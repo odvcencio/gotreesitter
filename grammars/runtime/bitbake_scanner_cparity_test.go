@@ -31,13 +31,13 @@ func bitbakeWithTimeout(t *testing.T, f func()) {
 
 // TestBitbakeScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestBitbakeScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "bitbake", BitbakeExternalScanner{})
+	checkRegisteredScanner(t, "bitbake", bitbakeExternalScanner{})
 }
 
 // TestBitbakeConcatUsesCIsSpaceLikeC: C/src/scanner.c:175-181 uses C iswspace
 // (ASCII whitespace), so U+00A0 (NBSP) is NOT treated as whitespace and emits CONCAT.
 func TestBitbakeConcatUsesCIsSpaceLikeC(t *testing.T) {
-	sc := BitbakeExternalScanner{}
+	sc := bitbakeExternalScanner{}
 	st := sc.Create()
 	got := portScan(sc, st, "\u00a0x", bitbakeValidMask(bbTokConcat))
 	portWantScan(t, "concat-nbsp", got, true, bbDefaultSymTable[bbTokConcat], 0)
@@ -46,7 +46,7 @@ func TestBitbakeConcatUsesCIsSpaceLikeC(t *testing.T) {
 // TestBitbakeSerializeMatchesCByteLayout: C/src/scanner.c:515-565
 // serializes the f-string flag, delimiter count, delimiters, and 1-byte indents.
 func TestBitbakeSerializeMatchesCByteLayout(t *testing.T) {
-	sc := BitbakeExternalScanner{}
+	sc := bitbakeExternalScanner{}
 	st := sc.Create().(*pythonScannerState)
 	st.Indents = []uint16{0, 4, 8}
 	buf := make([]byte, 64)
@@ -65,7 +65,7 @@ func TestBitbakeSerializeMatchesCByteLayout(t *testing.T) {
 // TestBitbakeShellContentNulIsNotEOF: C/src/scanner.c:455-513 checks lexer->eof(lexer),
 // so an embedded NUL byte inside shell content is consumed as content rather than EOF.
 func TestBitbakeShellContentNulIsNotEOF(t *testing.T) {
-	sc := BitbakeExternalScanner{}
+	sc := bitbakeExternalScanner{}
 	st := sc.Create()
 	src := "echo a\x00b\n}"
 	got := portScan(sc, st, src, bitbakeValidMask(bbTokShellContent))
@@ -75,7 +75,7 @@ func TestBitbakeShellContentNulIsNotEOF(t *testing.T) {
 // TestBitbakeEmptyInputAndNoFinalNewlineTerminate ensures Scan terminates on empty
 // input and input without a trailing newline across valid-symbol masks.
 func TestBitbakeEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
-	sc := BitbakeExternalScanner{}
+	sc := bitbakeExternalScanner{}
 	masks := [][]bool{
 		bitbakeValidMask(bbTokNewline, bbTokIndent, bbTokDedent),
 		bitbakeValidMask(bbTokConcat),

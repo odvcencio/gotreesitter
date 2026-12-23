@@ -70,12 +70,12 @@ var elmExternalScannerSpec = ExternalScannerSpec{
 func registerElmScanner() {
 	RegisterExternalScannerSpec(elmExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(ElmExternalScanner{}, (*elmState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(ElmExternalScanner)
+	scanmode.RegisterScanner(elmExternalScanner{}, (*elmState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(elmExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(ElmExternalScanner), right.(ElmExternalScanner)
+		a, b := left.(elmExternalScanner), right.(elmExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -93,7 +93,7 @@ func (s *elmState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// ElmExternalScanner handles indentation-based layout for Elm.
+// elmExternalScanner handles indentation-based layout for Elm.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -102,7 +102,7 @@ func (s *elmState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type ElmExternalScanner struct {
+type elmExternalScanner struct {
 	symbols         [elmTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -111,15 +111,15 @@ type ElmExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers elm's external symbols.
-func (ElmExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := ElmExternalScanner{symbols: elmDefaultSymTable}
+func (elmExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := elmExternalScanner{symbols: elmDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, elmExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s ElmExternalScanner) symbolTable() *[elmTokenCount]gotreesitter.Symbol {
+func (s elmExternalScanner) symbolTable() *[elmTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([elmTokenCount]gotreesitter.Symbol{}) {
 		return &elmDefaultSymTable
 	}
@@ -130,19 +130,19 @@ func (s ElmExternalScanner) symbolTable() *[elmTokenCount]gotreesitter.Symbol {
 // plus the empty-buffer reset in C/src/scanner.c:621-631 (deserialize(NULL, 0)),
 // which pushes base indent 0 before the first scan. Both ccore and scandiff call
 // Deserialize before scanning, while legacy fresh parses start directly from Create.
-func (ElmExternalScanner) Create() any {
+func (elmExternalScanner) Create() any {
 	return &elmState{indents: []uint8{0}}
 }
 
 // Destroy mirrors C/src/scanner.c:657-662 (tree_sitter_elm_external_scanner_destroy).
-func (ElmExternalScanner) Destroy(payload any) {}
+func (elmExternalScanner) Destroy(payload any) {}
 
 // elmSerializationBufferSize mirrors TREE_SITTER_SERIALIZATION_BUFFER_SIZE
 // checked in C/src/scanner.c:584,607.
 const elmSerializationBufferSize = 1024
 
 // Serialize mirrors C/src/scanner.c:578-613 (tree_sitter_elm_external_scanner_serialize).
-func (ElmExternalScanner) Serialize(payload any, buf []byte) int {
+func (elmExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*elmState)
 	s.serializationIncomplete = false
 	size := 0
@@ -197,7 +197,7 @@ func (ElmExternalScanner) Serialize(payload any, buf []byte) int {
 // Deserialize mirrors C/src/scanner.c:621-652 (tree_sitter_elm_external_scanner_deserialize).
 // Note: when length == 0 (or indent_length_length == 0), C clears runback/indents,
 // pushes 0 onto indents, and leaves scanner->indent_length untouched.
-func (ElmExternalScanner) Deserialize(payload any, buf []byte) {
+func (elmExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*elmState)
 	s.serializationIncomplete = false
 	s.runback = s.runback[:0]
@@ -248,7 +248,7 @@ func (ElmExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 // Scan mirrors C/src/scanner.c:165-548 (scan) and C/src/scanner.c:567-571.
-func (s ElmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s elmExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*elmState)
 
 	validSymbols = validByToken(validSymbols, s.externalToToken, elmTokenCount)

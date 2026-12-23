@@ -13,7 +13,7 @@ import (
 // deserialize returns without touching the payload when fewer than 8 bytes are
 // given.
 func TestTealStateBytesMatchPinnedC(t *testing.T) {
-	scanner := TealExternalScanner{}
+	scanner := tealExternalScanner{}
 	state := scanner.Create().(*tealState)
 	state.openingEqs, state.inStr, state.openingQuote = 0x01020304, true, '"'
 	buf := make([]byte, 1024)
@@ -43,7 +43,7 @@ func TestTealStateBytesMatchPinnedC(t *testing.T) {
 // the whole struct, so the two padding bytes survive a restore and a save, and
 // opening_quote is a char, read as signed on every target, so 0xff reads back as -1.
 func TestTealCopiesPaddingAndSignedQuoteLikeC(t *testing.T) {
-	scanner := TealExternalScanner{}
+	scanner := tealExternalScanner{}
 	st := scanner.Create().(*tealState)
 	scanner.Deserialize(st, []byte{0, 0, 0, 0, 0, 0xff, 7, 9})
 	out := make([]byte, 16)
@@ -59,7 +59,7 @@ func TestTealCopiesPaddingAndSignedQuoteLikeC(t *testing.T) {
 // TestTealEmptySnapshotLeavesPayloadUntouched: C returns without touching the
 // payload on an empty snapshot (scanner.c:98-100).
 func TestTealEmptySnapshotLeavesPayloadUntouched(t *testing.T) {
-	scanner := TealExternalScanner{}
+	scanner := tealExternalScanner{}
 	st := scanner.Create()
 	vs := make([]bool, tealTokenCount)
 	vs[tealTokShortStrStart] = true
@@ -77,7 +77,7 @@ func TestTealEmptySnapshotLeavesPayloadUntouched(t *testing.T) {
 // at the end of the line or at its closing bracket; an unterminated long comment fails
 // at EXPECT(']') (scanner.c:69).
 func TestTealCommentRunsPastNUL(t *testing.T) {
-	scanner := TealExternalScanner{}
+	scanner := tealExternalScanner{}
 	valid := make([]bool, tealTokenCount)
 	valid[tealTokComment] = true
 	sym := tealDefaultSymTable[tealTokComment]
@@ -103,7 +103,7 @@ func TestTealCommentRunsPastNUL(t *testing.T) {
 // `return valid_symbols[COMMENT] && scan_comment(lexer)`); the opener has consumed its characters and
 // reset the state by then. So with COMMENT and LONG_STRING_START valid, "[--" is a comment over bytes 0 to 3.
 func TestTealFailedLongStringOpenerFallsThroughToCommentLikeC(t *testing.T) {
-	scanner := TealExternalScanner{}
+	scanner := tealExternalScanner{}
 	valid := make([]bool, tealTokenCount)
 	valid[tealTokComment], valid[tealTokLongStringStart] = true, true
 	sym := tealDefaultSymTable[tealTokComment]

@@ -10,7 +10,7 @@ import (
 
 // Pinned C scanner src/scanner.c:166-234.
 func TestRubyScannerCParityReproducers(t *testing.T) {
-	sc := RubyExternalScanner{}
+	sc := rubyExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		{"mask-end", "\x0d\x0a", 0, "100000100001001011110001100101", "", true, 128, 0, 0, 1},
 		{"mask-found", "\x29", 0, "100100100010110000000011111100", "\x00\x00", true, 128, 0, 0, 1},
@@ -36,13 +36,13 @@ func TestRubyScannerCParityCharacterClasses(t *testing.T) {
 		{"non-ascii-identifier", "é!", 0, "000000000000000000000000100000", "", false, 0, 0, 0, 1},
 		{"non-ascii-after-ampersand", "&\xc2\xa0", 0, "000000000000000010000000000000", "", true, 143, 0, 1, 2},
 	} {
-		t.Run(tc.name, func(t *testing.T) { checkScannerGroup1(t, RubyExternalScanner{}, tc) })
+		t.Run(tc.name, func(t *testing.T) { checkScannerGroup1(t, rubyExternalScanner{}, tc) })
 	}
 }
 
 // C src/scanner.c:640-645 uses strchr, including its terminating NUL.
 func TestRubyScannerCParityShortInterpolationAtEOF(t *testing.T) {
-	checkScannerGroup1(t, RubyExternalScanner{}, scannerGroup1Case{
+	checkScannerGroup1(t, rubyExternalScanner{}, scannerGroup1Case{
 		"short-interpolation-eof", "#$", 0, "000000000010000000000000000000", "\x01\x03\x22\x22\x01\x01\x00", true, 156, 0, 1, 3,
 	})
 }
@@ -50,7 +50,7 @@ func TestRubyScannerCParityShortInterpolationAtEOF(t *testing.T) {
 // C src/scanner.c:710 compares a signed char heredoc byte with lookahead.
 func TestRubyScannerCParityNonASCIIHeredoc(t *testing.T) {
 	state := append(binary.NativeEndian.AppendUint32([]byte{0, 1, 0, 1, 1}, 1), 0xe9)
-	checkScannerGroup1(t, RubyExternalScanner{}, scannerGroup1Case{
+	checkScannerGroup1(t, rubyExternalScanner{}, scannerGroup1Case{
 		"non-ascii-heredoc", "é\n", 0, "000000000001000000000000000000", string(state), true, 139, 0, 3, 4,
 	})
 }
@@ -59,7 +59,7 @@ func TestRubyScannerCParityNonASCIIHeredoc(t *testing.T) {
 // for an invalid UTF-8 byte the C lookahead is -1, so the stored word byte is
 // 0xFF, not 0xFD (the low byte of U+FFFD, which the public lexer returns).
 func TestRubyScannerCParityHeredocQuotedInvalidByte(t *testing.T) {
-	sc := RubyExternalScanner{}
+	sc := rubyExternalScanner{}
 	cases := []struct {
 		name string
 		src  string

@@ -148,16 +148,16 @@ var scalaExternalScannerSpec = ExternalScannerSpec{
 func registerScalaScanner() {
 	RegisterExternalScannerSpec(scalaExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff).
-	scanmode.RegisterScanner(ScalaExternalScanner{}, (*scalaState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(ScalaExternalScanner)
+	scanmode.RegisterScanner(scalaExternalScanner{}, (*scalaState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(scalaExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scalaScannerKey(s), true
 	}, func(left, right any) bool {
-		return scalaSameConfig(left.(ScalaExternalScanner), right.(ScalaExternalScanner))
+		return scalaSameConfig(left.(scalaExternalScanner), right.(scalaExternalScanner))
 	})
 }
 
-func scalaScannerKey(s ScalaExternalScanner) []byte {
+func scalaScannerKey(s scalaExternalScanner) []byte {
 	key := scannerKey(s.symbols[:], s.externalToToken)
 	if s.grammarIdentityPresent {
 		key = append(key, 1)
@@ -167,7 +167,7 @@ func scalaScannerKey(s ScalaExternalScanner) []byte {
 	return append(key, s.grammarBlobSHA256[:]...)
 }
 
-func scalaSameConfig(a, b ScalaExternalScanner) bool {
+func scalaSameConfig(a, b scalaExternalScanner) bool {
 	return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken) &&
 		a.grammarIdentityPresent == b.grammarIdentityPresent &&
 		a.grammarBlobSHA256 == b.grammarBlobSHA256
@@ -200,18 +200,18 @@ func (s *scalaState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// ScalaExternalScanner handles auto-semicolons, indent/outdent, layout
+// scalaExternalScanner handles auto-semicolons, indent/outdent, layout
 // gating, XML mode, operator precedence classification, and string scanning
 // for Scala.
-type ScalaExternalScanner struct {
+type scalaExternalScanner struct {
 	symbols                [scaTokenCount]gotreesitter.Symbol
 	externalToToken        []int
 	grammarBlobSHA256      [32]byte
 	grammarIdentityPresent bool
 }
 
-func (ScalaExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	scanner := ScalaExternalScanner{symbols: scaDefaultSymTable}
+func (scalaExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	scanner := scalaExternalScanner{symbols: scaDefaultSymTable}
 	scanner.externalToToken = bindExternalScannerSpec(lang, scalaExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		scanner.symbols[tokenIdx] = sym
 	})
@@ -232,20 +232,20 @@ const (
 	scalaScannerCTargetBuffer    = 1024
 )
 
-func (s ScalaExternalScanner) symbolTable() *[scaTokenCount]gotreesitter.Symbol {
+func (s scalaExternalScanner) symbolTable() *[scaTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([scaTokenCount]gotreesitter.Symbol{}) {
 		return &scaDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (ScalaExternalScanner) Create() any {
+func (scalaExternalScanner) Create() any {
 	return &scalaState{
 		lastIndentationSize: -1,
 		lastColumn:          -1,
 	}
 }
-func (ScalaExternalScanner) Destroy(payload any) {}
+func (scalaExternalScanner) Destroy(payload any) {}
 
 // Serialize ports tree_sitter_scala_external_scanner_serialize
 // (C/src/scanner.c:163-188). The bytes equal the C layout: five little-endian
@@ -256,7 +256,7 @@ func (ScalaExternalScanner) Destroy(payload any) {}
 // stops only when a scan reports CheckpointIncomplete, which this payload
 // never does. (The runtime does not read a UsesExternalScannerCheckpoints
 // declaration.)
-func (ScalaExternalScanner) Serialize(payload any, buf []byte) int {
+func (scalaExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*scalaState)
 	s.serializationIncomplete = false
 	needed := scalaScannerCheckpointHeader + len(s.indents)*2
@@ -282,7 +282,7 @@ func (ScalaExternalScanner) Serialize(payload any, buf []byte) int {
 // five header fields without checking the length; a buffer shorter than the
 // header is not a state C ever writes, so the port resets (fail closed). A
 // trailing odd byte is ignored, as in C's integer division.
-func (ScalaExternalScanner) Deserialize(payload any, buf []byte) {
+func (scalaExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*scalaState)
 	s.serializationIncomplete = false
 	s.indents = s.indents[:0]
@@ -316,7 +316,7 @@ func (ScalaExternalScanner) Deserialize(payload any, buf []byte) {
 // runs the scan and then tracks whether the returned token was a
 // fewer-braces colon. Comments in between keep the flag; a false return does
 // not persist state anyway.
-func (scanner ScalaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (scanner scalaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*scalaState)
 	symbols := scanner.symbolTable()
 	validSymbols = validByToken(validSymbols, scanner.externalToToken, scaTokenCount)

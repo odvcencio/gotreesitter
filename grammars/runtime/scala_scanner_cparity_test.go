@@ -43,7 +43,7 @@ func TestScalaScannerModifierNeedsDecodedLookahead(t *testing.T) {
 	} {
 		valid := make([]bool, scaTokenCount)
 		valid[tc.token] = true
-		scanner := ScalaExternalScanner{}
+		scanner := scalaExternalScanner{}
 		lexer := newScalaExternalLexer([]byte(tc.source), 0, 0, 0)
 		if found := scanner.Scan(scanner.Create(), lexer, valid); found != tc.found {
 			t.Errorf("scan %q: found=%v, want %v", tc.source, found, tc.found)
@@ -63,7 +63,7 @@ func TestScalaScannerSerializeMatchesCLayout(t *testing.T) {
 		afterColonEol:       1,
 	}
 	buf := make([]byte, 4096)
-	size := (ScalaExternalScanner{}).Serialize(&state, buf)
+	size := (scalaExternalScanner{}).Serialize(&state, buf)
 	want := []byte{3, 0, 1, 0, 7, 0, 10, 0, 1, 0, 2, 0, 4, 0}
 	if !bytes.Equal(buf[:size], want) {
 		t.Fatalf("saved state = %v, want %v", buf[:size], want)
@@ -71,17 +71,17 @@ func TestScalaScannerSerializeMatchesCLayout(t *testing.T) {
 
 	// C refuses a state that does not fit its 1024-byte buffer (scanner.c:166).
 	full := scalaState{indents: make([]int16, (1024-10)/2)}
-	if n := (ScalaExternalScanner{}).Serialize(&full, buf); n != 1024 {
+	if n := (scalaExternalScanner{}).Serialize(&full, buf); n != 1024 {
 		t.Fatalf("largest state = %d bytes, want 1024", n)
 	}
 	full.indents = append(full.indents, 0)
-	if n := (ScalaExternalScanner{}).Serialize(&full, buf); n != 0 {
+	if n := (scalaExternalScanner{}).Serialize(&full, buf); n != 0 {
 		t.Fatalf("a state over the C buffer saved %d bytes, want 0", n)
 	}
 
 	// The default state has a non-empty save, so it differs from an absent one.
-	def := (ScalaExternalScanner{}).Create().(*scalaState)
-	if n := (ScalaExternalScanner{}).Serialize(def, buf); n != scalaScannerCheckpointHeader {
+	def := (scalaExternalScanner{}).Create().(*scalaState)
+	if n := (scalaExternalScanner{}).Serialize(def, buf); n != scalaScannerCheckpointHeader {
 		t.Fatalf("default state = %d bytes, want %d", n, scalaScannerCheckpointHeader)
 	}
 }
@@ -93,7 +93,7 @@ func TestScalaScannerEmptyAndUnterminatedInputTerminate(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		scanner := ScalaExternalScanner{}
+		scanner := scalaExternalScanner{}
 		for _, input := range inputs {
 			for sym := -1; sym < scaTokenCount; sym++ {
 				valid := make([]bool, scaTokenCount)
@@ -116,7 +116,7 @@ func TestScalaScannerEmptyAndUnterminatedInputTerminate(t *testing.T) {
 }
 
 func TestScalaScannerIsRegisteredForTheCore(t *testing.T) {
-	if _, ok := scanmode.Lookup(ScalaExternalScanner{}); !ok {
-		t.Fatalf("%T is not registered with scanmode", ScalaExternalScanner{})
+	if _, ok := scanmode.Lookup(scalaExternalScanner{}); !ok {
+		t.Fatalf("%T is not registered with scanmode", scalaExternalScanner{})
 	}
 }

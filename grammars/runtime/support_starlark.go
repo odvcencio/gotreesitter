@@ -11,6 +11,6 @@ func RegisterStarlarkSupport() {
 	starlarkRuntimeOnce.Do(func() {
 		registerStarlarkScannerSpec()
 		registerStarlarkScanMode()
-		RegisterExternalScanner("starlark", StarlarkExternalScanner{})
+		RegisterExternalScanner("starlark", starlarkExternalScanner{})
 	})
 }

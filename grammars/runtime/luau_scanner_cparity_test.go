@@ -6,7 +6,7 @@ import "testing"
 
 // Reproductions of the pinned C scanner, scanner.c:16, 48, 70-79, 147-148, 175-193.
 func TestLuauScannerCParityReproducers(t *testing.T) {
-	sc := LuauExternalScanner{}
+	sc := luauExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		{"damaged-end", "\x0a\xc3", 1, "100010", "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff", true, 95, 1, 1, 6},
 		{"damaged-found", "\xc3", 0, "100001", "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff", true, 96, 0, 1, 2},
@@ -24,7 +24,7 @@ func TestLuauScannerCParityReproducers(t *testing.T) {
 
 // scanner.c:16,70-79,175-184: a signed saved delimiter can match a C decode error.
 func TestLuauScannerCParityDamagedStateAfterScan(t *testing.T) {
-	sc := LuauExternalScanner{}
+	sc := luauExternalScanner{}
 	payload := sc.Create()
 	defer sc.Destroy(payload)
 	sc.Deserialize(payload, []byte("\xff\xff\xff\xff\xff\xff\xff\xff"))

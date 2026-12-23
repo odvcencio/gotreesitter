@@ -13,7 +13,7 @@ import (
 )
 
 func TestYAMLCheckpointRestorePreservesIndependentHistories(t *testing.T) {
-	scanner := YamlExternalScanner{}
+	scanner := yamlExternalScanner{}
 	payload := scanner.Create().(*yamlPayload)
 	deep := make([]byte, 10+4*17)
 	for i := 0; i < len(deep); i += 2 {
@@ -46,7 +46,7 @@ func TestYAMLCheckpointRestorePreservesIndependentHistories(t *testing.T) {
 }
 
 func TestYAMLCheckpointRestoreReusesIndentStorage(t *testing.T) {
-	scanner := YamlExternalScanner{}
+	scanner := yamlExternalScanner{}
 	payload := scanner.Create()
 	deep := make([]byte, 10+4*17)
 	scanner.Deserialize(payload, deep)
@@ -62,12 +62,12 @@ func TestYAMLCheckpointRestoreReusesIndentStorage(t *testing.T) {
 // The public value scanner must keep its interface while avoiding token-table
 // copies on every interface call. Rebinding must not change an existing value.
 func TestYAMLScannerSharesImmutableBindingAndKeepsPayloadsIndependent(t *testing.T) {
-	var _ gotreesitter.ExternalScanner = YamlExternalScanner{}
-	if got, want := unsafe.Sizeof(YamlExternalScanner{}), unsafe.Sizeof(uintptr(0)); got != want {
+	var _ gotreesitter.ExternalScanner = yamlExternalScanner{}
+	if got, want := unsafe.Sizeof(yamlExternalScanner{}), unsafe.Sizeof(uintptr(0)); got != want {
 		t.Fatalf("scanner value is %d bytes, want one %d-byte binding pointer", got, want)
 	}
 	lang := Language("yaml")
-	bound := YamlExternalScanner{}.ExternalScannerForLanguage(lang).(*YamlExternalScanner)
+	bound := yamlExternalScanner{}.ExternalScannerForLanguage(lang).(*yamlExternalScanner)
 	copied := *bound
 	before := *bound.symbolTable()
 	if bound.binding == nil || copied.binding != bound.binding {
@@ -82,7 +82,7 @@ func TestYAMLScannerSharesImmutableBindingAndKeepsPayloadsIndependent(t *testing
 	for i, symbol := range lang.ExternalSymbols {
 		renumbered.ExternalSymbols[i] = symbol + offset
 	}
-	rebound := copied.ExternalScannerForLanguage(renumbered).(*YamlExternalScanner)
+	rebound := copied.ExternalScannerForLanguage(renumbered).(*yamlExternalScanner)
 	for i, symbol := range before {
 		if got := rebound.symbolTable()[i]; got != symbol+offset {
 			t.Fatalf("renumbered token %d: got %d want %d", i, got, symbol+offset)
@@ -94,7 +94,7 @@ func TestYAMLScannerSharesImmutableBindingAndKeepsPayloadsIndependent(t *testing
 	if *bound.symbolTable() != before || *copied.symbolTable() != before || *rebound.symbolTable() != reboundBefore || rebound.binding == bound.binding {
 		t.Fatal("rebinding or input mutation changed the original immutable table")
 	}
-	if got := *(YamlExternalScanner{}).symbolTable(); got != yamlDefaultSymTable {
+	if got := *(yamlExternalScanner{}).symbolTable(); got != yamlDefaultSymTable {
 		t.Fatal("zero-value scanner lost its default symbol mapping")
 	}
 	a, b := bound.Create().(*yamlPayload), copied.Create().(*yamlPayload)
@@ -107,7 +107,7 @@ func TestYAMLScannerSharesImmutableBindingAndKeepsPayloadsIndependent(t *testing
 }
 
 func TestYAMLIndentFramesKeepPairsAcrossGrowthAndRestore(t *testing.T) {
-	scanner := YamlExternalScanner{}
+	scanner := yamlExternalScanner{}
 	first := scanner.Create().(*yamlPayload)
 	env := yamlEnv{st: &first.state}
 	if env.popInd() || env.curInd() != -1 || env.curIndTyp() != yIndRot || env.prtInd() != -1 {

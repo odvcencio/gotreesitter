@@ -14,7 +14,7 @@ import (
 // - :25 treats embedded NUL bytes inside comments as content
 // - :51-63 on '(' followed by '*' increments depth without consuming '*', so (*(*)*) closes at the first ')'
 func TestWolframScannerCParityReproducers(t *testing.T) {
-	sc := WolframExternalScanner{}
+	sc := wolframExternalScanner{}
 	sym := wolframDefaultSymTable[wolframTokComment]
 	cases := []scannerGroup1Case{
 		{"empty-input", "", 0, "1", "", false, 0, 0, 0, 1},

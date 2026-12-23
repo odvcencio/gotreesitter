@@ -13,7 +13,7 @@ import (
 // grew (or otherwise shifted overall symbol numbering) still emits the same
 // 10 externals in the same declared order, but under different absolute
 // Symbol IDs than the ones tsxSym* were pinned against. Before
-// TsxExternalScanner implemented ExternalScannerForLanguage, the scanner was
+// tsxExternalScanner implemented ExternalScannerForLanguage, the scanner was
 // attached raw (attachExternalScannerForLanguage's non-bound branch) and
 // every SetResultSymbol call emitted the stale, hardcoded tsxSym* IDs
 // regardless of the attached Language's real numbering -- silently
@@ -40,9 +40,9 @@ func TestTsxExternalScannerBindsPositionally(t *testing.T) {
 		"_function_signature_automatic_semicolon",
 		"__error_recovery",
 	)
-	tsxScanner, ok := TsxExternalScanner{}.ExternalScannerForLanguage(tsxLang).(TsxExternalScanner)
+	tsxScanner, ok := tsxExternalScanner{}.ExternalScannerForLanguage(tsxLang).(tsxExternalScanner)
 	if !ok {
-		t.Fatalf("TsxExternalScanner binding type = %T, want TsxExternalScanner", TsxExternalScanner{}.ExternalScannerForLanguage(tsxLang))
+		t.Fatalf("tsxExternalScanner binding type = %T, want tsxExternalScanner", tsxExternalScanner{}.ExternalScannerForLanguage(tsxLang))
 	}
 	if got := tsxScanner.externalToToken; got != nil {
 		t.Fatalf("tsx externalToToken = %v, want nil (every external is the token of the same index)", got)

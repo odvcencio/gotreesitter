@@ -17,10 +17,10 @@ func TestEditorconfigExternalScannerBindsExternalSymbolsPositionally(t *testing.
 	// symbol even though that index carries a different rule name here.
 	lang := editorconfigExternalBindingTestLanguage("_integer_range_start", "_end_of_file")
 
-	bound := EditorconfigExternalScanner{}.ExternalScannerForLanguage(lang)
-	scanner, ok := bound.(EditorconfigExternalScanner)
+	bound := editorconfigExternalScanner{}.ExternalScannerForLanguage(lang)
+	scanner, ok := bound.(editorconfigExternalScanner)
 	if !ok {
-		t.Fatalf("EditorconfigExternalScanner binding type = %T, want EditorconfigExternalScanner", bound)
+		t.Fatalf("editorconfigExternalScanner binding type = %T, want editorconfigExternalScanner", bound)
 	}
 	if got := scanner.externalToToken; got != nil {
 		t.Fatalf("editorconfig externalToToken = %v, want nil (every external is the token of the same index)", got)
@@ -48,10 +48,10 @@ func TestEditorconfigExternalScannerBindsShippedBlob(t *testing.T) {
 		t.Fatalf("editorconfig.ExternalSymbols = %v, want %v (update the scanner's default fallback table if this legitimately changed)", got, want)
 	}
 
-	bound := EditorconfigExternalScanner{}.ExternalScannerForLanguage(lang)
-	scanner, ok := bound.(EditorconfigExternalScanner)
+	bound := editorconfigExternalScanner{}.ExternalScannerForLanguage(lang)
+	scanner, ok := bound.(editorconfigExternalScanner)
 	if !ok {
-		t.Fatalf("EditorconfigExternalScanner binding type = %T, want EditorconfigExternalScanner", bound)
+		t.Fatalf("editorconfigExternalScanner binding type = %T, want editorconfigExternalScanner", bound)
 	}
 	if got, want := scanner.symbols[editorconfigTokEndOfFile], gotreesitter.Symbol(23); got != want {
 		t.Fatalf("bound end-of-file symbol = %d, want %d", got, want)
@@ -62,7 +62,7 @@ func TestEditorconfigExternalScannerBindsShippedBlob(t *testing.T) {
 }
 
 func TestEditorconfigExternalScannerZeroValueKeepsDefaultSymbols(t *testing.T) {
-	scanner := EditorconfigExternalScanner{}
+	scanner := editorconfigExternalScanner{}
 	symbols := scanner.symbolTable()
 	if got, want := symbols[editorconfigTokEndOfFile], editorconfigDefaultSymTable[editorconfigTokEndOfFile]; got != want {
 		t.Fatalf("zero-value end-of-file symbol = %d, want %d", got, want)

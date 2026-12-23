@@ -82,7 +82,7 @@ func registerStarlarkScannerSpec() {
 	RegisterExternalScannerSpec(slExternalScannerSpec)
 }
 
-// StarlarkExternalScanner handles indent/dedent and string literals for Starlark.
+// starlarkExternalScanner handles indent/dedent and string literals for Starlark.
 // Starlark is essentially Python syntax; this reuses the pythonScannerState type.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -92,7 +92,7 @@ func registerStarlarkScannerSpec() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type StarlarkExternalScanner struct {
+type starlarkExternalScanner struct {
 	symbols         [slTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -101,34 +101,34 @@ type StarlarkExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers starlark's external symbols.
-func (StarlarkExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := StarlarkExternalScanner{symbols: slDefaultSymTable}
+func (starlarkExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := starlarkExternalScanner{symbols: slDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, slExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s StarlarkExternalScanner) symbolTable() *[slTokenCount]gotreesitter.Symbol {
+func (s starlarkExternalScanner) symbolTable() *[slTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([slTokenCount]gotreesitter.Symbol{}) {
 		return &slDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (StarlarkExternalScanner) Create() any {
+func (starlarkExternalScanner) Create() any {
 	return &pythonScannerState{Indents: []uint16{0}}
 }
 
-func (StarlarkExternalScanner) Destroy(payload any) {}
+func (starlarkExternalScanner) Destroy(payload any) {}
 
 // Serialize and Deserialize use the starlark wire layout: one byte per indent
 // (tree-sitter-starlark scanner.c:363-413), unlike Python's two.
-func (StarlarkExternalScanner) Serialize(payload any, buf []byte) int {
+func (starlarkExternalScanner) Serialize(payload any, buf []byte) int {
 	return pythonruntime.SerializeStateByteIndents(payload.(*pythonScannerState), buf)
 }
 
-func (StarlarkExternalScanner) Deserialize(payload any, buf []byte) {
+func (starlarkExternalScanner) Deserialize(payload any, buf []byte) {
 	pythonruntime.DeserializeStateByteIndents(payload.(*pythonScannerState), buf)
 }
 
@@ -136,11 +136,11 @@ func (StarlarkExternalScanner) Deserialize(payload any, buf []byte) {
 // shares the same serialized indentation state and checkpoint restoration
 // semantics. Re-enable only after Starlark's DEDENT behavior is independently
 // certified.
-func (StarlarkExternalScanner) SupportsIncrementalReuse() bool { return false }
+func (starlarkExternalScanner) SupportsIncrementalReuse() bool { return false }
 
-func (StarlarkExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
+func (starlarkExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
-func (sc StarlarkExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc starlarkExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, slTokenCount)
 	syms := sc.symbolTable()
 
@@ -420,12 +420,12 @@ slAfterIndentLoop:
 }
 
 func registerStarlarkScanMode() {
-	scanmode.RegisterScanner(StarlarkExternalScanner{}, (*pythonScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(StarlarkExternalScanner)
+	scanmode.RegisterScanner(starlarkExternalScanner{}, (*pythonScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(starlarkExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(StarlarkExternalScanner), right.(StarlarkExternalScanner)
+		a, b := left.(starlarkExternalScanner), right.(starlarkExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }

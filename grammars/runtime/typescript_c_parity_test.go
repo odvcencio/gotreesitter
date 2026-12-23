@@ -9,7 +9,7 @@ import "testing"
 // tree-sitter-typescript-import-type.patch applied) in the C-faithful mode, one
 // rule per case.
 func TestTypeScriptCModeRulesLikeC(t *testing.T) {
-	scanner := TypeScriptExternalScanner{}
+	scanner := typeScriptExternalScanner{}
 	asi := tsDefaultSymTable[tsTokAutoSemicolon]
 	mask := func(tokens ...int) []bool {
 		m := make([]bool, tsTokenCount)
@@ -53,7 +53,7 @@ func TestTypeScriptCModeRulesLikeC(t *testing.T) {
 // examines the next byte when the || flag is set (scanner.h:167-171), so the cursor ends at byte 3, which is
 // column 1 of the second line; a scan that returns at the "i" ends at column 0.
 func TestTypeScriptCModeReadsPastTheIOfAnIdentifierLikeC(t *testing.T) {
-	scanner := TypeScriptExternalScanner{}
+	scanner := typeScriptExternalScanner{}
 	p := scanner.Create()
 	m := make([]bool, tsTokenCount)
 	m[tsTokAutoSemicolon] = true

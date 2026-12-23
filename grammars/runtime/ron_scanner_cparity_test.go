@@ -6,7 +6,7 @@ import "testing"
 
 // Reproducers and character-class behavior from the pinned C scanner, src/scanner.c:22, 41, 86-99, 140-145.
 func TestRonScannerCParityReproducers(t *testing.T) {
-	sc := RonExternalScanner{}
+	sc := ronExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		{"non-ascii-digit", "\xd9\xa1.0", 0, "0010", "", false, 0, 0, 0, 1},
 		{"non-ascii-letter", "1.\xc3\xa9", 0, "0010", "", true, 25, 0, 2, 3},

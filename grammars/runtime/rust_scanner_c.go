@@ -7,7 +7,7 @@ import (
 )
 
 // scanC follows tree-sitter-rust src/scanner.c:335 at commit 77a3747266f4.
-func (scanner RustExternalScanner) scanC(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (scanner rustExternalScanner) scanC(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, scanner.externalToToken, rustTokenCount)
 	symbols := scanner.symbolTable()
 	// If the error sentinel is valid, tree-sitter is in error recovery mode.

@@ -241,7 +241,7 @@ func tsxJsxTextC(lexer *gotreesitter.ExternalLexer, symbols *[tsxTokenCount]gotr
 // tsScanC is external_scanner_scan (the patched common/scanner.h:367-400,
 // after tree-sitter-typescript-import-type.patch and
 // tree-sitter-tsx-jsx-text-ampersand.patch).
-func (s TsxExternalScanner) scanC(lexer *gotreesitter.ExternalLexer, validSymbols []bool, symbols *[tsxTokenCount]gotreesitter.Symbol) bool {
+func (s tsxExternalScanner) scanC(lexer *gotreesitter.ExternalLexer, validSymbols []bool, symbols *[tsxTokenCount]gotreesitter.Symbol) bool {
 	if tsxValid(validSymbols, tsxTokTemplateChars) {
 		if tsxValid(validSymbols, tsxTokAutoSemicolon) {
 			return false
@@ -273,12 +273,12 @@ func (s TsxExternalScanner) scanC(lexer *gotreesitter.ExternalLexer, validSymbol
 }
 
 func registerTsxScanMode() {
-	scanmode.RegisterScanner(TsxExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(TsxExternalScanner)
+	scanmode.RegisterScanner(tsxExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(tsxExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(TsxExternalScanner), right.(TsxExternalScanner)
+		a, b := left.(tsxExternalScanner), right.(tsxExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }

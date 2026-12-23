@@ -10,6 +10,6 @@ var vueRuntimeOnce sync.Once
 func RegisterVueSupport() {
 	vueRuntimeOnce.Do(func() {
 		registerVueScanner()
-		RegisterExternalScanner("vue", VueExternalScanner{})
+		RegisterExternalScanner("vue", vueExternalScanner{})
 	})
 }

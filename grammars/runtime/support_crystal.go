@@ -10,6 +10,6 @@ var crystalRuntimeOnce sync.Once
 func RegisterCrystalSupport() {
 	crystalRuntimeOnce.Do(func() {
 		registerCrystalScanner()
-		RegisterExternalScanner("crystal", CrystalExternalScanner{})
+		RegisterExternalScanner("crystal", crystalExternalScanner{})
 	})
 }

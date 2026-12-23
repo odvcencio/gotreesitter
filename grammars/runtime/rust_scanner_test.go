@@ -21,9 +21,9 @@ func TestRustExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 		"float_literal",
 	)
 
-	scanner, ok := RustExternalScanner{}.ExternalScannerForLanguage(lang).(RustExternalScanner)
+	scanner, ok := rustExternalScanner{}.ExternalScannerForLanguage(lang).(rustExternalScanner)
 	if !ok {
-		t.Fatalf("RustExternalScanner binding type = %T, want RustExternalScanner", RustExternalScanner{}.ExternalScannerForLanguage(lang))
+		t.Fatalf("rustExternalScanner binding type = %T, want rustExternalScanner", rustExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
 	if got, want := scanner.externalToToken, []int{0, 1, 2, 3, 4}; !slices.Equal(got, want) {
 		t.Fatalf("rust externalToToken = %v, want %v", got, want)
@@ -49,7 +49,7 @@ func TestRustExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 }
 
 func TestRustExternalScannerZeroValueKeepsBuiltinSymbols(t *testing.T) {
-	symbols := RustExternalScanner{}.symbolTable()
+	symbols := rustExternalScanner{}.symbolTable()
 	if got, want := symbols[rustTokStringContent], rustSymStringContent; got != want {
 		t.Fatalf("zero-value string-content symbol = %d, want %d", got, want)
 	}

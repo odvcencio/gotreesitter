@@ -31,7 +31,7 @@ func TestRubyScannerMinusSymbolOrderMatchesGrammar(t *testing.T) {
 }
 
 func TestRubyScannerHeredocCheckpointFormat(t *testing.T) {
-	scanner := RubyExternalScanner{}
+	scanner := rubyExternalScanner{}
 	for _, tc := range []struct {
 		name string
 		word string

@@ -5,7 +5,7 @@ package grammarruntime
 import "testing"
 
 func TestEarthfileScannerCParityReproducers(t *testing.T) {
-	sc := EarthfileExternalScanner{}
+	sc := earthfileExternalScanner{}
 
 	t.Run("vertical-tab-never-infinite-loops", func(t *testing.T) {
 		for _, src := range []string{"\v", "\v  RUN echo hi", "\n\v\vRUN echo hi", "  \v\n"} {

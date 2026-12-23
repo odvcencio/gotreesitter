@@ -67,19 +67,19 @@ var dExternalScannerSpec = ExternalScannerSpec{
 func registerDScanner() {
 	RegisterExternalScannerSpec(dExternalScannerSpec)
 	// Qualified against the pinned C scanner.
-	scanmode.RegisterScanner(DExternalScanner{}, nil, func(value any) (any, []byte, bool) {
-		scanner := value.(DExternalScanner)
+	scanmode.RegisterScanner(dExternalScanner{}, nil, func(value any) (any, []byte, bool) {
+		scanner := value.(dExternalScanner)
 		scanner.externalToToken = append([]int(nil), scanner.externalToToken...)
 		return scanner, scannerKey(scanner.symbols[:], scanner.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(DExternalScanner), right.(DExternalScanner)
+		a, b := left.(dExternalScanner), right.(dExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// DExternalScanner handles external tokens for the D grammar.
+// dExternalScanner handles external tokens for the D grammar.
 // Ported from tree-sitter-d/src/scanner.c.
-type DExternalScanner struct {
+type dExternalScanner struct {
 	symbols         [dTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -87,34 +87,34 @@ type DExternalScanner struct {
 // ExternalScannerForLanguage binds this scanner's token slots to lang's
 // concrete external symbol IDs so Scan reports the IDs the parser table
 // actually expects, instead of IDs frozen at some earlier grammar revision.
-func (DExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := DExternalScanner{symbols: dDefaultSymTable}
+func (dExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := dExternalScanner{symbols: dDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, dExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (DExternalScanner) Create() any                           { return nil }
-func (DExternalScanner) Destroy(payload any)                   {}
-func (DExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (DExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (dExternalScanner) Create() any                           { return nil }
+func (dExternalScanner) Destroy(payload any)                   {}
+func (dExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (dExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (DExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (DExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (DExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (dExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (dExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (dExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (s DExternalScanner) symbolTable() *[dTokenCount]gotreesitter.Symbol {
+func (s dExternalScanner) symbolTable() *[dTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([dTokenCount]gotreesitter.Symbol{}) {
 		return &dDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (s DExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s dExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, dTokenCount)
 	symbols := s.symbolTable()
 

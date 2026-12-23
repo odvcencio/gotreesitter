@@ -213,12 +213,12 @@ var perlExternalScannerSpec = ExternalScannerSpec{
 func registerPerlScanner() {
 	RegisterExternalScannerSpec(perlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff).
-	scanmode.RegisterScanner(PerlExternalScanner{}, (*plState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(PerlExternalScanner)
+	scanmode.RegisterScanner(perlExternalScanner{}, (*plState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(perlExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(PerlExternalScanner), right.(PerlExternalScanner)
+		a, b := left.(perlExternalScanner), right.(perlExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -384,8 +384,8 @@ func plCloseForOpen(c rune) rune {
 	}
 }
 
-// PerlExternalScanner implements gotreesitter.ExternalScanner for Perl.
-type PerlExternalScanner struct {
+// perlExternalScanner implements gotreesitter.ExternalScanner for Perl.
+type perlExternalScanner struct {
 	symbols         [plTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -394,21 +394,21 @@ type PerlExternalScanner struct {
 // Language's external symbols, so every future perl grammar bump only needs
 // to update perlExternalScannerSpec.Externals instead of hand-renumbering
 // plSym* constants throughout this file.
-func (PerlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := PerlExternalScanner{symbols: plDefaultSymTable}
+func (perlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := perlExternalScanner{symbols: plDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, perlExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (PerlExternalScanner) Create() any {
+func (perlExternalScanner) Create() any {
 	return &plState{}
 }
 
-func (PerlExternalScanner) Destroy(payload any) {}
+func (perlExternalScanner) Destroy(payload any) {}
 
-func (PerlExternalScanner) Serialize(payload any, buf []byte) int {
+func (perlExternalScanner) Serialize(payload any, buf []byte) int {
 	st := payload.(*plState)
 	// C/src/scanner.c:311-335 uses an eight-bit quote count followed by
 	// three int32 fields per quote and the fixed-size heredoc state.
@@ -457,7 +457,7 @@ func (PerlExternalScanner) Serialize(payload any, buf []byte) int {
 // heredoc fields as they are, as C does; Create starts from a zeroed state. C reads
 // a non-empty buffer without checking its length. A buffer that is too short is
 // not a state C ever writes, so the port resets the whole state (fail closed).
-func (PerlExternalScanner) Deserialize(payload any, buf []byte) {
+func (perlExternalScanner) Deserialize(payload any, buf []byte) {
 	st := payload.(*plState)
 	st.quotes = st.quotes[:0]
 	if len(buf) == 0 {
@@ -500,12 +500,12 @@ func (PerlExternalScanner) Deserialize(payload any, buf []byte) {
 
 // Scan remaps the grammar's external-index validSymbols into scanner
 // token-index order, then defers to plScan for the actual lexing.
-func (s PerlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s perlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, plTokenCount)
 	return plScan(payload, lexer, validSymbols, s.symbolTable())
 }
 
-func (s PerlExternalScanner) symbolTable() *[plTokenCount]gotreesitter.Symbol {
+func (s perlExternalScanner) symbolTable() *[plTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([plTokenCount]gotreesitter.Symbol{}) {
 		return &plDefaultSymTable
 	}

@@ -12,7 +12,7 @@ import (
 // tree-sitter-typescript-import-type.patch applied) in the C-faithful mode, one
 // rule per case.
 func TestTsxCModeRulesLikeC(t *testing.T) {
-	scanner := TsxExternalScanner{}
+	scanner := tsxExternalScanner{}
 	asi := tsxDefaultSymTable[tsxTokAutoSemicolon]
 	mask := func(tokens ...int) []bool {
 		m := make([]bool, tsxTokenCount)
@@ -56,7 +56,7 @@ func TestTsxCModeRulesLikeC(t *testing.T) {
 // examines the next byte when the || flag is set (scanner.h:167-171), so the cursor ends at byte 3, which is
 // column 1 of the second line; a scan that returns at the "i" ends at column 0.
 func TestTsxCModeReadsPastTheIOfAnIdentifierLikeC(t *testing.T) {
-	scanner := TsxExternalScanner{}
+	scanner := tsxExternalScanner{}
 	p := scanner.Create()
 	m := make([]bool, tsxTokenCount)
 	m[tsxTokAutoSemicolon] = true
@@ -70,7 +70,7 @@ func TestTsxCModeReadsPastTheIOfAnIdentifierLikeC(t *testing.T) {
 // its read dependency. A leading entity is left to the internal DFA even if
 // the character after its semicolon would satisfy another external rule.
 func TestTsxCModeJSXCharacterReferenceBoundary(t *testing.T) {
-	scanner := TsxExternalScanner{}
+	scanner := tsxExternalScanner{}
 	payload := scanner.Create()
 	defer scanner.Destroy(payload)
 	cases := []struct {

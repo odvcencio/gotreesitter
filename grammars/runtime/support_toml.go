@@ -10,6 +10,6 @@ var tomlRuntimeOnce sync.Once
 func RegisterTomlSupport() {
 	tomlRuntimeOnce.Do(func() {
 		registerTomlScanner()
-		RegisterExternalScanner("toml", TomlExternalScanner{})
+		RegisterExternalScanner("toml", tomlExternalScanner{})
 	})
 }

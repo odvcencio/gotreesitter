@@ -12,7 +12,7 @@ import (
 // C/src/scanner.c:348-376 falls through to the final return false at
 // C/src/scanner.c:526, instead of checking the operator end.
 func TestElixirScannerCParityPartialBinaryOperator(t *testing.T) {
-	sc := ElixirExternalScanner{}
+	sc := elixirExternalScanner{}
 	valid := make([]bool, elixirTokenCount)
 	valid[elixirTokNewlineBeforeBinaryOperator] = true
 

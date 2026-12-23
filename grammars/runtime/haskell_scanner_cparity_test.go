@@ -60,7 +60,7 @@ func TestHaskellScannerCParityReproducers(t *testing.T) {
 		{"ordinary-state", "", 0, "0100000001100000001011111010110010000010110000111", "", true, 110, 0, 0, 1, "01000000000000000000000000000000000000000000000000000000"},
 		{"ordinary-symbol", "ff", 0, "0100000001100000001011111010110010000010110000111", "", true, 110, 0, 0, 5, "01000000000000000000000000000000000000000000000000000000"},
 	}
-	sc := HaskellExternalScanner{}
+	sc := haskellExternalScanner{}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			src := hsDecodeHex(t, tc.srcHex)
@@ -117,7 +117,7 @@ func TestHaskellScannerStateLayoutMatchesC(t *testing.T) {
 	if back.newline != st.newline || len(back.contexts) != 2 || back.contexts[0] != st.contexts[0] || back.contexts[1] != st.contexts[1] {
 		t.Fatalf("round trip = %+v", back)
 	}
-	sc := HaskellExternalScanner{}
+	sc := haskellExternalScanner{}
 	big := &hsState{contexts: make([]hsContext, 126)} // 20 + 126*8 = 1028 > 1024
 	if n := sc.Serialize(big, buf); n != 0 || !big.CheckpointIncomplete() {
 		t.Fatalf("oversized checkpoint: length=%d incomplete=%v, want 0 and true", n, big.CheckpointIncomplete())
@@ -141,7 +141,7 @@ func TestHaskellScannerStateLayoutMatchesC(t *testing.T) {
 // Empty input and input without a final newline end each scan quickly, with a
 // timeout (AGENTS.md section 11, item 2).
 func TestHaskellScannerEmptyAndUnterminatedInput(t *testing.T) {
-	sc := HaskellExternalScanner{}
+	sc := haskellExternalScanner{}
 	all := make([]bool, hsTokenCount)
 	for i := range all {
 		all[i] = true

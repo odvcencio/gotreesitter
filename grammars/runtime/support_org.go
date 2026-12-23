@@ -10,6 +10,6 @@ var orgRuntimeOnce sync.Once
 func RegisterOrgSupport() {
 	orgRuntimeOnce.Do(func() {
 		registerOrgScanner()
-		RegisterExternalScanner("org", OrgExternalScanner{})
+		RegisterExternalScanner("org", orgExternalScanner{})
 	})
 }

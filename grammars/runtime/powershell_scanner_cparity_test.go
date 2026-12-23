@@ -6,7 +6,7 @@ import "testing"
 
 // Reproductions of the pinned C scanner, scanner.c:32-43.
 func TestPowershellScannerCParityReproducers(t *testing.T) {
-	sc := PowershellExternalScanner{}
+	sc := powershellExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		{"ordinary-found", "\xc2\xa0", 0, "10", "", false, 0, 0, 0, 1},
 		{"ordinary-lookahead", "\x0a\xe2\x80\xa8", 1, "11", "", false, 0, 0, 0, 2},

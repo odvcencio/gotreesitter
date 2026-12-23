@@ -31,7 +31,7 @@ func TestKconfigScannerCParityReproducers(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			lexer := newPortParityLexer([]byte(c.src), 0, 0, 0)
 			portInstallObserver(lexer)
-			ok := KconfigExternalScanner{}.Scan(nil, lexer, []bool{true})
+			ok := kconfigExternalScanner{}.Scan(nil, lexer, []bool{true})
 			r := portObserve(lexer, ok)
 			if r.ok != c.found || (c.found && (r.start != c.start || r.end != c.end)) {
 				t.Errorf("got found=%v start=%d end=%d; want found=%v start=%d end=%d", r.ok, r.start, r.end, c.found, c.start, c.end)

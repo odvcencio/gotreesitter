@@ -20,9 +20,9 @@ func TestDartExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 		"_block_comment",
 	)
 
-	scanner, ok := DartExternalScanner{}.ExternalScannerForLanguage(lang).(DartExternalScanner)
+	scanner, ok := dartExternalScanner{}.ExternalScannerForLanguage(lang).(dartExternalScanner)
 	if !ok {
-		t.Fatalf("DartExternalScanner binding type = %T, want DartExternalScanner", DartExternalScanner{}.ExternalScannerForLanguage(lang))
+		t.Fatalf("dartExternalScanner binding type = %T, want dartExternalScanner", dartExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
 	if got, want := scanner.externalToToken, []int{0, 1, 2, 3, 4}; !slices.Equal(got, want) {
 		t.Fatalf("dart externalToToken = %v, want %v", got, want)
@@ -43,7 +43,7 @@ func TestDartExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 }
 
 func TestDartExternalScannerZeroValueKeepsLegacySymbols(t *testing.T) {
-	scanner := DartExternalScanner{}
+	scanner := dartExternalScanner{}
 	symbols := scanner.symbolTable()
 	if got, want := symbols[dartTokTemplateCharsDouble], dartSymTemplateCharsDouble; got != want {
 		t.Fatalf("zero-value template-double symbol = %d, want %d", got, want)

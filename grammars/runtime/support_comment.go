@@ -10,6 +10,6 @@ var commentRuntimeOnce sync.Once
 func RegisterCommentSupport() {
 	commentRuntimeOnce.Do(func() {
 		registerCommentScanner()
-		RegisterExternalScanner("comment", CommentExternalScanner{})
+		RegisterExternalScanner("comment", commentExternalScanner{})
 	})
 }

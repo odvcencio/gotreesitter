@@ -68,12 +68,12 @@ var dockerfileExternalScannerSpec = ExternalScannerSpec{
 func registerDockerfileScanner() {
 	RegisterExternalScannerSpec(dockerfileExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(DockerfileExternalScanner{}, (*dockerfileScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(DockerfileExternalScanner)
+	scanmode.RegisterScanner(dockerfileExternalScanner{}, (*dockerfileScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(dockerfileExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(DockerfileExternalScanner), right.(DockerfileExternalScanner)
+		a, b := left.(dockerfileExternalScanner), right.(dockerfileExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -94,7 +94,7 @@ func (s *dockerfileScannerState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// DockerfileExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-dockerfile.
+// dockerfileExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-dockerfile.
 //
 // This is a Go port of the C external scanner from camdencheek/tree-sitter-dockerfile.
 // The scanner manages Dockerfile heredoc syntax (<<MARKER / <<-MARKER) with a stack
@@ -112,7 +112,7 @@ func (s *dockerfileScannerState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type DockerfileExternalScanner struct {
+type dockerfileExternalScanner struct {
 	symbols         [dockerfileTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -121,28 +121,28 @@ type DockerfileExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers dockerfile's external symbols.
-func (DockerfileExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := DockerfileExternalScanner{symbols: dockerfileDefaultSymTable}
+func (dockerfileExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := dockerfileExternalScanner{symbols: dockerfileDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, dockerfileExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s DockerfileExternalScanner) symbolTable() *[dockerfileTokenCount]gotreesitter.Symbol {
+func (s dockerfileExternalScanner) symbolTable() *[dockerfileTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([dockerfileTokenCount]gotreesitter.Symbol{}) {
 		return &dockerfileDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (DockerfileExternalScanner) Create() any {
+func (dockerfileExternalScanner) Create() any {
 	return &dockerfileScannerState{}
 }
 
-func (DockerfileExternalScanner) Destroy(payload any) {}
+func (dockerfileExternalScanner) Destroy(payload any) {}
 
-func (DockerfileExternalScanner) Serialize(payload any, buf []byte) int {
+func (dockerfileExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*dockerfileScannerState)
 	s.serializationIncomplete = false
 	if len(buf) < 2 {
@@ -186,7 +186,7 @@ func (DockerfileExternalScanner) Serialize(payload any, buf []byte) int {
 	return pos
 }
 
-func (DockerfileExternalScanner) Deserialize(payload any, buf []byte) {
+func (dockerfileExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*dockerfileScannerState)
 	s.serializationIncomplete = false
 	s.inHeredoc = false
@@ -223,7 +223,7 @@ func (DockerfileExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc DockerfileExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc dockerfileExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*dockerfileScannerState)
 
 	validSymbols = validByToken(validSymbols, sc.externalToToken, dockerfileTokenCount)

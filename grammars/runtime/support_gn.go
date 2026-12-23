@@ -10,6 +10,6 @@ var gnRuntimeOnce sync.Once
 func RegisterGnSupport() {
 	gnRuntimeOnce.Do(func() {
 		registerGnScanner()
-		RegisterExternalScanner("gn", GnExternalScanner{})
+		RegisterExternalScanner("gn", gnExternalScanner{})
 	})
 }

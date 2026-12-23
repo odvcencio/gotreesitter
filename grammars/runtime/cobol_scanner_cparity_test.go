@@ -9,7 +9,7 @@ import (
 )
 
 func TestCobolScannerCParityReproducers(t *testing.T) {
-	sc := CobolExternalScanner{}
+	sc := cobolExternalScanner{}
 
 	t.Run("short-prefix-terminates-at-eof", func(t *testing.T) {
 		for _, src := range []string{"A", "AB", "12345", "A\x00B"} {

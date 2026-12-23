@@ -72,12 +72,12 @@ var luaExternalScannerSpec = ExternalScannerSpec{
 func registerLuaScanner() {
 	RegisterExternalScannerSpec(luaExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(LuaExternalScanner{}, (*luaScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(LuaExternalScanner)
+	scanmode.RegisterScanner(luaExternalScanner{}, (*luaScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(luaExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(LuaExternalScanner), right.(LuaExternalScanner)
+		a, b := left.(luaExternalScanner), right.(luaExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -95,7 +95,7 @@ func (s *luaScannerState) reset() {
 	s.levelCount = 0
 }
 
-// LuaExternalScanner is a line-faithful port of the pinned upstream
+// luaExternalScanner is a line-faithful port of the pinned upstream
 // src/scanner.c (tree-sitter-grammars/tree-sitter-lua @ 10fe0054). It scans
 // long-bracket block strings/comments: [[ ... ]], [=[ ... ]=], etc.
 //
@@ -106,7 +106,7 @@ func (s *luaScannerState) reset() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type LuaExternalScanner struct {
+type luaExternalScanner struct {
 	symbols         [luaTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -115,25 +115,25 @@ type LuaExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers lua's external symbols.
-func (LuaExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := LuaExternalScanner{symbols: luaDefaultSymTable}
+func (luaExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := luaExternalScanner{symbols: luaDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, luaExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s LuaExternalScanner) symbolTable() *[luaTokenCount]gotreesitter.Symbol {
+func (s luaExternalScanner) symbolTable() *[luaTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([luaTokenCount]gotreesitter.Symbol{}) {
 		return &luaDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (LuaExternalScanner) Create() any         { return &luaScannerState{} }
-func (LuaExternalScanner) Destroy(payload any) {}
+func (luaExternalScanner) Create() any         { return &luaScannerState{} }
+func (luaExternalScanner) Destroy(payload any) {}
 
-func (LuaExternalScanner) Serialize(payload any, buf []byte) int {
+func (luaExternalScanner) Serialize(payload any, buf []byte) int {
 	s, ok := payload.(*luaScannerState)
 	if !ok || len(buf) < 2 {
 		return 0
@@ -143,7 +143,7 @@ func (LuaExternalScanner) Serialize(payload any, buf []byte) int {
 	return 2
 }
 
-func (LuaExternalScanner) Deserialize(payload any, buf []byte) {
+func (luaExternalScanner) Deserialize(payload any, buf []byte) {
 	s, ok := payload.(*luaScannerState)
 	if !ok {
 		return
@@ -252,7 +252,7 @@ func luaScanCommentContent(s *luaScannerState, lexer *gotreesitter.ExternalLexer
 	return false
 }
 
-func (s LuaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s luaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state, ok := payload.(*luaScannerState)
 	if !ok {
 		return false

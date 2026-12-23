@@ -90,12 +90,12 @@ func registerFortranScanner() {
 	RegisterExternalScannerSpec(ftnExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on the
 	// safe-state runs: the pinned C scanner itself fails on forged saved states.
-	scanmode.RegisterScanner(FortranExternalScanner{}, (*ftnState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(FortranExternalScanner)
+	scanmode.RegisterScanner(fortranExternalScanner{}, (*ftnState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(fortranExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(FortranExternalScanner), right.(FortranExternalScanner)
+		a, b := left.(fortranExternalScanner), right.(fortranExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -136,7 +136,7 @@ func (s *ftnState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// FortranExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-fortran.
+// fortranExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-fortran.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -145,7 +145,7 @@ func (s *ftnState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type FortranExternalScanner struct {
+type fortranExternalScanner struct {
 	symbols         [ftnTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -154,28 +154,28 @@ type FortranExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers fortran's external symbols.
-func (FortranExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := FortranExternalScanner{symbols: ftnDefaultSymTable}
+func (fortranExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := fortranExternalScanner{symbols: ftnDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, ftnExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s FortranExternalScanner) symbolTable() *[ftnTokenCount]gotreesitter.Symbol {
+func (s fortranExternalScanner) symbolTable() *[ftnTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([ftnTokenCount]gotreesitter.Symbol{}) {
 		return &ftnDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (FortranExternalScanner) Create() any {
+func (fortranExternalScanner) Create() any {
 	return &ftnState{}
 }
 
-func (FortranExternalScanner) Destroy(payload any) {}
+func (fortranExternalScanner) Destroy(payload any) {}
 
-func (FortranExternalScanner) Serialize(payload any, buf []byte) int {
+func (fortranExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*ftnState)
 	s.serializationIncomplete = false
 	if s.depth < 0 || s.depth > ftnMaxLabelStack {
@@ -235,7 +235,7 @@ func (FortranExternalScanner) Serialize(payload any, buf []byte) int {
 // as if it continued with zero bytes (the scanner's saved-state buffer is zero filled), and
 // bytes past the layout are ignored. The old data in labels and counts stays where the state
 // does not reach it, as in C.
-func (FortranExternalScanner) Deserialize(payload any, buf []byte) {
+func (fortranExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*ftnState)
 	s.serializationIncomplete = false
 
@@ -297,7 +297,7 @@ func (FortranExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc FortranExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc fortranExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*ftnState)
 
 	validSymbols = validByToken(validSymbols, sc.externalToToken, ftnTokenCount)

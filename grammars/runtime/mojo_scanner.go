@@ -99,7 +99,7 @@ func registerMojoScannerSpec() {
 	RegisterExternalScannerSpec(mojoExternalScannerSpec)
 }
 
-// MojoExternalScanner is the tree-sitter-python external scanner retargeted
+// mojoExternalScanner is the tree-sitter-python external scanner retargeted
 // at the mojo grammar's symbol IDs. Mojo's scanner.c is byte-for-byte
 // python's scanner minus the `except` external, so the state shape and the
 // scan logic are shared with PythonExternalScanner.
@@ -111,7 +111,7 @@ func registerMojoScannerSpec() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type MojoExternalScanner struct {
+type mojoExternalScanner struct {
 	symbols         [mojoTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -120,43 +120,43 @@ type MojoExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers mojo's external symbols.
-func (MojoExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := MojoExternalScanner{symbols: mojoDefaultSymTable}
+func (mojoExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := mojoExternalScanner{symbols: mojoDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, mojoExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s MojoExternalScanner) symbolTable() *[mojoTokenCount]gotreesitter.Symbol {
+func (s mojoExternalScanner) symbolTable() *[mojoTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([mojoTokenCount]gotreesitter.Symbol{}) {
 		return &mojoDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (MojoExternalScanner) Create() any {
+func (mojoExternalScanner) Create() any {
 	return &pythonScannerState{Indents: []uint16{0}}
 }
 
-func (MojoExternalScanner) Destroy(payload any) {}
+func (mojoExternalScanner) Destroy(payload any) {}
 
-func (MojoExternalScanner) Serialize(payload any, buf []byte) int {
+func (mojoExternalScanner) Serialize(payload any, buf []byte) int {
 	return serializePythonScannerState(payload.(*pythonScannerState), buf)
 }
 
-func (MojoExternalScanner) Deserialize(payload any, buf []byte) {
+func (mojoExternalScanner) Deserialize(payload any, buf []byte) {
 	deserializePythonScannerState(payload.(*pythonScannerState), buf)
 }
 
 // SupportsIncrementalReuse remains disabled with Python's scanner: Mojo shares
 // the same serialized indentation state and checkpoint restoration semantics.
 // Re-enable only after Mojo's DEDENT behavior is independently certified.
-func (MojoExternalScanner) SupportsIncrementalReuse() bool { return false }
+func (mojoExternalScanner) SupportsIncrementalReuse() bool { return false }
 
-func (MojoExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
+func (mojoExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
-func (sc MojoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc mojoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	// The valid-symbol mask is in external-index order of the bound language;
 	// map it to the scanner's token order, as the python and starlark ports do
 	// (docs/external-scanners.md).
@@ -437,12 +437,12 @@ afterIndentLoop:
 }
 
 func registerMojoScanMode() {
-	scanmode.RegisterScanner(MojoExternalScanner{}, (*pythonScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(MojoExternalScanner)
+	scanmode.RegisterScanner(mojoExternalScanner{}, (*pythonScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(mojoExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(MojoExternalScanner), right.(MojoExternalScanner)
+		a, b := left.(mojoExternalScanner), right.(mojoExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }

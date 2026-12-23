@@ -10,6 +10,6 @@ var dtdRuntimeOnce sync.Once
 func RegisterDtdSupport() {
 	dtdRuntimeOnce.Do(func() {
 		registerDtdScanner()
-		RegisterExternalScanner("dtd", DtdExternalScanner{})
+		RegisterExternalScanner("dtd", dtdExternalScanner{})
 	})
 }

@@ -13,7 +13,7 @@ import (
 // automaton grew (or otherwise shifted overall symbol numbering) still emits
 // the same 8 externals in the same declared order, but under different
 // absolute Symbol IDs than the ones jsSym* were pinned against. Before
-// JavaScriptExternalScanner implemented ExternalScannerForLanguage, the
+// javaScriptExternalScanner implemented ExternalScannerForLanguage, the
 // scanner was attached raw (attachExternalScannerForLanguage's non-bound
 // branch) and every SetResultSymbol call emitted the stale, hardcoded jsSym*
 // IDs regardless of the attached Language's real numbering — silently
@@ -38,9 +38,9 @@ func TestJavaScriptExternalScannerBindsPositionally(t *testing.T) {
 		"regex_pattern",
 		"jsx_text",
 	)
-	jsScanner, ok := JavaScriptExternalScanner{}.ExternalScannerForLanguage(jsLang).(JavaScriptExternalScanner)
+	jsScanner, ok := javaScriptExternalScanner{}.ExternalScannerForLanguage(jsLang).(javaScriptExternalScanner)
 	if !ok {
-		t.Fatalf("JavaScriptExternalScanner binding type = %T, want JavaScriptExternalScanner", JavaScriptExternalScanner{}.ExternalScannerForLanguage(jsLang))
+		t.Fatalf("javaScriptExternalScanner binding type = %T, want javaScriptExternalScanner", javaScriptExternalScanner{}.ExternalScannerForLanguage(jsLang))
 	}
 	if got := jsScanner.externalToToken; got != nil {
 		t.Fatalf("javascript externalToToken = %v, want nil (every external is the token of the same index)", got)

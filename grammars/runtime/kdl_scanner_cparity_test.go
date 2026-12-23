@@ -12,7 +12,7 @@ import (
 // a NUL byte as end of input: a NUL inside r#"..."# is content, while a
 // truly unterminated raw string fails.
 func TestKdlScannerCParityRawStringNUL(t *testing.T) {
-	sc := KdlExternalScanner{}
+	sc := kdlExternalScanner{}
 	valid := make([]bool, kdlTokenCount)
 	valid[kdlTokRawString] = true
 

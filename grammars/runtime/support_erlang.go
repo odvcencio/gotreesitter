@@ -10,6 +10,6 @@ var erlangRuntimeOnce sync.Once
 func RegisterErlangSupport() {
 	erlangRuntimeOnce.Do(func() {
 		registerErlangScanner()
-		RegisterExternalScanner("erlang", ErlangExternalScanner{})
+		RegisterExternalScanner("erlang", erlangExternalScanner{})
 	})
 }

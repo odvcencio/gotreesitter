@@ -26,7 +26,7 @@ func TestDoxygenScannerPinnedCParity(t *testing.T) {
 }
 
 func runDoxygenScannerParityChecks(t *testing.T) {
-	sc := DoxygenExternalScanner{}
+	sc := doxygenExternalScanner{}
 	syms := sc.symbolTable()
 
 	// Empty input, input without a final newline, and C parity edge cases.

@@ -66,12 +66,12 @@ var ocamlExternalScannerSpec = ExternalScannerSpec{
 func registerOcamlScanner() {
 	RegisterExternalScannerSpec(ocamlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(OcamlExternalScanner{}, (*ocamlScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(OcamlExternalScanner)
+	scanmode.RegisterScanner(ocamlExternalScanner{}, (*ocamlScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(ocamlExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(OcamlExternalScanner), right.(OcamlExternalScanner)
+		a, b := left.(ocamlExternalScanner), right.(ocamlExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -130,7 +130,7 @@ func (s *ocamlScannerState) setIDByte(i int, b byte) {
 	s.id[i/4] = int32(uint32(s.id[i/4])&^(0xff<<shift) | uint32(b)<<shift)
 }
 
-// OcamlExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-ocaml.
+// ocamlExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-ocaml.
 //
 // This is a Go port of the C external scanner shared by every tree-sitter-ocaml
 // sub-grammar (common/scanner.h). The scanner handles:
@@ -140,7 +140,7 @@ func (s *ocamlScannerState) setIDByte(i int, b byte) {
 //   - String open/close with in_string state tracking
 //   - Line number directives (# <num> "file")
 //   - Literal null characters (\0 that isn't EOF)
-type OcamlExternalScanner struct {
+type ocamlExternalScanner struct {
 	symbols         [ocamlTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -148,19 +148,19 @@ type OcamlExternalScanner struct {
 // ExternalScannerForLanguage binds this scanner's token slots to lang's
 // concrete external symbol IDs so Scan reports the IDs the parser table
 // actually expects, instead of IDs frozen at some earlier grammar revision.
-func (OcamlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := OcamlExternalScanner{symbols: ocamlDefaultSymTable}
+func (ocamlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := ocamlExternalScanner{symbols: ocamlDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, ocamlExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (OcamlExternalScanner) Create() any {
+func (ocamlExternalScanner) Create() any {
 	return &ocamlScannerState{}
 }
 
-func (OcamlExternalScanner) Destroy(payload any) {}
+func (ocamlExternalScanner) Destroy(payload any) {}
 
 // ocamlSerializationBufferSize is TREE_SITTER_SERIALIZATION_BUFFER_SIZE.
 const ocamlSerializationBufferSize = 1024
@@ -168,7 +168,7 @@ const ocamlSerializationBufferSize = 1024
 // Serialize is common/scanner.h:486-494. quoted_string_id_copy (:56-60) copies
 // quoted_string_id_length BYTES of the int32 array, not that many items, so the saved state is
 // idLen bytes long and holds the low bytes of the first items.
-func (OcamlExternalScanner) Serialize(payload any, buf []byte) int {
+func (ocamlExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*ocamlScannerState)
 	s.serializationIncomplete = false
 	if len(buf) == 0 {
@@ -194,7 +194,7 @@ func (OcamlExternalScanner) Serialize(payload any, buf []byte) int {
 
 // Deserialize is common/scanner.h:496-504. quoted_string_id_assign (:47-54) copies length-1
 // bytes into the int32 array and then takes length-1 as the number of items.
-func (OcamlExternalScanner) Deserialize(payload any, buf []byte) {
+func (ocamlExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*ocamlScannerState)
 	s.serializationIncomplete = false
 	if len(buf) == 0 {
@@ -213,7 +213,7 @@ func (OcamlExternalScanner) Deserialize(payload any, buf []byte) {
 	s.idLen = n
 }
 
-func (s OcamlExternalScanner) symbolTable() *[ocamlTokenCount]gotreesitter.Symbol {
+func (s ocamlExternalScanner) symbolTable() *[ocamlTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([ocamlTokenCount]gotreesitter.Symbol{}) {
 		return &ocamlDefaultSymTable
 	}
@@ -223,7 +223,7 @@ func (s OcamlExternalScanner) symbolTable() *[ocamlTokenCount]gotreesitter.Symbo
 // cla is lexer->lookahead as C sees it: -1 for a byte that is not valid UTF-8.
 func cla(lexer *gotreesitter.ExternalLexer) int32 { return cLookahead(lexer) }
 
-func (s OcamlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s ocamlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*ocamlScannerState)
 	validSymbols = validByToken(validSymbols, s.externalToToken, ocamlTokenCount)
 	symbols := s.symbolTable()

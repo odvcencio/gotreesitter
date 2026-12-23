@@ -10,6 +10,6 @@ var svelteRuntimeOnce sync.Once
 func RegisterSvelteSupport() {
 	svelteRuntimeOnce.Do(func() {
 		registerSvelteScanner()
-		RegisterExternalScanner("svelte", SvelteExternalScanner{})
+		RegisterExternalScanner("svelte", svelteExternalScanner{})
 	})
 }

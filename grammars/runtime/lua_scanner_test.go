@@ -47,7 +47,7 @@ func luaParse(t *testing.T, src string) string {
 	return root.SExpr(lang)
 }
 
-// TestLuaBlockScannerMatchesC exercises the LuaExternalScanner port of the
+// TestLuaBlockScannerMatchesC exercises the luaExternalScanner port of the
 // pinned upstream scanner.c (tree-sitter-lua @ 10fe0054): long-bracket block
 // strings and comments with level counting.
 func TestLuaBlockScannerMatchesC(t *testing.T) {

@@ -75,9 +75,9 @@ func TestLanguageBoundExternalScannersBindPositionally(t *testing.T) {
 		"multiline_comment",
 		"_automatic_semicolon",
 	)
-	kotlinScanner, ok := KotlinExternalScanner{}.ExternalScannerForLanguage(kotlinLang).(KotlinExternalScanner)
+	kotlinScanner, ok := kotlinExternalScanner{}.ExternalScannerForLanguage(kotlinLang).(kotlinExternalScanner)
 	if !ok {
-		t.Fatalf("KotlinExternalScanner binding type = %T, want KotlinExternalScanner", KotlinExternalScanner{}.ExternalScannerForLanguage(kotlinLang))
+		t.Fatalf("kotlinExternalScanner binding type = %T, want kotlinExternalScanner", kotlinExternalScanner{}.ExternalScannerForLanguage(kotlinLang))
 	}
 	if got, want := kotlinScanner.externalToToken, []int{0, 1, 2, 3}; !slices.Equal(got, want) {
 		t.Fatalf("kotlin externalToToken = %v, want %v", got, want)
@@ -98,9 +98,9 @@ func TestLanguageBoundExternalScannersBindPositionally(t *testing.T) {
 		"else",
 		"_directive_else",
 	)
-	swiftScanner, ok := SwiftExternalScanner{}.ExternalScannerForLanguage(swiftLang).(SwiftExternalScanner)
+	swiftScanner, ok := swiftExternalScanner{}.ExternalScannerForLanguage(swiftLang).(swiftExternalScanner)
 	if !ok {
-		t.Fatalf("SwiftExternalScanner binding type = %T, want SwiftExternalScanner", SwiftExternalScanner{}.ExternalScannerForLanguage(swiftLang))
+		t.Fatalf("swiftExternalScanner binding type = %T, want swiftExternalScanner", swiftExternalScanner{}.ExternalScannerForLanguage(swiftLang))
 	}
 	if got, want := swiftScanner.externalToToken, []int{0, 1, 2}; !slices.Equal(got, want) {
 		t.Fatalf("swift externalToToken = %v, want %v", got, want)

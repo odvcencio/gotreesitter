@@ -47,17 +47,17 @@ var squirrelExternalScannerSpec = ExternalScannerSpec{
 func registerSquirrelScanner() {
 	RegisterExternalScannerSpec(squirrelExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff); stateless, no mode.
-	scanmode.RegisterScanner(SquirrelExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(SquirrelExternalScanner)
+	scanmode.RegisterScanner(squirrelExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(squirrelExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(SquirrelExternalScanner), right.(SquirrelExternalScanner)
+		a, b := left.(squirrelExternalScanner), right.(squirrelExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// SquirrelExternalScanner handles @"..." verbatim string literals for Squirrel.
+// squirrelExternalScanner handles @"..." verbatim string literals for Squirrel.
 // Inside a verbatim string, "" is an escaped double-quote.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -67,7 +67,7 @@ func registerSquirrelScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type SquirrelExternalScanner struct {
+type squirrelExternalScanner struct {
 	symbols         [squirrelTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -76,34 +76,34 @@ type SquirrelExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers squirrel's external symbols.
-func (SquirrelExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := SquirrelExternalScanner{symbols: squirrelDefaultSymTable}
+func (squirrelExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := squirrelExternalScanner{symbols: squirrelDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, squirrelExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s SquirrelExternalScanner) symbolTable() *[squirrelTokenCount]gotreesitter.Symbol {
+func (s squirrelExternalScanner) symbolTable() *[squirrelTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([squirrelTokenCount]gotreesitter.Symbol{}) {
 		return &squirrelDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (SquirrelExternalScanner) Create() any                           { return nil }
-func (SquirrelExternalScanner) Destroy(payload any)                   {}
-func (SquirrelExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (SquirrelExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (squirrelExternalScanner) Create() any                           { return nil }
+func (squirrelExternalScanner) Destroy(payload any)                   {}
+func (squirrelExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (squirrelExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // Verbatim-string scanning is self-contained in one token and retains no
 // payload, including when the closing quote is absent.
-func (SquirrelExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (SquirrelExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (SquirrelExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (squirrelExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (squirrelExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (squirrelExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 // Scan ports tree_sitter_squirrel_external_scanner_scan (C/src/scanner.c:19-53).
-func (sc SquirrelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc squirrelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, squirrelTokenCount)
 	syms := sc.symbolTable()
 

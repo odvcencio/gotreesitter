@@ -10,6 +10,6 @@ var norgRuntimeOnce sync.Once
 func RegisterNorgSupport() {
 	norgRuntimeOnce.Do(func() {
 		registerNorgScanner()
-		RegisterExternalScanner("norg", NorgExternalScanner{})
+		RegisterExternalScanner("norg", norgExternalScanner{})
 	})
 }

@@ -11,18 +11,18 @@ import (
 
 // TestYamlScannerIsRegisteredAndBindsThroughTheCore: the port was compared with the pinned
 // C scanner call by call (cgo_harness scandiff, mode on); this test pins the registration
-// that follows from it. A Language holds the bound *YamlExternalScanner.
+// that follows from it. A Language holds the bound *yamlExternalScanner.
 func TestYamlScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "yaml", &YamlExternalScanner{})
+	checkRegisteredScanner(t, "yaml", &yamlExternalScanner{})
 }
 
 // TestYamlScannerSnapshotOwnsItsBinding: the core's private snapshot carries the
 // bound symbol map and token order, compares equal to its source, and shares no
 // slice with it.
 func TestYamlScannerSnapshotOwnsItsBinding(t *testing.T) {
-	sc, ok := YamlLanguage().ExternalScanner.(*YamlExternalScanner)
+	sc, ok := YamlLanguage().ExternalScanner.(*yamlExternalScanner)
 	if !ok || sc.binding == nil {
-		t.Fatalf("YAML language scanner %T is not a bound *YamlExternalScanner", YamlLanguage().ExternalScanner)
+		t.Fatalf("YAML language scanner %T is not a bound *yamlExternalScanner", YamlLanguage().ExternalScanner)
 	}
 	reg, ok := scanmode.Lookup(sc)
 	if !ok || reg.SameConfig == nil {
@@ -32,7 +32,7 @@ func TestYamlScannerSnapshotOwnsItsBinding(t *testing.T) {
 	if !ok || len(key) == 0 {
 		t.Fatalf("snapshot ok=%v key=%d bytes", ok, len(key))
 	}
-	copied, ok := private.(*YamlExternalScanner)
+	copied, ok := private.(*yamlExternalScanner)
 	if !ok || copied == sc || copied.binding == sc.binding {
 		t.Fatal("the snapshot shares the scanner or its binding")
 	}
@@ -44,7 +44,7 @@ func TestYamlScannerSnapshotOwnsItsBinding(t *testing.T) {
 	}
 	changed := *copied.binding
 	changed.symbols[0]++
-	if reg.SameConfig(sc, &YamlExternalScanner{binding: &changed}) {
+	if reg.SameConfig(sc, &yamlExternalScanner{binding: &changed}) {
 		t.Fatal("a different symbol map compared equal")
 	}
 }

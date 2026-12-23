@@ -13,7 +13,7 @@ import "testing"
 //     adds 8 columns (:110-140).
 //   - At EOF, scan returns false without emitting NEWLINE or DEDENT (:110).
 func TestPugScannerCParityReproducers(t *testing.T) {
-	sc := PugExternalScanner{}
+	sc := pugExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		// :101-108 NEWLINE skips '\n' and ends at the skipped cursor [1,1).
 		{"newline-zero-width-after-lf", "\n  p", 0, "111", "", true, pugDefaultSymTable[pugTokNewline], 1, 1, 2},

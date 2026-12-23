@@ -72,17 +72,17 @@ var odinExternalScannerSpec = ExternalScannerSpec{
 func registerOdinScanner() {
 	RegisterExternalScannerSpec(odinExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(OdinExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(OdinExternalScanner)
+	scanmode.RegisterScanner(odinExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(odinExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(OdinExternalScanner), right.(OdinExternalScanner)
+		a, b := left.(odinExternalScanner), right.(odinExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// OdinExternalScanner handles newlines, floats, block comments, and other
+// odinExternalScanner handles newlines, floats, block comments, and other
 // context-sensitive tokens for Odin.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -92,7 +92,7 @@ func registerOdinScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type OdinExternalScanner struct {
+type odinExternalScanner struct {
 	symbols         [odinTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -101,29 +101,29 @@ type OdinExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers odin's external symbols.
-func (OdinExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := OdinExternalScanner{symbols: odinDefaultSymTable}
+func (odinExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := odinExternalScanner{symbols: odinDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, odinExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s OdinExternalScanner) symbolTable() *[odinTokenCount]gotreesitter.Symbol {
+func (s odinExternalScanner) symbolTable() *[odinTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([odinTokenCount]gotreesitter.Symbol{}) {
 		return &odinDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (OdinExternalScanner) Create() any                           { return nil }
-func (OdinExternalScanner) Destroy(payload any)                   {}
-func (OdinExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (OdinExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (OdinExternalScanner) SupportsIncrementalReuse() bool        { return true }
-func (OdinExternalScanner) ExternalScannerIsStateless() bool      { return true }
+func (odinExternalScanner) Create() any                           { return nil }
+func (odinExternalScanner) Destroy(payload any)                   {}
+func (odinExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (odinExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (odinExternalScanner) SupportsIncrementalReuse() bool        { return true }
+func (odinExternalScanner) ExternalScannerIsStateless() bool      { return true }
 
-func (sc OdinExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc odinExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	syms := sc.symbolTable()
 
 	// FLOAT parsing

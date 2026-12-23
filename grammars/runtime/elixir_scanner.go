@@ -133,12 +133,12 @@ var elixirExternalScannerSpec = ExternalScannerSpec{
 func registerElixirScanner() {
 	RegisterExternalScannerSpec(elixirExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(ElixirExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(ElixirExternalScanner)
+	scanmode.RegisterScanner(elixirExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(elixirExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(ElixirExternalScanner), right.(ElixirExternalScanner)
+		a, b := left.(elixirExternalScanner), right.(elixirExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -173,7 +173,7 @@ var elixirQuotedContentInfos = []elixirQuotedContentInfo{
 	{elixirTokQuotedContentSlash, false, '/', 1},
 }
 
-// ElixirExternalScanner implements gotreesitter.ExternalScanner for
+// elixirExternalScanner implements gotreesitter.ExternalScanner for
 // tree-sitter-elixir.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -183,7 +183,7 @@ var elixirQuotedContentInfos = []elixirQuotedContentInfo{
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type ElixirExternalScanner struct {
+type elixirExternalScanner struct {
 	symbols         [elixirTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -192,34 +192,34 @@ type ElixirExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers elixir's external symbols.
-func (ElixirExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := ElixirExternalScanner{symbols: elixirDefaultSymTable}
+func (elixirExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := elixirExternalScanner{symbols: elixirDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, elixirExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s ElixirExternalScanner) symbolTable() *[elixirTokenCount]gotreesitter.Symbol {
+func (s elixirExternalScanner) symbolTable() *[elixirTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([elixirTokenCount]gotreesitter.Symbol{}) {
 		return &elixirDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (ElixirExternalScanner) Create() any                           { return nil }
-func (ElixirExternalScanner) Destroy(payload any)                   {}
-func (ElixirExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (ElixirExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (elixirExternalScanner) Create() any                           { return nil }
+func (elixirExternalScanner) Destroy(payload any)                   {}
+func (elixirExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (elixirExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (ElixirExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (ElixirExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (ElixirExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (elixirExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (elixirExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (elixirExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (s ElixirExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s elixirExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, elixirTokenCount)
 	return scanElixir(lexer, validSymbols, s.symbolTable())
 }

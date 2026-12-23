@@ -10,6 +10,6 @@ var yuckRuntimeOnce sync.Once
 func RegisterYuckSupport() {
 	yuckRuntimeOnce.Do(func() {
 		registerYuckScanner()
-		RegisterExternalScanner("yuck", YuckExternalScanner{})
+		RegisterExternalScanner("yuck", yuckExternalScanner{})
 	})
 }

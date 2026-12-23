@@ -17,7 +17,7 @@ import (
 // TypeScript scanner, common/scanner.h:195-236). "?." is a ternary mark only
 // when a digit follows the dot (scanner.c:238-248).
 func TestJavaScriptTernaryQmarkMatchesC(t *testing.T) {
-	scanner := JavaScriptExternalScanner{}
+	scanner := javaScriptExternalScanner{}
 	valid := make([]bool, jsTokenCount)
 	valid[jsTokTernaryQmark] = true
 	sym := jsSymTernaryQmark
@@ -54,7 +54,7 @@ func TestJavaScriptTernaryQmarkMatchesC(t *testing.T) {
 // iswspace of the C locale, so a no-break space ends the search (C declines
 // " ?").
 func TestJavaScriptTernaryWhitespaceIsCLocaleLikeC(t *testing.T) {
-	scanner := JavaScriptExternalScanner{}
+	scanner := javaScriptExternalScanner{}
 	valid := make([]bool, jsTokenCount)
 	valid[jsTokTernaryQmark] = true
 	if got := portScan(scanner, scanner.Create(), " ?", valid); got.ok {
@@ -70,7 +70,7 @@ func TestJavaScriptTernaryWhitespaceIsCLocaleLikeC(t *testing.T) {
 // lexer->is_at_included_range_start). With only the automatic semicolon valid and
 // the input "a" at byte 0, the scanner finds an empty token.
 func TestJavaScriptAutoSemicolonAtRangeStartLikeC(t *testing.T) {
-	scanner := JavaScriptExternalScanner{}
+	scanner := javaScriptExternalScanner{}
 	valid := make([]bool, jsTokenCount)
 	valid[jsTokAutoSemicolon] = true
 	portWantScan(t, "at range start", portScan(scanner, scanner.Create(), "a", valid), true, jsDefaultSymTable[jsTokAutoSemicolon], 0)
@@ -81,7 +81,7 @@ func TestJavaScriptAutoSemicolonAtRangeStartLikeC(t *testing.T) {
 // keeps a bare "&" in JSX text (src/scanner.c:319-370), so "&" alone is text and
 // " &" is text over both bytes.
 func TestJavaScriptJsxTextKeepsLiteralAmpersandLikePatchedC(t *testing.T) {
-	scanner := JavaScriptExternalScanner{}
+	scanner := javaScriptExternalScanner{}
 	valid := make([]bool, jsTokenCount)
 	valid[jsTokJsxText] = true
 	sym := jsDefaultSymTable[jsTokJsxText]
@@ -95,7 +95,7 @@ func TestJavaScriptJsxTextKeepsLiteralAmpersandLikePatchedC(t *testing.T) {
 // lexer even when the character after its semicolon would satisfy another
 // external rule (the patched dispatch returns at once, src/scanner.c:380-385).
 func TestJavaScriptCModeJSXCharacterReferenceBoundary(t *testing.T) {
-	scanner := JavaScriptExternalScanner{}
+	scanner := javaScriptExternalScanner{}
 	cases := []struct {
 		input       string
 		found       bool
@@ -152,7 +152,7 @@ func TestJavaScriptCModeJSXCharacterReferenceBoundary(t *testing.T) {
 // TestJavaScriptJsxTextBeforeAutoSemicolonLikeC: with both valid, C tries JSX
 // text first (src/scanner.c:339-343), so "\nx" gives JSX text over both bytes.
 func TestJavaScriptJsxTextBeforeAutoSemicolonLikeC(t *testing.T) {
-	scanner := JavaScriptExternalScanner{}
+	scanner := javaScriptExternalScanner{}
 	valid := make([]bool, jsTokenCount)
 	valid[jsTokJsxText] = true
 	valid[jsTokAutoSemicolon] = true
@@ -172,7 +172,7 @@ func jsMask(tokens ...int) []bool {
 // scan_whitespace_and_comments of the pinned C scanner (src/scanner.c:61-221),
 // one rule per case. Every scan starts at byte pos with an empty state.
 func TestJavaScriptAutoSemicolonRulesLikeC(t *testing.T) {
-	scanner := JavaScriptExternalScanner{}
+	scanner := javaScriptExternalScanner{}
 	asi := jsDefaultSymTable[jsTokAutoSemicolon]
 	A, T, H := jsTokAutoSemicolon, jsTokTernaryQmark, jsTokHtmlComment
 	cases := []struct {
@@ -226,7 +226,7 @@ func TestJavaScriptAutoSemicolonRulesLikeC(t *testing.T) {
 }
 
 func TestScannerSnapshotPrivateConfiguration(t *testing.T) {
-	s := JavaScriptExternalScanner{externalToToken: []int{1, -1, 3}}
+	s := javaScriptExternalScanner{externalToToken: []int{1, -1, 3}}
 	s.symbols[0] = 12
 	reg, ok := scanmode.Lookup(s)
 	if !ok || reg.Snapshot == nil {
@@ -236,7 +236,7 @@ func TestScannerSnapshotPrivateConfiguration(t *testing.T) {
 	if !ok {
 		t.Fatal("snapshot failed")
 	}
-	private := v.(JavaScriptExternalScanner)
+	private := v.(javaScriptExternalScanner)
 	if reg.SameConfig == nil || !reg.SameConfig(s, private) {
 		t.Fatal("snapshot configuration did not match")
 	}

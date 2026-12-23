@@ -42,7 +42,7 @@ func TestXMLScannerCParityReproducers(t *testing.T) {
 		{"start-tag-keeps-earlier-mark-end", "a]]>b", "00010001000", true, 71, 0, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sc := XMLExternalScanner{}
+			sc := xMLExternalScanner{}
 			valid := make([]bool, len(c.mask))
 			for i := range valid {
 				valid[i] = c.mask[i] == '1'
@@ -58,7 +58,7 @@ func TestXMLScannerCParityReproducers(t *testing.T) {
 // scanner.c:220: serialize stops when size + 2 + name_length reaches 1024, not when the name no
 // longer fits the buffer.
 func TestXMLScannerCParitySerializeLimit(t *testing.T) {
-	sc := XMLExternalScanner{}
+	sc := xMLExternalScanner{}
 	p := sc.Create().(*xmlScannerState)
 	p.tags = [][]byte{bytes.Repeat([]byte("a"), 255), bytes.Repeat([]byte("b"), 255), bytes.Repeat([]byte("c"), 255), bytes.Repeat([]byte("d"), 246)}
 	buf := make([]byte, 1024)
@@ -75,7 +75,7 @@ func TestXMLScannerCParitySerializeLimit(t *testing.T) {
 // scanner.c:243-271: only a zero length returns early; a shorter state reads zero bytes past its
 // end and pads with empty tags up to tag_count.
 func TestXMLScannerCParityShortState(t *testing.T) {
-	sc := XMLExternalScanner{}
+	sc := xMLExternalScanner{}
 	p := sc.Create().(*xmlScannerState)
 	sc.Deserialize(p, []byte{1, 0, 0, 0, 2})
 	if len(p.tags) != 2 || len(p.tags[0]) != 0 || len(p.tags[1]) != 0 {

@@ -51,15 +51,15 @@ func registerSqlScanner() {
 	RegisterExternalScannerSpec(sqlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls):
 	// C reads tag names of ASCII letters only (scanner.cc:81).
-	scanmode.RegisterScanner(SqlExternalScanner{}, (*sqlScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(SqlExternalScanner)
+	scanmode.RegisterScanner(sqlExternalScanner{}, (*sqlScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(sqlExternalScanner)
 		key := append([]byte{0}, s.grammarBlobSHA256[:]...)
 		if s.grammarIdentityPresent {
 			key[0] = 1
 		}
 		return s, key, true
 	}, func(left, right any) bool {
-		return left.(SqlExternalScanner) == right.(SqlExternalScanner)
+		return left.(sqlExternalScanner) == right.(sqlExternalScanner)
 	})
 }
 
@@ -79,12 +79,12 @@ func (s *sqlScannerState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// SqlExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-sql.
+// sqlExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-sql.
 //
 // This is a Go port of the C external scanner from DerekStride/tree-sitter-sql.
 // The scanner handles PostgreSQL dollar-quoted strings: $tag$..content..$tag$.
 // It uses state to remember the opening tag so the closing tag can be matched.
-type SqlExternalScanner struct {
+type sqlExternalScanner struct {
 	grammarBlobSHA256      [32]byte
 	grammarIdentityPresent bool
 }
@@ -92,8 +92,8 @@ type SqlExternalScanner struct {
 // ExternalScannerForLanguage binds SQL identity to the exact compressed blob.
 // A language without that identity keeps the scanner functional but fails
 // closed at the identity-aware incremental reuse boundary.
-func (SqlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	scanner := SqlExternalScanner{}
+func (sqlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	scanner := sqlExternalScanner{}
 	if lang != nil {
 		if sum, ok := lang.GrammarBlobSHA256(); ok {
 			scanner.grammarBlobSHA256 = sum
@@ -103,13 +103,13 @@ func (SqlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language
 	return scanner
 }
 
-func (SqlExternalScanner) Create() any {
+func (sqlExternalScanner) Create() any {
 	return &sqlScannerState{}
 }
 
-func (SqlExternalScanner) Destroy(payload any) {}
+func (sqlExternalScanner) Destroy(payload any) {}
 
-func (SqlExternalScanner) Serialize(payload any, buf []byte) int {
+func (sqlExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*sqlScannerState)
 	s.serializationIncomplete = false
 	n := len(s.tag) + 1
@@ -127,7 +127,7 @@ func (SqlExternalScanner) Serialize(payload any, buf []byte) int {
 	return n
 }
 
-func (SqlExternalScanner) Deserialize(payload any, buf []byte) {
+func (sqlExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*sqlScannerState)
 	s.serializationIncomplete = false
 	// scanner.cc:36-38
@@ -148,13 +148,13 @@ func (SqlExternalScanner) Deserialize(payload any, buf []byte) {
 // oversized tag returns no checkpoint and therefore fails closed for reuse
 // while remaining valid during full parsing. Failed scans preserve state, and
 // the runtime restores recorded start/end checkpoints around reused nodes.
-func (SqlExternalScanner) SupportsIncrementalReuse() bool { return true }
+func (sqlExternalScanner) SupportsIncrementalReuse() bool { return true }
 
-func (SqlExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
+func (sqlExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
-func (SqlExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (sqlExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (SqlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sqlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*sqlScannerState)
 	lang := SqlLanguage()
 	tagStartSym := lang.ExternalSymbols[sqlTokDollarTagStart]

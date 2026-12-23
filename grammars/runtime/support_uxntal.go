@@ -10,6 +10,6 @@ var uxntalRuntimeOnce sync.Once
 func RegisterUxntalSupport() {
 	uxntalRuntimeOnce.Do(func() {
 		registerUxntalScanner()
-		RegisterExternalScanner("uxntal", UxntalExternalScanner{})
+		RegisterExternalScanner("uxntal", uxntalExternalScanner{})
 	})
 }

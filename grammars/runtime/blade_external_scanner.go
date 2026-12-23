@@ -79,12 +79,12 @@ var bladeExternalScannerSpec = ExternalScannerSpec{
 
 func registerBladeScanner() {
 	RegisterExternalScannerSpec(bladeExternalScannerSpec)
-	scanmode.RegisterScanner(BladeExternalScanner{}, (*bladeState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(BladeExternalScanner)
+	scanmode.RegisterScanner(bladeExternalScanner{}, (*bladeState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(bladeExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(BladeExternalScanner), right.(BladeExternalScanner)
+		a, b := left.(bladeExternalScanner), right.(bladeExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -96,8 +96,8 @@ type bladeState struct {
 
 func (s *bladeState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
-// BladeExternalScanner handles HTML tag tracking for Blade templates.
-type BladeExternalScanner struct {
+// bladeExternalScanner handles HTML tag tracking for Blade templates.
+type bladeExternalScanner struct {
 	symbols         [bladeTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -106,37 +106,37 @@ type BladeExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers blade's external symbols.
-func (BladeExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := BladeExternalScanner{symbols: bladeDefaultSymTable}
+func (bladeExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := bladeExternalScanner{symbols: bladeDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, bladeExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (BladeExternalScanner) Create() any         { return &bladeState{} }
-func (BladeExternalScanner) Destroy(payload any) {}
+func (bladeExternalScanner) Create() any         { return &bladeState{} }
+func (bladeExternalScanner) Destroy(payload any) {}
 
-func (BladeExternalScanner) Serialize(payload any, buf []byte) int {
+func (bladeExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*bladeState)
 	n, complete := bladeSerializeC(s.ctags, buf)
 	s.checkpointComplete = complete
 	return n
 }
 
-func (BladeExternalScanner) Deserialize(payload any, buf []byte) {
+func (bladeExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*bladeState)
 	s.ctags = bladeDeserializeC(s.ctags, buf)
 }
 
-func (s BladeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s bladeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	st := payload.(*bladeState)
 
 	validSymbols = validByToken(validSymbols, s.externalToToken, bladeTokenCount)
 	return bladeScanC(st, lexer, validSymbols, s.symbolTable())
 }
 
-func (s BladeExternalScanner) symbolTable() *[bladeTokenCount]gotreesitter.Symbol {
+func (s bladeExternalScanner) symbolTable() *[bladeTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([bladeTokenCount]gotreesitter.Symbol{}) {
 		return &bladeDefaultSymTable
 	}

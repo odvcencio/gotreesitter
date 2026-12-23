@@ -96,12 +96,12 @@ func registerCSharpScanner() {
 	// safe-state runs, with 0 differences. The pinned C scanner asserts on every saved
 	// state whose length is not exactly what it reads (src/scanner.c:174,
 	// assert(size == length)), so a truncated or forged state stops C itself.
-	scanmode.RegisterScanner(CSharpExternalScanner{}, (*csState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(CSharpExternalScanner)
+	scanmode.RegisterScanner(cSharpExternalScanner{}, (*csState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(cSharpExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(CSharpExternalScanner), right.(CSharpExternalScanner)
+		a, b := left.(cSharpExternalScanner), right.(cSharpExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -132,28 +132,28 @@ func (s *csState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// CSharpExternalScanner handles auto-semicolons, interpolated strings, raw
+// cSharpExternalScanner handles auto-semicolons, interpolated strings, raw
 // strings, and simple-lambda parameter lists for C#.
-type CSharpExternalScanner struct {
+type cSharpExternalScanner struct {
 	symbols         [csTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
 
-func (CSharpExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := CSharpExternalScanner{symbols: csDefaultSymTable}
+func (cSharpExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := cSharpExternalScanner{symbols: csDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, cSharpExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (CSharpExternalScanner) Create() any {
+func (cSharpExternalScanner) Create() any {
 	return &csState{}
 }
 
-func (CSharpExternalScanner) Destroy(payload any) {}
+func (cSharpExternalScanner) Destroy(payload any) {}
 
-func (CSharpExternalScanner) Serialize(payload any, buf []byte) int {
+func (cSharpExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*csState)
 	s.serializationIncomplete = false
 	needed := 2 + len(s.interpolationStack)*4
@@ -182,7 +182,7 @@ func (CSharpExternalScanner) Serialize(payload any, buf []byte) int {
 	return n
 }
 
-func (CSharpExternalScanner) Deserialize(payload any, buf []byte) {
+func (cSharpExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*csState)
 	s.serializationIncomplete = false
 	s.quoteCount = 0
@@ -207,13 +207,13 @@ func (CSharpExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (s CSharpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s cSharpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*csState)
 	validSymbols = validByToken(validSymbols, s.externalToToken, csTokenCount)
 	return csScan(state, lexer, validSymbols, s.symbolTable())
 }
 
-func (s CSharpExternalScanner) symbolTable() *[csTokenCount]gotreesitter.Symbol {
+func (s cSharpExternalScanner) symbolTable() *[csTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([csTokenCount]gotreesitter.Symbol{}) {
 		return &csDefaultSymTable
 	}

@@ -38,7 +38,7 @@ func TestOcamlScannerCParityReproducers(t *testing.T) {
 		{"nbsp-not-skipped", " (* x *)", "1000000", false, 0, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sc := OcamlExternalScanner{}
+			sc := ocamlExternalScanner{}
 			valid := make([]bool, len(c.mask))
 			for i := range valid {
 				valid[i] = c.mask[i] == '1'
@@ -54,7 +54,7 @@ func TestOcamlScannerCParityReproducers(t *testing.T) {
 // :232-248 scan_left_quoted_string_delimiter pushes onto the identifier the saved state loaded;
 // it does not clear it first.
 func TestOcamlScannerCParityLeftDelimiterKeepsIdentifier(t *testing.T) {
-	sc := OcamlExternalScanner{}
+	sc := ocamlExternalScanner{}
 	p := sc.Create().(*ocamlScannerState)
 	p.idPush('a')
 	r := portScanAt(sc, p, "b|x", 0, []bool{false, true})
@@ -69,7 +69,7 @@ func TestOcamlScannerCParityLeftDelimiterKeepsIdentifier(t *testing.T) {
 // :56-60 quoted_string_id_copy copies quoted_string_id_length BYTES of the int32 array, so the
 // saved state is one flag byte and then that many bytes.
 func TestOcamlScannerCParitySerialize(t *testing.T) {
-	sc := OcamlExternalScanner{}
+	sc := ocamlExternalScanner{}
 	p := sc.Create().(*ocamlScannerState)
 	p.inString = true
 	p.idPush(0x61)
@@ -93,7 +93,7 @@ func TestOcamlScannerCParitySerialize(t *testing.T) {
 // :47-54 quoted_string_id_assign copies length-1 bytes into the int32 array and takes length-1 as
 // the number of items. Bytes the state does not cover keep their old value.
 func TestOcamlScannerCParityDeserialize(t *testing.T) {
-	sc := OcamlExternalScanner{}
+	sc := ocamlExternalScanner{}
 	p := sc.Create().(*ocamlScannerState)
 	sc.Deserialize(p, []byte{1, 0x61, 0x62, 0x63})
 	if !p.inString || p.idLen != 3 || p.id[0] != 0x636261 || p.id[1] != 0 || p.id[2] != 0 {

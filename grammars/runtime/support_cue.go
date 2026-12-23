@@ -10,6 +10,6 @@ var cueRuntimeOnce sync.Once
 func RegisterCueSupport() {
 	cueRuntimeOnce.Do(func() {
 		registerCueScanner()
-		RegisterExternalScanner("cue", CueExternalScanner{})
+		RegisterExternalScanner("cue", cueExternalScanner{})
 	})
 }

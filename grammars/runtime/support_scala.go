@@ -10,6 +10,6 @@ var scalaRuntimeOnce sync.Once
 func RegisterScalaSupport() {
 	scalaRuntimeOnce.Do(func() {
 		registerScalaScanner()
-		RegisterExternalScanner("scala", ScalaExternalScanner{})
+		RegisterExternalScanner("scala", scalaExternalScanner{})
 	})
 }

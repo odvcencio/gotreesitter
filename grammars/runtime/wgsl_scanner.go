@@ -48,17 +48,17 @@ func registerWgslScanner() {
 	RegisterExternalScannerSpec(wgslExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls,
 	// seeds 1 and 2 and hostile=off).
-	scanmode.RegisterScanner(WgslExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(WgslExternalScanner)
+	scanmode.RegisterScanner(wgslExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(wgslExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(WgslExternalScanner), right.(WgslExternalScanner)
+		a, b := left.(wgslExternalScanner), right.(wgslExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// WgslExternalScanner handles nestable /* */ block comments for WGSL.
+// wgslExternalScanner handles nestable /* */ block comments for WGSL.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -67,7 +67,7 @@ func registerWgslScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type WgslExternalScanner struct {
+type wgslExternalScanner struct {
 	symbols         [wgslTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -76,38 +76,38 @@ type WgslExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers wgsl's external symbols.
-func (WgslExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := WgslExternalScanner{symbols: wgslDefaultSymTable}
+func (wgslExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := wgslExternalScanner{symbols: wgslDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, wgslExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s WgslExternalScanner) symbolTable() *[wgslTokenCount]gotreesitter.Symbol {
+func (s wgslExternalScanner) symbolTable() *[wgslTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([wgslTokenCount]gotreesitter.Symbol{}) {
 		return &wgslDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (WgslExternalScanner) Create() any                           { return nil }
-func (WgslExternalScanner) Destroy(payload any)                   {}
-func (WgslExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (WgslExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (wgslExternalScanner) Create() any                           { return nil }
+func (wgslExternalScanner) Destroy(payload any)                   {}
+func (wgslExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (wgslExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local lookahead
 // plus validSymbols, so every incremental boundary is quiescent and failed scans
 // cannot mutate persistent state.
-func (WgslExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (WgslExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (WgslExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (wgslExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (wgslExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (wgslExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 // Scan ports tree_sitter_wgsl_external_scanner_scan (C/src/scanner.c:27-73).
 // C never inspects valid_symbols: it unconditionally skips C-locale whitespace
 // (:32-34), matches nestable /* ... */ comments (:36-66), and stops at
 // lexer->eof (:67-68) rather than NUL bytes.
-func (sc WgslExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc wgslExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	return wgslScanPinnedC(lexer, sc.symbolTable()[wgslTokBlockComment])
 }
 

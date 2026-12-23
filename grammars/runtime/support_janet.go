@@ -10,6 +10,6 @@ var janetRuntimeOnce sync.Once
 func RegisterJanetSupport() {
 	janetRuntimeOnce.Do(func() {
 		registerJanetScanner()
-		RegisterExternalScanner("janet", JanetExternalScanner{})
+		RegisterExternalScanner("janet", janetExternalScanner{})
 	})
 }

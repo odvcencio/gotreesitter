@@ -72,12 +72,12 @@ var orgExternalScannerSpec = ExternalScannerSpec{
 func registerOrgScanner() {
 	RegisterExternalScannerSpec(orgExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(OrgExternalScanner{}, (*orgState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(OrgExternalScanner)
+	scanmode.RegisterScanner(orgExternalScanner{}, (*orgState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(orgExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(OrgExternalScanner), right.(OrgExternalScanner)
+		a, b := left.(orgExternalScanner), right.(orgExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -110,7 +110,7 @@ func (s *orgState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// OrgExternalScanner handles list/section/headline detection for org mode.
+// orgExternalScanner handles list/section/headline detection for org mode.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -119,7 +119,7 @@ func (s *orgState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type OrgExternalScanner struct {
+type orgExternalScanner struct {
 	symbols         [orgTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -128,22 +128,22 @@ type OrgExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers org's external symbols.
-func (OrgExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := OrgExternalScanner{symbols: orgDefaultSymTable}
+func (orgExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := orgExternalScanner{symbols: orgDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, orgExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s OrgExternalScanner) symbolTable() *[orgTokenCount]gotreesitter.Symbol {
+func (s orgExternalScanner) symbolTable() *[orgTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([orgTokenCount]gotreesitter.Symbol{}) {
 		return &orgDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (OrgExternalScanner) Create() any {
+func (orgExternalScanner) Create() any {
 	return &orgState{
 		indents:  []int16{-1},
 		bullets:  []int16{orgBulletNone},
@@ -151,12 +151,12 @@ func (OrgExternalScanner) Create() any {
 	}
 }
 
-func (OrgExternalScanner) Destroy(payload any) {}
+func (orgExternalScanner) Destroy(payload any) {}
 
 // orgSerializationBufferSize is TREE_SITTER_SERIALIZATION_BUFFER_SIZE.
 const orgSerializationBufferSize = 1024
 
-func (OrgExternalScanner) Serialize(payload any, buf []byte) int {
+func (orgExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*orgState)
 	s.serializationIncomplete = false
 	limit := orgSerializationBufferSize
@@ -216,7 +216,7 @@ func (OrgExternalScanner) Serialize(payload any, buf []byte) int {
 	return n
 }
 
-func (OrgExternalScanner) Deserialize(payload any, buf []byte) {
+func (orgExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*orgState)
 	s.serializationIncomplete = false
 	s.sections = append(s.sections[:0], 0)
@@ -250,7 +250,7 @@ func (OrgExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc OrgExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc orgExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	syms := sc.symbolTable()
 
 	s := payload.(*orgState)

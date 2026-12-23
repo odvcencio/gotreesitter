@@ -14,7 +14,7 @@ import (
 // - :247,:489,:519,:613,:737,:854,:1031 checks !lexer->eof(lexer), so embedded NUL is content, not EOF
 // - :135-149 uses exact UCD range tables from src/unicode.h
 func TestTypstScannerCParityReproducers(t *testing.T) {
-	sc := TypstExternalScanner{}
+	sc := typstExternalScanner{}
 
 	t.Run("serialize-size_t-layout", func(t *testing.T) {
 		p := sc.Create()

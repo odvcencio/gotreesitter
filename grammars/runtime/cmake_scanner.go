@@ -70,12 +70,12 @@ var cmakeExternalScannerSpec = ExternalScannerSpec{
 
 func registerCmakeScanner() {
 	RegisterExternalScannerSpec(cmakeExternalScannerSpec)
-	scanmode.RegisterScanner(CmakeExternalScanner{}, (*cmakeState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(CmakeExternalScanner)
+	scanmode.RegisterScanner(cmakeExternalScanner{}, (*cmakeState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(cmakeExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(CmakeExternalScanner), right.(CmakeExternalScanner)
+		a, b := left.(cmakeExternalScanner), right.(cmakeExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -91,7 +91,7 @@ type cmakeState struct {
 // cmakeStateSize is STATE_SIZE (C/src/scanner.c:21).
 const cmakeStateSize = 8
 
-// CmakeExternalScanner handles CMake bracket arguments, bracket comments, and
+// cmakeExternalScanner handles CMake bracket arguments, bracket comments, and
 // line comments.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -101,7 +101,7 @@ const cmakeStateSize = 8
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type CmakeExternalScanner struct {
+type cmakeExternalScanner struct {
 	symbols         [cmakeTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -110,15 +110,15 @@ type CmakeExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers cmake's external symbols.
-func (CmakeExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := CmakeExternalScanner{symbols: cmakeDefaultSymTable}
+func (cmakeExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := cmakeExternalScanner{symbols: cmakeDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, cmakeExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s CmakeExternalScanner) symbolTable() *[cmakeTokenCount]gotreesitter.Symbol {
+func (s cmakeExternalScanner) symbolTable() *[cmakeTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([cmakeTokenCount]gotreesitter.Symbol{}) {
 		return &cmakeDefaultSymTable
 	}
@@ -127,19 +127,19 @@ func (s CmakeExternalScanner) symbolTable() *[cmakeTokenCount]gotreesitter.Symbo
 
 // Create ports tree_sitter_cmake_external_scanner_create (C/src/scanner.c:108-110).
 // The pinned scanner zeroes both fields. The zero token is BRACKET_ARGUMENT_OPEN.
-func (CmakeExternalScanner) Create() any                    { return &cmakeState{} }
-func (CmakeExternalScanner) Destroy(payload any)            {}
-func (CmakeExternalScanner) SupportsIncrementalReuse() bool { return true }
-func (CmakeExternalScanner) UsesExternalScannerCheckpoints() bool {
+func (cmakeExternalScanner) Create() any                    { return &cmakeState{} }
+func (cmakeExternalScanner) Destroy(payload any)            {}
+func (cmakeExternalScanner) SupportsIncrementalReuse() bool { return true }
+func (cmakeExternalScanner) UsesExternalScannerCheckpoints() bool {
 	return true
 }
-func (CmakeExternalScanner) PreservesStateOnScanFailure() bool {
+func (cmakeExternalScanner) PreservesStateOnScanFailure() bool {
 	return true
 }
 
 // Serialize ports tree_sitter_cmake_external_scanner_serialize
 // (C/src/scanner.c:116-120): memcpy of the whole state, little-endian.
-func (CmakeExternalScanner) Serialize(payload any, buf []byte) int {
+func (cmakeExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*cmakeState)
 	if len(buf) < cmakeStateSize {
 		return 0
@@ -154,7 +154,7 @@ func (CmakeExternalScanner) Serialize(payload any, buf []byte) int {
 // Deserialize ports tree_sitter_cmake_external_scanner_deserialize
 // (C/src/scanner.c:122-131): a buffer of exactly STATE_SIZE bytes is copied
 // whole. With any other length, C clears the level and keeps the token.
-func (CmakeExternalScanner) Deserialize(payload any, buf []byte) {
+func (cmakeExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*cmakeState)
 	if len(buf) == cmakeStateSize {
 		s.level = uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
@@ -164,7 +164,7 @@ func (CmakeExternalScanner) Deserialize(payload any, buf []byte) {
 	s.level = 0
 }
 
-func (s CmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s cmakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*cmakeState)
 
 	validSymbols = validByToken(validSymbols, s.externalToToken, cmakeTokenCount)

@@ -10,6 +10,6 @@ var rubyRuntimeOnce sync.Once
 func RegisterRubySupport() {
 	rubyRuntimeOnce.Do(func() {
 		registerRubyScanner()
-		RegisterExternalScanner("ruby", RubyExternalScanner{})
+		RegisterExternalScanner("ruby", rubyExternalScanner{})
 	})
 }

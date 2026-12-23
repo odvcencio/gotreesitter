@@ -50,17 +50,17 @@ var tclExternalScannerSpec = ExternalScannerSpec{
 func registerTclScanner() {
 	RegisterExternalScannerSpec(tclExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(TclExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(TclExternalScanner)
+	scanmode.RegisterScanner(tclExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(tclExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(TclExternalScanner), right.(TclExternalScanner)
+		a, b := left.(tclExternalScanner), right.(tclExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// TclExternalScanner handles concatenation detection for Tcl.
+// tclExternalScanner handles concatenation detection for Tcl.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -69,7 +69,7 @@ func registerTclScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type TclExternalScanner struct {
+type tclExternalScanner struct {
 	symbols         [tclTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -78,34 +78,34 @@ type TclExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers tcl's external symbols.
-func (TclExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := TclExternalScanner{symbols: tclDefaultSymTable}
+func (tclExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := tclExternalScanner{symbols: tclDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, tclExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s TclExternalScanner) symbolTable() *[tclTokenCount]gotreesitter.Symbol {
+func (s tclExternalScanner) symbolTable() *[tclTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([tclTokenCount]gotreesitter.Symbol{}) {
 		return &tclDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (TclExternalScanner) Create() any                           { return nil }
-func (TclExternalScanner) Destroy(payload any)                   {}
-func (TclExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (TclExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (tclExternalScanner) Create() any                           { return nil }
+func (tclExternalScanner) Destroy(payload any)                   {}
+func (tclExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (tclExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (TclExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (TclExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (TclExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (tclExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (tclExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (tclExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc TclExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc tclExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, tclTokenCount)
 	syms := sc.symbolTable()
 

@@ -39,13 +39,13 @@ func cryWithTimeout(t *testing.T, f func()) {
 
 // TestCrystalScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestCrystalScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "crystal", CrystalExternalScanner{})
+	checkRegisteredScanner(t, "crystal", crystalExternalScanner{})
 }
 
 // TestCrystalSerializeMatchesPinnedC verifies C/src/scanner.c:2108-2205 wire layout
 // (2 flags, literals count + 4-byte records, heredocs count + entries; no placeholder bytes).
 func TestCrystalSerializeMatchesPinnedC(t *testing.T) {
-	sc := CrystalExternalScanner{}
+	sc := crystalExternalScanner{}
 	st := sc.Create()
 
 	portWantScan(t, "string start", portScan(sc, st, `"hi"`, cryValidMask(cryExactStringLiteralStart)), true, crySymOf(cryExactStringLiteralStart), 1)
@@ -64,7 +64,7 @@ func TestCrystalSerializeMatchesPinnedC(t *testing.T) {
 
 // TestCrystalBinaryStarAndWhitespaceFollowC covers C/src/scanner.c:297-357 and :1439-1485.
 func TestCrystalBinaryStarAndWhitespaceFollowC(t *testing.T) {
-	sc := CrystalExternalScanner{}
+	sc := crystalExternalScanner{}
 	portWantScan(t, "binary star", portScan(sc, sc.Create(), "* b", cryValidMask(cryExactUnaryStar, cryExactBinaryStar)), true, crySymOf(cryExactBinaryStar), 1)
 	portWantScan(t, "unary star", portScan(sc, sc.Create(), " *b", cryValidMask(cryExactUnaryStar, cryExactBinaryStar)), true, crySymOf(cryExactUnaryStar), 2)
 	portWantScan(t, "line break before range", portScan(sc, sc.Create(), "\n..b", cryValidMask(cryExactLineBreak)), true, crySymOf(cryExactLineBreak), 1)
@@ -78,7 +78,7 @@ func TestCrystalBinaryStarAndWhitespaceFollowC(t *testing.T) {
 // C/src/scanner.c:2204 (assert(offset == length) on truncated/forged buffers)
 // and verifies the Go port stops cleanly at len(buf).
 func TestCrystalTruncatedDeserializeDoesNotPanic(t *testing.T) {
-	sc := CrystalExternalScanner{}
+	sc := crystalExternalScanner{}
 	for _, buf := range [][]byte{{1}, {0, 0, 5, 1}, {0, 0, 0, 2, 1, 0, 9, 'a'}} {
 		st := sc.Create()
 		sc.Deserialize(st, buf)
@@ -87,7 +87,7 @@ func TestCrystalTruncatedDeserializeDoesNotPanic(t *testing.T) {
 
 // TestCrystalEmptyInputAndNoFinalNewlineTerminate exercises empty and unterminated inputs under a timeout.
 func TestCrystalEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
-	sc := CrystalExternalScanner{}
+	sc := crystalExternalScanner{}
 	cryWithTimeout(t, func() {
 		inputs := []string{"", " ", "\n", "{", "[", "<<-EOF", "+", "-", "*", "&", "/", "%", `"`, `\`, ".", "if", "unless", "rescue", "ensure", "yield"}
 		masks := [][]bool{
@@ -127,7 +127,7 @@ func TestCrystalSplatLookaheadBoundedStack(t *testing.T) {
 	}
 	debug.SetMaxStack(256 << 10)
 
-	sc := CrystalExternalScanner{}
+	sc := crystalExternalScanner{}
 	braceMask := cryValidMask(cryExactStartOfBraceBlock, cryExactStartOfTupleType)
 	hashMask := cryValidMask(cryExactStartOfHashOrTuple, cryExactStartOfTupleType)
 	cases := []struct {

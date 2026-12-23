@@ -39,13 +39,13 @@ func astroWithTimeout(t *testing.T, f func()) {
 
 // TestAstroScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestAstroScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "astro", AstroExternalScanner{})
+	checkRegisteredScanner(t, "astro", astroExternalScanner{})
 }
 
 // TestAstroTagNumbersAndStateFollowC verifies astro's lowercase tag table (C/src/tag.h:6-284)
 // and C wire layout (C/src/scanner.c:37-110), including FRAGMENT and INTERPOLATION.
 func TestAstroTagNumbersAndStateFollowC(t *testing.T) {
-	sc := AstroExternalScanner{}
+	sc := astroExternalScanner{}
 	st := sc.Create()
 
 	portWantScan(t, "lowercase script", portScan(sc, st, "script>", astroValidMask(astroTokStartTagName)), true, astroSymOf(astroTokScriptStartTagName), 6)
@@ -69,14 +69,14 @@ func TestAstroTagNumbersAndStateFollowC(t *testing.T) {
 // TestAstroSelfClosingWithNoOpenTagReturnsStartTagNameLikeC verifies C/src/scanner.c:463-474:
 // with an empty stack C returns true leaving result_symbol at 0 (START_TAG_NAME).
 func TestAstroSelfClosingWithNoOpenTagReturnsStartTagNameLikeC(t *testing.T) {
-	sc := AstroExternalScanner{}
+	sc := astroExternalScanner{}
 	portWantScan(t, "empty stack", portScanAt(sc, sc.Create(), "T/>", 1, astroValidMask(astroTokSelfClosingTagDelim)), true, astroSymOf(astroTokStartTagName), 3)
 }
 
 // TestAstroSerializeLimitAndStrncpyFollowC verifies C/src/scanner.c:37-110 truncation at 1024 bytes
 // and CheckpointIncomplete reporting.
 func TestAstroSerializeLimitAndStrncpyFollowC(t *testing.T) {
-	sc := AstroExternalScanner{}
+	sc := astroExternalScanner{}
 	st := sc.Create().(*astroState)
 	for i := 0; i < 5; i++ {
 		st.exactTags = append(st.exactTags, astroExactTag{typ: astroExactCustom, name: bytesRepeat('a', 255)})
@@ -116,7 +116,7 @@ func bytesRepeat(b byte, n int) []byte {
 // C/src/scanner.c:315 (array_back on an empty tag stack when RAW_TEXT is valid)
 // and verifies the Go port fails closed without panicking.
 func TestAstroRawTextEmptyStackDoesNotPanic(t *testing.T) {
-	sc := AstroExternalScanner{}
+	sc := astroExternalScanner{}
 	got := portScan(sc, sc.Create(), "hello</script>", astroValidMask(astroTokRawText))
 	if got.ok {
 		t.Fatalf("empty-stack RAW_TEXT succeeded, want false: %+v", got)
@@ -126,7 +126,7 @@ func TestAstroRawTextEmptyStackDoesNotPanic(t *testing.T) {
 // TestAstroEmptyInputAndNoFinalNewlineTerminate exercises every token path on empty
 // and unterminated inputs under a timeout.
 func TestAstroEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
-	sc := AstroExternalScanner{}
+	sc := astroExternalScanner{}
 	astroWithTimeout(t, func() {
 		inputs := []string{
 			"",
@@ -182,7 +182,7 @@ func TestAstroNestedTemplateBoundedStack(t *testing.T) {
 	}
 	debug.SetMaxStack(256 << 10)
 
-	sc := AstroExternalScanner{}
+	sc := astroExternalScanner{}
 	type astroBoundedCase struct {
 		name    string
 		input   string
@@ -262,7 +262,7 @@ func TestAstroNestedTemplateBoundedStack(t *testing.T) {
 // compares relative allocations only, because portScan (and the lexer it
 // builds) allocates per call regardless of nesting depth.
 func TestAstroTemplateLiteralScanDoesNotAllocatePerLevel(t *testing.T) {
-	sc := AstroExternalScanner{}
+	sc := astroExternalScanner{}
 	valid := astroValidMask(astroTokAttributeJSExpr)
 	attrSym := astroSymOf(astroTokAttributeJSExpr)
 

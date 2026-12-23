@@ -10,6 +10,6 @@ var nixRuntimeOnce sync.Once
 func RegisterNixSupport() {
 	nixRuntimeOnce.Do(func() {
 		registerNixScanner()
-		RegisterExternalScanner("nix", NixExternalScanner{})
+		RegisterExternalScanner("nix", nixExternalScanner{})
 	})
 }

@@ -12,7 +12,7 @@ import (
 // TestVhdlScannerParityReproducers pins C/src/scanner.c and C/src/TokenTree.inc
 // behavior in C-faithful mode and checks empty and no-final-newline inputs.
 func TestVhdlScannerParityReproducers(t *testing.T) {
-	sc := VhdlExternalScanner{}
+	sc := vhdlExternalScanner{}
 
 	t.Run("12-byte-c-struct-state-layout", func(t *testing.T) {
 		// C/src/scanner.c:31-36, :92-102: 12-byte struct memcpy.

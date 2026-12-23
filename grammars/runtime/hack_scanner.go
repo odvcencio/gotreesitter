@@ -69,12 +69,12 @@ var hackExternalScannerSpec = ExternalScannerSpec{
 func registerHackScanner() {
 	RegisterExternalScannerSpec(hackExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(HackExternalScanner{}, (*hackState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(HackExternalScanner)
+	scanmode.RegisterScanner(hackExternalScanner{}, (*hackState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(hackExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(HackExternalScanner), right.(HackExternalScanner)
+		a, b := left.(hackExternalScanner), right.(hackExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -94,7 +94,7 @@ func (s *hackState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// HackExternalScanner handles heredoc/nowdoc strings for Hack.
+// hackExternalScanner handles heredoc/nowdoc strings for Hack.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -103,7 +103,7 @@ func (s *hackState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type HackExternalScanner struct {
+type hackExternalScanner struct {
 	symbols         [hackTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -112,29 +112,29 @@ type HackExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers hack's external symbols.
-func (HackExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := HackExternalScanner{symbols: hackDefaultSymTable}
+func (hackExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := hackExternalScanner{symbols: hackDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, hackExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s HackExternalScanner) symbolTable() *[hackTokenCount]gotreesitter.Symbol {
+func (s hackExternalScanner) symbolTable() *[hackTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([hackTokenCount]gotreesitter.Symbol{}) {
 		return &hackDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (HackExternalScanner) Create() any {
+func (hackExternalScanner) Create() any {
 	return &hackState{}
 }
 
-func (HackExternalScanner) Destroy(payload any) {}
+func (hackExternalScanner) Destroy(payload any) {}
 
 // Serialize ports serialize (C/src/scanner.c:163-172).
-func (HackExternalScanner) Serialize(payload any, buf []byte) int {
+func (hackExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*hackState)
 	s.serializationIncomplete = false
 	limit := len(buf)
@@ -170,7 +170,7 @@ func (HackExternalScanner) Serialize(payload any, buf []byte) int {
 }
 
 // Deserialize ports deserialize (C/src/scanner.c:174-188).
-func (HackExternalScanner) Deserialize(payload any, buf []byte) {
+func (hackExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*hackState)
 	s.serializationIncomplete = false
 	if len(buf) < 3 {
@@ -186,7 +186,7 @@ func (HackExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc HackExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc hackExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*hackState)
 
 	validSymbols = validByToken(validSymbols, sc.externalToToken, hackTokenCount)

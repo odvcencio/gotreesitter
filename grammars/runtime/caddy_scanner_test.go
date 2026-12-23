@@ -17,7 +17,7 @@ import (
 // so a crafted incremental-edit checkpoint could grow the in-memory stack
 // without bound.
 func TestCaddyDeserializeCapsIndentDepth(t *testing.T) {
-	scanner := CaddyExternalScanner{}
+	scanner := caddyExternalScanner{}
 	state := &caddyScannerState{}
 
 	buf := make([]byte, caddyMaxIndentDepth*2)
@@ -43,7 +43,7 @@ func TestCaddyDeserializeCapsIndentDepth(t *testing.T) {
 }
 
 // caddyIndentProbeLanguage is a minimal hand-built grammar used only to
-// drive CaddyExternalScanner.Scan through the real gotreesitter.Parser and
+// drive caddyExternalScanner.Scan through the real gotreesitter.Parser and
 // ExternalLexer machinery. tree-sitter-caddy's shipped grammar.json declares
 // _newline/_indent/_dedent as externals but no production ever references
 // them (verified against src/grammar.json and src/parser.c at both
@@ -140,7 +140,7 @@ func caddyIndentProbeLanguage() *gotreesitter.Language {
 //     checkpoint format admits 255 strictly-increasing indent levels (1..255
 //     spaces) cleanly, and fails closed with "external scanner checkpoint
 //     incomplete" at 256 spaces where the high byte would be lost.
-//  2. Directly driving CaddyExternalScanner.Scan across caddyMaxIndentDepth+200
+//  2. Directly driving caddyExternalScanner.Scan across caddyMaxIndentDepth+200
 //     strictly-increasing levels (without checkpoint wrap-around masking it)
 //     enforces tree-sitter-caddy commit f784fd1's MAX_INDENT_DEPTH cap at
 //     caddyMaxIndentDepth, and serializing the capped stack reports
@@ -153,7 +153,7 @@ func caddyIndentProbeLanguage() *gotreesitter.Language {
 func TestCaddyScanCapsIndentDepthUnderProbeGrammar(t *testing.T) {
 	lang := caddyIndentProbeLanguage()
 
-	bound := CaddyExternalScanner{}.ExternalScannerForLanguage(lang)
+	bound := caddyExternalScanner{}.ExternalScannerForLanguage(lang)
 	var peakIndentsLen int
 	lang.ExternalScanner = peakTrackingCaddyScanner{inner: bound, peak: &peakIndentsLen}
 
@@ -211,7 +211,7 @@ func TestCaddyScanCapsIndentDepthUnderProbeGrammar(t *testing.T) {
 	}
 }
 
-// peakTrackingCaddyScanner wraps a bound CaddyExternalScanner and records the
+// peakTrackingCaddyScanner wraps a bound caddyExternalScanner and records the
 // largest len(state.indents) observed across every live payload during a
 // parse, so the test above can assert the cap holds even across an internal
 // restart-from-scratch attempt.

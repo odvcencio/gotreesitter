@@ -57,17 +57,17 @@ var gleamExternalScannerSpec = ExternalScannerSpec{
 func registerGleamScanner() {
 	RegisterExternalScannerSpec(gleamExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(GleamExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(GleamExternalScanner)
+	scanmode.RegisterScanner(gleamExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(gleamExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(GleamExternalScanner), right.(GleamExternalScanner)
+		a, b := left.(gleamExternalScanner), right.(gleamExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// GleamExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-gleam.
+// gleamExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-gleam.
 //
 // The gleam grammar uses an external scanner to produce two tokens:
 //   - quoted_content: the interior of a string literal, consuming characters
@@ -82,7 +82,7 @@ func registerGleamScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type GleamExternalScanner struct {
+type gleamExternalScanner struct {
 	symbols         [gleamTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -91,34 +91,34 @@ type GleamExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers gleam's external symbols.
-func (GleamExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := GleamExternalScanner{symbols: gleamDefaultSymTable}
+func (gleamExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := gleamExternalScanner{symbols: gleamDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, gleamExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s GleamExternalScanner) symbolTable() *[gleamTokenCount]gotreesitter.Symbol {
+func (s gleamExternalScanner) symbolTable() *[gleamTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([gleamTokenCount]gotreesitter.Symbol{}) {
 		return &gleamDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (GleamExternalScanner) Create() any                           { return nil }
-func (GleamExternalScanner) Destroy(payload any)                   {}
-func (GleamExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (GleamExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (gleamExternalScanner) Create() any                           { return nil }
+func (gleamExternalScanner) Destroy(payload any)                   {}
+func (gleamExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (gleamExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (GleamExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (GleamExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (GleamExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (gleamExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (gleamExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (gleamExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc GleamExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc gleamExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, gleamTokenCount)
 	syms := sc.symbolTable()
 

@@ -8,7 +8,7 @@ import (
 )
 
 func TestDisassemblyScannerCParityReproducers(t *testing.T) {
-	sc := DisassemblyExternalScanner{}
+	sc := disassemblyExternalScanner{}
 
 	t.Run("serialize-deserialize-per-instance-state", func(t *testing.T) {
 		payload := sc.Create()

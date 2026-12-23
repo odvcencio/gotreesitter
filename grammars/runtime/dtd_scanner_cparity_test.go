@@ -35,7 +35,7 @@ func TestDtdScannerCParityReproducers(t *testing.T) {
 		{"comment-unterminated", "<!-- x", "001", false, 0, 0, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sc := DtdExternalScanner{}
+			sc := dtdExternalScanner{}
 			valid := make([]bool, len(c.mask))
 			for i := range valid {
 				valid[i] = c.mask[i] == '1'

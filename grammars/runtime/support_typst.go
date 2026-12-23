@@ -10,6 +10,6 @@ var typstRuntimeOnce sync.Once
 func RegisterTypstSupport() {
 	typstRuntimeOnce.Do(func() {
 		registerTypstScanner()
-		RegisterExternalScanner("typst", TypstExternalScanner{})
+		RegisterExternalScanner("typst", typstExternalScanner{})
 	})
 }

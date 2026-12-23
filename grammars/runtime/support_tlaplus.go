@@ -10,6 +10,6 @@ var tlaplusRuntimeOnce sync.Once
 func RegisterTlaplusSupport() {
 	tlaplusRuntimeOnce.Do(func() {
 		registerTlaplusScanner()
-		RegisterExternalScanner("tlaplus", TlaplusExternalScanner{})
+		RegisterExternalScanner("tlaplus", tlaplusExternalScanner{})
 	})
 }

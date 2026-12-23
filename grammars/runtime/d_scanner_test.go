@@ -27,10 +27,10 @@ func TestDExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 	}
 	lang := dExternalBindingTestLanguage(names...)
 
-	bound := DExternalScanner{}.ExternalScannerForLanguage(lang)
-	scanner, ok := bound.(DExternalScanner)
+	bound := dExternalScanner{}.ExternalScannerForLanguage(lang)
+	scanner, ok := bound.(dExternalScanner)
 	if !ok {
-		t.Fatalf("DExternalScanner binding type = %T, want DExternalScanner", bound)
+		t.Fatalf("dExternalScanner binding type = %T, want dExternalScanner", bound)
 	}
 	if got := scanner.externalToToken; got != nil {
 		t.Fatalf("d externalToToken = %v, want nil (every external is the token of the same index)", got)
@@ -55,10 +55,10 @@ func TestDExternalScannerBindsShippedBlob(t *testing.T) {
 		t.Fatalf("d.ExternalSymbols = %v, want %v (update the scanner's default fallback table if this legitimately changed)", got, want)
 	}
 
-	bound := DExternalScanner{}.ExternalScannerForLanguage(lang)
-	scanner, ok := bound.(DExternalScanner)
+	bound := dExternalScanner{}.ExternalScannerForLanguage(lang)
+	scanner, ok := bound.(dExternalScanner)
 	if !ok {
-		t.Fatalf("DExternalScanner binding type = %T, want DExternalScanner", bound)
+		t.Fatalf("dExternalScanner binding type = %T, want dExternalScanner", bound)
 	}
 	for i, want := range []gotreesitter.Symbol{221, 222, 223, 224, 225, 226, 227, 228} {
 		if got := scanner.symbols[i]; got != want {
@@ -68,7 +68,7 @@ func TestDExternalScannerBindsShippedBlob(t *testing.T) {
 }
 
 func TestDExternalScannerZeroValueKeepsDefaultSymbols(t *testing.T) {
-	scanner := DExternalScanner{}
+	scanner := dExternalScanner{}
 	symbols := scanner.symbolTable()
 	for i := 0; i < int(dTokenCount); i++ {
 		if got, want := symbols[i], dDefaultSymTable[i]; got != want {

@@ -10,6 +10,6 @@ var phpRuntimeOnce sync.Once
 func RegisterPhpSupport() {
 	phpRuntimeOnce.Do(func() {
 		registerPhpScanner()
-		RegisterExternalScanner("php", PhpExternalScanner{})
+		RegisterExternalScanner("php", phpExternalScanner{})
 	})
 }

@@ -69,12 +69,12 @@ var luauExternalScannerSpec = ExternalScannerSpec{
 func registerLuauScanner() {
 	RegisterExternalScannerSpec(luauExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(LuauExternalScanner{}, (*luauState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(LuauExternalScanner)
+	scanmode.RegisterScanner(luauExternalScanner{}, (*luauState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(luauExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(LuauExternalScanner), right.(LuauExternalScanner)
+		a, b := left.(luauExternalScanner), right.(luauExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -92,7 +92,7 @@ func (s *luauState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// LuauExternalScanner handles Lua-style block comments --[=[ ... ]=]
+// luauExternalScanner handles Lua-style block comments --[=[ ... ]=]
 // and block/quoted strings for Luau.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -102,7 +102,7 @@ func (s *luauState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type LuauExternalScanner struct {
+type luauExternalScanner struct {
 	symbols         [luauTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -111,24 +111,24 @@ type LuauExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers luau's external symbols.
-func (LuauExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := LuauExternalScanner{symbols: luauDefaultSymTable}
+func (luauExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := luauExternalScanner{symbols: luauDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, luauExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s LuauExternalScanner) symbolTable() *[luauTokenCount]gotreesitter.Symbol {
+func (s luauExternalScanner) symbolTable() *[luauTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([luauTokenCount]gotreesitter.Symbol{}) {
 		return &luauDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (LuauExternalScanner) Create() any         { return &luauState{} }
-func (LuauExternalScanner) Destroy(payload any) {}
-func (LuauExternalScanner) Serialize(payload any, buf []byte) int {
+func (luauExternalScanner) Create() any         { return &luauState{} }
+func (luauExternalScanner) Destroy(payload any) {}
+func (luauExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*luauState)
 	s.serializationIncomplete = false
 	if len(buf) < 2 {
@@ -142,7 +142,7 @@ func (LuauExternalScanner) Serialize(payload any, buf []byte) int {
 	buf[1] = s.levelCount
 	return 2
 }
-func (LuauExternalScanner) Deserialize(payload any, buf []byte) {
+func (luauExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*luauState)
 	s.serializationIncomplete = false
 	if len(buf) >= 1 {
@@ -153,7 +153,7 @@ func (LuauExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc LuauExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc luauExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*luauState)
 
 	syms := sc.symbolTable()

@@ -98,12 +98,12 @@ var angularExternalScannerSpec = ExternalScannerSpec{
 
 func registerAngularScanner() {
 	RegisterExternalScannerSpec(angularExternalScannerSpec)
-	scanmode.RegisterScanner(AngularExternalScanner{}, (*angularState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(AngularExternalScanner)
+	scanmode.RegisterScanner(angularExternalScanner{}, (*angularState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(angularExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(AngularExternalScanner), right.(AngularExternalScanner)
+		a, b := left.(angularExternalScanner), right.(angularExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -115,9 +115,9 @@ type angularState struct {
 
 func (s *angularState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
-// AngularExternalScanner handles HTML tag tracking plus Angular-specific
+// angularExternalScanner handles HTML tag tracking plus Angular-specific
 // interpolation for Angular templates.
-type AngularExternalScanner struct {
+type angularExternalScanner struct {
 	symbols         [angularTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -126,37 +126,37 @@ type AngularExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers angular's external symbols.
-func (AngularExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := AngularExternalScanner{symbols: angularDefaultSymTable}
+func (angularExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := angularExternalScanner{symbols: angularDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, angularExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (AngularExternalScanner) Create() any         { return &angularState{} }
-func (AngularExternalScanner) Destroy(payload any) {}
+func (angularExternalScanner) Create() any         { return &angularState{} }
+func (angularExternalScanner) Destroy(payload any) {}
 
-func (AngularExternalScanner) Serialize(payload any, buf []byte) int {
+func (angularExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*angularState)
 	n, complete := angularSerializeExact(s.exactTags, buf)
 	s.checkpointComplete = complete
 	return n
 }
 
-func (AngularExternalScanner) Deserialize(payload any, buf []byte) {
+func (angularExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*angularState)
 	s.exactTags = angularDeserializeExact(s.exactTags, buf)
 }
 
-func (s AngularExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s angularExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	st := payload.(*angularState)
 
 	validSymbols = validByToken(validSymbols, s.externalToToken, angularTokenCount)
 	return angularScanExact(&st.exactTags, lexer, validSymbols, s.symbolTable())
 }
 
-func (s AngularExternalScanner) symbolTable() *[angularTokenCount]gotreesitter.Symbol {
+func (s angularExternalScanner) symbolTable() *[angularTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([angularTokenCount]gotreesitter.Symbol{}) {
 		return &angularDefaultSymTable
 	}

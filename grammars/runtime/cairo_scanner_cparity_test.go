@@ -32,7 +32,7 @@ func cairoWithTimeout(t *testing.T, f func()) {
 
 // TestCairoScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestCairoScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "cairo", CairoExternalScanner{})
+	checkRegisteredScanner(t, "cairo", cairoExternalScanner{})
 }
 
 // TestCairoSerializeAndDeserializeMatchC: C/src/scanner.c:220-235 copies
@@ -41,7 +41,7 @@ func TestCairoScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
 // C/src/scanner.c:232 (SIGABRT on any non-empty buffer with length != 8), whereas
 // the Go port ignores malformed lengths safely.
 func TestCairoSerializeAndDeserializeMatchC(t *testing.T) {
-	sc := CairoExternalScanner{}
+	sc := cairoExternalScanner{}
 	st := sc.Create().(*cairoState)
 	in := []byte{4, 0, 0, 0, cairoCtxPythonString, cairoPst3DqString, 0xaa, 0xbb}
 	sc.Deserialize(st, in)
@@ -66,7 +66,7 @@ func TestCairoSerializeAndDeserializeMatchC(t *testing.T) {
 // non-quote resets context to PYTHON_CODE and returns false (the old port used iter=0
 // and returned true).
 func TestCairoStringCloseWithZeroPstRequiresTripleQuoteLikeC(t *testing.T) {
-	sc := CairoExternalScanner{}
+	sc := cairoExternalScanner{}
 	st := sc.Create().(*cairoState)
 	st.context = cairoCtxPythonString
 	st.pst = cairoPstNone
@@ -81,7 +81,7 @@ func TestCairoStringCloseWithZeroPstRequiresTripleQuoteLikeC(t *testing.T) {
 // TestCairoNulAndNBSPInPythonCodeLineMatchC: C/src/scanner.c:79-202 checks !eof and
 // iswspace (ASCII whitespace), so embedded NUL and U+00A0 are scanned as line content.
 func TestCairoNulAndNBSPInPythonCodeLineMatchC(t *testing.T) {
-	sc := CairoExternalScanner{}
+	sc := cairoExternalScanner{}
 	st := sc.Create()
 	src := "\u00a0a\x00b\n"
 	got := portScan(sc, st, src, cairoValidMask(cairoTokPythonCodeLine))
@@ -91,7 +91,7 @@ func TestCairoNulAndNBSPInPythonCodeLineMatchC(t *testing.T) {
 // TestCairoEmptyInputAndNoFinalNewlineTerminate ensures Scan terminates on empty
 // input and input without a trailing newline.
 func TestCairoEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
-	sc := CairoExternalScanner{}
+	sc := cairoExternalScanner{}
 	valid := cairoValidMask(cairoTokPythonCodeLine)
 	for _, src := range []string{"", "   ", "x = 1", "x = 'unterminated", "# comment without newline", "%}"} {
 		cairoWithTimeout(t, func() {

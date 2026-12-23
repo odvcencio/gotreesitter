@@ -18,7 +18,7 @@ import (
 // embedded NUL bytes are not EOF in tsawk_skip_comment and tsawk_is_concatenating_space,
 // and scans terminate on empty input and inputs without a trailing newline.
 func TestAwkScannerParityNULAndEOF(t *testing.T) {
-	sc := AwkExternalScanner{}
+	sc := awkExternalScanner{}
 	cases := []struct {
 		name      string
 		input     string
@@ -143,7 +143,7 @@ func TestAwkCommentChainBoundedStack(t *testing.T) {
 	}
 	debug.SetMaxStack(256 << 10)
 
-	sc := AwkExternalScanner{}
+	sc := awkExternalScanner{}
 	valid := make([]bool, awkTokenCount)
 	valid[awkTokIfElseSeparator] = true
 	wantSym := awkDefaultSymTable[awkTokIfElseSeparator]

@@ -3,5 +3,5 @@
 package grammarruntime
 
 func init() {
-	extraRegisteredWithoutModeCases = append(extraRegisteredWithoutModeCases, registeredWithoutModeCase{"caddy", CaddyExternalScanner{}})
+	extraRegisteredWithoutModeCases = append(extraRegisteredWithoutModeCases, registeredWithoutModeCase{"caddy", caddyExternalScanner{}})
 }

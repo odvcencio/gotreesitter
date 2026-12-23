@@ -53,17 +53,17 @@ var lessExternalScannerSpec = ExternalScannerSpec{
 
 func registerLessScanner() {
 	RegisterExternalScannerSpec(lessExternalScannerSpec)
-	scanmode.RegisterScanner(LessExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(LessExternalScanner)
+	scanmode.RegisterScanner(lessExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(lessExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(LessExternalScanner), right.(LessExternalScanner)
+		a, b := left.(lessExternalScanner), right.(lessExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// LessExternalScanner handles the CSS descendant combinator for Less.
+// lessExternalScanner handles the CSS descendant combinator for Less.
 // Nearly identical to the SCSS descendant operator scanner.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -73,7 +73,7 @@ func registerLessScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type LessExternalScanner struct {
+type lessExternalScanner struct {
 	symbols         [lessTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -82,37 +82,37 @@ type LessExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers less's external symbols.
-func (LessExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := LessExternalScanner{symbols: lessDefaultSymTable}
+func (lessExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := lessExternalScanner{symbols: lessDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, lessExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s LessExternalScanner) symbolTable() *[lessTokenCount]gotreesitter.Symbol {
+func (s lessExternalScanner) symbolTable() *[lessTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([lessTokenCount]gotreesitter.Symbol{}) {
 		return &lessDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (LessExternalScanner) Create() any                           { return nil }
-func (LessExternalScanner) Destroy(payload any)                   {}
-func (LessExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (LessExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (lessExternalScanner) Create() any                           { return nil }
+func (lessExternalScanner) Destroy(payload any)                   {}
+func (lessExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (lessExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (LessExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (LessExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (LessExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (lessExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (lessExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (lessExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 // Scan follows tree-sitter-less src/scanner.c:14-35. The scanner ignores
 // the valid-symbol mask and accepts a descendant before a colon directly.
 // The reference's C locale recognizes only ASCII whitespace and alphanumerics.
-func (sc LessExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc lessExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	if !isLessCSpace(lexer.Lookahead()) {
 		return false
 	}

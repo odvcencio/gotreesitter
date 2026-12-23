@@ -10,6 +10,6 @@ var haxeRuntimeOnce sync.Once
 func RegisterHaxeSupport() {
 	haxeRuntimeOnce.Do(func() {
 		registerHaxeScanner()
-		RegisterExternalScanner("haxe", HaxeExternalScanner{})
+		RegisterExternalScanner("haxe", haxeExternalScanner{})
 	})
 }

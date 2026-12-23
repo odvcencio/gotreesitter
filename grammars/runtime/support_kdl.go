@@ -10,6 +10,6 @@ var kdlRuntimeOnce sync.Once
 func RegisterKdlSupport() {
 	kdlRuntimeOnce.Do(func() {
 		registerKdlScanner()
-		RegisterExternalScanner("kdl", KdlExternalScanner{})
+		RegisterExternalScanner("kdl", kdlExternalScanner{})
 	})
 }

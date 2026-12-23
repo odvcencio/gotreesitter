@@ -142,12 +142,12 @@ var bshExternalScannerSpec = ExternalScannerSpec{
 
 func registerBashScanner() {
 	RegisterExternalScannerSpec(bshExternalScannerSpec)
-	scanmode.RegisterScanner(BashExternalScanner{}, (*bshState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(BashExternalScanner)
+	scanmode.RegisterScanner(bashExternalScanner{}, (*bshState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(bashExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(BashExternalScanner), right.(BashExternalScanner)
+		a, b := left.(bashExternalScanner), right.(bashExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -183,7 +183,7 @@ func (s *bshState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// BashExternalScanner implements gotreesitter.ExternalScanner for the Bash
+// bashExternalScanner implements gotreesitter.ExternalScanner for the Bash
 // grammar.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -193,7 +193,7 @@ func (s *bshState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type BashExternalScanner struct {
+type bashExternalScanner struct {
 	symbols         [bshTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -202,36 +202,36 @@ type BashExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers bash's external symbols.
-func (BashExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := BashExternalScanner{symbols: bshDefaultSymTable}
+func (bashExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := bashExternalScanner{symbols: bshDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, bshExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s BashExternalScanner) symbolTable() *[bshTokenCount]gotreesitter.Symbol {
+func (s bashExternalScanner) symbolTable() *[bshTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([bshTokenCount]gotreesitter.Symbol{}) {
 		return &bshDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (BashExternalScanner) Create() any {
+func (bashExternalScanner) Create() any {
 	return &bshState{}
 }
 
-func (BashExternalScanner) Destroy(payload any) {}
+func (bashExternalScanner) Destroy(payload any) {}
 
-func (BashExternalScanner) Serialize(payload any, buf []byte) int {
+func (bashExternalScanner) Serialize(payload any, buf []byte) int {
 	return bshSerializeC(payload.(*bshState), buf)
 }
 
-func (BashExternalScanner) Deserialize(payload any, buf []byte) {
+func (bashExternalScanner) Deserialize(payload any, buf []byte) {
 	bshDeserializeC(payload.(*bshState), buf)
 }
 
-func (s BashExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s bashExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*bshState)
 	validSymbols = validByToken(validSymbols, s.externalToToken, bshTokenCount)
 	return bshScanC(state, lexer, validSymbols, s.symbolTable())

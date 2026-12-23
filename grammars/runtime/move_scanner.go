@@ -64,17 +64,17 @@ var moveExternalScannerSpec = ExternalScannerSpec{
 func registerMoveScanner() {
 	RegisterExternalScannerSpec(moveExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(MoveExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(MoveExternalScanner)
+	scanmode.RegisterScanner(moveExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(moveExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(MoveExternalScanner), right.(MoveExternalScanner)
+		a, b := left.(moveExternalScanner), right.(moveExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// MoveExternalScanner ports the stateless upstream scanner: block doc-comment
+// moveExternalScanner ports the stateless upstream scanner: block doc-comment
 // markers (`/**` but not `/***` or `/**/`), nestable block comment content,
 // and doc line comment bodies (`/// ...` up to and including EOL).
 //
@@ -85,7 +85,7 @@ func registerMoveScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type MoveExternalScanner struct {
+type moveExternalScanner struct {
 	symbols         [moveTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -94,34 +94,34 @@ type MoveExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers move's external symbols.
-func (MoveExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := MoveExternalScanner{symbols: moveDefaultSymTable}
+func (moveExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := moveExternalScanner{symbols: moveDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, moveExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s MoveExternalScanner) symbolTable() *[moveTokenCount]gotreesitter.Symbol {
+func (s moveExternalScanner) symbolTable() *[moveTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([moveTokenCount]gotreesitter.Symbol{}) {
 		return &moveDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (MoveExternalScanner) Create() any                           { return nil }
-func (MoveExternalScanner) Destroy(payload any)                   {}
-func (MoveExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (MoveExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (moveExternalScanner) Create() any                           { return nil }
+func (moveExternalScanner) Destroy(payload any)                   {}
+func (moveExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (moveExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (MoveExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (MoveExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (MoveExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (moveExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (moveExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (moveExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc MoveExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc moveExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	syms := sc.symbolTable()
 
 	// Error recovery state: bail out, exactly like the C scanner.

@@ -34,14 +34,14 @@ func vueWithTimeout(t *testing.T, f func()) {
 
 // TestVueScannerIsRegisteredAndBindsThroughTheCore pins the registration.
 func TestVueScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "vue", VueExternalScanner{})
+	checkRegisteredScanner(t, "vue", vueExternalScanner{})
 }
 
 // TestVueTemplateTagAndStateFollowC: scan_start_tag_name (scanner.c:244-270) gives the
 // template tag its own token, and the saved state is the C layout (scanner.c:43-75) with
 // the tag.h numbers.
 func TestVueTemplateTagAndStateFollowC(t *testing.T) {
-	sc := VueExternalScanner{}
+	sc := vueExternalScanner{}
 	st := sc.Create()
 	portWantScan(t, "template", portScan(sc, st, "template>", vueValidMask(vueTokStartTagName)), true, vueSymOf(vueTokTemplateStartTagName), 8)
 	buf := make([]byte, 64)
@@ -55,7 +55,7 @@ func TestVueTemplateTagAndStateFollowC(t *testing.T) {
 // TestVueTextFragmentAndInterpolationFollowC covers scanner.c:307-395 including empty input and
 // input without a final newline, each under a timeout.
 func TestVueTextFragmentAndInterpolationFollowC(t *testing.T) {
-	sc := VueExternalScanner{}
+	sc := vueExternalScanner{}
 	frag := vueValidMask(vueTokTextFragment)
 	cases := []struct {
 		name  string
@@ -91,14 +91,14 @@ func TestVueTextFragmentAndInterpolationFollowC(t *testing.T) {
 // TestVueSelfClosingWithNoOpenTagReturnsStartTagNameLikeC: scanner.c:292-304 returns true
 // without setting a result symbol on an empty stack, so the lexer's initial symbol 0 stands.
 func TestVueSelfClosingWithNoOpenTagReturnsStartTagNameLikeC(t *testing.T) {
-	sc := VueExternalScanner{}
+	sc := vueExternalScanner{}
 	portWantScan(t, "empty stack", portScanAt(sc, sc.Create(), "T/>", 1, vueValidMask(vueTokSelfClosingTagDelim)), true, vueSymOf(vueTokStartTagName), 3)
 }
 
 // TestVueSerializeLimitIs1024LikeC: scanner.c:58 and :66 end the list at 1024 bytes and the
 // reader pads END_ tags (scanner.c:109-113).
 func TestVueSerializeLimitIs1024LikeC(t *testing.T) {
-	sc := VueExternalScanner{}
+	sc := vueExternalScanner{}
 	st := sc.Create().(*vueState)
 	for i := 0; i < 5; i++ {
 		st.ctags = append(st.ctags, htmlCTag{typ: htmlCCustom, name: make([]byte, 255)})
@@ -129,7 +129,7 @@ func TestVueSerializeLimitIs1024LikeC(t *testing.T) {
 // TestVueEmptyInputAndNoFinalNewlineTerminate runs every valid-symbol subset of the
 // tag-level tokens over empty and unterminated inputs.
 func TestVueEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
-	sc := VueExternalScanner{}
+	sc := vueExternalScanner{}
 	vueWithTimeout(t, func() {
 		for _, src := range []string{"", "<", "</", "<!", "<!-", "<!--", "<!-- x", "<div", "{{", "}}"} {
 			for mask := 0; mask < 1<<vueTokenCount; mask += 7 {

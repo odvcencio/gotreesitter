@@ -5,7 +5,7 @@ package grammarruntime
 import "testing"
 
 func TestLessScannerCParity(t *testing.T) {
-	scanner := LessExternalScanner{}
+	scanner := lessExternalScanner{}
 	cases := []struct {
 		name, source string
 		valid, found bool

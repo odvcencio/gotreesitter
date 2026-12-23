@@ -19,7 +19,7 @@ import (
 // ASCII-only whitespace after block comments, empty input, and inputs without a
 // trailing newline.
 func TestElmScannerParityWithC(t *testing.T) {
-	sc := ElmExternalScanner{}
+	sc := elmExternalScanner{}
 
 	t.Run("create_initializes_base_indent", func(t *testing.T) {
 		p := sc.Create().(*elmState)
@@ -175,7 +175,7 @@ func TestElmNestedCommentBoundedStack(t *testing.T) {
 	}
 	debug.SetMaxStack(256 << 10)
 
-	sc := ElmExternalScanner{}
+	sc := elmExternalScanner{}
 	valid := make([]bool, elmTokenCount)
 	valid[elmTokBlockCommentBody] = true
 	wantSym := elmDefaultSymTable[elmTokBlockCommentBody]

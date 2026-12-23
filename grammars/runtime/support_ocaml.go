@@ -10,6 +10,6 @@ var ocamlRuntimeOnce sync.Once
 func RegisterOcamlSupport() {
 	ocamlRuntimeOnce.Do(func() {
 		registerOcamlScanner()
-		RegisterExternalScanner("ocaml", OcamlExternalScanner{})
+		RegisterExternalScanner("ocaml", ocamlExternalScanner{})
 	})
 }

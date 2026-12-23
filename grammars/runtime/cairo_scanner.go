@@ -63,12 +63,12 @@ var cairoExternalScannerSpec = ExternalScannerSpec{
 
 func registerCairoScanner() {
 	RegisterExternalScannerSpec(cairoExternalScannerSpec)
-	scanmode.RegisterScanner(CairoExternalScanner{}, (*cairoState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(CairoExternalScanner)
+	scanmode.RegisterScanner(cairoExternalScanner{}, (*cairoState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(cairoExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(CairoExternalScanner), right.(CairoExternalScanner)
+		a, b := left.(cairoExternalScanner), right.(cairoExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -98,7 +98,7 @@ type cairoState struct {
 	pad     [2]byte // trailing C struct padding preserved across memcpy serialize/deserialize
 }
 
-// CairoExternalScanner handles %{ %} hint blocks with embedded Python in Cairo.
+// cairoExternalScanner handles %{ %} hint blocks with embedded Python in Cairo.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -107,7 +107,7 @@ type cairoState struct {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type CairoExternalScanner struct {
+type cairoExternalScanner struct {
 	symbols         [cairoTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -116,27 +116,27 @@ type CairoExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers cairo's external symbols.
-func (CairoExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := CairoExternalScanner{symbols: cairoDefaultSymTable}
+func (cairoExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := cairoExternalScanner{symbols: cairoDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, cairoExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s CairoExternalScanner) symbolTable() *[cairoTokenCount]gotreesitter.Symbol {
+func (s cairoExternalScanner) symbolTable() *[cairoTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([cairoTokenCount]gotreesitter.Symbol{}) {
 		return &cairoDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (CairoExternalScanner) Create() any         { return &cairoState{} }
-func (CairoExternalScanner) Destroy(payload any) {}
+func (cairoExternalScanner) Create() any         { return &cairoState{} }
+func (cairoExternalScanner) Destroy(payload any) {}
 
 // Serialize matches tree_sitter_cairo_external_scanner_serialize (C/src/scanner.c:220-225)
 // (sizeof(Scanner) = 8 bytes including alignment padding).
-func (CairoExternalScanner) Serialize(payload any, buf []byte) int {
+func (cairoExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*cairoState)
 	if len(buf) < 8 {
 		return 0
@@ -154,7 +154,7 @@ func (CairoExternalScanner) Serialize(payload any, buf []byte) int {
 
 // Deserialize matches tree_sitter_cairo_external_scanner_deserialize (C/src/scanner.c:227-235):
 // length 0 leaves the payload unchanged; length 8 copies all 8 bytes.
-func (CairoExternalScanner) Deserialize(payload any, buf []byte) {
+func (cairoExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*cairoState)
 	if len(buf) == 8 {
 		s.wsCount = uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
@@ -165,7 +165,7 @@ func (CairoExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc CairoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc cairoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*cairoState)
 
 	validSymbols = validByToken(validSymbols, sc.externalToToken, cairoTokenCount)

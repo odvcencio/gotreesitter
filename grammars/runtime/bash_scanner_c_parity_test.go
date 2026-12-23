@@ -24,7 +24,7 @@ func bashValid(toks ...int) []bool {
 // C (:879-884) marks the end, advances over ")" and sees white space at byte 1: it returns false
 // having examined bytes 0-1 (lookahead end 2).
 func TestBashExtglobReadsNoByteBeyondC(t *testing.T) {
-	sc := BashExternalScanner{}
+	sc := bashExternalScanner{}
 	valid := bashValid(bshTokTestOperator, bshTokExtglobPattern, bshTokBraceStart)
 	got := portScan(sc, sc.Create(), ")\n", valid)
 	if got.ok || got.frontier != 2 {
@@ -35,7 +35,7 @@ func TestBashExtglobReadsNoByteBeyondC(t *testing.T) {
 // TestBashNulIsNotTheEndLikeC: EMPTY_VALUE (:431) tests lexer->eof, so a NUL byte in the
 // middle of the input is not an empty value.
 func TestBashNulIsNotTheEndLikeC(t *testing.T) {
-	sc := BashExternalScanner{}
+	sc := bashExternalScanner{}
 	valid := bashValid(bshTokEmptyValue)
 	if got := portScanAt(sc, sc.Create(), "/\x00", 1, valid); got.ok {
 		t.Errorf("empty value at a NUL byte, got %+v", got)
@@ -49,7 +49,7 @@ func gotSym(tok int) gotreesitter.Symbol { return bshDefaultSymTable[tok] }
 // TestBashWhiteSpaceIsTheCLocale: iswspace in the C locale is ASCII only (:431 and all
 // others); U+2003 is not white space.
 func TestBashWhiteSpaceIsTheCLocale(t *testing.T) {
-	sc := BashExternalScanner{}
+	sc := bashExternalScanner{}
 	valid := bashValid(bshTokEmptyValue)
 	if got := portScan(sc, sc.Create(), " ", valid); got.ok {
 		t.Errorf("U+2003 taken for white space: %+v", got)
@@ -59,7 +59,7 @@ func TestBashWhiteSpaceIsTheCLocale(t *testing.T) {
 // TestBashNeverProducesOpeningParenOrEsac: C declares OPENING_PAREN and ESAC (:9-39) and never
 // returns them.
 func TestBashNeverProducesOpeningParenOrEsac(t *testing.T) {
-	sc := BashExternalScanner{}
+	sc := bashExternalScanner{}
 	for _, c := range []struct {
 		src string
 		tok int
@@ -74,7 +74,7 @@ func TestBashNeverProducesOpeningParenOrEsac(t *testing.T) {
 // TestBashDelimiterIsSignedLikeC: the delimiter is a char array (:226-244) compared as an int
 // with the lookahead; the byte 0xE9 is -23 and never equals U+00E9.
 func TestBashDelimiterIsSignedLikeC(t *testing.T) {
-	sc := BashExternalScanner{}
+	sc := bashExternalScanner{}
 	valid := bashValid(bshTokHeredocEnd)
 	st := sc.Create().(*bshState)
 	st.heredocs = []bshHeredoc{{delimiter: []byte{0xE9, 0}}}
@@ -86,7 +86,7 @@ func TestBashDelimiterIsSignedLikeC(t *testing.T) {
 // TestBashAdvanceWordAppendsLikeC: advance_word pushes onto the delimiter (:164-193) and
 // scan_heredoc_start does not clear it first (:210-224).
 func TestBashAdvanceWordAppendsLikeC(t *testing.T) {
-	sc := BashExternalScanner{}
+	sc := bashExternalScanner{}
 	valid := bashValid(bshTokHeredocStart)
 	st := sc.Create().(*bshState)
 	st.heredocs = []bshHeredoc{{delimiter: []byte("ab\x00")}}
@@ -100,7 +100,7 @@ func TestBashAdvanceWordAppendsLikeC(t *testing.T) {
 // TestBashSerializeStopsAtC1024: serialize refuses a state that reaches
 // TREE_SITTER_SERIALIZATION_BUFFER_SIZE, 1024 bytes (:103).
 func TestBashSerializeStopsAtC1024(t *testing.T) {
-	sc := BashExternalScanner{}
+	sc := bashExternalScanner{}
 	st := sc.Create().(*bshState)
 	st.heredocs = []bshHeredoc{{delimiter: make([]byte, 1013)}} // 4 + 3 + 4 + 1013 = 1024
 	if n := sc.Serialize(st, make([]byte, 4096)); n != 0 {
@@ -115,7 +115,7 @@ func TestBashSerializeStopsAtC1024(t *testing.T) {
 // TestBashDeserializeKeepsExtraHeredocsLikeC: deserialize (:121-155) never shortens the heredoc
 // array, so a state with fewer heredocs leaves the older ones in the scanner.
 func TestBashDeserializeKeepsExtraHeredocsLikeC(t *testing.T) {
-	sc := BashExternalScanner{}
+	sc := bashExternalScanner{}
 	two := &bshState{heredocs: []bshHeredoc{{delimiter: []byte("a\x00")}, {delimiter: []byte("b\x00")}}}
 	buf := make([]byte, 256)
 	n2 := sc.Serialize(two, buf)
@@ -136,7 +136,7 @@ func TestBashDeserializeKeepsExtraHeredocsLikeC(t *testing.T) {
 // Truncated checkpoints can end in the heredoc flags or length, including in
 // a later heredoc. The scanner must not slice past the supplied bytes.
 func TestBashDeserializeCTruncatedCheckpoints(t *testing.T) {
-	sc := BashExternalScanner{}
+	sc := bashExternalScanner{}
 	cases := []struct {
 		name  string
 		count int
@@ -179,7 +179,7 @@ func TestBashDeserializeCValidCheckpointsRoundTrip(t *testing.T) {
 		{"two heredocs", []byte{7, 1, 0, 2, 1, 0, 1, 3, 0, 0, 0, 'e', 'n', 'd', 0, 1, 0, 2, 0, 0, 0, 'x', 'y'}},
 		{"maximum", maximum},
 	}
-	sc := BashExternalScanner{}
+	sc := bashExternalScanner{}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			st := sc.Create().(*bshState)
@@ -194,7 +194,7 @@ func TestBashDeserializeCValidCheckpointsRoundTrip(t *testing.T) {
 }
 
 func TestBashDeserializeCOversizedDelimiterAndHeredocCount(t *testing.T) {
-	sc := BashExternalScanner{}
+	sc := bashExternalScanner{}
 	st := sc.Create().(*bshState)
 	st.heredocs = []bshHeredoc{
 		{delimiter: []byte("old first")},

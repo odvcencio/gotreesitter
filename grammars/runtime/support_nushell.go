@@ -10,6 +10,6 @@ var nushellRuntimeOnce sync.Once
 func RegisterNushellSupport() {
 	nushellRuntimeOnce.Do(func() {
 		registerNushellScanner()
-		RegisterExternalScanner("nushell", NushellExternalScanner{})
+		RegisterExternalScanner("nushell", nushellExternalScanner{})
 	})
 }

@@ -8,7 +8,7 @@ import (
 )
 
 // TestRExternalScannerSpecMatchesBlob pins rExternalScannerSpec's Externals
-// list -- the binding source for RExternalScanner.ExternalScannerForLanguage
+// list -- the binding source for rExternalScanner.ExternalScannerForLanguage
 // -- against the shipped r.bin's actual external symbol count and order.
 //
 // Externals[i] is the upstream grammar.json rule name for external index i,

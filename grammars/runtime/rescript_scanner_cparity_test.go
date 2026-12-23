@@ -10,7 +10,7 @@ import (
 // Reproducers from the pinned C scanner, tree-sitter-rescript
 // (43c2f1f35024918d415dc933d4cc534d6419fedf) src/scanner.c:20-77, 161-424.
 func TestRescriptScannerCParityReproducers(t *testing.T) {
-	sc := RescriptExternalScanner{}
+	sc := rescriptExternalScanner{}
 
 	t.Run("8-byte-struct-and-partial-deserialize", func(t *testing.T) {
 		p := sc.Create().(*rescriptState)

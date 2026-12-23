@@ -6,7 +6,7 @@ import "testing"
 
 // Reproducers of the pinned C scanner (C/src/scanner.c:73-79, 86-116).
 func TestFoamScannerCParityReproducers(t *testing.T) {
-	sc := FoamExternalScanner{}
+	sc := foamExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		// C/src/scanner.c:74-77: EOF emits END_OF_FILE even when valid_symbols[END_OF_FILE] is false.
 		{"eof-unconditional", "", 0, "100", "", true, 37, 0, 0, 1},

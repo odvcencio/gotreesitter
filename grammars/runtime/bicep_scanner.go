@@ -57,12 +57,12 @@ var bicepExternalScannerSpec = ExternalScannerSpec{
 func registerBicepScanner() {
 	RegisterExternalScannerSpec(bicepExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(BicepExternalScanner{}, (*bicepState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(BicepExternalScanner)
+	scanmode.RegisterScanner(bicepExternalScanner{}, (*bicepState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(bicepExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(BicepExternalScanner), right.(BicepExternalScanner)
+		a, b := left.(bicepExternalScanner), right.(bicepExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -79,7 +79,7 @@ func (s *bicepState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// BicepExternalScanner handles wildcard resource type matching and
+// bicepExternalScanner handles wildcard resource type matching and
 // triple-single-quote multiline strings for Bicep.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -89,7 +89,7 @@ func (s *bicepState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type BicepExternalScanner struct {
+type bicepExternalScanner struct {
 	symbols         [bicepTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -98,24 +98,24 @@ type BicepExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers bicep's external symbols.
-func (BicepExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := BicepExternalScanner{symbols: bicepDefaultSymTable}
+func (bicepExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := bicepExternalScanner{symbols: bicepDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, bicepExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s BicepExternalScanner) symbolTable() *[bicepTokenCount]gotreesitter.Symbol {
+func (s bicepExternalScanner) symbolTable() *[bicepTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([bicepTokenCount]gotreesitter.Symbol{}) {
 		return &bicepDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (BicepExternalScanner) Create() any         { return &bicepState{} }
-func (BicepExternalScanner) Destroy(payload any) {}
-func (BicepExternalScanner) Serialize(payload any, buf []byte) int {
+func (bicepExternalScanner) Create() any         { return &bicepState{} }
+func (bicepExternalScanner) Destroy(payload any) {}
+func (bicepExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*bicepState)
 	s.serializationIncomplete = false
 	if len(buf) < 1 {
@@ -125,7 +125,7 @@ func (BicepExternalScanner) Serialize(payload any, buf []byte) int {
 	buf[0] = s.quoteBeforeEndCount
 	return 1
 }
-func (BicepExternalScanner) Deserialize(payload any, buf []byte) {
+func (bicepExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*bicepState)
 	s.serializationIncomplete = false
 	if len(buf) == 1 { // C/src/scanner.c:30, only a state of exactly one byte is restored
@@ -133,7 +133,7 @@ func (BicepExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc BicepExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc bicepExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*bicepState)
 
 	validSymbols = validByToken(validSymbols, sc.externalToToken, bicepTokenCount)

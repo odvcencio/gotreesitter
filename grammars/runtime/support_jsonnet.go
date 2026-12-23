@@ -10,6 +10,6 @@ var jsonnetRuntimeOnce sync.Once
 func RegisterJsonnetSupport() {
 	jsonnetRuntimeOnce.Do(func() {
 		registerJsonnetScanner()
-		RegisterExternalScanner("jsonnet", JsonnetExternalScanner{})
+		RegisterExternalScanner("jsonnet", jsonnetExternalScanner{})
 	})
 }

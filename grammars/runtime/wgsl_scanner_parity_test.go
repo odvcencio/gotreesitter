@@ -11,7 +11,7 @@ import (
 // C-faithful mode and verifies empty and no-final-newline inputs terminate
 // promptly.
 func TestWgslScannerParityReproducers(t *testing.T) {
-	sc := WgslExternalScanner{}
+	sc := wgslExternalScanner{}
 	sym := wgslDefaultSymTable[wgslTokBlockComment]
 
 	t.Run("ignores-valid-symbols-like-pinned-c", func(t *testing.T) {

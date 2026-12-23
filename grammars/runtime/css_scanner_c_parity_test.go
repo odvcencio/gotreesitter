@@ -12,7 +12,7 @@ import "testing"
 // returned (scanner.c:95). The port tested the character it had just
 // passed, which differs for ":{" and reads one byte further than C.
 func TestCssPseudoClassColonScanMatchesC(t *testing.T) {
-	scanner := CssExternalScanner{}
+	scanner := cssExternalScanner{}
 	valid := make([]bool, cssTokenCount)
 	valid[cssTokColon] = true
 	sym := cssDefaultSymTable[cssTokColon]
@@ -38,7 +38,7 @@ func TestCssPseudoClassColonScanMatchesC(t *testing.T) {
 // TestCssDescendantOpAlnumIsAsciiLikeC pins the iswalnum call of the pinned C
 // scanner (tree-sitter-css src/scanner.c:38): ASCII letters and digits only.
 func TestCssDescendantOpAlnumIsAsciiLikeC(t *testing.T) {
-	scanner := CssExternalScanner{}
+	scanner := cssExternalScanner{}
 	valid := make([]bool, cssTokenCount)
 	valid[cssTokDescendantOp] = true
 	sym := cssDefaultSymTable[cssTokDescendantOp]
@@ -56,7 +56,7 @@ func TestCssDescendantOpAlnumIsAsciiLikeC(t *testing.T) {
 // C assigns DESCENDANT_OP before it skips (scanner.c:29), so the scan
 // of " $" fails but leaves a result symbol.
 func TestCssNulWhitespaceAndResultLikeC(t *testing.T) {
-	scanner := CssExternalScanner{}
+	scanner := cssExternalScanner{}
 	colon := make([]bool, cssTokenCount)
 	colon[cssTokColon] = true
 	if got := portScan(scanner, scanner.Create(), ":a\x00;", colon); got.ok {

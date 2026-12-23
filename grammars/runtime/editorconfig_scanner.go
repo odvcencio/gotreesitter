@@ -43,18 +43,18 @@ var editorconfigExternalScannerSpec = ExternalScannerSpec{
 func registerEditorconfigScanner() {
 	RegisterExternalScannerSpec(editorconfigExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(EditorconfigExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(EditorconfigExternalScanner)
+	scanmode.RegisterScanner(editorconfigExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(editorconfigExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(EditorconfigExternalScanner), right.(EditorconfigExternalScanner)
+		a, b := left.(editorconfigExternalScanner), right.(editorconfigExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// EditorconfigExternalScanner handles EOF and integer-range detection for .editorconfig files.
-type EditorconfigExternalScanner struct {
+// editorconfigExternalScanner handles EOF and integer-range detection for .editorconfig files.
+type editorconfigExternalScanner struct {
 	symbols         [editorconfigTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -63,27 +63,27 @@ type EditorconfigExternalScanner struct {
 // loaded Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers editorconfig's external symbols.
-func (EditorconfigExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := EditorconfigExternalScanner{symbols: editorconfigDefaultSymTable}
+func (editorconfigExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := editorconfigExternalScanner{symbols: editorconfigDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, editorconfigExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (EditorconfigExternalScanner) Create() any                           { return nil }
-func (EditorconfigExternalScanner) Destroy(payload any)                   {}
-func (EditorconfigExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (EditorconfigExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (editorconfigExternalScanner) Create() any                           { return nil }
+func (editorconfigExternalScanner) Destroy(payload any)                   {}
+func (editorconfigExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (editorconfigExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (EditorconfigExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (EditorconfigExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (EditorconfigExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (editorconfigExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (editorconfigExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (editorconfigExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (s EditorconfigExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s editorconfigExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, editorconfigTokenCount)
 	symbols := s.symbolTable()
 
@@ -110,7 +110,7 @@ func (s EditorconfigExternalScanner) Scan(payload any, lexer *gotreesitter.Exter
 	return false
 }
 
-func (s EditorconfigExternalScanner) symbolTable() *[editorconfigTokenCount]gotreesitter.Symbol {
+func (s editorconfigExternalScanner) symbolTable() *[editorconfigTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([editorconfigTokenCount]gotreesitter.Symbol{}) {
 		return &editorconfigDefaultSymTable
 	}

@@ -57,17 +57,17 @@ var dhallExternalScannerSpec = ExternalScannerSpec{
 func registerDhallScanner() {
 	RegisterExternalScannerSpec(dhallExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(DhallExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(DhallExternalScanner)
+	scanmode.RegisterScanner(dhallExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(dhallExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(DhallExternalScanner), right.(DhallExternalScanner)
+		a, b := left.(dhallExternalScanner), right.(dhallExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// DhallExternalScanner handles nestable {- -} block comments for Dhall.
+// dhallExternalScanner handles nestable {- -} block comments for Dhall.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -76,7 +76,7 @@ func registerDhallScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type DhallExternalScanner struct {
+type dhallExternalScanner struct {
 	symbols         [dhallTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -85,29 +85,29 @@ type DhallExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers dhall's external symbols.
-func (DhallExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := DhallExternalScanner{symbols: dhallDefaultSymTable}
+func (dhallExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := dhallExternalScanner{symbols: dhallDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, dhallExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s DhallExternalScanner) symbolTable() *[dhallTokenCount]gotreesitter.Symbol {
+func (s dhallExternalScanner) symbolTable() *[dhallTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([dhallTokenCount]gotreesitter.Symbol{}) {
 		return &dhallDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (DhallExternalScanner) Create() any                           { return nil }
-func (DhallExternalScanner) Destroy(payload any)                   {}
-func (DhallExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (DhallExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (DhallExternalScanner) SupportsIncrementalReuse() bool        { return true }
-func (DhallExternalScanner) ExternalScannerIsStateless() bool      { return true }
+func (dhallExternalScanner) Create() any                           { return nil }
+func (dhallExternalScanner) Destroy(payload any)                   {}
+func (dhallExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (dhallExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (dhallExternalScanner) SupportsIncrementalReuse() bool        { return true }
+func (dhallExternalScanner) ExternalScannerIsStateless() bool      { return true }
 
-func (sc DhallExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc dhallExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, dhallTokenCount)
 	syms := sc.symbolTable()
 

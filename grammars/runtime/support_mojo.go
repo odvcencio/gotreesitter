@@ -11,6 +11,6 @@ func RegisterMojoSupport() {
 	mojoRuntimeOnce.Do(func() {
 		registerMojoScannerSpec()
 		registerMojoScanMode()
-		RegisterExternalScanner("mojo", MojoExternalScanner{})
+		RegisterExternalScanner("mojo", mojoExternalScanner{})
 	})
 }

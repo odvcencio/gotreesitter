@@ -10,6 +10,6 @@ var dockerfileRuntimeOnce sync.Once
 func RegisterDockerfileSupport() {
 	dockerfileRuntimeOnce.Do(func() {
 		registerDockerfileScanner()
-		RegisterExternalScanner("dockerfile", DockerfileExternalScanner{})
+		RegisterExternalScanner("dockerfile", dockerfileExternalScanner{})
 	})
 }

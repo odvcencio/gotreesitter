@@ -9,7 +9,7 @@ import (
 )
 
 func TestRustCScannerStateAndRegistration(t *testing.T) {
-	s := RustExternalScanner{}
+	s := rustExternalScanner{}
 	a := s.Create().(*rustScannerState)
 	b := s.Create().(*rustScannerState)
 	if a == b {
@@ -38,7 +38,7 @@ func TestRustCScannerStateAndRegistration(t *testing.T) {
 // These cases pin C scanner behavior: an embedded NUL is not EOF, the C locale
 // classifies digits as ASCII, and line-doc content is scanned without a prefix check.
 func TestRustCScannerLexicalBoundaries(t *testing.T) {
-	scanner := RustExternalScanner{}
+	scanner := rustExternalScanner{}
 	valid := make([]bool, rustTokenCount)
 	valid[rustTokStringContent] = true
 	got := portScan(scanner, scanner.Create(), "a\x00b\"", valid)
@@ -60,7 +60,7 @@ func TestRustCScannerLexicalBoundaries(t *testing.T) {
 // The C scanner stores the current lookahead in a char while scanning block
 // comments, so U+012A has the same low byte as an ASCII asterisk.
 func TestRustCScannerBlockCommentBoundaries(t *testing.T) {
-	scanner := RustExternalScanner{}
+	scanner := rustExternalScanner{}
 	valid := make([]bool, rustTokenCount)
 	valid[rustTokBlockCommentContent] = true
 	for _, src := range []string{"abc*/", "abc\u012a/"} {

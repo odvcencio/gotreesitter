@@ -10,6 +10,6 @@ var rRuntimeOnce sync.Once
 func RegisterRSupport() {
 	rRuntimeOnce.Do(func() {
 		registerRScanner()
-		RegisterExternalScanner("r", RExternalScanner{})
+		RegisterExternalScanner("r", rExternalScanner{})
 	})
 }

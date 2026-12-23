@@ -27,7 +27,7 @@ import (
 // upstream fix does not touch them, so comparing them is not this test's
 // concern.
 func TestPerlFinishHeredocZeroesStaleDelimiterBytes(t *testing.T) {
-	scanner := PerlExternalScanner{}
+	scanner := perlExternalScanner{}
 
 	fresh := &plState{}
 	freshBuf := make([]byte, 256)

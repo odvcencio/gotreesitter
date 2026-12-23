@@ -60,12 +60,12 @@ var nginxExternalScannerSpec = ExternalScannerSpec{
 func registerNginxScanner() {
 	RegisterExternalScannerSpec(nginxExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(NginxExternalScanner{}, (*nginxScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(NginxExternalScanner)
+	scanmode.RegisterScanner(nginxExternalScanner{}, (*nginxScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(nginxExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(NginxExternalScanner), right.(NginxExternalScanner)
+		a, b := left.(nginxExternalScanner), right.(nginxExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -82,7 +82,7 @@ func (s *nginxScannerState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// NginxExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-nginx.
+// nginxExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-nginx.
 //
 // This is a Go port of the C external scanner from tree-sitter-nginx
 // (https://github.com/opa-oz/tree-sitter-nginx). The scanner handles:
@@ -97,7 +97,7 @@ func (s *nginxScannerState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type NginxExternalScanner struct {
+type nginxExternalScanner struct {
 	symbols         [nginxTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -106,31 +106,31 @@ type NginxExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers nginx's external symbols.
-func (NginxExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := NginxExternalScanner{symbols: nginxDefaultSymTable}
+func (nginxExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := nginxExternalScanner{symbols: nginxDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, nginxExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s NginxExternalScanner) symbolTable() *[nginxTokenCount]gotreesitter.Symbol {
+func (s nginxExternalScanner) symbolTable() *[nginxTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([nginxTokenCount]gotreesitter.Symbol{}) {
 		return &nginxDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (NginxExternalScanner) Create() any {
+func (nginxExternalScanner) Create() any {
 	return &nginxScannerState{indents: []uint16{0}}
 }
 
-func (NginxExternalScanner) Destroy(payload any) {}
+func (nginxExternalScanner) Destroy(payload any) {}
 
 // Serialize ports tree_sitter_nginx_external_scanner_serialize
 // (C/src/scanner.c:62-73): one byte per indent after the sentinel, each
 // truncated to a char, stopping at the buffer size.
-func (NginxExternalScanner) Serialize(payload any, buf []byte) int {
+func (nginxExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*nginxScannerState)
 	s.serializationIncomplete = false
 	if len(s.indents) > 1 && len(s.indents)-1 > len(buf) {
@@ -150,7 +150,7 @@ func (NginxExternalScanner) Serialize(payload any, buf []byte) int {
 // Deserialize ports tree_sitter_nginx_external_scanner_deserialize
 // (C/src/scanner.c:75-87): the stack is the sentinel 0 followed by one
 // unsigned byte per saved byte.
-func (NginxExternalScanner) Deserialize(payload any, buf []byte) {
+func (nginxExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*nginxScannerState)
 	s.serializationIncomplete = false
 	s.indents = append(s.indents[:0], 0)
@@ -159,7 +159,7 @@ func (NginxExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc NginxExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc nginxExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	syms := sc.symbolTable()
 
 	s := payload.(*nginxScannerState)

@@ -10,6 +10,6 @@ var beancountRuntimeOnce sync.Once
 func RegisterBeancountSupport() {
 	beancountRuntimeOnce.Do(func() {
 		registerBeancountScanner()
-		RegisterExternalScanner("beancount", BeancountExternalScanner{})
+		RegisterExternalScanner("beancount", beancountExternalScanner{})
 	})
 }

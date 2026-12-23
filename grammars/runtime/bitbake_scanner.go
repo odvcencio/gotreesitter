@@ -97,17 +97,17 @@ var bbExternalScannerSpec = ExternalScannerSpec{
 
 func registerBitbakeScanner() {
 	RegisterExternalScannerSpec(bbExternalScannerSpec)
-	scanmode.RegisterScanner(BitbakeExternalScanner{}, (*pythonScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(BitbakeExternalScanner)
+	scanmode.RegisterScanner(bitbakeExternalScanner{}, (*pythonScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(bitbakeExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(BitbakeExternalScanner), right.(BitbakeExternalScanner)
+		a, b := left.(bitbakeExternalScanner), right.(bitbakeExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// BitbakeExternalScanner handles Python-like indent/dedent, strings, concat, and shell content.
+// bitbakeExternalScanner handles Python-like indent/dedent, strings, concat, and shell content.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -116,7 +116,7 @@ func registerBitbakeScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type BitbakeExternalScanner struct {
+type bitbakeExternalScanner struct {
 	symbols         [bbTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -125,15 +125,15 @@ type BitbakeExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers bitbake's external symbols.
-func (BitbakeExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := BitbakeExternalScanner{symbols: bbDefaultSymTable}
+func (bitbakeExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := bitbakeExternalScanner{symbols: bbDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, bbExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s BitbakeExternalScanner) symbolTable() *[bbTokenCount]gotreesitter.Symbol {
+func (s bitbakeExternalScanner) symbolTable() *[bbTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([bbTokenCount]gotreesitter.Symbol{}) {
 		return &bbDefaultSymTable
 	}
@@ -142,22 +142,22 @@ func (s BitbakeExternalScanner) symbolTable() *[bbTokenCount]gotreesitter.Symbol
 
 // Reuse pythonScannerState — same internal structure.
 
-func (BitbakeExternalScanner) Create() any {
+func (bitbakeExternalScanner) Create() any {
 	return &pythonScannerState{Indents: []uint16{0}}
 }
-func (BitbakeExternalScanner) Destroy(payload any) {}
+func (bitbakeExternalScanner) Destroy(payload any) {}
 
 // Serialize matches tree_sitter_bitbake_external_scanner_serialize (C/src/scanner.c:515-539).
-func (BitbakeExternalScanner) Serialize(payload any, buf []byte) int {
+func (bitbakeExternalScanner) Serialize(payload any, buf []byte) int {
 	return pythonruntime.SerializeStateByteIndents(payload.(*pythonScannerState), buf)
 }
 
 // Deserialize matches tree_sitter_bitbake_external_scanner_deserialize (C/src/scanner.c:541-565).
-func (BitbakeExternalScanner) Deserialize(payload any, buf []byte) {
+func (bitbakeExternalScanner) Deserialize(payload any, buf []byte) {
 	pythonruntime.DeserializeStateByteIndents(payload.(*pythonScannerState), buf)
 }
 
-func (sc BitbakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc bitbakeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*pythonScannerState)
 	if len(s.Indents) == 0 {
 		s.Indents = append(s.Indents, 0)

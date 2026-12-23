@@ -47,17 +47,17 @@ var tablegenExternalScannerSpec = ExternalScannerSpec{
 func registerTablegenScanner() {
 	RegisterExternalScannerSpec(tablegenExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(TablegenExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(TablegenExternalScanner)
+	scanmode.RegisterScanner(tablegenExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(tablegenExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(TablegenExternalScanner), right.(TablegenExternalScanner)
+		a, b := left.(tablegenExternalScanner), right.(tablegenExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// TablegenExternalScanner handles nestable /* */ comments for TableGen.
+// tablegenExternalScanner handles nestable /* */ comments for TableGen.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -66,7 +66,7 @@ func registerTablegenScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type TablegenExternalScanner struct {
+type tablegenExternalScanner struct {
 	symbols         [tablegenTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -75,34 +75,34 @@ type TablegenExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers tablegen's external symbols.
-func (TablegenExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := TablegenExternalScanner{symbols: tablegenDefaultSymTable}
+func (tablegenExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := tablegenExternalScanner{symbols: tablegenDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, tablegenExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s TablegenExternalScanner) symbolTable() *[tablegenTokenCount]gotreesitter.Symbol {
+func (s tablegenExternalScanner) symbolTable() *[tablegenTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([tablegenTokenCount]gotreesitter.Symbol{}) {
 		return &tablegenDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (TablegenExternalScanner) Create() any                           { return nil }
-func (TablegenExternalScanner) Destroy(payload any)                   {}
-func (TablegenExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (TablegenExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (tablegenExternalScanner) Create() any                           { return nil }
+func (tablegenExternalScanner) Destroy(payload any)                   {}
+func (tablegenExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (tablegenExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (TablegenExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (TablegenExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (TablegenExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (tablegenExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (tablegenExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (tablegenExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc TablegenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc tablegenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, tablegenTokenCount)
 	syms := sc.symbolTable()
 

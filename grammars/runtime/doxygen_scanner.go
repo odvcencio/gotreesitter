@@ -15,7 +15,7 @@ import (
 // concrete numeric gotreesitter.Symbol IDs are NOT stable (they shift
 // whenever the grammar's total symbol count changes), so this scanner never
 // hardcodes them -- see doxygenDefaultSymTable and the symbols field on
-// DoxygenExternalScanner below.
+// doxygenExternalScanner below.
 //
 // Ported from pinned upstream C/src/scanner.c (enum TokenType, lines 7-13).
 const (
@@ -67,12 +67,12 @@ var doxygenExternalScannerSpec = ExternalScannerSpec{
 
 func registerDoxygenScanner() {
 	RegisterExternalScannerSpec(doxygenExternalScannerSpec)
-	scanmode.RegisterScanner(DoxygenExternalScanner{}, (*doxygenState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(DoxygenExternalScanner)
+	scanmode.RegisterScanner(doxygenExternalScanner{}, (*doxygenState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(doxygenExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(DoxygenExternalScanner), right.(DoxygenExternalScanner)
+		a, b := left.(doxygenExternalScanner), right.(doxygenExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -90,9 +90,9 @@ func (s *doxygenState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// DoxygenExternalScanner implements gotreesitter.ExternalScanner for
+// doxygenExternalScanner implements gotreesitter.ExternalScanner for
 // tree-sitter-doxygen (C/src/scanner.c:1-238).
-type DoxygenExternalScanner struct {
+type doxygenExternalScanner struct {
 	symbols         [doxygenTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -100,8 +100,8 @@ type DoxygenExternalScanner struct {
 // ExternalScannerForLanguage binds this scanner's token slots to lang's
 // concrete external symbol IDs so Scan reports the IDs the parser table
 // actually expects, instead of IDs frozen at some earlier grammar revision.
-func (DoxygenExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := DoxygenExternalScanner{symbols: doxygenDefaultSymTable}
+func (doxygenExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := doxygenExternalScanner{symbols: doxygenDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, doxygenExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
@@ -109,14 +109,14 @@ func (DoxygenExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Lang
 }
 
 // Create allocates zero-initialized scanner state (C/src/scanner.c:230-233).
-func (DoxygenExternalScanner) Create() any { return &doxygenState{} }
+func (doxygenExternalScanner) Create() any { return &doxygenState{} }
 
 // Destroy releases scanner state (C/src/scanner.c:235-238).
-func (DoxygenExternalScanner) Destroy(payload any) {}
+func (doxygenExternalScanner) Destroy(payload any) {}
 
 // Serialize writes the delimiter length and start column when both fit in one
 // byte, or returns 0 otherwise (C/src/scanner.c:24-34).
-func (DoxygenExternalScanner) Serialize(payload any, buf []byte) int {
+func (doxygenExternalScanner) Serialize(payload any, buf []byte) int {
 	st, ok := payload.(*doxygenState)
 	if !ok || st == nil {
 		return 0
@@ -141,7 +141,7 @@ func (DoxygenExternalScanner) Serialize(payload any, buf []byte) int {
 // C casts signed char buffer[i] to uint32_t (compiled with -fsigned-char),
 // leaves the state untouched when length == 0, and aborts on any length other
 // than 0 or 2 (unreachable from Serialize).
-func (DoxygenExternalScanner) Deserialize(payload any, data []byte) {
+func (doxygenExternalScanner) Deserialize(payload any, data []byte) {
 	st, ok := payload.(*doxygenState)
 	if !ok || st == nil {
 		return
@@ -153,7 +153,7 @@ func (DoxygenExternalScanner) Deserialize(payload any, data []byte) {
 	}
 }
 
-func (s DoxygenExternalScanner) symbolTable() *[doxygenTokenCount]gotreesitter.Symbol {
+func (s doxygenExternalScanner) symbolTable() *[doxygenTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([doxygenTokenCount]gotreesitter.Symbol{}) {
 		return &doxygenDefaultSymTable
 	}
@@ -176,7 +176,7 @@ func doxygenIsAlnumC(c int32) bool {
 }
 
 // Scan implements tree_sitter_doxygen_external_scanner_scan (C/src/scanner.c:51-228).
-func (s DoxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s doxygenExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	st, ok := payload.(*doxygenState)
 	if !ok || st == nil {
 		st = &doxygenState{}

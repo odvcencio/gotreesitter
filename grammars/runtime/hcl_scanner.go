@@ -23,7 +23,7 @@ const (
 )
 
 // Default/fallback symbol IDs, matching the checked-in ts2go HCL grammar blob's
-// ExternalSymbols. These are used only for a zero-value HclExternalScanner (no
+// ExternalSymbols. These are used only for a zero-value hclExternalScanner (no
 // bound Language). ExternalScannerForLanguage below binds the real per-Language
 // symbols POSITIONALLY (by external index, via bindExternalScannerSymbolNames),
 // not by these absolute IDs, so a future grammargen-generated hcl blob — which
@@ -142,8 +142,8 @@ func (s *hclState) inTemplateContext() bool      { return s.inQuotedContext() ||
 func (s *hclState) inInterpolationContext() bool { return s.inContextType(hclCtxTemplateInterpolation) }
 func (s *hclState) inDirectiveContext() bool     { return s.inContextType(hclCtxTemplateDirective) }
 
-// HclExternalScanner implements gotreesitter.ExternalScanner for the HCL grammar.
-type HclExternalScanner struct {
+// hclExternalScanner implements gotreesitter.ExternalScanner for the HCL grammar.
+type hclExternalScanner struct {
 	symbols         [hclTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -151,18 +151,18 @@ type HclExternalScanner struct {
 // ExternalScannerForLanguage binds this scanner's token slots to lang's external
 // symbols positionally (external index i -> scanner token i), so Scan resolves
 // result symbols through the bound table instead of hardcoded absolute IDs.
-func (HclExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := HclExternalScanner{symbols: hclDefaultSymTable}
+func (hclExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := hclExternalScanner{symbols: hclDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, hclExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (HclExternalScanner) Create() any         { return &hclState{} }
-func (HclExternalScanner) Destroy(payload any) {}
+func (hclExternalScanner) Create() any         { return &hclState{} }
+func (hclExternalScanner) Destroy(payload any) {}
 
-func (scanner HclExternalScanner) symbolTable() *[hclTokenCount]gotreesitter.Symbol {
+func (scanner hclExternalScanner) symbolTable() *[hclTokenCount]gotreesitter.Symbol {
 	if scanner.symbols == ([hclTokenCount]gotreesitter.Symbol{}) {
 		return &hclDefaultSymTable
 	}
@@ -178,7 +178,7 @@ const hclCharMax = 127
 // hclSerializationBufferSize is TREE_SITTER_SERIALIZATION_BUFFER_SIZE.
 const hclSerializationBufferSize = 1024
 
-func (HclExternalScanner) Serialize(payload any, buf []byte) int {
+func (hclExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*hclState)
 	s.serializationIncomplete = false
 	if len(s.contextStack) > hclCharMax {
@@ -222,7 +222,7 @@ func (HclExternalScanner) Serialize(payload any, buf []byte) int {
 	return size
 }
 
-func (HclExternalScanner) Deserialize(payload any, buf []byte) {
+func (hclExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*hclState)
 	s.serializationIncomplete = false
 	s.contextStack = s.contextStack[:0]
@@ -266,7 +266,7 @@ func (HclExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (scanner HclExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (scanner hclExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*hclState)
 
 	validSymbols = validByToken(validSymbols, scanner.externalToToken, hclTokenCount)
@@ -464,12 +464,12 @@ func hclIsHexDigit(ch rune) bool {
 }
 
 func registerHclScanMode() {
-	scanmode.RegisterScanner(HclExternalScanner{}, (*hclState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(HclExternalScanner)
+	scanmode.RegisterScanner(hclExternalScanner{}, (*hclState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(hclExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(HclExternalScanner), right.(HclExternalScanner)
+		a, b := left.(hclExternalScanner), right.(hclExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }

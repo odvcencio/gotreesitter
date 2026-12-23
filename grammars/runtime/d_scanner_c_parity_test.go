@@ -12,7 +12,7 @@ import (
 // correctness assertion. The -timeout flag on the test command is the backstop.
 func dPortScanWithTimeout(t *testing.T, src string, valid []bool) portScanResult {
 	t.Helper()
-	scanner := DExternalScanner{}
+	scanner := dExternalScanner{}
 	done := make(chan portScanResult, 1)
 	go func() { done <- portScan(scanner, scanner.Create(), src, valid) }()
 	select {
@@ -238,7 +238,7 @@ func TestDExternalScannerOperatorDecoderError(t *testing.T) {
 }
 
 func TestDExternalScannerMaskAndBoundary(t *testing.T) {
-	scanner := DExternalScanner{}
+	scanner := dExternalScanner{}
 	valid := make([]bool, dTokenCount)
 	valid[dTokNotIn] = true
 
@@ -266,7 +266,7 @@ func TestDExternalScannerMaskAndBoundary(t *testing.T) {
 }
 
 func TestDExternalScannerNumberDecoderError(t *testing.T) {
-	scanner := DExternalScanner{}
+	scanner := dExternalScanner{}
 	valid := make([]bool, dTokenCount)
 	valid[dTokIntLiteral], valid[dTokFloatLiteral] = true, true
 	payload := scanner.Create()

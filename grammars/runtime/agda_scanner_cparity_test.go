@@ -11,7 +11,7 @@ import (
 // TestAgdaScannerCParityReproducers pins behavior from tree-sitter-agda
 // e8d47a69 src/scanner.c (144-294) in the C-faithful mode.
 func TestAgdaScannerCParityReproducers(t *testing.T) {
-	sc := AgdaExternalScanner{}
+	sc := agdaExternalScanner{}
 	allValid := []bool{true, true, true}
 
 	t.Run("indent-and-serialize-layout", func(t *testing.T) {

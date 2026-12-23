@@ -69,12 +69,12 @@ var cobolExternalScannerSpec = ExternalScannerSpec{
 func registerCobolScanner() {
 	RegisterExternalScannerSpec(cobolExternalScannerSpec)
 	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls).
-	scanmode.RegisterScanner(CobolExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(CobolExternalScanner)
+	scanmode.RegisterScanner(cobolExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(cobolExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(CobolExternalScanner), right.(CobolExternalScanner)
+		a, b := left.(cobolExternalScanner), right.(cobolExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -92,7 +92,7 @@ var cobolCommentEntryKeywords = [...]string{
 	"procedure division",
 }
 
-// CobolExternalScanner handles COBOL's column-based formatting.
+// cobolExternalScanner handles COBOL's column-based formatting.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -101,7 +101,7 @@ var cobolCommentEntryKeywords = [...]string{
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type CobolExternalScanner struct {
+type cobolExternalScanner struct {
 	symbols         [cobolTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -110,30 +110,30 @@ type CobolExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers cobol's external symbols.
-func (CobolExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := CobolExternalScanner{symbols: cobolDefaultSymTable}
+func (cobolExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := cobolExternalScanner{symbols: cobolDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, cobolExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s CobolExternalScanner) symbolTable() *[cobolTokenCount]gotreesitter.Symbol {
+func (s cobolExternalScanner) symbolTable() *[cobolTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([cobolTokenCount]gotreesitter.Symbol{}) {
 		return &cobolDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (CobolExternalScanner) Create() any                           { return nil }
-func (CobolExternalScanner) Destroy(payload any)                   {}
-func (CobolExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (CobolExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (cobolExternalScanner) Create() any                           { return nil }
+func (cobolExternalScanner) Destroy(payload any)                   {}
+func (cobolExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (cobolExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // Scan uses immutable token bindings and the lexer, with no mutable payload.
-func (CobolExternalScanner) ExternalScannerIsStateless() bool { return true }
+func (cobolExternalScanner) ExternalScannerIsStateless() bool { return true }
 
-func (sc CobolExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc cobolExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, cobolTokenCount)
 	syms := sc.symbolTable()
 

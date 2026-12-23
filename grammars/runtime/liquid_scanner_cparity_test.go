@@ -35,7 +35,7 @@ func TestLiquidScannerCParityReproducers(t *testing.T) {
 		{"front-matter-nul-after-dashes", "---\n---\x00x", "000010", true, 102, 0, 8},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sc := LiquidExternalScanner{}
+			sc := liquidExternalScanner{}
 			valid := make([]bool, len(c.mask))
 			for i := range valid {
 				valid[i] = c.mask[i] == '1'

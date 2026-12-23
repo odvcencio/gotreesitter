@@ -95,9 +95,9 @@ func registerTsxScanner() {
 	RegisterExternalScannerSpec(tsxExternalScannerSpec)
 }
 
-// TsxExternalScanner handles automatic semicolons, template strings,
+// tsxExternalScanner handles automatic semicolons, template strings,
 // JSX text, ternary question marks, and HTML comments for TSX.
-type TsxExternalScanner struct {
+type tsxExternalScanner struct {
 	symbols         [tsxTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -109,31 +109,31 @@ type TsxExternalScanner struct {
 // not come from the exact blob those absolute IDs were pinned against (e.g.
 // a grammargen regeneration that shifts the automaton's overall symbol
 // numbering) -- see bindExternalScannerSymbolNames.
-func (TsxExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := TsxExternalScanner{symbols: tsxDefaultSymTable}
+func (tsxExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := tsxExternalScanner{symbols: tsxDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, tsxExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (TsxExternalScanner) Create() any                           { return nil }
-func (TsxExternalScanner) Destroy(payload any)                   {}
-func (TsxExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (TsxExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (TsxExternalScanner) SupportsIncrementalReuse() bool        { return true }
+func (tsxExternalScanner) Create() any                           { return nil }
+func (tsxExternalScanner) Destroy(payload any)                   {}
+func (tsxExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (tsxExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (tsxExternalScanner) SupportsIncrementalReuse() bool        { return true }
 
 // symbolTable returns the per-Language-bound result-symbol table, falling
 // back to the pinned defaults when Scan is invoked on an unbound scanner
 // value (s.symbols is still its zero value).
-func (s TsxExternalScanner) symbolTable() *[tsxTokenCount]gotreesitter.Symbol {
+func (s tsxExternalScanner) symbolTable() *[tsxTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([tsxTokenCount]gotreesitter.Symbol{}) {
 		return &tsxDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (s TsxExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s tsxExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, tsxTokenCount)
 	return s.scanC(lexer, validSymbols, s.symbolTable())
 }

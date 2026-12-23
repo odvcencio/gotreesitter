@@ -34,7 +34,7 @@ func TestFsharpKeywordDedentFallbackFollowsPinnedC(t *testing.T) {
 		{src: "endif", wantEmpty: false, wantBase: false},
 	}
 
-	sc := FsharpExternalScanner{}
+	sc := fsharpExternalScanner{}
 	valid := make([]bool, fsTokenCount)
 	valid[fsTokDedent] = true
 
@@ -89,7 +89,7 @@ func fsharpCheckpointFixture() (*fsState, []byte) {
 }
 
 func TestFsharpScannerCheckpointMatchesPinnedByteLayout(t *testing.T) {
-	scanner := FsharpExternalScanner{}
+	scanner := fsharpExternalScanner{}
 	original, wantBytes := fsharpCheckpointFixture()
 
 	buf := make([]byte, fsSerializationBufferSize)
@@ -134,7 +134,7 @@ func TestFsharpScannerDeserializeTruncatedState(t *testing.T) {
 		{length: 11, indents: []uint16{0, 4, 0, 4, 232, 255}, paren: []bool{false, false, false, false, false, false}, preproc: []uint16{255, 44, 0}, dollars: 3},
 		{length: 12, indents: []uint16{0, 4, 0, 4, 232, 255}, paren: []bool{false, true, false, false, true, true}, preproc: []uint16{255, 44, 0}, dollars: 3},
 	}
-	scanner := FsharpExternalScanner{}
+	scanner := fsharpExternalScanner{}
 	for _, tt := range tests {
 		state := scanner.Create().(*fsState)
 		// A restore replaces every field, whatever the payload held before.
@@ -166,7 +166,7 @@ func TestFsharpScannerSerializeClampsCounts(t *testing.T) {
 		state.preprocessorIndents = append(state.preprocessorIndents, uint16(i))
 	}
 	buf := make([]byte, fsSerializationBufferSize)
-	n := FsharpExternalScanner{}.Serialize(state, buf)
+	n := fsharpExternalScanner{}.Serialize(state, buf)
 	if want := 1 + 1 + 255 + 1 + 255 + 32; n != want {
 		t.Fatalf("Serialize() wrote %d bytes, want %d", n, want)
 	}
@@ -192,7 +192,7 @@ func TestFsharpScannerEmptyAndNoFinalNewline(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		sc := FsharpExternalScanner{}
+		sc := fsharpExternalScanner{}
 		cases := []struct {
 			name string
 			src  string

@@ -12,7 +12,7 @@ import "testing"
 //   - Scan tests lexer->eof (not lookahead == 0, so a NUL byte does not emit FAKE_EOL)
 //     and unconditionally assigns reached_eof = matched (:13-16).
 func TestPropertiesScannerCParityReproducers(t *testing.T) {
-	sc := PropertiesExternalScanner{}
+	sc := propertiesExternalScanner{}
 
 	t.Run("nul-byte-is-not-eof", func(t *testing.T) {
 		checkScannerGroup1(t, sc, scannerGroup1Case{
