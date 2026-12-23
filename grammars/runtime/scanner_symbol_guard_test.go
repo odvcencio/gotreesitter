@@ -234,9 +234,9 @@ func scannerFileLanguageName(file string) string {
 // whose positional-binding table is already pinned against the shipped blob
 // by a dedicated test: kotlin/swift/dart/rust/javascript/typescript/tsx in
 // external_scanner_positional_binding_test.go, hcl in hcl_scanner_test.go,
-// and c_sharp/scala/erlang in load_bound_scanner_order_test.go (erlang added
-// alongside its load-time-binding conversion). python and sql are checked by
-// name-order assertions in the same file instead of a pinned symbol table.
+// and c_sharp/scala/erlang/sql in load_bound_scanner_order_test.go (erlang
+// and sql added alongside their load-time-binding conversion). python is checked by
+// a name-order assertion in the same file instead of a pinned symbol table.
 var loadBoundLanguagesWithDedicatedPinTests = map[string]bool{
 	"kotlin":          true,
 	"swift":           true,

@@ -60,6 +60,25 @@ func TestSQLScannerFailedClosePreservesCheckpointState(t *testing.T) {
 	}
 }
 
+// TestSQLScannerReportsTheSymbolsOfItsLanguage: a scanner that is bound to another SQL grammar
+// than the built-in one reports the symbols of that grammar.
+func TestSQLScannerReportsTheSymbolsOfItsLanguage(t *testing.T) {
+	lang := &gotreesitter.Language{ExternalSymbols: []gotreesitter.Symbol{7, 8, 9}}
+	bound := sqlExternalScanner{}.ExternalScannerForLanguage(lang)
+	state := bound.Create()
+	for token, source := range []string{
+		sqlTokDollarTagStart: "$tag$",
+		sqlTokContent:        "text$tag$",
+		sqlTokDollarTagEnd:   "$tag$",
+	} {
+		valid := make([]bool, sqlTokDollarTagEnd+1)
+		valid[token] = true
+		if got := portScanAt(bound, state, source, 0, valid); !got.ok || got.sym != lang.ExternalSymbols[token] {
+			t.Errorf("token %d in %q: found %v with symbol %d, want symbol %d", token, source, got.ok, got.sym, lang.ExternalSymbols[token])
+		}
+	}
+}
+
 func TestSQLScannerSpecAndNativeBlobIdentity(t *testing.T) {
 	spec, ok := LookupExternalScannerSpec("sql")
 	if !ok {
