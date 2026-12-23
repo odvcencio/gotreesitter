@@ -41,7 +41,8 @@ you set a timeout, a memory budget or work limits (see
 | `#eq?` / `#not-eq?` | supported |
 | `#match?` / `#not-match?` | supported |
 | `#any-of?` / `#not-any-of?` | supported |
-| `#lua-match?` | supported |
+| `#lua-match?` / `#not-lua-match?` | supported |
+| `#contains?` / `#not-contains?` | supported, with one text |
 | `#has-ancestor?` / `#not-has-ancestor?` | supported |
 | `#has-parent?` / `#not-has-parent?` | supported |
 | `#is?` / `#is-not?` | recorded as metadata (`PropertyPredicatesForPattern`); does not filter matches |
@@ -52,6 +53,7 @@ you set a timeout, a memory budget or work limits (see
 | `#count?` (`>`, `<`, `>=`, `<=`, `==`, `!=`) | supported |
 | `#is-exported?` | supported |
 | `#set!` directive | supported (read with `SetValues`) |
+| `#set! @capture key value` | accepted; `SetValues` and highlight priorities ignore it |
 | `#offset!` directive | supported (adjusts `QueryCapture.ByteRange`, `PointRange`, `Range`, and `Text`) |
 | `SetValues` (read `#set!` metadata from matches) | supported |
 

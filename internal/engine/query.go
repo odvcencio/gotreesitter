@@ -120,6 +120,9 @@ const (
 //   - (#match? @a "regex")
 //   - (#not-match? @a "regex")
 //   - (#lua-match? @a "lua-pattern")
+//   - (#not-lua-match? @a "lua-pattern")
+//   - (#contains? @a "text")
+//   - (#not-contains? @a "text")
 //   - (#any-of? @a "v1" "v2" ...)
 //   - (#not-any-of? @a "v1" "v2" ...)
 //   - (#any-eq? @a "literal"), (#any-eq? @a @b)
@@ -131,7 +134,7 @@ const (
 //   - (#has-parent? @a type ...)
 //   - (#not-has-parent? @a type ...)
 //   - (#is? ...), (#is-not? ...)
-//   - (#set! key value), (#offset! @cap ...)
+//   - (#set! key value), (#set! @a key value), (#offset! @cap ...)
 //   - (#count? @a op value)       -- op: >, <, >=, <=, ==, !=
 //   - (#is-exported? @a)
 type QueryPredicate struct {
@@ -1046,15 +1049,16 @@ func (q *Query) isPatternDisabled(patternIndex int) bool {
 // SetValues returns the values of the #set! directive with the given key for a
 // match's pattern, or nil if not present. When a pattern sets the same key more
 // than once, the last directive wins, as in highlight priorities and in
-// tree-sitter's JavaScript binding. This is used by InjectionParser to read
-// injection.language metadata.
+// tree-sitter's JavaScript binding. A directive that names a capture,
+// (#set! @capture key value), sets nothing for the match. This is used by
+// InjectionParser to read injection.language metadata.
 func (m QueryMatch) SetValues(q *Query, key string) []string {
 	if q == nil || m.PatternIndex < 0 || m.PatternIndex >= len(q.patterns) {
 		return nil
 	}
 	preds := q.patterns[m.PatternIndex].predicates
 	for i := len(preds) - 1; i >= 0; i-- {
-		if preds[i].kind == predicateSet && preds[i].literal == key {
+		if preds[i].kind == predicateSet && preds[i].leftCapture == "" && preds[i].literal == key {
 			return preds[i].values
 		}
 	}
