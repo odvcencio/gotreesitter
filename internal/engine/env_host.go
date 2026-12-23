@@ -13,9 +13,8 @@ import (
 var (
 	parseMemoryBudgetFloorOverride atomic.Int64 // 0=default(512), >0=mb, -1=0
 
-	memoryEnvMu      sync.RWMutex
-	memoryBudgetFn   func() (int, bool)
-	memoryCeilingFn  func() (int, bool)
+	memoryEnvFns     atomic.Pointer[memoryEnv] // read by every parse, so not behind a lock that all parses share
+	maxDecompBlobMu  sync.RWMutex
 	maxDecompBlobFn  func() int64
 	fragmentWrapMu   sync.RWMutex
 	fragmentWrappers = map[string]highlightFragmentWrapper{}
@@ -26,21 +25,22 @@ type highlightFragmentWrapper struct {
 	suffix string
 }
 
+// memoryEnv reads the environment variables of the two memory limits: MiB, and whether the
+// variable is set.
+type memoryEnv struct{ budget, ceiling func() (mb int, set bool) }
+
 // RegisterMemoryEnvProviders installs root's live env-var readers from
-// parser_config.go so the two os.Getenv calls remain in root parser_config.go
-// and execute dynamically at each call site.
+// parser_config.go so the two os.Getenv calls remain in root parser_config.go.
+// Every parse calls each of them once.
 func RegisterMemoryEnvProviders(budgetFn, ceilingFn func() (int, bool)) {
-	memoryEnvMu.Lock()
-	defer memoryEnvMu.Unlock()
-	memoryBudgetFn = budgetFn
-	memoryCeilingFn = ceilingFn
+	memoryEnvFns.Store(&memoryEnv{budgetFn, ceilingFn})
 }
 
 // RegisterMaxDecompressedBlobSize installs a live reader for root's mutable
 // MaxDecompressedBlobSize package variable.
 func RegisterMaxDecompressedBlobSize(fn func() int64) {
-	memoryEnvMu.Lock()
-	defer memoryEnvMu.Unlock()
+	maxDecompBlobMu.Lock()
+	defer maxDecompBlobMu.Unlock()
 	maxDecompBlobFn = fn
 }
 
@@ -62,8 +62,6 @@ func lookupHighlightFragmentWrapper(langKey string) (highlightFragmentWrapper, b
 	return w, ok
 }
 
-func resetParseEnvConfigCacheForTests() {}
-
 func parseMemoryBudgetEnv() (int, bool) {
 	if ov := parseMemoryBudgetFloorOverride.Load(); ov != 0 {
 		if ov < 0 {
@@ -71,21 +69,15 @@ func parseMemoryBudgetEnv() (int, bool) {
 		}
 		return int(ov), false
 	}
-	memoryEnvMu.RLock()
-	fn := memoryBudgetFn
-	memoryEnvMu.RUnlock()
-	if fn != nil {
-		return fn()
+	if env := memoryEnvFns.Load(); env != nil && env.budget != nil {
+		return env.budget()
 	}
 	return 512, false
 }
 
 func parseMemoryHardCeilingEnv() (int, bool) {
-	memoryEnvMu.RLock()
-	fn := memoryCeilingFn
-	memoryEnvMu.RUnlock()
-	if fn != nil {
-		return fn()
+	if env := memoryEnvFns.Load(); env != nil && env.ceiling != nil {
+		return env.ceiling()
 	}
 	return 2048, false
 }
@@ -112,9 +104,9 @@ func currentMaxDecompressedBlobSize() int64 {
 		return v
 	}
 	testMaxDecompBlobMu.RUnlock()
-	memoryEnvMu.RLock()
+	maxDecompBlobMu.RLock()
 	fn := maxDecompBlobFn
-	memoryEnvMu.RUnlock()
+	maxDecompBlobMu.RUnlock()
 	if fn != nil {
 		return fn()
 	}

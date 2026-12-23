@@ -91,7 +91,7 @@ func checkWalkAgainstReader(t *testing.T, r ccore.NodeReader, root ccore.Node) {
 			if field != n.CField && !r.Extra(n) || again != w.fieldAgain {
 				t.Fatalf("node %d %+v: field %d, again %v; want %d, %v", seen, view, field, again, n.CField, w.fieldAgain)
 			}
-			if got := walk.Kept(walk.Keep()).Node; got != n {
+			if got := walk.Kept(walk.Keep()).Node; got != n || n.Index != uint32(seen-1) {
 				t.Fatalf("node %d: the walk keeps %+v, the reader gives %+v", seen, got, n)
 			}
 			if start, end, ok := walk.ParentRange(); ok != (depth > 0) ||
@@ -112,5 +112,13 @@ func checkWalkAgainstReader(t *testing.T, r ccore.NodeReader, root ccore.Node) {
 	}
 	if seen != len(want) {
 		t.Fatalf("the walk ends after %d of %d nodes", seen, len(want))
+	}
+	// Forwards and backwards, near and far.
+	for i := range want {
+		for _, k := range []int{i, len(want) - 1 - i, i * 7919 % len(want)} {
+			if ok := walk.Goto(uint32(k)); !ok || walk.Kept(walk.Keep()).Node != want[k].node {
+				t.Fatalf("Goto(%d) is on %+v, want %+v", k, walk.Kept(walk.Keep()).Node, want[k].node)
+			}
+		}
 	}
 }

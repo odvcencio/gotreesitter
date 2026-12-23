@@ -338,6 +338,9 @@ func (p *Store) Children(h Handle) []Handle {
 }
 func (p *Store) ErrorCost(h Handle) uint32 { return p.errorCost(h) }
 
+// VisibleDescendants is how many visible nodes are below h.
+func (p *Store) VisibleDescendants(h Handle) uint32 { return p.visibleDescendants(h) }
+
 // VisibleChildCount is C ts_subtree_visible_child_count (C/subtree.h:323): the
 // visible children of h, with hidden children counted through. It is 0 for a leaf:
 // a leaf with scanner state stores other data in the field (C reads it only when
@@ -1281,8 +1284,8 @@ func (p *Parser) shared(h Handle) bool {
 // new record that it reaches more than once, how many times more than once
 // (p.multi: the number of owners beyond the first, the count that the reference
 // word keeps). It marks the records it visits (new records only: an old record
-// has only old children and is never written) and clears the marks before it
-// returns. A fresh parse has no publication walk, so countFreshShared adds these
+// has only old children, and a parse never writes to one) and clears the marks
+// before it returns. A fresh parse has no publication walk, so countFreshShared adds these
 // counts to the reference words; an incremental parse's publication walk counts
 // the same owners itself.
 //

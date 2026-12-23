@@ -9,7 +9,6 @@ import (
 	"math"
 	"math/bits"
 	"reflect"
-	"runtime/metrics"
 	"slices"
 	"sort"
 	"strings"
@@ -18,7 +17,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
@@ -49,9 +47,11 @@ type ccoreLanguageTables struct {
 	err               error
 	bindOnce          sync.Once
 	bindErr           error
+	checked           ccore.Config // base and nodes; each parser gets its scanner for itself
 	streamBase        *ccore.Tables
 	streamPool        sync.Pool
 	streamBindErr     error
+	streamChecked     ccore.Config // the same for a token source: with streamBase, if there is one
 	scannerValidated  atomic.Bool
 	rootOnly          []string
 	pool              sync.Pool
@@ -635,18 +635,17 @@ func ccoreNodeTablesForLocked(lang *Language, c *ccoreLanguageTables) *ccore.Nod
 	return t
 }
 
-// ccoreBuildConfig constructs a ccore.Config with a fresh per-parser scanner
-// hook. When tables declare external symbols without an attached scanner, it
-// installs ccoreNoopScannerHook matching C tree-sitter (C/parser.c:653).
-func ccoreBuildConfig(tables *ccore.Tables, nodes *ccore.NodeTables, scanner ExternalScanner) (ccore.Config, error) {
-	cfg := ccore.Config{Tables: tables, Nodes: nodes}
+// ccoreWithScanner returns cfg with a fresh per-parser scanner hook. When its
+// tables declare external symbols without an attached scanner, it installs
+// ccoreNoopScannerHook matching C tree-sitter (C/parser.c:653).
+func ccoreWithScanner(cfg ccore.Config, scanner ExternalScanner) (ccore.Config, error) {
 	if scanner != nil {
 		sc, err := newCcoreExtScanner(scanner)
 		if err != nil {
 			return ccore.Config{}, err
 		}
 		cfg.Scanner = sc.hook()
-	} else if tables != nil && len(tables.ExternalSymbols) > 0 {
+	} else if cfg.Tables != nil && len(cfg.Tables.ExternalSymbols) > 0 {
 		cfg.Scanner = ccoreNoopScannerHook()
 	}
 	return cfg, nil
@@ -664,7 +663,7 @@ func ccoreConfig(lang *Language) (ccore.Config, error) {
 	if reason != "" {
 		return ccore.Config{}, errors.New(reason)
 	}
-	return ccoreBuildConfig(tables, nodes, scanner)
+	return ccoreWithScanner(ccore.Config{Tables: tables, Nodes: nodes}, scanner)
 }
 
 // ccoreBindConfig is bind.Adapter.Config.
@@ -1544,82 +1543,71 @@ func (st *ccoreLanguageTables) validateTables(lang *Language) {
 		st.bindErr = errCcoreBindNotReady
 		st.streamBindErr = errCcoreBindNotReady
 		nodes := ccoreNodeTablesForBinding(lang, st)
-		cfg := ccore.Config{Tables: st.base, Nodes: nodes}
-		if len(st.base.ExternalSymbols) > 0 {
-			cfg.Scanner = ccoreNoopScannerHook()
-		}
-		cp, err := ccore.NewParser(cfg)
+		checked, err := ccore.Config{Tables: st.base, Nodes: nodes}.CheckTables()
 		if err == nil {
-			st.bindErr = nil
-			st.streamBindErr = nil
-			if st.scanner == nil {
-				st.pool.Put(cp)
-			}
+			st.checked, st.bindErr = checked, nil
+			st.streamChecked, st.streamBindErr = checked, nil
 			return
 		}
 		st.bindErr = err
 		st.streamBindErr = err
-		if !errors.Is(err, ccore.ErrNoLexAutomaton) && !errors.Is(err, ccore.ErrLexModesShort) && !errors.Is(err, ccore.ErrScannerMissing) {
+		if !errors.Is(err, ccore.ErrNoLexAutomaton) && !errors.Is(err, ccore.ErrLexModesShort) {
 			return
 		}
 		sb := buildCcoreStreamFallbackTables(st.base, st.scanner == nil)
 		if sb == nil {
 			return
 		}
-		scfg := ccore.Config{Tables: sb, Nodes: nodes}
-		if len(sb.ExternalSymbols) > 0 {
-			scfg.Scanner = ccoreNoopScannerHook()
-		}
-		if scp, serr := ccore.NewParser(scfg); serr == nil {
+		if checked, err := (ccore.Config{Tables: sb, Nodes: nodes}).CheckTables(); err == nil {
 			st.streamBase = sb
-			st.streamBindErr = nil
-			if st.scanner == nil {
-				st.streamPool.Put(scp)
-			}
+			st.streamChecked, st.streamBindErr = checked, nil
 		}
 	})
 }
 
-// probeScanner runs the one-time user scanner probe outside bindOnce.Do with
-// panic recovery so a panicking Create/Destroy callback never escapes public
-// parse entry points (including pre-reparse unchanged checks and table-v1
-// classification) or poisons table initialization.
-func (st *ccoreLanguageTables) probeScanner(lang *Language, tables *ccore.Tables) (cp *ccore.Parser, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			cp = nil
-			err = fmt.Errorf("%w: %v", errCcoreScannerProbe, r)
-		}
-	}()
-	cfg, err := ccoreBuildConfig(tables, ccoreNodeTablesForBinding(lang, st), st.scanner)
+// checkedTables returns the configuration of the language without its scanner, or says why
+// the core cannot serve the language.
+func (st *ccoreLanguageTables) checkedTables(lang *Language, forStream bool) (ccore.Config, error) {
+	st.validateTables(lang)
+	if forStream {
+		return st.streamChecked, st.streamBindErr
+	}
+	return st.checked, st.bindErr
+}
+
+// newParser makes a core parser with a scanner hook of its own.
+func (st *ccoreLanguageTables) newParser(checked ccore.Config) (*ccore.Parser, error) {
+	cfg, err := ccoreWithScanner(checked, st.scanner)
 	if err != nil {
 		return nil, err
 	}
 	return ccore.NewParser(cfg)
 }
 
+// probeScanner runs the one-time user scanner probe outside bindOnce.Do with
+// panic recovery so a panicking Create/Destroy callback never escapes public
+// parse entry points (including pre-reparse unchanged checks and table-v1
+// classification) or poisons table initialization.
+func (st *ccoreLanguageTables) probeScanner(checked ccore.Config) (cp *ccore.Parser, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			cp = nil
+			err = fmt.Errorf("%w: %v", errCcoreScannerProbe, r)
+		}
+	}()
+	return st.newParser(checked)
+}
+
 // checkBind validates immutable tables once per language binding and probes
 // user external scanners outside bindOnce.Do so panics or synchronous re-entry
 // in scanner callbacks never poison or deadlock table initialization.
 func (st *ccoreLanguageTables) checkBind(lang *Language, forStream bool) error {
-	st.validateTables(lang)
-	var tables *ccore.Tables
-	if forStream {
-		if st.streamBindErr != nil {
-			return st.streamBindErr
-		}
-		tables = st.streamBase
-		if tables == nil {
-			tables = st.base
-		}
-	} else {
-		if st.bindErr != nil {
-			return st.bindErr
-		}
-		tables = st.base
+	checked, err := st.checkedTables(lang, forStream)
+	if err != nil {
+		return err
 	}
 	if st.scanner != nil && !st.scannerValidated.Load() {
-		cp, err := st.probeScanner(lang, tables)
+		cp, err := st.probeScanner(checked)
 		if err != nil {
 			return err
 		}
@@ -1633,32 +1621,32 @@ func (st *ccoreLanguageTables) checkBind(lang *Language, forStream bool) error {
 	return nil
 }
 
-// ccoreParser takes a core parser of the language from its pool. Each public
+// get takes a core parser of the language from its pool. Each public
 // Parser that runs gets a parser (and a scanner hook) of its own: a parser is
 // out of the pool while it parses.
 func (st *ccoreLanguageTables) get(lang *Language) (*ccore.Parser, error) {
 	if cp, ok := st.pool.Get().(*ccore.Parser); ok {
 		return cp, nil
 	}
-	cfg, err := ccoreBuildConfig(st.base, ccoreNodeTablesForBinding(lang, st), st.scanner)
+	checked, err := st.checkedTables(lang, false)
 	if err != nil {
 		return nil, err
 	}
-	return ccore.NewParser(cfg)
+	return st.newParser(checked)
 }
 
 func (st *ccoreLanguageTables) getForStream(lang *Language) (*ccore.Parser, error) {
+	checked, err := st.checkedTables(lang, true)
+	if err != nil {
+		return nil, err
+	}
 	if st.streamBase == nil {
 		return st.get(lang)
 	}
 	if cp, ok := st.streamPool.Get().(*ccore.Parser); ok {
 		return cp, nil
 	}
-	cfg, err := ccoreBuildConfig(st.streamBase, ccoreNodeTablesForBinding(lang, st), st.scanner)
-	if err != nil {
-		return nil, err
-	}
-	return ccore.NewParser(cfg)
+	return st.newParser(checked)
 }
 
 // ccoreLimits are the limits of one request: the soft memory budget, the hard
@@ -1666,148 +1654,45 @@ func (st *ccoreLanguageTables) getForStream(lang *Language) (*ccore.Parser, erro
 //
 // The soft budget is checked against the core's own accounting, which is
 // deterministic: the same input stops at the same place every time. The hard
-// ceiling is not: it uses the present engine's heap-growth backstop
-// (enterRuntimeMemoryBudget, runtimeMemoryBudgetStopReason), with its source
-// size rules, so memory the core does not account for (an external scanner's
-// allocations, for example) is seen too.
+// ceiling is not when the core cannot account for all memory (an external
+// scanner's allocations, for example): then a heapWatch compares it with the
+// growth of the process heap.
 type ccoreLimits struct {
 	budget, ceiling int64
 	deadline        bool // a timeout or a cancellation flag is set
 }
 
 func (p *Parser) ccoreLimitsFor(sourceLen int) ccoreLimits {
-	return ccoreLimits{
-		budget:   parseMemoryBudgetForParser(p, sourceLen),
-		ceiling:  parseMemoryHardCeilingBytesForParse(p, sourceLen),
-		deadline: p.needsParseBudget(),
-	}
+	budget, ceiling := p.memoryLimits(sourceLen)
+	return ccoreLimits{budget: budget, ceiling: ceiling, deadline: p.needsParseBudget()}
 }
 
 // active reports whether anything limits the parse: a timeout or cancellation
-// flag, or a memory budget or hard ceiling. The values are the ones the
-// present engine uses (the default budget scaled by the source length, the
-// value of GOT_PARSE_MEMORY_BUDGET_MB, SetMemoryBudgetBytes, and the hard
-// ceiling of GOT_PARSE_MEMORY_HARD_CEILING_MB, which defaults to 2048 MiB), so
-// a parse the core serves stops under the same limits and with the same stop
-// reason. Only a parser with every limit switched off runs without the
-// progress hook.
+// flag, or a memory budget or hard ceiling. Only a parser with every limit
+// switched off runs without the progress hook.
 func (l ccoreLimits) active() bool { return l.budget > 0 || l.ceiling > 0 || l.deadline }
 
-var ccoreMetricSamplesPool = sync.Pool{
-	New: func() any {
-		return &[2]metrics.Sample{
-			{Name: "/memory/classes/heap/objects:bytes"},
-			{Name: "/memory/classes/total:bytes"},
-		}
-	},
-}
-
-// ccoreReadRuntimeHeapAndSys reads live Go heap object bytes and mapped runtime
-// bytes via runtime/metrics (the same counters as MemStats.HeapAlloc and
-// MemStats.Sys) without runtime.ReadMemStats's stop-the-world pause.
-func ccoreReadRuntimeHeapAndSys() (heapAlloc, sys uint64) {
-	samples := ccoreMetricSamplesPool.Get().(*[2]metrics.Sample)
-	metrics.Read(samples[:])
-	if samples[0].Value.Kind() == metrics.KindUint64 {
-		heapAlloc = samples[0].Value.Uint64()
-	}
-	if samples[1].Value.Kind() == metrics.KindUint64 {
-		sys = samples[1].Value.Uint64()
-	}
-	ccoreMetricSamplesPool.Put(samples)
-	return heapAlloc, sys
-}
-
-// ccoreEnterRuntimeMemoryBudget arms the hard-ceiling heap-growth backstop for
-// a core parse using runtime/metrics instead of stop-the-world ReadMemStats.
-func (p *Parser) ccoreEnterRuntimeMemoryBudget(bytes int64, sourceLen int) runtimeMemoryBudgetRestore {
-	softEnabled := runtimeMemoryBudgetEnabled(p, bytes, sourceLen)
-	hardEnabled := runtimeMemoryHardCeilingEnabled(p, sourceLen)
-	if p == nil || (!softEnabled && !hardEnabled) {
-		return runtimeMemoryBudgetRestore{}
-	}
-	hardCeiling := int64(0)
-	if hardEnabled {
-		hardCeiling = parseMemoryHardCeilingBytesForParse(p, sourceLen)
-	}
-	restore := runtimeMemoryBudgetRestore{
-		parser:       p,
-		budget:       p.parseRuntimeMemoryBudgetBytes,
-		baseline:     p.parseRuntimeMemoryBaselineBytes,
-		baselineSys:  p.parseRuntimeMemoryBaselineSys,
-		poll:         p.parseRuntimeMemoryPoll,
-		volumeAtPoll: p.parseRuntimeMemoryVolumeAtPoll,
-		hardCeiling:  p.parseRuntimeMemoryHardCeilingBytes,
-	}
-	heapAlloc, sys := ccoreReadRuntimeHeapAndSys()
-	if softEnabled {
-		p.parseRuntimeMemoryBudgetBytes = bytes
-	} else {
-		p.parseRuntimeMemoryBudgetBytes = 0
-	}
-	p.parseRuntimeMemoryBaselineBytes = heapAlloc
-	p.parseRuntimeMemoryBaselineSys = sys
-	p.parseRuntimeMemoryPoll = 0
-	p.parseRuntimeMemoryVolumeAtPoll = 0
-	p.parseRuntimeMemoryHardCeilingBytes = hardCeiling
-	return restore
-}
-
-func (p *Parser) ccoreRuntimeMemoryBudgetStopReason(volumeBytes uint64) ParseStopReason {
-	if p == nil || (p.parseRuntimeMemoryBudgetBytes <= 0 && p.parseRuntimeMemoryHardCeilingBytes <= 0) {
-		return ParseStopNone
-	}
-	p.parseRuntimeMemoryPoll++
-	forced := runtimeMemoryVolumeForcesPoll(volumeBytes, p.parseRuntimeMemoryVolumeAtPoll)
-	if !forced && p.parseRuntimeMemoryPoll&runtimeMemoryPollMask(p.parseRuntimeMemoryBudgetBytes) != 0 {
-		return ParseStopNone
-	}
-	p.parseRuntimeMemoryVolumeAtPoll = volumeBytes
-	return p.ccoreRuntimeMemoryBudgetStopReasonNow()
-}
-
-func (p *Parser) ccoreRuntimeMemoryBudgetStopReasonNow() ParseStopReason {
-	if p == nil || p.parseRuntimeMemoryHardCeilingBytes <= 0 {
-		return ParseStopNone
-	}
-	heapAlloc, sys := ccoreReadRuntimeHeapAndSys()
-	heapGrowth := runtimeMemoryGrowth(heapAlloc, p.parseRuntimeMemoryBaselineBytes)
-	sysGrowth := runtimeMemoryGrowth(sys, p.parseRuntimeMemoryBaselineSys)
-	if ceiling := p.parseRuntimeMemoryHardCeilingBytes; ceiling > 0 && heapGrowth >= uint64(ceiling) {
-		return p.noteRuntimeMemoryBudgetStop(parseMemoryBudgetStopSourceHardCeiling, heapGrowth, sysGrowth)
-	}
-	return ParseStopNone
-}
-
 // ccorePoll is the one stop test: the soft memory budget against the
-// footprint, then the heap-growth backstop of the hard ceiling (sampled via
-// runtime/metrics when external callbacks can allocate outside the ledger, or
-// checked directly against the ledger footprint for pure-DFA core parses),
-// then the deadline and the cancellation flag.
+// footprint, then the hard ceiling (against the growth of the process heap when
+// the parse has a heapWatch, else against the footprint), then the deadline and
+// the cancellation flag.
 //
-// now asks for a real heap sample (ccoreRuntimeMemoryBudgetStopReasonNow)
-// instead of the sampled check. The route asks once, after the conversion and
-// before it publishes a tree, so that a parse with few polls (one large scanner
-// token, say) cannot end with the heap above the ceiling without the route
-// having looked.
+// now asks for a look at the heap even if none is due (heapWatch.due). The route
+// asks once, after the conversion and before it publishes a tree, so that a parse
+// with few polls (one large scanner token, say) cannot end with the heap above
+// the ceiling without the route having looked.
 func (p *Parser) ccorePoll(l ccoreLimits, footprint uint64, now bool) ParseStopReason {
 	if l.budget > 0 && footprint >= uint64(l.budget) {
-		return p.noteMemoryBudgetStop(parseMemoryBudgetStopSourceArena)
+		return p.noteMemoryStop(memoryStop{source: parseMemoryBudgetStopSourceArena})
 	}
-	if l.ceiling > 0 {
-		if p.parseRuntimeMemoryHardCeilingBytes > 0 {
-			var r ParseStopReason
-			if now {
-				r = p.ccoreRuntimeMemoryBudgetStopReasonNow()
-			} else {
-				r = p.ccoreRuntimeMemoryBudgetStopReason(footprint)
+	if w := &p.heap; w.ceiling > 0 {
+		if now || w.due(footprint) {
+			if heap, sys := w.growth(); heap >= uint64(w.ceiling) {
+				return p.noteMemoryStop(memoryStop{parseMemoryBudgetStopSourceHardCeiling, heap, sys})
 			}
-			if r != ParseStopNone {
-				return r
-			}
-		} else if footprint >= uint64(l.ceiling) {
-			return p.noteRuntimeMemoryBudgetStop(parseMemoryBudgetStopSourceHardCeiling, footprint, 0)
 		}
+	} else if l.ceiling > 0 && footprint >= uint64(l.ceiling) {
+		return p.noteMemoryStop(memoryStop{source: parseMemoryBudgetStopSourceHardCeiling, heapGrowth: footprint})
 	}
 	if l.deadline {
 		return p.activeParseStopReason()
@@ -2037,23 +1922,13 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	lim := p.ccoreLimitsFor(len(source))
 	if lim.active() {
-		prevMemDiag := p.parseMemoryBudgetDiag
-		prevMemDiagActive := p.parseMemoryBudgetDiagActive
-		p.parseMemoryBudgetDiag = parseMemoryBudgetDiagnostic{}
-		p.parseMemoryBudgetDiagActive = true
-		defer func() {
-			p.parseMemoryBudgetDiag = prevMemDiag
-			p.parseMemoryBudgetDiagActive = prevMemDiagActive
-		}()
-		// Pure-DFA core parses with no external callbacks account for every
-		// allocation on the shared ledger, so the hard ceiling is checked
-		// directly against the ledger footprint without sampling process heap
-		// metrics. When an external scanner, observer, or scan provider can
-		// allocate outside the ledger, arm the non-STW runtime/metrics heap
-		// backstop so unaccounted heap growth still trips the hard ceiling.
+		heap, stop := p.heap, p.memoryStop // of an outer parse, whose callback runs this one
+		defer func() { p.heap, p.memoryStop = heap, stop }()
+		p.heap, p.memoryStop = heapWatch{}, memoryStop{}
+		// The ledger counts every allocation of the core. A scanner, a logger, a
+		// callback, a profile or a provider of tokens can allocate outside it.
 		if st.scanner != nil || p.logger != nil || p.progressCallback() != nil || p.ambiguityProfile != nil || adm.provider != "" || stream != nil {
-			restoreHeap := p.ccoreEnterRuntimeMemoryBudget(lim.budget, len(source))
-			defer restoreHeap.restore()
+			p.heap = startHeapWatch(lim, len(source))
 		}
 		// One ledger serves the core and the conversion: every array either allocates
 		// is reserved in it before it is made, and this closure is the one limit check.
@@ -2067,8 +1942,8 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 			}
 			return true
 		})
-		// Between two forced heap samples at most as many scanner callbacks run as the
-		// present engine lets dispatches run between two of its own samples.
+		// Between two forced looks at the heap at most as many scanner callbacks run as
+		// polls between two looks of a heapWatch.
 		every := int(runtimeMemoryPollMask(lim.budget)) + 1
 		if o := ccoreTestScanEvery.Load(); o != 0 {
 			every = int(o)
@@ -2256,7 +2131,6 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 		val:   rd.RootNode(ct.Root()),
 	}
 	owner.root = root
-	owner.made.Store(1)
 	var ranges []Range
 	if len(included) > 0 {
 		ranges = append([]Range(nil), included...)
@@ -2281,10 +2155,10 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 	rt.Truncated = rt.ExpectedEOFByte > 0
 	rt.MemoryBudgetBytes = lim.budget
 	if reason == ParseStopMemoryBudget {
-		if p != nil && p.parseMemoryBudgetDiag.source != "" {
-			rt.MemoryBudgetStopSource = p.parseMemoryBudgetDiag.source
-			rt.RuntimeHeapGrowthBytes = p.parseMemoryBudgetDiag.runtimeHeapGrowthBytes
-			rt.RuntimeSysGrowthBytes = p.parseMemoryBudgetDiag.runtimeSysGrowthBytes
+		if p != nil && p.memoryStop.source != "" {
+			rt.MemoryBudgetStopSource = p.memoryStop.source
+			rt.RuntimeHeapGrowthBytes = p.memoryStop.heapGrowth
+			rt.RuntimeSysGrowthBytes = p.memoryStop.sysGrowth
 		} else {
 			rt.MemoryBudgetStopSource = parseMemoryBudgetStopSourceArena
 		}
@@ -2744,34 +2618,34 @@ func (t *Tree) ccoreEdit(edit InputEdit) bool {
 		st.broken = true
 		return false
 	}
-	ok = false
 	defer func() {
 		if r := recover(); r != nil {
 			st.broken = true
 		}
 	}()
 	ce := ccoreEditOf(edit)
-	if st.budget > 0 {
-		// The pages the edit claims are charged against the budget of the request that
-		// built the tree, before they are claimed. A refusal poisons the core tree's store
-		// (the store's rule for a failed edit: its next parse is a fresh parse in a new
-		// store) and leaves its root as it was; the link is marked broken, so the next
-		// reparse of the public tree is a fresh parse by the core (edits_not_carried), not
-		// an incremental one. The public tree stays readable.
-		var led ccore.Ledger
-		budget := st.budget
-		led.SetPoll(func(total int64, _ bool) bool { return total < budget })
-		if !led.Begin(int64(st.ct.PageBytes())) || !st.ct.EditWithin(ce, &led) {
+	if !st.ct.EditInPlace(ce) {
+		// The edit copies the path to the changed text. The pages it claims are charged
+		// against the budget of the request that built the tree, before they are claimed.
+		// A refusal poisons the core tree's store (the store's rule for a failed edit: its
+		// next parse is a fresh parse in a new store) and leaves its root as it was; the
+		// link is marked broken, so the next reparse of the public tree is a fresh parse by
+		// the core (edits_not_carried), not an incremental one. The public tree stays
+		// readable.
+		var led *ccore.Ledger
+		if budget := st.budget; budget > 0 {
+			led = new(ccore.Ledger)
+			led.SetPoll(func(total int64, _ bool) bool { return total < budget })
+			ok = led.Begin(int64(st.ct.PageBytes()))
+		}
+		if !ok || !st.ct.EditWithin(ce, led) {
 			st.broken = true
 			return false
 		}
-	} else {
-		st.ct.Edit(ce)
 	}
 	st.edits++
 	st.curLen = nextLen
-	ok = true
-	return ok
+	return true
 }
 
 // ccoreReparseErr serves a reparse request for oldTree through internal/ccore.
@@ -2863,7 +2737,20 @@ var (
 	ccoreViewSparseEdits atomic.Int64 // Tree.Edit calls that left nodes below the root stale
 	ccoreViewSparseMoved atomic.Int64 // stale nodes that a read brought up to date
 	ccoreTestSparseOff   atomic.Bool  // tests: Tree.Edit with nodes below the root takes the overlay
+
+	// ccoreCountNodes turns ccoreViewsMade and ccoreViewSparseMoved on. They change with every
+	// few nodes that a program reads, and all trees share them: programs that read trees on
+	// many processors at once would wait for each other. Only ccoreViewCounters reads them, and
+	// it starts them, so a caller that wants to count calls it before and after.
+	ccoreCountNodes atomic.Bool
 )
+
+// ccoreCount adds to a counter that ccoreCountNodes turns on.
+func ccoreCount(counter *atomic.Int64, n int64) {
+	if n != 0 && ccoreCountNodes.Load() {
+		counter.Add(n)
+	}
+}
 
 // ccorePublishTree publishes a core parse result as a lean Tree whose root is
 // a single Node backed directly by ct, without converting the tree.
@@ -2902,7 +2789,6 @@ func ccorePublishTree(ct *ccore.Tree, src []byte, lang *Language, st *ccoreLangu
 		val:   rd.RootNode(ct.Root()),
 	}
 	owner.root = root
-	owner.made.Store(1)
 	markPublishedRootError(root)
 	t := &Tree{
 		root:           root,
@@ -2915,7 +2801,7 @@ func ccorePublishTree(ct *ccore.Tree, src []byte, lang *Language, st *ccoreLangu
 	t.parseRuntime.NodesAllocated = 1
 	t.parseRuntime.ArenaBytesAllocated = ccorePublishBaseBytes
 	ccoreViewTrees.Add(1)
-	ccoreViewsMade.Add(1)
+	ccoreCount(&ccoreViewsMade, 1)
 	return t
 }
 
@@ -2952,14 +2838,13 @@ func (o *treeOwner) copyForTree(t *Tree) *Tree {
 		rootVal = rd.RootNode(ct.Root())
 	} else if t.root != nil {
 		rootVal = *t.root.core()
-		rootVal.Ordinal, rootVal.Tag = 0, 0
+		rootVal.Ordinal, rootVal.Index = 0, 0
 	}
 	newRoot := &Node{
 		owner: newOwner,
 		val:   rootVal,
 	}
 	newOwner.root = newRoot
-	newOwner.made.Store(1)
 	if o.overlay != nil {
 		o.overlay.mu.RLock()
 		ops := append([]overlayOp(nil), o.overlay.ops...)
@@ -2990,7 +2875,7 @@ func (o *treeOwner) copyForTree(t *Tree) *Tree {
 		copy(out.edits, t.edits)
 	}
 	ccoreViewTrees.Add(1)
-	ccoreViewsMade.Add(1)
+	ccoreCount(&ccoreViewsMade, 1)
 	return out
 }
 
@@ -3043,14 +2928,13 @@ func (o *treeOwner) copyForBorrowedTree(t *Tree) *Tree {
 	if !subtreeRooted {
 		rootVal = rd.RootNode(ct.Root())
 	} else {
-		rootVal.Ordinal, rootVal.Tag = 0, 0
+		rootVal.Ordinal, rootVal.Index = 0, 0
 	}
 	newRoot := &Node{
 		owner: newOwner,
 		val:   rootVal,
 	}
 	newOwner.root = newRoot
-	newOwner.made.Store(1)
 	if o.overlay != nil {
 		o.overlay.mu.RLock()
 		ops := append([]overlayOp(nil), o.overlay.ops...)
@@ -3081,7 +2965,7 @@ func (o *treeOwner) copyForBorrowedTree(t *Tree) *Tree {
 		copy(out.edits, t.edits)
 	}
 	ccoreViewTrees.Add(1)
-	ccoreViewsMade.Add(1)
+	ccoreCount(&ccoreViewsMade, 1)
 	return out
 }
 
@@ -3224,7 +3108,7 @@ func snapshotNodeToSynthetic(root *Node) *Node {
 		for i := 0; i < count; i++ {
 			oc := p.old.Child(i)
 			nc := makeOne(oc)
-			nc.parent = p.nw
+			nc.owner.synthetic.parent = p.nw
 			nc.val.Ordinal = uint32(i)
 			nc.owner.synthetic.childIndex = int32(i)
 			kids[i] = nc
@@ -3276,33 +3160,6 @@ func snapshotNodeToSynthetic(root *Node) *Node {
 	return newRoot
 }
 
-func (o *treeOwner) retainedBytes() uint64 {
-	if o == nil {
-		return 0
-	}
-	o.mu.Lock()
-	total := uint64(ccorePublishBaseBytes) + o.nodeBytes
-	o.mu.Unlock()
-	if ov := o.overlay; ov != nil {
-		ov.mu.RLock()
-		total += uint64(unsafe.Sizeof(treeEditOverlay{})) + uint64(cap(ov.ops))*uint64(unsafe.Sizeof(overlayOp{}))
-		if ov.root != nil {
-			var ovStack [32]*overlayNodeState
-			walk := append(ovStack[:0], ov.root)
-			for len(walk) > 0 {
-				st := walk[len(walk)-1]
-				walk = walk[:len(walk)-1]
-				total += uint64(unsafe.Sizeof(overlayNodeState{}))
-				if len(st.kids) > 0 {
-					walk = append(walk, st.kids...)
-				}
-			}
-		}
-		ov.mu.RUnlock()
-	}
-	return total
-}
-
 func (o *treeOwner) refreshRoot() {
 	if o == nil || o.root == nil || o.ct == nil || o.rd.S == nil || o.subtreeRooted {
 		return
@@ -3311,8 +3168,7 @@ func (o *treeOwner) refreshRoot() {
 	if c.Null() {
 		return
 	}
-	c.Tag = o.nodeEdits
-	o.root.val = c
+	o.root.val, o.root.edits = c, o.nodeEdits
 }
 
 // ccoreDirectOwnerOf returns n's owner when direct core reads (ccore.NodeReader)
@@ -3328,8 +3184,10 @@ func ccoreDirectOwnerOf(n *Node) *treeOwner {
 // always enabled after eager conversion removal.
 func ccoreSetViewsOn(_ bool) (prev bool) { return true }
 
-// ccoreViewCounters is bind.Adapter.ViewCounters.
+// ccoreViewCounters is bind.Adapter.ViewCounters. The first call starts the counters of
+// nodes: see ccoreCountNodes.
 func ccoreViewCounters() (trees, made int64, conversions map[string]int64) {
+	ccoreCountNodes.Store(true)
 	conversions = map[string]int64{}
 	for i := range ccoreViewConversions {
 		if v := ccoreViewConversions[i].Load(); v != 0 {
@@ -4667,108 +4525,62 @@ func ccorePairEqPredicate(caps []query.NodeCapture, leftID, rightID uint16, posi
 	}
 }
 
-// captureNodes finds the Node of each capture of one query run. The query cursor keeps
-// it with the captured node, so that every capture of a node gives the same Node, and
-// takes the owner's lock at most once.
+// captureNodes finds the Node of each capture of one query run.
 type captureNodes struct {
 	o     *treeOwner
 	cur   *query.Cursor
 	start *Node // the node that the query ran on
 }
 
-// node returns the Node of a capture. It makes only that node and its ancestors, from
-// what the query cursor recorded.
+// node returns the Node of a capture. It makes only that node, from what the query cursor
+// says of it.
 func (c *captureNodes) node(ref query.NodeRef) *Node {
-	if n := c.known(ref); n != nil {
-		return n
+	n := c.known(ref)
+	if n == nil {
+		s := c.o.lockNodes()
+		n = c.nodeLocked(s, ref)
+		c.o.unlockNodes(s)
 	}
-	made := int64(0)
-	c.o.mu.Lock()
-	n := c.makeLocked(ref, &made)
-	c.o.mu.Unlock()
-	c.o.countMade(made)
 	return n
 }
 
-// known returns the Node of a capture if this run has asked for it before.
+// known returns the Node of a capture if it exists.
 func (c *captureNodes) known(ref query.NodeRef) *Node {
-	var n *Node
 	switch ref {
 	case 0:
-		n = c.start
+		return c.start
 	case query.Here:
-		walk := c.cur.Walk()
-		n, _ = walk.Ref(walk.Level()).(*Node)
-	default:
-		n, _ = c.cur.Kept(ref).Ref.(*Node)
+		return c.o.nodeAt(c.cur.Walk().Index())
 	}
-	return n
+	return c.o.nodeAt(c.cur.Kept(ref).Node.Index)
 }
 
-// hereLocked is makeLocked for the node that the query cursor is on, which is below the
-// start node. The walk of the cursor holds the Nodes on the way there.
-func (c *captureNodes) hereLocked(made *int64) *Node {
-	walk := c.cur.Walk()
-	level, n := walk.Level(), c.start
-	from := level - 1
-	for ; from > 0; from-- {
-		if above, ok := walk.Ref(from).(*Node); ok {
-			n = above
-			break
-		}
-	}
-	for i := from + 1; i <= level; i++ {
-		ordinal, visible := walk.Visible(i)
-		if !visible {
-			continue
-		}
-		slot := &c.o.kidsLocked(n).slots[ordinal]
-		kid := slot.Load()
-		if kid == nil {
-			kid = c.o.newNodeLocked(n)
-			walk.Read(i, &kid.val)
-			slot.Store(kid)
-			*made++
-		}
-		n = kid
-		walk.SetRef(i, n)
-	}
-	return n
-}
-
-func (c *captureNodes) makeLocked(ref query.NodeRef, made *int64) *Node {
-	if n := c.known(ref); n != nil {
+func (c *captureNodes) nodeLocked(s *nodeStore, ref query.NodeRef) *Node {
+	if ref != query.Here {
+		kept := c.cur.Kept(ref)
+		n, _ := c.o.placeLocked(s, &kept.Node, kept.Parent)
 		return n
 	}
-	if ref == query.Here {
-		return c.hereLocked(made)
-	}
-	kept := c.cur.Kept(ref)
-	n, isNew := c.o.internLocked(&kept.Node, c.makeLocked(query.NodeRef(kept.Parent), made))
-	if isNew {
-		*made++
-	}
-	kept.Ref = n
+	n, _ := c.o.hereLocked(s, c.cur.Walk())
 	return n
 }
 
-// appendTo appends the captures of one match to dst with their Nodes.
+// appendTo appends the captures of one match to dst with their Nodes. It takes the lock of
+// the tree at most once.
 func (c *captureNodes) appendTo(dst []QueryCapture, cq *query.Query, captures []query.NodeCapture) []QueryCapture {
-	made, locked := int64(0), false
+	var s *nodeStore
 	for i := range captures {
 		n := c.known(captures[i].Node)
 		if n == nil {
-			if !locked {
-				c.o.mu.Lock()
-				locked = true
+			if s == nil {
+				s = c.o.lockNodes()
 			}
-			n = c.makeLocked(captures[i].Node, &made)
+			n = c.nodeLocked(s, captures[i].Node)
 		}
 		dst = append(dst, QueryCapture{CaptureName: cq.CaptureNameForID(uint32(captures[i].Index)), Node: n})
 	}
-	if locked {
-		c.o.mu.Unlock()
-		c.o.countMade(made)
+	if s != nil {
+		c.o.unlockNodes(s)
 	}
 	return dst
 }
@@ -5114,13 +4926,17 @@ func nodeCursorFieldAt(parent *Node, childIdx int) FieldID {
 		}
 		return s.fieldIDs[childIdx]
 	}
-	if !o.isLiveCore() || parent.core().H == 0 || uint64(childIdx) >= 1<<32 {
+	if !o.isLiveCore() {
 		return 0
 	}
-	if cached := parent.kid(uint32(childIdx)); cached != nil {
-		return FieldID(cached.core().CField)
+	c := *parent.core()
+	if c.H == 0 || uint64(childIdx) >= 1<<32 {
+		return 0
 	}
-	k, ok := o.rd.Child(*parent.core(), uint32(childIdx))
+	if kid := parent.kid(c, uint32(childIdx), allChildren); kid != nil {
+		return FieldID(kid.val.CField)
+	}
+	k, ok := o.rd.Child(c, uint32(childIdx))
 	if !ok {
 		return 0
 	}
@@ -6004,19 +5820,19 @@ func (q *Query) coreMatchesNodePredicatesList(
 // or with parentOnly whether its parent has. The start node of the query and the nodes
 // above it count too.
 func coreHasAncestor(cur *query.Cursor, ref query.NodeRef, types []string, parentOnly bool, rd ccore.NodeReader, startNode *Node, lang *Language) bool {
-	for ref != 0 {
-		ref = query.NodeRef(cur.Kept(ref).Parent)
-		if coreNodeMatchesAnyType(rd, cur.Kept(ref).Node, types, lang) {
-			return true
-		}
-		if parentOnly {
-			return false
+	if ref != 0 {
+		walk := cur.At(ref)
+		for level := walk.Level(); level > 0; {
+			var above ccore.Node
+			if above, level = walk.Above(level); coreNodeMatchesAnyType(rd, above, types, lang) {
+				return true
+			}
+			if parentOnly {
+				return false
+			}
 		}
 	}
-	if startNode == nil {
-		return false
-	}
-	for p := startNode.parent; p != nil; p = p.Parent() {
+	for p := startNode.Parent(); p != nil; p = p.Parent() {
 		if nodeTypeMatchesAnyWithReader(p, types, lang, publicQueryReader{}) {
 			return true
 		}

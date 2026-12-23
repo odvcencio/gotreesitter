@@ -817,8 +817,10 @@ func TestParseWithWhenStoreEndsWhileWaiting(t *testing.T) {
 	}
 }
 
-// An Edit that overlaps a Release of the same tree, when the tree owns its
-// records alone, must not read freed records or let the store end under it. A
+// A copying Edit that overlaps a Release of the same tree, when the tree owns its
+// records alone, must not read freed records or let the store end under it. (An
+// edit in place is one section of the short mutex: a Release comes before it or
+// after it.) A
 // hook blocks Edit after it started; Release runs on the main goroutine; the old
 // root must still be a live record and the store must not have ended; when the
 // edit finishes the store ends (without applying the queue) and the counters
@@ -840,7 +842,7 @@ func TestEditOverlappingReleaseOfSoleOwner(t *testing.T) {
 		}
 	})
 	done := make(chan struct{})
-	go func() { tr.Edit(selfEdit(g.Src, 6)); close(done) }()
+	go func() { ccore.EditByCopy(tr, selfEdit(g.Src, 6)); close(done) }()
 	<-entered
 	tr.Release() // the tree is the only owner; the edit is reading its records
 	if ccore.RecordFree(tr, old) {
@@ -887,7 +889,7 @@ func TestEditOverlappingReleaseKeepsTheCopy(t *testing.T) {
 		}
 	})
 	done := make(chan struct{})
-	go func() { tr.Edit(selfEdit(g.Src, 6)); close(done) }()
+	go func() { ccore.EditByCopy(tr, selfEdit(g.Src, 6)); close(done) }()
 	<-entered
 	tr.Release()
 	close(unblock)
@@ -899,7 +901,7 @@ func TestEditOverlappingReleaseKeepsTheCopy(t *testing.T) {
 	cp.Release()
 }
 
-// ---- Edit against Release, with another tree keeping the store alive ----
+// ---- a copying Edit against Release, with another tree keeping the store alive ----
 
 // overlapSetup parses the golden, edits a copy of the first tree and reparses
 // with it, so that the second tree owns new records alone while the first tree
@@ -986,7 +988,7 @@ func TestPanicInEditLeavesNothingBehind(t *testing.T) {
 						t.Error("the hook's panic did not reach the caller")
 					}
 				}()
-				nt.Edit(selfEdit(src, 9))
+				ccore.EditByCopy(nt, selfEdit(src, 9))
 			}()
 			ccore.SetTestHook(base, nil)
 			if got := ccore.Cells(base); got != cells {
@@ -1017,7 +1019,7 @@ func TestPanicInEditWithReleaseDeferred(t *testing.T) {
 	done := make(chan any)
 	go func() {
 		defer func() { done <- recover() }()
-		nt.Edit(selfEdit(src, 9))
+		ccore.EditByCopy(nt, selfEdit(src, 9))
 	}()
 	<-entered
 	nt.Release() // deferred: the edit is running
@@ -1039,7 +1041,7 @@ func TestEditOverlappingReleaseWithBaseAlive(t *testing.T) {
 	double, bad, shared := p.DoubleFree(), p.BadRetain(), p.SharedInTree()
 	entered, unblock := blockEdit(base, false)
 	done := make(chan struct{})
-	go func() { nt.Edit(selfEdit(src, 9)); close(done) }()
+	go func() { ccore.EditByCopy(nt, selfEdit(src, 9)); close(done) }()
 	<-entered
 	nt.Release()
 	close(unblock)
@@ -1057,7 +1059,7 @@ func TestEditThatChangesNothingOverlappingRelease(t *testing.T) {
 	e := ccore.Edit{StartByte: far, OldEndByte: far, NewEndByte: far}
 	entered, unblock := blockEdit(base, false)
 	done := make(chan struct{})
-	go func() { nt.Edit(e); close(done) }()
+	go func() { ccore.EditByCopy(nt, e); close(done) }()
 	<-entered
 	nt.Release()
 	close(unblock)
@@ -1076,7 +1078,7 @@ func TestCopyDuringEditOverlappingRelease(t *testing.T) {
 	want := p.Digest(nt)
 	entered, unblock := blockEdit(base, false)
 	done := make(chan struct{})
-	go func() { nt.Edit(selfEdit(src, 9)); close(done) }()
+	go func() { ccore.EditByCopy(nt, selfEdit(src, 9)); close(done) }()
 	<-entered
 	cp := nt.Copy()
 	nt.Release()
@@ -1099,7 +1101,7 @@ func TestParseHoldsLeaseAtEditCommit(t *testing.T) {
 	double, bad, shared := p.DoubleFree(), p.BadRetain(), p.SharedInTree()
 	entered, unblock := blockEdit(base, false)
 	done := make(chan struct{})
-	go func() { nt.Edit(selfEdit(src, 9)); close(done) }()
+	go func() { ccore.EditByCopy(nt, selfEdit(src, 9)); close(done) }()
 	<-entered
 	nt.Release()
 	ccore.LockLease(base) // as a running parse does

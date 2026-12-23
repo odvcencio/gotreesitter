@@ -2,196 +2,258 @@ package ccore
 
 // C/tree.c ts_tree_edit and C/subtree.c ts_subtree_edit.
 //
-// Lifetime: C copies a node on the edit path only when it is shared
-// (ts_subtree_make_mut). Here every node on the edit path is copied into new
-// records, with a fresh copy of its child list and its scanner-state bytes, so
-// the old tree stays valid and unchanged; untouched subtrees are shared by
-// handle and retained (Tree.Edit queues the retains). Published records are
-// never written.
+// An edit has two halves. planEdit walks the nodes that the edit reaches, as C
+// does, and notes for each what the edit is in its coordinates. It writes
+// nothing. The plan is then applied in one of two ways:
+//
+//   - In place (Tree.EditInPlace, writePlan), when this tree is the only owner
+//     of every node in the plan.
+//   - By copying (Tree.edit, copyPlan) otherwise. Every node in the plan gets
+//     a new record, with a fresh copy of its child list and its scanner-state
+//     bytes, so other owners keep the tree that they have. Untouched subtrees
+//     are shared by handle and retained (Tree.edit queues the retains).
+//
+// C makes that choice for each node (C/subtree.c:285 ts_subtree_make_mut). Here
+// one node with a second owner sends the whole edit to the copy, so that an
+// edit is either made in full or has written nothing when it is refused.
 
 type editRange struct{ start, oldEnd, newEnd Length } // C Edit
 
-// editor allocates for the edit: the edit allocator (edit true: used by
-// Tree.Edit) or the parse's allocator (edit false).
-type editor struct {
-	s    *Store
-	edit bool
+// touches reports whether the edit changes a node that ends, with its
+// lookahead, at byte end. Edit and end are in the coordinates of the node.
+func (e *editRange) touches(end uint32) bool {
+	noop := e.oldEnd.bytes == e.start.bytes && e.newEnd.bytes == e.start.bytes
+	return e.start.bytes < end || e.start.bytes == end && !noop
 }
 
-func (e *editor) cur() *arenaCur {
-	if e.edit {
-		return &e.s.core.ec
+// apply returns the padding and the size of a node after the edit.
+func (e *editRange) apply(padding, size Length) (Length, Length) {
+	total := lenAdd(padding, size)
+	switch {
+	case e.oldEnd.bytes <= padding.bytes: // in the space before the node: the node moves
+		padding = lenAdd(e.newEnd, lenSub(padding, e.oldEnd))
+	case e.start.bytes < padding.bytes: // from that space into the node: the node shrinks
+		size = lenSaturatingSub(size, lenSub(e.oldEnd, padding))
+		padding = e.newEnd
+	case e.start.bytes < total.bytes || e.start.bytes == total.bytes && e.oldEnd.bytes == e.start.bytes: // in the node
+		size = lenAdd(lenSub(e.newEnd, padding), lenSaturatingSub(total, e.oldEnd))
 	}
-	return &e.s.core.pc
+	return padding, size
 }
 
-func (e *editor) addRec(r rec) Handle {
-	if e.edit {
-		return e.s.addEdit(r)
-	}
-	return e.s.add(r)
+// editStep is one node that an edit changes.
+type editStep struct {
+	h            Handle    // a leaf that stays in its handle: the new handle
+	parent, slot uint32    // the step of its parent and its place in the child list
+	edit         editRange // in the coordinates of the node
+	grows        bool      // a leaf that no longer fits its handle and needs a record
 }
 
-// claim takes the record slot before the caller allocates the storage that the
-// record will own; fill sets the record afterwards.
-func (e *editor) claim() Handle {
-	if e.edit {
-		return e.s.claimEdit()
-	}
-	return e.s.claim()
-}
+// editStepsOnStack is the length of the plans that need no memory from the heap.
+// One key typed into a file of 2 to 145 KB changes 3 to 44 nodes (36 files in 25
+// languages).
+const editStepsOnStack = 64
 
-func (e *editor) fill(h Handle, r rec) {
-	if e.edit {
-		e.s.fillEdit(h, r)
-		return
+// planEdit is C/subtree.c:634 ts_subtree_edit without its writes. It appends a
+// step for every node that the edit changes: a node after its parent, and the
+// children of a node one after the other, in the order of its child list. grown
+// is the step of a leaf that outgrows its handle (0: none, or the root). With
+// sole set the plan gives up, and returns false, at a node that has a second
+// owner and at a second leaf that outgrows its handle. All of the new text goes
+// to one leaf, so the second can only come from points that do not fit the text.
+func (s *Store) planEdit(steps []editStep, root Handle, edit editRange, sole bool) (plan []editStep, grown int, ok bool) {
+	if !edit.touches(s.totalSize(root).bytes + s.lookaheadBytes(root)) {
+		return steps, 0, true
 	}
-	e.s.fill(h, r)
-}
-
-func (e *editor) copyKids(start, n uint32) uint32 {
-	if n == 0 {
-		return 0
-	}
-	var at uint32
-	if e.edit {
-		at = e.s.allocKidsEdit(n)
-	} else {
-		at = e.s.allocKids(e.cur(), n, e.s.logging)
-	}
-	copy(e.s.kidSpan(at, n), e.s.kidSpan(start, n))
-	return at
-}
-
-// subtreeEdit is C/subtree.c ts_subtree_edit. It returns the new root and
-// the records it created (appended to created, which the caller backs with a
-// stack buffer). A location is the root or a slot of a copied record's child
-// list.
-func (s *Store) subtreeEdit(ed *editor, self Handle, input editRange, created []Handle) (Handle, []Handle) {
-	type entry struct {
-		kids []Handle // nil: the root
-		i    int
-		edit editRange
-	}
-	p := s
-	var stackBuf [64]entry
-	stackBuf[0] = entry{edit: input}
-	stack := stackBuf[:1]
-	for len(stack) > 0 {
-		en := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		edit := en.edit
-		tree := self
-		if en.kids != nil {
-			tree = en.kids[en.i]
-		}
-		isNoop := edit.oldEnd.bytes == edit.start.bytes && edit.newEnd.bytes == edit.start.bytes
-		isPureInsertion := edit.oldEnd.bytes == edit.start.bytes
-		parentDependsOnColumn := p.dependsOnColumn(tree)
-		columnShifted := edit.newEnd.col != edit.oldEnd.col
-		size := p.size(tree)
-		padding := p.padding(tree)
-		totalSize := lenAdd(padding, size)
-		lookahead := p.lookaheadBytes(tree)
-		endByte := totalSize.bytes + lookahead
-		if edit.start.bytes > endByte || (isNoop && edit.start.bytes == endByte) {
+	steps = append(steps, editStep{h: root, edit: edit})
+	for i := 0; i < len(steps); i++ {
+		st := &steps[i]
+		h, edit := st.h, st.edit
+		if h&1 != 0 {
+			padding, size := edit.apply(s.padding(h), s.size(h))
+			if st.h, st.grows = editedLeaf(h, padding, size, s.lookaheadBytes(h)); st.grows {
+				if sole && grown != 0 {
+					return steps, 0, false
+				}
+				grown = i
+			}
 			continue
 		}
-		if edit.oldEnd.bytes <= padding.bytes {
-			padding = lenAdd(edit.newEnd, lenSub(padding, edit.oldEnd))
-		} else if edit.start.bytes < padding.bytes {
-			size = lenSaturatingSub(size, lenSub(edit.oldEnd, padding))
-			padding = edit.newEnd
-		} else if edit.start.bytes < totalSize.bytes || (edit.start.bytes == totalSize.bytes && isPureInsertion) {
-			size = lenAdd(lenSub(edit.newEnd, padding), lenSaturatingSub(totalSize, edit.oldEnd))
+		if sole && s.refs[h>>(recShift+1)].refs[(h>>1)&recMask]&countMask != 0 {
+			return steps, 0, false
 		}
-		// ts_subtree_make_mut: always a copy here (see the file comment).
-		var result Handle
-		if tree&1 != 0 {
-			if padding.bytes < 255 && padding.row < 16 && padding.col < 255 && size.bytes < 255 && size.row == 0 && size.col < 255 && lookahead < 16 {
-				result = tree &^ Handle(uint64(0xff)<<32|uint64(0xf)<<40|uint64(0xff)<<48|uint64(0xff)<<56)
-				result |= Handle(uint64(padding.col)<<32 | uint64(padding.row)<<40 | uint64(padding.bytes)<<48 | uint64(size.bytes)<<56)
-				result |= Handle(inlHasChanges)
-			} else {
-				var fl uint16 = heapHasChanges
-				if uint64(tree)&inlVisible != 0 {
-					fl |= heapVisible
-				}
-				if uint64(tree)&inlNamed != 0 {
-					fl |= heapNamed
-				}
-				if uint64(tree)&inlExtra != 0 {
-					fl |= heapExtra
-				}
-				if uint64(tree)&inlDependsOnColumn != 0 {
-					fl |= heapDependsOnColumn
-				}
-				if uint64(tree)&inlMissing != 0 {
-					fl |= heapMissing
-				}
-				if uint64(tree)&inlKeyword != 0 {
-					fl |= heapKeyword
-				}
-				result = ed.addRec(rec{padding: padding, size: size, lookaheadBytes: lookahead,
-					symbol: p.symbol(tree), parseState: p.parseState(tree), flags: fl})
-			}
-		} else {
-			r := *p.rec(tree)
-			r.padding, r.size = padding, size
-			r.flags |= heapHasChanges
-			nh := ed.claim()
-			if r.childCount > 0 {
-				r.childrenStart = ed.copyKids(r.childrenStart, r.childCount)
-			} else {
-				p.cloneState(&r, ed.cur())
-			}
-			ed.fill(nh, r)
-			*p.recMeta(nh) = *p.recMeta(tree)
-			result = nh
+		r := s.rec(h)
+		insertion := edit.oldEnd.bytes == edit.start.bytes
+		columnShifted := edit.newEnd.col != edit.oldEnd.col
+		dependsOnColumn := r.flags&heapDependsOnColumn != 0
+		var padding, left, right Length
+		if dependsOnColumn {
+			padding, _ = edit.apply(r.padding, r.size)
 		}
-		if result&1 == 0 {
-			created = append(created, result)
-			if ed.edit {
-				p.core.fire("edit-record") // test hook: after an edited record exists
-			}
-		}
-		if en.kids == nil {
-			self = result
-		} else {
-			en.kids[en.i] = result
-		}
-		var childLeft, childRight Length
-		n := p.childCount(result)
-		var kids []Handle
-		if n > 0 {
-			kids = p.children(result)
-		}
-		for i := uint32(0); i < n; i++ {
-			child := kids[i]
-			childSize := p.totalSize(child)
-			childLeft = childRight
-			childRight = lenAdd(childLeft, childSize)
-			if childRight.bytes+p.lookaheadBytes(child) < edit.start.bytes {
+		for j, child := range s.kidSpan(r.childrenStart, r.childCount) {
+			total, lookahead := s.totalSize(child), s.lookaheadBytes(child)
+			left, right = right, lenAdd(right, total)
+			if right.bytes+lookahead < edit.start.bytes { // the child ends before the edit
 				continue
 			}
-			if (childLeft.bytes > edit.oldEnd.bytes || (childLeft.bytes == edit.oldEnd.bytes && childSize.bytes > 0 && i > 0)) &&
-				(!parentDependsOnColumn || childLeft.row > padding.row) &&
-				(!p.dependsOnColumn(child) || !columnShifted || childLeft.row > edit.oldEnd.row) {
+			// Stop at a child that starts after the edit. If the node or the child
+			// depends on its column, go on to the next line.
+			if (left.bytes > edit.oldEnd.bytes || left.bytes == edit.oldEnd.bytes && total.bytes > 0 && j > 0) &&
+				(!dependsOnColumn || left.row > padding.row) &&
+				(!columnShifted || left.row > edit.oldEnd.row || !s.dependsOnColumn(child)) {
 				break
 			}
-			childEdit := editRange{
-				start:  lenSaturatingSub(edit.start, childLeft),
-				oldEnd: lenSaturatingSub(edit.oldEnd, childLeft),
-				newEnd: lenSaturatingSub(edit.newEnd, childLeft),
+			ce := editRange{
+				start:  lenSaturatingSub(edit.start, left),
+				oldEnd: lenSaturatingSub(edit.oldEnd, left),
+				newEnd: lenSaturatingSub(edit.newEnd, left),
 			}
-			if childRight.bytes > edit.start.bytes || (childRight.bytes == edit.start.bytes && isPureInsertion) {
-				edit.newEnd = edit.start
+			if right.bytes > edit.start.bytes || right.bytes == edit.start.bytes && insertion {
+				edit.newEnd = edit.start // the first child that touches the edit takes all of the new text
 			} else {
-				childEdit.oldEnd = childEdit.start
-				childEdit.newEnd = childEdit.start
+				ce.oldEnd, ce.newEnd = ce.start, ce.start // a child before the edit keeps its shape
 			}
-			stack = append(stack, entry{kids: kids, i: int(i), edit: childEdit})
+			if ce.touches(total.bytes + lookahead) {
+				steps = append(steps, editStep{h: child, parent: uint32(i), slot: uint32(j), edit: ce})
+			}
 		}
 	}
-	return self, created
+	return steps, grown, true
+}
+
+// editedLeaf returns the handle of a leaf after an edit, or reports that the
+// leaf no longer fits a handle (C/subtree.c:155 ts_subtree_can_inline).
+func editedLeaf(h Handle, padding, size Length, lookahead uint32) (edited Handle, grows bool) {
+	if padding.bytes >= 255 || padding.row >= 16 || padding.col >= 255 || size.bytes >= 255 || size.row != 0 || size.col >= 255 || lookahead >= 16 {
+		return h, true
+	}
+	h &^= Handle(uint64(0xff)<<32 | uint64(0xf)<<40 | uint64(0xff)<<48 | uint64(0xff)<<56)
+	h |= Handle(uint64(padding.col)<<32 | uint64(padding.row)<<40 | uint64(padding.bytes)<<48 | uint64(size.bytes)<<56)
+	return h | Handle(inlHasChanges), false
+}
+
+// grownLeaf is the record of a leaf that outgrew its handle (C/subtree.c:698-717).
+func (s *Store) grownLeaf(st *editStep) rec {
+	h := st.h
+	padding, size := st.edit.apply(s.padding(h), s.size(h))
+	var fl uint16 = heapHasChanges
+	if uint64(h)&inlVisible != 0 {
+		fl |= heapVisible
+	}
+	if uint64(h)&inlNamed != 0 {
+		fl |= heapNamed
+	}
+	if uint64(h)&inlExtra != 0 {
+		fl |= heapExtra
+	}
+	if uint64(h)&inlDependsOnColumn != 0 {
+		fl |= heapDependsOnColumn
+	}
+	if uint64(h)&inlMissing != 0 {
+		fl |= heapMissing
+	}
+	if uint64(h)&inlKeyword != 0 {
+		fl |= heapKeyword
+	}
+	return rec{padding: padding, size: size, lookaheadBytes: s.lookaheadBytes(h),
+		symbol: s.symbol(h), parseState: s.parseState(h), flags: fl}
+}
+
+// writePlan applies a plan in place. Every node of the plan has one owner, the
+// root is a record, and the step of a leaf that grew holds its new record.
+func (s *Store) writePlan(steps []editStep) {
+	for i := range steps {
+		st := &steps[i]
+		if st.h&1 != 0 || st.grows { // a leaf with a new handle
+			s.children(steps[st.parent].h)[st.slot] = st.h
+			continue
+		}
+		r := s.rec(st.h)
+		r.padding, r.size = st.edit.apply(r.padding, r.size)
+		r.flags |= heapHasChanges
+	}
+}
+
+// addWithoutPage stores a record in a slot of the parse's allocator, if one is
+// free in a page that the store has. It returns 0 if there is none. The caller
+// holds the lease and the short mutex.
+func (s *Store) addWithoutPage(r rec) Handle {
+	c := s.core
+	s.syncLocked() // the slot can be in a page that is newer than this view
+	idx, w := c.freeRec, (*uint32)(nil)
+	switch {
+	case idx != 0:
+		w = &s.refs[idx>>recShift].refs[idx&recMask]
+	case c.pc.recPage >= 0 && c.pc.recSlot < recPageLen:
+		idx = uint32(c.pc.recPage)<<recShift | uint32(c.pc.recSlot)
+	default:
+		return 0
+	}
+	if idx > s.recLimit {
+		return 0
+	}
+	if w != nil {
+		c.freeRec, *w = *w&countMask, 0
+	} else {
+		c.pc.recSlot++
+	}
+	*s.recAt(idx) = r
+	*s.recMetaAt(idx) = recMeta{}
+	return Handle(idx) << 1
+}
+
+// copyPlan applies a plan to new records of the edit allocator. It leaves the
+// new handle of each node in its step and returns the number of records.
+func (s *Store) copyPlan(steps []editStep) (made int) {
+	for i := range steps {
+		st := &steps[i]
+		h := st.h
+		switch {
+		case st.grows:
+			st.h = s.addEdit(s.grownLeaf(st))
+		case h&1 == 0:
+			// The slot is claimed before the storage that the record will own.
+			st.h = s.claimEdit()
+			r := *s.rec(h)
+			r.padding, r.size = st.edit.apply(r.padding, r.size)
+			r.flags |= heapHasChanges
+			if n := r.childCount; n > 0 {
+				at := s.allocKidsEdit(n)
+				copy(s.kidSpan(at, n), s.kidSpan(r.childrenStart, n))
+				r.childrenStart = at
+			} else {
+				s.cloneState(&r, &s.core.ec)
+			}
+			s.fillEdit(st.h, r)
+			*s.recMeta(st.h) = *s.recMeta(h)
+		}
+		if i > 0 {
+			s.children(steps[st.parent].h)[st.slot] = st.h
+		}
+		if st.h&1 == 0 {
+			made++
+			s.core.fire("edit-record") // test hook: after an edited record exists
+		}
+	}
+	return made
+}
+
+// retainShared queues a retain for every child that a copied node shares with
+// the node it was copied from: the children that the edit did not reach
+// (lifetime.go, step 6).
+func (s *Store) retainShared(steps []editStep, gen uint64, ops []op) []op {
+	next := 1 // the steps of children stand in the order of this loop
+	for i := range steps {
+		if steps[i].h&1 != 0 {
+			continue
+		}
+		for j, k := range s.children(steps[i].h) {
+			if next < len(steps) && steps[next].parent == uint32(i) && steps[next].slot == uint32(j) {
+				next++
+			} else if k != 0 && k&1 == 0 {
+				ops = append(ops, op{kind: opRetain, h: k, gen: gen})
+			}
+		}
+	}
+	return ops
 }

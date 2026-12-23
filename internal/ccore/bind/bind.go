@@ -34,7 +34,8 @@ type Adapter struct {
 	CheckTables func(lang any) (checked, differ int, err error)
 	// ViewsOn switches lazy public nodes and returns the previous setting.
 	ViewsOn func(bool) bool
-	// ViewCounters reports views and conversions since startup.
+	// ViewCounters reports trees and conversions since startup, and nodes made since the
+	// first call: call it before and after what you count.
 	ViewCounters func() (int64, int64, map[string]int64)
 	// RouteCounters is optional: the route's decline counts by reason, and the
 	// number of fresh parses and reparses the core served. Test programs read it.

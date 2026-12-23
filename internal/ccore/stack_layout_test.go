@@ -1,7 +1,6 @@
 package ccore
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 	"unsafe"
@@ -86,68 +85,57 @@ func TestStackOverflowPoolLifecycle(t *testing.T) {
 	}
 }
 
-func TestSubtreeEditStackAndHeapFallback(t *testing.T) {
+// Both ways to edit a tree work with a plan that fits on the stack and with one
+// that does not, and allocate nothing for the first.
+func TestEditStackAndHeapFallback(t *testing.T) {
 	tb := linTables(t)
 	tb.BuildAscii()
 	p, err := NewParser(Config{Tables: tb})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Deeply nested JSON (>70 levels) exceeds both [64]entry stack and [64]Handle created buffers.
-	const depth = 80
-	src := []byte(strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth))
-	tr, stop := p.Parse(src)
-	if tr == nil || stop != "" {
-		t.Fatalf("deep parse failed: %q", stop)
-	}
-	defer tr.Release()
+	const depth = editStepsOnStack + 16
+	deep := strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth)
+	const shallow = `{"a":[1,2,3,4],"b":{"c":10,"d":20}}`
+	for name, edit := range map[string]func(*Tree, Edit){"in place": (*Tree).Edit, "by copy": EditByCopy} {
+		t.Run(name, func(t *testing.T) {
+			parse := func(src string, old *Tree) *Tree {
+				t.Helper()
+				tr, stop := p.ParseWith([]byte(src), old)
+				if tr == nil || stop != "" {
+					t.Fatalf("parse failed: %q", stop)
+				}
+				return tr
+			}
+			at := func(src, text string) Edit { // replaces one byte
+				i := uint32(strings.Index(src, text))
+				return Edit{StartByte: i, OldEndByte: i + 1, NewEndByte: i + 1, StartCol: i, OldEndCol: i + 1, NewEndCol: i + 1}
+			}
+			tr := parse(deep, nil)
+			edit(tr, at(deep, "1"))
+			if made := tr.LastEditRecords(); name == "by copy" && made <= editStepsOnStack {
+				t.Fatalf("the edit made %d records: the test needs more than the %d that fit on the stack", made, editStepsOnStack)
+			}
+			text := strings.Replace(deep, "1", "2", 1)
+			nt, fresh := parse(text, tr), parse(text, nil)
+			if p.Digest(nt) != p.Digest(fresh) {
+				t.Error("the reparse of the deep text differs from a fresh parse")
+			}
+			for _, x := range []*Tree{tr, nt, fresh} {
+				x.Release()
+			}
 
-	pos := bytes.IndexByte(src, '1')
-	src2 := append([]byte(nil), src...)
-	src2[pos] = '2'
-	tr.Edit(Edit{
-		StartByte: uint32(pos), OldEndByte: uint32(pos + 1), NewEndByte: uint32(pos + 1),
-		StartCol: uint32(pos), OldEndCol: uint32(pos + 1), NewEndCol: uint32(pos + 1),
-	})
-	if tr.LastEditRecords() <= 64 {
-		t.Fatalf("expected >64 edited records to exercise heap fallback, got %d", tr.LastEditRecords())
+			e := at(shallow, "2")
+			tr = parse(shallow, nil)
+			edit(tr, e) // takes the pages and buffers of the store
+			nt = parse(shallow, tr)
+			tr.Release()
+			if n := testing.AllocsPerRun(50, func() { edit(nt, e) }); n != 0 {
+				t.Errorf("an edit of the shallow text allocates %v times", n)
+			}
+			nt.Release()
+		})
 	}
-	nt, stop := p.ParseWith(src2, tr)
-	if nt == nil || stop != "" {
-		t.Fatalf("deep reparse failed: %q", stop)
-	}
-	defer nt.Release()
-	fresh, stop := p.Parse(src2)
-	if fresh == nil || stop != "" {
-		t.Fatalf("deep fresh parse failed: %q", stop)
-	}
-	defer fresh.Release()
-	if p.Digest(nt) != p.Digest(fresh) {
-		t.Fatalf("deep incremental digest mismatch")
-	}
-
-	// Shallow edit in steady state should allocate zero objects inside Tree.Edit.
-	shallow := []byte(`{"a":[1,2,3,4],"b":{"c":10,"d":20}}`)
-	st, stop := p.Parse(shallow)
-	if st == nil || stop != "" {
-		t.Fatalf("shallow parse failed: %q", stop)
-	}
-	defer st.Release()
-	// Warm edit page and pending buffer.
-	editPos := uint32(bytes.IndexByte(shallow, '2'))
-	e := Edit{StartByte: editPos, OldEndByte: editPos + 1, NewEndByte: editPos + 1, StartCol: editPos, OldEndCol: editPos + 1, NewEndCol: editPos + 1}
-	st.Edit(e)
-	nt2, _ := p.ParseWith(shallow, st)
-	st.Release()
-	st = nt2
-	// Second edit on warm store: Tree.Edit itself allocates nothing.
-	allocs := testing.AllocsPerRun(50, func() {
-		st.Edit(e)
-	})
-	if allocs != 0 {
-		t.Fatalf("steady-state Tree.Edit allocated %v objects/op, want 0", allocs)
-	}
-	st.Release()
 }
 
 func TestNodeNewInlineLeafMatchesAccessors(t *testing.T) {

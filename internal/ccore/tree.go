@@ -35,7 +35,7 @@ type cell struct {
 type Tree struct {
 	c        *cell
 	rd       Store
-	lastEdit int // records the last Edit created
+	lastEdit int // records the last Edit created (0: it was made in place)
 }
 
 // newCell counts a new cell of the store (the caller holds the lease or a live cell of the store).
@@ -224,7 +224,8 @@ func (t *Tree) Released() bool { return t.c.released.Load() }
 // store has ended). It is the base of the ledger of an EditWithin.
 func (t *Tree) PageBytes() int { return t.c.store.pageBytes() }
 
-// LastEditRecords is the number of records the last Edit of this tree created.
+// LastEditRecords is the number of records the last Edit of this tree created. It
+// is 0 for an edit that was made in place.
 func (t *Tree) LastEditRecords() int { return t.lastEdit }
 
 // Release is C ts_tree_delete (C/tree.c): it gives up the tree's ownership of
@@ -299,34 +300,116 @@ func (t *Tree) IncludedRanges() []Range {
 	return slices.Clone([]Range(*t.c.includedRanges))
 }
 
-// Edit is C ts_tree_edit (lifetime.go, step 6). It copies the records on the edit
-// path into the edit allocator's pages, queues the retains and the release of
-// the old root, and sets the cell's root. It takes no lease and drains
-// nothing (but see the last case below); its cost is the path length. Records published earlier are not
-// written.
+// Edit is C ts_tree_edit. It writes into the records of the tree when no other
+// tree shares the nodes that it changes (EditInPlace), and copies them if one
+// does (lifetime.go, step 6). It never waits for a parse. Its cost is the length
+// of the path to the changed text and of the child lists on it.
 //
 // Edit needs exclusive use of this Tree value (see Reader); the store-level
 // handling below keeps the store consistent if a Release of the same Tree
 // overlaps, but readers of this Tree value are not protected from the Edit.
 //
-// A running Edit holds one count in the store's cell count and marks the cell
-// as editing, so that a Release of the same tree on another goroutine neither
-// ends the store (and hands its pages to another document) nor queues the
-// release of the root the edit is reading; the Edit does both at its commit.
-// If a Release ran meanwhile, the Edit queues the release of the edit's new root
-// and of the old root at its commit and drains them itself, once, after it has
-// let go of its locks.
+// A copying Edit queues the retains and the release of the old root and sets
+// the cell's root. It takes no lease and drains nothing (but see the last case
+// below), and the records published earlier are not written. While it runs it
+// holds one count in the store's cell count and marks the cell as editing, so
+// that a Release of the same tree on another goroutine neither ends the store
+// (and hands its pages to another document) nor queues the release of the root
+// the edit is reading; the Edit does both at its commit. If a Release ran
+// meanwhile, the Edit queues the release of the edit's new root and of the old
+// root at its commit and drains them itself, once, after it has let go of its
+// locks.
 func (t *Tree) Edit(e Edit) {
 	if t.c.store.static {
 		return
 	}
-	t.editWith(e, nil)
+	if !t.EditInPlace(e) {
+		t.editWith(e, nil)
+	}
 }
 
-// EditWithin is Edit with the pages that the edit claims reserved on led before
-// they are claimed. It returns false when the ledger refuses a reservation. A refusal
-// after the edit begins to allocate poisons the store; a refusal before the
-// edit begins leaves it unchanged. led is not used after the call.
+// EditInPlace makes the edit in the records of the tree and reports true. C
+// does the same with the nodes that no other tree shares. It first applies what
+// is queued in the store, so that the counts of owners are exact. The edit adds
+// no page to the store. EditInPlace refuses, and has then changed nothing in the
+// tree, when
+//   - a parse or a drain runs in the store, or another goroutine has queued an
+//     operation meanwhile;
+//   - a node that the edit changes has a second owner;
+//   - a leaf outgrows its handle and no page has a free slot for its record, or
+//     two leaves do (planEdit);
+//   - the next parse may want the tree from before the edit for a shortcut
+//     (shortcutMemo.serves);
+//   - the tree is released, or its store is poisoned.
+//
+// The whole edit is one section of the short mutex under the lease, so a Copy or
+// a Release on another goroutine meets the tree from before the edit or from
+// after it. Like Edit, it needs exclusive use of this Tree value.
+func (t *Tree) EditInPlace(e Edit) bool {
+	c, cl := t.c.store, t.c
+	if c.static || !c.lease.TryLock() {
+		return false
+	}
+	defer c.afterParse() // a Release that failed TryLock while this held the lease is looked at again
+	defer c.lease.Unlock()
+	if c.ended.Load() {
+		return false
+	}
+	if c.cells.Load() == 0 {
+		c.endLocked()
+		return false
+	}
+	if c.hasPending() {
+		v := c.view()
+		v.drain()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	root := Handle(cl.root.Load())
+	if cl.released.Load() || cl.editing || len(c.pending) != 0 || c.poisoned.Load() || root == 0 || root&1 != 0 {
+		return false
+	}
+	edit, memo := e.lengths(), cl.shortcut
+	if memo != nil && (memo.base != 0 || memo.edits == 0 && memo.serves(&edit)) {
+		return false
+	}
+	var buf [editStepsOnStack]editStep
+	steps, grown, ok := t.rd.planEdit(buf[:0], root, edit, true)
+	if !ok {
+		return false
+	}
+	if grown != 0 {
+		st := &steps[grown]
+		if st.h = t.rd.addWithoutPage(t.rd.grownLeaf(st)); st.h == 0 {
+			return false
+		}
+	}
+	t.rd.writePlan(steps)
+	t.lastEdit = 0
+	if memo != nil {
+		memo.edits++
+		memo.src, memo.patches, memo.patchBytes = nil, nil, 0
+	}
+	if cl.includedRanges != nil {
+		cl.includedRanges = editIncludedRanges(cl.includedRanges, edit, nil)
+	}
+	return true
+}
+
+// lengths is the edit in the lengths of the store.
+func (e *Edit) lengths() editRange {
+	return editRange{
+		start:  Length{bytes: e.StartByte, row: e.StartRow, col: e.StartCol},
+		oldEnd: Length{bytes: e.OldEndByte, row: e.OldEndRow, col: e.OldEndCol},
+		newEnd: Length{bytes: e.NewEndByte, row: e.NewEndRow, col: e.NewEndCol},
+	}
+}
+
+// EditWithin is the copying Edit with the pages that it claims reserved on led
+// (nil: no limit) before they are claimed. It returns false when the ledger
+// refuses a reservation. A refusal after the edit begins to allocate poisons the
+// store; a refusal before the edit begins leaves it unchanged. led is not used
+// after the call.
 func (t *Tree) EditWithin(e Edit, led *Ledger) (ok bool) {
 	if t.c.store.static {
 		return false
@@ -362,13 +445,13 @@ func (t *Tree) editWith(e Edit, led *Ledger) {
 	t.edit(e, led, &counted, &releasedMeanwhile)
 }
 
-// edit does the work of Edit under emu. It sets *counted once the edit holds
+// edit does the work of a copying Edit under emu. It sets *counted once the edit holds
 // its count in the cell count (the caller lowers it, also after a panic), and
 // *releasedMeanwhile when a Release of the tree ran during the edit. If the
-// edit stops before its commit (a panic in the hook or in subtreeEdit), it
+// edit stops before its commit (a panic in the hook or in copyPlan), it
 // clears the editing mark and, when a Release was deferred, queues the release
 // of the old root, which the tree still holds. Records that a panicking
-// subtreeEdit had already made are not freed.
+// copyPlan had already made are not freed.
 func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 	c := t.c.store
 	cl := t.c
@@ -442,24 +525,21 @@ func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 	s.syncLocked()
 	c.mu.Unlock()
 	c.fire("edit")
-	span := editRange{
-		start:  Length{bytes: e.StartByte, row: e.StartRow, col: e.StartCol},
-		oldEnd: Length{bytes: e.OldEndByte, row: e.OldEndRow, col: e.OldEndCol},
-		newEnd: Length{bytes: e.NewEndByte, row: e.NewEndRow, col: e.NewEndCol},
-	}
+	span := e.lengths()
 	if included != nil {
 		included = editIncludedRanges(included, span, led)
 	}
+	var stepsBuf [editStepsOnStack]editStep
+	steps, _, _ := s.planEdit(stepsBuf[:0], old, span, false)
 	armed = true // from the first subtree allocation until publication, a failure poisons the store
-	var createdBuf [64]Handle
-	ed := editor{s: s, edit: true}
-	root, created := s.subtreeEdit(&ed, old, span, createdBuf[:0])
-	t.lastEdit = len(created)
+	t.lastEdit = s.copyPlan(steps)
+	root := old
 	var opsBuf [64]op
 	var ops []op
-	if root != old {
+	if len(steps) > 0 {
+		root = steps[0].h
 		c.fire("edit-retain")
-		ops = s.retainEdited(created, cl.gen, opsBuf[:0])
+		ops = s.retainShared(steps, cl.gen, opsBuf[:0])
 	}
 	t.commitEdit(old, root, ops, span, included, releasedMeanwhile, &committed)
 }

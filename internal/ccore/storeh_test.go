@@ -27,7 +27,7 @@ func TestEditFailureAfterSubtreeEditAndDuringCommit(t *testing.T) {
 			var pan any
 			func() {
 				defer func() { pan = recover() }()
-				nt.Edit(selfEdit(src, 9))
+				ccore.EditByCopy(nt, selfEdit(src, 9))
 			}()
 			ccore.SetTestHook(base, nil)
 			if pan == nil {

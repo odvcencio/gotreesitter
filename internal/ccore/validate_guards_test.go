@@ -116,3 +116,59 @@ func TestValidateGuardSmallOffsetMaxUint32ActionIndex(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckedConfig: NewParser takes the word of CheckTables for the tables that
+// CheckTables read, and for no others.
+func TestCheckedConfig(t *testing.T) {
+	good, bad := validateGuardTables(2), validateGuardTables(2)
+	bad.SmallBase = -1
+	checked, err := ccore.Config{Tables: good}.CheckTables()
+	if err != nil {
+		t.Fatalf("good tables refused: %v", err)
+	}
+	if _, err := ccore.NewParser(checked); err != nil {
+		t.Fatalf("checked config refused: %v", err)
+	}
+	if _, err := (ccore.Config{}).CheckTables(); !errors.Is(err, ccore.ErrNoTables) {
+		t.Errorf("CheckTables without tables: error %v, want %v", err, ccore.ErrNoTables)
+	}
+	if _, err := ccore.NewParser(ccore.Config{}); !errors.Is(err, ccore.ErrNoTables) {
+		t.Errorf("NewParser without tables: error %v, want %v", err, ccore.ErrNoTables)
+	}
+
+	other := checked
+	other.Tables = bad
+	if _, err := ccore.NewParser(other); !errors.Is(err, ccore.ErrSmallBase) {
+		t.Errorf("NewParser with other tables than the checked ones: error %v, want %v", err, ccore.ErrSmallBase)
+	}
+	if other, err = other.CheckTables(); !errors.Is(err, ccore.ErrSmallBase) {
+		t.Errorf("CheckTables of bad tables: error %v, want %v", err, ccore.ErrSmallBase)
+	}
+	if _, err := ccore.NewParser(other); !errors.Is(err, ccore.ErrSmallBase) {
+		t.Errorf("NewParser with a config that CheckTables refused: error %v, want %v", err, ccore.ErrSmallBase)
+	}
+
+	// The scanner is not part of the tables: each parser needs its own.
+	scanned := validateGuardTables(2)
+	scanned.ExternalSymbols = []ccore.Symbol{1}
+	needs, err := ccore.Config{Tables: scanned}.CheckTables()
+	if err != nil {
+		t.Fatalf("tables with external symbols refused: %v", err)
+	}
+	if _, err := ccore.NewParser(needs); !errors.Is(err, ccore.ErrScannerMissing) {
+		t.Errorf("NewParser with checked tables and no scanner: error %v, want %v", err, ccore.ErrScannerMissing)
+	}
+	needs.Scanner = countScanner{calls: new(int)}
+	if _, err := ccore.NewParser(needs); err != nil {
+		t.Errorf("NewParser with checked tables and a scanner: %v", err)
+	}
+
+	// The tables are read once: a second reading would refuse them now.
+	good.SmallBase = -1
+	if _, err := ccore.NewParser(ccore.Config{Tables: good}); !errors.Is(err, ccore.ErrSmallBase) {
+		t.Fatalf("NewParser took unchecked tables: error %v, want %v", err, ccore.ErrSmallBase)
+	}
+	if _, err := ccore.NewParser(checked); err != nil {
+		t.Errorf("NewParser checked the tables again: %v", err)
+	}
+}

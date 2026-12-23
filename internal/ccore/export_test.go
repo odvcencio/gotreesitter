@@ -41,6 +41,17 @@ func PoisonUnused(t *Tree) {
 	}
 }
 
+// FillRecordPage leaves the parse's allocator without a free record slot.
+func FillRecordPage(t *Tree) {
+	c := t.c.store
+	c.lease.Lock()
+	defer c.lease.Unlock()
+	c.freeRec, c.pc.recSlot = 0, recPageLen
+}
+
+// EditByCopy is an edit that copies the path, also when no other tree shares it.
+func EditByCopy(t *Tree, e Edit) { t.editWith(e, nil) }
+
 // Leaked counts the record slots handed out that are neither on a free list nor
 // reachable from the roots of the given trees (all of one store).
 func Leaked(trees ...*Tree) int {

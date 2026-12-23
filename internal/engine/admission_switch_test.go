@@ -289,8 +289,6 @@ func TestCcoreRouteEnforcesEveryMemoryLimit(t *testing.T) {
 	check("SetMemoryBudgetBytes", func(p *gts.Parser) { p.SetMemoryBudgetBytes(1 << 20) })
 	t.Run("budget from the environment", func(t *testing.T) {
 		t.Setenv("GOT_PARSE_MEMORY_BUDGET_MB", "1")
-		ResetParseEnvConfigCacheForTests()
-		t.Cleanup(ResetParseEnvConfigCacheForTests)
 		check("GOT_PARSE_MEMORY_BUDGET_MB", func(*gts.Parser) {})
 	})
 	// GOT_PARSE_MEMORY_HARD_CEILING_MB is the present engine's heap-growth backstop, armed
@@ -1390,8 +1388,6 @@ func TestCcoreRouteHardCeilingSeesMemoryOutsideTheCoreAccounting(t *testing.T) {
 	py := ccoreRouteLang(t, "python")
 	src := ccorePythonSource(80 << 10)
 	t.Setenv("GOT_PARSE_MEMORY_HARD_CEILING_MB", "48")
-	ResetParseEnvConfigCacheForTests()
-	t.Cleanup(ResetParseEnvConfigCacheForTests)
 	defer ccoreCertifyAll()()
 	lang := ccoreCopyLanguage(py)
 	// The scanner keeps 1 MiB per call, but at most holdCap MiB in all. The core stops at its
@@ -2001,16 +1997,29 @@ func TestCcoreIncrFallbackCases(t *testing.T) {
 			return out, tree
 		}},
 		{"edit_over_budget", ccoreModesIncr, "edits_not_carried", func(t *testing.T, p *gts.Parser, tree *gts.Tree, src []byte) ([]byte, *gts.Tree) {
-			// A budget one byte above the pages the tree holds: the first page the edit
-			// claims is refused, the store of the core tree is poisoned, the edit does not
-			// reach it, and the reparse is a fresh parse by the core in a new store (counted
-			// as edits_not_carried, no route decline) that equals the present engine's.
+			// A second owner of the tree makes the edit copy its path. The budget is one byte
+			// above the pages the tree holds: the first page the edit claims is refused, the
+			// store of the core tree is poisoned, the edit does not reach it, and the reparse
+			// is a fresh parse by the core in a new store (counted as edits_not_carried, no
+			// route decline) that equals the present engine's.
+			t.Cleanup(tree.Copy().Release)
 			pages := CcoreTestEditBudget(tree, 1)
 			CcoreTestEditBudget(tree, int64(pages)+1)
 			out, e := ccoreInsert(src, 20, ' ')
 			tree.Edit(e)
 			if _, _, broken := CcoreTestLink(tree); !broken {
 				t.Fatal("an edit whose pages the budget refuses did not mark the link as broken")
+			}
+			return out, tree
+		}},
+		{"edit_in_place_over_budget", ccoreModesIncr, "", func(t *testing.T, p *gts.Parser, tree *gts.Tree, src []byte) ([]byte, *gts.Tree) {
+			// Nobody shares the tree, so the edit is made in place. It claims no page, and a
+			// tree that has used up its budget keeps its incremental reparses.
+			CcoreTestEditBudget(tree, 1)
+			out, e := ccoreInsert(src, 20, ' ')
+			tree.Edit(e)
+			if _, _, broken := CcoreTestLink(tree); broken {
+				t.Fatal("an edit in place was refused")
 			}
 			return out, tree
 		}},
@@ -4348,6 +4357,7 @@ func TestCcoreViewsRefusedEditForcesFresh(t *testing.T) {
 	if _, ok := CcoreTestViewHeaders(tree); !ok {
 		t.Fatal("parse did not return views")
 	}
+	defer tree.Copy().Release() // a second owner makes the edit copy its path, which takes pages
 	pages := CcoreTestEditBudget(tree, 1)
 	CcoreTestEditBudget(tree, int64(pages)+1)
 	next, edit := ccoreInsert(src, 3, ' ')
@@ -6205,8 +6215,6 @@ func TestCcoreServesLoggerObserver(t *testing.T) {
 	// Verify GOT_PARSE_PROGRESS=1 also stays on the core.
 	t.Run("GOT_PARSE_PROGRESS stays on core", func(t *testing.T) {
 		t.Setenv("GOT_PARSE_PROGRESS", "1")
-		ResetParseEnvConfigCacheForTests()
-		defer ResetParseEnvConfigCacheForTests()
 		q := ccoreRouteParser(lang)
 		CcoreTestReset()
 		t2, err := q.Parse(src)
@@ -8531,7 +8539,7 @@ func TestTreeCursorLazyNoHeaderAllocation(t *testing.T) {
 		t.Fatalf("lazy TreeCursor walk interned %d headers, want 1 (root only)", made)
 	}
 
-	// Calling CurrentNode() twice interns only the path to the current node and
+	// Calling CurrentNode() twice makes one node, and none of those above it, and
 	// returns the exact same pointer.
 	depth := cur.Depth()
 	n1 := cur.CurrentNode()
@@ -8539,8 +8547,8 @@ func TestTreeCursorLazyNoHeaderAllocation(t *testing.T) {
 	if n1 == nil || n1 != n2 {
 		t.Fatalf("CurrentNode pointer mismatch: %p vs %p", n1, n2)
 	}
-	if made, ok := CcoreTestViewHeaders(tree); !ok || made != int64(1+depth) {
-		t.Fatalf("headers after CurrentNode at depth %d = %d, want %d", depth, made, 1+depth)
+	if made, ok := CcoreTestViewHeaders(tree); !ok || made != 2 || depth < 2 {
+		t.Fatalf("headers after CurrentNode at depth %d = %d, want 2", depth, made)
 	}
 }
 

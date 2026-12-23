@@ -475,6 +475,94 @@ func TestCursorClearTreePreservesReturnedMatchCaptures(t *testing.T) {
 	}
 }
 
+func TestCursorExecClearsBackWalk(t *testing.T) {
+	lang := minimalTestLanguage()
+	q, err := Compile(lang, "(document (number) @n)")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	meta := make([]ccore.SymbolMeta, len(lang.SymbolMetadata))
+	for i, m := range lang.SymbolMetadata {
+		meta[i] = ccore.SymbolMeta{Visible: m.Visible, Named: m.Named}
+	}
+	dense := make([][]uint16, 4)
+	for i := range dense {
+		dense[i] = make([]uint16, len(lang.SymbolNames))
+	}
+	dense[1][1] = 1 // initial state on number -> shift 2
+	dense[1][6] = 3 // initial state goto document -> 3
+	dense[2][0] = 2 // state 2 on end -> reduce 1 -> document (6)
+	dense[3][0] = 3 // state 3 on end -> accept
+
+	tables := &ccore.Tables{
+		TokenCount:   lang.TokenCount,
+		StateCount:   4,
+		InitialState: 1,
+		DenseLimit:   4,
+		Dense:        dense,
+		Actions: []ccore.ActionEntry{
+			{},
+			{Reusable: true, Actions: []ccore.Action{{Type: ccore.ActionShift, State: 2}}},
+			{Reusable: true, Actions: []ccore.Action{{Type: ccore.ActionReduce, Symbol: 6, ChildCount: 1}}},
+			{Reusable: false, Actions: []ccore.Action{{Type: ccore.ActionAccept}}},
+		},
+		LexModes: []ccore.LexMode{{Index: 0}, {Index: 0}, {Index: 0}, {Index: 0}},
+		Meta:     meta,
+		Names:    lang.SymbolNames,
+		LexStates: []ccore.LexDFAState{
+			{Default: -1, EOF: -1, AcceptEOF: true, Trans: []ccore.LexTrans{{Lo: '0', Hi: '9', Next: 1}}},
+			{Default: -1, EOF: -1, AcceptToken: 1, Trans: []ccore.LexTrans{{Lo: '0', Hi: '9', Next: 1}}},
+		},
+	}
+	tables.Prepare()
+
+	p, perr := ccore.NewParser(ccore.Config{Tables: tables})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	tree1, stop := p.Parse([]byte("42"))
+	if stop != "" {
+		t.Fatalf("Parse tree1 stopped: %q", stop)
+	}
+	defer tree1.Release()
+	tree2, stop := p.Parse([]byte("7"))
+	if stop != "" {
+		t.Fatalf("Parse tree2 stopped: %q", stop)
+	}
+	defer tree2.Release()
+
+	nt := &ccore.NodeTables{SymbolCount: lang.SymbolCount, Base: tables}
+	rd1 := ccore.NewNodeReader(tree1.Reader(), nt)
+	rd2 := ccore.NewNodeReader(tree2.Reader(), nt)
+
+	cur := NewCursor()
+	cur.Exec(q, rd1, rd1.RootNode(tree1.Root()))
+	m1, ok := cur.NextMatch()
+	if !ok || len(m1.Captures) != 1 || m1.Captures[0].Node == 0 || m1.Captures[0].Node == Here {
+		t.Fatalf("tree1 NextMatch = (%+v, %v), want 1 kept non-Here capture", m1, ok)
+	}
+	_ = cur.At(m1.Captures[0].Node)
+	if !cur.tc.backOn || cur.tc.back.KeptCount() != 1 {
+		t.Fatalf("after At(tree1): backOn=%v kept=%d, want true and 1", cur.tc.backOn, cur.tc.back.KeptCount())
+	}
+
+	// Reusing the cursor without ClearTree must clear the back-walk so it cannot pin tree1.
+	cur.Exec(q, rd2, rd2.RootNode(tree2.Root()))
+	if cur.tc.backOn || cur.tc.back.KeptCount() != 0 || cur.tc.back.Goto(1) {
+		t.Fatalf("after Exec(tree2): backOn=%v kept=%d, back-walk still active on previous tree", cur.tc.backOn, cur.tc.back.KeptCount())
+	}
+
+	m2, ok := cur.NextMatch()
+	if !ok || len(m2.Captures) != 1 || m2.Captures[0].Node == 0 || m2.Captures[0].Node == Here {
+		t.Fatalf("tree2 NextMatch = (%+v, %v), want 1 kept non-Here capture", m2, ok)
+	}
+	walk := cur.At(m2.Captures[0].Node)
+	if walk.Level() != 1 || walk.Index() != 1 {
+		t.Fatalf("after At(tree2): level=%d index=%d, want 1 and 1", walk.Level(), walk.Index())
+	}
+}
+
 func TestSymbolForNameParityAndFirstMatch(t *testing.T) {
 	lang := &Language{
 		ABIVersion: 15,

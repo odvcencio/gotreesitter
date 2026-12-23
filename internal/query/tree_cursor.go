@@ -102,6 +102,8 @@ type ccoreTreeCursor struct {
 	public   []uint16 // C ts_language_public_symbol
 	rootMask uint32   // the supertypes of the start node, which has no hidden nodes above it
 	symbols  []ccore.Symbol
+	back     ccore.Walk // goes to nodes that walk has left: see Cursor.At
+	backOn   bool       // back is in this tree
 }
 
 var _ TreeCursor[NodeRef] = (*ccoreTreeCursor)(nil)
@@ -109,6 +111,10 @@ var _ TreeCursor[NodeRef] = (*ccoreTreeCursor)(nil)
 // reset is C ts_tree_cursor_init / ts_tree_cursor_reset (C/tree_cursor.c:168-186).
 func (tc *ccoreTreeCursor) reset(reader ccore.NodeReader, lang *Language, node ccore.Node) {
 	tc.walk.Reset(reader, node)
+	if tc.backOn {
+		tc.back.Clear(cursorMaxRetainedLevels, 0)
+		tc.backOn = false
+	}
 	tc.reader, tc.lang, tc.rootMask = reader, lang, node.Mask
 	tc.public = nil
 	if lang != nil {
@@ -203,7 +209,7 @@ func (tc *ccoreTreeCursor) CaptureParent() (n NodeRef, startByte, endByte uint32
 }
 
 func (tc *ccoreTreeCursor) Forget(live [][]NodeCapture) int {
-	tc.walk.MarkPath()
+	tc.walk.MarkNone()
 	for _, captures := range live {
 		for _, c := range captures {
 			tc.walk.Mark(uint32(c.Node))

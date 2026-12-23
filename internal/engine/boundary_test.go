@@ -43,10 +43,6 @@ func engLang(l *gts.Language) *engine.Language {
 	return engine.UnwrapHostLanguage(l)
 }
 
-func ResetParseEnvConfigCacheForTests() {
-	engine.ResetParseEnvConfigCacheForTests()
-}
-
 func SetParseMemoryBudgetFloorMBForTest(mb int) func() {
 	return engine.SetParseMemoryBudgetFloorMBForTest(mb)
 }
@@ -228,6 +224,13 @@ func CcoreTestViewCounters() (int64, int64, map[string]int64) {
 	return engine.CcoreTestViewCounters()
 }
 
+func CountMemoryEnvReadsForTest() (reads func() (budget, ceiling int64), restore func()) {
+	return engine.CountMemoryEnvReadsForTest()
+}
+
+func CcoreTestCountNodes(on bool) (restore func()) { return engine.CcoreTestCountNodes(on) }
+func CcoreTestNodeCounts() (made, refreshed int64) { return engine.CcoreTestNodeCounts() }
+
 func CcoreTestViewsEnabled() bool {
 	return engine.CcoreTestViewsEnabled()
 }
@@ -275,6 +278,13 @@ func CcoreTestViewTable(t *gts.Tree) (nodes int) {
 
 func CcoreTestNodeValues(t *gts.Tree) (compared int, diff string) {
 	return engine.CcoreTestNodeValues(engTree(t))
+}
+
+func CcoreTestNodeBlocks(t *gts.Tree) (first []*gts.Node) {
+	for _, n := range engine.CcoreTestNodeBlocks(engTree(t)) {
+		first = append(first, (*gts.Node)(unsafe.Pointer(n)))
+	}
+	return first
 }
 
 func CcoreTestEager(t *gts.Tree) *gts.Tree {

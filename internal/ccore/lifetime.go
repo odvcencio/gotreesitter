@@ -45,19 +45,24 @@ package ccore
 //     reaches zero); the lease is released; afterParse (this file) then applies
 //     what arrived meanwhile. When other trees are alive the exit also drains
 //     once under the lease, before the handles are cleared.
-//  6. Edit: Tree.Edit (tree.go) copies the records on the edit path into the edit
-//     allocator's pages, queues the retains of what the new records share and the
-//     release of the old root. A running Edit holds one count in the cell count
-//     and marks its cell as editing. A Release of that tree meanwhile sets the
-//     released flag and counts the cell down but queues nothing; the Edit, at its
-//     commit, queues the release of the old root and, when the tree was released,
-//     of its own new root too, and lowers its count (ending the store if it
-//     reaches zero); if a Release ran meanwhile it also drains once. If the Edit
-//     panics before it allocates, it clears the mark, queues the deferred
-//     release of the old root and lowers its count. If it fails after its first
-//     allocation and before its commit has published the new root and queued the
-//     operations (the commit sets "committed" last, under a deferred unlock), the
-//     store is poisoned as well, because the records it made are not tracked.
+//  6. Edit: Tree.Edit (tree.go) writes the edit into the records of the tree when
+//     it can (Tree.EditInPlace): the lease is free, the counts are exact, because
+//     the edit drains the queue first (step 10), and no record on the edit path has
+//     a second owner. The edit is one section of the short mutex under the lease.
+//     It changes no owner, and nothing in it can fail once it has begun to write.
+//     Otherwise the edit copies. It takes no lease: it copies the records on the
+//     edit path into the edit allocator's pages, queues the retains of what the new
+//     records share and the release of the old root. A running copying edit holds
+//     one count in the cell count and marks its cell as editing. A Release of that
+//     tree meanwhile sets the released flag and counts the cell down but queues
+//     nothing; the edit, at its commit, queues the release of the old root and, when
+//     the tree was released, of its own new root too, and lowers its count (ending
+//     the store if it reaches zero); if a Release ran meanwhile it also drains once.
+//     If the edit panics before it allocates, it clears the mark, queues the
+//     deferred release of the old root and lowers its count. If it fails after its
+//     first allocation and before its commit has published the new root and queued
+//     the operations (the commit sets "committed" last, under a deferred unlock),
+//     the store is poisoned as well, because the records it made are not tracked.
 //  7. Copy: Tree.Copy (tree.go) creates and counts a new cell for the same root
 //     (one more count in the cell count) and queues one retain of the root.
 //  8. Drain attempt: tryDrain and drainRound (this file) take the lease without
@@ -322,44 +327,4 @@ func (c *storeCore) afterParseLed(led *Ledger) {
 	if c.more() {
 		c.tryDrainLed(led)
 	}
-}
-
-// retainEdited queues a retain for every child of a record the edit created
-// that the edit did not create itself (lifetime.go, step 6).
-func (s *Store) retainEdited(created []Handle, gen uint64, ops []op) []op {
-	if len(created) <= 32 {
-		for _, h := range created {
-			for _, k := range s.children(h) {
-				if k == 0 || k&1 != 0 {
-					continue
-				}
-				found := false
-				for _, c := range created {
-					if c == k {
-						found = true
-						break
-					}
-				}
-				if !found {
-					ops = append(ops, op{kind: opRetain, h: k, gen: gen})
-				}
-			}
-		}
-		return ops
-	}
-	made := make(map[Handle]struct{}, len(created))
-	for _, h := range created {
-		made[h] = struct{}{}
-	}
-	for _, h := range created {
-		for _, k := range s.children(h) {
-			if k == 0 || k&1 != 0 {
-				continue
-			}
-			if _, ok := made[k]; !ok {
-				ops = append(ops, op{kind: opRetain, h: k, gen: gen})
-			}
-		}
-	}
-	return ops
 }

@@ -2236,7 +2236,8 @@ func TestCcoreSparseRebindRefusedEdit(t *testing.T) {
 	held := tree.RootNode().Child(0)
 	last := held.Child(held.ChildCount() - 1)
 	startBefore, endBefore := last.StartByte(), last.EndByte()
-	CcoreTestEditBudget(tree, 1) // any claim of the edit is over the budget
+	defer tree.Copy().Release()  // a second owner makes the edit copy its path
+	CcoreTestEditBudget(tree, 1) // any claim of that edit is over the budget
 	_, _, before := CcoreTestViewCounters()
 	out, edit := ccoreInsert(src, 3, ' ')
 	tree.Edit(edit)
