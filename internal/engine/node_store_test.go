@@ -394,31 +394,27 @@ func TestLongListsInOneWalk(t *testing.T) {
 			return len(root.Children()), root.ChildCount()
 		},
 	} {
-		// best is the shortest of five times for a loop through each of so many copies. One copy
-		// is too short to time: on Windows the clock can stand still for half a millisecond.
-		best := func(tree *gts.Tree, walks int) time.Duration {
+		best := func(tree *gts.Tree) time.Duration {
 			least := time.Duration(1 << 62)
 			for try := 0; try < 5; try++ {
-				copies := make([]*gts.Tree, walks)
-				for i := range copies {
-					copies[i] = tree.Copy()
-				}
+				cp := tree.Copy()
 				start := time.Now()
-				for _, cp := range copies {
-					if n, want := loop(cp.RootNode()); n != want {
-						t.Fatalf("%s: %d children, want %d", name, n, want)
-					}
+				n, want := loop(cp.RootNode())
+				if d := time.Since(start); d < least {
+					least = d
 				}
-				least = min(least, time.Since(start))
-				for _, cp := range copies {
-					cp.Release()
+				if n != want {
+					t.Fatalf("%s: %d children, want %d", name, n, want)
 				}
+				cp.Release()
 			}
 			return least
 		}
-		// As many children in both cases: as long, or 16 times as long if each call starts anew.
-		if a, b := best(small, 80), best(large, 5); b > 4*a {
-			t.Errorf("%s: %v for 80 lists of 500 opened arrays and %v for 5 of 8,000", name, a, b)
+		// 16 times the length: 16 times as long, or 256 times if each call starts anew. The
+		// long list then takes about a second. Less than 0.1 s says nothing: on Windows the
+		// clock can stand still for some milliseconds.
+		if a, b := best(small), best(large); b > 64*a && b > 100*time.Millisecond {
+			t.Errorf("%s: %v for 500 opened arrays and %v for 8,000", name, a, b)
 		}
 	}
 }
