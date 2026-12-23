@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -317,12 +318,7 @@ func query(this js.Value, args []js.Value) interface{} {
 	}
 	defer tree.Release()
 
-	matches, truncated := executeQueryJSON(q, tree, loaded.language, maxQueryMatches)
-
-	return ok(map[string]interface{}{
-		"matches":   queryMatchesForJS(matches),
-		"truncated": truncated,
-	})
+	return toJS(newQueryResult(executeQueryJSON(q, tree, loaded.language, maxQueryMatches)))
 }
 
 func highlight(this js.Value, args []js.Value) interface{} {
@@ -345,15 +341,11 @@ func highlight(this js.Value, args []js.Value) interface{} {
 	if hlErr != nil {
 		return err(hlErr.Error())
 	}
-	jsRanges := make([]interface{}, len(ranges))
+	result := jsonHighlightResult{OK: true, Ranges: make([]jsonByteRange, len(ranges))}
 	for i, r := range ranges {
-		jsRanges[i] = map[string]interface{}{
-			"startByte": r.StartByte,
-			"endByte":   r.EndByte,
-			"capture":   r.Capture,
-		}
+		result.Ranges[i] = jsonByteRange{r.StartByte, r.EndByte, r.Capture}
 	}
-	return ok(map[string]interface{}{"ranges": jsRanges})
+	return toJS(result)
 }
 
 func openDocument(this js.Value, args []js.Value) interface{} {
@@ -396,7 +388,7 @@ func openDocument(this js.Value, args []js.Value) interface{} {
 		previous.release()
 	}
 	documents[documentID] = document
-	return document.analysis(false, nil)
+	return toJS(document.analysis(false, nil))
 }
 
 func updateDocument(this js.Value, args []js.Value) interface{} {
@@ -424,7 +416,7 @@ func updateDocument(this js.Value, args []js.Value) interface{} {
 		delete(documents, documentID)
 		return err("update failed and the document was closed")
 	}
-	return document.analysis(true, &edit)
+	return toJS(document.analysis(true, &jsonEdit{edit.StartCodeUnit, edit.OldEndCodeUnit, edit.NewEndCodeUnit}))
 }
 
 func closeDocument(this js.Value, args []js.Value) interface{} {
@@ -466,77 +458,7 @@ func queryDocument(this js.Value, args []js.Value) interface{} {
 		}
 		return jsObject(res)
 	}
-	matches, truncated := executeQueryJSON(q, document.tree, document.runtime.language, maxQueryMatches)
-	return ok(map[string]interface{}{
-		"matches":   queryMatchesForJS(matches),
-		"truncated": truncated,
-	})
-}
-
-func (document *runtimeDocument) analysis(incremental bool, edit *gotreesitter.UTF16Edit) interface{} {
-	root := document.tree.RootNode()
-	result := map[string]interface{}{
-		"revision":    document.revision,
-		"incremental": incremental,
-		"hasError":    root != nil && root.HasError(),
-		"highlights":  []interface{}{},
-		"tags":        []interface{}{},
-	}
-	if document.runtime.highlighter != nil {
-		result["highlights"] = highlightRanges(document.runtime.highlighter.HighlightTreeUTF16(document.tree))
-	}
-	if document.runtime.tagger != nil {
-		result["tags"] = tagRanges(document.runtime.tagger.TagTreeUTF16(document.tree))
-	}
-	if edit != nil {
-		result["edit"] = map[string]interface{}{
-			"start16":  edit.StartCodeUnit,
-			"oldEnd16": edit.OldEndCodeUnit,
-			"newEnd16": edit.NewEndCodeUnit,
-		}
-	}
-	return ok(result)
-}
-
-func highlightRanges(ranges []gotreesitter.UTF16HighlightRange) []interface{} {
-	result := make([]interface{}, 0, len(ranges))
-	for _, highlight := range ranges {
-		result = append(result, map[string]interface{}{
-			"start16":      highlight.StartCodeUnit,
-			"end16":        highlight.EndCodeUnit,
-			"startPoint":   jsPoint(highlight.StartPoint),
-			"endPoint":     jsPoint(highlight.EndPoint),
-			"capture":      highlight.Capture,
-			"patternIndex": highlight.PatternIndex,
-		})
-	}
-	return result
-}
-
-func tagRanges(tags []gotreesitter.UTF16Tag) []interface{} {
-	result := make([]interface{}, 0, len(tags))
-	for _, tag := range tags {
-		result = append(result, map[string]interface{}{
-			"kind":      tag.Kind,
-			"name":      tag.Name,
-			"range":     jsRange(tag.Range),
-			"nameRange": jsRange(tag.NameRange),
-		})
-	}
-	return result
-}
-
-func jsRange(sourceRange gotreesitter.UTF16Range) map[string]interface{} {
-	return map[string]interface{}{
-		"start16":    sourceRange.StartCodeUnit,
-		"end16":      sourceRange.EndCodeUnit,
-		"startPoint": jsPoint(sourceRange.StartPoint),
-		"endPoint":   jsPoint(sourceRange.EndPoint),
-	}
-}
-
-func jsPoint(point gotreesitter.Point) map[string]interface{} {
-	return map[string]interface{}{"row": point.Row, "column": point.Column}
+	return toJS(newQueryResult(executeQueryJSON(q, document.tree, document.runtime.language, maxQueryMatches)))
 }
 
 func ok(extra map[string]interface{}) interface{} {
@@ -548,50 +470,22 @@ func err(msg string) interface{} {
 	return jsObject(map[string]interface{}{"ok": false, "error": msg})
 }
 
-// TinyGo's syscall/js.ValueOf intentionally accepts only primitive Go values.
-// Build compound values explicitly so the same runtime works under TinyGo and
-// the standard Go js/wasm target.
+// jsObject sets each field through syscall/js. TinyGo's js.ValueOf takes only numbers,
+// strings, booleans and JavaScript values.
 func jsObject(fields map[string]interface{}) js.Value {
 	object := js.Global().Get("Object").New()
 	for key, value := range fields {
-		object.Set(key, jsValue(value))
+		object.Set(key, value)
 	}
 	return object
 }
 
-func jsArray(values []interface{}) js.Value {
-	array := js.Global().Get("Array").New(len(values))
-	for index, value := range values {
-		array.SetIndex(index, jsValue(value))
+// toJS converts a result that can hold thousands of entries. It crosses as one JSON string,
+// because every property that Go sets is a call into JavaScript.
+func toJS(result interface{}) js.Value {
+	text, marshalErr := json.Marshal(result)
+	if marshalErr != nil {
+		panic(marshalErr) // results hold only numbers, strings, booleans and lists of them
 	}
-	return array
-}
-
-func jsValue(value interface{}) interface{} {
-	switch typed := value.(type) {
-	case map[string]interface{}:
-		return jsObject(typed)
-	case []interface{}:
-		return jsArray(typed)
-	case uint:
-		return float64(typed)
-	case uint8:
-		return float64(typed)
-	case uint16:
-		return float64(typed)
-	case uint32:
-		return float64(typed)
-	case uint64:
-		return float64(typed)
-	case int8:
-		return int(typed)
-	case int16:
-		return int(typed)
-	case int32:
-		return int(typed)
-	case int64:
-		return float64(typed)
-	default:
-		return value
-	}
+	return js.Global().Get("JSON").Call("parse", string(text))
 }
