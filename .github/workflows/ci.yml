@@ -2044,7 +2044,7 @@ jobs:
           wasm_exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec"
           [ -x "$wasm_exec" ] || wasm_exec="$(go env GOROOT)/misc/wasm/go_js_wasm_exec"
           go test -exec "$wasm_exec" ./wasm/grammargen/... ./wasm/runtime/... ./wasm/internal/highlightfallback/... -count=1 -v -timeout=6m 2>&1 | tee "$RUNNER_TEMP/wasm-tests.log"
-          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/wasm-tests.log" TestGeneratedParseAcceptsYAMLAcceptedPrefix TestGeneratedParseRejectsStoppedTree
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/wasm-tests.log" TestGeneratedParseAcceptsYAMLAcceptedPrefix TestGeneratedParseRejectsStoppedTree TestResultsInJavaScript
 
       - name: npm bundle smoke test
         if: matrix.goos == 'js'

@@ -28,7 +28,9 @@ func TestResultsInJavaScript(t *testing.T) {
 	data := js.Global().Get("Uint8Array").New(len(blob))
 	js.CopyBytesToJS(data, blob)
 	const (
-		names    = `(identifier) @variable (interpreted_string_literal) @string`
+		// One pattern for both captures: the ranges of a highlighter do not keep the
+		// index of their pattern, so this test must not depend on it.
+		names    = `[(identifier) @variable (interpreted_string_literal) @string]`
 		function = `(function_declaration name: (identifier) @name) @definition.function`
 		source   = "package p\n\nfunc é() { f(\"😀\") }\n"
 		edited   = "package p\n\nfunc é() { fé(\"😀\") }\n"
