@@ -10,6 +10,10 @@ dependency: the parser, lexer, query engine, incremental reparsing, arena
 allocator, external scanners, and tree cursor are all implemented in Go. The
 grammar blob is the only input.
 
+A full parse takes less time than with the C runtime: 0.58 times as long in the
+median of 2,228 real files in 206 languages, and 1.40 times as long in the slowest
+one. [How this was measured](docs/benchmarks.md#speed-against-plain-c).
+
 Docs site: <https://gotreesitter.m31labs.dev>. Try it in the browser:
 <https://gotreesitter.m31labs.dev/playground>.
 
