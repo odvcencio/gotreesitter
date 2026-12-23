@@ -746,9 +746,13 @@ Code inside a document gets the colors of its own language if the program import
 
 | Document | Colored inside |
 | --- | --- |
-| Markdown | Code fences that name a language |
+| Markdown | Code fences that name a language, inline formatting, tables, inline HTML, and YAML/TOML frontmatter |
 | HTML, Angular, Blade | `<script>` and `<style>` |
 | Astro, Svelte, Vue | `<script>`, `<style>`, and the TypeScript expressions of the template; in Astro also the code between the `---` lines |
+| Dockerfile | `RUN` and `CMD` shell lines, and `RUN` heredocs |
+| Earthfile | `RUN` shell commands |
+| justfile | Recipe bodies (using `#!` interpreter or Bash) |
+| YAML | `run`, `script`, `before_script`, and `after_script` shell values |
 
 The language comes from the fence, or from the `lang` or `type` attribute of the element. It can be a language name (`kotlin`), an alias (`c++`), or a file extension (`kt`). Code in a language without a grammar stays plain. Builds with the `grammar_subset` tag and the standalone grammar packages do not do this by themselves. To add it there, or to change what a language does, call `RegisterHighlighterInjection`.
 
