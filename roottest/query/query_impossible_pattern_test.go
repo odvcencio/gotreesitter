@@ -153,7 +153,7 @@ func TestQueryStrictPatternValidationRejectsHistoricalDeadPatterns(t *testing.T)
 
 // currentCleanPattern is one of the exact single patterns that replaced a
 // historicalDeadPatterns row in grammars/tags_query_infer.go's override
-// tables -- i.e. what actually ships today for that exact relationship.
+// tables. Today's queries name the field as well.
 type currentCleanPattern struct {
 	lang    string
 	pattern string
@@ -186,8 +186,7 @@ var currentCleanPatterns = []currentCleanPattern{
 }
 
 // TestValidateQueryPatternsPassesCurrentCleanPatterns asserts the exact
-// patterns that replaced a historically dead one -- what ships today --
-// report no issues, whether or not the offending sibling relationship
+// patterns that replaced a historically dead one report no issues, whether or not the offending sibling relationship
 // (identifier vs type_identifier, field_identifier vs nested
 // field_expression) exists elsewhere in the same grammar.
 func TestValidateQueryPatternsPassesCurrentCleanPatterns(t *testing.T) {

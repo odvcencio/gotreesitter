@@ -4,7 +4,8 @@
   "purpose": "three nesting levels: module function, class, method, class inside a method",
   "query_definition_kinds": [
     "class",
-    "function"
+    "function",
+    "type"
   ],
   "report": {
     "Symbols": 8,

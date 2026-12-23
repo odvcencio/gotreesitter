@@ -25,7 +25,7 @@ type tagsResolver struct {
 
 // loadTagsResolver parses explicit TagsQuery fields from
 // grammars/registry_builtin_gen.go and the override/pattern tables from
-// grammars/tags_query_infer.go without importing package grammars.
+// grammars/tags_query_infer.go and tags_query_core.go without importing package grammars.
 func loadTagsResolver() (*tagsResolver, error) {
 	explicit, err := parseBuiltinTagsEntries("grammars/registry_builtin_gen.go")
 	if err != nil {
@@ -38,7 +38,11 @@ func loadTagsResolver() (*tagsResolver, error) {
 		return nil, err
 	}
 
-	overrides, patterns, err := parseTagsInferTables("grammars/tags_query_infer.go")
+	consts, err := parseStringConsts("grammars/tags_query_core.go")
+	if err != nil {
+		return nil, err
+	}
+	overrides, patterns, err := parseTagsInferTables("grammars/tags_query_infer.go", consts)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -137,14 +141,14 @@ func parseBuiltinTagsEntries(path string) (map[string]string, error) {
 			}
 			switch key.Name {
 			case "Name":
-				val, err := evalStringExpr(kv.Value)
+				val, err := stringConsts(nil).eval(kv.Value)
 				if err != nil {
 					parseErr = fmt.Errorf("%s: Name: %w", fs.Position(kv.Pos()), err)
 					return false
 				}
 				name = val
 			case "TagsQuery":
-				val, err := evalStringExpr(kv.Value)
+				val, err := stringConsts(nil).eval(kv.Value)
 				if err != nil {
 					parseErr = fmt.Errorf("%s: %s.TagsQuery: %w", fs.Position(kv.Pos()), name, err)
 					return false
@@ -163,7 +167,7 @@ func parseBuiltinTagsEntries(path string) (map[string]string, error) {
 	return out, nil
 }
 
-func parseTagsInferTables(path string) (map[string]string, []rawTagsPattern, error) {
+func parseTagsInferTables(path string, consts stringConsts) (map[string]string, []rawTagsPattern, error) {
 	src, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, err
@@ -198,11 +202,11 @@ func parseTagsInferTables(path string) (map[string]string, []rawTagsPattern, err
 					if !ok {
 						continue
 					}
-					k, err := evalStringExpr(kv.Key)
+					k, err := consts.eval(kv.Key)
 					if err != nil {
 						return nil, nil, fmt.Errorf("%s: inferredTagsQueryOverrides key: %w", fs.Position(kv.Pos()), err)
 					}
-					v, err := evalStringExpr(kv.Value)
+					v, err := consts.eval(kv.Value)
 					if err != nil {
 						return nil, nil, fmt.Errorf("%s: inferredTagsQueryOverrides[%q]: %w", fs.Position(kv.Pos()), k, err)
 					}
@@ -226,13 +230,13 @@ func parseTagsInferTables(path string) (map[string]string, []rawTagsPattern, err
 						}
 						switch key.Name {
 						case "Query":
-							q, err := evalStringExpr(kv.Value)
+							q, err := consts.eval(kv.Value)
 							if err != nil {
 								return nil, nil, fmt.Errorf("%s: Query: %w", fs.Position(kv.Pos()), err)
 							}
 							p.query = q
 						case "Symbols":
-							syms, err := evalStringSliceExpr(kv.Value)
+							syms, err := consts.evalSlice(kv.Value)
 							if err != nil {
 								return nil, nil, fmt.Errorf("%s: Symbols: %w", fs.Position(kv.Pos()), err)
 							}
@@ -250,8 +254,53 @@ func parseTagsInferTables(path string) (map[string]string, []rawTagsPattern, err
 	return overrides, patterns, nil
 }
 
-func evalStringExpr(expr ast.Expr) (string, error) {
+// stringConsts holds string constants by name.
+type stringConsts map[string]string
+
+// parseStringConsts reads the string constants of a file; a missing file has none.
+func parseStringConsts(path string) (stringConsts, error) {
+	src, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), path, src, 0)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	consts := stringConsts{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			vs := spec.(*ast.ValueSpec)
+			for i, name := range vs.Names {
+				if i >= len(vs.Values) {
+					break
+				}
+				value, err := consts.eval(vs.Values[i])
+				if err != nil {
+					return nil, fmt.Errorf("%s: %s: %w", path, name.Name, err)
+				}
+				consts[name.Name] = value
+			}
+		}
+	}
+	return consts, nil
+}
+
+func (c stringConsts) eval(expr ast.Expr) (string, error) {
 	switch e := expr.(type) {
+	case *ast.Ident:
+		value, ok := c[e.Name]
+		if !ok {
+			return "", fmt.Errorf("unknown string constant %s", e.Name)
+		}
+		return value, nil
 	case *ast.BasicLit:
 		if e.Kind != token.STRING {
 			return "", fmt.Errorf("expected string literal, got %v", e.Kind)
@@ -261,11 +310,11 @@ func evalStringExpr(expr ast.Expr) (string, error) {
 		if e.Op != token.ADD {
 			return "", fmt.Errorf("unsupported binary op %v", e.Op)
 		}
-		left, err := evalStringExpr(e.X)
+		left, err := c.eval(e.X)
 		if err != nil {
 			return "", err
 		}
-		right, err := evalStringExpr(e.Y)
+		right, err := c.eval(e.Y)
 		if err != nil {
 			return "", err
 		}
@@ -279,11 +328,11 @@ func evalStringExpr(expr ast.Expr) (string, error) {
 		if !ok || pkg.Name != "strings" || sel.Sel.Name != "Join" {
 			return "", fmt.Errorf("unsupported call %v.%s", sel.X, sel.Sel.Name)
 		}
-		elems, err := evalStringSliceExpr(e.Args[0])
+		elems, err := c.evalSlice(e.Args[0])
 		if err != nil {
 			return "", err
 		}
-		sep, err := evalStringExpr(e.Args[1])
+		sep, err := c.eval(e.Args[1])
 		if err != nil {
 			return "", err
 		}
@@ -293,14 +342,14 @@ func evalStringExpr(expr ast.Expr) (string, error) {
 	}
 }
 
-func evalStringSliceExpr(expr ast.Expr) ([]string, error) {
+func (c stringConsts) evalSlice(expr ast.Expr) ([]string, error) {
 	comp, ok := expr.(*ast.CompositeLit)
 	if !ok {
 		return nil, fmt.Errorf("expected slice composite literal, got %T", expr)
 	}
 	out := make([]string, 0, len(comp.Elts))
 	for _, elt := range comp.Elts {
-		s, err := evalStringExpr(elt)
+		s, err := c.eval(elt)
 		if err != nil {
 			return nil, err
 		}

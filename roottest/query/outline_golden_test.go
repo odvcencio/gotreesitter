@@ -136,37 +136,17 @@ var outlineGoldenFixtures = []outlineGoldenFixture{
 	{
 		Language: "c",
 		File:     "c/registry.c",
-		// This golden pins a FLEET-WIDE defect in the shared inferred tags
-		// data, not a C quirk and not an extractor bug.
-		//
-		// The pattern
-		// "(struct_specifier (type_identifier) @name) @definition.type"
-		// matches a struct USE, such as the parameter type
-		// "struct Registry *registry", exactly as it matches a struct
-		// definition. Across the real corpus this makes 1179 of the 2400
-		// symbols emitted for C struct USES: 49 percent of the C outline is
-		// noise, so the signal-to-noise ratio is close to one to one.
-		//
-		// The same struct_specifier pattern reaches SEVEN languages:
-		// arduino, c, cpp, cuda, glsl, hlsl, and objc. Its class_specifier
-		// sibling reaches four more. A stage-5 data edit must therefore be
-		// scoped to the pattern, not to one language.
-		//
-		// The C++ golden looks clean only by accident: its
-		// "int total(const Registry &registry)" omits the "class" keyword,
-		// so the parameter type is not a class_specifier there. Do not read
-		// that golden as evidence the pattern is safe.
-		Purpose: "struct, typedef, and function definitions; pins the fleet-wide struct_specifier over-capture that makes 49 percent of the C outline struct uses (spec risk R1)",
+		Purpose:  "struct, typedef, enum, and function definitions; the struct in a parameter type is a use and no symbol",
 	},
 	{
 		Language: "cpp",
 		File:     "cpp/registry.cpp",
-		Purpose:  "class with member function definitions nested inside it; clean of the struct_specifier over-capture only because the parameter type omits the class keyword",
+		Purpose:  "namespace, struct, class with methods nested inside it, function",
 	},
 	{
 		Language: "c_sharp",
 		File:     "csharp/Service.cs",
-		Purpose:  "real-data name conflict: the shared inference binds @name to both the return type and the method name, so the group drops and OmittedNameConflict fires instead of publishing the return type",
+		Purpose:  "namespace, interface, class, constructor, enum; a method whose return type is a name of its own",
 	},
 	{
 		Language: "go",

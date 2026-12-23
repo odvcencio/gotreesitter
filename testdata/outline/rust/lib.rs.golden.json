@@ -4,6 +4,8 @@
   "purpose": "struct, enum refinement by enum_item, trait, function nested in a function",
   "query_definition_kinds": [
     "function",
+    "macro",
+    "module",
     "type"
   ],
   "report": {

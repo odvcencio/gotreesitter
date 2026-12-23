@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.Mojo }
 // TagsQuery returns the tree-sitter tags query for mojo.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(function_definition (identifier) @name) @definition.function\n(call (identifier) @name) @reference.call\n(call (attribute (identifier) @name)) @reference.call"
+const tagsQuery = "\n(function_definition name: (identifier) @name) @definition.function\n(call function: (identifier) @name) @reference.call\n(call function: (attribute attribute: (identifier) @name)) @reference.call\n\n(struct_definition name: (identifier) @name) @definition.struct\n(trait_definition name: (identifier) @name) @definition.interface\n(type_alias_statement . (type (identifier) @name)) @definition.type"
