@@ -61,6 +61,7 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/d8replay"
 )
@@ -759,6 +760,21 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 		}
 	}
 
+	// The first session goes C's way, through the whole text at each step, so that all its
+	// hidden records are compared with C's. The second one is what the parser ships.
+	steps, splits, allocs := 0, 0, 0.0
+	for _, wholeText := range []bool{true, false} {
+		n, split, a := v1InvariantSession(t, languageName, lang, source, wholeText)
+		steps, splits, allocs = steps+n, splits+split, max(allocs, a)
+	}
+	t.Logf("language=%s fixture=%s sample_bytes=%d session_steps=%d no_edit_allocs=%g d8_verified_splits=%d", languageName, fixture, len(source), steps, allocs, splits)
+}
+
+// v1InvariantSession runs one edit session. It returns the number of its steps, how many of
+// them pinned C has confirmed, and the allocations of a reparse without an edit.
+func v1InvariantSession(t *testing.T, languageName string, lang *gts.Language, source []byte, wholeText bool) (int, int, float64) {
+	t.Helper()
+	defer bind.ShortcutOff(bind.ShortcutOff(wholeText))
 	parser := gts.NewParser(lang)
 	tree, err := parser.Parse(source)
 	if err != nil {
@@ -839,6 +855,9 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 				Incremental: d8replay.GoTree(incremental, incrementalDigest.SHA256),
 			})
 		}
+		if wholeText && bind.Local(incremental) {
+			t.Fatalf("step %d was a local reparse", stepIndex+1)
+		}
 		if previous != incremental {
 			previous.Release()
 		}
@@ -852,7 +871,7 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 			t.Fatalf("D8 error splits require pinned C replay (run scripts/run_v1_invariant_sessions.sh): %v", err)
 		}
 	}
-	t.Logf("language=%s fixture=%s sample_bytes=%d session_steps=%d no_edit_allocs=%g d8_verified_splits=%d", languageName, fixture, len(source), len(replay.Steps), allocs, len(replay.Checks))
+	return len(replay.Steps), len(replay.Checks), allocs
 }
 
 func v1InvariantAllowD8ErrorSplit(lang *gts.Language, oldErr bool, incremental, fresh *gts.Tree, sourceLen int) bool {

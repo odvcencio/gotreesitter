@@ -37,6 +37,8 @@ type Adapter struct {
 	// ShortcutOff sends every reparse through the whole text, as in C, and returns the
 	// previous setting. Test programs use it to compare counters with C.
 	ShortcutOff func(bool) bool
+	// Local reports whether a local reparse had a part in a public tree (ccore.Tree.Local).
+	Local func(tree any) bool
 	// ViewCounters reports trees and conversions since startup, and nodes made since the
 	// first call: call it before and after what you count.
 	ViewCounters func() (int64, int64, map[string]int64)
@@ -111,6 +113,13 @@ func ShortcutOff(off bool) bool {
 		return false
 	}
 	return a.ShortcutOff(off)
+}
+
+// Local reports whether a local reparse had a part in a public tree. Its hidden nodes need
+// not be those of C then.
+func Local(tree any) bool {
+	a, err := registered()
+	return err == nil && a.Local != nil && a.Local(tree)
 }
 
 // ViewCounters reports lazy-tree counters when the adapter provides them.

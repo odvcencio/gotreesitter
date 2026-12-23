@@ -491,7 +491,8 @@ func TestLengthNeutralScannerNonterminalFallback(t *testing.T) {
 	defer ct.Close()
 	assertLockedCTreeExact(t, "nonterminal fallback incremental", next, lang, ct)
 	assertLockedCTreeExact(t, "nonterminal fallback fresh", fresh, lang, ct)
-	if profile.TokensConsumed == 0 || profile.NewNodesAllocated == 0 || profile.ReusedBytes >= uint64(len(source)-len("alpha beta gamma")) {
+	// All the text around the string's content can be reused, and nothing of the content.
+	if profile.TokensConsumed == 0 || profile.NewNodesAllocated == 0 || profile.ReusedBytes > uint64(len(source)-len("alpha beta gamma")) {
 		t.Fatalf("nonterminal reused as a terminal: %+v", profile)
 	}
 }

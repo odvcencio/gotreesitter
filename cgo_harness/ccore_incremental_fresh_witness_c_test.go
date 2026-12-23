@@ -14,7 +14,12 @@ package cgoharness
 // incremental result must equal C's), or when whether incremental equals
 // fresh differs between Go and C. An incremental parse that differs from a
 // fresh parse is pinned C's behaviour for these inputs, and the test pins
-// that Go does the same. The parse/edit idioms follow ccore_route_edits_c_test.go
+// that Go does the same when it goes through the whole text as C does.
+//
+// The parser as shipped tries a local reparse first. That one must do what the
+// design asks for text without an error: give the tree of a fresh parse. So the
+// second run fails when Go's incremental tree differs from its fresh tree. The
+// parse/edit idioms follow ccore_route_edits_c_test.go
 // (ccoreChainProbe and TestCcoreRouteOverlayPaddingEditsMatchC).
 //
 // Witness A (make): base makeBase below, one insertion of ")" at byte 37
@@ -38,6 +43,7 @@ import (
 
 	g "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind/bindtest"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -336,6 +342,22 @@ func TestCcoreIncrementalFreshWitnessMatchesC(t *testing.T) {
 		},
 	}
 
+	for _, wholeText := range []bool{true, false} {
+		name := "as shipped"
+		if wholeText {
+			name = "whole text"
+		}
+		t.Run(name, func(t *testing.T) {
+			defer bind.ShortcutOff(bind.ShortcutOff(wholeText))
+			ccoreIncFreshCheck(t, witnesses, wholeText)
+		})
+	}
+}
+
+// ccoreIncFreshCheck runs the witnesses and compares their trees. likeC tells whether Go's
+// incremental tree must be that of C, right or wrong, or that of a fresh parse.
+func ccoreIncFreshCheck(t *testing.T, witnesses []ccoreIncFreshWitnessSpec, likeC bool) {
+	t.Helper()
 	type outcome struct {
 		results []ccoreIncFreshResult
 		err     error
@@ -354,6 +376,9 @@ func TestCcoreIncrementalFreshWitnessMatchesC(t *testing.T) {
 		results = out.results
 	case <-time.After(60 * time.Second):
 		t.Fatalf("%s: exceeded 60s deadline", t.Name())
+	}
+	if len(results) != len(witnesses) {
+		t.Fatalf("%d results for %d witnesses", len(results), len(witnesses))
 	}
 
 	for _, r := range results {
@@ -378,7 +403,9 @@ func TestCcoreIncrementalFreshWitnessMatchesC(t *testing.T) {
 		t.Logf("%s: go incremental == c incremental: %t", r.name, goIncEqCInc)
 		if !goIncEqCInc {
 			t.Logf("%s: go incremental == c incremental first differing node: %s", r.name, goIncEqCIncDiff)
-			t.Errorf("%s: go incremental == c incremental is false: %s", r.name, goIncEqCIncDiff)
+			if likeC {
+				t.Errorf("%s: go incremental == c incremental is false: %s", r.name, goIncEqCIncDiff)
+			}
 		}
 
 		goFreshEqCFresh, goFreshEqCFreshDiff := ccoreIncFreshCompare(r.goFresh, r.cFresh)
@@ -388,7 +415,10 @@ func TestCcoreIncrementalFreshWitnessMatchesC(t *testing.T) {
 			t.Errorf("%s: go fresh == c fresh is false: %s", r.name, goFreshEqCFreshDiff)
 		}
 
-		if goEqFresh != cEqFresh {
+		switch {
+		case !likeC && !goEqFresh:
+			t.Errorf("%s: go incremental == go fresh is false: %s", r.name, goEqFreshDiff)
+		case likeC && goEqFresh != cEqFresh:
 			t.Errorf("%s: (go incremental == go fresh) is %t but (c incremental == c fresh) is %t", r.name, goEqFresh, cEqFresh)
 		}
 	}

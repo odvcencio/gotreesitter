@@ -143,8 +143,16 @@ func BindAdapter(unwrapTree func(any) *Tree) bind.Adapter {
 		RootOnlyFields: func(lang any) []string {
 			return ccoreBindRootOnlyFields(UnwrapHostLanguage(lang))
 		},
-		ViewsOn:      ccoreSetViewsOn,
-		ShortcutOff:  ccoreTestShortcutOff.Swap,
+		ViewsOn:     ccoreSetViewsOn,
+		ShortcutOff: ccoreTestShortcutOff.Swap,
+		Local: func(tree any) bool {
+			t := unwrapTree(tree)
+			if t == nil {
+				return false
+			}
+			o := t.ccoreOwnerOf()
+			return o != nil && o.ct != nil && !o.ct.Released() && o.ct.Local()
+		},
 		ViewCounters: ccoreViewCounters,
 	}
 }

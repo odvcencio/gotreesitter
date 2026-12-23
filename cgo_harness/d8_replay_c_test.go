@@ -86,9 +86,20 @@ func TestD8ReplayMatchesPinnedC(t *testing.T) {
 		t.Fatal("accepted a different fresh tree")
 	}
 	request.Checks[0].Fresh = snapshot(fresh)
+	if request.Checks[0].Incremental.Local {
+		t.Fatal("an edit that breaks the code went by a local reparse")
+	}
 	request.Checks[0].Incremental.Hash++
 	if err := replayD8Request(request); err == nil {
 		t.Fatal("accepted different incremental records")
+	}
+	request.Checks[0].Incremental.Local = true
+	if err := replayD8Request(request); err != nil {
+		t.Fatalf("compared the records of a local reparse: %v", err)
+	}
+	request.Checks[0].Incremental.Digest = "wrong"
+	if err := replayD8Request(request); err == nil {
+		t.Fatal("accepted a different visible tree after a local reparse")
 	}
 }
 
@@ -163,7 +174,7 @@ func compareD8Trees(check d8replay.Check, oldError bool, incremental, fresh *sit
 		if err != nil {
 			return fmt.Errorf("step %d %s: %w", check.Step, comparison.label, err)
 		}
-		if got != comparison.want {
+		if !got.Matches(comparison.want) {
 			return fmt.Errorf("step %d %s differs from pinned C: C=%+v Go=%+v", check.Step, comparison.label, got, comparison.want)
 		}
 	}
