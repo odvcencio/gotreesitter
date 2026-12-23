@@ -306,21 +306,23 @@ func (l *Lexer) Advance(skip bool) {
 	isBOM := l.pos == 0 && r == byteOrderMarkRune
 	l.pos += size
 	l.readLookahead()
+	pt := l.point
 	if r == '\n' {
-		l.point.Row++
-		l.point.Column = 0
+		pt.Row++
+		pt.Column = 0
 		l.columnData = 0
 		l.columnDataValid = true
 	} else {
 		if l.columnDataValid && !isBOM {
 			l.columnData++
 		}
-		l.point.Column += uint32(size)
+		pt.Column += uint32(size)
 	}
+	l.point = pt
 
 	if skip {
 		l.startPos = l.pos
-		l.startPoint = l.point
+		l.startPoint = pt
 		// Note: endPos/endPoint are NOT updated here. In C tree-sitter,
 		// ts_lexer_advance(skip=true) only moves token_start_position, not
 		// token_end_position. MarkEnd() is the sole way to advance endPos.
@@ -472,7 +474,12 @@ func (l *Lexer) AdvanceLineContent(skip bool) (int, int, rune) {
 
 // MarkEnd marks the current scanner position as the token end.
 func (l *Lexer) MarkEnd() {
-	l.endPos, l.endPoint = l.pos, l.point
+	// Many scanners call this after every character. The order of the copies keeps the compiler from
+	// reading l.point with one load of eight bytes. Advance has just written it as two halves, and a
+	// load that needs both has to wait until they are in the cache.
+	l.endPoint.Column = l.point.Column
+	l.endPos = l.pos
+	l.endPoint.Row = l.point.Row
 	if l.rangeCursor != nil {
 		l.endPos, l.endPoint = l.tokenEnd()
 	}
