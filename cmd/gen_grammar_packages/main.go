@@ -180,9 +180,19 @@ func generate(check bool) error {
 	if len(blobs) == 0 {
 		return fmt.Errorf("no grammar blobs found; run from the repository root")
 	}
-	highlightQueries, err := loadHighlightQueries()
+	queries, err := loadHighlightQueries()
 	if err != nil {
 		return err
+	}
+	if len(queries) > 0 {
+		source, err := queries.source()
+		if err != nil {
+			return err
+		}
+		outputs[highlightQueryDir+"/queries_gen.go"] = source
+		if outputs["grammars/highlight_inherits_gen.go"], err = inheritsSource(); err != nil {
+			return err
+		}
 	}
 	tagsRes, err := loadTagsResolver()
 	if err != nil {
@@ -197,7 +207,7 @@ func generate(check bool) error {
 		if err != nil {
 			return err
 		}
-		accessor := strings.ToUpper(name[:1]) + name[1:]
+		accessor := accessorName(name)
 		setup := ""
 		if fn := supports[name]; fn != "" {
 			setup = "grammarruntime." + fn + "()\n"
@@ -213,9 +223,21 @@ func %s() []byte { return append([]byte(nil), blob%s...) }
 		if token.Lookup(pkg).IsKeyword() {
 			pkg += "lang"
 		}
-		highlightDecl := fmt.Sprintf("// HighlightQuery returns the tree-sitter highlight query for %s, or \"\" if none is bundled.\nfunc HighlightQuery() string { return \"\" }\n", name)
-		if q := highlightQueries[name]; q != "" {
-			highlightDecl = fmt.Sprintf("// HighlightQuery returns the tree-sitter highlight query for %s.\nfunc HighlightQuery() string { return highlightQuery }\n\nconst highlightQuery = %s\n", name, strconv.Quote(q))
+		highlight, err := queries.compose(name)
+		if err != nil {
+			return err
+		}
+		doc := "."
+		if highlight.text == "" {
+			doc = ", or \"\" if none is bundled."
+		}
+		highlightDecl := fmt.Sprintf("// HighlightQuery returns the tree-sitter highlight query for %s%s\nfunc HighlightQuery() string { return %s }\n", name, doc, highlight.expr)
+		imports := ""
+		if strings.Contains(highlight.expr, "highlightqueries.") {
+			imports += "\"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries\"\n"
+		}
+		if strings.Contains(highlight.expr, "highlightquery.") {
+			imports += "\"github.com/odvcencio/gotreesitter/internal/highlightquery\"\n"
 		}
 		tagsQ, err := tagsRes.resolve(name, data)
 		if err != nil {
@@ -233,7 +255,7 @@ import (
 "github.com/odvcencio/gotreesitter"
 grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
 grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
-)
+%s)
 // BlobSHA256 identifies the packaged grammar artifact.
 const BlobSHA256 = "%x"
 func init() {
@@ -242,7 +264,7 @@ func init() {
 // Language returns the cached grammar with its scanner and certified runtime profile.
 func Language() *gotreesitter.Language { return grammarruntime.Language(%q) }
 %s
-%s`, name, marker, pkg, name, pkg, sha256.Sum256(data), setup, name, accessor, name+".bin", highlightDecl, tagsDecl)
+%s`, name, marker, pkg, name, pkg, imports, sha256.Sum256(data), setup, name, accessor, name+".bin", highlightDecl, tagsDecl)
 		for path, source := range map[string]string{
 			"grammars/grammar_blobs/" + name + ".go": blob,
 			"grammars/" + name + "/" + name + ".go":  wrapper,

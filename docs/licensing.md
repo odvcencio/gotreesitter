@@ -20,7 +20,7 @@ URL, the pinned commit, the confirmed SPDX license identifier, the copyright
 holder (where one is stated), the license file URL, and the confirmation
 method.
 
-[licenses/highlight_queries.json](../licenses/highlight_queries.json) is the matching audit for the highlight queries in `grammars/highlight_queries/` that were copied from upstream repositories.
+[licenses/highlight_queries.json](../licenses/highlight_queries.json) is the matching audit for the highlight queries in `grammars/internal/highlightqueries/` that were copied from upstream repositories.
 Queries written for this repository are listed there under `own`. They need no notice.
 
 [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES) is generated from those audits.
@@ -203,7 +203,8 @@ With the tag set:
   and `grammar_subset` blob sources leave the four out as well.
 - The text of their highlight queries is not in the binary. The registry
   entries of the four grammars sit behind the constant
-  `copyleftGrammarsIncluded`, so the compiler drops them.
+  `copyleftGrammarsIncluded`, so the compiler drops them, and the linker drops
+  the queries that only they use.
 - In package `grammargen`, the Go DSL sources of disassembly
   (`disassembly_grammar.go`, `disassembly_tablebuild.go`) and jq
   (`jq_grammar.go`) are excluded by the tag, and `cmd/grammargen` does not

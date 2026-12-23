@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "v",
 		Extensions:     []string{".v", ".vsh"},
 		Language:       VLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(function_declaration (identifier) @function)\n",
+		HighlightQuery: highlightqueries.V,
 	})
 }

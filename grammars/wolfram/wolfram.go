@@ -7,6 +7,7 @@ package wolfram
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -22,9 +23,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("wolfram.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for wolfram.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "; Source: this repository.\n\n(symbol) @variable\n\n(call\n  .\n  (symbol) @function.call)\n\n; The names of the system start with a capital letter or \"$\".\n(call\n  .\n  (symbol) @function.builtin\n  (#match? @function.builtin \"^[$A-Z]\"))\n\n((symbol) @constant.builtin\n  (#any-of? @constant.builtin\n    \"All\" \"Automatic\" \"Catalan\" \"ComplexInfinity\" \"Degree\" \"E\" \"EulerGamma\" \"False\" \"GoldenRatio\" \"I\" \"Indeterminate\"\n    \"Infinity\" \"Khinchin\" \"None\" \"Null\" \"Pi\" \"True\"))\n\n(call\n  .\n  (symbol) @keyword\n  (#any-of? @keyword\n    \"Block\" \"Break\" \"Catch\" \"Continue\" \"Do\" \"For\" \"Function\" \"If\" \"Module\" \"Return\" \"Switch\" \"Table\" \"Throw\" \"Which\"\n    \"While\" \"With\"))\n\n[\n  (integer)\n  (real)\n] @number\n\n(string) @string\n\n(comment) @comment\n\n[\n  \"!\"\n  \"!!\"\n  \"!=\"\n  \"&\"\n  \"&&\"\n  \"'\"\n  \"*\"\n  \"**\"\n  \"*=\"\n  \"+\"\n  \"++\"\n  \"+=\"\n  \"-\"\n  \"--\"\n  \"-=\"\n  \"->\"\n  \".\"\n  \"..\"\n  \"...\"\n  \"/\"\n  \"/*\"\n  \"/.\"\n  \"//\"\n  \"//.\"\n  \"//=\"\n  \"//@\"\n  \"/;\"\n  \"/=\"\n  \"/@\"\n  \":=\"\n  \":>\"\n  \"<\"\n  \"<->\"\n  \"<=\"\n  \"<>\"\n  \"<|\"\n  \"=\"\n  \"=!=\"\n  \"==\"\n  \"===\"\n  \">\"\n  \">=\"\n  \"@\"\n  \"@*\"\n  \"@@\"\n  \"@@@\"\n  \"?\"\n  \"^\"\n  \"^:=\"\n  \"^=\"\n  \"|\"\n  \"|->\"\n  \"|>\"\n  \"||\"\n  \"~~\"\n] @operator\n\n[\n  \"(\"\n  \")\"\n  \"[\"\n  \"]\"\n  \"{\"\n  \"}\"\n] @punctuation.bracket\n\n[\n  \",\"\n  \";\"\n] @punctuation.delimiter\n"
+func HighlightQuery() string { return highlightqueries.Wolfram }
 
 // TagsQuery returns the tree-sitter tags query for wolfram, or "" if none is available.
 func TagsQuery() string { return "" }

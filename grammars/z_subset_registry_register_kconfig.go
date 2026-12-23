@@ -2,11 +2,13 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "kconfig",
 		Language:       KconfigLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "[\n  \"source\"\n  \"osource\"\n  \"rsource\"\n  \"orsource\"\n] @include\n\n[\n  \"mainmenu\"\n  \"config\"\n  \"configdefault\"\n  \"menuconfig\"\n  \"choice\"\n  \"endchoice\"\n  \"comment\"\n  \"menu\"\n  \"endmenu\"\n  \"prompt\"\n  \"default\"\n  \"range\"\n  \"help\"\n  (optional)\n  (modules)\n] @keyword\n\n[\n  \"if\"\n  \"endif\"\n  \"depends on\"\n  \"select\"\n  \"imply\"\n  \"visible if\"\n] @conditional\n\n[\n  \"def_bool\"\n  \"def_tristate\"\n] @keyword.function\n\n[\n  \"||\"\n  \"&&\"\n  \"=\"\n  \"!=\"\n  \"<\"\n  \">\"\n  \"<=\"\n  \">=\"\n  \"!\"\n] @operator\n\n[\n  \"bool\"\n  \"tristate\"\n  \"int\"\n  \"hex\"\n  \"string\"\n] @type.builtin\n\n[ \"(\" \")\" ] @punctuation.bracket\n\n(macro_variable [\"$(\" \")\"] @punctuation.special)\n\n(symbol) @variable\n\n[\n  (string)\n  (macro_content)\n  (text)\n] @string\n\n(config name: (name (symbol) @constant))\n(configdefault name: (name (symbol) @constant))\n(menuconfig name: (name (symbol) @constant))\n(choice name: (name (symbol) @constant))\n\n((symbol) @constant\n  (#lua-match? @constant \"[A-Z0-9]+\"))\n\n(mainmenu name: (string) @text.title)\n(comment_entry name: (string) @text.title)\n(menu name: (string) @text.title)\n\n(source (string) @text.uri @string.special)\n\n(comment) @comment\n\n(ERROR) @error\n",
+		HighlightQuery: highlightqueries.Kconfig,
 	})
 }

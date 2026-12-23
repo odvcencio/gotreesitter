@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "apex",
 		Extensions:     []string{".cls", ".trigger"},
 		Language:       ApexLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(modifier) @keyword\n(class_declaration (identifier) @type)\n(method_declaration (identifier) @function)\n",
+		HighlightQuery: highlightqueries.Apex,
 	})
 }

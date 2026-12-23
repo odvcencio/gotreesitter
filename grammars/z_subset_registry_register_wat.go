@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "wat",
 		Extensions:     []string{".wat", ".wast"},
 		Language:       WatLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(identifier) @variable\n(op_nullary) @function\n",
+		HighlightQuery: highlightqueries.Wat,
 	})
 }

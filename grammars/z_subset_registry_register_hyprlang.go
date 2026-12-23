@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "hyprlang",
 		Extensions:     []string{".conf"},
 		Language:       HyprlangLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(comment) @comment @spell\n\n[\n  \"source\"\n  \"exec-once\"\n  \"execr-once\"\n  \"exec\"\n  \"execr\"\n  \"exec-shutdown\"\n] @keyword\n\n(keyword\n  (name) @keyword)\n\n(assignment\n  (name) @property)\n\n(section\n  (name) @module)\n\n(window_rule\n  (name) @function.call)\n\n(section\n  device: (device_name) @type)\n\n(variable) @variable\n\n\"$\" @punctuation.special\n\n(boolean) @boolean\n\n(mod) @constant\n\n[\n  \"rgb\"\n  \"rgba\"\n] @function.builtin\n\n[\n  (number)\n  (legacy_hex)\n  (angle)\n  (hex)\n  (display)\n  (position)\n] @number\n\n\"deg\" @type\n\n[\n  \",\"\n  \";\"\n] @punctuation.delimiter\n\n[\n  \"(\"\n  \")\"\n  \"{\"\n  \"}\"\n  \"[\"\n  \"]\"\n] @punctuation.bracket\n\n[\n  \"=\"\n  \"-\"\n  \"+\"\n] @operator\n",
+		HighlightQuery: highlightqueries.Hyprlang,
 	})
 }

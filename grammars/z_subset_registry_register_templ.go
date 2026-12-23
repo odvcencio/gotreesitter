@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "templ",
 		Extensions:     []string{".templ"},
 		Language:       TemplLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "; inherits: go\n(component_declaration\n  name: (component_identifier) @function)\n\n[\n  (tag_start)\n  (tag_end)\n  (self_closing_tag)\n  (style_tag_start)\n  (style_tag_end)\n  (self_closing_style_tag)\n] @tag\n\n(attribute\n  name: (attribute_name) @tag.attribute)\n\n(attribute\n  value: (quoted_attribute_value) @string)\n\n[\n  (element_text)\n  (style_element_text)\n] @string.special\n\n(css_identifier) @function\n\n(css_property\n  name: (css_property_name) @property)\n\n(css_property\n  value: (css_property_value) @string)\n\n[\n  (expression)\n  (dynamic_class_attribute_value)\n] @function.method\n\n(component_import\n  name: (component_identifier) @function)\n\n(component_render) @function.call\n\n(element_comment) @comment @spell\n\n\"@\" @operator\n\n[\n  \"templ\"\n  \"css\"\n  \"script\"\n] @keyword\n",
+		HighlightQuery: highlightqueries.Templ,
 	})
 }

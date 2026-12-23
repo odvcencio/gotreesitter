@@ -7,6 +7,7 @@ package hack
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -22,9 +23,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("hack.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for hack.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(comment) @comment\n\n(string) @string\n(heredoc) @string\n(prefixed_string) @string\n\n[\n  \"class\"\n  \"interface\"\n  \"trait\"\n  \"public\"\n  \"protected\"\n  \"private\"\n  \"static\"\n  \"async\"\n  \"function\"\n  \"return\"\n  \"if\"\n  \"else\"\n  \"elseif\"\n  \"while\"\n  \"for\"\n  \"foreach\"\n  \"break\"\n  \"continue\"\n  \"type\"\n  \"new\"\n  \"throw\"\n] @keyword\n\n(type_specifier) @type\n"
+func HighlightQuery() string { return highlightqueries.Hack }
 
 // TagsQuery returns the tree-sitter tags query for hack.
 func TagsQuery() string { return tagsQuery }

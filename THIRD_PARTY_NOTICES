@@ -11,7 +11,7 @@ upstream tree-sitter grammar repositories gotreesitter vendors grammar tables
 and, for a small number of grammars, hand-ported external scanner logic from,
 together with each repository's confirmed license, at the exact commit pinned
 in grammars/languages.lock. It also lists the upstream repositories that the
-highlight queries in grammars/highlight_queries/ were copied from.
+highlight queries in grammars/internal/highlightqueries/ were copied from.
 
 Summary
 -------
@@ -145,7 +145,7 @@ The tree-sitter-pkl binary includes libraries that may be distributed under a di
 Imported highlight queries
 --------------------------
 
-gotreesitter embeds the highlight queries in grammars/highlight_queries/*.scm.
+gotreesitter embeds the highlight queries in grammars/internal/highlightqueries/*.scm.
 They were copied from the repositories below, each at the exact commit named,
 under the license that repository states at that commit. Each file opens with a
 header comment that names its source file, commit and license and says what

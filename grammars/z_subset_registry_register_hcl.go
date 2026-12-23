@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "hcl",
 		Extensions:     []string{".hcl", ".tf", ".tfvars"},
 		Language:       HclLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "; highlights.scm\n[\n  \"!\"\n  \"\\*\"\n  \"/\"\n  \"%\"\n  \"\\+\"\n  \"-\"\n  \">\"\n  \">=\"\n  \"<\"\n  \"<=\"\n  \"==\"\n  \"!=\"\n  \"&&\"\n  \"||\"\n] @operator\n\n[\n  \"{\"\n  \"}\"\n  \"[\"\n  \"]\"\n  \"(\"\n  \")\"\n] @punctuation.bracket\n\n[\n  \".\"\n  \".*\"\n  \",\"\n  \"[*]\"\n] @punctuation.delimiter\n\n[\n  (ellipsis)\n  \"\\?\"\n  \"=>\"\n] @punctuation.special\n\n[\n  \":\"\n  \"=\"\n] @none\n\n[\n  \"for\"\n  \"endfor\"\n  \"in\"\n] @keyword.repeat\n\n[\n  \"if\"\n  \"else\"\n  \"endif\"\n] @keyword.conditional\n\n[\n  (quoted_template_start) ; \"\n  (quoted_template_end) ; \"\n  (template_literal) ; non-interpolation/directive content\n] @string\n\n[\n  (heredoc_identifier) ; END\n  (heredoc_start) ; << or <<-\n] @punctuation.delimiter\n\n[\n  (template_interpolation_start) ; ${\n  (template_interpolation_end) ; }\n  (template_directive_start) ; %{\n  (template_directive_end) ; }\n  (strip_marker) ; ~\n] @punctuation.special\n\n(numeric_lit) @number\n\n(bool_lit) @boolean\n\n(null_lit) @constant\n\n(comment) @comment @spell\n\n(identifier) @variable\n\n(body\n  (block\n    (identifier) @keyword))\n\n(body\n  (block\n    (body\n      (block\n        (identifier) @type))))\n\n(function_call\n  (identifier) @function)\n\n(attribute\n  (identifier) @variable.member)\n\n; { key: val }\n;\n; highlight identifier keys as though they were block attributes\n(object_elem\n  key: (expression\n    (variable_expr\n      (identifier) @variable.member)))\n\n; var.foo, data.bar\n;\n; first element in get_attr is a variable.builtin or a reference to a variable.builtin\n(expression\n  (variable_expr\n    (identifier) @variable.builtin)\n  (get_attr\n    (identifier) @variable.member))\n",
+		HighlightQuery: highlightqueries.Hcl,
 	})
 }

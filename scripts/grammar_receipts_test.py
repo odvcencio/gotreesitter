@@ -37,6 +37,23 @@ class ReceiptPlanningTest(unittest.TestCase):
                 self.assertEqual(output["count"], "207")
                 self.assertEqual(len({entry["grammar"] for entry in matrix}), 207)
 
+    def test_pull_request_covers_the_grammars_of_the_changed_files(self):
+        for path, grammar in (
+            ("grammars/grammar_blobs/c_sharp.bin", "c_sharp"),
+            ("grammars/runtime/yaml_scanner.go", "yaml"),
+            ("grammars/crystal/crystal.go", "crystal"),
+            ("grammars/internal/highlightqueries/crystal.scm", "crystal"),
+            ("grammars/internal/highlightqueries/upstream/c_sharp.scm", "c_sharp"),
+        ):
+            with self.subTest(path=path), tempfile.TemporaryDirectory() as tmp:
+                changed = Path(tmp) / "files.json"
+                changed.write_text(json.dumps([{"filename": path}]))
+                result = run_script("plan_grammar_receipts.py", "--event", "pull_request", "--pr-files", str(changed))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = dict(line.split("=", 1) for line in result.stdout.splitlines())
+                self.assertEqual(output["mode"], "pr-changed")
+                self.assertEqual(json.loads(output["matrix"])["include"], [{"grammar": grammar}])
+
 
 class ReceiptCoverageTest(unittest.TestCase):
     def test_summary_requires_exactly_the_planned_receipts(self):

@@ -7,6 +7,7 @@ package ninja
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("ninja.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for ninja.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "[\n  \"default\"\n  \"pool\"\n  \"rule\"\n  \"build\"\n] @keyword\n\n[\n  \"include\"\n  \"subninja\"\n] @include\n\n[\n  \":\"\n] @punctuation.delimiter\n\n[\n  \"=\"\n  \"|\"\n  \"||\"\n  \"|@\"\n] @operator\n\n[\n  \"$\"\n  \"{\"\n  \"}\"\n] @punctuation.special\n\n;;\n;; Names\n;; =====\n(pool      name: (identifier) @type)\n(rule      name: (identifier) @function)\n(let       name: (identifier) @constant)\n(expansion       (identifier) @constant)\n(build     rule: (identifier) @function)\n\n;;\n;; Paths and Text\n;; ==============\n(path) @string.special\n(text) @string\n\n;;\n;; Builtins\n;; ========\n(pool  name: (identifier) @type.builtin\n                (#any-of? @type.builtin \"console\"))\n(build rule: (identifier) @function.builtin\n                (#any-of? @function.builtin \"phony\" \"dyndep\"))\n\n;; Top level bindings\n;; ------------------\n(manifest\n  (let name: ((identifier) @constant.builtin\n                 (#any-of? @constant.builtin \"builddir\"\n                                             \"ninja_required_version\"))))\n\n;; Rules bindings\n;; -----------------\n(rule\n  (body\n    (let name: (identifier)  @constant.builtin\n               (#not-any-of? @constant.builtin \"command\"\n                                               \"depfile\"\n                                               \"deps\"\n                                               \"msvc_deps_prefix\"\n                                               \"description\"\n                                               \"dyndep\"\n                                               \"generator\"\n                                               \"in\"\n                                               \"in_newline\"\n                                               \"out\"\n                                               \"restat\"\n                                               \"rspfile\"\n                                               \"rspfile_content\"\n                                               \"pool\"))))\n\n;;\n;; Expansion\n;; ---------\n(expansion\n  (identifier) @constant.macro\n     (#any-of? @constant.macro \"in\" \"out\"))\n\n;;\n;; Escape sequences\n;; ================\n(quote) @string.escape\n\n;;\n;; Others\n;; ======\n[\n (split)\n (comment)\n] @comment\n"
+func HighlightQuery() string { return highlightqueries.Ninja }
 
 // TagsQuery returns the tree-sitter tags query for ninja, or "" if none is available.
 func TagsQuery() string { return "" }

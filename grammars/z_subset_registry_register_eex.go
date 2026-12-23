@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "eex",
 		Extensions:     []string{".eex"},
 		Language:       EexLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "; wrapping in (directive .. ) prevents us from highlighting '%>' in a comment as a keyword\n(directive [\"<%\" \"<%=\" \"<%%\" \"<%%=\" \"%>\"] @keyword)\n\n(comment) @comment\n",
+		HighlightQuery: highlightqueries.Eex,
 	})
 }

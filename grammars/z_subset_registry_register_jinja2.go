@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "jinja2",
 		Extensions:     []string{".j2", ".jinja2", ".jinja"},
 		Language:       Jinja2Language,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(jinja_expression) @keyword\n",
+		HighlightQuery: highlightqueries.Jinja2,
 	})
 }

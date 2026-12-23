@@ -7,6 +7,7 @@ package embedded_template
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("embedded_template.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for embedded_template.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(comment_directive) @comment\n\n[\n  \"<%#\"\n  \"<%\"\n  \"<%=\"\n  \"<%_\"\n  \"<%-\"\n  \"%>\"\n  \"-%>\"\n  \"_%>\"\n] @keyword\n"
+func HighlightQuery() string { return highlightqueries.Embedded_template }
 
 // TagsQuery returns the tree-sitter tags query for embedded_template, or "" if none is available.
 func TagsQuery() string { return "" }

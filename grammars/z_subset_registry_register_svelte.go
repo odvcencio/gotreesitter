@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "svelte",
 		Extensions:     []string{".svelte"},
 		Language:       SvelteLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "; inherits: html\n\n(raw_text) @none\n\n[\n  \"as\"\n  \"key\"\n  \"html\"\n  \"snippet\"\n  \"render\"\n] @keyword\n\n\"const\" @type.qualifier\n\n[\n  \"if\"\n  \"else\"\n  \"then\"\n] @keyword.conditional\n\n\"each\" @keyword.repeat\n\n[\n  \"await\"\n  \"then\"\n] @keyword.coroutine\n\n\"catch\" @keyword.exception\n\n\"debug\" @keyword.debug\n\n[\n  \"{\"\n  \"}\"\n] @punctuation.bracket\n\n[\n  \"#\"\n  \":\"\n  \"/\"\n  \"@\"\n] @tag.delimiter\n",
+		HighlightQuery: highlightqueries.Svelte,
 	})
 }

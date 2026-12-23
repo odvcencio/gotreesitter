@@ -43,7 +43,8 @@ def grammar_for_file(path: str, ordered_names):
         return None
     if len(parts) >= 3 and parts[1] != "grammar_blobs" and parts[1] in ordered_names:
         return parts[1]
-    base = parts[-1] if parts[1] in ("grammar_blobs", "runtime", "highlight_queries", "patches") else parts[1]
+    by_file_name = parts[1] in ("grammar_blobs", "runtime", "patches") or parts[1:3] == ["internal", "highlightqueries"]
+    base = parts[-1] if by_file_name else parts[1]
     for name in ordered_names:  # longest first, so c_sharp wins over c
         if base.startswith(name + "_") or base.startswith(name + "."):
             return name

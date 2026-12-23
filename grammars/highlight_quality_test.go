@@ -1,11 +1,13 @@
 package grammars
 
 import (
-	"sort"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/highlightquery"
 )
 
 // highlightColorFloor is the fewest distinct color captures that a composed
@@ -84,12 +86,12 @@ func TestHighlightQueryColorFloor(t *testing.T) {
 // child's own text. Angular once looked inherited and was not.
 func TestHighlightInheritanceEdgesResolve(t *testing.T) {
 	for _, entry := range AllLanguages() {
-		for _, parent := range highlightInheritsFromQuery(entry.rawHighlightQuery) {
+		for _, parent := range highlightquery.InheritsFromQuery(entry.rawHighlightQuery) {
 			parentEntry := DetectLanguageByName(parent)
 			if parentEntry == nil || strings.TrimSpace(parentEntry.HighlightQuery) == "" {
 				continue
 			}
-			want := dropQueryPatterns(parentEntry.HighlightQuery, highlightInheritDropNodes[entry.Name])
+			want := highlightquery.DropQueryPatterns(parentEntry.HighlightQuery, highlightInheritDropNodes[entry.Name])
 			if !strings.Contains(entry.HighlightQuery, want) {
 				t.Errorf("%s inherits %s, but the composed query lacks the %s query", entry.Name, parent, parent)
 			}
@@ -115,7 +117,7 @@ func TestHighlightCompositionFixes(t *testing.T) {
 	if strings.Contains(cuda.HighlightQuery, "module_name") || strings.Contains(cuda.HighlightQuery, `"import"`) {
 		t.Error("cuda must drop the C++ module syntax its grammar lacks")
 	}
-	if want := dropQueryPatterns(cpp.HighlightQuery, highlightInheritDropNodes["cuda"]); !strings.HasPrefix(cuda.HighlightQuery, want) {
+	if want := highlightquery.DropQueryPatterns(cpp.HighlightQuery, highlightInheritDropNodes["cuda"]); !strings.HasPrefix(cuda.HighlightQuery, want) {
 		t.Error("cuda must compose the rest of the cpp query ahead of its own")
 	}
 	if glsl := get("glsl"); glsl.HighlightQuery != glsl.rawHighlightQuery {
@@ -123,94 +125,36 @@ func TestHighlightCompositionFixes(t *testing.T) {
 	}
 }
 
-func TestHighlightInheritsFromQuery(t *testing.T) {
-	cases := []struct {
-		name  string
-		query string
-		want  string
-	}{
-		{"first line", "; inherits: html\n\n(a) @b", "html"},
-		{"leading blank lines", "\n\n; inherits: c\n(a) @b", "c"},
-		{"list with optional parent", ";; inherits: (html_tags),ecma\n", "html_tags,ecma"},
-		{"spaces in list", "; inherits: c, cpp\n", "c,cpp"},
-		{"mid-file is ignored", "(a) @b\n; inherits: c\n", ""},
-		{"other comment first", "; header\n; inherits: c\n", ""},
-		{"no directive", "(a) @b\n", ""},
-		{"empty", "", ""},
-	}
-	for _, tc := range cases {
-		got := strings.Join(highlightInheritsFromQuery(tc.query), ",")
-		if got != tc.want {
-			t.Errorf("%s: parents = %q, want %q", tc.name, got, tc.want)
+// TestRegistryEntriesUseTheirQueryFile compares the query of each registered
+// language with the file of its name in internal/highlightqueries. Two lists name
+// those files, registry_builtin_gen.go and the grammar_subset files.
+func TestRegistryEntriesUseTheirQueryFile(t *testing.T) {
+	compared := 0
+	for _, pattern := range []string{"*.scm", "upstream/*.scm"} {
+		paths, err := filepath.Glob(filepath.Join("internal", "highlightqueries", filepath.FromSlash(pattern)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range paths {
+			name := strings.TrimSuffix(filepath.Base(path), ".scm")
+			entry := DetectLanguageByName(name)
+			if entry == nil {
+				if len(AllLanguages()) >= 150 && languageEnabled(name) {
+					t.Errorf("%s names a language that is not registered", path)
+				}
+				continue // left out by grammar_subset or gotreesitter_no_copyleft
+			}
+			want, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if entry.rawHighlightQuery != string(want) {
+				t.Errorf("the registered query of %s is not %s", name, path)
+			}
+			compared++
 		}
 	}
-}
-
-func TestDropQueryPatterns(t *testing.T) {
-	query := strings.Join([]string{
-		"; keep this comment",
-		"(identifier) @variable",
-		"(module_name",
-		"  (identifier) @module)",
-		"",
-		`"module_name_keyword" @keyword`,
-		"[",
-		`  "a" ; ) in a comment`,
-		`  (module_name) ; trailing`,
-		"] @drop",
-		"(call function: (identifier) @function)",
-		`((identifier) @constant (#match? @constant "^[A-Z)]"))`,
-		"(type) @type",
-		"[",
-		`  "import"`,
-		`  "keep"`,
-		"] @keyword",
-	}, "\n")
-	got := dropQueryPatterns(query, []string{"module_name", `"import"`})
-	for _, want := range []string{"; keep this comment", "(identifier) @variable", `"module_name_keyword" @keyword`,
-		"(call function: (identifier) @function)", `"^[A-Z)]"`, "(type) @type", `"keep"`} {
-		if !strings.Contains(got, want) {
-			t.Errorf("dropQueryPatterns removed %q:\n%s", want, got)
-		}
-	}
-	for _, gone := range []string{"@module", "@drop", `"import"`} {
-		if strings.Contains(got, gone) {
-			t.Errorf("dropQueryPatterns kept %q:\n%s", gone, got)
-		}
-	}
-	if same := dropQueryPatterns(query, nil); same != query {
-		t.Error("dropQueryPatterns with no nodes must return the query unchanged")
-	}
-}
-
-// TestHighlightQueryFilesAreRegistered keeps embedded query files from going
-// stale: each file must name a registered language, unless the build leaves
-// that language out (grammar_subset, gotreesitter_no_copyleft).
-func TestHighlightQueryFilesAreRegistered(t *testing.T) {
-	files, err := highlightQueryFiles.ReadDir("highlight_queries")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var names []string
-	for _, f := range files {
-		names = append(names, strings.TrimSuffix(f.Name(), ".scm"))
-	}
-	sort.Strings(names)
-	if len(AllLanguages()) < 150 {
-		t.Skip("grammar_subset build")
-	}
-	for _, name := range names {
-		if !languageEnabled(name) {
-			continue // for example jq under gotreesitter_no_copyleft
-		}
-		entry := DetectLanguageByName(name)
-		if entry == nil {
-			t.Errorf("highlight_queries/%s.scm names a language that is not registered", name)
-			continue
-		}
-		data, _ := highlightQueryFiles.ReadFile("highlight_queries/" + name + ".scm")
-		if !strings.Contains(entry.rawHighlightQuery, strings.TrimSpace(string(data))) {
-			t.Errorf("%s: registered raw query is not the embedded file", name)
-		}
+	if compared == 0 {
+		t.Fatal("compared no query")
 	}
 }

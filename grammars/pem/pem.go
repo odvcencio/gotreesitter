@@ -7,6 +7,7 @@ package pem
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("pem.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for pem.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "[ \"BEGIN\" \"END\" ] @keyword\n\n(dashes) @punctuation.delimiter\n\n(label) @type\n\n(data) @markup\n\n(comment) @comment\n"
+func HighlightQuery() string { return highlightqueries.Pem }
 
 // TagsQuery returns the tree-sitter tags query for pem, or "" if none is available.
 func TagsQuery() string { return "" }

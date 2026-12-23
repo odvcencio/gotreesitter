@@ -2,11 +2,13 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "todotxt",
 		Language:       TodotxtLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(done_task) @comment\n(task (priority) @keyword)\n(task (date) @comment)\n(task (kv) @comment)\n(task (project) @string)\n(task (context) @type)\n",
+		HighlightQuery: highlightqueries.Todotxt,
 	})
 }

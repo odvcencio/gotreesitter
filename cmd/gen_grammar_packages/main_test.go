@@ -14,7 +14,7 @@ import (
 
 func TestGeneratedPackagesAndCompatibility(t *testing.T) {
 	changeTestDirectory(t, t.TempDir())
-	for _, dir := range []string{"grammars/runtime", "grammars/grammar_blobs"} {
+	for _, dir := range []string{"grammars/runtime", "grammars/grammar_blobs", highlightQueryDir + "/upstream"} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -27,9 +27,10 @@ func TestGeneratedPackagesAndCompatibility(t *testing.T) {
 	}
 	write("grammars/grammar_blobs/go.bin", "grammar fixture")
 	write("grammars/grammar_blobs/python.bin", "second fixture")
+	write(highlightQueryDir+"/upstream/go.scm", "(comment) @comment\n")
 	write("grammars/registry_builtin_gen.go", `package grammars
 func registerBuiltinLanguages() {
-	Register(LangEntry{Name: "go", HighlightQuery: "(comment) @comment\n", TagsQuery: "(function_declaration name: (identifier) @name) @definition.function\n"})
+	Register(LangEntry{Name: "go", HighlightQuery: highlightqueries.Go, TagsQuery: "(function_declaration name: (identifier) @name) @definition.function\n"})
 	Register(LangEntry{Name: "python"})
 }
 `)
@@ -46,13 +47,20 @@ func registerBuiltinLanguages() {
 	}
 	for _, want := range []string{
 		"package golang", "grammarblobs.Go", `grammarruntime.Language("go.bin")`,
-		"func HighlightQuery() string { return highlightQuery }", `const highlightQuery = "(comment) @comment\n"`,
+		"func HighlightQuery() string { return highlightqueries.Go }", `"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"`,
 		"func TagsQuery() string { return tagsQuery }", `const tagsQuery = "(function_declaration name: (identifier) @name) @definition.function\n"`,
 		"func init() {\n\tgrammarruntime.RegisterBlob(\"go\", grammarblobs.Go)\n}\n",
 	} {
 		if !strings.Contains(string(data), want) {
 			t.Fatalf("Go wrapper lacks %q", want)
 		}
+	}
+	data, err = os.ReadFile(highlightQueryDir + "/queries_gen.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "//go:embed upstream/go.scm\nvar Go string\n"; !strings.Contains(string(data), want) {
+		t.Fatalf("queries_gen.go lacks %q:\n%s", want, data)
 	}
 	pyData, err := os.ReadFile("grammars/python/python.go")
 	if err != nil {

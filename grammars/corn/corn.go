@@ -7,6 +7,7 @@ package corn
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("corn.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for corn.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "\"let\" @keyword\n\"in\" @keyword\n\n[\n  \"{\"\n  \"}\"\n  \"[\"\n  \"]\"\n] @punctuation.bracket\n\n(path_seg) @string.special.key\n\".\" @punctuation.delimiter\n\n(input) @constant\n(comment) @comment\n\n(string) @string\n(char) @string\n(integer) @number\n(float) @float\n(boolean) @boolean\n(null) @keyword\n\n(ERROR) @error\n"
+func HighlightQuery() string { return highlightqueries.Corn }
 
 // TagsQuery returns the tree-sitter tags query for corn, or "" if none is available.
 func TagsQuery() string { return "" }
