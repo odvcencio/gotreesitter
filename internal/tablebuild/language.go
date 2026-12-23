@@ -19,7 +19,7 @@ import (
 // scanner tables.
 //
 // A lex state becomes what cmd/ts2go reads from the C code of the state: the
-// accept token (AcceptEOF for ts_builtin_sym_end), C's actual end-of-input
+// accept token (AcceptEOF for ts_builtin_sym_end; see MarkEndStates), C's actual end-of-input
 // step (the "if (eof) ADVANCE(n);" edge, or the ADVANCE_MAP(0, ...) step C
 // takes at the end of input without such a statement) and the ranges of the
 // steps on code points. Skip and AcceptPriority stay false and 0 and Default
@@ -169,6 +169,9 @@ func (l *Layout) languageLex(lang *gotreesitter.Language) error {
 	if lang.KeywordLexStates, err = languageLexStates(l.KeywordLex); err != nil {
 		return err
 	}
+	if err := MarkEndStates(lang); err != nil {
+		return err
+	}
 	if len(l.KeywordLex) > 0 {
 		lang.KeywordCaptureToken = gotreesitter.Symbol(l.KeywordCaptureToken)
 	}
@@ -195,6 +198,28 @@ func (l *Layout) languageLex(lang *gotreesitter.Language) error {
 		}
 	}
 	return nil
+}
+
+// MarkEndStates marks the states of the main lexer that accept the end token at
+// any place in the text (Language.SetLexerEndStates).
+//
+// C runs ACCEPT_TOKEN(ts_builtin_sym_end) whenever its lexer comes to a state
+// that has it (C/parser.h:219). LexState.AcceptEOF stands for that only where
+// the text ends, which is right for a state that "if (eof) ADVANCE(n);" leads
+// to. A lexer that starts in such a state is there at any place. This happens
+// when all tokens of a grammar come from its external scanner: otherwise a
+// parse state without lexer tokens shares the start of the error state, which
+// has them all (build_lex_table.rs: fn build_lex_table).
+func MarkEndStates(lang *gotreesitter.Language) error {
+	var ends []uint32
+	for _, m := range lang.LexModes {
+		start := m.LexStateIndex()
+		if uint64(start) < uint64(len(lang.LexStates)) && lang.LexStates[start].AcceptEOF {
+			lang.LexStates[start].AcceptEOF = false // the mark takes its place
+			ends = append(ends, start)
+		}
+	}
+	return lang.SetLexerEndStates(ends)
 }
 
 // languageLexStates converts the states of one lex function.

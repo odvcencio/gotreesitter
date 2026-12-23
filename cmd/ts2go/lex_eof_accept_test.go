@@ -52,3 +52,28 @@ func TestImportedEOFAcceptSurvivesBlob(t *testing.T) {
 		}
 	}
 }
+
+// A grammar whose tokens all come from its external scanner, such as YAML,
+// starts its lexer in a state that accepts the end without "if (eof)".
+func TestImportedStartStateAcceptsEndAnywhere(t *testing.T) {
+	lang := BuildLanguage(&ExtractedGrammar{
+		LexModes: []LexModeEntry{{LexState: 0}, {LexState: 0}},
+		LexStates: []LexStateEntry{
+			{HasAccept: true, EOF: 1},  // case 0: ACCEPT_TOKEN(ts_builtin_sym_end); if (eof) ADVANCE(1); END_STATE();
+			{HasAccept: true, EOF: -1}, // case 1: ACCEPT_TOKEN(ts_builtin_sym_end); END_STATE();
+		},
+	})
+	blob, err := EncodeLanguageBlob(lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := gts.LoadLanguage(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range []*gts.Language{lang, loaded} {
+		if !candidate.LexerStateAcceptsEndBeforeEOF(0) || candidate.LexerStateAcceptsEndBeforeEOF(1) || !candidate.LexStates[1].AcceptEOF {
+			t.Fatalf("lex states %+v: want the end accepted at any place in state 0 and at the end of the text in state 1", candidate.LexStates)
+		}
+	}
+}

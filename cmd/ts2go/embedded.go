@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/tablebuild"
 )
 
 // BuildLanguage materializes a runtime language directly from extracted parser data.
@@ -114,6 +115,9 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 
 	if len(g.LexStates) > 0 {
 		lang.LexStates = convertLexStates(g.LexStates)
+		if err := tablebuild.MarkEndStates(lang); err != nil {
+			panic(err) // not possible: no state is marked twice, and each accepts only the end
+		}
 	}
 	if len(g.KeywordLexStates) > 0 {
 		lang.KeywordLexStates = convertLexStates(g.KeywordLexStates)
