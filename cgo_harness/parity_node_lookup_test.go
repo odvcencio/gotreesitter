@@ -17,7 +17,7 @@ import (
 // a search through the visible children does.
 var descendantLookupLanguages = []string{
 	"haskell", "just", "r", "typst",
-	"c", "go", "html", "javascript", "json", "markdown", "python", "ruby", "yaml",
+	"c", "go", "html", "javascript", "json", "lua", "markdown", "python", "ruby", "yaml",
 }
 
 // TestParityDescendantLookups compares the lookups of the smallest node at a range of bytes
@@ -44,40 +44,11 @@ func TestParityDescendantLookups(t *testing.T) {
 }
 
 func compareDescendantLookups(t *testing.T, name, kind string, cLang *sitter.Language, src []byte, random *rand.Rand) {
-	goTree, goLang, err := parseWithGo(parityCase{name: name, source: string(src)}, src, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	goTree, goLang, cTree := parseWithBoth(t, name, cLang, src)
 	defer releaseGoTree(goTree)
-	parser := sitter.NewParser()
-	defer parser.Close()
-	if err := parser.SetLanguage(cLang); err != nil {
-		t.Fatal(err)
-	}
-	cTree := parser.Parse(src, nil)
 	defer cTree.Close()
-
-	point := func(offset int) (p gotreesitter.Point) {
-		for _, c := range src[:offset] {
-			if p.Column++; c == '\n' {
-				p.Row, p.Column = p.Row+1, 0
-			}
-		}
-		return p
-	}
-	cPoint := func(p gotreesitter.Point) sitter.Point {
-		return sitter.Point{Row: uint(p.Row), Column: uint(p.Column)}
-	}
 	if kind == "edited" {
-		start := random.Intn(len(src))
-		end := min(start+random.Intn(5), len(src))
-		size := random.Intn(4)
-		from, to := point(start), point(end)
-		next := gotreesitter.Point{Row: from.Row, Column: from.Column + uint32(size)}
-		goTree.Edit(gotreesitter.InputEdit{StartByte: uint32(start), OldEndByte: uint32(end), NewEndByte: uint32(start + size),
-			StartPoint: from, OldEndPoint: to, NewEndPoint: next})
-		cTree.Edit(&sitter.InputEdit{StartByte: uint(start), OldEndByte: uint(end), NewEndByte: uint(start + size),
-			StartPosition: cPoint(from), OldEndPosition: cPoint(to), NewEndPosition: cPoint(next)})
+		editBoth(goTree, cTree, src, random)
 	}
 
 	for round := 0; round < 1000; round++ {
@@ -88,7 +59,7 @@ func compareDescendantLookups(t *testing.T, name, kind string, cLang *sitter.Lan
 		}
 		start := uint32(random.Intn(len(src) + 3))
 		end := start + uint32(random.Intn(4))
-		from, to := point(min(int(start), len(src))), point(min(int(end), len(src)))
+		from, to := pointAt(src, int(start)), pointAt(src, int(end))
 		to.Column += uint32(random.Intn(2))
 		for _, lookup := range []struct {
 			name string
@@ -111,4 +82,45 @@ func compareDescendantLookups(t *testing.T, name, kind string, cLang *sitter.Lan
 			}
 		}
 	}
+}
+
+func parseWithBoth(t *testing.T, name string, cLang *sitter.Language, src []byte) (*gotreesitter.Tree, *gotreesitter.Language, *sitter.Tree) {
+	t.Helper()
+	goTree, goLang, err := parseWithGo(parityCase{name: name, source: string(src)}, src, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parser := sitter.NewParser()
+	defer parser.Close()
+	if err := parser.SetLanguage(cLang); err != nil {
+		t.Fatal(err)
+	}
+	return goTree, goLang, parser.Parse(src, nil)
+}
+
+// pointAt is the row and column of a place in the text, or of its end.
+func pointAt(src []byte, offset int) (p gotreesitter.Point) {
+	for _, c := range src[:min(offset, len(src))] {
+		if p.Column++; c == '\n' {
+			p.Row, p.Column = p.Row+1, 0
+		}
+	}
+	return p
+}
+
+func cPoint(p gotreesitter.Point) sitter.Point {
+	return sitter.Point{Row: uint(p.Row), Column: uint(p.Column)}
+}
+
+// editBoth makes the same small edit at a random place in both trees, without a new parse.
+func editBoth(goTree *gotreesitter.Tree, cTree *sitter.Tree, src []byte, random *rand.Rand) {
+	start := random.Intn(len(src))
+	end := min(start+random.Intn(5), len(src))
+	size := random.Intn(4)
+	from, to := pointAt(src, start), pointAt(src, end)
+	next := gotreesitter.Point{Row: from.Row, Column: from.Column + uint32(size)}
+	goTree.Edit(gotreesitter.InputEdit{StartByte: uint32(start), OldEndByte: uint32(end), NewEndByte: uint32(start + size),
+		StartPoint: from, OldEndPoint: to, NewEndPoint: next})
+	cTree.Edit(&sitter.InputEdit{StartByte: uint(start), OldEndByte: uint(end), NewEndByte: uint(start + size),
+		StartPosition: cPoint(from), OldEndPosition: cPoint(to), NewEndPosition: cPoint(next)})
 }

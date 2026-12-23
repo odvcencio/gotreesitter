@@ -397,6 +397,17 @@ These tests add five grammars to the smoke step: json, hare, luau, prolog and sq
 (`roottest/query`) run in the `query` race lane: in `packages_no_race`
 (light tier) and in `race_packages` (heavy tier).
 
+## Tree cursor and node lookups against pinned C
+
+The smoke step of `parity-cgo` runs two tests on 14 languages. Each uses a sample, the sample
+with one byte less, and a tree that was edited but not parsed again.
+
+- `TestParityTreeCursor` makes random moves with `TreeCursor` and checks the node, field, depth
+  and child index after each move. It also uses long files and roots with an offset. The
+  reference is C's tree, read with C's cursor from the first child forward: C's move to the
+  previous sibling can name the wrong field, and its move to a byte or point can miss a child.
+- `TestParityDescendantLookups` compares the smallest node at a range of bytes or points.
+
 ## Symbol names against pinned C
 
 `TestParitySymbolNames` compares the name of each symbol, and whether it is
