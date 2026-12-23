@@ -51,10 +51,10 @@ func (c *LanguageCompactor) CompactLanguage(lang *gotreesitter.Language) {
 	}
 
 	for i := range lang.LexStates {
-		lang.LexStates[i].Transitions = c.internTransitions(compactTransitions(lang.LexStates[i].Transitions))
+		lang.LexStates[i].Transitions = c.internTransitions(compactTransitions(lang.LexStates[i].PlainTransitions()))
 	}
 	for i := range lang.KeywordLexStates {
-		lang.KeywordLexStates[i].Transitions = c.internTransitions(compactTransitions(lang.KeywordLexStates[i].Transitions))
+		lang.KeywordLexStates[i].Transitions = c.internTransitions(compactTransitions(lang.KeywordLexStates[i].PlainTransitions()))
 	}
 }
 

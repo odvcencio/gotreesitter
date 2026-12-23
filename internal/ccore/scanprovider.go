@@ -38,7 +38,6 @@ type TableScan struct {
 	states    []LexDFAState
 	ascii     [][128]int32
 	flat      []lexState
-	trans     []LexTrans
 	ascii16   [][128]int16
 	immediate []bool
 	src       []byte
@@ -52,7 +51,6 @@ func NewTableScan(t *Tables, src []byte) *TableScan {
 		states:    t.LexStates,
 		ascii:     t.LexAscii,
 		flat:      t.lexStates,
-		trans:     t.lexTrans,
 		ascii16:   t.LexAscii16,
 		immediate: t.ImmediateTokens,
 		src:       src,
@@ -73,7 +71,7 @@ func (s *TableScan) Scan(lexState uint32, pos int, row, col uint32, out *Token, 
 func (s *TableScan) scanWithImmediate(lexState uint32, pos int, row, col uint32, disallowImmediate bool, out *Token, fail *[2]Length) bool {
 	s.calls++
 	if len(s.flat) != 0 && len(s.ascii16) == len(s.flat) {
-		return scanDFA16WithImmediate(s.flat, s.trans, s.ascii16, s.src, lexState, pos, row, col, s.immediate, disallowImmediate, out, fail)
+		return scanDFA16WithImmediate(s.flat, s.states, s.ascii16, s.src, lexState, pos, row, col, s.immediate, disallowImmediate, out, fail)
 	}
 	return scanDFAWithImmediate(s.states, s.ascii, s.src, lexState, pos, row, col, s.immediate, disallowImmediate, out, fail)
 }

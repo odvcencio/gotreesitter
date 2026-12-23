@@ -548,12 +548,29 @@ var (
 	_ [unsafe.Offsetof(LexState{}.Transitions)]struct{}    = [unsafe.Offsetof(engine.LexState{}.Transitions)]struct{}{}
 )
 
-// LexTransition maps a character range to a next state.
+// PlainTransitions returns the transitions of the state with one character
+// range in each, in the order in which the lexer tries them. The result is
+// s.Transitions when no transition there has several ranges.
+func (s *LexState) PlainTransitions() []LexTransition {
+	r0 := (*engine.LexState)(unsafe.Pointer(s)).PlainTransitions()
+	return sliceCast[engine.LexTransition, LexTransition](r0)
+}
+
+// LexTransition maps characters to a next state. Lo and Hi are the first and
+// the last of them. In a language that LoadLanguage returned, a transition can
+// have several ranges with gaps between them. LexState.PlainTransitions
+// returns one transition for each range. The ranges are not in a public field:
+// write a loaded language with EncodeLanguageBlob, because encoding/gob would
+// leave them out.
 type LexTransition struct {
 	Lo        rune
 	Hi        rune
 	NextState int
 	Skip      bool
+	set       *[]struct {
+		Lo rune
+		Hi rune
+	}
 }
 
 var (
@@ -715,6 +732,10 @@ func encodeHostLanguageGob(host unsafe.Pointer, w io.Writer, stripLargeStateGoto
 	}
 	names, metadata := engine.StoredSymbolNames(l.SymbolNames, sliceCast[SymbolMetadata, engine.SymbolMetadata](l.SymbolMetadata))
 	l.SymbolNames, l.SymbolMetadata = names, sliceCast[engine.SymbolMetadata, SymbolMetadata](metadata)
+	plain := func(states []LexState) []LexState {
+		return sliceCast[engine.LexState, LexState](engine.PlainLexStates(sliceCast[LexState, engine.LexState](states)))
+	}
+	l.LexStates, l.KeywordLexStates = plain(l.LexStates), plain(l.KeywordLexStates)
 	return gob.NewEncoder(w).Encode(l)
 }
 

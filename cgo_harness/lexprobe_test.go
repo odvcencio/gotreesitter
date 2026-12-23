@@ -339,8 +339,12 @@ func lexProbeBlob(t *testing.T, exe, fnName string, n int, blob []sitter.LexStat
 		t.Errorf("%s: the blob has %d states, C has %d", fnName, len(blob), n)
 		return 0, 1
 	}
+	trans := make([][]sitter.LexTransition, n)
+	for s := range trans {
+		trans[s] = blob[s].PlainTransitions()
+	}
 	first := func(s int, c int) (int, int, bool) {
-		for _, r := range blob[s].Transitions {
+		for _, r := range trans[s] {
 			if int(r.Lo) <= c && c <= int(r.Hi) {
 				sk := 0
 				if r.Skip {
@@ -372,7 +376,7 @@ func lexProbeBlob(t *testing.T, exe, fnName string, n int, blob []sitter.LexStat
 					pts[r.lo-1] = true
 				}
 			}
-			for _, r := range blob[s].Transitions {
+			for _, r := range trans[s] {
 				for _, d := range []int{-1, 0, 1} {
 					for _, v := range []int{int(r.Lo), int(r.Hi)} {
 						if v+d >= 0 && v+d <= 0x10FFFF {
@@ -391,7 +395,7 @@ func lexProbeBlob(t *testing.T, exe, fnName string, n int, blob []sitter.LexStat
 		pts := map[[2]int]bool{}
 		for s := 0; s < n; s++ {
 			base := []int{0, 1, 9, 10, 13, 32, 127, 128, 0x7FF, 0x800, 0xFFFF, 0x10000, 0x10FFFF}
-			for _, r := range blob[s].Transitions {
+			for _, r := range trans[s] {
 				base = append(base, int(r.Lo)-1, int(r.Lo), int(r.Hi), int(r.Hi)+1)
 			}
 			for _, p := range base {

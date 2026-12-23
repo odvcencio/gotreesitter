@@ -86,6 +86,7 @@ func EncodeLanguageBlobWithGenerator(lang *Language, generatorVersion string) ([
 				toEncode.LargeStateGotos = nil
 			}
 			toEncode.SymbolNames, toEncode.SymbolMetadata = StoredSymbolNames(toEncode.SymbolNames, toEncode.SymbolMetadata)
+			toEncode.LexStates, toEncode.KeywordLexStates = PlainLexStates(toEncode.LexStates), PlainLexStates(toEncode.KeywordLexStates)
 			if langHost != nil && langHost.EncodeFieldsGob != nil {
 				if err := langHost.EncodeFieldsGob(toEncode, gzw); err != nil {
 					_ = gzw.Close()

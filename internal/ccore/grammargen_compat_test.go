@@ -38,7 +38,7 @@ func TestScanNonEmptyBeatsZeroWidthLowerPriority(t *testing.T) {
 		},
 	}
 	ascii32 := BuildLexAscii(states)
-	flatStates, flatTrans := flattenLexStates(states)
+	flatStates := flattenLexStates(states)
 	ascii16 := BuildLexAscii16(states)
 
 	checkAll := func(name string, src []byte, wantSym Symbol, wantStart, wantEnd uint32) {
@@ -54,7 +54,7 @@ func TestScanNonEmptyBeatsZeroWidthLowerPriority(t *testing.T) {
 				name, out32.Symbol, out32.StartByte, out32.EndByte, wantSym, wantStart, wantEnd)
 		}
 
-		if !scanDFA16(flatStates, flatTrans, ascii16, src, 0, 0, 0, 0, &out16, &fail) {
+		if !scanDFA16(flatStates, states, ascii16, src, 0, 0, 0, 0, &out16, &fail) {
 			t.Fatalf("%s scanDFA16: unexpected failure", name)
 		}
 		if out16.Symbol != wantSym || out16.StartByte != wantStart || out16.EndByte != wantEnd {
@@ -91,14 +91,14 @@ func TestScanNonEmptyBeatsZeroWidthLowerPriority(t *testing.T) {
 		{AcceptToken: 2, AcceptPriority: 100, Default: -1, EOF: -1},
 	}
 	neAscii32 := BuildLexAscii(nonEmptyStates)
-	neFlat, neTrans := flattenLexStates(nonEmptyStates)
+	neFlat := flattenLexStates(nonEmptyStates)
 	neAscii16 := BuildLexAscii16(nonEmptyStates)
 	var out32, out16 Token
 	var fail [2]Length
 	if !scanDFA(nonEmptyStates, neAscii32, []byte("ab"), 0, 0, 0, 0, &out32, &fail) || out32.Symbol != 1 || out32.EndByte != 1 {
 		t.Fatalf("non-empty priority scanDFA: got sym=%d end=%d, want sym=1 end=1", out32.Symbol, out32.EndByte)
 	}
-	if !scanDFA16(neFlat, neTrans, neAscii16, []byte("ab"), 0, 0, 0, 0, &out16, &fail) || out16.Symbol != 1 || out16.EndByte != 1 {
+	if !scanDFA16(neFlat, nonEmptyStates, neAscii16, []byte("ab"), 0, 0, 0, 0, &out16, &fail) || out16.Symbol != 1 || out16.EndByte != 1 {
 		t.Fatalf("non-empty priority scanDFA16: got sym=%d end=%d, want sym=1 end=1", out16.Symbol, out16.EndByte)
 	}
 }
@@ -891,14 +891,14 @@ func TestImmediateTokenAfterSkipDoesNotDisplaceZeroWidthFallback(t *testing.T) {
 		// Add an extra column in Dense for sym 5? Simpler: check scanDFAWithImmediate and
 		// scanDFA16WithImmediate directly for disallowImmediate=true on "a".
 		ascii32 := BuildLexAscii(tbl.LexStates)
-		flatStates, flatTrans := flattenLexStates(tbl.LexStates)
+		flatStates := flattenLexStates(tbl.LexStates)
 		ascii16 := BuildLexAscii16(tbl.LexStates)
 		var out32, out16, outInc Token
 		var fail [2]Length
 		if !scanDFAWithImmediate(tbl.LexStates, ascii32, []byte("a"), 0, 0, 0, 0, tbl.ImmediateTokens, true, &out32, &fail) || out32.Symbol != tokFallback || out32.StartByte != 0 || out32.EndByte != 0 {
 			t.Fatalf("scanDFAWithImmediate(disallowImmediate=true) = %+v, want tokFallback [0,0)", out32)
 		}
-		if !scanDFA16WithImmediate(flatStates, flatTrans, ascii16, []byte("a"), 0, 0, 0, 0, tbl.ImmediateTokens, true, &out16, &fail) || out16.Symbol != tokFallback || out16.StartByte != 0 || out16.EndByte != 0 {
+		if !scanDFA16WithImmediate(flatStates, tbl.LexStates, ascii16, []byte("a"), 0, 0, 0, 0, tbl.ImmediateTokens, true, &out16, &fail) || out16.Symbol != tokFallback || out16.StartByte != 0 || out16.EndByte != 0 {
 			t.Fatalf("scanDFA16WithImmediate(disallowImmediate=true) = %+v, want tokFallback [0,0)", out16)
 		}
 		cur := newIncludedCursor([]byte("a"), []Range{{StartByte: 0, EndByte: 1, EndCol: 1}}, Length{})

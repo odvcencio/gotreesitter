@@ -135,23 +135,11 @@ type Tables struct {
 	smallPairSpan      [][2]uint32 `json:"-"`
 	smallGotoSpan      [][2]uint32 `json:"-"` // subspan of smallPairFlat with Sym >= TokenCount
 	lexStates          []lexState  `json:"-"`
-	lexTrans           []LexTrans  `json:"-"`
 	kwLexStates        []lexState  `json:"-"`
-	kwLexTrans         []LexTrans  `json:"-"`
 	kwAsciiStartSimple bool        `json:"-"`
 	kwEndOnly          bool        `json:"-"`
 	lexLayoutSettled   bool        `json:"-"` // Prepare has set lexLayoutSensitive
 	lexLayoutSensitive bool        `json:"-"` // see findLexLayoutSensitive
-	lexTransSorted     bool        `json:"-"` // caller promises LexStates/KeywordLexStates Trans sorted by Lo
-}
-
-// SetLexTransSorted records whether every state's Trans slice in LexStates and
-// KeywordLexStates is sorted in non-decreasing Lo order so Prepare can stop
-// scanning ASCII/invalid-UTF-8 ranges once past their bounds.
-func (t *Tables) SetLexTransSorted(sorted bool) {
-	if t != nil {
-		t.lexTransSorted = sorted
-	}
 }
 
 // BuildAscii derives the compact ASCII fast-path tables and flattened lookup
@@ -160,32 +148,32 @@ func (t *Tables) BuildAscii() {
 	t.Prepare()
 }
 
-// Prepare builds the contiguous flat lookup views (Dense, SmallLookup,
-// LexStates/LexTrans) and 16-bit ASCII fast-path tables once per language
+// Prepare builds the contiguous flat lookup views (Dense, SmallLookup), the
+// compact lex states and the 16-bit ASCII fast-path tables once per language
 // binding. Call before sharing *Tables across concurrent parsers.
 func (t *Tables) Prepare() {
 	t.lexLayoutSensitive, t.lexLayoutSettled = t.findLexLayoutSensitive(), true
 	t.prepareActions()
 	t.flattenParseTables()
-	t.lexStates, t.lexTrans = flattenLexStatesSorted(t.LexStates, t.lexTransSorted)
-	t.LexAscii16 = buildLexAscii16(t.LexStates, t.lexTransSorted)
+	t.lexStates = flattenLexStates(t.LexStates)
+	t.LexAscii16 = BuildLexAscii16(t.LexStates)
 	if t.LexAscii16 != nil {
 		t.LexAscii = nil
 	} else if len(t.LexStates) != 0 {
-		t.LexAscii = buildLexAscii(t.LexStates, t.lexTransSorted)
+		t.LexAscii = BuildLexAscii(t.LexStates)
 	} else {
 		t.LexAscii = nil
 	}
-	t.kwLexStates, t.kwLexTrans = nil, nil
+	t.kwLexStates = nil
 	t.KeywordLexAscii16 = nil
 	t.KeywordLexAscii = nil
 	t.kwAsciiStartSimple = false
 	t.kwEndOnly = keywordAcceptsEndOnly(t.KeywordLexStates)
 	if len(t.KeywordLexStates) != 0 {
-		t.kwLexStates, t.kwLexTrans = flattenLexStatesSorted(t.KeywordLexStates, t.lexTransSorted)
-		t.KeywordLexAscii16 = buildLexAscii16(t.KeywordLexStates, t.lexTransSorted)
+		t.kwLexStates = flattenLexStates(t.KeywordLexStates)
+		t.KeywordLexAscii16 = BuildLexAscii16(t.KeywordLexStates)
 		if t.KeywordLexAscii16 == nil {
-			t.KeywordLexAscii = buildLexAscii(t.KeywordLexStates, t.lexTransSorted)
+			t.KeywordLexAscii = BuildLexAscii(t.KeywordLexStates)
 		} else if len(t.kwLexStates) > 0 &&
 			t.kwLexStates[0].acceptToken == 0 &&
 			t.kwLexStates[0].flags == 0 &&
@@ -556,158 +544,37 @@ func (t *Tables) flattenParseTables() {
 	}
 }
 
-type transSliceKey struct {
-	ptr *LexTrans
-	n   int
-}
-
 // BuildLexAscii16 derives the compact 16-bit ASCII fast-path table when every
 // state index fits in 0..32766 (bit 15 holds SKIP; 0x7fff marks no match).
 // Returns nil when states is empty or any transition target exceeds 32766.
 func BuildLexAscii16(states []LexDFAState) [][128]int16 {
-	return buildLexAscii16(states, false)
-}
-
-func buildLexAscii16(states []LexDFAState, sorted bool) [][128]int16 {
 	if len(states) == 0 || len(states) > lexAscii16MaxStates {
 		return nil
 	}
-	var emptyRow [128]int16
-	for c := range emptyRow {
-		emptyRow[c] = lexAscii16NoMatch
+	var empty [128]int16
+	for c := range empty {
+		empty[c] = lexAscii16NoMatch
 	}
 	tbl := make([][128]int16, len(states))
-	var rowByKey map[transSliceKey]int
-	for si := range states {
-		ts := states[si].Trans
-		if len(ts) == 0 {
-			tbl[si] = emptyRow
-			continue
-		}
-		if len(ts) > 1 {
-			if rowByKey == nil {
-				rowByKey = make(map[transSliceKey]int, min(len(states), 64))
+	for i := range states {
+		ts := states[i].Trans
+		for k := range ts {
+			if next := ts[k].Next; (next < 0 || next >= lexAscii16MaxStates) && len(ts[k].asciiRanges()) != 0 {
+				return nil
 			}
-			key := transSliceKey{ptr: &ts[0], n: len(ts)}
-			if prev, ok := rowByKey[key]; ok {
-				tbl[si] = tbl[prev]
-				continue
-			}
-			row := &tbl[si]
-			*row = emptyRow
-			remaining := 128
-			for ti := range ts {
-				if remaining == 0 {
-					break
-				}
-				tr := &ts[ti]
-				if tr.Lo >= 128 {
-					if sorted {
-						break
-					}
-					continue
-				}
-				if tr.Hi < 0 {
-					continue
-				}
-				if tr.Next < 0 || tr.Next >= lexAscii16MaxStates {
-					return nil
-				}
-				lo, hi := tr.Lo, tr.Hi
-				if lo < 0 {
-					lo = 0
-				}
-				if hi > 127 {
-					hi = 127
-				}
-				v := int16(tr.Next)
-				if tr.Skip {
-					v |= lexAscii16SkipBit
-				}
-				for c := int(lo); c <= int(hi); c++ {
-					if row[c] == lexAscii16NoMatch {
-						row[c] = v
-						remaining--
-					}
-				}
-			}
-			rowByKey[key] = si
-			continue
 		}
-		row := &tbl[si]
-		*row = emptyRow
-		tr := &ts[0]
-		if tr.Hi < 0 || tr.Lo >= 128 {
-			continue
-		}
-		if tr.Next < 0 || tr.Next >= lexAscii16MaxStates {
-			return nil
-		}
-		lo, hi := tr.Lo, tr.Hi
-		if lo < 0 {
-			lo = 0
-		}
-		if hi > 127 {
-			hi = 127
-		}
-		v := int16(tr.Next)
-		if tr.Skip {
-			v |= lexAscii16SkipBit
-		}
-		for c := int(lo); c <= int(hi); c++ {
-			row[c] = v
-		}
+		tbl[i] = empty
+		fillLexAscii(&tbl[i], ts, lexAscii16NoMatch, lexAscii16SkipBit)
 	}
 	return tbl
 }
 
-func flattenLexStates(states []LexDFAState) ([]lexState, []LexTrans) {
-	return flattenLexStatesSorted(states, false)
-}
-
-func flattenLexStatesSorted(states []LexDFAState, sorted bool) ([]lexState, []LexTrans) {
+// flattenLexStates builds the compact states of a scan.
+func flattenLexStates(states []LexDFAState) []lexState {
 	if len(states) == 0 {
-		return nil, nil
+		return nil
 	}
-	type invResult struct {
-		next int32
-		skip bool
-	}
-	var base []LexTrans
-	contiguous := true
-	totalTrans := 0
-	spanByKey := make(map[transSliceKey]uint32, min(len(states), 64))
-	for i := range states {
-		tr := states[i].Trans
-		if len(tr) == 0 {
-			continue
-		}
-		key := transSliceKey{ptr: &tr[0], n: len(tr)}
-		if _, dup := spanByKey[key]; dup {
-			continue
-		}
-		spanByKey[key] = 0
-		if base == nil {
-			base = tr
-		} else if contiguous && (totalTrans+len(tr) > cap(base) ||
-			&tr[0] != &base[:totalTrans+1][totalTrans]) {
-			contiguous = false
-		}
-		totalTrans += len(tr)
-	}
-	uniqueCount := len(spanByKey)
-	clear(spanByKey)
 	out := make([]lexState, len(states))
-	var pool []LexTrans
-	if totalTrans > 0 {
-		if contiguous && base != nil {
-			pool = base[:totalTrans]
-		} else {
-			pool = make([]LexTrans, 0, totalTrans)
-		}
-	}
-	invByKey := make(map[transSliceKey]invResult, uniqueCount)
-	off := uint32(0)
 	for i := range states {
 		st := &states[i]
 		var fl uint8
@@ -720,33 +587,15 @@ func flattenLexStatesSorted(states []LexDFAState, sorted bool) ([]lexState, []Le
 		if st.AcceptEnd {
 			fl |= lexFlagAcceptEnd
 		}
-		n := uint32(len(st.Trans))
-		var transStart uint32
-		var inv invResult
-		if n > 0 {
-			key := transSliceKey{ptr: &st.Trans[0], n: len(st.Trans)}
-			if cachedOff, ok := spanByKey[key]; ok {
-				transStart = cachedOff
-				inv = invByKey[key]
-			} else {
-				transStart = off
-				spanByKey[key] = off
-				if !contiguous {
-					pool = append(pool, st.Trans...)
-				}
-				off += n
-				inv.next, inv.skip = lexInvalidTransition(st.Trans, sorted)
-				invByKey[key] = inv
-			}
-		} else {
-			inv.next = -1
+		end := ccNulNext(st)
+		if end < 0 {
+			end = st.Default
 		}
-		wf, ws0, ws1 := computeLexWideSelfLoopWithInv(int32(i), st, inv.next, inv.skip)
+		wf, ws0, ws1 := computeLexWideSelfLoop(int32(i), st, end)
 		out[i] = lexState{
-			transStart:     transStart,
-			transLen:       n,
 			def:            st.Default,
 			eof:            st.EOF,
+			end:            end,
 			acceptToken:    st.AcceptToken,
 			acceptPriority: st.AcceptPriority,
 			flags:          fl,
@@ -755,7 +604,7 @@ func flattenLexStatesSorted(states []LexDFAState, sorted bool) ([]lexState, []Le
 			wideStop1:      ws1,
 		}
 	}
-	return out, pool
+	return out
 }
 
 func lookupSmallPairs(pairs []SmallPair, target uint16) uint16 {

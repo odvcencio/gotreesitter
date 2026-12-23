@@ -6,8 +6,8 @@ import (
 )
 
 func TestLexStateCompactSize(t *testing.T) {
-	if got := unsafe.Sizeof(lexState{}); got != 24 {
-		t.Fatalf("unsafe.Sizeof(lexState{}) = %d, want 24", got)
+	if got := unsafe.Sizeof(lexState{}); got != 20 {
+		t.Fatalf("unsafe.Sizeof(lexState{}) = %d, want 20", got)
 	}
 }
 
@@ -62,14 +62,14 @@ func TestScanDFA16EdgeCases(t *testing.T) {
 	}
 	a32 := BuildLexAscii(states)
 	a16 := BuildLexAscii16(states)
-	flat, trans := flattenLexStates(states)
+	flat := flattenLexStates(states)
 
 	inputs := []string{"", "abc", "   hello", "\xef\xbb\xbfabc", "\xff", "a\nb"}
 	for _, in := range inputs {
 		var t32, t16 Token
 		var f32, f16 [2]Length
 		ok32 := scanDFA(states, a32, []byte(in), 0, 0, 0, 0, &t32, &f32)
-		ok16 := scanDFA16(flat, trans, a16, []byte(in), 0, 0, 0, 0, &t16, &f16)
+		ok16 := scanDFA16(flat, states, a16, []byte(in), 0, 0, 0, 0, &t16, &f16)
 		if ok16 != ok32 || t16 != t32 || f16 != f32 {
 			t.Fatalf("input %q: scanDFA16=(%v, %+v, %+v) != scanDFA=(%v, %+v, %+v)", in, ok16, t16, f16, ok32, t32, f32)
 		}

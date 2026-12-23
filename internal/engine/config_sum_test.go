@@ -167,6 +167,10 @@ func changeValue(v reflect.Value, path string, left *int) string {
 				return p
 			}
 		}
+	case reflect.Pointer:
+		if !v.IsNil() { // the set of a transition; the test language has none
+			panic(path + " is not nil")
+		}
 	case reflect.Map:
 		for _, key := range v.MapKeys() {
 			if take() {

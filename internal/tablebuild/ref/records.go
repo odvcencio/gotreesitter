@@ -355,7 +355,7 @@ func lexStateRecord(kind string, i int, st gts.LexState) string {
 	f := []string{"L5", kind, itoa(i),
 		"accept=" + itoa(int(st.AcceptToken)), fmt.Sprintf("end=%v", st.AcceptEOF), fmt.Sprintf("skip=%v", st.Skip),
 		"priority=" + itoa(int(st.AcceptPriority)), "eof=" + itoa(st.EOF), "default=" + itoa(st.Default)}
-	for _, r := range canonicalRanges(st.Transitions) {
+	for _, r := range canonicalRanges(st.PlainTransitions()) {
 		s := fmt.Sprintf("%d-%d:%d", r.lo, r.hi, r.next)
 		if r.skip {
 			s += "s"

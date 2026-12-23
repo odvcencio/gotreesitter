@@ -15,7 +15,7 @@ import (
 // servedFiles are the files of this package whose code runs while a served request parses.
 // Every other non-test file must be listed in notServedFiles with the reason, so that a new
 // file cannot add an allocation to the served path without being scanned.
-var servedFiles = []string{"parser.go", "subtree.go", "stack.go", "stack_summary.go", "recover.go", "lexer.go", "lexdfa.go", "included_lexer.go", "scanner.go", "reduce_linear.go", "reuse.go", "store.go", "lifetime.go", "edit.go", "tree.go", "api.go", "store_ledger.go", "shortcut.go", "scanprovider.go", "runtime_std.go", "runtime_tinygo.go"}
+var servedFiles = []string{"parser.go", "subtree.go", "stack.go", "stack_summary.go", "recover.go", "lexer.go", "lexdfa.go", "lexset.go", "included_lexer.go", "scanner.go", "reduce_linear.go", "reuse.go", "store.go", "lifetime.go", "edit.go", "tree.go", "api.go", "store_ledger.go", "shortcut.go", "scanprovider.go", "runtime_std.go", "runtime_tinygo.go"}
 
 var notServedFiles = map[string]string{
 	"changed_ranges.go": "compares finished trees outside a parse request",
@@ -93,7 +93,10 @@ var exempt = map[string]string{
 	"tree.go:edit":         "Tree.Edit: one queued operation",
 	"tree.go:commitEdit":   "Tree.Edit: the queued operations of the edit",
 	// bound once
-	"lexdfa.go:buildLexAscii": "built once per binding",
+	"lexdfa.go:BuildLexAscii": "built once per binding",
+	"lexset.go:Fold":          "folds the lists of a language when it is loaded or bound",
+	"lexset.go:Append":        "as Fold",
+	"lexset.go:set":           "a character set of a language that is loaded or bound",
 }
 
 // guardedAppends recognizes an append immediately preceded by a capacity check

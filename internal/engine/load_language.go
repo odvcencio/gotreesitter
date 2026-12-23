@@ -138,6 +138,8 @@ func decodeLanguageBlobInner(data []byte) (*Language, LanguageBlobInfo, error) {
 		lang = NewLanguage(&lf)
 	}
 	restoreSymbolNames(lang.symbolNames(), lang.symbolMetadata())
+	foldLexStates(lang.lexStates())
+	foldLexStates(lang.keywordLexStates())
 	trailer, err := DecodeLargeStateGotosTrailer(br)
 	if err != nil {
 		return nil, LanguageBlobInfo{}, fmt.Errorf("decode language: %w", err)

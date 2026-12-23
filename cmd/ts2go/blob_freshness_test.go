@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -235,8 +236,8 @@ func diffLexStates(field string, a, b []gotreesitter.LexState, la, lb *gotreesit
 				add("end_before_eof", eofClass, i, "%v -> %v", ea, eb)
 			}
 		}
-		if !reflect.DeepEqual(x.Transitions, y.Transitions) && !transitionsEquivalent(x.Transitions, y.Transitions) {
-			add("transitions", "CHARSET", i, "%d -> %d ranges", len(x.Transitions), len(y.Transitions))
+		if xt, yt := x.PlainTransitions(), y.PlainTransitions(); !slices.Equal(xt, yt) && !transitionsEquivalent(xt, yt) {
+			add("transitions", "CHARSET", i, "%d -> %d ranges", len(xt), len(yt))
 		}
 		if x.AcceptToken != y.AcceptToken {
 			add("accept_token", "STRUCT", i, "%d -> %d", x.AcceptToken, y.AcceptToken)
