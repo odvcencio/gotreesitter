@@ -6,12 +6,13 @@ import (
 	"bytes"
 	"encoding/binary"
 	"slices"
+	"sync"
 )
 
 // Line-by-line port of the pinned C HTML tag table and state serializer
 // (tree-sitter-html src/scanner.c and src/tag.h), shared by the html, blade,
-// svelte, and vue scanners. The angular and astro scanners use its tag and its
-// stack of tags.
+// svelte, and vue scanners. The angular scanner uses its tags and its content
+// rules, the astro scanner its stack of tags.
 //
 // Byte order: the pinned C scanner copies the two uint16_t counts of its saved state in native
 // byte order (scanner.c:33-34, :58, :73-77): with one AREA tag it writes 01 00 01 00 00 on a
@@ -37,7 +38,8 @@ var htmlCTagNames = [...]string{
 
 const htmlCEndOfVoidTags = 23 // END_OF_VOID_TAGS (tag.h:29)
 
-// htmlCType returns the TagType of a tag name of the table.
+// htmlCType returns the TagType of a tag name of the table. It searches the table: a scan uses
+// htmlCTypes.
 func htmlCType(name string) uint32 {
 	for i, n := range htmlCTagNames {
 		if n == name {
@@ -50,6 +52,18 @@ func htmlCType(name string) uint32 {
 	panic("html: no C tag " + name)
 }
 
+// htmlCTypes returns the TagType of every name of the table. The map is made for the first tag, so
+// that programs without HTML do not pay for it when they start.
+var htmlCTypes = sync.OnceValue(func() map[string]uint32 { return tagTypes(htmlCTagNames[:], htmlCType) })
+
+func tagTypes(names []string, typeOf func(name string) uint32) map[string]uint32 {
+	types := make(map[string]uint32, len(names))
+	for _, name := range names {
+		types[name] = typeOf(name)
+	}
+	return types
+}
+
 var (
 	htmlCCustom   = htmlCType("CUSTOM")
 	htmlCEnd      = htmlCCustom + 1 // END_ (tag.h:136)
@@ -58,6 +72,19 @@ var (
 	htmlCHTML     = htmlCType("HTML")
 	htmlCHead     = htmlCType("HEAD")
 	htmlCBody     = htmlCType("BODY")
+	htmlCLI       = htmlCType("LI")
+	htmlCDT       = htmlCType("DT")
+	htmlCDD       = htmlCType("DD")
+	htmlCP        = htmlCType("P")
+	htmlCColgroup = htmlCType("COLGROUP")
+	htmlCCol      = htmlCType("COL")
+	htmlCRB       = htmlCType("RB")
+	htmlCRT       = htmlCType("RT")
+	htmlCRP       = htmlCType("RP")
+	htmlCOptgroup = htmlCType("OPTGROUP")
+	htmlCTR       = htmlCType("TR")
+	htmlCTD       = htmlCType("TD")
+	htmlCTH       = htmlCType("TH")
 	htmlCNotInPar = func() map[uint32]bool { // TAG_TYPES_NOT_ALLOWED_IN_PARAGRAPHS (tag.h:280-285)
 		m := map[uint32]bool{}
 		for _, n := range []string{"ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DETAILS", "DIV", "DL",
@@ -92,13 +119,8 @@ func htmlCPush(tags []htmlCTag, tag htmlCTag) []htmlCTag {
 
 // htmlCTypeForName is tag_type_for_name (tag.h:287-298).
 func htmlCTypeForName(name []byte) uint32 {
-	for i, n := range htmlCTagNames {
-		if string(name) == n {
-			if i >= htmlCEndOfVoidTags {
-				return uint32(i + 1)
-			}
-			return uint32(i)
-		}
+	if t, ok := htmlCTypes()[string(name)]; ok {
+		return t
 	}
 	return htmlCCustom
 }
@@ -126,22 +148,22 @@ func htmlCTagEq(a, b *htmlCTag) bool { // tag_eq (tag.h:328-343)
 func htmlCCanContain(self *htmlCTag, other *htmlCTag) bool {
 	child := other.typ
 	switch self.typ {
-	case htmlCType("LI"):
-		return child != htmlCType("LI")
-	case htmlCType("DT"), htmlCType("DD"):
-		return child != htmlCType("DT") && child != htmlCType("DD")
-	case htmlCType("P"):
+	case htmlCLI:
+		return child != htmlCLI
+	case htmlCDT, htmlCDD:
+		return child != htmlCDT && child != htmlCDD
+	case htmlCP:
 		return !htmlCNotInPar[child]
-	case htmlCType("COLGROUP"):
-		return child == htmlCType("COL")
-	case htmlCType("RB"), htmlCType("RT"), htmlCType("RP"):
-		return child != htmlCType("RB") && child != htmlCType("RT") && child != htmlCType("RP")
-	case htmlCType("OPTGROUP"):
-		return child != htmlCType("OPTGROUP")
-	case htmlCType("TR"):
-		return child != htmlCType("TR")
-	case htmlCType("TD"), htmlCType("TH"):
-		return child != htmlCType("TD") && child != htmlCType("TH") && child != htmlCType("TR")
+	case htmlCColgroup:
+		return child == htmlCCol
+	case htmlCRB, htmlCRT, htmlCRP:
+		return child != htmlCRB && child != htmlCRT && child != htmlCRP
+	case htmlCOptgroup:
+		return child != htmlCOptgroup
+	case htmlCTR:
+		return child != htmlCTR
+	case htmlCTD, htmlCTH:
+		return child != htmlCTD && child != htmlCTH && child != htmlCTR
 	}
 	return true
 }
