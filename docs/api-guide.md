@@ -742,6 +742,16 @@ visible := hl.HighlightTreeRange(tree, firstByte, endByte)
 
 `HighlightTreeRange` returns what `Highlight` returns for the whole source, cut at both ends of the range. The query goes only through the nodes that touch the range, and only the injected documents that touch it are parsed, so the time depends on the size of the range and not on the size of the file. After an edit, update the tree as [Incremental reparsing](#incremental-reparsing) shows and ask again. `HighlightTreeRangeUTF16` takes and returns offsets in UTF-16 code units.
 
+Code inside a document gets the colors of its own language if the program imports the aggregate `grammars` package:
+
+| Document | Colored inside |
+| --- | --- |
+| Markdown | Code fences that name a language |
+| HTML, Angular, Blade | `<script>` and `<style>` |
+| Astro, Svelte, Vue | `<script>`, `<style>`, and the TypeScript expressions of the template; in Astro also the code between the `---` lines |
+
+The language comes from the fence, or from the `lang` or `type` attribute of the element. It can be a language name (`kotlin`), an alias (`c++`), or a file extension (`kt`). Code in a language without a grammar stays plain. Builds with the `grammar_subset` tag and the standalone grammar packages do not do this by themselves. To add it there, or to change what a language does, call `RegisterHighlighterInjection`.
+
 `Highlight` returns a range only for a capture that names a color. It never returns query bookkeeping, but the names it does return come from each query, so keep a fallback style for names your theme does not know (for example `embedded`). It leaves out these captures, and predicates and directives still read them:
 
 - private captures, whose names start with `_`;

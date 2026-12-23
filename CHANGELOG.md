@@ -38,6 +38,11 @@ versioning.
 - `ParseIncrementalUTF16` and its variants reuse the old tree. Before, they parsed the whole text again. The WASM runtime does this at every keystroke. They convert only the changed part of the text to UTF-8, if you record the edit and pass a new slice. One edit with its reparse takes 0.01 to 0.15 times as long as before on the ten files measured (11 to 145 KB, median 0.04): 21 µs instead of 1.0 ms in a TypeScript file of 20 KB.
 - A UTF-16 tree needs less memory, because its table of offsets lists only the characters that are not ASCII. For a TypeScript file of 20 KB it holds 202 KB less, and a reparse after an edit allocates 25 KB instead of 233 KB.
 
+### Added
+
+- **`Highlighter` colors the code in web pages.** `<script>` and `<style>` in HTML, Angular, Astro, Blade, Svelte and Vue get the colors of JavaScript, TypeScript, JSON, CSS, SCSS or Less, by their `lang` or `type` attribute. So do the expressions in Astro, Svelte and Vue templates and the code at the top of an Astro file. Before, all of this was plain text. The first page with a script loads the JavaScript grammar. Call `RegisterHighlighterInjection` to change what a language does.
+- A Markdown code fence can name its language by a file extension, such as `kt`, `cs`, `jsx`, `hs` or `tf`. Such code used to stay plain.
+
 ### Fixed
 
 - After `Tree.Release`, `Node.Parent` returns nil, as the other methods of a node do. It used to return the old parent.

@@ -91,9 +91,9 @@ func TestAuditParseSupportWithUnavailableExtensionLanguage(t *testing.T) {
 		t.Fatalf("ParseFilePooled with unavailable language: tree = %v, want nil", tree)
 	}
 
-	lang, query, _, ok := resolveMarkdownFenceLanguage(name)
+	lang, query, _, ok := resolveInjectedLanguage(name)
 	if ok || lang != nil || query != "" {
-		t.Fatalf("resolveMarkdownFenceLanguage(%q) = (%v, %q, ok=%v), want no language", name, lang, query, ok)
+		t.Fatalf("resolveInjectedLanguage(%q) = (%v, %q, ok=%v), want no language", name, lang, query, ok)
 	}
 }
 
@@ -139,8 +139,8 @@ func TestParseFilePooledAndFenceWithNilLanguageFunc(t *testing.T) {
 		t.Fatalf("EvaluateParseSupport = (%q, %q), want unsupported/unavailable", report.Backend, report.Reason)
 	}
 
-	lang, query, _, ok := resolveMarkdownFenceLanguage(name)
+	lang, query, _, ok := resolveInjectedLanguage(name)
 	if ok || lang != nil || query != "" {
-		t.Fatalf("resolveMarkdownFenceLanguage(%q) = (%v, %q, ok=%v), want no language", name, lang, query, ok)
+		t.Fatalf("resolveInjectedLanguage(%q) = (%v, %q, ok=%v), want no language", name, lang, query, ok)
 	}
 }
