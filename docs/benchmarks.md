@@ -317,6 +317,30 @@ timing, see [`cgo_harness/perf_scan`](../cgo_harness/perf_scan/README.md); its
 ratchet records caveats, timeouts, and resource gaps instead of
 extrapolating from this generated-Go microbenchmark.
 
+### Edit latency
+
+`BenchmarkEditLatency` times a keystroke in a file of 137 KiB: `Tree.Edit`, the reparse and
+the release of the old tree. It covers the top 50 languages. For each one it makes 100 edits
+at 25 random places: it types a character, takes it out, types it over the character that
+is there, and puts that one back.
+
+| Metric | Meaning |
+| --- | --- |
+| `valid-p50-ms`, `valid-p99-ms` | Median and 99th percentile of the edits where neither the old nor the new text has a syntax error |
+| `broken-p50-ms`, `broken-p99-ms` | The same for the other edits |
+| `no-tree` | Edits after which the parser returned no tree, if there are any |
+
+The two kinds are apart because an error is a different task: the parser then searches for
+the cheapest way around it, as C does, and that can take longer than the rest of the file.
+
+Each percentile takes the fastest time of each edit in its process. The command runs 20
+processes and takes about half an hour. The output path must not already exist:
+
+```sh
+bash scripts/run_randomized_benchmarks.sh --package ./roottest/bench \
+  --bench-regex '^BenchmarkEditLatency$' --output /tmp/edit-latency.txt
+```
+
 ### Benchmark matrix
 
 For repeatable multi-workload tracking:
