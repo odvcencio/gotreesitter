@@ -40,6 +40,7 @@ versioning.
 - After `Tree.Release`, `Node.Parent` returns nil, as the other methods of a node do. It used to return the old parent.
 - A reparse without an edit never allocates. For a language with an external scanner it could, at a random call: the Go runtime built the cache of a type assertion, up to three times for each type of scanner in the program.
 - The tables of the hand-written lexers no longer leak when a grammar is purged and loaded again: about 3.7 MiB per cycle for C, 18.5 MiB for C++ and 2.2 MiB for Java. Go's lexer now keeps its tables on the `*Language`, so `PurgeEmbeddedLanguageCache()`, `UnloadEmbeddedLanguage()`, size-limit eviction and idle-TTL eviction release them, and the others are gone.
+- `grammargen` now always emits the separate error-recovery lex mode (`LexModes[0]`) with non-initial fixed terminals, mirroring `C/parser.c`, so missing-token recovery after multi-child reductions recognizes closing punctuation like `)` without widening normal parse states ([#2132](https://github.com/odvcencio/gotreesitter/issues/2132)).
 
 ## [1.0.0-rc.4] - 2026-12-22
 

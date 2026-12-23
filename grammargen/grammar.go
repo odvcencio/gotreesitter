@@ -90,7 +90,7 @@ type Grammar struct {
 	ExplicitLexerEOF                           bool          // encode C-style EOF transitions and treat a bare NUL terminal as a byte; a grammar with a bare NUL terminal is built this way even when this is false
 	CCompatibleParseActions                    bool          // order shifts last and honor precedence in derived keyword conflicts
 	AllExternalTokensInRecovery                bool          // enable every external scanner token in the error lexer state
-	SeparateErrorLexMode                       bool          // emit an error-state lexer with non-initial fixed terminals
+	SeparateErrorLexMode                       bool          // deprecated: a separate error-recovery lex mode is now always emitted; retained for compatibility
 	RecoveryLookaheadTokens                    []string      // additional terminals allowed by reduce-follow and missing-token lookahead analysis
 	EnableLRSplitting                          bool          // opt-in: attempt LR(1) state splitting for merge pathology
 	BinaryRepeatMode                           bool          // use tree-sitter's binary repeat helper shape (aux→seq(aux,aux)|inner)
