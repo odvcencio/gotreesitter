@@ -21,13 +21,8 @@ const bladeCXSlotLen = len("X-SLOT")
 
 // bladeCTypeForName matches tag_type_for_name (C/src/tag.h:297-314).
 func bladeCTypeForName(name []byte) uint32 {
-	for i, n := range htmlCTagNames {
-		if string(name) == n {
-			if i >= htmlCEndOfVoidTags {
-				return uint32(i + 1)
-			}
-			return uint32(i)
-		}
+	if t, ok := htmlCTypes()[string(name)]; ok {
+		return t
 	}
 	if string(name) == "X-SLOT" {
 		return bladeCXSlot

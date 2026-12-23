@@ -5,6 +5,7 @@ package grammarruntime
 import (
 	"bytes"
 	"encoding/binary"
+	"sync"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
@@ -38,7 +39,8 @@ const (
 	astroExactEnd           = 127 // END_ (C/src/tag.h:142)
 )
 
-// astroExactType returns the TagType enum value for a named tag in C/src/tag.h:6-143.
+// astroExactType returns the TagType enum value for a named tag in C/src/tag.h:6-143. It searches
+// the table: a scan uses astroExactTypes.
 func astroExactType(name string) uint32 {
 	for i, n := range astroExactTagNames {
 		if n == name {
@@ -50,6 +52,9 @@ func astroExactType(name string) uint32 {
 	}
 	panic("astro: no exact tag " + name)
 }
+
+// astroExactTypes returns the TagType of every name of the table.
+var astroExactTypes = sync.OnceValue(func() map[string]uint32 { return tagTypes(astroExactTagNames[:], astroExactType) })
 
 var (
 	astroExactScript   = astroExactType("script")
@@ -94,18 +99,10 @@ func astroExactTypeForName(name []byte) uint32 {
 	if len(name) == 0 {
 		return 0
 	}
-	if string(name) == "custom" {
-		return astroExactCustom
+	if t, ok := astroExactTypes()[string(name)]; ok {
+		return t
 	}
-	for i, n := range astroExactTagNames {
-		if string(name) == n {
-			if i >= astroExactEndOfVoidTags {
-				return uint32(i + 1)
-			}
-			return uint32(i)
-		}
-	}
-	return astroExactCustom
+	return astroExactCustom // also for the name "custom"
 }
 
 // astroExactTagForName ports tag_for_name (C/src/tag.h:313-322).

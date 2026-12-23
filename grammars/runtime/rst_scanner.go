@@ -3,6 +3,8 @@
 package grammarruntime
 
 import (
+	"unicode/utf8"
+
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
@@ -319,6 +321,27 @@ var rstEndChars = [...]rune{
 	0x201a, 0x201e,
 }
 
+const (
+	rstMarkStart = 1 << iota // rstIsStartChar
+	rstMarkEnd               // rstIsEndChar
+)
+
+// rstASCII has the marks of the ASCII characters. The scanner tests every character of a text, and
+// the lists are long.
+var rstASCII = func() (marks [utf8.RuneSelf]uint8) {
+	add := func(list []rune, mark uint8) {
+		for _, c := range list {
+			if c < utf8.RuneSelf {
+				marks[c] |= mark
+			}
+		}
+	}
+	add(rstStartChars[:], rstMarkStart)
+	add(rstEndChars[:], rstMarkEnd)
+	add(rstDelimChars[:], rstMarkStart|rstMarkEnd) // no range of rstDelimRanges holds ASCII
+	return marks
+}()
+
 func rstIsDelimChar(c rune) bool {
 	for _, d := range rstDelimChars {
 		if c == d {
@@ -334,6 +357,9 @@ func rstIsDelimChar(c rune) bool {
 }
 
 func rstIsStartChar(c rune) bool {
+	if uint32(c) < utf8.RuneSelf {
+		return rstASCII[c]&rstMarkStart != 0
+	}
 	for _, s := range rstStartChars {
 		if c == s {
 			return true
@@ -343,6 +369,9 @@ func rstIsStartChar(c rune) bool {
 }
 
 func rstIsEndChar(c rune) bool {
+	if uint32(c) < utf8.RuneSelf {
+		return rstASCII[c]&rstMarkEnd != 0
+	}
 	for _, e := range rstEndChars {
 		if c == e {
 			return true
