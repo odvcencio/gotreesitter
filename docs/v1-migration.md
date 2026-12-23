@@ -30,8 +30,8 @@ For the binary grammar blob contract, see [grammar-format-v1.md](grammar-format-
   subtrees on certified grammars and registered external scanners. When an old
   tree cannot be proven reuse-safe — including uncertified custom or modified
   grammars, unregistered custom external scanners, changed scanner/table
-  bindings, caller `TokenSource` streams, explicit `ParseWorkLimits`, UTF-16 old
-  trees, or released or cross-language trees, or mismatched edits — the parser falls back cleanly to
+  bindings, caller `TokenSource` streams, explicit `ParseWorkLimits`,
+  released or cross-language trees, or mismatched edits — the parser falls back cleanly to
   a fresh parse on `internal/ccore` and sets
   `IncrementalParseProfile.ReuseUnsupported`. `ReuseUnsupportedReason` is
   `configured_work_limits` for explicit work limits and the generic

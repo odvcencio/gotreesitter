@@ -790,7 +790,7 @@ func equalUTF16Units(a, b []uint16) bool {
 }
 
 func (p *Parser) parseIncrementalUTF16(source []uint16, oldTree *Tree) (*Tree, error) {
-	utf8Source, sourceMap, err := encodeUTF16ToUTF8WithMapChecked(source)
+	utf8Source, sourceMap, err := encodeUTF16Edited(source, oldTree)
 	if err != nil {
 		return nil, err
 	}
@@ -826,7 +826,7 @@ func (p *Parser) ParseIncrementalUTF16WithTokenSourceFactory(source []uint16, ol
 }
 
 func (p *Parser) parseIncrementalUTF16WithTokenSourceFactory(source []uint16, oldTree *Tree, factory TokenSourceFactory) (*Tree, error) {
-	utf8Source, sourceMap, err := encodeUTF16ToUTF8WithMapChecked(source)
+	utf8Source, sourceMap, err := encodeUTF16Edited(source, oldTree)
 	if err != nil {
 		return nil, err
 	}

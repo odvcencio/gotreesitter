@@ -2432,14 +2432,13 @@ const (
 	ccoreIncrEditMismatch           // the recorded edits do not turn the old source into the new source
 	ccoreIncrOldHasError            // the core tree has an error (C's error cost above zero)
 	ccoreIncrResultError            // the incremental result has an error: a fresh parse decides
-	ccoreIncrEncoding               // the old tree's source is not UTF-8
 	ccoreIncrWorkLimits             // explicit ParseWorkLimits require a fresh work schedule
 	ccoreIncrCount
 )
 
 var ccoreIncrFallbackNames = [ccoreIncrCount]string{
 	"incr_not_certified", "old_tree_foreign", "old_tree_released", "old_other_binding", "old_other_language",
-	"edits_not_carried", "edit_mismatch", "old_has_error", "result_has_error", "old_encoding", "configured_work_limits",
+	"edits_not_carried", "edit_mismatch", "old_has_error", "result_has_error", "configured_work_limits",
 }
 
 var (
@@ -2478,8 +2477,6 @@ func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*cco
 		return nil, ccoreIncrOtherBinding
 	case st.ct.Released():
 		return nil, ccoreIncrReleased
-	case old.sourceEncoding != InputEncodingUTF8:
-		return nil, ccoreIncrEncoding
 	case st.broken || st.subtreeRooted || st.edits != len(old.edits):
 		return nil, ccoreIncrEditsNotCarried
 	case !ccoreEditsDescribe(old.source, source, old.edits):
