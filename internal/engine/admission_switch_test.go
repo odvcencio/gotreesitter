@@ -2428,7 +2428,7 @@ func TestCcoreIncrConcurrentReaders(t *testing.T) {
 }
 
 // ccoreEdit reports whether the core tree
-// took the edit and moves the core root; ccoreRoot reads it; ccoreLink is the one
+// took the edit; ccoreRoot reads its root; ccoreLink is the one
 // link (nil for a tree without a core tree).
 func TestCcoreIncrSeams(t *testing.T) {
 	lang := ccoreRouteLang(t, "json")
@@ -2452,8 +2452,8 @@ func TestCcoreIncrSeams(t *testing.T) {
 	if !CcoreTestSeamEdit(tree, e) {
 		t.Fatal("the core tree did not take the edit")
 	}
-	if r1, _ := CcoreTestSeamRoot(tree); r1 == r0 {
-		t.Fatal("the core root did not move after the edit")
+	if !tree.RootNode().HasChanges() {
+		t.Fatal("the core root has no changes after the edit")
 	}
 	bad := e
 	bad.StartByte, bad.OldEndByte = 9, 5 // start after end: refused, and the tree is marked as not carried
@@ -5836,8 +5836,8 @@ func TestCcoreShortcutPolicyKeepsFirstForestEditNative(t *testing.T) {
 		policy    certified.ShortcutPolicy
 		shortcuts int64
 	}{
-		{"historical forest policy", certified.ShortcutDefault, 0},
-		{"explicit ordinary policy", certified.ShortcutOrdinary, 0},
+		{"historical forest policy", certified.ShortcutDefault, 1},
+		{"explicit ordinary policy", certified.ShortcutOrdinary, 1},
 		{"explicit token-stable policy", certified.ShortcutTokenStable, 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {

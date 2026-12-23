@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run from a Docker container with the repository mounted read-only. Each
 # language/route gets its own process; keep partial results on the first failure.
+# A process makes the 72 edits twice: through the whole text as C does, and as shipped.
 set -euo pipefail
 if [[ ! -f /.dockerenv ]]; then
   echo 'run_v1_invariant_sessions.sh requires Docker isolation' >&2
@@ -87,12 +88,12 @@ for row in (out / 'status.tsv').read_text().splitlines():
     seen.add(key)
     text = (out / ('invariant-%s-%s.log' % key)).read_text()
     receipt = re.search(r'language=' + re.escape(language) + r' fixture=\S+ sample_bytes=\d+ session_steps=(\d+) no_edit_allocs=(\S+) d8_verified_splits=(\d+)', text)
-    valid = code == '0' and re.search(r'^PASS$', text, re.M) and re.search(r'^--- PASS: TestV1InvariantGateR4EditSession \(', text, re.M) and '--- FAIL:' not in text and '--- SKIP:' not in text and receipt is not None and receipt[1] == '72' and receipt[2] == '0'
+    valid = code == '0' and re.search(r'^PASS$', text, re.M) and re.search(r'^--- PASS: TestV1InvariantGateR4EditSession \(', text, re.M) and '--- FAIL:' not in text and '--- SKIP:' not in text and receipt is not None and receipt[1] == '144' and receipt[2] == '0'
     (passed if valid else rejected).append({'route': int(route), 'language': language, 'exit_code': int(code)})
     if valid:
         verified_splits += int(receipt[3])
 complete = seen == expected and not rejected and before['go_files'] == after
-summary = {'passed': complete, 'source_sha': before['source_sha'], 'languages': len(languages), 'required_sessions': len(expected), 'passed_sessions': len(passed), 'completed_edit_steps': 72 * len(passed), 'no_edit_allocations_in_passed_sessions': 0, 'source_unchanged': before['go_files'] == after, 'rejected': rejected, 'missing': [list(x) for x in sorted(expected - seen)], 'binary_sha256': hashlib.sha256((out / 'root.test').read_bytes()).hexdigest(), 'counter_sha256': hashlib.sha256((out / 'counters.json').read_bytes()).hexdigest(), 'timing_claim': False}
+summary = {'passed': complete, 'source_sha': before['source_sha'], 'languages': len(languages), 'required_sessions': len(expected), 'passed_sessions': len(passed), 'completed_edit_steps': 144 * len(passed), 'no_edit_allocations_in_passed_sessions': 0, 'source_unchanged': before['go_files'] == after, 'rejected': rejected, 'missing': [list(x) for x in sorted(expected - seen)], 'binary_sha256': hashlib.sha256((out / 'root.test').read_bytes()).hexdigest(), 'counter_sha256': hashlib.sha256((out / 'counters.json').read_bytes()).hexdigest(), 'timing_claim': False}
 summary['d8_verified_splits'] = verified_splits
 (out / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
 print(json.dumps({k: v for k, v in summary.items() if k not in ['rejected', 'missing']}, sort_keys=True))

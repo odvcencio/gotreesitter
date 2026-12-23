@@ -34,6 +34,12 @@ import "unsafe"
 // In all other cases the parser goes C's way through the whole text (parseWith): if the old
 // tree or the new text has an error, if there are included ranges, a logger or a source of
 // tokens, and if the change needs more than localWork steps.
+//
+// One fault of C stays. After an old node that it takes whole, C reads the next token in the
+// state after that node. A parse without an old tree reads it in the state before the last
+// reductions, and the lexer may look further there. Then the token does not know all the text
+// that it depends on, and a later edit of that text does not mark it. The next reparse makes a
+// wrong tree, on C's way and here.
 
 const (
 	localWork = 512 // the parser steps after which a local reparse gives up
@@ -543,6 +549,9 @@ func (p *Parser) growStack() bool {
 		kids = push(&p.led, push(&p.led, kids, left), extras...)
 	} else {
 		kids = push(&p.led, kids, p.children(steps[top].h)[:steps[top].slot]...)
+	}
+	for i := range steps[top:l.up] {
+		p.reusedNodes += int(steps[top+i].slot)
 	}
 	l.kids = kids
 	at := steps[top].at.bytes

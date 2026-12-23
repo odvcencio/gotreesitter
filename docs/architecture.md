@@ -58,6 +58,12 @@ external scanners, caller `TokenSource` streams, or explicit
 `ParseWorkLimits` — the parser fails closed to a fresh parse on `internal/ccore`.
 When no edit occurred, `ParseIncremental` returns the existing tree handle with zero
 allocations.
+In a file without a syntax error, the parser usually starts next to the change and
+stops as soon as the rest of the old tree fits again (a local reparse,
+`internal/ccore/local.go`). C goes through the whole file instead, and so does this
+parser when a local reparse is not possible: when there is a syntax error before or
+after the edit, when the grammar was ambiguous at the change, or when the change
+reaches far, such as an opened comment.
 `Tree.Edit` still goes along the child lists on the path to the change, so
 incremental parsing is not an absolute `O(edit)` guarantee.
 

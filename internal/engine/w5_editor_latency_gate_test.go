@@ -1080,9 +1080,11 @@ func TestW5DeterminismAcrossFreshParsers(t *testing.T) {
 
 // The W5 editor-latency gate edits one pinned Go file twice: byte 2959 changes
 // from E to Z, then back. It fails when a reuse counter falls or a work counter
-// rises against the base. Each step below carries the counters that the base
-// (ba95e4ea1) reported. The file is the one the cliff report vendors, so this
-// runs in the root-package race lane before the paired editor-latency job.
+// rises. The parser answers both edits with a local reparse: it reads one token, and
+// the new tree has all other bytes from the old one. A reparse as in C reads 22,376
+// tokens and keeps 44 nodes with 3,166 bytes. The file is the one the cliff report
+// vendors, so this runs in the root-package race lane before the paired
+// editor-latency job.
 func TestGoOneByteUndoReuseDoesNotFall(t *testing.T) {
 	compressed, err := os.ReadFile(repoPath("internal", "benchfixtures", "testdata", "cliffs", "go_elf.go.gz"))
 	if err != nil {
@@ -1121,12 +1123,8 @@ func TestGoOneByteUndoReuseDoesNotFall(t *testing.T) {
 		minSubtrees         uint64
 		minBytes            uint64
 	}{
-		// Re-based on the go blob built from upstream's grammar text. Tokens fall
-		// (22,385 to 22,376 and 22,393 to 22,376), reused subtrees and bytes
-		// rise, and allocated nodes rise by 5.6% (109,017 to 115,082 and 109,036
-		// to 115,082). The cause of the node rise is not investigated.
-		{"edit", edited, forward, 22376, 115082, 18, 44, 3166},
-		{"undo", restored, undo, 22376, 115082, 18, 44, 3166},
+		{"edit", edited, forward, 1, 1, 0, 28, 140016},
+		{"undo", restored, undo, 1, 1, 0, 28, 140016},
 	}
 
 	parser := gts.NewParser(lang)

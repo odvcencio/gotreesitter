@@ -24,6 +24,11 @@ import (
 // trees count as one when versions meet.
 //
 // A tree keeps these three kinds of places. Notes do not change once a tree has them.
+//
+// No local reparse starts from a tree with an error. But the next parse takes nodes without
+// an error from it, with their notes, and so do the parses after that. So a note that is only
+// there because of the error would stay for good. Two kinds are left out: what the versions
+// that the error made have read, and the choice between two whole trees with an error.
 
 // place is a moment of the parse. Each byte b has two: 2*b, before the parser reads the
 // token there, and 2*b+1, after the reductions that this token causes.
@@ -151,6 +156,7 @@ type noteTaker struct {
 	now notes // the notes so far
 
 	several bool   // there are several versions
+	broken  bool   // all of them have an error, and none has gone on in two ways since
 	since   place  // from this place on
 	reach   uint32 // the byte up to which the lexer has looked since then
 
@@ -168,7 +174,7 @@ func (t *noteTaker) bytes() int { return int(t.now.spanBytes()) + cap(t.stack)*4
 // startNotes begins the notes of a parse that starts at byte at.
 func (p *Parser) startNotes(at uint32) {
 	t := &p.notes
-	t.several, t.end = false, lastPlace
+	t.several, t.broken, t.end = false, false, lastPlace
 	for i := range t.now {
 		if t.now[i] = t.now[i][:0]; t.was != nil {
 			t.next[i] = spanAfter(t.was[i], placeAt(at))
@@ -219,6 +225,9 @@ func severalActions(actions []Action) bool {
 // tok at byte at causes. An empty token has the same byte before and after it.
 func (p *Parser) noteSeveral(at uint32, tok Handle) {
 	t := &p.notes
+	if t.several {
+		p.endSeveral(at)
+	}
 	t.several, t.since, t.reach = true, placeAt(at), at
 	if tok != 0 && p.totalSize(tok).bytes != 0 {
 		t.since++
@@ -226,20 +235,33 @@ func (p *Parser) noteSeveral(at uint32, tok Handle) {
 	p.noteReach(at, tok)
 }
 
+// endSeveral notes the places since there are several versions. The parser is at byte at.
+// Without the error, broken versions would not be there. What they have read has no say in
+// how the parser came to a node without an error.
+func (p *Parser) endSeveral(at uint32) {
+	t := &p.notes
+	if t.broken {
+		t.reach = at + 1
+	}
+	p.note(unsurePlaces, t.since, placeAt(t.reach))
+	t.several, t.broken = false, false
+}
+
 // noteVersions is called when the number of versions has become one, or more than one.
 func (p *Parser) noteVersions() {
-	t := &p.notes
-	if t.several {
-		t.several = false
-		p.note(unsurePlaces, t.since, placeAt(t.reach))
-		return
-	}
-	at := maxByte
+	at, broken := maxByte, true
 	for i := range p.heads {
-		at = min(at, p.nodes[p.heads[i].node].position.bytes)
+		n := &p.nodes[p.heads[i].node]
+		at = min(at, n.position.bytes)
+		broken = broken && (n.errorCost != 0 || n.state == 0)
+	}
+	if p.notes.several {
+		p.endSeveral(at)
+		return
 	}
 	p.noteSeveral(at, 0)
 	p.noteReach(p.cacheAt, p.cacheTok)
+	p.notes.broken = broken
 }
 
 // noteReach notes how far the lexer has looked to read the token tok at byte at. The
@@ -273,18 +295,12 @@ func (p *Parser) noteMet(n int32, kids []Handle) {
 		return
 	}
 	stack := push(&p.led, t.stack[:0], n)
-	for last := len(kids) - 1; last > 0; last-- {
-		from := len(stack) // the nodes before kids[last]
-		for _, n := range stack[:from] {
-			for i := 0; i < int(p.nodes[n].linkCount); i++ {
-				l := p.nodeLink(n, i)
-				if l.sub != kids[last] || has(stack[from:], l.node) {
-					continue
-				}
-				stack = push(&p.led, stack, l.node)
-			}
+	for last := len(kids) - 1; last > 0 && len(stack) != 0; last-- {
+		if nd := &p.nodes[stack[0]]; len(stack) == 1 && nd.linkCount == 1 && nd.link0Sub == kids[last] {
+			stack[0] = nd.link0Node
+		} else {
+			stack = p.nodesBefore(stack, kids[last])
 		}
-		stack = stack[:copy(stack, stack[from:])]
 		for _, n := range stack {
 			if nd := &p.nodes[n]; nd.linkCount > 1 {
 				x := p.placeAfter(kids[:last], nd.position.bytes)
@@ -294,6 +310,19 @@ func (p *Parser) noteMet(n int32, kids []Handle) {
 		}
 	}
 	t.stack = stack[:0]
+}
+
+// nodesBefore returns the nodes from which kid leads to one of stack.
+func (p *Parser) nodesBefore(stack []int32, kid Handle) []int32 {
+	from := len(stack)
+	for _, n := range stack[:from] {
+		for i := 0; i < int(p.nodes[n].linkCount); i++ {
+			if l := p.nodeLink(n, i); l.sub == kid && !has(stack[from:], l.node) {
+				stack = push(&p.led, stack, l.node)
+			}
+		}
+	}
+	return stack[:copy(stack, stack[from:])]
 }
 
 func has(nodes []int32, n int32) bool {
@@ -342,8 +371,14 @@ func (p *Parser) noteOrder(ways []stackSlice, end uint32) {
 	if !p.notes.on || len(ways) < 2 {
 		return
 	}
+	kids, i := ways[0].subtrees, 1
+	for i < len(ways) && p.alike(kids, ways[i].subtrees) {
+		i++
+	}
+	if i == len(ways) {
+		return
+	}
 	first, common := maxByte, end
-	kids := ways[0].subtrees
 	at := end - p.totalBytes(kids)
 	for i := range ways[1:] {
 		others := ways[i+1].subtrees
@@ -355,9 +390,25 @@ func (p *Parser) noteOrder(ways []stackSlice, end uint32) {
 	}
 }
 
+// alike reports whether two lists have equally many nodes, each as long as its counterpart.
+func (p *Parser) alike(kids, others []Handle) bool {
+	if len(kids) != len(others) {
+		return false
+	}
+	for i, kid := range kids {
+		if kid != others[i] && p.totalSize(kid).bytes != p.totalSize(others[i]).bytes {
+			return false
+		}
+	}
+	return true
+}
+
 // firstApart returns the first byte at which an extra would be a child in one of two lists
 // of children, but not in the other, or maxByte. kids start at byte a, and others at byte b.
 func (p *Parser) firstApart(kids []Handle, a uint32, others []Handle, b uint32) uint32 {
+	if a == b && p.alike(kids, others) {
+		return maxByte
+	}
 	for i := 0; ; i++ {
 		switch {
 		case i == len(kids) && i == len(others):

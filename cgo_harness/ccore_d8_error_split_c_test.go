@@ -120,7 +120,9 @@ func d8CertifyErrReuse(t *testing.T) func() {
 // token "do" as an ERROR node on incremental reparse while a fresh parse lexes
 // "do" as a clean command word. This test proves Go matches pinned C on both
 // incremental and fresh parses (0 structural diffs and identical raw subtree
-// record hashes) for delete, insert, and replace edits.
+// record hashes) for delete, insert, and replace edits when it goes through the
+// whole text as C does. The parser as shipped makes a local reparse, and its tree
+// must be the fresh one, because neither text has an error.
 func TestCcoreD8BashCleanOldPos2113MatchesPinnedC(t *testing.T) {
 	defer d8CertifyErrReuse(t)()
 
@@ -152,9 +154,17 @@ func TestCcoreD8BashCleanOldPos2113MatchesPinnedC(t *testing.T) {
 	}
 
 	compared := 0
-	for _, cls := range []string{"delete", "insert", "replace"} {
-		t.Run(cls, func(t *testing.T) {
-			edited, ge := d8BuildSingleByteEdit(src, pos, cls)
+	for _, run := range []struct {
+		cls       string
+		wholeText bool
+	}{{"delete", true}, {"insert", true}, {"replace", true}, {"delete", false}, {"insert", false}, {"replace", false}} {
+		name := run.cls
+		if !run.wholeText {
+			name += "_as_shipped"
+		}
+		t.Run(name, func(t *testing.T) {
+			defer bind.ShortcutOff(bind.ShortcutOff(run.wholeText))
+			edited, ge := d8BuildSingleByteEdit(src, pos, run.cls)
 			se := gradSitterEdit(ge)
 
 			cFresh := cp.Parse(edited, nil)
@@ -192,7 +202,7 @@ func TestCcoreD8BashCleanOldPos2113MatchesPinnedC(t *testing.T) {
 			defer gIncr.Release()
 
 			if !gIncr.ParseRuntime().IncrementalOldTreeReuseRoute {
-				t.Fatalf("expected ccore incremental reuse route on %s", cls)
+				t.Fatalf("expected ccore incremental reuse route on %s", name)
 			}
 
 			cFreshH, cFreshL, cFreshRC := corecords.Hash(cFresh, "")
@@ -213,14 +223,21 @@ func TestCcoreD8BashCleanOldPos2113MatchesPinnedC(t *testing.T) {
 			if err := witness.CheckFixture(); err != nil {
 				t.Fatal(err)
 			}
+			if bind.Local(gIncr) == run.wholeText {
+				t.Fatalf("local reparse = %t", bind.Local(gIncr))
+			}
+			wantIncr := cIncr
+			if !run.wholeText {
+				wantIncr = cFresh
+			}
 			var freshDiffs, incrDiffs []string
 			compareNodes(gFresh.RootNode(), gl, cFresh.RootNode(), "root", &freshDiffs)
-			compareNodes(gIncr.RootNode(), gl, cIncr.RootNode(), "root", &incrDiffs)
+			compareNodes(gIncr.RootNode(), gl, wantIncr.RootNode(), "root", &incrDiffs)
 			if len(freshDiffs) != 0 {
 				t.Fatalf("Go fresh != C fresh (%d diffs): first=%s", len(freshDiffs), freshDiffs[0])
 			}
 			if len(incrDiffs) != 0 {
-				t.Fatalf("Go incr != C incr (%d diffs): first=%s", len(incrDiffs), incrDiffs[0])
+				t.Fatalf("Go incr is not the wanted tree (%d diffs): first=%s", len(incrDiffs), incrDiffs[0])
 			}
 
 			gFreshH, gFreshL := bind.CompactRecords(gFresh, nil)
@@ -228,14 +245,15 @@ func TestCcoreD8BashCleanOldPos2113MatchesPinnedC(t *testing.T) {
 			if gFreshH != cFreshH || gFreshL != cFreshL {
 				t.Fatalf("fresh records mismatch: Go=(%016x,%d) C=(%016x,%d)", gFreshH, gFreshL, cFreshH, cFreshL)
 			}
-			if gIncrH != cIncrH || gIncrL != cIncrL {
+			// A local reparse does not keep C's hidden records.
+			if run.wholeText && (gIncrH != cIncrH || gIncrL != cIncrL) {
 				t.Fatalf("incremental records mismatch: Go=(%016x,%d) C=(%016x,%d)", gIncrH, gIncrL, cIncrH, cIncrL)
 			}
 			compared++
 		})
 	}
-	if compared != 3 {
-		t.Fatalf("compared %d edit classes, want 3", compared)
+	if compared != 6 {
+		t.Fatalf("compared %d edits, want 6", compared)
 	}
 }
 

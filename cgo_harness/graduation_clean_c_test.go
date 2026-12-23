@@ -12,7 +12,6 @@ import (
 
 	"github.com/odvcencio/gotreesitter/cgo_harness/internal/corecords"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
-	"github.com/odvcencio/gotreesitter/internal/ccore/bind/bindtest"
 )
 
 // gradCleanC checks the entire C tree, including missing and error nodes.
@@ -412,64 +411,6 @@ func TestGraduationStoreSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Printf("GRADSOURCE status=pass source=%q bytes=%d\n", name, len(source))
-}
-
-// gradCleanNoShortcut compares core reuse with C with the shortcut disabled.
-func gradCleanNoShortcut(t *testing.T, c *gradCtx, src []byte, steps []gradStep) (int, string) {
-	if src == nil {
-		return -1, "no clean source"
-	}
-	if len(steps) == 0 {
-		return -1, "no clean steps"
-	}
-	core, err := ccoreNewE(c.lang)
-	if err != nil {
-		return -1, err.Error()
-	}
-	core.SetShortcut(false)
-	if stop := core.Parse(src, nil); stop != "" {
-		return -1, stop
-	}
-	tree := core.Tree()
-	defer func() { core.Release(tree) }()
-	var log []string
-	cp := gradCParser(t, c, &log)
-	defer cp.Close()
-	ct := cp.Parse(src, nil)
-	if ct == nil {
-		return -1, "C parse failed"
-	}
-	defer func() {
-		if ct != nil {
-			ct.Close()
-		}
-	}()
-	differing := 0
-	for _, st := range steps {
-		log = log[:0]
-		ct.Edit(gradSitterEdit(*st.edit))
-		nextC := cp.Parse(st.src, ct)
-		ct.Close()
-		ct = nextC
-		if ct == nil {
-			return -1, "C reparse failed"
-		}
-		e := st.edit
-		ce := bindtest.Edit{StartByte: e.StartByte, OldEndByte: e.OldEndByte, NewEndByte: e.NewEndByte, StartRow: e.StartPoint.Row, StartCol: e.StartPoint.Column, OldEndRow: e.OldEndPoint.Row, OldEndCol: e.OldEndPoint.Column, NewEndRow: e.NewEndPoint.Row, NewEndCol: e.NewEndPoint.Column}
-		edited := core.Edit(tree, ce)
-		next, stop := core.ParseIncremental(st.src, edited, nil)
-		core.Release(edited)
-		core.Release(tree)
-		tree = next
-		if stop != "" || !tree.Valid() {
-			return -1, "core reparse stopped: " + stop
-		}
-		nodes, _, _ := core.ReuseStats()
-		if nodes != gradCount(log, "reuse_node ") {
-			differing++
-		}
-	}
-	return differing, ""
 }
 
 func gradCleanShortReason(source []byte, steps, served int) string {

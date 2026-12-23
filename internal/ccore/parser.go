@@ -493,7 +493,9 @@ func (p *Parser) accept(version int, lookahead Handle) {
 			if rootBytes > finBytes {
 				p.finished = root
 			} else if rootBytes == finBytes {
-				p.noteChoice(p.children(p.finished), p.children(root), 0)
+				if p.errorCost(p.finished) == 0 || p.errorCost(root) == 0 {
+					p.noteChoice(p.children(p.finished), p.children(root), 0)
+				}
 				if p.selectTree(p.finished, root) {
 					p.finished = root
 				}
@@ -552,7 +554,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		if p.local.first != 0 {
 			lookahead, laSym = p.local.first, p.symbol(p.local.first)
 			entry, p.local.first = p.tableEntry(state, laSym), 0
-		} else if !p.local.on || p.cacheTok == 0 || p.cacheAt != position { // else a version that is gone has read the token
+		} else if !p.local.on || !p.tokenCached(position, lastExternal) { // else a version that is gone has read the token
 			lookahead = p.reuseNode(version, &state, position, lastExternal, &entry, &laSym)
 			didReuse = lookahead != 0
 			if didReuse && p.local.on { // the other versions find it as if the lexer had read it
@@ -677,7 +679,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				continue
 			}
 		}
-		if len(actions) > 1 && p.notes.on && !p.notes.several && severalActions(actions) {
+		if len(actions) > 1 && p.notes.on && (!p.notes.several || p.notes.broken) && severalActions(actions) {
 			p.noteSeveral(position, lookahead)
 		}
 		didReduce := false

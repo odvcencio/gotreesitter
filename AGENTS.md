@@ -26,7 +26,7 @@ Run the invariant gate for every language that an engine PR can affect:
 - The root covers the input, or the stop reason explains the gap.
 - A reparse without edits allocates nothing.
 
-The gate replays error-tree differences on the same edit history in pinned C. Hurl needs the 0.27.1 generator from the parity image. Mount it read-only alongside the source and use an empty evidence directory outside the checkout.
+The gate runs each edit session twice, with local reparses switched off and as shipped. It replays error-tree differences on the same edit history in pinned C. Hurl needs the 0.27.1 generator from the parity image. Mount it read-only alongside the source and use an empty evidence directory outside the checkout.
 
 ```bash
 generators=$(mktemp -d)

@@ -28,7 +28,6 @@ import (
 	g "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind/bindtest"
-	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -236,7 +235,8 @@ func b7Langs() []string {
 
 // TestCcoreB7Counters compares, for the clean edit classes, the tokens lexed,
 // the records reused and the bytes reused of the public API (route on) with C's
-// parse log and with the core's own trace.
+// parse log and with the core's own trace. It compares each edit twice: with every
+// reparse through the whole text, as in C, and as shipped, with a local reparse.
 func TestCcoreB7Counters(t *testing.T) {
 	if os.Getenv("CCORE_B7_LANG") == "" {
 		t.Skip("set CCORE_B7_LANG")
@@ -258,8 +258,10 @@ func TestCcoreB7Counters(t *testing.T) {
 					if step == 1 {
 						from, to, e, name = pr.alt, pr.base, pr.back, pr.backName
 					}
-					b7CountCell(t, lang, sz.name, name, gl, cl, from, to, e)
-					langCells++
+					for _, local := range []bool{false, true} {
+						b7CountCell(t, lang, sz.name, name, gl, cl, from, to, e, local)
+						langCells++
+					}
 				}
 			}
 		}
@@ -279,17 +281,18 @@ func TestCcoreB7Counters(t *testing.T) {
 }
 
 // b7ExpectedCells is the number of cells of one language: three document sizes and, for each,
-// the clean edit classes in both directions.
-const b7ExpectedCells = 12
+// the clean edit classes in both directions, without and with a local reparse.
+const b7ExpectedCells = 24
 
-// b7KnownCellDifferences lists the cells (lang/size/class) whose counters cannot equal C's by
+// b7KnownCellDifferences lists the cells (lang/size/class/local) whose counters cannot equal C's by
 // design, with the reason. A cell in the list must differ, and the test fails when it no
 // longer does. Empty: every cell of the four languages equals C.
 var b7KnownCellDifferences = map[string]string{}
 
 var b7KnownSeen = map[string]bool{}
 
-func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sitter.Language, from, to []byte, e *bindtest.Edit) {
+func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sitter.Language, from, to []byte, e *bindtest.Edit, local bool) {
+	defer bind.ShortcutOff(bind.ShortcutOff(!local))
 	// ours, through the public API
 	p := g.NewParser(gl)
 	tree, err := p.Parse(from)
@@ -308,9 +311,8 @@ func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sit
 	_, _, views1 := bind.ViewCounters()
 	shortcutDelta := views1["shortcut_reparses"] - views0["shortcut_reparses"]
 	shortcut := shortcutDelta == 1
-	wantShortcut := b7WantShortcut(gl, ccoreViewsEnabled(), class)
-	if shortcutDelta < 0 || shortcutDelta > 1 || shortcut != wantShortcut {
-		t.Errorf("%s/%s/%s: shortcut reparses=%d, want %t", lang, size, class, shortcutDelta, wantShortcut)
+	if shortcutDelta < 0 || shortcutDelta > 1 || shortcut != local {
+		t.Errorf("%s/%s/%s: local reparses=%d, want %t", lang, size, class, shortcutDelta, local)
 	}
 	servedIncr := i1 - i0u
 	tokOurs := next.ParseRuntime().TokensConsumed
@@ -353,7 +355,7 @@ func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sit
 	if os.Getenv("CCORE_MUTATE_COUNTERS") != "" { // mutation check: one counter of ours is changed; the test must fail
 		tokOurs++
 	}
-	cell := lang + "/" + size + "/" + class
+	cell := fmt.Sprintf("%s/%s/%s/%t", lang, size, class, local)
 	var diffs []string
 	if servedIncr != 1 {
 		diffs = append(diffs, fmt.Sprintf("the core served %d incremental parses, want 1", servedIncr))
@@ -364,6 +366,9 @@ func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sit
 		}
 		if prof.ReusedBytes < cb {
 			diffs = append(diffs, fmt.Sprintf("bytes reused: ours %d, core %d", prof.ReusedBytes, cb))
+		}
+		if cn2 != cReuse {
+			diffs = append(diffs, fmt.Sprintf("records reused: C %d, core %d", cReuse, cn2))
 		}
 		if divs := compactT3StructuralDivergences(next.RootNode(), gl, cn.RootNode()); len(divs) != 0 {
 			diffs = append(diffs, fmt.Sprintf("tree differs from C: %s", compactT3FormatDivergence(divs[0])))
@@ -765,6 +770,7 @@ func b7Session(t *testing.T, lang string) {
 }
 
 func TestCcoreTSXOrdinaryEditPreservesParseState(t *testing.T) {
+	defer bind.ShortcutOff(bind.ShortcutOff(true)) // a local reparse gives the token the state of a fresh parse
 	lang, cLang := ccoreLanguages(t, "tsx")
 	source, edited := []byte("a<T>y"), []byte("a<T>z")
 	edit := g.InputEdit{
@@ -822,141 +828,5 @@ func TestCcoreTSXOrdinaryEditPreservesParseState(t *testing.T) {
 	if want := opC.ParseState(); want == initialState || uint16(op.PreGotoState()) != want {
 		t.Fatalf("less-than pre-goto state %d, pinned incremental C %d, initial C %d",
 			op.PreGotoState(), want, initialState)
-	}
-}
-
-// b7WantShortcutForCert mirrors ccore_bind.go's shortcut qualification check so
-// TestCcoreB7Counters expects a shortcut reparse iff views are on, the edit
-// class is covered, and the grammar's certificate policy qualifies for shortcut reuse.
-func b7WantShortcutForCert(viewsOn bool, class string, cert certified.Cert, hasCert bool) bool {
-	if !viewsOn {
-		return false
-	}
-	if class != "same" {
-		return hasCert && cert.Shortcut == certified.ShortcutTokenStableLength && (class == "insert" || class == "delete")
-	}
-	if !hasCert {
-		return true
-	}
-	switch cert.Shortcut {
-	case certified.ShortcutOrdinary:
-		return false
-	case certified.ShortcutTokenStable, certified.ShortcutTokenStableLength:
-		return true
-	case certified.ShortcutDefault:
-		return cert.Modes&certified.Forest == 0
-	default:
-		return false
-	}
-}
-
-func b7WantShortcut(gl *g.Language, viewsOn bool, class string) bool {
-	if gl == nil {
-		return b7WantShortcutForCert(viewsOn, class, certified.Cert{}, false)
-	}
-	sha, ok := gl.GrammarBlobSHA256()
-	if !ok {
-		return b7WantShortcutForCert(viewsOn, class, certified.Cert{}, false)
-	}
-	cert, hasCert := certified.Blobs[sha]
-	return b7WantShortcutForCert(viewsOn, class, cert, hasCert)
-}
-
-func TestB7WantShortcutForCert(t *testing.T) {
-	cases := []struct {
-		name    string
-		viewsOn bool
-		class   string
-		cert    certified.Cert
-		hasCert bool
-		want    bool
-	}{
-		{
-			name:    "uncertified test cert same-length with views",
-			viewsOn: true,
-			class:   "same",
-			hasCert: false,
-			want:    true,
-		},
-		{
-			name:    "default policy without forest",
-			viewsOn: true,
-			class:   "same",
-			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr | certified.ErrReuse, Shortcut: certified.ShortcutDefault},
-			hasCert: true,
-			want:    true,
-		},
-		{
-			name:    "default policy with forest disables shortcut",
-			viewsOn: true,
-			class:   "same",
-			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr | certified.Forest, Shortcut: certified.ShortcutDefault},
-			hasCert: true,
-			want:    false,
-		},
-		{
-			name:    "ordinary policy disables shortcut",
-			viewsOn: true,
-			class:   "same",
-			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Scan | certified.Incr | certified.Ranges | certified.ErrReuse, Shortcut: certified.ShortcutOrdinary},
-			hasCert: true,
-			want:    false,
-		},
-		{
-			name:    "token-stable policy enables shortcut even with forest",
-			viewsOn: true,
-			class:   "same",
-			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr | certified.Forest, Shortcut: certified.ShortcutTokenStable},
-			hasCert: true,
-			want:    true,
-		},
-		{
-			name:    "views off disables shortcut",
-			viewsOn: false,
-			class:   "same",
-			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr, Shortcut: certified.ShortcutTokenStable},
-			hasCert: true,
-			want:    false,
-		},
-		{
-			name:    "non-same-length edit disables shortcut",
-			viewsOn: true,
-			class:   "insert",
-			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr, Shortcut: certified.ShortcutDefault},
-			hasCert: true,
-			want:    false,
-		},
-		{
-			name:    "token-stable-length enables insert shortcut",
-			viewsOn: true,
-			class:   "insert",
-			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr, Shortcut: certified.ShortcutTokenStableLength},
-			hasCert: true,
-			want:    true,
-		},
-		{
-			name:    "token-stable-length enables same-length shortcut",
-			viewsOn: true,
-			class:   "same",
-			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr, Shortcut: certified.ShortcutTokenStableLength},
-			hasCert: true,
-			want:    true,
-		},
-		{
-			name:    "token-stable-length disables shortcut when views off",
-			viewsOn: false,
-			class:   "insert",
-			cert:    certified.Cert{Modes: certified.Fresh | certified.Recover | certified.Incr, Shortcut: certified.ShortcutTokenStableLength},
-			hasCert: true,
-			want:    false,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := b7WantShortcutForCert(tc.viewsOn, tc.class, tc.cert, tc.hasCert); got != tc.want {
-				t.Fatalf("b7WantShortcutForCert(%t, %q, %+v, %t) = %t, want %t",
-					tc.viewsOn, tc.class, tc.cert, tc.hasCert, got, tc.want)
-			}
-		})
 	}
 }
