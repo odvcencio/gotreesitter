@@ -93,10 +93,8 @@ func TestEditInPlaceAcrossGrammars(t *testing.T) {
 			tree.Release()
 		}
 	}
-	// Only an edit that a shortcut of the next parse can serve is copied although
-	// nobody shares the tree.
-	if inPlace < 4*languages || copied == 0 {
-		t.Errorf("%d edits in place and %d copied in %d languages: the test compares too little", inPlace, copied, languages)
+	if inPlace < 7*languages {
+		t.Errorf("%d edits in place and %d copied in %d languages: nobody shares these trees", inPlace, copied, languages)
 	}
-	t.Logf("%d languages, %d edits in place, %d copied for a shortcut", languages, inPlace, copied)
+	t.Logf("%d languages, %d edits in place, %d copied", languages, inPlace, copied)
 }

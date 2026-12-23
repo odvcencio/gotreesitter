@@ -144,6 +144,7 @@ func BindAdapter(unwrapTree func(any) *Tree) bind.Adapter {
 			return ccoreBindRootOnlyFields(UnwrapHostLanguage(lang))
 		},
 		ViewsOn:      ccoreSetViewsOn,
+		ShortcutOff:  ccoreTestShortcutOff.Swap,
 		ViewCounters: ccoreViewCounters,
 	}
 }

@@ -1873,7 +1873,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	shortcutEnabled := !ccoreTestShortcutOff.Load()
 	cp.SetShortcut(stream == nil && shortcutEnabled && shortcutQualified)
 	cp.SetLengthShortcut(stream == nil && shortcutEnabled && lengthShortcutQualified)
-	cp.SetLocal(stream == nil && adm.modes&certified.Incr != 0 && ccoreTestLocal.Load())
+	cp.SetLocal(stream == nil && shortcutEnabled && adm.modes&certified.Incr != 0)
 	if h := ccoreTestParserHook.Load(); h != nil {
 		(*h)(cp, true)
 	}
@@ -2676,11 +2676,8 @@ func (p *Parser) ccoreReparseProviderErr(source []byte, old *Tree, provider stri
 // ccoreViewsOn controls lazy node views; tests can turn them off.
 var ccoreViewsOn atomic.Bool
 
+// ccoreTestShortcutOff sends every reparse through the whole text, as in C. Only tests set it.
 var ccoreTestShortcutOff atomic.Bool
-
-// ccoreTestLocal lets the core answer edits with a local reparse (internal/ccore/local.go).
-// Only tests set it.
-var ccoreTestLocal atomic.Bool
 
 var ccoreShortcutReparses atomic.Int64
 

@@ -34,6 +34,9 @@ type Adapter struct {
 	CheckTables func(lang any) (checked, differ int, err error)
 	// ViewsOn switches lazy public nodes and returns the previous setting.
 	ViewsOn func(bool) bool
+	// ShortcutOff sends every reparse through the whole text, as in C, and returns the
+	// previous setting. Test programs use it to compare counters with C.
+	ShortcutOff func(bool) bool
 	// ViewCounters reports trees and conversions since startup, and nodes made since the
 	// first call: call it before and after what you count.
 	ViewCounters func() (int64, int64, map[string]int64)
@@ -98,6 +101,16 @@ func ViewsOn(on bool) bool {
 		return false
 	}
 	return a.ViewsOn(on)
+}
+
+// ShortcutOff sends every reparse through the whole text, as in C, if off is true. It returns
+// the previous setting.
+func ShortcutOff(off bool) bool {
+	a, err := registered()
+	if err != nil || a.ShortcutOff == nil {
+		return false
+	}
+	return a.ShortcutOff(off)
 }
 
 // ViewCounters reports lazy-tree counters when the adapter provides them.

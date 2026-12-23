@@ -25,6 +25,7 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 )
 
 const lsMakeBase = "CC := gcc\nall: a.o b.o\n\t]CC) -o $@ $^\n%.o: \\\n%.c\n\t$(CC) -c $< \\\n\t  -O2\nifeq ($(X),1)\nY = 2\nendif\n.PHONY: all\n"
@@ -140,7 +141,11 @@ type lsSinceCase struct {
 // byte hunk; the returned ranges must cover that node, which the
 // independent checker sdAssertSound asserts for every node outside
 // the ranges.
+//
+// The trees differ only if the parser goes through the whole text on each edit, as C does. A
+// local reparse gives the tree of a fresh parse here, so this test switches it off.
 func TestLineageSoundMakeWitnessChain(t *testing.T) {
+	defer bind.ShortcutOff(bind.ShortcutOff(true))
 	mk := grammars.MakeLanguage()
 	farEdit := lsMakeFinal[:len(lsMakeFinal)-len(".PHONY: all\n")] + ".PHONY: allx\n"
 	cases := []struct {
@@ -200,8 +205,10 @@ func TestLineageSoundMakeWitnessChain(t *testing.T) {
 // grand via delete"). In the default mode the two trees differ even
 // though the bytes are equal, so ChangedRangesSince must return
 // non-nil ranges covering the difference; with FreshParse a tree
-// depends only on bytes and language, so it returns nil.
+// depends only on bytes and language, so it returns nil. As in the
+// test above, the trees are equal with local reparses.
 func TestLineageSoundJSEqualBytesChain(t *testing.T) {
+	defer bind.ShortcutOff(bind.ShortcutOff(true))
 	js := grammars.JavascriptLanguage()
 	cases := []struct {
 		name         string

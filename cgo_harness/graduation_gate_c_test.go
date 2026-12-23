@@ -1349,6 +1349,7 @@ func TestGradRecordMatcherChainStartKeepsBijection(t *testing.T) {
 
 func TestGraduationIncremental(t *testing.T) {
 	c := gradLoad(t)
+	defer bind.ShortcutOff(bind.ShortcutOff(true)) // TestGraduationReuse replays the sessions as shipped
 	base, f0, i0 := bind.RouteCounters()
 	base = gradCopyMap(base)
 	sample, _ := gradSample(t, c.name)
@@ -1430,42 +1431,25 @@ func TestGraduationIncremental(t *testing.T) {
 				_, _, v0 := bind.ViewCounters()
 				next, err = p.ParseIncremental(st.src, tree)
 				_, _, v1 := bind.ViewCounters()
-				shortcutDelta := v1["shortcut_reparses"] - v0["shortcut_reparses"]
+				if n := v1["shortcut_reparses"] - v0["shortcut_reparses"]; n != 0 {
+					note(st.id, fmt.Sprintf("%d shortcuts although they are off", n))
+				}
 				incr := service.end(st.id, before, f0, i0, oldError, next)
 				edits++
 				if incr {
 					recordSteps++
-					sameLenEdit := st.edit.OldEndByte == st.edit.NewEndByte && st.edit.OldEndPoint == st.edit.NewEndPoint
-					switch {
-					case shortcutDelta == 0 || (shortcutDelta == 1 && !sameLenEdit):
-						// Advance the matched-history C tree on the same edit.
-						// A length-changing shortcut takes this ordinary path:
-						// only a same-length old-tree shortcut may keep the
-						// pre-edit C mirror.
-						cRecordTree.Edit(gradSitterEdit(*st.edit))
-						nextC := recordParser.Parse(st.src, cRecordTree)
-						if nextC == nil {
-							t.Fatalf("item 3 input=%s C returned no matched-history tree", st.id)
-						}
-						cRecordTree.Close()
-						cRecordTree = nextC
-						if ok, detail := recMatcher.compareTree(next, cRecordTree); ok {
-							recordEqual++
-						} else {
-							note(st.id, detail)
-						}
-					case shortcutDelta == 1 && sameLenEdit:
-						// A same-length shortcut kept the pre-edit root. Keep
-						// cRecordTree on that pre-edit root (matching item 5's
-						// mirrorTree); the independent core was already checked
-						// unconditionally above.
-						if ok, detail := recMatcher.compareTree(next, cRecordTree); ok {
-							recordEqual++
-						} else {
-							note(st.id, detail)
-						}
-					default:
-						note(st.id, fmt.Sprintf("invalid shortcut delta=%d edit=%+v", shortcutDelta, *st.edit))
+					// Advance the matched-history C tree on the same edit.
+					cRecordTree.Edit(gradSitterEdit(*st.edit))
+					nextC := recordParser.Parse(st.src, cRecordTree)
+					if nextC == nil {
+						t.Fatalf("item 3 input=%s C returned no matched-history tree", st.id)
+					}
+					cRecordTree.Close()
+					cRecordTree = nextC
+					if ok, detail := recMatcher.compareTree(next, cRecordTree); ok {
+						recordEqual++
+					} else {
+						note(st.id, detail)
 					}
 				}
 			}
@@ -1583,24 +1567,18 @@ func TestGraduationIncremental(t *testing.T) {
 	gradPrintDecl(3, base, f0, i0)
 }
 
-// Item 5: reuse per step of the session. The core-served arm is compared with C: the
-// number of subtrees the route reuses at a step must equal the number of reuse_node
-// events in C after the same history of edits and shortcuts. An independent C
-// chain reparses every edit and checks the shortcut's public result.
-// gradReuseStepRule checks a compared step after shortcut validation.
-// Clean steps must reuse at least one subtree and match C's count; error steps
-// (when ErrReuse is enabled) must match C's reuse count, which may legitimately
-// be zero when C itself cannot reuse any subtree on the edited error tree.
-// gradReuseStepRule validates one reuse step. The shortcut exemption applies
-// only to a validated same-length old-tree shortcut (validSameLenShortcut
-// from the caller); length-changing operations take the ordinary comparison.
-func gradReuseStepRule(shortcut, validSameLenShortcut, cleanStep bool, route, c uint64) string {
-	if shortcut {
-		if !validSameLenShortcut {
-			return "invalid shortcut"
-		}
-		return ""
-	}
+// Item 5: reuse per step of the session, twice.
+//
+//   - With every reparse through the whole text, as in C: the number of subtrees the route
+//     reuses at a step must equal the number of reuse_node events in C after the same
+//     history (gradReuseStepRule).
+//   - As shipped, with local reparses (gradShipped): the counts differ from C's then, but the
+//     tree must be C's, and the parser may not read many more tokens than C.
+
+// gradReuseStepRule checks one step. Clean steps must reuse at least one subtree and match
+// C's count; error steps (when ErrReuse is enabled) must match C's reuse count, which may
+// legitimately be zero when C itself cannot reuse any subtree on the edited error tree.
+func gradReuseStepRule(cleanStep bool, route, c uint64) string {
 	if cleanStep && route == 0 {
 		return "no subtree reused on a clean step"
 	}
@@ -1613,153 +1591,204 @@ func gradReuseStepRule(shortcut, validSameLenShortcut, cleanStep bool, route, c 
 func TestGraduationReuseStepRule(t *testing.T) {
 	gradRun(t)
 	for _, tc := range []struct {
-		name                   string
-		shortcut, valid, clean bool
-		route, c               uint64
-		want                   string
+		name     string
+		clean    bool
+		route, c uint64
+		want     string
 	}{
-		{"clean equal positive", false, false, true, 2, 2, ""},
-		{"clean unequal", false, false, true, 2, 1, "route reused 2 subtrees, C 1"},
-		{"clean zero", false, false, true, 0, 0, "no subtree reused on a clean step"},
-		{"error equal zero", false, false, false, 0, 0, ""},
-		{"error zero vs C positive", false, false, false, 0, 1, "route reused 0 subtrees, C 1"},
-		{"error unequal", false, false, false, 2, 1, "route reused 2 subtrees, C 1"},
-		{"valid same-length shortcut", true, true, true, 0, 0, ""},
-		{"invalid shortcut", true, false, true, 0, 0, "invalid shortcut"},
-		{"length-changing shortcut must meet ordinary reuse", true, false, true, 1, 2, "invalid shortcut"},
-		{"length-changing shortcut with matching reuse is ordinary-validated separately", false, false, true, 2, 2, ""},
+		{"clean equal positive", true, 2, 2, ""},
+		{"clean unequal", true, 2, 1, "route reused 2 subtrees, C 1"},
+		{"clean zero", true, 0, 0, "no subtree reused on a clean step"},
+		{"error equal zero", false, 0, 0, ""},
+		{"error zero vs C positive", false, 0, 1, "route reused 0 subtrees, C 1"},
+		{"error unequal", false, 2, 1, "route reused 2 subtrees, C 1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := gradReuseStepRule(tc.shortcut, tc.valid, tc.clean, tc.route, tc.c); got != tc.want {
+			if got := gradReuseStepRule(tc.clean, tc.route, tc.c); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
 	}
 }
 
+// gradLocalTokens is how many tokens the parser may read more than C at a step: a local
+// reparse gives up after that many steps (internal/ccore/local.go, localWork).
+const gradLocalTokens = 512
+
+// gradShippedStepRule checks one step of the parser as shipped.
+func gradShippedStepRule(differ int, why string, tokens, c uint64) string {
+	if differ != 0 {
+		return fmt.Sprintf("tree differs from C: %d differences, first %s", differ, why)
+	}
+	if tokens > c+gradLocalTokens {
+		return fmt.Sprintf("%d tokens read, C %d", tokens, c)
+	}
+	return ""
+}
+
+func TestGraduationShippedStepRule(t *testing.T) {
+	gradRun(t)
+	for _, tc := range []struct {
+		name      string
+		differ    int
+		tokens, c uint64
+		want      string
+	}{
+		{"fewer tokens", 0, 1, 50, ""},
+		{"tokens at the bound", 0, 50 + gradLocalTokens, 50, ""},
+		{"tokens over the bound", 0, 51 + gradLocalTokens, 50, "563 tokens read, C 50"},
+		{"another tree", 2, 1, 50, "tree differs from C: 2 differences, first x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gradShippedStepRule(tc.differ, "x", tc.tokens, tc.c); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// gradShippedRun is what gradShipped counts.
+type gradShippedRun struct {
+	steps, local, differ int
+	tokens, tokensC      uint64
+	first                string
+	service              gradService
+}
+
+// gradShipped replays a session with the parser as shipped, next to C. A local reparse
+// answers for the tree of a fresh parse (rule D8), so a clean step may also have the tree of
+// C's fresh parse where C's incremental one is another.
+func (r *gradShippedRun) gradShipped(t *testing.T, c *gradCtx, steps []gradStep) {
+	defer bind.ShortcutOff(bind.ShortcutOff(false))
+	var log []string
+	cp := gradCParser(t, c, &log)
+	defer cp.Close()
+	p := gradRoute(c.lang)
+	var tree *g.Tree
+	var cTree *sitter.Tree
+	for _, st := range steps {
+		old, cOld := tree, cTree
+		var err error
+		if st.edit == nil {
+			tree, err = p.Parse(st.src)
+			cTree = cp.Parse(st.src, nil)
+		} else {
+			oldError := old.RootNode().HasError()
+			old.Edit(*st.edit)
+			before, f0, i0 := r.service.begin()
+			_, _, v0 := bind.ViewCounters()
+			tree, err = p.ParseIncremental(st.src, old)
+			_, _, v1 := bind.ViewCounters()
+			log = log[:0]
+			if r.service.end(st.id, before, f0, i0, oldError, tree) {
+				cOld.Edit(gradSitterEdit(*st.edit))
+				cTree = cp.Parse(st.src, cOld)
+			} else {
+				cTree = cp.Parse(st.src, nil)
+			}
+			r.steps++
+			r.local += int(v1["shortcut_reparses"] - v0["shortcut_reparses"])
+		}
+		if err != nil || tree == nil || cTree == nil {
+			t.Fatalf("item 5 input=%s: parse as shipped: %v, C tree %t", st.id, err, cTree != nil)
+		}
+		if st.edit != nil {
+			tokens, tokensC := tree.ParseRuntime().TokensConsumed, uint64(gradCount(log, "lexed_lookahead"))
+			r.tokens, r.tokensC = r.tokens+tokens, r.tokensC+tokensC
+			differ, why := gradFirstDiv(tree, c, cTree)
+			if differ != 0 && !tree.RootNode().HasError() {
+				fresh := cp.Parse(st.src, nil)
+				if n, _ := gradFirstDiv(tree, c, fresh); n == 0 {
+					differ = 0
+				}
+				fresh.Close()
+			}
+			if problem := gradShippedStepRule(differ, why, tokens, tokensC); problem != "" {
+				r.differ++
+				if r.first == "" {
+					r.first = st.id + " as shipped: " + problem
+				}
+			}
+		}
+		if old != nil && old != tree {
+			old.Release()
+		}
+		if cOld != nil {
+			cOld.Close()
+		}
+	}
+	if tree != nil {
+		tree.Release()
+		cTree.Close()
+	}
+}
+
 func TestGraduationReuse(t *testing.T) {
 	c := gradLoad(t)
+	defer bind.ShortcutOff(bind.ShortcutOff(true))
 	sample, _ := gradSample(t, c.name)
 	chain := gradChain(sample)
-	rp, lp := gradRoute(c.lang), gradDefault(c.lang)
-	cp := gradCParser(t, c, nil)
-	defer cp.Close()
+	rp := gradRoute(c.lang)
 	var mirrorLog []string
 	mirror := gradCParser(t, c, &mirrorLog)
 	defer mirror.Close()
-	var rt, lt *g.Tree
-	var cTree, mirrorTree *sitter.Tree
-	steps, compared, differ, shortcutSteps, noReuse := 0, 0, 0, 0, 0
+	var rt *g.Tree
+	var mirrorTree *sitter.Tree
+	steps, compared, differ, noReuse := 0, 0, 0, 0
 	var service gradService
-	var rSum, lSum, rNodes, cNodes, shortcutNodes uint64
+	var rSum, rNodes, cNodes uint64
 	first := ""
 	run := func(chain []gradStep) {
 		for _, st := range chain {
 			if st.edit == nil {
 				var err error
-				cTree = cp.Parse(st.src, nil)
-				if cTree == nil {
+				if mirrorTree = mirror.Parse(st.src, nil); mirrorTree == nil {
 					t.Fatalf("item 5 input=%s: C parse failed", st.id)
 				}
-				mirrorTree = cTree.Clone()
 				if rt, err = rp.Parse(st.src); err != nil {
-					t.Fatal(err)
-				}
-				if lt, err = lp.Parse(st.src); err != nil {
 					t.Fatal(err)
 				}
 				continue
 			}
-			edit := gradSitterEdit(*st.edit)
-			cTree.Edit(edit)
-			cn := cp.Parse(st.src, cTree)
-			cTree.Close()
-			cTree = cn
-			if cTree == nil {
-				t.Fatalf("item 5 input=%s: C incremental parse failed", st.id)
-			}
 			oldError := rt.RootNode().HasError()
 			rt.Edit(*st.edit)
-			lt.Edit(*st.edit)
 			before, f0, i0 := service.begin()
 			_, _, v0 := bind.ViewCounters()
 			rn, rprof, err := rp.ParseIncrementalProfiled(st.src, rt)
 			_, _, v1 := bind.ViewCounters()
-			shortcutDelta := v1["shortcut_reparses"] - v0["shortcut_reparses"]
+			shortcuts := v1["shortcut_reparses"] - v0["shortcut_reparses"]
 			incr := service.end(st.id, before, f0, i0, oldError, rn)
 			if err != nil {
 				t.Fatal(err)
 			}
-			ln, lprof, err := lp.ParseIncrementalProfiled(st.src, lt)
-			if err != nil {
-				t.Fatal(err)
-			}
 			steps++
-			var cReused int
-			switch {
-			case incr && (shortcutDelta == 0 || st.edit.OldEndByte != st.edit.NewEndByte):
-				// Ordinary history, including a length-changing shortcut: apply
-				// the same edit to the C mirror and collect its reuse events.
-				mirrorLog = mirrorLog[:0]
-				mirrorTree.Edit(edit)
-				next := mirror.Parse(st.src, mirrorTree)
-				mirrorTree.Close()
-				mirrorTree = next
-				cReused = gradCount(mirrorLog, "reuse_node ")
-			case !incr:
-				// The route reparsed from scratch. Match its input history
-				// for subsequent edits while leaving the C chain above intact.
-				mirrorLog = mirrorLog[:0]
-				mirrorTree.Close()
-				mirrorTree = mirror.Parse(st.src, nil)
-				// A same-length shortcut kept the pre-edit root. Keep the mirror tree too.
+			mirrorLog = mirrorLog[:0]
+			var next *sitter.Tree
+			if incr {
+				mirrorTree.Edit(gradSitterEdit(*st.edit))
+				next = mirror.Parse(st.src, mirrorTree)
+			} else {
+				// The route reparsed from scratch. Match its input history for the next edits.
+				next = mirror.Parse(st.src, nil)
 			}
-			if mirrorTree == nil {
+			mirrorTree.Close()
+			if mirrorTree = next; mirrorTree == nil {
 				t.Fatalf("item 5 input=%s: C parse with matching history failed", st.id)
 			}
-			if incr || shortcutDelta != 0 {
+			if incr || shortcuts != 0 {
 				compared++
-				rSum += rprof.ReusedBytes
-				lSum += lprof.ReusedBytes
-				problem := ""
-				sameLenEdit := st.edit.OldEndByte == st.edit.NewEndByte && st.edit.OldEndPoint == st.edit.NewEndPoint
-				if shortcutDelta != 0 && sameLenEdit {
-					shortcutSteps++
-					shortcutNodes += rprof.ReusedSubtrees
-					wantBytes := uint64(len(st.src))
-					if gradNeg(5) {
-						wantBytes++
-					}
-					validShortcut := shortcutDelta == 1 && incr && ccoreViewsEnabled()
-					switch {
-					case gradReuseStepRule(true, validShortcut, true, rprof.ReusedSubtrees, uint64(cReused)) != "":
-						problem = fmt.Sprintf("invalid shortcut: delta=%d incremental=%t views=%t edit=%+v", shortcutDelta, incr, ccoreViewsEnabled(), *st.edit)
-					case rprof.ReusedSubtrees != 1 || rprof.ReusedBytes != wantBytes:
-						problem = fmt.Sprintf("shortcut reused %d subtrees and %d bytes, want 1 subtree and %d bytes", rprof.ReusedSubtrees, rprof.ReusedBytes, wantBytes)
-					default:
-						if divs := compactT3StructuralDivergences(rn.RootNode(), c.lang, cTree.RootNode()); len(divs) != 0 {
-							problem = "shortcut tree differs from C: " + compactT3FormatDivergence(divs[0])
-						}
-					}
-				} else {
-					if shortcutDelta != 0 {
-						shortcutSteps++
-						shortcutNodes += rprof.ReusedSubtrees
-					}
-					rNodes += rprof.ReusedSubtrees
-					cNodes += uint64(cReused)
-					cleanStep := !oldError && (rn == nil || !rn.RootNode().HasError())
-					if cleanStep && rprof.ReusedSubtrees == 0 {
-						noReuse++
-					}
-					wantSubtrees := uint64(cReused)
-					if gradNeg(5) {
-						wantSubtrees = rprof.ReusedSubtrees + 1
-					}
-					problem = gradReuseStepRule(false, false, cleanStep, rprof.ReusedSubtrees, wantSubtrees)
-					if problem == "" && shortcutDelta > 1 {
-						problem = fmt.Sprintf("invalid shortcut: delta=%d edit=%+v", shortcutDelta, *st.edit)
-					}
+				reused, reusedC := rprof.ReusedSubtrees, uint64(gradCount(mirrorLog, "reuse_node "))
+				rSum, rNodes, cNodes = rSum+rprof.ReusedBytes, rNodes+reused, cNodes+reusedC
+				cleanStep := !oldError && (rn == nil || !rn.RootNode().HasError())
+				if cleanStep && reused == 0 {
+					noReuse++
+				}
+				if gradNeg(5) {
+					reusedC = reused + 1
+				}
+				problem := gradReuseStepRule(cleanStep, reused, reusedC)
+				if shortcuts != 0 {
+					problem = fmt.Sprintf("%d shortcuts although they are off", shortcuts)
 				}
 				if problem != "" {
 					differ++
@@ -1771,53 +1800,49 @@ func TestGraduationReuse(t *testing.T) {
 			if rt != rn {
 				rt.Release()
 			}
-			if lt != ln {
-				lt.Release()
-			}
-			rt, lt = rn, ln
+			rt = rn
 		}
-		cTree.Close()
 		mirrorTree.Close()
 		if rt != nil {
 			rt.Release()
 		}
-		if lt != nil {
-			lt.Release()
-		}
-		rt, lt, cTree, mirrorTree = nil, nil, nil, nil
+		rt, mirrorTree = nil, nil
 	}
 	run(chain)
-	oldNumbers := fmt.Sprintf("steps=%d compared=%d shortcut_steps=%d shortcut_subtrees_route=%d clean_steps_without_reuse=%d steps_differing_from_c=%d reused_subtrees_route=%d reused_subtrees_c=%d reused_bytes_route=%d reused_bytes_default_engine=%d %s", steps, compared, shortcutSteps, shortcutNodes, noReuse, differ, rNodes, cNodes, rSum, lSum, service.numbers())
+	oldNumbers := fmt.Sprintf("steps=%d compared=%d clean_steps_without_reuse=%d steps_differing_from_c=%d reused_subtrees_route=%d reused_subtrees_c=%d reused_bytes_route=%d %s", steps, compared, noReuse, differ, rNodes, cNodes, rSum, service.numbers())
 	oldDiffer, oldInvalid, oldFirst := differ, service.invalid, first
 	oldServiceFirst := service.first
-	steps, compared, differ, shortcutSteps, noReuse = 0, 0, 0, 0, 0
-	rSum, lSum, rNodes, cNodes, shortcutNodes = 0, 0, 0, 0, 0
+	steps, compared, differ, noReuse = 0, 0, 0, 0
+	rSum, rNodes, cNodes = 0, 0, 0
 	service, first = gradService{}, ""
+	var shipped gradShippedRun
+	shipped.gradShipped(t, c, chain)
 	cleanSource, cleanName := gradCleanSource(t, c, 4<<10)
 	var cleanChain []gradStep
 	if cleanSource != nil {
 		cleanChain = gradCleanEdits(t, c, cleanSource, 48, 4242)
-		run(append([]gradStep{{id: "clean-base", src: cleanSource}}, cleanChain...))
+		session := append([]gradStep{{id: "clean-base", src: cleanSource}}, cleanChain...)
+		run(session)
+		shipped.gradShipped(t, c, session)
 	}
-	noShortcutDiffer, noShortcutReason := gradCleanNoShortcut(t, c, cleanSource, cleanChain)
 	status := "pass"
 	switch {
 	case oldInvalid != 0:
 		status, first = "fail", oldServiceFirst
 	case service.invalid != 0:
 		status, first = "fail", service.first
+	case shipped.service.invalid != 0:
+		status, first = "fail", shipped.service.first
 	case oldDiffer > 0:
 		status, first = "fail", oldFirst
 	case differ > 0:
 		status = "fail"
+	case shipped.differ > 0:
+		status, first = "fail", shipped.first
 	case len(cleanChain) < 48 || service.incremental < 24:
 		status, first = "na", gradCleanShortReason(cleanSource, len(cleanChain), service.incremental)
-	case noShortcutDiffer < 0:
-		status, first = "fail", "shortcut-off replay: "+noShortcutReason
-	case noShortcutDiffer > 0:
-		status, first = "fail", fmt.Sprintf("shortcut-off replay differed from C on %d steps", noShortcutDiffer)
 	}
-	gradResult(5, status, fmt.Sprintf("%s clean_source=%q clean_steps=%d clean_incremental=%d clean_compared=%d clean_shortcut_steps=%d clean_steps_differing_from_c=%d clean_reused_subtrees_route=%d clean_reused_subtrees_c=%d clean_noshortcut_steps_differing_from_c=%d clean_noshortcut_reason=%q", oldNumbers, cleanName, len(cleanChain), service.incremental, compared, shortcutSteps, differ, rNodes, cNodes, noShortcutDiffer, noShortcutReason), first)
+	gradResult(5, status, fmt.Sprintf("%s clean_source=%q clean_steps=%d clean_incremental=%d clean_compared=%d clean_steps_differing_from_c=%d clean_reused_subtrees_route=%d clean_reused_subtrees_c=%d shipped_steps=%d shipped_local_steps=%d shipped_steps_differing_from_c=%d shipped_tokens=%d shipped_tokens_c=%d", oldNumbers, cleanName, len(cleanChain), service.incremental, compared, differ, rNodes, cNodes, shipped.steps, shipped.local, shipped.differ, shipped.tokens, shipped.tokensC), first)
 }
 
 // Item 6: the core against pinned C on the same history. On the ledger
@@ -1833,31 +1858,25 @@ func TestGraduationReuse(t *testing.T) {
 //	    gts_subtree_counters, reset before each parse and read right after it).
 //
 // The default engine's tokens, new nodes and maximum live versions are
-// printed, not gated. A same-length shortcut that returns the old tree keeps
-// its own rule: tokens between 1 and C's, and a tree equal to C's.
-// The core is read through the binding on its own parser.
+// printed, not gated. The core is read through the binding on its own parser,
+// which takes every reparse through the whole text, as C does.
 const (
 	gradCountersSlackNum = 110 // records <= 1.10 x C's creations ...
 	gradCountersSlackDen = 100
 	gradCountersSlackAdd = 16 // ... + 16 (fixed by the owner's rule)
 )
 
-// gradCounterRow is one parse's numbers: the core, pinned C and the shortcut flag.
+// gradCounterRow is one parse's numbers: the core and pinned C.
 type gradCounterRow struct {
-	name           string
-	shortcut       bool
-	lengthShortcut bool
-	// validSameLenShortcut marks a validated same-length old-tree shortcut
-	// with complete byte reuse; only it may use the reduced-token rule.
-	validSameLenShortcut bool
-	cLex                 int    // C lexed_lookahead events
-	cWidth               int    // C largest version_count at a process version event
-	cCreated             uint64 // C subtree creations (leaves + nodes - scratch + clones)
-	cCountersOn          bool   // the oracle was built with gts_subtree_counters
-	coreTokens           uint64
-	coreRecords          uint64 // leaves + nodes + copies
-	coreWidth            uint64
-	coreSelected         uint64 // selectChildren comparisons (printed only)
+	name         string
+	cLex         int    // C lexed_lookahead events
+	cWidth       int    // C largest version_count at a process version event
+	cCreated     uint64 // C subtree creations (leaves + nodes - scratch + clones)
+	cCountersOn  bool   // the oracle was built with gts_subtree_counters
+	coreTokens   uint64
+	coreRecords  uint64 // leaves + nodes + copies
+	coreWidth    uint64
+	coreSelected uint64 // selectChildren comparisons (printed only)
 }
 
 // gradCountersVerdict applies the rule to one row.
@@ -1865,14 +1884,6 @@ func gradCountersVerdict(r gradCounterRow) (status, first string) {
 	if r.cLex <= 0 {
 		return "na", fmt.Sprintf("input=%s no C lexed_lookahead events", r.name)
 	}
-	if r.shortcut && r.validSameLenShortcut && !r.lengthShortcut {
-		if r.coreTokens == 0 || r.coreTokens > uint64(r.cLex) {
-			return "fail", fmt.Sprintf("input=%s shortcut tokens core=%d C=%d", r.name, r.coreTokens, r.cLex)
-		}
-		return "pass", ""
-	}
-	// Every other row, including a length-changing shortcut and a same-length
-	// shortcut without complete byte reuse, takes the ordinary exact checks.
 	if !r.cCountersOn {
 		return "na", fmt.Sprintf("input=%s the oracle was built without gts_subtree_counters", r.name)
 	}
@@ -1927,7 +1938,7 @@ func gradCounterNegative(r *gradCounterRow) {
 
 // TestGraduationCountersRule checks the rule on made-up rows: each of the
 // three parts alone fails a row that is otherwise equal, the records bound is
-// exact, a shortcut keeps its rule, and missing data is n/a.
+// exact, and missing data is n/a.
 func TestGraduationCountersRule(t *testing.T) {
 	base := gradCounterRow{name: "x", cLex: 50, cWidth: 2, cCreated: 100, cCountersOn: true, coreTokens: 50, coreRecords: 126, coreWidth: 2}
 	// 1.10 x 100 + 16 = 126.
@@ -1950,29 +1961,6 @@ func TestGraduationCountersRule(t *testing.T) {
 		{"no C width is n/a", func(r *gradCounterRow) { r.cWidth = 0 }, "na", "no C width"},
 		{"core width 0 is n/a", func(r *gradCounterRow) { r.coreWidth = 0 }, "na", "missing core counters"},
 		{"no C tokens is n/a", func(r *gradCounterRow) { r.cLex = 0 }, "na", "no C lexed_lookahead"},
-		{"same-length shortcut inside C's tokens with complete reuse", func(r *gradCounterRow) {
-			r.shortcut, r.validSameLenShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 3, 0, 0
-		}, "pass", ""},
-		{"same-length shortcut with incomplete byte reuse", func(r *gradCounterRow) {
-			r.shortcut, r.validSameLenShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, false, 3, 0, 0
-		}, "na", "missing core counters"},
-		{"shortcut with no token", func(r *gradCounterRow) { r.shortcut, r.validSameLenShortcut, r.coreTokens = true, true, 0 }, "fail", "shortcut tokens"},
-		{"shortcut over C's tokens", func(r *gradCounterRow) { r.shortcut, r.validSameLenShortcut, r.coreTokens = true, true, 51 }, "fail", "shortcut tokens"},
-		{"length shortcut width zero is not exempt", func(r *gradCounterRow) {
-			r.shortcut, r.lengthShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 1, 0, 12
-		}, "na", "missing core counters"},
-		{"length shortcut token mismatch", func(r *gradCounterRow) {
-			r.shortcut, r.lengthShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 1, 2, 12
-		}, "fail", "tokens core"},
-		{"length shortcut creation overflow", func(r *gradCounterRow) {
-			r.shortcut, r.lengthShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 50, 2, 127
-		}, "fail", "new records"},
-		{"length shortcut fully matching ordinary row", func(r *gradCounterRow) {
-			r.shortcut, r.lengthShortcut, r.coreTokens, r.coreWidth, r.coreRecords = true, true, 50, 2, 12
-		}, "pass", ""},
-		{"length shortcut missing counters build", func(r *gradCounterRow) {
-			r.shortcut, r.lengthShortcut, r.cCountersOn = true, true, false
-		}, "na", "without gts_subtree_counters"},
 	}
 	for _, c := range cases {
 		r := base

@@ -143,6 +143,8 @@ func (p *Parser) rejoinList(path []reusableEntry, top, i int, n, under int32, ma
 		for _, kid := range kids[slot:] {
 			if j == i && made != 0 {
 				kid, made = made, 0
+			} else {
+				p.reusedNodes++
 			}
 			switch {
 			case p.extra(kid) && right == 0:

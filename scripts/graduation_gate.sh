@@ -40,17 +40,19 @@
 #     equals fresh, ERROR root implies HasError, the root covers the input, a
 #     reparse without edits allocates nothing
 #   3 incremental parse equals C's on the session, and the core's records
-#     (token lookahead bytes included) equal C's along C's own chain of reparses
+#     (token lookahead bytes included) equal C's along C's own chain of reparses. In items
+#     3, 5 and 6 every reparse goes through the whole text, as in C, unless they say more.
 #   4 declines during items 1 to 3: none, or each has an entry in
 #     cgo_harness/testdata/graduation_deny.txt with a reopening condition
-#   5 reuse equals C's subtree events, or a same-length views shortcut reuses all bytes and equals C's tree.
+#   5 reuse equals C's subtree events at each step. A second replay runs the parser as
+#     shipped, with local reparses: its tree equals C's at each step, and it reads at most
+#     512 tokens more than C (a local reparse gives up after 512 steps)
 #   6 on the same history as pinned C: the core lexes C's tokens, its processed version
 #     width equals C's largest version_count at a "process version" event, and its new heap
 #     records are at most 1.10 x C's subtree creations + 16 (C's count comes from the oracle
 #     built with the tag gts_subtree_counters: heap leaves, new nodes and clones during the
-#     parse, without the comparison trees of select_children). A same-length shortcut that
-#     returns the old tree keeps the rule: tokens between 1 and C's, tree equal to C's. The
-#     default engine's tokens, new nodes and maximum live versions are printed, not gated.
+#     parse, without the comparison trees of select_children). The default engine's tokens,
+#     new nodes and maximum live versions are printed, not gated.
 #   7 highlight, tags, MISSING, ERROR and supertype query results (the set of
 #     captures: name and byte range)
 #   8 safety: stop reasons, a failing core and scanner, release orders, readers
