@@ -392,14 +392,29 @@ func encodeUTF16Edited(source []uint16, oldTree *Tree) ([]byte, *utf16SourceMap,
 // has one buffer. So a comparison with it need not show every change. What the edits touched
 // counts as changed too, and without edits, or in the same memory, there is no comparison.
 func spliceUTF16Map(source []uint16, old *utf16SourceMap, edits []InputEdit) *utf16SourceMap {
-	if old == nil || len(edits) == 0 || sharesMemory(old.source, source) {
+	if old == nil || old.isLayered() || len(edits) == 0 || sharesMemory(old.source, source) {
 		return nil
 	}
 	size := uint32(len(old.utf8))
 	head, tail := size, size // the bytes at both ends that no edit touched
 	for _, e := range edits {
+		if e.StartByte > e.OldEndByte || e.StartByte > e.NewEndByte || e.OldEndByte > size {
+			return nil
+		}
+		nextSize := uint64(size) - uint64(e.OldEndByte) + uint64(e.NewEndByte)
+		if nextSize > math.MaxUint32 {
+			return nil
+		}
 		head, tail = min(head, e.StartByte), min(tail, size-e.OldEndByte)
-		size += e.NewEndByte - e.OldEndByte
+		size = uint32(nextSize)
+	}
+	return spliceUTF16MapBounds(source, old, head, tail)
+}
+
+func spliceUTF16MapBounds(source []uint16, old *utf16SourceMap, head, tail uint32) *utf16SourceMap {
+	if old == nil || old.isLayered() || sharesMemory(old.source, source) ||
+		head > uint32(len(old.utf8)) || tail > uint32(len(old.utf8)) {
+		return nil
 	}
 	headUnit, headOK := old.byteToUTF16Unit(head)
 	tailUnit, tailOK := old.byteToUTF16Unit(uint32(len(old.utf8)) - tail)

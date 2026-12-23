@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"math/rand"
 	"slices"
 	"strings"
@@ -117,8 +118,8 @@ func checkUTF16Edited(t *testing.T, text []uint16, old *utf16SourceMap) *utf16So
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The edit says nothing: the texts themselves must show the difference.
-	got := spliceUTF16Map(text, old, []InputEdit{{StartByte: uint32(len(old.utf8)), OldEndByte: 0, NewEndByte: 0}})
+	// Compare the whole text across unchanged bounds.
+	got := spliceUTF16MapBounds(text, old, uint32(len(old.utf8)), uint32(len(old.utf8)))
 	if got == nil {
 		t.Fatalf("%x -> %x: no map", old.source, text)
 	}
@@ -160,11 +161,78 @@ func TestUTF16MapOfChangedOldText(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.source[0], m.source[1] = 'a', 'b' // the first unit is half a character in the map
-	nowhere := []InputEdit{{StartByte: 5, OldEndByte: 0, NewEndByte: 0}}
 	for _, text := range [][]uint16{{'a', 'c', 'x'}, {'c', 'b', 'x'}} {
-		if got := spliceUTF16Map(text, m, nowhere); got != nil {
+		if got := spliceUTF16MapBounds(text, m, uint32(len(m.utf8)), uint32(len(m.utf8))); got != nil {
 			t.Errorf("%x: the map has the text %q", text, got.utf8)
 		}
+	}
+}
+
+func TestSpliceUTF16MapRejectsOutOfRangeEdit(t *testing.T) {
+	oldText := utf16.Encode([]rune("alpha beta"))
+	_, oldMap, err := encodeUTF16ToUTF8WithMapChecked(oldText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newText := utf16.Encode([]rune("alpha gamma"))
+	wantUTF8, wantMap, err := encodeUTF16ToUTF8WithMapChecked(newText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := uint32(len(oldMap.utf8))
+
+	// Positive control: a valid in-range edit reuses the map.
+	validEdit := []InputEdit{{StartByte: 6, OldEndByte: size, NewEndByte: uint32(len(wantUTF8))}}
+	if got := spliceUTF16Map(newText, oldMap, validEdit); got == nil || string(got.utf8) != string(wantUTF8) {
+		t.Fatalf("valid edit returned %v, want utf8 %q", got, wantUTF8)
+	}
+
+	cases := []struct {
+		name  string
+		old   *utf16SourceMap
+		edits []InputEdit
+	}{
+		{
+			name:  "old end past size",
+			old:   oldMap,
+			edits: []InputEdit{{StartByte: 0, OldEndByte: size + 1, NewEndByte: 1}},
+		},
+		{
+			name:  "inverted old span",
+			old:   oldMap,
+			edits: []InputEdit{{StartByte: 5, OldEndByte: 4, NewEndByte: 6}},
+		},
+		{
+			name:  "inverted new span",
+			old:   oldMap,
+			edits: []InputEdit{{StartByte: 5, OldEndByte: 6, NewEndByte: 4}},
+		},
+		{
+			name:  "size overflow",
+			old:   oldMap,
+			edits: []InputEdit{{StartByte: 0, OldEndByte: 1, NewEndByte: math.MaxUint32}},
+		},
+		{
+			name:  "layered old map",
+			old:   &utf16SourceMap{base: oldMap, source: oldText, utf8: oldMap.utf8},
+			edits: validEdit,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := spliceUTF16Map(newText, tc.old, tc.edits); got != nil {
+				t.Fatalf("spliceUTF16Map(%s) = %+v, want nil", tc.name, got)
+			}
+			gotUTF8, gotMap, err := encodeUTF16Edited(newText, &Tree{utf16Map: tc.old, edits: tc.edits})
+			if err != nil {
+				t.Fatalf("encodeUTF16Edited(%s): %v", tc.name, err)
+			}
+			if string(gotUTF8) != string(wantUTF8) || string(gotMap.utf8) != string(wantMap.utf8) ||
+				!slices.Equal(gotMap.lineStartBytes, wantMap.lineStartBytes) ||
+				!slices.Equal(gotMap.lineStartUnits, wantMap.lineStartUnits) {
+				t.Fatalf("encodeUTF16Edited(%s) fallback mismatch: got %q, want %q", tc.name, gotUTF8, wantUTF8)
+			}
+		})
 	}
 }
 
