@@ -3,7 +3,7 @@ package tablebuild
 import (
 	"fmt"
 	"math"
-	"strings"
+	"slices"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/lexexact"
@@ -48,10 +48,7 @@ func (l *Layout) language(name string) (*gotreesitter.Language, error) {
 		ProductionIDCount:  uint32(l.ProductionIDCount),
 		InitialState:       1,
 	}
-	lang.SymbolNames = make([]string, len(l.SymbolNames))
-	for i, n := range l.SymbolNames {
-		lang.SymbolNames[i] = AtRestSymbolName(n)
-	}
+	lang.SymbolNames = slices.Clone(l.SymbolNames)
 	lang.SymbolMetadata = make([]gotreesitter.SymbolMetadata, len(l.SymbolMetadata))
 	for i, m := range l.SymbolMetadata {
 		lang.SymbolMetadata[i] = gotreesitter.SymbolMetadata{Name: lang.SymbolNames[i], Visible: m.Visible, Named: m.Named, Supertype: m.Supertype}
@@ -247,14 +244,4 @@ func languageSymbols(ids []uint16) []gotreesitter.Symbol {
 		out[i] = gotreesitter.Symbol(id)
 	}
 	return out
-}
-
-// AtRestSymbolName is the spelling that a Language holds for a symbol name,
-// the one that cmd/ts2go reads from a parser.c: the generator writes a question
-// mark in a name as the C escape \?, and ts2go keeps that escape (see
-// unescapeCString in cmd/ts2go), so a token whose text is "?" is held as `\?`
-// and one whose text is `\?` as `\\?`. The public node and query APIs
-// remove one such escape (unescapePunctuationSymbolName in the root package).
-func AtRestSymbolName(name string) string {
-	return strings.ReplaceAll(name, "?", `\?`)
 }

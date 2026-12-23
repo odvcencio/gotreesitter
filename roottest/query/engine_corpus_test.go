@@ -818,9 +818,8 @@ func TestFsharpHighlightQueryCoreUnescapeAndAnchoredRepeat(t *testing.T) {
 	}
 	lang := fsharpEntry.Language()
 
-	// The full F# highlight query uses "?" and ":?>" anonymous tokens, which
-	// grammar blobs store as `\?` and `:\?>`. internal/query must compile it
-	// directly without falling back to the legacy matcher.
+	// The full F# highlight query uses the anonymous tokens "?" and ":?>".
+	// internal/query must compile it.
 	ql := querylangtest.ForLanguage(lang, buildTablesFromGoLang(lang))
 	if _, err := query.CompileWithOptions(ql, fsharpEntry.HighlightQuery, query.CompileOptions{AllowImpossiblePatterns: true}); err != nil {
 		t.Fatalf("internal/query rejected fsharp highlights query: %v", err)

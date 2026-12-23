@@ -206,11 +206,6 @@ func WalkCoreTree(rd ccore.NodeReader, root ccore.Node, fn func(ccore.Node) bool
 	walkCoreTree(rd, root, fn)
 }
 
-// UnescapePunctuationSymbolName unescapes punctuation symbol names for query-language symbol matching.
-func UnescapePunctuationSymbolName(name string) string {
-	return unescapePunctuationSymbolName(name)
-}
-
 // NodeChildCountNoMaterialize returns the child count without forcing lazy materialization.
 func NodeChildCountNoMaterialize(n *Node) int {
 	return nodeChildCountNoMaterialize(n)

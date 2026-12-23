@@ -244,10 +244,16 @@ func sortedSet(lines []string) []string {
 	return out
 }
 
+// QuoteName quotes a symbol name for a record. The committed digests spell a
+// question mark as a grammar file does, as \?.
+func QuoteName(name string) string {
+	return strconv.Quote(strings.ReplaceAll(name, "?", `\?`))
+}
+
 func preparedRecords(lang *gts.Language) []string {
 	var syms, aliases, fieldMaps []string
 	for i, name := range lang.SymbolNames {
-		syms = append(syms, line("L1", "symbol", strconv.Quote(name), symbolMeta(lang, i)))
+		syms = append(syms, line("L1", "symbol", QuoteName(name), symbolMeta(lang, i)))
 	}
 	for id := 0; id < int(lang.ProductionIDCount); id++ {
 		if a := aliasText(lang, id); a != "" {
@@ -285,7 +291,7 @@ func preparedRecords(lang *gts.Language) []string {
 func numberingRecords(lang *gts.Language, x Extra, cells [][]cell) []string {
 	var out []string
 	for i, name := range lang.SymbolNames {
-		out = append(out, line("L2", "symbol", itoa(i), strconv.Quote(name)))
+		out = append(out, line("L2", "symbol", itoa(i), QuoteName(name)))
 	}
 	if x.MaxAliasSequenceLength >= 0 {
 		out = append(out, line("L2", "max-alias-sequence-length", itoa(x.MaxAliasSequenceLength)))

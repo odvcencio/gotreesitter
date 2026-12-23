@@ -119,18 +119,16 @@ func TestHiddenStringTokenAliasPreservesTerminalAliasSequence(t *testing.T) {
 		t.Fatalf("GenerateLanguage: %v", err)
 	}
 
+	// The token of _quest has the same name, so look behind the tokens.
 	questSym := -1
-	for i, name := range lang.SymbolNames {
-		if name == "?" && !lang.SymbolMetadata[i].Named {
+	for i := int(lang.TokenCount); i < len(lang.SymbolNames); i++ {
+		if lang.SymbolNames[i] == "?" && !lang.SymbolMetadata[i].Named {
 			questSym = i
 			break
 		}
 	}
 	if questSym < 0 {
-		t.Fatal("missing anonymous ? symbol")
-	}
-	if uint32(questSym) < lang.TokenCount {
-		t.Fatalf("? alias symbol = %d, tokenCount = %d; want visible alias symbol outside terminal set", questSym, lang.TokenCount)
+		t.Fatalf("no anonymous alias symbol ? outside the %d tokens: %q", lang.TokenCount, lang.SymbolNames)
 	}
 	if !lang.SymbolMetadata[questSym].Visible || lang.SymbolMetadata[questSym].Named {
 		t.Fatalf("? alias metadata = visible:%v named:%v, want visible anonymous",

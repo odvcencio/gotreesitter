@@ -1,0 +1,119 @@
+//go:build !grammar_subset
+
+package grammars
+
+import (
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/odvcencio/gotreesitter"
+)
+
+// TestSymbolNamesAreNodeTypes checks that a grammar has one spelling for a
+// name: SymbolNames, SymbolMetadata, SymbolByName and Node.Type agree. The
+// grammar file spells a question mark as \?, and that spelling used to reach
+// SymbolNames, so SymbolByName("?") found no symbol in any grammar.
+func TestSymbolNamesAreNodeTypes(t *testing.T) {
+	marks := 0
+	for _, entry := range AllLanguages() {
+		lang := entry.Language()
+		for i, name := range lang.SymbolNames {
+			if !strings.Contains(name, "?") {
+				continue
+			}
+			marks++
+			// The only token text with a backslash before a question mark.
+			if strings.Contains(name, `\?`) && entry.Name != "textproto" {
+				t.Errorf("%s: symbol %d has the stored spelling %q", entry.Name, i, name)
+			}
+			if got := lang.SymbolMetadata[i].Name; got != name {
+				t.Errorf("%s: symbol %d is %q in SymbolNames and %q in SymbolMetadata", entry.Name, i, name, got)
+			}
+			sym, ok := lang.SymbolByName(name)
+			if !ok || lang.PublicSymbol(gotreesitter.Symbol(i)) != sym {
+				t.Errorf("%s: SymbolByName(%q) = %d, %v; the public symbol of %d is %d", entry.Name, name, sym, ok, i, lang.PublicSymbol(gotreesitter.Symbol(i)))
+			}
+		}
+	}
+	if marks < 190 {
+		t.Fatalf("checked %d names with a question mark, want at least 190", marks)
+	}
+}
+
+// TestSymbolByNameFindsParsedTokens looks up the type of parsed tokens and
+// wants the symbol that the nodes have.
+func TestSymbolByNameFindsParsedTokens(t *testing.T) {
+	for _, tc := range []struct{ lang, source, name string }{
+		{"typescript", "const a = b?.c;\n", "?."},
+		{"tsx", "const a = b?.c;\n", "?."},
+		{"javascript", "const a = b ? c : d ?? e;\n", "?"},
+		{"javascript", "const a = b ? c : d ?? e;\n", "??"},
+		{"dart", "int? a;\n", "?"},
+		{"kotlin", "val a = b?.c\n", "?."},
+		{"ruby", "a ? b : c\n", "?"},
+		{"yaml", "? a\n: b\n", "?"},
+	} {
+		t.Run(tc.lang+"/"+tc.name, func(t *testing.T) {
+			lang := DetectLanguageByName(tc.lang).Language()
+			tree, err := gotreesitter.NewParser(lang).Parse([]byte(tc.source))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tree.Release()
+			found := 0
+			gotreesitter.Walk(tree.RootNode(), func(node *gotreesitter.Node, depth int) gotreesitter.WalkAction {
+				if node.Type(lang) != tc.name {
+					return gotreesitter.WalkContinue
+				}
+				found++
+				if got := lang.SymbolNames[node.Symbol()]; got != tc.name {
+					t.Errorf("SymbolNames[%d] = %q, but the type of the node is %q", node.Symbol(), got, tc.name)
+				}
+				if sym, ok := lang.SymbolByName(tc.name); !ok || sym != lang.PublicSymbol(node.Symbol()) {
+					t.Errorf("SymbolByName(%q) = %d, %v; the node has symbol %d", tc.name, sym, ok, node.Symbol())
+				}
+				return gotreesitter.WalkContinue
+			})
+			if found == 0 {
+				t.Fatalf("no node of type %q in %s", tc.name, tree.RootNode().SExpr(lang))
+			}
+		})
+	}
+}
+
+// TestSymbolNamesSurviveEncoding writes a loaded grammar with
+// EncodeLanguageBlob and reads it back: the names are the same, and writing
+// leaves the names of the grammar in memory alone. The grammars have no
+// external scanner, because EncodeLanguageBlob refuses a grammar with one.
+func TestSymbolNamesSurviveEncoding(t *testing.T) {
+	for _, name := range []string{"c", "java", "textproto"} {
+		t.Run(name, func(t *testing.T) {
+			lang := DetectLanguageByName(name).Language()
+			names, metadata := slices.Clone(lang.SymbolNames), slices.Clone(lang.SymbolMetadata)
+			if !slices.ContainsFunc(names, func(s string) bool { return strings.Contains(s, "?") }) {
+				t.Fatal("no name with a question mark")
+			}
+			blob, err := gotreesitter.EncodeLanguageBlob(lang)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(lang.SymbolNames, names) || !reflect.DeepEqual(lang.SymbolMetadata, metadata) {
+				t.Error("EncodeLanguageBlob changed the names of the grammar that it wrote")
+			}
+			decoded, err := gotreesitter.LoadLanguage(blob)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i, want := range names {
+				if got := decoded.SymbolNames[i]; got != want {
+					t.Errorf("symbol %d: name %q after encoding, want %q", i, got, want)
+				}
+				if got := decoded.SymbolMetadata[i]; !reflect.DeepEqual(got, metadata[i]) {
+					t.Errorf("symbol %d: metadata %+v after encoding, want %+v", i, got, metadata[i])
+				}
+			}
+		})
+	}
+}

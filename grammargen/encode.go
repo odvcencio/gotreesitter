@@ -3,6 +3,7 @@ package grammargen
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/engine"
@@ -139,6 +140,17 @@ func decodeLanguageBlob(data []byte) (*gotreesitter.Language, error) {
 		return nil, fmt.Errorf("decode language blob: host language unavailable")
 	}
 	return (*gotreesitter.Language)(ptr), nil
+}
+
+// restoreAnonymousNames undoes escapeAnonymousName, so that the names of a
+// finished Language are the ones that C reports.
+func restoreAnonymousNames(lang *gotreesitter.Language) {
+	for i, name := range lang.SymbolNames {
+		lang.SymbolNames[i] = strings.ReplaceAll(name, `\?`, "?")
+	}
+	for i := range lang.SymbolMetadata {
+		lang.SymbolMetadata[i].Name = strings.ReplaceAll(lang.SymbolMetadata[i].Name, `\?`, "?")
+	}
 }
 
 func repairGeneratedCompatibilitySymbols(lang *gotreesitter.Language) {

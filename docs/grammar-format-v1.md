@@ -287,6 +287,15 @@ After validation, `LoadLanguage` runs `InferGeneratedRepeatAuxMetadata(lang)` to
 populate `SymbolMetadata.GeneratedRepeatAux` on older blobs that predate that
 field.
 
+### Question marks in symbol names
+
+Both payload formats spell a question mark in a symbol name as `\?`, as
+tree-sitter's generator does in `parser.c`. The token `??` is `\?\?` in the
+file, and a token of a backslash and a question mark is `\\?`. The encoders write
+this spelling and the decoders undo it, so `Language.SymbolNames` and
+`SymbolMetadata[i].Name` hold the names that C reports. A decoder reads a bare
+`?` as it is.
+
 ### Loader entry points
 
 - **`gotreesitter.LoadLanguage(data []byte)`**: Decodes and validates the blob

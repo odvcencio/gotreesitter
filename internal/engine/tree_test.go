@@ -320,30 +320,13 @@ func TestLeafNodeTypeOutOfRange(t *testing.T) {
 	}
 }
 
-func TestLeafNodeTypeUnescapesPunctuationSymbols(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		LanguageName: "test",
-		SymbolNames:  []string{"", "\\?", "\\?.", "\\?:", "identifier", "defined\\?", "\\u2200", "$\\?", "\\\\"},
-	})
-
-	tests := []struct {
-		sym  Symbol
-		want string
-	}{
-		{sym: 1, want: "?"},
-		{sym: 2, want: "?."},
-		{sym: 3, want: "?:"},
-		{sym: 4, want: "identifier"},
-		{sym: 5, want: "defined?"},
-		{sym: 6, want: "\\u2200"},
-		{sym: 7, want: "$?"},
-		{sym: 8, want: "\\\\"},
-	}
-
-	for _, tc := range tests {
-		n := newTestLeafNode(tc.sym, true, 0, 1, Point{}, Point{Row: 0, Column: 1})
-		if got := n.Type(lang); got != tc.want {
-			t.Fatalf("Type(%d) = %q, want %q", tc.sym, got, tc.want)
+func TestLeafNodeTypeIsTheSymbolName(t *testing.T) {
+	names := []string{"", "?", `\?`, "identifier", "defined?", `\u2200`, `\\`}
+	lang := NewLanguage(&LanguageFields{LanguageName: "test", SymbolNames: names})
+	for sym, want := range names {
+		n := newTestLeafNode(Symbol(sym), true, 0, 1, Point{}, Point{Row: 0, Column: 1})
+		if got := n.Type(lang); got != want {
+			t.Errorf("Type(%d) = %q, want %q", sym, got, want)
 		}
 	}
 }

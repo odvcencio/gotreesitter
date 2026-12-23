@@ -2110,8 +2110,8 @@ func symbolTypeName(sym Symbol, lang *Language) string {
 	if sym == errorSymbol {
 		return "ERROR"
 	}
-	if int(sym) < len(lang.symbolNames()) {
-		return unescapePunctuationSymbolName(lang.symbolNames()[sym])
+	if names := lang.symbolNames(); int(sym) < len(names) {
+		return names[sym]
 	}
 	return ""
 }
@@ -2207,13 +2207,6 @@ func (n *Node) Type(lang *Language) string {
 		return ""
 	}
 	return symbolTypeName(n.Symbol(), lang)
-}
-
-func unescapePunctuationSymbolName(name string) string {
-	if !strings.Contains(name, `\?`) {
-		return name
-	}
-	return strings.ReplaceAll(name, `\?`, `?`)
 }
 
 func pointLessThan(a, b Point) bool {

@@ -2374,12 +2374,11 @@ func extractTokenStringValue(r *Rule) string {
 	return ""
 }
 
-// escapeAnonymousName stores anonymous terminal names in the reversible
-// internal spelling shared by grammargen and ts2go. A literal question mark
-// is represented as "\?", while a literal backslash followed by a question
-// mark becomes "\\?". Public node/query APIs decode this one internal escape
-// through unescapePunctuationSymbolName, matching tree-sitter C while still
-// preserving the distinction between the two token texts at rest.
+// escapeAnonymousName returns the spelling that normalization uses for the name
+// of an anonymous terminal: a question mark as "\?", and so a backslash
+// followed by a question mark as "\\?". The LR passes tell an external token
+// "?" from a plain token by this spelling. restoreAnonymousNames undoes it in
+// the finished Language.
 func escapeAnonymousName(s string) string {
 	s = decodeAnonymousNameUnicodeEscapes(s)
 	return strings.ReplaceAll(s, "?", `\?`)

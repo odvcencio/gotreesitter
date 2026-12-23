@@ -3925,24 +3925,13 @@ func ccoreQueryLanguageFor(lang *Language) (*query.Language, [32]uint16, bool) {
 			superEntries[i] = uint16(s)
 		}
 	}
-	symbolNames := lang.symbolNames()
-	for i, name := range lang.symbolNames() {
-		if strings.Contains(name, `\?`) {
-			symbolNames = make([]string, len(lang.symbolNames()))
-			copy(symbolNames, lang.symbolNames()[:i])
-			for j := i; j < len(lang.symbolNames()); j++ {
-				symbolNames[j] = unescapePunctuationSymbolName(lang.symbolNames()[j])
-			}
-			break
-		}
-	}
 	ql := &query.Language{
 		ABIVersion:          lang.languageVersion(),
 		SymbolCount:         lang.symbolCount(),
 		TokenCount:          lang.tokenCount(),
 		StateCount:          lang.stateCount(),
 		FieldCount:          lang.fieldCount(),
-		SymbolNames:         symbolNames,
+		SymbolNames:         lang.symbolNames(),
 		SymbolMetadata:      meta,
 		FieldNames:          lang.fieldNames(),
 		NonTerminalAliasMap: ntAlias,

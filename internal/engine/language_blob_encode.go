@@ -5,6 +5,8 @@ import (
 	"compress/gzip"
 	"encoding/gob"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/odvcencio/gotreesitter/internal/lexrun"
 )
@@ -14,6 +16,38 @@ import (
 // recorded (e.g. "ts2go" or "grammargen", each with its own version string)
 // should use EncodeLanguageBlobWithGenerator instead.
 const DefaultBlobGeneratorVersion = "gotreesitter"
+
+// A grammar file spells a question mark in a symbol name as \?, as tree-sitter's
+// generator writes it into parser.c. In memory a Language has the names that C
+// reports, so the encoders write the stored spelling and the decoders undo it.
+// A bare question mark in a file is read as it is.
+
+func storedSymbolName(name string) string { return strings.ReplaceAll(name, "?", `\?`) }
+
+func loadedSymbolName(stored string) string { return strings.ReplaceAll(stored, `\?`, "?") }
+
+// StoredSymbolNames returns names and metadata with the names as a grammar file
+// spells them. The arguments stay as they are.
+func StoredSymbolNames(names []string, metadata []SymbolMetadata) ([]string, []SymbolMetadata) {
+	names, metadata = slices.Clone(names), slices.Clone(metadata)
+	for i, name := range names {
+		names[i] = storedSymbolName(name)
+	}
+	for i := range metadata {
+		metadata[i].SymbolName = storedSymbolName(metadata[i].SymbolName)
+	}
+	return names, metadata
+}
+
+// restoreSymbolNames undoes StoredSymbolNames in place.
+func restoreSymbolNames(names []string, metadata []SymbolMetadata) {
+	for i, name := range names {
+		names[i] = loadedSymbolName(name)
+	}
+	for i := range metadata {
+		metadata[i].SymbolName = loadedSymbolName(metadata[i].SymbolName)
+	}
+}
 
 // EncodeLanguageBlob serializes lang in the runtime's stable grammar-blob
 // format, stamped with DefaultBlobGeneratorVersion. See
@@ -44,14 +78,14 @@ func EncodeLanguageBlobWithGenerator(lang *Language, generatorVersion string) ([
 				return nil, fmt.Errorf("encode language blob: %w", err)
 			}
 		} else {
-			toEncode := lang.standalone
-			if toEncode == nil {
-				toEncode = &LanguageFields{}
-			} else if len(trailer) > 0 {
-				clone := *toEncode
-				clone.LargeStateGotos = nil
-				toEncode = &clone
+			toEncode := &LanguageFields{}
+			if lang.standalone != nil {
+				*toEncode = *lang.standalone
 			}
+			if len(trailer) > 0 {
+				toEncode.LargeStateGotos = nil
+			}
+			toEncode.SymbolNames, toEncode.SymbolMetadata = StoredSymbolNames(toEncode.SymbolNames, toEncode.SymbolMetadata)
 			if langHost != nil && langHost.EncodeFieldsGob != nil {
 				if err := langHost.EncodeFieldsGob(toEncode, gzw); err != nil {
 					_ = gzw.Close()

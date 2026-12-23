@@ -478,13 +478,11 @@ func emitFieldEnum(b *strings.Builder, lang *gotreesitter.Language) {
 	fmt.Fprintf(b, "};\n\n")
 }
 
-// cStringLiteral formats s as a C11 string literal. It removes one
-// AtRestSymbolName escape (`\?` -> `?`) before C-escaping `?` back to `\?`
-// (avoiding trigraphs without double-escaping to `\\?`), and uses 3-digit
-// octal escapes for non-printable bytes so adjacent hex digits are never
-// consumed as part of a \x escape.
+// cStringLiteral formats s as a C11 string literal. It writes a question mark
+// as `\?`, so that two of them cannot start a trigraph, and uses 3-digit octal
+// escapes for non-printable bytes so adjacent hex digits are never consumed as
+// part of a \x escape.
 func cStringLiteral(s string) string {
-	s = strings.ReplaceAll(s, `\?`, `?`)
 	var b strings.Builder
 	b.Grow(len(s) + 2)
 	b.WriteByte('"')

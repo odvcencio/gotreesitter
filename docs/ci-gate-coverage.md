@@ -397,6 +397,13 @@ These tests add four grammars to the smoke step: json, hare, luau and squirrel.
 (`roottest/query`) run in the `query` race lane: in `packages_no_race`
 (light tier) and in `race_packages` (heavy tier).
 
+## Symbol names against pinned C
+
+`TestParitySymbolNames` compares the name of each symbol, and whether it is
+visible and named, with pinned C. The smoke step of `parity-cgo` compares the 12
+smoke languages, Dart, Hack and Kotlin. The fresh step of `parity-cgo-exhaustive`
+compares all 206 languages.
+
 `TestParityQueryExactTop50Generated` needs the C grammars of the top 50
 languages. It runs in the highlight step of `parity-cgo-exhaustive`, which
 builds all grammars.
