@@ -243,7 +243,6 @@ func CcoreTestShortcutOffForTest() bool {
 	return engine.CcoreTestShortcutOffForTest()
 }
 
-func CcoreTestLocal(on bool) func() { return engine.CcoreTestLocal(on) }
 func CcoreTestQuickReparses() int64 { return engine.CcoreTestQuickReparses() }
 
 func CcoreTestNodeCoreHandle(n *gts.Node) (uint64, bool, bool) {

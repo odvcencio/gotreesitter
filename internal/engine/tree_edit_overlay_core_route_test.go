@@ -24,6 +24,10 @@ import (
 // the language and the edit; they are never swallowed. A core-side edit
 // that falls back to the overlay also fails (see ocRouteCheckCoreEdit):
 // otherwise the comparison would compare the overlay route with itself.
+//
+// Both routes follow C's rule for the flag. A tree with notes for a local
+// reparse has it on more nodes: on all on the edited line that depend on
+// their column (internal/ccore/edit.go). So these tests switch that off.
 
 type ocRouteRec struct {
 	path    string
@@ -314,6 +318,7 @@ func ocRouteCompareAll(stop *atomic.Bool) ocRouteSummary {
 }
 
 func TestTreeEditOverlayRouteMatchesCoreRouteAcrossGrammars(t *testing.T) {
+	defer CcoreTestViewsOn(true, true)()
 	stop := &atomic.Bool{}
 	workerDone := make(chan struct{})
 	done := make(chan ocRouteSummary, 1)
@@ -715,6 +720,7 @@ func ocRouteCompareAllTwoEdits(stop *atomic.Bool) ocRouteTwoSummary {
 // limit and do not fail; under-marks and range differences do. Edit2
 // offsets in the examples are in intermediate-text coordinates.
 func TestTreeEditOverlayRouteMatchesCoreRouteTwoEdits(t *testing.T) {
+	defer CcoreTestViewsOn(true, true)()
 	stop := &atomic.Bool{}
 	workerDone := make(chan struct{})
 	done := make(chan ocRouteTwoSummary, 1)

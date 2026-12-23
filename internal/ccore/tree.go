@@ -388,7 +388,7 @@ func (t *Tree) EditInPlace(e Edit) bool {
 		return false
 	}
 	var buf [editStepsOnStack]editStep
-	steps, grown, ok := t.rd.planEdit(buf[:0], root, edit, true)
+	steps, grown, ok := t.rd.planEdit(buf[:0], root, edit, true, cl.notes != nil)
 	if !ok {
 		return false
 	}
@@ -538,6 +538,7 @@ func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 	}
 	c.mu.Lock() // the edit allocator's current pages may have been added after this tree's headers were taken
 	s.syncLocked()
+	line := cl.notes != nil
 	c.mu.Unlock()
 	c.fire("edit")
 	span := e.lengths()
@@ -545,7 +546,7 @@ func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 		included = editIncludedRanges(included, span, led)
 	}
 	var stepsBuf [editStepsOnStack]editStep
-	steps, _, _ := s.planEdit(stepsBuf[:0], old, span, false)
+	steps, _, _ := s.planEdit(stepsBuf[:0], old, span, false, line)
 	armed = true // from the first subtree allocation until publication, a failure poisons the store
 	t.lastEdit = s.copyPlan(steps)
 	root := old

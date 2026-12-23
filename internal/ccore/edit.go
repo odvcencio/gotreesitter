@@ -61,7 +61,11 @@ const editStepsOnStack = 64
 // sole set the plan gives up, and returns false, at a node that has a second
 // owner and at a second leaf that outgrows its handle. All of the new text goes
 // to one leaf, so the second can only come from points that do not fit the text.
-func (s *Store) planEdit(steps []editStep, root Handle, edit editRange, sole bool) (plan []editStep, grown int, ok bool) {
+//
+// C stops at the first child after the edit that does not depend on its column. So it depends
+// on the shape of the lists whether it changes a later one on the line that does. With line
+// set, the plan has all of them. A local reparse needs that: its lists are flatter than C's.
+func (s *Store) planEdit(steps []editStep, root Handle, edit editRange, sole, line bool) (plan []editStep, grown int, ok bool) {
 	if !edit.touches(s.totalSize(root).bytes + s.lookaheadBytes(root)) {
 		return steps, 0, true
 	}
@@ -99,9 +103,16 @@ func (s *Store) planEdit(steps []editStep, root Handle, edit editRange, sole boo
 			// Stop at a child that starts after the edit. If the node or the child
 			// depends on its column, go on to the next line.
 			if (left.bytes > edit.oldEnd.bytes || left.bytes == edit.oldEnd.bytes && total.bytes > 0 && j > 0) &&
-				(!dependsOnColumn || left.row > padding.row) &&
-				(!columnShifted || left.row > edit.oldEnd.row || !s.dependsOnColumn(child)) {
-				break
+				(!dependsOnColumn || left.row > padding.row) {
+				if !columnShifted || left.row > edit.oldEnd.row {
+					break
+				}
+				if !s.dependsOnColumn(child) {
+					if line {
+						continue
+					}
+					break
+				}
 			}
 			ce := editRange{
 				start:  lenSaturatingSub(edit.start, left),
