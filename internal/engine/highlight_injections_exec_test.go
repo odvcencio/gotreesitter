@@ -38,7 +38,7 @@ func TestHighlightInjectionUsesEffectiveCaptures(t *testing.T) {
 	childLang := buildArithmeticLanguage()
 	var hints []string
 	RegisterHighlighterInjection(parentLang.langName(), HighlighterInjectionSpec{
-		Query: `((content) @injection.content @injection.language (#strip! @injection.language "^[^:]+:|:.+$") (#offset! @injection.content 0 14 0 0))`,
+		Query: `((content) @injection.content @injection.language (#strip! @injection.language "^[^:]+:|:.+$") (#offset! @injection.content 0 14 0 0) (#set! injection.include-children))`,
 		ResolveLanguage: func(hint string) (*Language, string, func([]byte) TokenSource, bool) {
 			hints = append(hints, hint)
 			if hint != "arithmetic" {
@@ -70,7 +70,7 @@ func TestInjectedLayersAreKept(t *testing.T) {
 	childLang := buildArithmeticLanguage()
 	var factory func([]byte) TokenSource
 	RegisterHighlighterInjection(parentLang.langName(), HighlighterInjectionSpec{
-		Query: `(content) @injection.content (#set! injection.language "child")`,
+		Query: `(content) @injection.content (#set! injection.language "child") (#set! injection.include-children)`,
 		ResolveLanguage: func(string) (*Language, string, func([]byte) TokenSource, bool) {
 			return childLang, `(NUMBER) @number`, factory, true
 		},
@@ -83,7 +83,7 @@ func TestInjectedLayersAreKept(t *testing.T) {
 		return h
 	}
 	kept := func(h *Highlighter, text string) *injectedLayer {
-		return h.injectedLayers[injectedLayerKey{childLang, injectedHighlightCacheKey(childLang, "child"), `(NUMBER) @number`, text}]
+		return h.injectedLayers[injectedLayerKey{childLang, injectedHighlightCacheKey(childLang, "child"), `(NUMBER) @number`, text, ""}]
 	}
 
 	h := newHighlighter()

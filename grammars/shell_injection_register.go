@@ -8,6 +8,7 @@ import gotreesitter "github.com/odvcencio/gotreesitter"
 var shellInjectionQueries = map[string]string{
 	"dockerfile": `
 ((shell_command) @injection.content
+ (#set! injection.include-children)
  (#set! injection.language "bash"))
 
 ((run_instruction
@@ -20,20 +21,24 @@ var shellInjectionQueries = map[string]string{
 `,
 	"earthfile": `
 ((shell_fragment) @injection.content
+ (#set! injection.include-children)
  (#set! injection.language "bash"))
 `,
 	"just": `
 ((recipe_body !shebang) @injection.content
+ (#set! injection.include-children)
  (#set! injection.language "bash"))
 
 ((recipe_line
   (recipe_line_prefix) @_prefix) @injection.content
  (#eq? @_prefix "-")
+ (#set! injection.include-children)
  (#set! injection.language "bash")
  (#offset! @injection.content 0 1 0 0))
 
 ((recipe_body
-  (shebang (language) @injection.language)) @injection.content)
+  (shebang (language) @injection.language)) @injection.content
+ (#set! injection.include-children))
 
 ((command_body) @injection.content
  (#set! injection.language "bash"))
@@ -44,12 +49,14 @@ var shellInjectionQueries = map[string]string{
   key: (flow_node) @_key
   value: (flow_node (plain_scalar) @injection.content))
  (#any-of? @_key "run" "script" "before_script" "after_script")
+ (#set! injection.include-children)
  (#set! injection.language "bash"))
 
 ((block_mapping_pair
   key: (flow_node) @_key
   value: (block_node (block_scalar) @injection.content))
  (#any-of? @_key "run" "script" "before_script" "after_script")
+ (#set! injection.include-children)
  (#set! injection.language "bash")
  (#offset! @injection.content 0 1 0 0))
 
@@ -60,6 +67,7 @@ var shellInjectionQueries = map[string]string{
       (block_sequence_item
         (flow_node (plain_scalar) @injection.content)))))
  (#any-of? @_key "script" "before_script" "after_script")
+ (#set! injection.include-children)
  (#set! injection.language "bash"))
 `,
 }

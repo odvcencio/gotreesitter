@@ -31,7 +31,7 @@ func TestHighlighterInjectedParseRespectsTimeout(t *testing.T) {
 	const parentName = "gts_offset_test_container_hl_timeout"
 	parentLang.StandaloneFields().LanguageName = parentName
 	RegisterHighlighterInjection(parentName, HighlighterInjectionSpec{
-		Query: `(content) @injection.content (#set! injection.language "child")`,
+		Query: `(content) @injection.content (#set! injection.language "child") (#set! injection.include-children)`,
 		ResolveLanguage: func(hint string) (*Language, string, func([]byte) TokenSource, bool) {
 			if hint != "child" {
 				return nil, "", nil, false
@@ -52,7 +52,7 @@ func TestHighlighterInjectedParseRespectsTimeout(t *testing.T) {
 	// block must itself honor the highlighter's timeout and report a visible
 	// stop reason on the returned tree.
 	start := time.Now()
-	tree, err := h.parseInjectedTree(childLang, nil, content)
+	tree, err := h.parseInjectedTree(childLang, nil, content, nil)
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("parseInjectedTree: %v", err)
@@ -91,7 +91,7 @@ func TestHighlighterInjectedParseInheritsCancellationFlag(t *testing.T) {
 
 	content := bigArithmeticSource(200_000)
 	start := time.Now()
-	tree, err := h.parseInjectedTree(childLang, nil, content)
+	tree, err := h.parseInjectedTree(childLang, nil, content, nil)
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("parseInjectedTree: %v", err)
