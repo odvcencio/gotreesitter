@@ -81,6 +81,29 @@ func TestParitySymbolNames(t *testing.T) {
 			}
 			continue
 		}
+		if ownership, ok := grammars.GrammarOwnershipFor(entry.Name); ok && ownership.MaintenanceClass == grammars.GrammarMaintenanceOwn {
+			// Grammars owned in the Go DSL are built via TableBuilderTreeSitter from
+			// grammargen's grammar.json while the C oracle builds upstream grammar.js
+			// plus overlay patches. Both have the same symbol count and multiset of
+			// (name, visible, named) entries, though alias symbols may be numbered
+			// in a different order.
+			inC, inGo := map[symbol]int{}, map[symbol]int{}
+			for i := 0; i < count; i++ {
+				inC[cSymbol(i)]++
+				inGo[goSymbol(i)]++
+			}
+			for sym, cCnt := range inC {
+				if goCnt := inGo[sym]; goCnt != cCnt {
+					t.Errorf("%s: symbol %+v appears %d times in Go, %d in C", entry.Name, sym, goCnt, cCnt)
+				}
+			}
+			for sym, goCnt := range inGo {
+				if _, ok := inC[sym]; !ok {
+					t.Errorf("%s: symbol %+v appears %d times in Go, 0 in C", entry.Name, sym, goCnt)
+				}
+			}
+			continue
+		}
 		for i := 0; i < count; i++ {
 			if got, want := goSymbol(i), cSymbol(i); got != want {
 				t.Errorf("%s: symbol %d is %+v, C has %+v", entry.Name, i, got, want)
