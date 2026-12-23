@@ -60,6 +60,7 @@ versioning.
 - Shell code has colors in the files that run it: `RUN` and `CMD` lines and `RUN` heredocs of a Dockerfile, the commands of an Earthfile, the recipes of a justfile (or the language of its `#!` line), and `run`, `script`, `before_script` and `after_script` in YAML, the keys of GitHub Actions and GitLab CI.
 - `grammargen` now always emits the separate error-recovery lex mode (`LexModes[0]`) with non-initial fixed terminals, mirroring `C/parser.c`, so missing-token recovery after multi-child reductions recognizes closing punctuation like `)` without widening normal parse states ([#2132](https://github.com/odvcencio/gotreesitter/issues/2132)).
 - TypeScript and TSX now accept contextual `as` and `satisfies` variable bindings immediately after `let` (e.g. `let as = 1;`, `let satisfies = 1;`, `for (let as of xs) {}`), while preserving `as`/`satisfies` expressions and static `{lexical_declaration, primary_expression}` precedence ([#2120](https://github.com/odvcencio/gotreesitter/issues/2120)).
+- A query for a node finds that node, also when a hidden rule of the grammar has the same name. In Prolog, `(end)` matched every node of a file. In Swift and MATLAB, `(_expression)` found nothing.
 
 ## [1.0.0-rc.4] - 2026-12-22
 

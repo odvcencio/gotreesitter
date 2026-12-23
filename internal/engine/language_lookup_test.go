@@ -62,6 +62,37 @@ func TestTokenSymbolsByNameDoesNotTreatUnderscoreAsWildcard(t *testing.T) {
 	}
 }
 
+// A query names nodes, so a hidden rule with the same name must not hide the node.
+func TestQuerySymbolByNameSkipsHiddenRule(t *testing.T) {
+	lang := NewLanguage(&LanguageFields{
+		TokenCount:  2,
+		SymbolNames: []string{"end", "word", "_expression", "end", "_expression", "end", "_hidden"},
+		SymbolMetadata: []SymbolMetadata{
+			{SymbolName: "end", Named: true},
+			{SymbolName: "word", Visible: true, Named: true},
+			{SymbolName: "_expression", Named: true},
+			{SymbolName: "end", Visible: true, Named: true},
+			{SymbolName: "_expression", Visible: true, Named: true},
+			{SymbolName: "end", Visible: true, Named: true},
+			{SymbolName: "_hidden", Named: true},
+		},
+	})
+	for name, want := range map[string]Symbol{"end": 3, "_expression": 4, "word": 1} {
+		if got, ok := lang.QuerySymbolByName(name); !ok || got != want {
+			t.Errorf("QuerySymbolByName(%q) = (%d, %v), want (%d, true)", name, got, ok, want)
+		}
+	}
+	if got, ok := lang.QuerySymbolByName("_hidden"); ok {
+		t.Errorf("QuerySymbolByName found the hidden rule %d", got)
+	}
+	// Two nodes of one name share a public symbol. A hidden rule keeps its own.
+	for sym, want := range map[Symbol]Symbol{0: 0, 2: 2, 3: 3, 4: 4, 5: 3} {
+		if got := lang.PublicSymbolForNamedness(sym, true); got != want {
+			t.Errorf("PublicSymbolForNamedness(%d, true) = %d, want %d", sym, got, want)
+		}
+	}
+}
+
 func TestQuerySymbolByNameBuiltinError(t *testing.T) {
 	lang := NewLanguage(&LanguageFields{
 		TokenCount:  4,

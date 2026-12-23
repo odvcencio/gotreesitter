@@ -391,7 +391,7 @@ that compare query results with pinned C:
 | `TestParityQueryExactKeywordStringPatterns`, `TestParityQueryExactAlternationResults`, `TestParityQueryExactJavaScriptEcosystemPatterns`, `TestParityQueryExactMissing`, `TestParityQueryQuoteLedSiblings` | The captures of single patterns equal pinned C: quoted tokens, alternations, `MISSING`, anchored siblings. |
 | `TestQueryEngineParityCorpus1`, `TestQueryEngineParityKnownDifferences`, `TestQueryEngineParitySchemeHighlight`, `TestQueryEngineParityLimits`, `TestQueryEngineParityFieldConstraints` | The matches of the query engine equal pinned C in order, with match limits, ranges and field constraints. |
 
-These tests add four grammars to the smoke step: json, hare, luau and squirrel.
+These tests add five grammars to the smoke step: json, hare, luau, prolog and squirrel.
 
 `internal/query` and the pure-Go tier `TestQueryCorpusCurrentMatcher`
 (`roottest/query`) run in the `query` race lane: in `packages_no_race`
