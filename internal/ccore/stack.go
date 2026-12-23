@@ -511,14 +511,44 @@ func (p *Parser) merge(v1, v2 int) bool { // C/stack.c ts_stack_merge
 	return true
 }
 
-func (p *Parser) haltedCount() int {
-	c := 0
-	for i := range p.heads {
+func (p *Parser) haltedCount() int { // C/stack.c ts_stack_halted_version_count
+	c := p.halted
+	for i := p.turns; i < len(p.heads); i++ {
 		if p.heads[i].status == headHalted {
 			c++
 		}
 	}
 	return c
+}
+
+// endTurn notes that a version has had its turn in this round. One that is halted or paused now
+// stays in the list until condense, as in C, but no merge can meet it any more, so mergeCandidate
+// leaves it out. That matters when one version has run ahead, for example to the end of an open
+// string: the others catch up in one round, one after another merges into a version that is
+// there already, and thousands of halted ones stay behind. C goes through all of them for each
+// reduction (C/parser.c:1043), so its time grows with the square of the text.
+func (p *Parser) endTurn(version int) {
+	p.turns = version + 1
+	switch p.heads[version].status {
+	case headHalted:
+		p.halted++
+	case headPaused:
+	default:
+		p.alive = push(&p.led, p.alive, int32(version))
+	}
+}
+
+// endRound forgets the turns: condense removes the halted versions and wakes a paused one.
+func (p *Parser) endRound() {
+	p.turns, p.halted, p.alive = 0, 0, p.alive[:0]
+}
+
+// mergeCandidate returns the k-th version that a merge can meet, in the order of the list.
+func (p *Parser) mergeCandidate(k int) int {
+	if k < len(p.alive) {
+		return int(p.alive[k])
+	}
+	return p.turns + k - len(p.alive)
 }
 
 func (p *Parser) errorCostOf(v int) uint32 { // C/stack.c ts_stack_error_cost

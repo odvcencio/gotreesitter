@@ -571,6 +571,7 @@ func (p *Parser) clearHandles() {
 	p.finished = 0
 	p.cacheTok, p.cacheAt, p.cacheStreamCursor, p.ext.cacheLast = 0, 0, 0, 0
 	p.nodes, p.free, p.linkPool, p.linkFree, p.heads = p.nodes[:0], p.free[:0], p.linkPool[:0], p.linkFree[:0], p.heads[:0]
+	p.endRound() // a stopped parse has left it in the middle
 	p.rnClear()
 	p.recs, p.refs, p.kids, p.large, p.state = nil, nil, nil, nil, nil
 }

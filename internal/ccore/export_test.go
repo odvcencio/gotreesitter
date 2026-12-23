@@ -331,3 +331,21 @@ func (p *Parser) Finished() Handle { return p.finished }
 func FirstPageCharges() (recPage, kidPage int64) {
 	return int64(recPageBytes()) + 2*ptrBytes + spanBytes, int64(kidPageBytes) + ptrBytes
 }
+
+// MergeCandidates returns the versions that reduce compares with a version at the end of the
+// list, all versions that can merge, and the number of halted versions as haltedCount has it and
+// as a walk over all versions finds it.
+func (p *Parser) MergeCandidates() (looked, can []int, halted, all int) {
+	for k := 0; p.mergeCandidate(k) < len(p.heads); k++ {
+		looked = append(looked, p.mergeCandidate(k))
+	}
+	for i := range p.heads {
+		switch p.heads[i].status {
+		case headHalted:
+			all++
+		case headActive:
+			can = append(can, i)
+		}
+	}
+	return looked, can, p.haltedCount(), all
+}
