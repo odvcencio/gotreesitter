@@ -22,10 +22,11 @@ const tableBuilderABI = tablebuild.ABIVersionMax
 // generateWithTableBuilder is generateWithReportCtx for a grammar whose
 // TableBuilder is set. It fails on a builder that it does not know.
 func generateWithTableBuilder(bgCtx context.Context, g *Grammar, opts reportBuildOptions) (*GenerateReport, error) {
-	if bgCtx != nil {
-		if err := bgCtx.Err(); err != nil {
-			return nil, err
-		}
+	if bgCtx == nil {
+		bgCtx = context.Background()
+	}
+	if err := bgCtx.Err(); err != nil {
+		return nil, err
 	}
 	if g.TableBuilder != TableBuilderTreeSitter {
 		return nil, fmt.Errorf("unknown table builder %q", g.TableBuilder)
@@ -41,14 +42,12 @@ func generateWithTableBuilder(bgCtx context.Context, g *Grammar, opts reportBuil
 	// The builder always writes C's end-of-input step; TableBuilderExactEOF
 	// has no effect and is kept only as exported API.
 	var lang *gotreesitter.Language
-	lang, err = tablebuild.BuildLanguage(text, g.Name, tableBuilderABI)
+	lang, err = tablebuild.BuildLanguageContext(bgCtx, text, g.Name, tableBuilderABI)
+	if ctxErr := bgCtx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	if err != nil {
 		return nil, fmt.Errorf("tablebuild: %w", err)
-	}
-	if bgCtx != nil {
-		if err := bgCtx.Err(); err != nil {
-			return nil, err
-		}
 	}
 	lang.Metadata = gotreesitter.LanguageMetadata{MajorVersion: g.Version[0], MinorVersion: g.Version[1], PatchVersion: g.Version[2]}
 	// Preserve PrimaryStateIDs when building a Language specifically for EmitC

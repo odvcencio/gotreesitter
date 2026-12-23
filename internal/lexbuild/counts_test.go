@@ -250,7 +250,7 @@ func TestMinimizationProductDoesNotWrap(t *testing.T) {
 	var compares int64
 	resetPeaks()
 	err := guardSize(func() {
-		splitStateIDGroups(ls, &groups, groupOf, 1, lexStatesDiffer, &compares)
+		splitStateIDGroups(&LexicalGrammar{}, ls, &groups, groupOf, 1, lexStatesDiffer, &compares)
 	})
 	wantSize(t, err, "comparisons while minimizing")
 	want := int64(states-1) * int64(1+adv)

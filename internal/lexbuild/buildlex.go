@@ -33,7 +33,7 @@ func (p *Prepared) Analyze(coincident []TokenSet) (*Analysis, error) {
 		fl := newFirstLast(p.Syntax, p.Lex)
 		following := getFollowingTokens(p.Syntax, p.Lex, fl)
 		a.conflicts = newTokenConflictMap(p.Lex, following)
-		a.coinc = newCoincidentTokenIndex(coincident, len(p.Lex.Variables), p.Syntax.WordToken, p.Syntax.HasWord)
+		a.coinc = newCoincidentTokenIndex(coincident, p.Lex, p.Syntax.WordToken, p.Syntax.HasWord)
 		a.keywords = identifyKeywords(p.Lex, p.Syntax, a.conflicts, a.coinc)
 	}); err != nil {
 		return nil, err
@@ -296,6 +296,7 @@ func (p *Prepared) buildLexTables(a *Analysis, states []TokenSet) (*LexTables, e
 	var groups []*group
 	distinct := map[string]bool{} // read only by key: its order reaches no result
 	for i := range states {
+		lg.CheckStop()
 		var tokens TokenSet
 		for _, tok := range states[i].symbols() {
 			if tok.IsTerminal() {
@@ -337,7 +338,7 @@ func (p *Prepared) buildLexTables(a *Analysis, states []TokenSet) (*LexTables, e
 	main := b.table
 	b.table = lexTable{}
 	if err := guardSize(func() {
-		minimizeLexTable(&main, lexState)
+		minimizeLexTable(lg, &main, lexState)
 		sortStates(&main, lexState)
 	}); err != nil {
 		return nil, err
@@ -433,7 +434,7 @@ func signatureOf(i int, st *lexState) lexSignature {
 // groups of its targets. The Rust code collects the groups from an FxHashMap
 // and then sorts them (Vec<Vec<u32>> compares element by element), which fixes
 // their order; that sort is reproduced.
-func minimizeLexTable(t *lexTable, parseLex []uint32) {
+func minimizeLexTable(lg *LexicalGrammar, t *lexTable, parseLex []uint32) {
 	var compares int64
 	bySig := map[lexSignature][]uint32{}
 	var sigOrder []lexSignature
@@ -473,7 +474,7 @@ func minimizeLexTable(t *lexTable, parseLex []uint32) {
 			groupOf[id] = uint32(gi)
 		}
 	}
-	for splitStateIDGroups(t.states, &groups, groupOf, 1, lexStatesDiffer, &compares) {
+	for splitStateIDGroups(lg, t.states, &groups, groupOf, 1, lexStatesDiffer, &compares) {
 	}
 
 	newStates := make([]lexState, 0, len(groups))
@@ -511,7 +512,7 @@ func lexStatesDiffer(left, right *lexState, groupOf []uint32) bool {
 }
 
 // splitStateIDGroups is dedup.rs: fn split_state_id_groups.
-func splitStateIDGroups(states []lexState, groups *[][]uint32, groupOf []uint32, startGroup uint32, shouldSplit func(l, r *lexState, groupOf []uint32) bool, compares *int64) bool {
+func splitStateIDGroups(lg *LexicalGrammar, states []lexState, groups *[][]uint32, groupOf []uint32, startGroup uint32, shouldSplit func(l, r *lexState, groupOf []uint32) bool, compares *int64) bool {
 	result := false
 	// Each call reads every group and clears one flag for each state, however
 	// few groups split: count that before the flags are made.
@@ -529,6 +530,7 @@ func splitStateIDGroups(states []lexState, groups *[][]uint32, groupOf []uint32,
 			}
 			*compares += mulWork(len(ids)-i-1, 1+len(states[left].advances))
 			bMinCompares.checkWork(*compares)
+			lg.CheckStop()
 			for j := i + 1; j < len(ids); j++ {
 				right := ids[j]
 				if isSplit[right] {
