@@ -13,6 +13,7 @@ import (
 type Rewriter struct {
 	source []byte
 	edits  []rewriteEdit
+	err    error // the first edit whose node has no position
 }
 
 type rewriteEdit struct {
@@ -28,11 +29,9 @@ func NewRewriter(source []byte) *Rewriter {
 
 // Replace replaces the source text covered by node with newText.
 func (r *Rewriter) Replace(node *Node, newText []byte) {
-	r.edits = append(r.edits, rewriteEdit{
-		startByte: node.StartByte(),
-		endByte:   node.EndByte(),
-		newText:   newText,
-	})
+	if start, end, ok := r.nodeRange("Replace", node); ok {
+		r.ReplaceRange(start, end, newText)
+	}
 }
 
 // ReplaceRange replaces bytes in [startByte, endByte) with newText.
@@ -46,38 +45,49 @@ func (r *Rewriter) ReplaceRange(startByte, endByte uint32, newText []byte) {
 
 // InsertBefore inserts text immediately before node.
 func (r *Rewriter) InsertBefore(node *Node, text []byte) {
-	pos := node.StartByte()
-	r.edits = append(r.edits, rewriteEdit{
-		startByte: pos,
-		endByte:   pos,
-		newText:   text,
-	})
+	if start, _, ok := r.nodeRange("InsertBefore", node); ok {
+		r.ReplaceRange(start, start, text)
+	}
 }
 
 // InsertAfter inserts text immediately after node.
 func (r *Rewriter) InsertAfter(node *Node, text []byte) {
-	pos := node.EndByte()
-	r.edits = append(r.edits, rewriteEdit{
-		startByte: pos,
-		endByte:   pos,
-		newText:   text,
-	})
+	if _, end, ok := r.nodeRange("InsertAfter", node); ok {
+		r.ReplaceRange(end, end, text)
+	}
 }
 
 // Delete removes the source text covered by node.
 func (r *Rewriter) Delete(node *Node) {
-	r.edits = append(r.edits, rewriteEdit{
-		startByte: node.StartByte(),
-		endByte:   node.EndByte(),
-		newText:   nil,
-	})
+	if start, end, ok := r.nodeRange("Delete", node); ok {
+		r.ReplaceRange(start, end, nil)
+	}
+}
+
+// nodeRange returns the bytes that node covers, for the edit that method makes.
+// A nil node, such as the result of a lookup that found nothing, and a node of
+// a released tree cover none; their edit must not land at byte 0, so Apply
+// reports it.
+func (r *Rewriter) nodeRange(method string, node *Node) (start, end uint32, ok bool) {
+	if node == nil || node.owner == nil ||
+		node.owner.synthetic == nil && (!node.owner.isLiveCore() || node.core().H == 0) {
+		if r.err == nil {
+			r.err = fmt.Errorf("rewrite: %s got a node without a position: it is nil or its tree was released", method)
+		}
+		return 0, 0, false
+	}
+	return node.StartByte(), node.EndByte(), true
 }
 
 // Apply sorts edits, validates no overlaps, applies them, and returns the
 // new source bytes plus InputEdit records for incremental reparsing.
 // Returns an error if edits overlap, use reversed ranges, or extend beyond
-// the source.
+// the source, and if a node given for an edit was nil or belongs to a released
+// tree.
 func (r *Rewriter) Apply() (newSource []byte, edits []InputEdit, err error) {
+	if r.err != nil {
+		return nil, nil, r.err
+	}
 	offsets := make([]uint64, 0, len(r.edits)*2)
 	for _, e := range r.edits {
 		offsets = append(offsets, uint64(e.startByte), uint64(e.endByte))

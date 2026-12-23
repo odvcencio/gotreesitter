@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 )
 
@@ -189,6 +190,38 @@ func TestRewriteInvalidRangeReturnsError(t *testing.T) {
 				t.Fatal("Apply() succeeded for an invalid range")
 			}
 		})
+	}
+}
+
+// TestRewriteWithoutNodeReturnsError covers lookups that find nothing, such as
+// ChildByFieldName for a field that a node does not have. Such a node has no
+// position; the edit must not land at the start of the file.
+func TestRewriteWithoutNodeReturnsError(t *testing.T) {
+	source := []byte("1+2")
+	released := mustParse(t, NewParser(buildArithmeticLanguage()), source)
+	node := released.RootNode()
+	released.Release()
+
+	for _, call := range []struct {
+		name string
+		edit func(*Rewriter, *Node)
+	}{
+		{"Replace", func(r *Rewriter, n *Node) { r.Replace(n, []byte("x")) }},
+		{"InsertBefore", func(r *Rewriter, n *Node) { r.InsertBefore(n, []byte("x")) }},
+		{"InsertAfter", func(r *Rewriter, n *Node) { r.InsertAfter(n, []byte("x")) }},
+		{"Delete", func(r *Rewriter, n *Node) { r.Delete(n) }},
+	} {
+		for name, n := range map[string]*Node{"nil": nil, "zero": {}, "released tree": node} {
+			rw := NewRewriter(source)
+			call.edit(rw, n)
+			rw.ReplaceRange(2, 3, []byte("4"))
+			out, edits, err := rw.Apply()
+			if err == nil || out != nil || edits != nil {
+				t.Errorf("%s with a node that is missing (%s): %q, %v, %v; want only an error", call.name, name, out, edits, err)
+			} else if !strings.Contains(err.Error(), call.name) {
+				t.Errorf("%s (%s): the error does not name the call: %v", call.name, name, err)
+			}
+		}
 	}
 }
 
