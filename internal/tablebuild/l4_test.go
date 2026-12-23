@@ -95,26 +95,6 @@ func (b *l4Build) records(t testing.TB) []string {
 	return ref.Without(lines, func(s string) bool { return !isL4(s) })
 }
 
-// l4Digests returns the committed digests of a grammar's L4 sections.
-func l4Digests(t *testing.T, name string) map[string][]string {
-	t.Helper()
-	dir := filepath.Join("testdata", name)
-	f, _, err := ref.ReadDigestDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string][]string{}
-	for s, d := range f.Sections {
-		if isL4(s) {
-			want[s] = d
-		}
-	}
-	if len(want) == 0 {
-		t.Fatalf("%s has no L4 sections", dir)
-	}
-	return want
-}
-
 func TestL4(t *testing.T) {
 	refRoot := os.Getenv(l2RefEnv)
 	for _, gr := range l3Grammars {
@@ -130,7 +110,7 @@ func TestL4(t *testing.T) {
 				}
 			}
 			if refRoot == "" {
-				if d := ref.CompareDigests(port, l4Digests(t, name)); d != nil {
+				if d := ref.CompareDigests(port, refSections(t, name, isL4)); d != nil {
 					t.Fatalf("L4 differs from the committed digests:\n%s", d)
 				}
 				return
@@ -139,7 +119,7 @@ func TestL4(t *testing.T) {
 			if d := ref.Compare(port, refLines); d != nil {
 				t.Errorf("L4 differs from %s:\n%s", filepath.Join(refRoot, name, "parser.c"), d)
 			}
-			if d := ref.CompareDigests(refLines, l4Digests(t, name)); d != nil {
+			if d := ref.CompareDigests(refLines, refSections(t, name, isL4)); d != nil {
 				t.Errorf("the committed L4 digests differ from the reference (reference shown as port):\n%s", d)
 			}
 		})

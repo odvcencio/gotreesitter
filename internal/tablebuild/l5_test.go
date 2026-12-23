@@ -30,7 +30,7 @@ import (
 // Two modes, as for the other layers:
 //
 //  1. Pure-Go (default): the records are compared with the L5 sections of
-//     the digest files of stage 0 (testdata/<grammar>/digests.json[.gz]).
+//     the digest files of stage 0 (testdata/<grammar>/digests.json).
 //  2. Reference mode, with TABLEBUILD_REF set to a reference set written by
 //     cgo_harness/docker/tablebuild_reference.sh: the test reads
 //     <grammar>/parser.c through cmd/ts2go (TABLEBUILD_TS2GO names a built
@@ -112,26 +112,6 @@ func (b *l5Build) records(t testing.TB) []string {
 	return ref.Without(lines, func(s string) bool { return !isL5(s) })
 }
 
-// l5Digests returns the committed digests of a grammar's L5 sections.
-func l5Digests(t *testing.T, name string) map[string][]string {
-	t.Helper()
-	dir := filepath.Join("testdata", name)
-	f, _, err := ref.ReadDigestDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string][]string{}
-	for s, d := range f.Sections {
-		if isL5(s) {
-			want[s] = d
-		}
-	}
-	if len(want) == 0 {
-		t.Fatalf("%s has no L5 sections", dir)
-	}
-	return want
-}
-
 func TestL5(t *testing.T) {
 	refRoot := os.Getenv(l2RefEnv)
 	for _, gr := range l5Grammars {
@@ -147,7 +127,7 @@ func TestL5(t *testing.T) {
 				}
 			}
 			if refRoot == "" {
-				if d := ref.CompareDigests(port, l5Digests(t, name)); d != nil {
+				if d := ref.CompareDigests(port, refSections(t, name, isL5)); d != nil {
 					t.Fatalf("L5 differs from the committed digests:\n%s", d)
 				}
 				return
@@ -156,7 +136,7 @@ func TestL5(t *testing.T) {
 			if d := ref.Compare(port, refLines); d != nil {
 				t.Errorf("L5 differs from %s:\n%s", filepath.Join(refRoot, name, "parser.c"), d)
 			}
-			if d := ref.CompareDigests(refLines, l5Digests(t, name)); d != nil {
+			if d := ref.CompareDigests(refLines, refSections(t, name, isL5)); d != nil {
 				t.Errorf("the committed L5 digests differ from the reference (reference shown as port):\n%s", d)
 			}
 			checkLexAgainstC(t, b.layout, filepath.Join(refRoot, name))

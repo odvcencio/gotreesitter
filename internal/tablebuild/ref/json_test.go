@@ -24,12 +24,12 @@ func jsonDigests(t *testing.T) *DigestFile { return committedDigests(t, "json") 
 
 // pinnedSections returns the digests of the pinned parser.c that a Language
 // decoded from a ts2go blob can be compared with.
-func pinnedSections(f *DigestFile) map[string][]string {
+func pinnedSections(f *DigestFile) map[string]SectionDigest {
 	src := f.Sections
 	if len(f.Pinned) > 0 {
 		src = f.Pinned
 	}
-	out := map[string][]string{}
+	out := map[string]SectionDigest{}
 	for s, d := range src {
 		if _, omitted := BlobOmits[s]; !omitted && !InputSections(s) && !strings.HasPrefix(s, "L6 ") {
 			out[s] = d
@@ -71,12 +71,7 @@ func TestGrammarJSONEqualsDigests(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := map[string][]string{}
-			for s, d := range f.Sections {
-				if strings.HasPrefix(s, "L0 ") {
-					want[s] = d
-				}
-			}
+			want := f.Select(func(s string) bool { return strings.HasPrefix(s, "L0 ") })
 			if len(want) == 0 {
 				t.Fatal("the reference has no L0 sections")
 			}
@@ -85,7 +80,7 @@ func TestGrammarJSONEqualsDigests(t *testing.T) {
 			}
 			n := 0
 			for _, d := range f.Sections {
-				n += len(d)
+				n += d.Records()
 			}
 			t.Logf("%s: %d L0 records equal; the reference holds %d records in %d sections (eligible %v)", grammar, len(lines), n, len(f.Sections), f.Eligible)
 		})
@@ -147,11 +142,11 @@ func TestJSONBlobEqualsPinnedDigests(t *testing.T) {
 	if d.Section != "L4 state" || d.Index != state {
 		t.Fatalf("the changed cell (state %d) was not named:\n%s", state, d)
 	}
-	// The unchanged blob's line of that record has the reference digest, so
-	// it is the reference line: the field comparison names the cell.
+	// The unchanged blob equals the reference (above), so its line of that
+	// record is the reference line: the field comparison names the cell.
 	orig := Sections(port)[d.Section][d.Index]
-	if Digest(orig) != d.RefDigest {
-		t.Fatalf("unchanged line has digest %s, reference %s", Digest(orig), d.RefDigest)
+	if m := digestLines([]string{orig}).Marks; m != d.RefMark {
+		t.Fatalf("the unchanged line has mark %s, the reference %s", m, d.RefMark)
 	}
 	k, got, was := firstField(d.Port, orig)
 	if k != field || got != after || was != before {

@@ -27,38 +27,34 @@ import (
 
 const swiftTablebuildDir = "../internal/tablebuild/testdata/swift"
 
-// swiftDroppedSections are the sections that a Language cannot give: they
-// read data that the pinned parser.c holds beside the tables (the symbol map,
-// the longest alias sequence) or the node types file.
+// swiftDroppedSections are the sections that the comparison leaves out. A Language
+// cannot give the first four: they read data that the pinned parser.c holds beside
+// the tables (the symbol map, the longest alias sequence) or the node types file.
+//
+// The reference holds the last two in another form with the same content. The
+// reference Language comes from cmd/ts2go, which reads the ranges of a lex
+// function in the order of the C text, overlapping, with the last range as the
+// fallback. The build writes disjoint ranges in ascending order. Layer L5
+// compares both in one canonical form (every state's accept token, end-of-input
+// edge and the step on each range, in internal/tablebuild's TestL5), and its
+// reference mode reads the lex functions of parser.c with internal/lexexact and
+// compares the step on every code point where a range starts or ends.
 var swiftDroppedSections = map[string]bool{
 	"L1 node-type":                 true,
 	"L2 max-alias-sequence-length": true,
 	"L4 symbol-map":                true,
 	"L4 primary-states":            true, // dropped from the blob; tablebuild's L4 test covers it
+	"L6 field LexStates":           true,
+	"L6 field KeywordLexStates":    true,
 }
 
-// swiftFormOnlyFields are the Language fields that the L6 comparison leaves
-// out, because the reference holds them in another form with the same
-// content. The reference Language comes from cmd/ts2go, which reads the
-// ranges of a lex function in the order of the C text, overlapping, with the
-// last range as the fallback. The build writes disjoint ranges in ascending
-// order. Layer L5 compares both in one canonical form (every state's accept
-// token, end-of-input edge and the step on each range, in internal/tablebuild's
-// TestL5), and its reference mode reads the lex functions of parser.c with
-// internal/lexexact and compares the step on every code point where a range
-// starts or ends.
-var swiftFormOnlyFields = map[string]bool{
-	"LexStates":        true,
-	"KeywordLexStates": true,
-}
-
-func swiftDigests(t *testing.T) map[string][]string {
+func swiftDigests(t *testing.T, keep func(section string) bool) map[string]ref.SectionDigest {
 	t.Helper()
 	f, _, err := ref.ReadDigestDir(swiftTablebuildDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f.Sections
+	return f.Select(keep)
 }
 
 func swiftExport(t *testing.T) []byte {
@@ -76,12 +72,7 @@ func TestSwiftGrammarEqualsPinnedGrammarJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]string{}
-	for s, d := range swiftDigests(t) {
-		if len(s) > 3 && s[:3] == "L0 " {
-			want[s] = d
-		}
-	}
+	want := swiftDigests(t, func(s string) bool { return strings.HasPrefix(s, "L0 ") })
 	if len(want) == 0 {
 		t.Fatal("the digest file has no L0 sections")
 	}
@@ -138,40 +129,10 @@ func TestSwiftBlobEqualsPinnedTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	drop := func(s string) bool { return swiftDroppedSections[s] }
-	lines = ref.Without(lines, drop)
-	want := map[string][]string{}
-	for s, d := range swiftDigests(t) {
-		if !drop(s) && len(s) > 3 && s[:3] != "L0 " && s[:3] != "L3 " {
-			want[s] = d
-		}
-	}
-	// The L6 record of a field is the digest of its whole value. Two fields
-	// differ in form, not in content: see swiftFormOnlyFields.
-	var fields []string
-	var kept []string
-	for _, l := range lines {
-		if ref.SectionOf(l) != "L6 field" {
-			kept = append(kept, l)
-			continue
-		}
-		name := strings.Split(l, "\t")[2]
-		fields = append(fields, name)
-		if !swiftFormOnlyFields[name] {
-			kept = append(kept, l)
-		}
-	}
-	lines = kept
-	if len(fields) != len(want["L6 field"]) {
-		t.Fatalf("%d L6 fields, %d reference digests", len(fields), len(want["L6 field"]))
-	}
-	var keptDigests []string
-	for i, name := range fields {
-		if !swiftFormOnlyFields[name] {
-			keptDigests = append(keptDigests, want["L6 field"][i])
-		}
-	}
-	want["L6 field"] = keptDigests
-	if d := ref.CompareDigests(lines, want); d != nil {
+	want := swiftDigests(t, func(s string) bool {
+		return !drop(s) && !strings.HasPrefix(s, "L0 ") && !strings.HasPrefix(s, "L3 ")
+	})
+	if d := ref.CompareDigests(ref.Without(lines, drop), want); d != nil {
 		t.Fatalf("the Swift blob differs from the generator's parser.c:\n%s", d)
 	}
 }

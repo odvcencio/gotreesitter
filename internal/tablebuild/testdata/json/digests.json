@@ -11,27 +11,257 @@
     "src/node-types.json": "620b6f5d38676a97526e9d128972d4b156ddbdf6e130cd7e6b9c35e6823e943f"
   },
   "sections": {
-    "L0 extras": ["4129ddf32560e3a9","8bc063fd05518442"],
-    "L0 name": ["73ad349d916a2397"],
-    "L0 rule": ["e4dc1bec3b330d07","991b611c399394be","e59a1f46fd601879","2e78bc92fa48a67c","cbf00a0c23612883","3129e00f60751f69","6e44d4c6ccdf2543","817ecc6d8b8fabfb","40307bb0e83cf9e4","aa4c0e088396ea8e","085310c6cc935c43","7067e162bbb6e7be","b6201a2dea25e463","7bb72262e8453d08"],
-    "L0 supertypes": ["32ebe7687093584d"],
-    "L1 field": ["f2756eb875217461","50462b7efd2e66ff"],
-    "L1 field-map": ["8972ed7d82f3371a"],
-    "L1 node-type": ["e99cd10f1662ab22","632e59fb2f58b7d3","22ed0c3718241adb","2cfbdaf0e57e5c59","e7ea83d3c0e289be","327c91d1fd0739be","5db640f84517d462","0a00c5cd3877acf3","b0ecf147cf15807f","bcb4b9c3783127d3","ef2d479b7328db6e","36c95957587d2b0c","5ed45f6e0b0fd50e","03559a837c92f919","087dbf2e82077b24","b118aac4e0f24729","01e123316581a43e","3bfe2a3a36f15e53","756cec8bbbb98359","b8af23bd6e110696"],
-    "L1 symbol": ["3dee90b1581060d2","62af500c379ddcb0","1e8c98e91e11c4e6","9ba1d5b8bcc60db4","d923f846d9425cd7","04b6022fb81301a9","5d72508d02820261","f45f45022c8ac860","0ea5b9b53860b977","7aaa338961e0c9be","f810203e4d8b8dff","06bb7e583485f804","64497e830fd0d69e","ba12c40d0b52952f","fe9c6ad5ac3c65a0","e8b7f98655dd2064","70d062c031e6c3d9","12f9c3f4213430bd","a076eaca711964ea","21dac94f49dfa49d","999b03fe43dfd173","cf73fcaeb380a40a","7cc7009368b3359b","3ebbb7399c7c1452","e41b8fb58f31a3ac"],
-    "L2 error-state": ["9dcab1fc65939f00"],
-    "L2 max-alias-sequence-length": ["a99d7adf8bd15822"],
-    "L2 production": ["a5fbd303ba58935e","606a9483994ea857"],
-    "L2 symbol": ["119d9b56a6cfcc42","d878dfa2f1d37bce","53a665a49f8f6c4c","70b0842ee7fd40f0","13dbf250f14e1794","326dbe64836f28e2","a20d780570069012","22c7056454f1c8c0","063f6f9a791feb24","d339c884b1d98070","d7e87eb22be656d0","990a03d4ebe685ae","3ddc70c6d6dce855","5948335cb57a2272","910bb2190df574d5","022d12b192fc4b34","0451b1e27c992593","b7b3435de6faa0b9","12c521dcb9e7923b","7334559696bde915","7cdd14c72db8735d","62cb81d891437bd7","f61c00e62c30cd45","6b1acfbe42a031c4","19b460b4181ae6b6"],
-    "L3 counts": ["330e411f0a561aa5"],
-    "L3 primary-states": ["863403c53b650c4c"],
-    "L3 state": ["5baa7c631a3faba2","5529f3c07f0ba202","c82a4cdb5a504581","edc41ae5a5d33651","8e325f34032a2e58","e72638c27bce4dfe","a9c1416a5e265aa7","8a81acf2c552ade3","329674e1423d8b7e","8178e98a9073228b","929472db782c4cc8","a0428332ba87aa98","8f4a33f3411463da","dd78821defe9d748","d1cdcc8b407d32a7","d9406e5d681e9223","51888ab3895b846e","3430d799ad8155d7","0c74cd2c247ee0ad","16f72e4860050928","367d98ceea0b80c4","0e75ca1bd45c7959","89974abb7aeaaa7e","da485173d0322c68","5d4f4a6cb7418e29","62c12cd01e953604","4c66c62cccfe1409","c1b0e07b5461383f","3d320b2b3fa5953a","fe3a26acfb93e2ff","1c9eec1bfac6255c","e9f31b551dc9fa68","dbe83f7353206c32","7184ca5e46faacf0","57e0432b0e9e04fc","bc80947835d5631a","85a5d984dea3f69a","9f69ddb18d8fc649","41228ad6ebb2b028","75f8e25257fea84a","b7dcdc3866f03aa5","0fe3f6e9c269d70b","0498a7b876541240","33449ac1c3838998","e6bdb0fc6ef04626","2fd0965a03ba53c9","abb4b2f05018f4ba","1a452ed099f8fe1d","50c0f2a6402f1e3b","7fa34999f4ae8758","95fcc106133f793d","50f90a895108ed7e","b47d792329589b3a","dbe2942bcffdb7d5","3e8bf182acf938c9","805228ef99e8df72","2bbffb53ae157d00","f7b04eee045fc194","05644f1d32e8f77f","39fe55de1cb2b638","5188b16eda520936","7d2a2a1060064ada","2cd5ee5e928a63a1","cf860c91b2f1ae0a","e1a63cb7648997cc","e2baa45b867e1df7","20a7590a5df5ec33","aba0e657c05c24d2","42da87ced99b67fd","c3cd80f230fe1c08"],
-    "L4 counts": ["3ded9cb21bfe3ece"],
-    "L4 primary-states": ["00178dc759faf1a1"],
-    "L4 state": ["913433bc0d8af084","4732b5f6cb53c6a9","dc197f6f7d7ea15f","2c621a4f2517fa7c","adff8c2debe7d0e8","375ad6d0ba793e26","16184c3b5c751585","99c8fd2f88a46686","ba23c89d1faf1fc7","f5a70604882e3a83","f30c177b7b1709d9","a8b75264dff51476","81e7c6d596d33bb4","53e85d50e724ca71","04c63237cc6cb473","6a5ae219baeead29","161c4f2956ee4840","febcf2c01053cd00","a5a0642e06852278","9fc8cc1c0e997494","ec2329e85c0b5467","4dfdce327c709f0e","4630a4f1336846e4","11402ba498ea3c1b","76283e0919bb3d2b","f2fca238baa8bd97","c53d783d33c35ffd","2274284eee46312b","d4b7baf7551158c1","c336e4baf69d1bc5","593415aa8ee40ccf","dcf1b0c63fe17bfa"],
-    "L4 symbol-map": ["6e63ec976c110b9a"],
-    "L5 lex": ["421d546586315a2e","2c2ef9e5aecb0fff","7ddc40a54e0c75ed","8afe69e91652f2d6","a70d865445a00d3b","d4974e9093468936","b2eb0e8fbd6df676","769a9e4a85aee492","c137e200cbb87c9c","e879a0dfc7c53615","36fc4d52342e6144","cd1456dfd9db30f4","2219563bb3e01840","f2b46c43f86476bf","1a468d1495c0dc3a","8ef12393d47a8ee9","921a2b0b5caa33e3","0d4ce0150b94131c","bb0b0e1ab569f346","e496d1df88490b9d","0dae0d2da6bd2fa8","bd7a7ebca149f0a7","cdb4e2e686bb4658","6dfa3f33ba4fb7bf","9808b55528804927","f4f5427b60f22c67","bd87e9219f5e7f51","4bd4c66671f75206","357e2b812c47cfb5","5f53afa977cdf4bb","846d5f416f93a6ba","a4c08ab56d6574d3","e15444a3e2618149","085440f3e0dc22b9","1b9f3998f3ac2904","92d43f54e3169efa","665aaa322e5e85be","aa23d51484f42775","69839cd4e1453b54","10b39ff71ee3b2bf","5407498a2fd94985","14383329b3513998","e7d15f7b18be054f","aacaf729b3968593"],
-    "L5 state": ["ff5357c18dc7616d","cace6879eb8bdf11","789df78ec31ee7ca","56b0d97412974a2e","5f21250440a57235","a49039f6239a1bc5","a2f0ddd9f9bd1a77","96a2a4e129491d3f","8e5caf00b6d3e4e3","25c4e61e1ac29aa8","793c658226ecf24f","a275bd48094a8d5e","ae6993808375f107","6bc7fa5a3a4f2005","e162f76b57776bf1","a34d2af5f48ec086","db9788635b45b2e6","b31d9d1d134b101c","79c825b86eb680e9","d89a96c41a0d2d60","06c4bbc70a88bb0c","6f62b0bac1102402","73951f7140cd86ad","4bba3822b7a32a37","23409aebe2b932a6","84b5b479dda92c41","fd24893d681724cb","eee22e5ae505de9b","77ea2bce04e183d8","790a864a322b0de6","d86049c2fb07641a","4a083678f2ffe8b2"],
-    "L6 field": ["a55a9228cf7d36f6","28cbd4d74d3bc404","89fc86af951074f6","e7c6ffb3dcb35886","244c5f17be49cf2c","3ab9221d0fff7c72","8826627f4090e67b","133715c6233a8cba","5d7faf74dc114ec2","8273a32302457d63","205192fcb2cfb24b","969635b8b2ae1553","771f1e6fcd0d0817","0d05a13dd9a01fd4","8f3baeeb764b1a31","eba751ff929c83c7","6e43621a3cbcf191","63ffef5247d79053","883ae2ae01449773","568cc7aee7046e72","e27907417f6387d3","2bb4be664938150a","01e5a92129d93250","24d723b30e5fae8f","01647e625f365b21","0e8a34f192f6575c","bc969672af5adbcc","4fceabd8c0a68b2c","c5c225719c3a21e3","ecf4dc3180589c29","28c31a21a3a1c978","e377155f8708a042","b83dd3b8be598fd5","ac23fdbcb767b695","67bf874352aa9d24","7d4df8dead4c878c","b83d3f88b511e97b","3bc626b0f6b343e1","8a0cb3ea750108d2","0f04d53897846cd9","179259a9a03331b4","dc2a1453f635ca5d"]
+    "L0 extras": {
+      "sum": "d643c9327bba61579951f05019063a1e",
+      "marks": "418b"
+    },
+    "L0 name": {
+      "sum": "527d872c29f0fe7a7c60e2321a9bbe35",
+      "marks": "73"
+    },
+    "L0 rule": {
+      "sum": "0ad1225cea56db1f6a93892131855d30",
+      "marks": "e499e52ecb316e8140aa0870b67b"
+    },
+    "L0 supertypes": {
+      "sum": "3a83cdbe9f30d2dedd77a2ce35feb86b",
+      "marks": "32"
+    },
+    "L1 field": {
+      "sum": "e1a26daa01fa94cc015fc630d1edf95a",
+      "marks": "f250"
+    },
+    "L1 field-map": {
+      "sum": "9d8ada30c47512bdc409228b4515b2a6",
+      "marks": "89"
+    },
+    "L1 node-type": {
+      "sum": "6315c2c5febc4af620a05fe2fff20fa2",
+      "marks": "e963222ce7325d0ab0bcef365e0308b1013b75b8"
+    },
+    "L1 symbol": {
+      "sum": "c04942e89dc6a7f0b4ad35d6a55701f1",
+      "marks": "3d621e9bd9045df40e7af80664bafee87012a02199cf7c3ee4"
+    },
+    "L2 error-state": {
+      "sum": "51d3b101e78030a2f0655efae65625d1",
+      "marks": "9d"
+    },
+    "L2 max-alias-sequence-length": {
+      "sum": "586a32dd542d631dc753e2408d59ae12",
+      "marks": "a9"
+    },
+    "L2 production": {
+      "sum": "1a9fc98da204838042b60dcc0615e9cf",
+      "marks": "a560"
+    },
+    "L2 symbol": {
+      "sum": "a954a4e7984c8ee1a023c757bfec072a",
+      "marks": "11d853701332a22206d3d7993d59910204b712737c62f66b19"
+    },
+    "L3 counts": {
+      "sum": "0377a5bb10c3e5bb9720496cb32a1214",
+      "marks": "33"
+    },
+    "L3 primary-states": {
+      "sum": "b0dd47678935a73c37852cee19c873ba",
+      "marks": "86"
+    },
+    "L3 state": {
+      "sum": "ae8fab3a2785e4e978e7f50b075f1c18",
+      "marks": "5b55c8ed8ee7a98a328192a08fddd1d951340c16360e89da5d624cc13dfe1ce9db7157bc859f4175b70f0433e62fab1a507f9550b4db3e802bf70539517d2ccfe1e220ab42c3"
+    },
+    "L4 counts": {
+      "sum": "e413e67f1e1f8cf9d54d7d507f38bb7b",
+      "marks": "3d"
+    },
+    "L4 primary-states": {
+      "sum": "e8ecf7d2a6dddeeb9e4c3c7f0b6bf0db",
+      "marks": "00"
+    },
+    "L4 state": {
+      "sum": "dcc7e1bc45e7787ecdbd875320441ef6",
+      "marks": "9147dc2cad371699baf5f3a88153046a16fea59fec4d461176f2c522d4c359dc"
+    },
+    "L4 symbol-map": {
+      "sum": "70c3a6fabd414c7825489f330eb8a343",
+      "marks": "6e"
+    },
+    "L5 lex": {
+      "sum": "7927907818509508438dc5d6d9775fc6",
+      "marks": "422c7d8aa7d4b276c1e836cd22f21a8e920dbbe40dbdcd6d98f4bd4b355f84a4e1081b9266aa69105414e7aa"
+    },
+    "L5 state": {
+      "sum": "cf8445d52e4181d4acc7b08648354873",
+      "marks": "ffca78565fa4a2968e2579a2ae6be1a3dbb379d8066f734b2384fdee7779d84a"
+    },
+    "L6 field AliasSequences": {
+      "sum": "9e2c41c45f259714fd1606410275c036",
+      "marks": "bc"
+    },
+    "L6 field ExternalLexStates": {
+      "sum": "30a5b4de20a986cccf0c089c82ca32a8",
+      "marks": "0f"
+    },
+    "L6 field ExternalSymbols": {
+      "sum": "795adf411fc07911bd178936ee33a5e8",
+      "marks": "b8"
+    },
+    "L6 field ExternalTokenCount": {
+      "sum": "d88771f1df1e07e5e061dfde2ecd8831",
+      "marks": "3a"
+    },
+    "L6 field FieldCount": {
+      "sum": "d8390cbd9d8c608a0fda6f1b52573825",
+      "marks": "5d"
+    },
+    "L6 field FieldMapEntries": {
+      "sum": "7e0c30dd3bb032f33865e2ed8be047b9",
+      "marks": "0e"
+    },
+    "L6 field FieldMapSlices": {
+      "sum": "17328ffd2e3f3e87c40f49e9295b5822",
+      "marks": "01"
+    },
+    "L6 field FieldNames": {
+      "sum": "4ae43ffd38e11ec19138b3411ebf2649",
+      "marks": "77"
+    },
+    "L6 field GeneratedByGrammargen": {
+      "sum": "23fb4df7e95458de50029d21ccffedee",
+      "marks": "28"
+    },
+    "L6 field HasLayoutFallbackLexState": {
+      "sum": "07b1ff08e2f685cd4c71eeda6ef1bbf2",
+      "marks": "24"
+    },
+    "L6 field HiddenChoicePassthroughSymbols": {
+      "sum": "c8d66a8a1ef826b716012acde4d33359",
+      "marks": "67"
+    },
+    "L6 field ImmediateTokens": {
+      "sum": "3f06b1a30a9538525f567c0f3131d87f",
+      "marks": "3b"
+    },
+    "L6 field InitialState": {
+      "sum": "4a682e6dbc73c48987bb6ba149b0d3d2",
+      "marks": "17"
+    },
+    "L6 field KeywordCaptureToken": {
+      "sum": "a67c4b809cd694873ef8083f20d79d1a",
+      "marks": "2b"
+    },
+    "L6 field KeywordLexStates": {
+      "sum": "94fcd473b5aad1937b12c7a0227eaac1",
+      "marks": "e2"
+    },
+    "L6 field LanguageVersion": {
+      "sum": "c4c0c81bd3871daf9f4b4ecdeae53d40",
+      "marks": "89"
+    },
+    "L6 field LargeStateCount": {
+      "sum": "d328aa85fa0446472a8439262432cb9a",
+      "marks": "13"
+    },
+    "L6 field LargeStateGotos": {
+      "sum": "1642b448f49f62075ecd66c115dc379a",
+      "marks": "63"
+    },
+    "L6 field LayoutFallbackLexState": {
+      "sum": "3ad976cac12b3f282f598f8c0ef7b881",
+      "marks": "01"
+    },
+    "L6 field LexModes": {
+      "sum": "8d1d4dfb3d061ba4a6e7324f4f572d32",
+      "marks": "88"
+    },
+    "L6 field LexStates": {
+      "sum": "fd5a9150bd4118d312fc4562386b50fa",
+      "marks": "56"
+    },
+    "L6 field MaxReservedWordSetSize": {
+      "sum": "964f0c719202b0a6523f16df21a0027a",
+      "marks": "28"
+    },
+    "L6 field Metadata": {
+      "sum": "1997daf6eb1a8df7aff524a812d6c322",
+      "marks": "7d"
+    },
+    "L6 field Name": {
+      "sum": "30fc67fe474a3e0dfce3259b179c9810",
+      "marks": "a5"
+    },
+    "L6 field NonTerminalAliasMap": {
+      "sum": "5984db5f694c38a8933d8ae082e2a89c",
+      "marks": "dc"
+    },
+    "L6 field ParseActions": {
+      "sum": "94a7c7aac3ad6eab80e2b0a406858b50",
+      "marks": "6e"
+    },
+    "L6 field ParseTable": {
+      "sum": "01f3ededa846d61866bdcbc24f73ecca",
+      "marks": "0d"
+    },
+    "L6 field PrimaryStateIDs": {
+      "sum": "8ef4640932567d15bcb45b083c9da357",
+      "marks": "c5"
+    },
+    "L6 field ProductionIDCount": {
+      "sum": "22a26701280c3a4167527a071b6d9fea",
+      "marks": "82"
+    },
+    "L6 field ProductionSignatures": {
+      "sum": "07847dafac0c4e7c5ba46ed63256ffc9",
+      "marks": "4f"
+    },
+    "L6 field ReservedWords": {
+      "sum": "bc6e4c79a270e50c09fee0167f4fe36a",
+      "marks": "ec"
+    },
+    "L6 field SmallParseTable": {
+      "sum": "d5e94f7e546e5b1f93e6581a91b342e2",
+      "marks": "8f"
+    },
+    "L6 field SmallParseTableMap": {
+      "sum": "2bf27beeefd25cb4c5a74eb37fcf0e6f",
+      "marks": "eb"
+    },
+    "L6 field StateCount": {
+      "sum": "c2358d7c6cccd2a08695c8ca1ce055db",
+      "marks": "88"
+    },
+    "L6 field SupertypeMapEntries": {
+      "sum": "615757038bfe8a653a353afe558d249a",
+      "marks": "ac"
+    },
+    "L6 field SupertypeMapSlices": {
+      "sum": "54ea3b483c3c36b23080c488ace34d34",
+      "marks": "b8"
+    },
+    "L6 field SupertypeSymbols": {
+      "sum": "23e4c72d5c9a7ed612670763b697e2f4",
+      "marks": "e3"
+    },
+    "L6 field SymbolCount": {
+      "sum": "ca8c972101ac8d35e91f41ed433bedc2",
+      "marks": "e7"
+    },
+    "L6 field SymbolMetadata": {
+      "sum": "6acf204cc319d6d0aa127671f832bf3d",
+      "marks": "96"
+    },
+    "L6 field SymbolNames": {
+      "sum": "7da77db59722b2359d30a2c7fbba1afb",
+      "marks": "20"
+    },
+    "L6 field TokenCount": {
+      "sum": "b401e4f787d919e3157614f69367d5b1",
+      "marks": "24"
+    },
+    "L6 field ZeroWidthTokens": {
+      "sum": "5bb2dac8dd4df878214489e46e1076b2",
+      "marks": "8a"
+    }
   }
 }

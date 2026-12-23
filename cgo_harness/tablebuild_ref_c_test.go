@@ -150,24 +150,18 @@ func TestTablebuildReferenceDigests(t *testing.T) {
 			for _, k := range keys {
 				t.Logf("RECORDS %s %s: %d", name, k, len(secs[k]))
 			}
-			out := f.Marshal()
+			out, err := f.Marshal()
+			if err != nil {
+				t.Fatal(err)
+			}
 			t.Logf("DIGESTS %s: %d records, %d bytes, eligible %v", name, len(gen), len(out), eligible)
 			testdata := filepath.Join("..", "internal", "tablebuild", "testdata", name)
 			if os.Getenv("TABLEBUILD_UPDATE") == "1" {
 				if err := os.MkdirAll(testdata, 0o755); err != nil {
 					t.Fatal(err)
 				}
-				digestName, digestBytes, err := f.Encode()
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, stale := range []string{ref.DigestName, ref.DigestGzName} {
-					if err := os.Remove(filepath.Join(testdata, stale)); err != nil && !os.IsNotExist(err) {
-						t.Fatal(err)
-					}
-				}
 				write := map[string][]byte{
-					digestName:     digestBytes,
+					ref.DigestName: out,
 					"grammar.json": tablebuildRead(t, filepath.Join(dir, "src", "grammar.json")),
 					"LICENSE":      tablebuildRead(t, filepath.Join(dir, "LICENSE")),
 				}
@@ -176,11 +170,9 @@ func TestTablebuildReferenceDigests(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				t.Logf("wrote %s: %s %d bytes", testdata, digestName, len(digestBytes))
+				t.Logf("wrote %s", testdata)
 				return
 			}
-			// The uncompressed text is compared, so a different gzip build
-			// cannot fail the test.
 			c, committed, err := ref.ReadDigestDir(testdata)
 			if os.IsNotExist(err) {
 				t.Logf("%s has no committed digests", name)

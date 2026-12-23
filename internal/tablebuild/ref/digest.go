@@ -1,30 +1,56 @@
 package ref
 
 import (
-	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
-// Digest is the first 8 bytes of the SHA-256 of a record line, in hex.
-func Digest(line string) string {
-	sum := sha256.Sum256([]byte(line))
-	return hex.EncodeToString(sum[:8])
+// SectionDigest stands for the record lines of one section in a stored
+// reference. Sum decides whether other lines are equal to them. Marks has two hex
+// digits per line, the first byte of the line's SHA-256: they tell how many lines
+// there are, and which one differs.
+type SectionDigest struct {
+	Sum   string `json:"sum"`
+	Marks string `json:"marks"`
 }
 
-// SectionOf returns the section of a record line: its layer and kind.
+// digestLines returns the digest of a section's lines. Sum is the first 16 bytes
+// of the SHA-256 over the first 8 bytes of each line's SHA-256, in hex.
+func digestLines(lines []string) SectionDigest {
+	sum, marks := sha256.New(), make([]byte, len(lines))
+	for i, l := range lines {
+		d := sha256.Sum256([]byte(l))
+		sum.Write(d[:8])
+		marks[i] = d[0]
+	}
+	return SectionDigest{Sum: hex.EncodeToString(sum.Sum(nil)[:16]), Marks: hex.EncodeToString(marks)}
+}
+
+// Records returns how many lines the section has.
+func (d SectionDigest) Records() int { return len(d.Marks) / 2 }
+
+// mark returns the mark of line i, or "" when the section has no such line.
+func (d SectionDigest) mark(i int) string {
+	if i >= d.Records() {
+		return ""
+	}
+	return d.Marks[2*i : 2*i+2]
+}
+
+// SectionOf returns the section of a record line: its layer and kind, and for L6
+// also the field, so that a comparison can leave out one field.
 func SectionOf(line string) string {
-	f := strings.SplitN(line, "\t", 3)
-	if len(f) < 2 {
+	f := strings.SplitN(line, "\t", 4)
+	switch {
+	case len(f) < 2:
 		return line
+	case f[0] == "L6" && len(f) == 4:
+		return f[0] + " " + f[1] + " " + f[2]
 	}
 	return f[0] + " " + f[1]
 }
@@ -39,12 +65,11 @@ func Sections(lines []string) map[string][]string {
 	return out
 }
 
-// SectionDigests is Sections with each line replaced by its digest.
-func SectionDigests(lines []string) map[string][]string {
-	out := map[string][]string{}
-	for _, l := range lines {
-		s := SectionOf(l)
-		out[s] = append(out[s], Digest(l))
+// SectionDigests returns the digest of each section.
+func SectionDigests(lines []string) map[string]SectionDigest {
+	out := map[string]SectionDigest{}
+	for s, l := range Sections(lines) {
+		out[s] = digestLines(l)
 	}
 	return out
 }
@@ -57,126 +82,30 @@ func SectionDigests(lines []string) map[string][]string {
 // L2, L4 and L5 sections of the pinned parser.c when its records differ from
 // the generator's; it is empty otherwise.
 type DigestFile struct {
-	Grammar   string              `json:"grammar"`
-	Commit    string              `json:"commit"`
-	Generator string              `json:"generator"`
-	Eligible  bool                `json:"eligible"`
-	Sources   map[string]string   `json:"sources"`
-	Sections  map[string][]string `json:"sections"`
-	Pinned    map[string][]string `json:"pinned,omitempty"`
+	Grammar   string                   `json:"grammar"`
+	Commit    string                   `json:"commit"`
+	Generator string                   `json:"generator"`
+	Eligible  bool                     `json:"eligible"`
+	Sources   map[string]string        `json:"sources"`
+	Sections  map[string]SectionDigest `json:"sections"`
+	Pinned    map[string]SectionDigest `json:"pinned,omitempty"`
 }
 
-// Marshal writes the file with sorted keys and one line per section.
-func (f *DigestFile) Marshal() []byte {
-	var b bytes.Buffer
-	q := func(s string) string { x, _ := json.Marshal(s); return string(x) }
-	writeMap := func(name string, m map[string][]string, last bool) {
-		fmt.Fprintf(&b, "  %s: {", q(name))
-		keys := make([]string, 0, len(m))
-		for k := range m {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for i, k := range keys {
-			if i > 0 {
-				b.WriteString(",")
-			}
-			fmt.Fprintf(&b, "\n    %s: [", q(k))
-			for j, d := range m[k] {
-				if j > 0 {
-					b.WriteString(",")
-				}
-				b.WriteString(q(d))
-			}
-			b.WriteString("]")
-		}
-		if len(keys) > 0 {
-			b.WriteString("\n  ")
-		}
-		b.WriteString("}")
-		if !last {
-			b.WriteString(",")
-		}
-		b.WriteString("\n")
-	}
-	b.WriteString("{\n")
-	fmt.Fprintf(&b, "  \"grammar\": %s,\n  \"commit\": %s,\n  \"generator\": %s,\n  \"eligible\": %v,\n", q(f.Grammar), q(f.Commit), q(f.Generator), f.Eligible)
-	srcKeys := make([]string, 0, len(f.Sources))
-	for k := range f.Sources {
-		srcKeys = append(srcKeys, k)
-	}
-	sort.Strings(srcKeys)
-	b.WriteString("  \"sources\": {")
-	for i, k := range srcKeys {
-		if i > 0 {
-			b.WriteString(",")
-		}
-		fmt.Fprintf(&b, "\n    %s: %s", q(k), q(f.Sources[k]))
-	}
-	if len(srcKeys) > 0 {
-		b.WriteString("\n  ")
-	}
-	b.WriteString("},\n")
-	writeMap("sections", f.Sections, len(f.Pinned) == 0)
-	if len(f.Pinned) > 0 {
-		writeMap("pinned", f.Pinned, true)
-	}
-	b.WriteString("}\n")
-	return b.Bytes()
+// DigestName is the name of a digest file in a grammar's testdata folder.
+const DigestName = "digests.json"
+
+// Marshal returns the bytes to commit. The keys are sorted.
+func (f *DigestFile) Marshal() ([]byte, error) {
+	b, err := json.MarshalIndent(f, "", "  ")
+	return append(b, '\n'), err
 }
 
-// GzipAbove is the size above which a digest file is stored gzip-compressed
-// (DigestGzName); a smaller one stays plain (DigestName), so that its changes
-// read as text in a diff.
-const GzipAbove = 100000
-
-// The names of a digest file in a grammar's testdata folder.
-const (
-	DigestName   = "digests.json"
-	DigestGzName = "digests.json.gz"
-)
-
-// Encode returns the file name and the bytes to commit: the Marshal text, or
-// its gzip compression when the text is over GzipAbove bytes. The gzip header
-// holds no name and no time.
-func (f *DigestFile) Encode() (string, []byte, error) {
-	text := f.Marshal()
-	if len(text) <= GzipAbove {
-		return DigestName, text, nil
-	}
-	var b bytes.Buffer
-	zw, err := gzip.NewWriterLevel(&b, gzip.BestCompression)
-	if err != nil {
-		return "", nil, err
-	}
-	if _, err := zw.Write(text); err != nil {
-		return "", nil, err
-	}
-	if err := zw.Close(); err != nil {
-		return "", nil, err
-	}
-	return DigestGzName, b.Bytes(), nil
-}
-
-// ReadDigestDir reads the digest file of a grammar's testdata folder, the
-// compressed form first. It returns the file and its uncompressed text.
+// ReadDigestDir reads the digest file of a grammar's testdata folder. It returns
+// the file and its text.
 func ReadDigestDir(dir string) (*DigestFile, []byte, error) {
-	path := filepath.Join(dir, DigestGzName)
+	path := filepath.Join(dir, DigestName)
 	b, err := os.ReadFile(path)
-	if err == nil {
-		zr, err := gzip.NewReader(bytes.NewReader(b))
-		if err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", path, err)
-		}
-		if b, err = io.ReadAll(zr); err != nil {
-			return nil, nil, fmt.Errorf("%s: %w", path, err)
-		}
-	} else if os.IsNotExist(err) {
-		path = filepath.Join(dir, DigestName)
-		if b, err = os.ReadFile(path); err != nil {
-			return nil, nil, err
-		}
-	} else {
+	if err != nil {
 		return nil, nil, err
 	}
 	var f DigestFile
@@ -184,4 +113,15 @@ func ReadDigestDir(dir string) (*DigestFile, []byte, error) {
 		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return &f, b, nil
+}
+
+// Select returns the sections that keep accepts.
+func (f *DigestFile) Select(keep func(section string) bool) map[string]SectionDigest {
+	out := map[string]SectionDigest{}
+	for s, d := range f.Sections {
+		if keep(s) {
+			out[s] = d
+		}
+	}
+	return out
 }

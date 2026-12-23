@@ -1,6 +1,6 @@
 // Package ref compares a table build with the output of the unmodified
 // tree-sitter generator. It writes canonical record lines per layer, hashes
-// each line, and names the first record where two record sets differ.
+// them, and names the first record where two record sets differ.
 //
 // A record line is a list of fields joined by a tab: the layer, the kind of
 // record, then the record's key and contents. Names are quoted with
@@ -29,8 +29,8 @@
 //	                   external tokens and their states
 //	L6 language        one digest per exported field of the Language
 //
-// A digest is the first 8 bytes of the SHA-256 of a record line, in hex. A
-// reference that is stored as digests can name the first differing record and
-// print the port's line; a reference with full lines also prints its own line
-// and the first differing field.
+// A stored reference has a digest per section, and one byte per record that
+// names the record that differs (SectionDigest). It can print the port's line of
+// that record; a reference with full lines also prints its own line and the first
+// differing field.
 package ref
