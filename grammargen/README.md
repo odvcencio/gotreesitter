@@ -145,6 +145,11 @@ generator's table builder (release v0.27.1). The Go grammar sets
 the grammar's `grammar.json` text (`ExportGrammarJSON`) and nothing else, and it
 has no `-lr-split` option.
 
+Like `tree-sitter generate`, this builder rejects a grammar with a conflict that
+neither precedence nor associativity resolves and that `SetConflicts` does not
+declare. The error describes the first such conflict and lists the rules of all
+the others, so you can declare them in one go.
+
 ```sh
 go run ./cmd/grammargen emit go -bin grammars/grammar_blobs/go.bin
 ```

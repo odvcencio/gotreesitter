@@ -395,11 +395,69 @@ func TestConflictFixtures(t *testing.T) {
 			if !errors.As(err, &ce) {
 				t.Fatalf("want a conflict error, got %v", err)
 			}
-			got := strings.TrimRight(err.Error(), "\n")
+			// The generator describes the first conflict and stops there.
+			got := strings.TrimRight(ce.Error(), "\n")
 			if got != fx.want {
 				t.Fatalf("message differs from expected_error.txt:\n--- got\n%s\n--- want\n%s", got, fx.want)
 			}
+			if !strings.HasPrefix(err.Error(), got) {
+				t.Fatalf("the error does not start with the first conflict:\n%v", err)
+			}
 		})
+	}
+}
+
+// TestOneBuildNamesEveryUndeclaredConflict: the generator stops at the first
+// conflict that the grammar neither resolves nor declares. The port builds the
+// other states too, so one build names them all, each set of rules once. When
+// the grammar declares what the error names, the build passes, and none of the
+// declarations is unnecessary.
+func TestOneBuildNamesEveryUndeclaredConflict(t *testing.T) {
+	g := tGrammar{rules: [][2]string{
+		{"program", jChoice(jSeq(jStr("1"), jSym("expression")), jSeq(jStr("2"), jSym("statement")), jSeq(jStr("3"), jSym("pair")))},
+		{"expression", jChoice(jSym("math_operation"), jSym("identifier"))},
+		{"math_operation", jSeq(jSym("expression"), jChoice(jStr("+"), jStr("-")), jSym("expression"))},
+		{"statement", jChoice(jSym("unary_a"), jSym("unary_b"))},
+		{"unary_a", jSeq(jStr("!"), jSym("identifier"))},
+		{"unary_b", jSeq(jStr("!"), jSym("identifier"))},
+		{"pair", jChoice(jSeq(jSym("left"), jStr(";")), jSeq(jSym("right"), jStr(";")))},
+		{"left", jSym("identifier")},
+		{"right", jSym("identifier")},
+		{"identifier", jPat("[a-z]+")},
+	}}
+	_, err := buildText(t, g.text())
+	var undeclared *UndeclaredConflictsError
+	if !errors.As(err, &undeclared) {
+		t.Fatalf("want every undeclared conflict, got %v", err)
+	}
+	named := undeclared.Rules()
+	if got := fmt.Sprint(named); got != "[[left right] [unary_a unary_b] [math_operation]]" {
+		t.Errorf("the error names the conflicts %s", got)
+	}
+	// The generator's message for the first one, then the rules of the others.
+	const end = "\n\n2 more conflicts are neither resolved nor declared, between these rules:\n\n  `unary_a`, `unary_b`\n  `math_operation`\n"
+	message, first := err.Error(), undeclared.Conflicts[0].Error()
+	if !strings.HasPrefix(first, "Unresolved conflict for symbol sequence:\n\n  '3'  identifier  •  ';'  …\n") {
+		t.Errorf("the first conflict is described as\n%s", first)
+	}
+	if message != strings.TrimRight(first, "\n")+end {
+		t.Errorf("message:\n%s", message)
+	}
+
+	// A single conflict has the generator's message and nothing else.
+	g.conflicts = named[1:]
+	_, err = buildText(t, g.text())
+	if err == nil || err.Error() != first {
+		t.Errorf("one conflict left, got:\n%v", err)
+	}
+
+	g.conflicts = named
+	raw, err := buildText(t, g.text())
+	if err != nil {
+		t.Fatalf("the grammar declares what the error named: %v", err)
+	}
+	if len(raw.Diagnostics.UnnecessaryConflicts) != 0 {
+		t.Errorf("unnecessary: %v", raw.Diagnostics.UnnecessaryConflicts)
 	}
 }
 
