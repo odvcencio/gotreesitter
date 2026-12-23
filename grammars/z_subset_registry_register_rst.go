@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "rst",
 		Extensions:     []string{".rst"},
 		Language:       RstLanguage,
 		GrammarSource:  GrammarSourceGrammargenBlob,
-		HighlightQuery: "(title) @markup.heading\n",
+		HighlightQuery: highlightqueries.Rst,
 	})
 }

@@ -7,6 +7,7 @@ package tmux
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("tmux.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for tmux.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(command) @keyword\n(command_line_option) @attribute\n(option) @property\n(value) @string\n"
+func HighlightQuery() string { return highlightqueries.Tmux }
 
 // TagsQuery returns the tree-sitter tags query for tmux, or "" if none is available.
 func TagsQuery() string { return "" }

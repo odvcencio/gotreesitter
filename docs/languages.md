@@ -97,7 +97,8 @@ declarations stable nodes and preserves extension-specific lines as
 3. Generate tables from the pinned lock:
    `go run ./cmd/ts2go -manifest grammars/languages.lock -outdir ./grammars -package grammars`.
    Batch mode converts every lock entry except the 28 grammargen-owned
-   grammars, so commit only the new grammar's generated files.
+   grammars, so commit only the new grammar's generated files. Its highlight
+   query is `grammars/internal/highlightqueries/upstream/<name>.scm`.
 4. Add a smoke sample to `ParseSmokeSamples` in
    `grammars/smoke_samples.go`.
 5. Add the grammar to `licenses/grammars.json` and run

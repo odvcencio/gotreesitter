@@ -7,6 +7,7 @@ package proto
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("proto.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for proto.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "[\n  \"syntax\"\n  \"package\"\n  \"option\"\n  \"import\"\n  \"service\"\n  \"rpc\"\n  \"returns\"\n  \"message\"\n  \"enum\"\n  \"oneof\"\n  \"repeated\"\n  \"reserved\"\n  \"to\"\n] @keyword\n\n[\n  (key_type)\n  (type)\n  (message_name)\n  (enum_name)\n  (service_name)\n  (rpc_name)\n]@type\n\n(string) @string\n\n[\n  (int_lit)\n  (float_lit)\n] @number\n\n[\n  (true)\n  (false)\n] @constant.builtin\n\n(comment) @comment\n\n[\n  \"(\"\n  \")\"\n  \"[\"\n  \"]\"\n  \"{\"\n  \"}\"\n]  @punctuation.bracket\n\n"
+func HighlightQuery() string { return highlightqueries.Proto }
 
 // TagsQuery returns the tree-sitter tags query for proto.
 func TagsQuery() string { return tagsQuery }

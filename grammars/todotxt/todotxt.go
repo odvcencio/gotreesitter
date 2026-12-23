@@ -7,6 +7,7 @@ package todotxt
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("todotxt.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for todotxt.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(done_task) @comment\n(task (priority) @keyword)\n(task (date) @comment)\n(task (kv) @comment)\n(task (project) @string)\n(task (context) @type)\n"
+func HighlightQuery() string { return highlightqueries.Todotxt }
 
 // TagsQuery returns the tree-sitter tags query for todotxt, or "" if none is available.
 func TagsQuery() string { return "" }

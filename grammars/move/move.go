@@ -7,6 +7,7 @@ package move
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -22,9 +23,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("move.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for move.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "\"module\" @keyword\n(num_literal) @number\n(address_literal) @number\n(line_comment) @comment\n(block_comment) @comment\n(identifier) @type\n"
+func HighlightQuery() string { return highlightqueries.Move }
 
 // TagsQuery returns the tree-sitter tags query for move.
 func TagsQuery() string { return tagsQuery }

@@ -149,3 +149,40 @@ func TestDropQueryPatternsQuotedNodeLines(t *testing.T) {
 		}
 	}
 }
+
+func TestDropQueryPatterns(t *testing.T) {
+	query := strings.Join([]string{
+		"; keep this comment",
+		"(identifier) @variable",
+		"(module_name",
+		"  (identifier) @module)",
+		"",
+		`"module_name_keyword" @keyword`,
+		"[",
+		`  "a" ; ) in a comment`,
+		`  (module_name) ; trailing`,
+		"] @drop",
+		"(call function: (identifier) @function)",
+		`((identifier) @constant (#match? @constant "^[A-Z)]"))`,
+		"(type) @type",
+		"[",
+		`  "import"`,
+		`  "keep"`,
+		"] @keyword",
+	}, "\n")
+	got := DropQueryPatterns(query, []string{"module_name", `"import"`})
+	for _, want := range []string{"; keep this comment", "(identifier) @variable", `"module_name_keyword" @keyword`,
+		"(call function: (identifier) @function)", `"^[A-Z)]"`, "(type) @type", `"keep"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("DropQueryPatterns removed %q:\n%s", want, got)
+		}
+	}
+	for _, gone := range []string{"@module", "@drop", `"import"`} {
+		if strings.Contains(got, gone) {
+			t.Errorf("DropQueryPatterns kept %q:\n%s", gone, got)
+		}
+	}
+	if same := DropQueryPatterns(query, nil); same != query {
+		t.Error("DropQueryPatterns with no nodes must return the query unchanged")
+	}
+}

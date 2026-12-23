@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "ebnf",
 		Extensions:     []string{".ebnf"},
 		Language:       EbnfLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: ";;;; Simple tokens ;;;;\n(terminal) @string.grammar\n\n(special_sequence) @string.special.grammar\n\n(integer) @number\n\n(comment) @comment.block\n\n;;;; Identifiers ;;;;\n; Allow different highlighting for specific casings\n((identifier) @symbol.grammar.upper\n (#match? @symbol.grammar.upper \"^[A-Z][A-Z0-9_]+$\"))\n\n((identifier) @symbol.grammar.lower\n (#match? @symbol.grammar.lower \"^[a-z][a-z0-9_]+$\"))\n((identifier) @symbol.grammar.pascal\n (#match? @symbol.grammar.pascal \"^[A-Z]\"))\n\n((identifier) @symbol.grammar.camel\n (#match? @symbol.grammar.camel \"^[a-z]\"))\n\n(identifier) @symbol.grammar\n\n;;; Punctuation ;;;;\n[\n \";\"\n \",\"\n] @punctuation.delimiter\n\n[\n \"|\"\n \"*\"\n \"-\"\n] @operator\n\n\"=\" @keyword.operator\n\n[\n \"(\"\n \")\"\n \"[\"\n \"]\"\n \"{\"\n \"}\"\n] @punctuation.bracket\n",
+		HighlightQuery: highlightqueries.Ebnf,
 	})
 }

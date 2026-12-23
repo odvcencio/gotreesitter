@@ -1,45 +1,10 @@
 package grammars
 
 import (
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/odvcencio/gotreesitter"
 )
-
-func TestDropQueryPatternsUnterminatedElement(t *testing.T) {
-	for _, q := range []string{
-		``,
-		`"abc`,
-		`"abc\`,
-		`(foo "unterminated`,
-		`(a (b) @x`,
-		`((((`,
-		`) ] "`,
-		"(keep) @k\n\"open",
-	} {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			defer func() {
-				if r := recover(); r != nil {
-					t.Errorf("dropQueryPatterns(%q) panicked: %v", q, r)
-				}
-			}()
-			_ = dropQueryPatterns(q, []string{"module_name"})
-			_ = endOfQueryPattern(q, 0)
-		}()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("dropQueryPatterns(%q) did not finish", q)
-		}
-	}
-	if got := dropQueryPatterns(`(a module_name) (b "x`, []string{"module_name"}); !strings.Contains(got, `(b "x`) {
-		t.Errorf("kept pattern lost: %q", got)
-	}
-}
 
 func TestInferredTagsQueryDoesNotCacheMissingLanguage(t *testing.T) {
 	const name = "sweep2-infer-nil-language"

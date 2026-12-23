@@ -7,6 +7,7 @@ package cobol
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -22,9 +23,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("cobol.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for cobol.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(program_name) @type\n"
+func HighlightQuery() string { return highlightqueries.Cobol }
 
 // TagsQuery returns the tree-sitter tags query for cobol, or "" if none is available.
 func TagsQuery() string { return "" }

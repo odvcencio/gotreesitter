@@ -7,6 +7,7 @@ package textproto
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("textproto.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for textproto.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(string) @string\n\n(field_name) @attribute\n\n(comment) @comment\n\n(number) @number\n; For stuff like \"inf\" and \"-inf\".\n(scalar_value (identifier)) @number\n(scalar_value (signed_identifier)) @number\n\n(open_squiggly) @punctuation.bracket\n(close_squiggly) @punctuation.bracket\n(open_square) @punctuation.bracket\n(close_square) @punctuation.bracket\n(open_arrow) @punctuation.bracket\n(close_arrow) @punctuation.bracket\n\n"
+func HighlightQuery() string { return highlightqueries.Textproto }
 
 // TagsQuery returns the tree-sitter tags query for textproto, or "" if none is available.
 func TagsQuery() string { return "" }

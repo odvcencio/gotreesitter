@@ -7,6 +7,7 @@ package regex
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("regex.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for regex.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "[\n  \"(\"\n  \")\"\n  \"(?\"\n  \"(?:\"\n  \"(?<\"\n  \"(?P<\"\n  \"(?P=\"\n  \">\"\n  \"[\"\n  \"]\"\n  \"{\"\n  \"}\"\n  \"[:\"\n  \":]\"\n] @punctuation.bracket\n\n(group_name) @property\n\n[\n  (identity_escape)\n  (control_letter_escape)\n  (character_class_escape)\n  (control_escape)\n  (start_assertion)\n  (end_assertion)\n  (boundary_assertion)\n  (non_boundary_assertion)\n] @escape\n\n[\n  \"*\"\n  \"+\"\n  \"?\"\n  \"|\"\n  \"=\"\n  \"!\"\n] @operator\n\n(count_quantifier\n  [\n    (decimal_digits) @number\n    \",\" @punctuation.delimiter\n  ])\n\n(inline_flags_group\n  \"-\"? @operator\n  \":\"? @punctuation.delimiter)\n\n(flags) @character.special\n\n(character_class\n  [\n    \"^\" @operator\n    (class_range \"-\" @operator)\n  ])\n\n[\n  (class_character)\n  (posix_class_name)\n] @constant.character\n\n(pattern_character) @string\n"
+func HighlightQuery() string { return highlightqueries.Regex }
 
 // TagsQuery returns the tree-sitter tags query for regex, or "" if none is available.
 func TagsQuery() string { return "" }

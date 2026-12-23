@@ -7,6 +7,7 @@ package devicetree
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("devicetree.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for devicetree.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "[\n    \"/delete-node/\"\n    \"/delete-property/\"\n    \"/dts-v1/\"\n    \"/incbin/\"\n    \"/include/\"\n    \"/memreserve/\"\n    \"/omit-if-no-ref/\"\n    \"#define\"\n    \"#undef\"\n    \"#include\"\n    \"#if\"\n    \"#elif\"\n    \"#else\"\n    \"#endif\"\n    \"#ifdef\"\n    \"#ifndef\"\n] @keyword\n\n[\n    \"!\"\n    \"~\"\n    \"-\"\n    \"+\"\n    \"*\"\n    \"/\"\n    \"%\"\n    \"||\"\n    \"&&\"\n    \"|\"\n    \"^\"\n    \"&\"\n    \"==\"\n    \"!=\"\n    \">\"\n    \">=\"\n    \"<=\"\n    \">\"\n    \"<<\"\n    \">>\"\n] @operator\n\n[\n    \",\"\n    \";\"\n] @punctuation.delimiter\n\n[\n    \"(\"\n    \")\"\n    \"{\"\n    \"}\"\n    \"<\"\n    \">\"\n] @punctuation.bracket\n\n(call_expression\n    function: (identifier) @function)\n\n(node\n    label: (identifier) @label)\n\n(property\n    label: (identifier) @label)\n\n(memory_reservation\n    label: (identifier) @label)\n\n(property\n    name: (identifier) @property)\n\n(identifier) @variable\n\n(unit_address) @tag\n\n(reference) @constant\n\n(comment) @comment"
+func HighlightQuery() string { return highlightqueries.Devicetree }
 
 // TagsQuery returns the tree-sitter tags query for devicetree.
 func TagsQuery() string { return tagsQuery }

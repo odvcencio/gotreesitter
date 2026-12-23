@@ -7,6 +7,7 @@ package prolog
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("prolog.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for prolog.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "; Source: this repository.\n\n(comment) @comment\n\n(variable) @variable\n\n(number) @number\n\n(string) @string\n\n(quoted_atom) @string.special.symbol\n\n(atom) @constant\n\n((atom) @constant.builtin\n  (#any-of? @constant.builtin \"end_of_file\" \"fail\" \"false\" \"nl\" \"otherwise\" \"repeat\" \"true\"))\n\n(functional_notation\n  (atom) @function.call)\n\n; The head of a fact or a rule defines a predicate.\n(clause_term\n  .\n  (compound_term\n    .\n    (functional_notation\n      name: (atom) @function)))\n\n(infix_operator\n  left: [\n    (compound_term\n      (functional_notation\n        name: (atom) @function))\n    (atomic\n      (atom) @function)\n  ]\n  operator: (operator) @_neck\n  (#any-of? @_neck \":-\" \"-->\"))\n\n(directive_term\n  (compound_term\n    (functional_notation\n      (atom) @keyword.directive)))\n\n(cut) @keyword\n\n(operator) @operator\n\n((operator) @keyword.operator\n  (#match? @keyword.operator \"^[a-z]\"))\n\n((operator) @keyword\n  (#any-of? @keyword \":-\" \"-->\" \"?-\"))\n\n[\n  (bracket)\n  (square_brackets)\n  (curly_bracket)\n] @punctuation.bracket\n\n\",\" @punctuation.delimiter\n\n; The period that ends a clause.\n(clause_term\n  (_) @punctuation.delimiter\n  .)\n\n(directive_term\n  (_) @punctuation.delimiter\n  .)\n"
+func HighlightQuery() string { return highlightqueries.Prolog }
 
 // TagsQuery returns the tree-sitter tags query for prolog, or "" if none is available.
 func TagsQuery() string { return "" }

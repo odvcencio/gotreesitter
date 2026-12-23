@@ -7,6 +7,7 @@ package norg
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -22,9 +23,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("norg.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for norg.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(heading1_prefix) @punctuation.special\n\n(heading1\n  (paragraph_segment) @markup.heading)\n\n(paragraph\n  (paragraph_segment) @markup)\n"
+func HighlightQuery() string { return highlightqueries.Norg }
 
 // TagsQuery returns the tree-sitter tags query for norg, or "" if none is available.
 func TagsQuery() string { return "" }

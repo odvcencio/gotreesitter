@@ -7,6 +7,7 @@ package eds
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("eds.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for eds.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(section_name) @type\n(key) @property\n(value) @string\n"
+func HighlightQuery() string { return highlightqueries.Eds }
 
 // TagsQuery returns the tree-sitter tags query for eds, or "" if none is available.
 func TagsQuery() string { return "" }

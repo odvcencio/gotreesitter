@@ -7,6 +7,7 @@ package cpon
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("cpon.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for cpon.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "; Literals\n\n(string) @string\n(escape_sequence) @string.escape\n\n(hex_blob\n  \"x\" @character.special\n  (_) @string)\n\n(esc_blob\n  \"b\" @character.special\n  (_) @string)\n\n(datetime\n  \"d\" @character.special\n  (_) @string.special)\n\n(_ key: (_) @label)\n\n(number) @number\n\n(float) @float\n\n(boolean) @boolean\n\n(null) @constant.builtin\n\n; Punctuation\n\n[\n  \",\"\n  \":\"\n] @punctuation.delimiter\n\n[ \"{\" \"}\" ] @punctuation.bracket\n\n[ \"[\" \"]\" ] @punctuation.bracket\n\n[ \"<\" \">\" ] @punctuation.bracket\n\n((\"\\\"\" @conceal)\n (#set! conceal \"\"))\n\n; Comments\n\n(comment) @comment @spell\n\n; Errors\n\n(ERROR) @error\n"
+func HighlightQuery() string { return highlightqueries.Cpon }
 
 // TagsQuery returns the tree-sitter tags query for cpon, or "" if none is available.
 func TagsQuery() string { return "" }

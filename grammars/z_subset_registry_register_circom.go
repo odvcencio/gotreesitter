@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "circom",
 		Extensions:     []string{".circom"},
 		Language:       CircomLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "; identifiers\n; -----------\n(identifier) @variable\n\n; Pragma\n; -----------\n(pragma_directive) @tag\n\n; Include\n; -----------\n(include_directive) @include\n\n; Literals\n; --------\n\n(string) @string\n(int_literal) @number\n(comment) @comment\n\n; Definitions\n; -----------\n\n(function_definition\n  name:  (identifier) @function)\n\n(template_definition\n  name:  (identifier) @function)\n\n; Use contructor coloring for special functions\n(main_component_definition) @constructor\n\n; Invocations\n\n(call_expression . (identifier) @function)\n\n; Function parameters\n(parameter name: (identifier) @variable.parameter)\n\n\n; Members\n(member_expression property: (property_identifier) @property)\n\n\n; Tokens\n; -------\n\n; Keywords\n\n[\n \"public\"\n \"signal\"\n \"var\"\n \"include\"\n \"input\"\n \"output\"\n \"public\"\n \"component\"\n] @keyword\n\n[\n \"for\"\n \"while\"\n] @repeat\n\n[\n \"if\"\n \"else\"\n] @conditional\n\n[\n \"return\"\n] @keyword.return\n\n[\n  \"function\"\n  \"template\"\n] @keyword.function\n\n\n; Punctuation\n\n[\n  \"(\"\n  \")\"\n  \"[\"\n  \"]\"\n  \"{\"\n  \"}\"\n] @punctuation.bracket\n\n\n[\n  \".\"\n  \",\"\n] @punctuation.delimiter\n\n\n; Operators\n\n[\n  \"&&\"\n  \"||\"\n  \">>\"\n  \"<<\"\n  \"&\"\n  \"^\"\n  \"|\"\n  \"+\"\n  \"-\"\n  \"*\"\n  \"/\"\n  \"%\"\n  \"**\"\n  \"<\"\n  \"<=\"\n  \"==\"\n  \"!=\"\n  \">=\"\n  \">\"\n  \"!\"\n  \"~\"\n  \"-\"\n  \"+\"\n  \"++\"\n  \"--\"\n] @operator\n\n[\n  \"<==\"\n  \"==>\"\n  \"<--\"\n  \"-->\"\n  \"===\"\n] @assignment",
+		HighlightQuery: highlightqueries.Circom,
 	})
 }

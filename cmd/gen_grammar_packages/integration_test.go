@@ -68,8 +68,8 @@ func TestStandaloneGrammarPackages(t *testing.T) {
 			if count != 1 {
 				t.Fatalf("binary retains %d grammar blob symbols, want 1", count)
 			}
-			if bytes.Contains(symbols, []byte(".HighlightQuery")) {
-				t.Fatal("binary retains unreferenced HighlightQuery symbol")
+			if bytes.Contains(symbols, []byte(".HighlightQuery")) || bytes.Contains(symbols, []byte(highlightQueryDir+".")) {
+				t.Fatal("binary retains an unreferenced highlight query")
 			}
 			if bytes.Contains(symbols, []byte(".TagsQuery")) {
 				t.Fatal("binary retains unreferenced TagsQuery symbol")
@@ -177,7 +177,8 @@ func main() { fmt.Println(a.Parsed, b.Name()) }
 
 func TestStandaloneHighlightQueryMatchesAggregate(t *testing.T) {
 	changeTestDirectory(t, filepath.Join("..", ".."))
-	names := []string{"go", "python", "sql", "typescript", "tsx", "cuda", "html", "angular"}
+	// The queries of the grammar and of its parents, and no others.
+	linked := map[string]int{"go": 1, "python": 1, "sql": 1, "typescript": 2, "tsx": 3, "cuda": 3, "html": 1, "angular": 2}
 	dir := t.TempDir()
 	run := func(t *testing.T, args ...string) []byte {
 		t.Helper()
@@ -200,7 +201,7 @@ func TestStandaloneHighlightQueryMatchesAggregate(t *testing.T) {
 	}
 	aggregate := build(t, "aggregate_hl", `"github.com/odvcencio/gotreesitter/grammars"`, `grammars.DetectLanguageByName(os.Args[1]).Language()`, `grammars.DetectLanguageByName(os.Args[1]).HighlightQuery`)
 	copyleft := copyleftGrammarSymbols(t)
-	for _, name := range names {
+	for name, queries := range linked {
 		t.Run(name, func(t *testing.T) {
 			path := "github.com/odvcencio/gotreesitter/grammars/" + name
 			binary := build(t, "hl_"+name, fmt.Sprintf("selected %q", path), "selected.Language()", "selected.HighlightQuery()")
@@ -208,6 +209,9 @@ func TestStandaloneHighlightQueryMatchesAggregate(t *testing.T) {
 			count := bytes.Count(symbols, []byte("/grammars/grammar_blobs.blob"))
 			if count != 1 {
 				t.Fatalf("binary retains %d grammar blob symbols, want 1", count)
+			}
+			if got := bytes.Count(symbols, []byte(highlightQueryDir+".")); got != queries {
+				t.Fatalf("binary holds %d highlight queries, want %d", got, queries)
 			}
 			for _, symbol := range strings.Split(string(symbols), "\n") {
 				for other, pattern := range copyleft {
@@ -231,7 +235,7 @@ func TestStandaloneHighlightQueryMatchesAggregate(t *testing.T) {
 
 func TestResolvedHighlightQueriesMatchAllBuiltins(t *testing.T) {
 	changeTestDirectory(t, filepath.Join("..", ".."))
-	resolved, err := loadHighlightQueries()
+	queries, err := loadHighlightQueries()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +261,11 @@ func TestResolvedHighlightQueriesMatchAllBuiltins(t *testing.T) {
 		t.Fatal("aggregate catalog returned zero languages")
 	}
 	for name, wantHash := range want {
-		gotHash := fmt.Sprintf("%x", sha256.Sum256([]byte(resolved[name])))
+		query, err := queries.compose(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotHash := fmt.Sprintf("%x", sha256.Sum256([]byte(query.text)))
 		if gotHash != wantHash {
 			t.Errorf("%s: resolved highlight query sha256 = %s, want %s", name, gotHash, wantHash)
 		}
@@ -406,13 +414,9 @@ func copyleftGrammarSymbols(t *testing.T) map[string]*regexp.Regexp {
 func TestReleaseToolsHoldNoCopyleftGrammar(t *testing.T) {
 	changeTestDirectory(t, filepath.Join("..", ".."))
 	copyleft := copyleftGrammarSymbols(t)
-	entries, err := parseBuiltinHighlightEntries("grammars/registry_builtin_gen.go")
+	queries, err := loadHighlightQueries()
 	if err != nil {
 		t.Fatal(err)
-	}
-	queries := map[string]string{}
-	for _, entry := range entries {
-		queries[entry.name] = entry.rawQuery
 	}
 	allowed := regexp.MustCompile(`gotreesitter/grammars\.[A-Za-z]+Language$|gotreesitter/grammars/runtime\.Register[A-Za-z]+Support$`)
 	dir := t.TempDir()
@@ -439,9 +443,9 @@ func TestReleaseToolsHoldNoCopyleftGrammar(t *testing.T) {
 				if bytes.Contains(binary, table) {
 					t.Errorf("binary holds the compiled table of %s", name)
 				}
-				if queries[name] == "" {
+				if queries[name].text == "" {
 					t.Errorf("found no highlight query of %s to search for", name)
-				} else if bytes.Contains(binary, []byte(queries[name])) {
+				} else if bytes.Contains(binary, []byte(queries[name].text)) {
 					t.Errorf("binary holds the highlight query of %s", name)
 				}
 				for _, symbol := range strings.Split(strings.TrimSpace(string(symbols)), "\n") {

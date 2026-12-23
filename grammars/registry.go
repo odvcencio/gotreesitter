@@ -14,6 +14,7 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars/internal/standaloneregistry"
+	"github.com/odvcencio/gotreesitter/internal/highlightquery"
 )
 
 // GrammarSource describes where a LangEntry's language loader comes from.
@@ -213,7 +214,6 @@ func registerEntry(entry LangEntry, aliases []string, replaceAliases bool) {
 		entry.GrammarSource = GrammarSourceUnknown
 	}
 	applyGrammarOwnership(&entry)
-	applyHighlightQueryFile(&entry)
 	if entry.Language == nil {
 		// Registered entries must always carry a callable loader so callers
 		// (AuditParseSupport, ParseFilePooled, fence resolution) never panic
@@ -391,35 +391,10 @@ func RegisterExtension(ext ExtensionEntry) {
 // Protected by registryMu.
 var extensionAliases = map[string]string{}
 
-// defaultHighlightInherits records the upstream tree-sitter highlight
-// inheritance convention for grammars whose queries carry no "; inherits:"
-// directive: their bundled highlights.scm contains only language-specific
-// additions and expects the parent's query ahead of it. A directive on the
-// first line of a query, or an entry's explicit InheritHighlights, takes
-// priority (see highlightParents).
-var defaultHighlightInherits = map[string]string{
-	"arduino":    "cpp",
-	"cpp":        "c",
-	"scss":       "css",
-	"tsx":        "typescript",
-	"typescript": "javascript",
-}
-
-// highlightInheritDropNodes lists, per child language, node types that the
-// child's locked grammar lacks but the parent's query uses. Composition drops
-// the parent content that names them (see dropQueryPatterns). The locked Arduino
-// and CUDA grammars lack the C++20 module syntax: the module_name node, which
-// stops the C++ "(module_name ...)" pattern from compiling, and the "import",
-// "export" and "module" tokens, which the C reference compiler rejects.
-var highlightInheritDropNodes = map[string][]string{
-	"arduino": {"module_name", `"import"`, `"export"`, `"module"`},
-	"cuda":    {"module_name", `"import"`, `"export"`, `"module"`},
-}
-
 // resolveHighlightInheritance composes highlight queries for languages that
 // inherit from a parent, walking multi-level chains (tsx -> typescript ->
 // javascript) regardless of registration order and guarding against cycles.
-// Parents come from highlightParents. A parent with no registry entry (for
+// Parents come from highlightquery.Parents. A parent with no registry entry (for
 // example nvim's html_tags) is skipped. MUST be called with registryMu
 // .Lock() held. Callers are responsible for ensuring builtins are registered
 // first.
@@ -438,7 +413,7 @@ func resolveHighlightInheritance() {
 		}
 		if !stored.highlightRawCaptured || stored.HighlightQuery != raw ||
 			stored.resolvedHighlightQuery != raw ||
-			len(highlightParents(stored.Name, stored.InheritHighlights, raw)) > 0 {
+			len(highlightquery.Parents(stored.Name, stored.InheritHighlights, raw, defaultHighlightInherits)) > 0 {
 			dirty = append(dirty, i)
 		}
 	}
@@ -479,7 +454,7 @@ func resolveHighlightInheritance() {
 			query = stored.HighlightQuery
 		}
 		var layers []string
-		for _, parent := range highlightParents(name, registry[i].InheritHighlights, query) {
+		for _, parent := range highlightquery.Parents(name, registry[i].InheritHighlights, query, defaultHighlightInherits) {
 			parentQuery, parentCyclic := resolve(parent)
 			if parentCyclic {
 				// Fail closed for the entire invalid inheritance chain. Every
@@ -488,7 +463,7 @@ func resolveHighlightInheritance() {
 				layers = nil
 				break
 			}
-			parentQuery = dropQueryPatterns(parentQuery, highlightInheritDropNodes[name])
+			parentQuery = highlightquery.DropQueryPatterns(parentQuery, highlightInheritDropNodes[name])
 			if strings.TrimSpace(parentQuery) != "" {
 				layers = append(layers, parentQuery)
 			}

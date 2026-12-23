@@ -1,0 +1,1 @@
+(program_name) @type

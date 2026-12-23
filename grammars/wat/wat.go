@@ -7,6 +7,7 @@ package wat
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("wat.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for wat.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "; Source: this repository.\n\n[\n  (comment_line)\n  (comment_line_annot)\n  (comment_block)\n  (comment_block_annot)\n] @comment\n\n(string) @string\n\n(escape_sequence) @string.escape\n\n[\n  (int)\n  (nat)\n  (float)\n  (nan)\n] @number\n\n(identifier) @variable\n\n(module_field_func\n  (identifier) @function)\n\n(import_desc_func_type\n  (identifier) @function)\n\n(import_desc_type_use\n  (identifier) @function)\n\n(func_type_params_one\n  (identifier) @variable.parameter)\n\n(module_field_type\n  (identifier) @type)\n\n[\n  (num_type_i32)\n  (num_type_i64)\n  (num_type_f32)\n  (num_type_f64)\n  (num_type_v128)\n  (ref_type)\n  (ref_kind)\n] @type.builtin\n\n[\n  (op_const)\n  (op_func_bind)\n  (op_index)\n  (op_index_opt)\n  (op_index_opt_offset_opt_align_opt)\n  (op_let)\n  (op_nullary)\n  (op_select)\n  (op_simd_const)\n  (op_simd_lane)\n  (op_simd_offset_opt_align_opt)\n  (op_table_copy)\n  (op_table_init)\n] @function.builtin\n\n((op_index) @keyword\n  (#any-of? @keyword \"br\" \"br_if\" \"call\" \"return_call\"))\n\n((op_nullary) @keyword\n  (#any-of? @keyword \"return\" \"unreachable\"))\n\n[\n  \"block\"\n  \"br_table\"\n  \"call_indirect\"\n  \"data\"\n  \"declare\"\n  \"elem\"\n  \"else\"\n  \"end\"\n  \"export\"\n  \"func\"\n  \"global\"\n  \"if\"\n  \"import\"\n  \"item\"\n  \"let\"\n  \"local\"\n  \"loop\"\n  \"memory\"\n  \"module\"\n  \"mut\"\n  \"param\"\n  \"result\"\n  \"start\"\n  \"table\"\n  \"then\"\n  \"type\"\n] @keyword\n\n[\n  \"align\"\n  \"offset\"\n] @property\n\n\"=\" @operator\n\n[\n  \"(\"\n  \")\"\n] @punctuation.bracket\n"
+func HighlightQuery() string { return highlightqueries.Wat }
 
 // TagsQuery returns the tree-sitter tags query for wat, or "" if none is available.
 func TagsQuery() string { return "" }

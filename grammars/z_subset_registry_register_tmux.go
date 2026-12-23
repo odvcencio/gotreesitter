@@ -2,11 +2,13 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "tmux",
 		Language:       TmuxLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(command) @keyword\n(command_line_option) @attribute\n(option) @property\n(value) @string\n",
+		HighlightQuery: highlightqueries.Tmux,
 	})
 }

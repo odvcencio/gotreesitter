@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/highlightquery"
 )
 
 func isRegisteredLanguage(name string) bool {
@@ -778,7 +779,7 @@ func TestHighlightInheritanceComposesDefaultChains(t *testing.T) {
 	}
 	for child, parent := range defaultHighlightInherits {
 		childQuery := get(child)
-		parentQuery := dropQueryPatterns(get(parent), highlightInheritDropNodes[child])
+		parentQuery := highlightquery.DropQueryPatterns(get(parent), highlightInheritDropNodes[child])
 		if !strings.HasPrefix(childQuery, parentQuery) || len(childQuery) <= len(parentQuery) {
 			t.Errorf("%s highlight query should compose %s base ahead of its additions (%s=%dB %s=%dB)",
 				child, parent, parent, len(parentQuery), child, len(childQuery))

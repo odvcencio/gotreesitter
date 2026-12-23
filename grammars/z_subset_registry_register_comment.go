@@ -2,11 +2,13 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "comment",
 		Language:       CommentLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "((tag\n  (name) @comment.todo @nospell\n  (\"(\" @punctuation.bracket\n    (user) @constant\n    \")\" @punctuation.bracket)?\n  \":\" @punctuation.delimiter)\n  (#any-of? @comment.todo \"TODO\" \"WIP\"))\n\n(\"text\" @comment.todo @nospell\n  (#any-of? @comment.todo \"TODO\" \"WIP\"))\n\n((tag\n  (name) @comment.note @nospell\n  (\"(\" @punctuation.bracket\n    (user) @constant\n    \")\" @punctuation.bracket)?\n  \":\" @punctuation.delimiter)\n  (#any-of? @comment.note \"NOTE\" \"XXX\" \"INFO\" \"DOCS\" \"PERF\" \"TEST\"))\n\n(\"text\" @comment.note @nospell\n  (#any-of? @comment.note \"NOTE\" \"XXX\" \"INFO\" \"DOCS\" \"PERF\" \"TEST\"))\n\n((tag\n  (name) @comment.warning @nospell\n  (\"(\" @punctuation.bracket\n    (user) @constant\n    \")\" @punctuation.bracket)?\n  \":\" @punctuation.delimiter)\n  (#any-of? @comment.warning \"HACK\" \"WARNING\" \"WARN\" \"FIX\"))\n\n(\"text\" @comment.warning @nospell\n  (#any-of? @comment.warning \"HACK\" \"WARNING\" \"WARN\" \"FIX\"))\n\n((tag\n  (name) @comment.error @nospell\n  (\"(\" @punctuation.bracket\n    (user) @constant\n    \")\" @punctuation.bracket)?\n  \":\" @punctuation.delimiter)\n  (#any-of? @comment.error \"FIXME\" \"BUG\" \"ERROR\"))\n\n(\"text\" @comment.error @nospell\n  (#any-of? @comment.error \"FIXME\" \"BUG\" \"ERROR\"))\n\n(uri) @string.special.url @nospell\n",
+		HighlightQuery: highlightqueries.Comment,
 	})
 }

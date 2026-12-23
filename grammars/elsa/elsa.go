@@ -7,6 +7,7 @@ package elsa
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("elsa.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for elsa.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "; Keywords\n\n[\n  \"eval\"\n  \"let\"\n] @keyword\n\n; Function\n\n(function) @function\n\n; Method\n\n(method) @method\n\n; Parameter\n\n(parameter) @parameter\n\n; Variables\n\n(identifier) @variable\n\n; Operators\n\n[\n  \"\\\\\"\n  \"->\"\n  \"=\"\n  (step)\n] @operator\n\n; Punctuation\n\n[\"(\" \")\"] @punctuation.bracket\n\n\":\" @punctuation.delimiter\n\n; Comments\n\n(comment) @comment\n"
+func HighlightQuery() string { return highlightqueries.Elsa }
 
 // TagsQuery returns the tree-sitter tags query for elsa, or "" if none is available.
 func TagsQuery() string { return "" }
