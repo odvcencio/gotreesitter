@@ -7,6 +7,7 @@ package ebnf
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("ebnf.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for ebnf.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = ";;;; Simple tokens ;;;;\n(terminal) @string.grammar\n\n(special_sequence) @string.special.grammar\n\n(integer) @number\n\n(comment) @comment.block\n\n;;;; Identifiers ;;;;\n; Allow different highlighting for specific casings\n((identifier) @symbol.grammar.upper\n (#match? @symbol.grammar.upper \"^[A-Z][A-Z0-9_]+$\"))\n\n((identifier) @symbol.grammar.lower\n (#match? @symbol.grammar.lower \"^[a-z][a-z0-9_]+$\"))\n((identifier) @symbol.grammar.pascal\n (#match? @symbol.grammar.pascal \"^[A-Z]\"))\n\n((identifier) @symbol.grammar.camel\n (#match? @symbol.grammar.camel \"^[a-z]\"))\n\n(identifier) @symbol.grammar\n\n;;; Punctuation ;;;;\n[\n \";\"\n \",\"\n] @punctuation.delimiter\n\n[\n \"|\"\n \"*\"\n \"-\"\n] @operator\n\n\"=\" @keyword.operator\n\n[\n \"(\"\n \")\"\n \"[\"\n \"]\"\n \"{\"\n \"}\"\n] @punctuation.bracket\n"
+func HighlightQuery() string { return highlightqueries.Ebnf }
 
 // TagsQuery returns the tree-sitter tags query for ebnf, or "" if none is available.
 func TagsQuery() string { return "" }

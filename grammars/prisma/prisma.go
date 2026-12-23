@@ -7,6 +7,7 @@ package prisma
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("prisma.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for prisma.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "[\n \"datasource\"\n \"enum\"\n \"generator\"\n \"model\"\n \"view\"\n] @keyword\n\n(comment) @comment\n(developer_comment) @comment\n\n(number) @number\n(string) @string\n(false) @boolean\n(true) @boolean\n(arguments) @property\n(maybe) @punctuation\n(call_expression (identifier) @function)\n(enumeral) @constant\n(identifier) @variable\n\n(column_declaration (identifier) (column_type (identifier) @type))\n(attribute (identifier) @label)\n(attribute (call_expression (identifier) @label))\n(attribute (call_expression (member_expression (identifier) @label)))\n(block_attribute_declaration (identifier) @label)\n(block_attribute_declaration (call_expression (identifier) @label))\n(type_expression (identifier) @property)\n\n\n\"(\" @punctuation.bracket\n\")\" @punctuation.bracket\n\"[\" @punctuation.bracket\n\"]\" @punctuation.bracket\n\"{\" @punctuation.bracket\n\"}\" @punctuation.bracket\n\"=\" @operator\n\"@\" @label\n\"@@\" @label\n"
+func HighlightQuery() string { return highlightqueries.Prisma }
 
 // TagsQuery returns the tree-sitter tags query for prisma.
 func TagsQuery() string { return tagsQuery }

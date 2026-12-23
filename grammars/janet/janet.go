@@ -7,6 +7,7 @@ package janet
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -22,9 +23,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("janet.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for janet.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(num_lit) @number\n\n[\n (buf_lit)\n (long_buf_lit)\n (long_str_lit)\n (str_lit)\n] @string\n\n[\n (bool_lit)\n (nil_lit)\n] @constant.builtin\n\n(kwd_lit) @constant\n\n(comment) @comment\n\n;; Treat quasiquotation as operators for the purpose of highlighting.\n\n[\n \"'\"\n \"~\"\n \",\"\n] @operator\n"
+func HighlightQuery() string { return highlightqueries.Janet }
 
 // TagsQuery returns the tree-sitter tags query for janet, or "" if none is available.
 func TagsQuery() string { return "" }

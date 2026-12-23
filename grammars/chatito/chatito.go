@@ -7,6 +7,7 @@ package chatito
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("chatito.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for chatito.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "; Punctuation\n[\n  \"%[\"\n  \"@[\"\n  \"~[\"\n  \"*[\"\n  \"]\"\n  \"(\"\n  \")\"\n] @punctuation.bracket\n\n[\n  eq: _\n  \",\"\n] @punctuation.delimiter\n\n[\n  \"%\"\n  \"?\"\n  \"#\"\n] @punctuation.special\n\n; Entities\n(intent) @module\n\n(slot) @type\n\n(variation) @variable.member\n\n(alias) @embedded\n\n(number) @number\n\n(argument\n  key: (string) @attribute\n  value: (string) @string)\n\n(escape) @string.escape\n\n; Import\n\"import\" @keyword\n\n(file) @string.special\n\n; Text\n(word) @markup\n\n; Comment\n(comment) @comment\n"
+func HighlightQuery() string { return highlightqueries.Chatito }
 
 // TagsQuery returns the tree-sitter tags query for chatito, or "" if none is available.
 func TagsQuery() string { return "" }

@@ -7,6 +7,7 @@ package clojure
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("clojure.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for clojure.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = ";; Literals\n\n(num_lit) @number\n\n[\n  (char_lit)\n  (str_lit)\n] @string\n\n[\n (bool_lit)\n (nil_lit)\n] @constant.builtin\n\n(kwd_lit) @constant\n\n;; Comments\n\n(comment) @comment\n\n;; Treat quasiquotation as operators for the purpose of highlighting.\n\n[\n \"'\"\n \"`\"\n \"~\"\n \"@\"\n \"~@\"\n] @operator\n"
+func HighlightQuery() string { return highlightqueries.Clojure }
 
 // TagsQuery returns the tree-sitter tags query for clojure.
 func TagsQuery() string { return tagsQuery }

@@ -7,6 +7,7 @@ package toml
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -22,9 +23,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("toml.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for toml.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "; Properties\n;-----------\n\n(bare_key) @property\n(quoted_key) @string\n\n; Literals\n;---------\n\n(boolean) @constant.builtin\n(comment) @comment\n(string) @string\n(integer) @number\n(float) @number\n(offset_date_time) @string.special\n(local_date_time) @string.special\n(local_date) @string.special\n(local_time) @string.special\n\n; Punctuation\n;------------\n\n\".\" @punctuation.delimiter\n\",\" @punctuation.delimiter\n\n\"=\" @operator\n\n\"[\" @punctuation.bracket\n\"]\" @punctuation.bracket\n\"[[\" @punctuation.bracket\n\"]]\" @punctuation.bracket\n\"{\" @punctuation.bracket\n\"}\" @punctuation.bracket\n"
+func HighlightQuery() string { return highlightqueries.Toml }
 
 // TagsQuery returns the tree-sitter tags query for toml, or "" if none is available.
 func TagsQuery() string { return "" }

@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "typst",
 		Extensions:     []string{".typ"},
 		Language:       TypstLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(text) @string\n",
+		HighlightQuery: highlightqueries.Typst,
 	})
 }

@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "prolog",
 		Extensions:     []string{".pl", ".pro"},
 		Language:       PrologLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(atom) @function\n",
+		HighlightQuery: highlightqueries.Prolog,
 	})
 }

@@ -2,7 +2,7 @@
 // licenses/grammars.json, the confirmed per-grammar license audit for every
 // upstream tree-sitter grammar gotreesitter vendors, and from
 // licenses/highlight_queries.json, the audit of the upstream repositories that
-// the embedded highlight queries in grammars/highlight_queries/ were copied
+// the embedded highlight queries in grammars/internal/highlightqueries/ were copied
 // from. See docs/licensing.md for the audit method and the GPL-3.0/MPL-2.0
 // handling this file documents.
 //
@@ -29,7 +29,7 @@ const (
 	queryAuditPath = "licenses/highlight_queries.json"
 	textsDir       = "licenses/texts"
 	lockPath       = "grammars/languages.lock"
-	queryDir       = "grammars/highlight_queries"
+	queryDir       = "grammars/internal/highlightqueries"
 	outputPath     = "THIRD_PARTY_NOTICES"
 )
 
@@ -60,7 +60,7 @@ type audit struct {
 	Entries    []grammarEntry `json:"entries"`
 }
 
-// queryFile is one embedded query file in grammars/highlight_queries/ and the
+// queryFile is one embedded query file in grammars/internal/highlightqueries/ and the
 // upstream file it was copied from. Modified is true when the embedded query
 // text differs from the upstream file; the header comment each copy carries
 // does not count.
@@ -563,7 +563,7 @@ func render(entries []grammarEntry, sources []querySource, texts map[string]stri
 	b.WriteString("and, for a small number of grammars, hand-ported external scanner logic from,\n")
 	b.WriteString("together with each repository's confirmed license, at the exact commit pinned\n")
 	b.WriteString("in grammars/languages.lock. It also lists the upstream repositories that the\n")
-	b.WriteString("highlight queries in grammars/highlight_queries/ were copied from.\n\n")
+	b.WriteString("highlight queries in grammars/internal/highlightqueries/ were copied from.\n\n")
 
 	writeSummary(&b, entries, sources)
 	writeCopyleftSection(&b, entries)
@@ -730,7 +730,7 @@ func writeQuerySources(b *bytes.Buffer, sources []querySource, texts map[string]
 	sort.Strings(groups)
 
 	b.WriteString("Imported highlight queries\n--------------------------\n\n")
-	b.WriteString("gotreesitter embeds the highlight queries in grammars/highlight_queries/*.scm.\n")
+	b.WriteString("gotreesitter embeds the highlight queries in grammars/internal/highlightqueries/*.scm.\n")
 	b.WriteString("They were copied from the repositories below, each at the exact commit named,\n")
 	b.WriteString("under the license that repository states at that commit. Each file opens with a\n")
 	b.WriteString("header comment that names its source file, commit and license and says what\n")

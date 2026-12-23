@@ -2,11 +2,13 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "ssh_config",
 		Language:       SshConfigLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "; Literals\n\n(string) @string\n\n(pattern) @string.regexp\n\n(token) @string.special.symbol\n\n[\n  (number)\n  (bytes)\n  (time)\n] @number\n\n[\n  (kex)\n  (mac)\n  (cipher)\n  (key_sig)\n] @string.special\n\n[\n  ; generic\n  \"yes\" \"no\"\n  \"ask\" \"auto\"\n  \"none\" \"any\"\n  ; CanonicalizeHostname\n  \"always\"\n  ; ControlMaster\n  \"autoask\"\n  ; FingerprintHash\n  \"md5\" \"sha256\"\n  ; PubkeyAuthentication\n  \"unbound\" \"host-bound\"\n  ; RequestTTY\n  \"force\"\n  ; SessionType\n  \"subsystem\" \"default\"\n  ; StrictHostKeyChecking\n  \"accept-new\" \"off\"\n  ; Tunnel\n  \"point-to-point\" \"ethernet\"\n  (ipqos)\n  (verbosity)\n  (facility)\n  (authentication)\n] @constant.builtin\n\n(uri) @markup.link.url\n\n; Keywords\n\n[ \"Host\" \"Match\" ] @module\n\n(parameter keyword: _ @keyword)\n\n(host_declaration argument: _ @tag)\n\n(match_declaration\n  (condition criteria: _ @variable.parameter))\n\n\"all\" @variable.parameter\n\n; Misc\n\n[\n  \"SSH_AUTH_SOCK\"\n  (variable)\n] @constant\n\n(comment) @comment\n\n; Punctuation\n\n[ \"${\" \"}\" ] @punctuation.special\n\n[ \"\\\"\" \",\" \":\" \"@\" ] @punctuation.delimiter\n\n[ \"=\" \"!\" \"+\" \"-\" \"^\" ] @operator\n\n[ \"*\" \"?\" ] @character.special\n",
+		HighlightQuery: highlightqueries.Ssh_config,
 	})
 }

@@ -1,263 +1,156 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
+	"go/format"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/odvcencio/gotreesitter/internal/highlightquery"
 )
 
-type rawHighlightEntry struct {
-	name              string
-	rawQuery          string
-	inheritHighlights string
+// highlightQueryDir holds one highlight query per grammar. The queries that the
+// grammar repositories ship are in its folder upstream.
+const highlightQueryDir = "grammars/internal/highlightqueries"
+
+// defaultInherits records the upstream tree-sitter highlight inheritance
+// convention for grammars whose queries carry no "; inherits:" directive: their
+// highlights.scm contains only language-specific additions and expects the
+// parent's query ahead of it. A directive on the first line of a query, or an
+// entry's explicit InheritHighlights, takes priority (see highlightquery.Parents).
+var defaultInherits = map[string]string{
+	"arduino":    "cpp",
+	"cpp":        "c",
+	"scss":       "css",
+	"tsx":        "typescript",
+	"typescript": "javascript",
 }
 
-// loadHighlightQueries extracts and resolves built-in highlight queries using
-// the same precedence and inheritance rules as grammars/registry.go and
-// grammars/highlight_queries.go, without importing package grammars.
-func loadHighlightQueries() (map[string]string, error) {
-	entries, err := parseBuiltinHighlightEntries("grammars/registry_builtin_gen.go")
-	if err != nil {
-		if os.IsNotExist(err) {
-			return map[string]string{}, nil
-		}
-		return nil, err
-	}
-
-	for i := range entries {
-		overridePath := filepath.Join("grammars", "highlight_queries", entries[i].name+".scm")
-		if data, err := os.ReadFile(overridePath); err == nil {
-			entries[i].rawQuery = string(data)
-		} else if !os.IsNotExist(err) {
-			return nil, fmt.Errorf("read %s: %w", overridePath, err)
-		}
-	}
-
-	defaultInherits, dropNodes, err := parseHighlightInheritanceTables("grammars/registry.go")
-	if err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-
-	return resolveHighlightQueries(entries, defaultInherits, dropNodes), nil
+// inheritDropNodes lists, per child language, node types that the child's locked
+// grammar lacks but the parent's query uses. Composition drops the parent content
+// that names them (see highlightquery.DropQueryPatterns). The locked Arduino and
+// CUDA grammars lack the C++20 module syntax: the module_name node, which stops
+// the C++ "(module_name ...)" pattern from compiling, and the "import", "export"
+// and "module" tokens, which the C reference compiler rejects.
+var inheritDropNodes = map[string][]string{
+	"arduino": {"module_name", `"import"`, `"export"`, `"module"`},
+	"cuda":    {"module_name", `"import"`, `"export"`, `"module"`},
 }
 
-func parseBuiltinHighlightEntries(path string) ([]rawHighlightEntry, error) {
-	src, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	fs := token.NewFileSet()
-	file, err := parser.ParseFile(fs, path, src, 0)
-	if err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
-	}
+// highlightQueries maps a grammar to its query file, without the queries of its
+// parents.
+type highlightQueries map[string]highlightQueryFile
 
-	var entries []rawHighlightEntry
-	var parseErr error
-	ast.Inspect(file, func(n ast.Node) bool {
-		if parseErr != nil {
-			return false
-		}
-		call, ok := n.(*ast.CallExpr)
-		if !ok || len(call.Args) != 1 {
-			return true
-		}
-		ident, ok := call.Fun.(*ast.Ident)
-		if !ok || ident.Name != "Register" {
-			return true
-		}
-		comp, ok := call.Args[0].(*ast.CompositeLit)
-		if !ok {
-			return true
-		}
-		var entry rawHighlightEntry
-		for _, elt := range comp.Elts {
-			kv, ok := elt.(*ast.KeyValueExpr)
-			if !ok {
-				continue
-			}
-			key, ok := kv.Key.(*ast.Ident)
-			if !ok {
-				continue
-			}
-			switch key.Name {
-			case "Name", "HighlightQuery", "InheritHighlights":
-				lit, ok := kv.Value.(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
-					parseErr = fmt.Errorf("%s: %s.%s is not a string literal", fs.Position(kv.Pos()), entry.name, key.Name)
-					return false
-				}
-				val, err := strconv.Unquote(lit.Value)
-				if err != nil {
-					parseErr = fmt.Errorf("%s: unquote %s: %w", fs.Position(lit.Pos()), key.Name, err)
-					return false
-				}
-				switch key.Name {
-				case "Name":
-					entry.name = val
-				case "HighlightQuery":
-					entry.rawQuery = val
-				case "InheritHighlights":
-					entry.inheritHighlights = val
-				}
-			}
-		}
-		if entry.name != "" {
-			entries = append(entries, entry)
-		}
-		return false
-	})
-	if parseErr != nil {
-		return nil, parseErr
-	}
-	return entries, nil
+type highlightQueryFile struct {
+	path string // below highlightQueryDir, with slashes
+	text string
 }
 
-func parseHighlightInheritanceTables(path string) (map[string]string, map[string][]string, error) {
-	src, err := os.ReadFile(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	fs := token.NewFileSet()
-	file, err := parser.ParseFile(fs, path, src, 0)
-	if err != nil {
-		return nil, nil, fmt.Errorf("parse %s: %w", path, err)
-	}
-
-	defaultInherits := map[string]string{}
-	dropNodes := map[string][]string{}
-
-	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.VAR {
-			continue
+func loadHighlightQueries() (highlightQueries, error) {
+	queries := highlightQueries{}
+	for _, folder := range []string{"", "upstream"} {
+		paths, err := filepath.Glob(filepath.Join(highlightQueryDir, folder, "*.scm"))
+		if err != nil {
+			return nil, err
 		}
-		for _, spec := range gen.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
-				continue
+		for _, path := range paths {
+			text, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
 			}
-			comp, ok := vs.Values[0].(*ast.CompositeLit)
-			if !ok {
-				continue
+			name := strings.TrimSuffix(filepath.Base(path), ".scm")
+			file := highlightQueryFile{path: strings.TrimPrefix(folder+"/"+name+".scm", "/"), text: string(text)}
+			if other, ok := queries[name]; ok {
+				return nil, fmt.Errorf("%s has two highlight queries in %s: %s and %s", name, highlightQueryDir, other.path, file.path)
 			}
-			switch vs.Names[0].Name {
-			case "defaultHighlightInherits":
-				for _, elt := range comp.Elts {
-					kv, ok := elt.(*ast.KeyValueExpr)
-					if !ok {
-						continue
-					}
-					k, err := unquoteStringLit(kv.Key)
-					if err != nil {
-						return nil, nil, fmt.Errorf("%s: defaultHighlightInherits key: %w", fs.Position(kv.Pos()), err)
-					}
-					v, err := unquoteStringLit(kv.Value)
-					if err != nil {
-						return nil, nil, fmt.Errorf("%s: defaultHighlightInherits value: %w", fs.Position(kv.Pos()), err)
-					}
-					defaultInherits[k] = v
-				}
-			case "highlightInheritDropNodes":
-				for _, elt := range comp.Elts {
-					kv, ok := elt.(*ast.KeyValueExpr)
-					if !ok {
-						continue
-					}
-					k, err := unquoteStringLit(kv.Key)
-					if err != nil {
-						return nil, nil, fmt.Errorf("%s: highlightInheritDropNodes key: %w", fs.Position(kv.Pos()), err)
-					}
-					sliceLit, ok := kv.Value.(*ast.CompositeLit)
-					if !ok {
-						return nil, nil, fmt.Errorf("%s: highlightInheritDropNodes value is not a composite literal", fs.Position(kv.Pos()))
-					}
-					var items []string
-					for _, item := range sliceLit.Elts {
-						v, err := unquoteStringLit(item)
-						if err != nil {
-							return nil, nil, fmt.Errorf("%s: highlightInheritDropNodes item: %w", fs.Position(item.Pos()), err)
-						}
-						items = append(items, v)
-					}
-					dropNodes[k] = items
-				}
-			}
+			queries[name] = file
 		}
 	}
-
-	return defaultInherits, dropNodes, nil
+	return queries, nil
 }
 
-func unquoteStringLit(expr ast.Expr) (string, error) {
-	lit, ok := expr.(*ast.BasicLit)
-	if !ok || lit.Kind != token.STRING {
-		return "", fmt.Errorf("expected string literal, got %T", expr)
-	}
-	return strconv.Unquote(lit.Value)
+// inheritsSource returns the Go file with the two tables for the registry.
+func inheritsSource() ([]byte, error) {
+	return format.Source([]byte(fmt.Sprintf(`%s
+package grammars
+
+// defaultHighlightInherits has the parent of each highlight query that names none
+// in its first line.
+var defaultHighlightInherits = %#v
+
+// highlightInheritDropNodes has the nodes of a parent's query that the grammar of
+// the child lacks.
+var highlightInheritDropNodes = %#v
+`, marker, defaultInherits, inheritDropNodes)))
 }
 
-func resolveHighlightQueries(entries []rawHighlightEntry, defaultInherits map[string]string, dropNodes map[string][]string) map[string]string {
-	index := make(map[string]int, len(entries))
-	for i := range entries {
-		index[entries[i].name] = i
+// source returns the Go file that embeds the queries. Each query has a variable
+// of its own, so a program links only those that it uses.
+func (q highlightQueries) source() ([]byte, error) {
+	var b bytes.Buffer
+	b.WriteString(marker + "\npackage highlightqueries\n\nimport _ \"embed\"\n")
+	names := make([]string, 0, len(q))
+	for name := range q {
+		names = append(names, name)
 	}
-	const (
-		resolveVisiting uint8 = iota + 1
-		resolveDone
-	)
-	state := make(map[string]uint8, len(entries))
-	composed := make(map[string]string, len(entries))
-	cyclic := make(map[string]bool, len(entries))
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Fprintf(&b, "\n//go:embed %s\nvar %s string\n", q[name].path, accessorName(name))
+	}
+	return format.Source(b.Bytes())
+}
 
-	var resolve func(name string) (string, bool)
-	resolve = func(name string) (string, bool) {
-		switch state[name] {
-		case resolveVisiting:
-			return "", true
-		case resolveDone:
-			return composed[name], cyclic[name]
-		}
-		i, ok := index[name]
-		if !ok {
-			return "", false
-		}
-		state[name] = resolveVisiting
-		query := entries[i].rawQuery
-		var layers []string
-		for _, parent := range highlightquery.Parents(name, entries[i].inheritHighlights, query, defaultInherits) {
-			parentQuery, parentCyclic := resolve(parent)
-			if parentCyclic {
-				cyclic[name] = true
-				layers = nil
-				break
-			}
-			parentQuery = highlightquery.DropQueryPatterns(parentQuery, dropNodes[name])
-			if strings.TrimSpace(parentQuery) != "" {
-				layers = append(layers, parentQuery)
-			}
-		}
-		if len(layers) > 0 {
-			if strings.TrimSpace(query) != "" {
-				layers = append(layers, query)
-			}
-			query = strings.Join(layers, "\n")
-		}
-		composed[name] = query
-		state[name] = resolveDone
-		return query, cyclic[name]
-	}
+// composedQuery is the query of a grammar with the queries of its parents: the
+// text, and the Go expression that makes it from the variables.
+type composedQuery struct{ text, expr string }
 
-	resolved := make(map[string]string, len(entries))
-	for i := range entries {
-		resolved[entries[i].name], _ = resolve(entries[i].name)
+// compose joins the queries as resolveHighlightInheritance in
+// grammars/registry.go does.
+func (q highlightQueries) compose(name string) (composedQuery, error) {
+	return q.composeBelow(name, nil)
+}
+
+func (q highlightQueries) composeBelow(name string, children []string) (composedQuery, error) {
+	if slices.Contains(children, name) {
+		return composedQuery{}, fmt.Errorf("the highlight query of %s inherits from itself: %s", name, strings.Join(append(children, name), " -> "))
 	}
-	return resolved
+	own := composedQuery{text: q[name].text, expr: "highlightqueries." + accessorName(name)}
+	var layers []composedQuery
+	for _, parent := range highlightquery.Parents(name, "", own.text, defaultInherits) {
+		layer, err := q.composeBelow(parent, append(slices.Clone(children), name))
+		if err != nil {
+			return composedQuery{}, err
+		}
+		if drop := inheritDropNodes[name]; len(drop) > 0 {
+			layer.text = highlightquery.DropQueryPatterns(layer.text, drop)
+			layer.expr = fmt.Sprintf("highlightquery.DropQueryPatterns(%s, %#v)", layer.expr, drop)
+		}
+		if strings.TrimSpace(layer.text) != "" {
+			layers = append(layers, layer)
+		}
+	}
+	if len(layers) == 0 {
+		if own.text == "" {
+			own.expr = `""`
+		}
+		return own, nil
+	}
+	if strings.TrimSpace(own.text) != "" {
+		layers = append(layers, own)
+	}
+	joined := layers[0]
+	for _, layer := range layers[1:] {
+		joined.text += "\n" + layer.text
+		joined.expr += ` + "\n" + ` + layer.expr
+	}
+	return joined, nil
+}
+
+// accessorName is the exported Go name of a grammar's table and query.
+func accessorName(grammar string) string {
+	return strings.ToUpper(grammar[:1]) + grammar[1:]
 }

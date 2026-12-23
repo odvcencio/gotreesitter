@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "cylc",
 		Extensions:     []string{".cylc"},
 		Language:       CylcLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(ERROR) @emphasis.strong\n\n(include_statement) @embedded\n\n(comment) @comment\n\n(_\n  brackets_open: _ @operator\n  name: _? @title\n  brackets_close: _ @operator)\n\n(graph_section\n  name: _? @property)\n\n(task_section\n  name: _? @emphasis)\n\n\n\n(graph_setting\n  key: (_) @number\n  operator: (_)? @operator)\n\n(quoted_graph_string\n  quotes_open: _ @string\n  quotes_close: _ @string)\n\n(multiline_graph_string\n  quotes_open: _ @string\n  quotes_close: _ @string)\n\n[\n  (graph_logical) \n  (graph_arrow)\n  (graph_parenthesis)\n] @operator\n\n(intercycle_annotation\n  (recurrence) @number)\n\n(graph_task\n  xtrigger: _? @property\n  suicide: _? @property\n  name: _ @emphasis)\n\n(task_parameter\n  \"<\" @punctuation\n  (nametag)? @text.literal\n  \">\" @punctuation)\n\n(intercycle_annotation\n  \"[\" @punctuation\n  (recurrence)? @number\n  \"]\" @punctuation)\n\n(task_output\n    \":\" @punctuation\n    (nametag) @variable\n    \"?\"? @punctuation)\n\n(setting\n  key: (key) @variable\n  operator: (_)? @operator\n  value: [\n    (unquoted_string) @string\n    (quoted_string) @string\n    (multiline_string) @string\n    (boolean) @boolean\n    (integer) @number\n  ]?)\n\n(datetime) @number\n\n[\n  (jinja2_expression)\n  (jinja2_statement)\n  (jinja2_comment)\n  (jinja2_shebang)\n] @text.literal",
+		HighlightQuery: highlightqueries.Cylc,
 	})
 }

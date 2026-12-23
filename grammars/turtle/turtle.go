@@ -7,6 +7,7 @@ package turtle
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("turtle.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for turtle.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(string) @string\n\n(lang_tag) @type\n\n[\n  \"_:\"\n  \"<\"\n  \">\"\n  (namespace)\n] @module\n\n[\n  (iri_reference)\n  (prefixed_name)\n] @variable\n\n(blank_node_label) @variable\n\n\"a\" @variable.builtin\n\n(integer) @number\n\n[\n  (decimal)\n  (double)\n] @number.float\n\n(boolean_literal) @boolean\n\n[\n  \"BASE\"\n  \"PREFIX\"\n  \"@prefix\"\n  \"@base\"\n] @keyword\n\n[\n  \".\"\n  \",\"\n  \";\"\n] @punctuation.delimiter\n\n[\n  \"(\"\n  \")\"\n  \"[\"\n  \"]\"\n  (anon)\n] @punctuation.bracket\n\n(comment) @comment @spell\n\n(echar) @string.escape\n\n(rdf_literal\n  \"^^\" @type\n  datatype: (_\n    [\n      \"<\"\n      \">\"\n      (namespace)\n    ] @type) @type)\n"
+func HighlightQuery() string { return highlightqueries.Turtle }
 
 // TagsQuery returns the tree-sitter tags query for turtle, or "" if none is available.
 func TagsQuery() string { return "" }

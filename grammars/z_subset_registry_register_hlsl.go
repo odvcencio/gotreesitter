@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "hlsl",
 		Extensions:     []string{".hlsl", ".fx"},
 		Language:       HlslLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(identifier) @variable\n",
+		HighlightQuery: highlightqueries.Hlsl,
 	})
 }

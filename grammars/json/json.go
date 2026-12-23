@@ -7,6 +7,7 @@ package json
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("json.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for json.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(string) @string\n\n(pair\n  key: (_) @string.special.key)\n\n(number) @number\n\n[\n  (null)\n  (true)\n  (false)\n] @constant.builtin\n\n(escape_sequence) @escape\n\n(comment) @comment\n"
+func HighlightQuery() string { return highlightqueries.Json }
 
 // TagsQuery returns the tree-sitter tags query for json, or "" if none is available.
 func TagsQuery() string { return "" }

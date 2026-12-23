@@ -7,6 +7,7 @@ package ledger
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("ledger.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for ledger.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "[\n  (block_comment)\n  (comment)\n  (note)\n  (test)\n] @comment @spell\n\n[\n  (quantity)\n  (negative_quantity)\n] @number\n\n[\n  (date)\n  (effective_date)\n  (time)\n  (interval)\n] @string.special\n\n[\n  (option)\n  (option_value)\n  (check_in)\n  (check_out)\n] @markup.raw\n\n(account) @variable.member\n\n\"include\" @keyword.import\n\n[\n  \"account\"\n  \"alias\"\n  \"assert\"\n  \"check\"\n  \"commodity\"\n  \"comment\"\n  \"def\"\n  \"default\"\n  \"end\"\n  \"eval\"\n  \"format\"\n  \"nomarket\"\n  \"note\"\n  \"payee\"\n  \"test\"\n  \"A\"\n  \"Y\"\n  \"N\"\n  \"D\"\n  \"C\"\n  \"P\"\n] @keyword\n"
+func HighlightQuery() string { return highlightqueries.Ledger }
 
 // TagsQuery returns the tree-sitter tags query for ledger, or "" if none is available.
 func TagsQuery() string { return "" }

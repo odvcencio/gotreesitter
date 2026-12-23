@@ -7,6 +7,7 @@ package disassembly
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -22,9 +23,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("disassembly.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for disassembly.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(byte) @constant\n\n[\n  (address)\n  (hexadecimal)\n  (integer)\n] @number\n\n(identifier) @variable\n\n(bad_instruction) @text.warning\n(code_location (identifier) @function.call)\n(comment) @comment\n(instruction) @function\n(memory_dump) @string\n\n[\"<\" \">\"] @punctuation.special\n[\"+\" \":\"] @punctuation.delimiter\n"
+func HighlightQuery() string { return highlightqueries.Disassembly }
 
 // TagsQuery returns the tree-sitter tags query for disassembly, or "" if none is available.
 func TagsQuery() string { return "" }

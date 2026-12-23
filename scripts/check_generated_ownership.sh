@@ -21,6 +21,9 @@ expected_owner() {
     grammars/z_subset_blob_embed_*.go|grammars/blob_source_embedded_no_copyleft.go)
       printf '%s\n' 'cmd/gen_subset_blob_embeds'
       ;;
+    grammars/internal/highlightqueries/queries_gen.go)
+      printf '%s\n' 'cmd/gen_grammar_packages'
+      ;;
     grammars/embedded_grammars_gen.go|grammars/registry_builtin_gen.go)
       printf '%s\n' 'cmd/ts2go batch'
       ;;

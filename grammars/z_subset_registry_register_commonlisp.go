@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "commonlisp",
 		Extensions:     []string{".cl", ".lisp", ".lsp"},
 		Language:       CommonlispLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(sym_lit) @symbol\n",
+		HighlightQuery: highlightqueries.Commonlisp,
 	})
 }

@@ -103,7 +103,7 @@ func inRepoRoot(t *testing.T) {
 }
 
 // TestRepositoryNoticesAreCurrent runs the same check CI runs: the audits
-// cover languages.lock and grammars/highlight_queries/, every query file
+// cover languages.lock and grammars/internal/highlightqueries/, every query file
 // header agrees with the audit, and THIRD_PARTY_NOTICES is up to date.
 func TestRepositoryNoticesAreCurrent(t *testing.T) {
 	inRepoRoot(t)

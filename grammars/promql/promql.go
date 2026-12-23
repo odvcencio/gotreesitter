@@ -7,6 +7,7 @@ package promql
 import (
 	"github.com/odvcencio/gotreesitter"
 	grammarblobs "github.com/odvcencio/gotreesitter/grammars/grammar_blobs"
+	"github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
 	grammarruntime "github.com/odvcencio/gotreesitter/grammars/runtime"
 )
 
@@ -21,9 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("promql.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for promql.
-func HighlightQuery() string { return highlightQuery }
-
-const highlightQuery = "(metric_name) @function\n\n(label_name) @property\n(label_value) @string\n\n\"=\" @operator\n\n\"{\" @punctuation.bracket\n\"}\" @punctuation.bracket\n"
+func HighlightQuery() string { return highlightqueries.Promql }
 
 // TagsQuery returns the tree-sitter tags query for promql, or "" if none is available.
 func TagsQuery() string { return "" }

@@ -204,7 +204,27 @@ func TestRunBatchManifestLocalRepo(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(outDir, "grammar_blobs", "testlang.bin")); err != nil {
 		t.Fatalf("missing generated grammar blob file: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(outDir, "testlang_register.go")); err != nil {
+	stub, err := os.ReadFile(filepath.Join(outDir, "testlang_register.go"))
+	if err != nil {
 		t.Fatalf("missing generated register file: %v", err)
+	}
+	if want := "HighlightQuery: highlightqueries.Testlang,"; !strings.Contains(string(stub), want) {
+		t.Fatalf("register file lacks %q:\n%s", want, stub)
+	}
+	queries := filepath.Join(outDir, "internal", "highlightqueries")
+	upstream := filepath.Join(queries, "upstream", "testlang.scm")
+	if query, err := os.ReadFile(upstream); err != nil || string(query) != "(number) @number\n" {
+		t.Fatalf("highlight query file: %q, %v", query, err)
+	}
+
+	// A query that this repository keeps instead of the upstream one stays alone.
+	if err := os.Rename(upstream, filepath.Join(queries, "testlang.scm")); err != nil {
+		t.Fatal(err)
+	}
+	if err := RunBatchManifest(manifest, outDir, "grammars", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(upstream); !os.IsNotExist(err) {
+		t.Fatalf("a second query file was written: %v", err)
 	}
 }

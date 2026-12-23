@@ -2,12 +2,14 @@
 
 package grammars
 
+import "github.com/odvcencio/gotreesitter/grammars/internal/highlightqueries"
+
 func init() {
 	Register(LangEntry{
 		Name:           "crystal",
 		Extensions:     []string{".cr"},
 		Language:       CrystalLanguage,
 		GrammarSource:  GrammarSourceTS2GoBlob,
-		HighlightQuery: "(identifier) @variable\n(integer) @number\n",
+		HighlightQuery: highlightqueries.Crystal,
 	})
 }
