@@ -168,7 +168,7 @@ func normalizeDuplicateSymbolIDs(records []string, lang *gotreesitter.Language) 
 	return out
 }
 
-const expectedQueryCorpusCases = 258
+const expectedQueryCorpusCases = 260
 
 // TestQueryEngineCorpusL1ToL4 checks internal/query against pinned C's L1, L2,
 // L3, and L4 records across every case of corpus 1 (expectedQueryCorpusCases), executing directly over

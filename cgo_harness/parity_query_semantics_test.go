@@ -152,6 +152,10 @@ var parityQuerySemanticsCases = []parityQuerySemanticsCase{
 	{lang: "javascript", query: `(_ "(" @open)`},
 	{lang: "javascript", query: `(_ (_ (identifier) @i))`},
 	{lang: "python", query: `(_ (identifier) @i)`, source: "def f(:\n    return 1\n"},
+	// Prolog calls the period that ends a clause "end", the name that symbol 0
+	// has in every grammar.
+	{lang: "prolog", query: `(end) @e`, source: "a(b).\nc(d).\n"},
+	{lang: "prolog", query: `(clause_term (end) @e)`, source: "a(b).\nc(d).\n"},
 	// Predicate-only patterns (C/query.c:2537-2540): ts_query__parse_predicate
 	// emits no step and ts_query_new (C/query.c:3061-3075) makes each
 	// top-level item its own pattern, so C yields one capture-less match per

@@ -236,7 +236,6 @@ type Language struct {
 
 	symbolNameMap            map[string]Symbol
 	symbolNameNamedMap       map[symbolNameNamedKey]Symbol
-	visibleSymbolNameMap     map[symbolNameNamedKey]Symbol
 	tokenSymbolNameMap       map[string][]Symbol
 	publicSymbolMap          []Symbol
 	publicNamedSymbolMap     []Symbol
@@ -527,7 +526,6 @@ func (l *Language) Size() int64 {
 	l.cacheMu.RLock()
 	size += languageSymbolMapSize(l.symbolNameMap)
 	size += languageSymbolNamedMapSize(l.symbolNameNamedMap)
-	size += languageSymbolNamedMapSize(l.visibleSymbolNameMap)
 	size += languageTokenSymbolMapSize(l.tokenSymbolNameMap)
 	size += languageSliceSize(l.publicSymbolMap)
 	size += languageSliceSize(l.publicNamedSymbolMap)
@@ -719,7 +717,6 @@ func (l *Language) buildSymbolMaps() {
 		l.symbolNameMap = make(map[string]Symbol, len(l.symbolNames()))
 		l.symbolNameNamedMap = make(map[symbolNameNamedKey]Symbol, len(l.symbolNames()))
 		l.queryNamedSymbolMap = make(map[string]Symbol, len(l.symbolNames()))
-		l.visibleSymbolNameMap = make(map[symbolNameNamedKey]Symbol, len(l.symbolNames()))
 		l.tokenSymbolNameMap = make(map[string][]Symbol)
 		l.publicSymbolMap = make([]Symbol, len(l.symbolNames()))
 		l.publicNamedSymbolMap = make([]Symbol, len(l.symbolNames()))
@@ -750,14 +747,9 @@ func (l *Language) buildSymbolMaps() {
 			if _, exists := l.symbolNameNamedMap[key]; !exists {
 				l.symbolNameNamedMap[key] = sym
 			}
-			if named && i < len(l.symbolMetadata()) && (l.symbolMetadata()[i].Visible || l.symbolMetadata()[i].Supertype) {
+			if l.isNamedNode(sym) {
 				if _, exists := l.queryNamedSymbolMap[sn]; !exists {
 					l.queryNamedSymbolMap[sn] = sym
-				}
-			}
-			if i < len(l.symbolMetadata()) && l.symbolMetadata()[i].Visible {
-				if _, exists := l.visibleSymbolNameMap[key]; !exists {
-					l.visibleSymbolNameMap[key] = sym
 				}
 			}
 			if i < tokenCount {
@@ -773,7 +765,10 @@ func (l *Language) buildSymbolMaps() {
 				continue
 			}
 			l.publicSymbolMap[i] = l.symbolNameMap[sn]
-			if namedSym, exists := l.symbolNameNamedMap[symbolNameNamedKey{name: sn, named: true}]; exists {
+			if l.isNamedNode(sym) {
+				// Not the first symbol of the name: that can be a hidden rule.
+				l.publicNamedSymbolMap[i] = l.queryNamedSymbolMap[sn]
+			} else if namedSym, exists := l.symbolNameNamedMap[symbolNameNamedKey{name: sn, named: true}]; exists {
 				l.publicNamedSymbolMap[i] = namedSym
 			} else {
 				l.publicNamedSymbolMap[i] = l.symbolNameMap[sn]
@@ -785,6 +780,17 @@ func (l *Language) buildSymbolMaps() {
 			}
 		}
 	})
+}
+
+// isNamedNode reports whether a query can name sym: it is named, and visible or a
+// supertype. A hidden rule can have the name of such a symbol. Every grammar calls
+// symbol 0 "end", and Prolog has a node of that name too.
+func (l *Language) isNamedNode(sym Symbol) bool {
+	if int(sym) >= len(l.symbolMetadata()) {
+		return false
+	}
+	meta := l.symbolMetadata()[sym]
+	return meta.Named && (meta.Visible || meta.Supertype)
 }
 
 // supertypeBit returns the bit that stands for sym in a node's supertype
@@ -821,13 +827,7 @@ func (l *Language) querySymbolByName(name string) (Symbol, bool) {
 	}
 	l.buildSymbolMaps()
 	sym, ok := l.queryNamedSymbolMap[name]
-	if !ok {
-		return 0, false
-	}
-	if int(sym) < len(l.publicNamedSymbolMap) {
-		return l.publicNamedSymbolMap[sym], true
-	}
-	return sym, true
+	return sym, ok
 }
 
 // symbolIsSupertype reports whether sym is a supertype in the sense the C
