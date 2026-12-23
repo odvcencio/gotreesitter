@@ -1522,14 +1522,14 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 		endPhase(map[string]any{"error": true})
 		return nil, fmt.Errorf("compute lex modes: %w", err)
 	}
-	// Recovery has no valid parser context. Keep its fixed terminals separate
-	// from ordinary modes: making '=' available in a block-start mode, for
-	// example, changes which missing-token recovery the parser can attempt.
-	errorModeIndex := -1
-	if g.SeparateErrorLexMode {
-		errorModeIndex = len(lexModes)
-		lexModes = append(lexModes, errorRecoveryLexMode(lexModes[stateToMode[0]], ng.Terminals))
-	}
+	// Recovery has no valid parser context. Always emit a separate error-state
+	// lex mode (LexModes[0]) with non-initial fixed terminals, mirroring
+	// C/parser.c's error-mode retry, so missing-token recovery can see closing
+	// punctuation like ')' even when a reduction chain pops past the current
+	// state. Keeping it separate from ordinary modes avoids widening valid
+	// contextual lexing (e.g. state 0 / initial parse state).
+	errorModeIndex := len(lexModes)
+	lexModes = append(lexModes, errorRecoveryLexMode(lexModes[stateToMode[0]], ng.Terminals))
 	endPhase(map[string]any{
 		"lex_modes":      len(lexModes),
 		"state_modes":    len(stateToMode),
