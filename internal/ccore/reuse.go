@@ -68,6 +68,16 @@ func (p *Parser) rnAdvanceAfterShift(version int, shifted Handle) {
 		totalBytes = (uint32(last.tree>>48) & 0xff) + (uint32(last.tree>>56) & 0xff)
 	}
 	byteOffset := last.byteOffset + totalBytes
+	if p.notes.was != nil && shifted != 0 {
+		if childCount > 0 {
+			p.keepNotes(last.byteOffset, byteOffset)
+			p.local.known = byteOffset // the old parser read the token there after the same node
+		} else if !p.local.on && p.symbol(last.tree) == p.t.KeywordCapture && p.isKeyword(last.tree) {
+			p.noteWord(last.byteOffset) // it can have been a keyword
+		}
+	} else if p.local.on && !p.local.extras {
+		p.local.extras = p.hasExtra(last.tree) // it is no longer there, or no longer the same
+	}
 	if hasExt {
 		if p.ext.active && last.tree == shifted && childCount > 0 {
 			p.rnLastExt = p.heads[version].lastExternal
@@ -196,7 +206,10 @@ func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExte
 			if p.logf != nil {
 				p.log("reusable_node_has_different_external_scanner_state symbol:%s", p.symName(sym))
 			}
-			p.rnAdvance()
+			// C skips the whole node. The states can be the same again after a token of it.
+			if !p.local.on || !p.rnDescend() {
+				p.rnAdvance()
+			}
 			continue
 		}
 		cantReuse := false
@@ -284,7 +297,11 @@ func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExte
 		}
 		e := p.tableEntry(*state, leafSym)
 		*entry = e
-		if !p.canReuseFirstLeafFields(*state, leafSym, leafState, isKw, nodeState, sizeBytes, e) {
+		// a word that is or begins with a keyword: the lexer can read it as that in another state
+		word := p.local.on && leafSym == p.t.KeywordCapture && p.isKeyword(p.firstLeaf(result))
+		if p.local.on && position == p.local.known && !(word && p.wasKeyword(position)) {
+			p.local.known = maxByte
+		} else if p.local.on && (word || p.t.LexModes[*state] != p.t.LexModes[leafState]) || !p.canReuseFirstLeafFields(*state, leafSym, leafState, isKw, nodeState, sizeBytes, e) {
 			if p.logf != nil {
 				p.log("cant_reuse_node symbol:%s, first_leaf_symbol:%s", p.symName(sym), p.symName(leafSym))
 			}
@@ -309,7 +326,7 @@ func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExte
 func (p *Parser) breakdownLookahead(lookahead Handle, state uint16) Handle {
 	didDescend := false
 	tree := p.rnTree()
-	for p.childCount(tree) > 0 && p.parseState(tree) != state {
+	for p.childCount(tree) > 0 && (p.parseState(tree) != state || p.local.on && !p.takesWhole()) {
 		if p.logf != nil {
 			p.log("state_mismatch sym:%s", p.symName(p.symbol(tree)))
 		}

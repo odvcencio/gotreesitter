@@ -61,6 +61,7 @@ func (p *Parser) reduceLinear(version int, sym Symbol, count uint32, dynPrec int
 	r := p.rec(parent)
 	if endOfNonTerminalExtra && next == state {
 		r.flags |= heapExtra
+		p.local.extras = true
 	}
 	if isFragile {
 		r.flags |= heapFragileLeft | heapFragileRight
@@ -95,6 +96,9 @@ func (p *Parser) reduceLinearInPlace(sym Symbol, count uint32, dynPrec int32, pr
 	for n := uint32(0); n < count; {
 		nd := &p.nodes[node]
 		if nd.linkCount != 1 || nd.link0Sub == 0 {
+			if nd.linkCount == 0 && p.local.on && p.growStack() {
+				continue
+			}
 			if buf != nil {
 				p.putBuf(buf)
 			}
@@ -152,6 +156,7 @@ func (p *Parser) reduceLinearInPlace(sym Symbol, count uint32, dynPrec int32, pr
 	next := p.nextState(state, sym)
 	if endOfNonTerminalExtra && next == state {
 		r.flags |= heapExtra
+		p.local.extras = true
 	}
 	if isFragile {
 		r.flags |= heapFragileLeft | heapFragileRight

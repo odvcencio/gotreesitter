@@ -27,6 +27,19 @@ type cell struct {
 	deferred       bool          // drop met a running Edit and did not queue the release of the root; Edit queues it at its commit (guarded by store.mu)
 	shortcut       *shortcutMemo // guarded by store.mu
 	includedRanges *rangeArray   // immutable, guarded by store.mu
+	notes          *notes        // how the parser came to the tree, or nil; immutable, guarded by store.mu
+	noted          byteEdit      // the edit of the tree after those notes, or noEdit; guarded by store.mu
+}
+
+// noteEdit keeps the notes of a tree right after an edit.
+func (cl *cell) noteEdit(e *editRange) {
+	if cl.notes == nil {
+		return
+	}
+	if cl.noted != noEdit {
+		cl.notes = cl.notes.edited(&cl.noted)
+	}
+	cl.noted = byteEdit{e.start.bytes, e.oldEnd.bytes, e.newEnd.bytes}
 }
 
 // Tree is a parse result: a root in a store. Readers of a published tree take
@@ -277,6 +290,7 @@ func (t *Tree) Copy() *Tree {
 	n.rd.owner = n.c
 	n.c.gen = t.c.gen
 	n.c.includedRanges = t.c.includedRanges
+	n.c.notes, n.c.noted = t.c.notes, t.c.noted
 	c.pending = append(c.pending, op{kind: opRetain, h: root, gen: t.c.gen})
 	if t.c.shortcut != nil {
 		memo := *t.c.shortcut
@@ -386,6 +400,7 @@ func (t *Tree) EditInPlace(e Edit) bool {
 	}
 	t.rd.writePlan(steps)
 	t.lastEdit = 0
+	cl.noteEdit(&edit)
 	if memo != nil {
 		memo.edits++
 		memo.src, memo.patches, memo.patchBytes = nil, nil, 0
@@ -586,6 +601,7 @@ func (t *Tree) commitEdit(old, root Handle, ops []op, edit editRange, included *
 	s.syncLocked()
 	if !meanwhile {
 		cl.includedRanges = included
+		cl.noteEdit(&edit)
 	}
 	if root != old && !meanwhile {
 		cl.root.Store(uint64(root))

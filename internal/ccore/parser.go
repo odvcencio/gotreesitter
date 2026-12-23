@@ -129,6 +129,9 @@ type Parser struct {
 	streamTok         StreamToken        // scratch token for streamLex
 	cacheStreamCursor uint32             // streamCursor at which cacheTok was lexed
 	repeatInline      [32]Handle         // inline scratch for top-level repeat roots in findMulti
+
+	local localRun  // local.go
+	notes noteTaker // local_notes.go
 }
 
 // NewParser returns a parser for the language described by c, or an error
@@ -155,6 +158,9 @@ func (p *Parser) shift(version int, state uint16, lookahead Handle, extra bool) 
 	sub := lookahead
 	if isLeaf && extra != p.extra(lookahead) {
 		sub = p.setExtra(lookahead, extra)
+	}
+	if extra {
+		p.local.extras = true
 	}
 	p.push(version, sub, !isLeaf, state)
 	p.extShift(version, sub)
@@ -275,6 +281,7 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 		}
 	}
 	pop := p.iter(version, popCount, count)
+	p.noteOrder(pop, p.nodes[p.heads[version].node].position.bytes)
 	removed := 0
 	halted := p.haltedCount()
 	vcap := p.t.maxVersions()
@@ -309,6 +316,9 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 			continue
 		}
 		parent := p.newNode(sym, children, productionID)
+		if len(pop) > 1 {
+			p.noteMet(p.heads[version].node, slice.subtrees)
+		}
 		p.putBuf(slice.subtrees)
 		for i+1 < len(pop) {
 			next := pop[i+1]
@@ -318,17 +328,20 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 			i++
 			var nextChildren []Handle
 			nextChildren, p.trail2 = p.removeTrailingExtras(next.subtrees, p.trail2)
+			p.noteChoice(p.children(parent), nextChildren, p.nodes[p.heads[sliceVersion].node].position.bytes)
 			if p.selectChildren(parent, nextChildren) {
 				p.trailing, p.trail2 = p.trail2, p.trailing
 				parent = p.newNode(sym, nextChildren, productionID)
 			} else {
 				p.trail2 = p.trail2[:0]
 			}
+			p.noteMet(p.heads[version].node, next.subtrees)
 			p.putBuf(next.subtrees)
 		}
 		r := p.rec(parent)
 		if endOfNonTerminalExtra && next == state {
 			r.flags |= heapExtra
+			p.local.extras = true
 		}
 		if isFragile || len(pop) > 1 || initialCount > 1 {
 			r.flags |= heapFragileLeft | heapFragileRight
@@ -426,7 +439,10 @@ func (p *Parser) accept(version int, lookahead Handle) {
 	} else {
 		p.acceptedNonEOF = true
 	}
+	for p.local.on && p.growStack() {
+	}
 	pop := p.iter(version, popAll, 0)
+	p.noteOrder(pop, p.nodes[p.heads[version].node].position.bytes)
 	for i := range pop {
 		trees := pop[i].subtrees
 		var root Handle
@@ -464,6 +480,9 @@ func (p *Parser) accept(version int, lookahead Handle) {
 					prodID = p.recMeta(tree).productionID
 				}
 				root = p.newNode(p.symbol(tree), spliced, prodID)
+				if len(pop) > 1 {
+					p.noteMet(p.heads[version].node, trees)
+				}
 				p.putBuf(spliced)
 				break
 			}
@@ -473,8 +492,11 @@ func (p *Parser) accept(version int, lookahead Handle) {
 			finBytes, rootBytes := p.totalSize(p.finished).bytes, p.totalSize(root).bytes
 			if rootBytes > finBytes {
 				p.finished = root
-			} else if rootBytes == finBytes && p.selectTree(p.finished, root) {
-				p.finished = root
+			} else if rootBytes == finBytes {
+				p.noteChoice(p.children(p.finished), p.children(root), 0)
+				if p.selectTree(p.finished, root) {
+					p.finished = root
+				}
 			}
 		} else {
 			p.finished = root
@@ -498,6 +520,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	}
 	if len(p.heads) > 1 {
 		p.multiOps++
+	}
+	if p.notes.on && p.notes.several != (len(p.heads) > 1) {
+		p.noteVersions()
 	}
 	if p.ops++; p.stepSlow && !p.checkStepSlow() {
 		return false
@@ -524,8 +549,16 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	var laSym Symbol
 	didReuse := false
 	if allowReuse && p.reuseActive {
-		lookahead = p.reuseNode(version, &state, position, lastExternal, &entry, &laSym)
-		didReuse = lookahead != 0
+		if p.local.first != 0 {
+			lookahead, laSym = p.local.first, p.symbol(p.local.first)
+			entry, p.local.first = p.tableEntry(state, laSym), 0
+		} else if !p.local.on || p.cacheTok == 0 || p.cacheAt != position { // else a version that is gone has read the token
+			lookahead = p.reuseNode(version, &state, position, lastExternal, &entry, &laSym)
+			didReuse = lookahead != 0
+			if didReuse && p.local.on { // the other versions find it as if the lexer had read it
+				p.cacheTok, p.cacheAt, p.ext.cacheLast = p.firstLeaf(lookahead), position, lastExternal
+			}
+		}
 	}
 	if lookahead == 0 && (p.streamProv == nil || p.cacheStreamCursor == p.heads[version].streamCursor) {
 		lookahead = p.cachedToken(state, position, lastExternal, &entry)
@@ -541,6 +574,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	}
 	needsLex := lookahead == 0
 	for {
+		if didReuse && p.local.on && p.localDone() {
+			return true
+		}
 		if needsLex {
 			needsLex = false
 			var ok bool
@@ -558,6 +594,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				p.tokens++
 				if len(p.heads) > 1 {
 					p.multiTokens++
+				}
+				if p.notes.several {
+					p.noteReach(position, lookahead)
 				}
 			} else {
 				laSym = 0
@@ -637,6 +676,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				}
 				continue
 			}
+		}
+		if len(actions) > 1 && p.notes.on && !p.notes.several && severalActions(actions) {
+			p.noteSeveral(position, lookahead)
 		}
 		didReduce := false
 		lastReduction := -1
@@ -747,6 +789,9 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 		}
 		if lastReduction >= 0 {
 			p.renumber(lastReduction, version)
+			if len(p.heads) > 1 && p.notes.on && !p.notes.several {
+				p.noteSeveral(position, lookahead)
+			}
 			if p.stepSlow && !p.checkReduceWorkLimits() {
 				return false
 			}
@@ -762,6 +807,11 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 			p.heads[version].status = headHalted
 			return true
 		}
+		if p.local.on && p.childCount(lookahead) > 0 { // C gives up here, but the first token can be a keyword
+			for p.rnDescend() {
+			}
+			lookahead = p.rnTree()
+		}
 		if p.isKeyword(lookahead) && p.symbol(lookahead) != p.t.KeywordCapture && !p.isReserved(state, p.symbol(lookahead)) {
 			entry = p.tableEntry(state, p.t.KeywordCapture)
 			if len(entry.Actions) > 0 {
@@ -770,6 +820,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				}
 				lookahead = p.setSymbol(lookahead, p.t.KeywordCapture)
 				laSym = p.t.KeywordCapture
+				p.noteWord(position)
 				continue
 			}
 		}
@@ -1015,7 +1066,16 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 	}
 	p.src = src
 	attemptTokens, attemptCalls := 0, 0
-	if old != 0 && (p.shortcutOn || p.lengthShortcutOn) && p.includedRanges == nil {
+	if p.local.allowed && old != 0 && p.notes.was != nil && p.logf == nil && len(p.includedDifferences) == 0 {
+		if p.tryLocal(src, old) {
+			return ""
+		}
+		attemptTokens, attemptCalls = p.tokens, p.lexCalls
+		if p.stop == stopProgress {
+			return p.stop
+		}
+	}
+	if old != 0 && !p.local.allowed && (p.shortcutOn || p.lengthShortcutOn) && p.includedRanges == nil {
 		p.stop = ""
 		// A taken shortcut returns before the resets below, so the counters it
 		// does not set itself start at zero here.
@@ -1043,6 +1103,7 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 	p.shifts, p.reductions, p.lexCalls, p.tokens, p.maxVersions, p.multiTokens = 0, 0, attemptCalls, attemptTokens, 0, 0
 	p.maxProcessed, p.selectCandidates = 0, 0
 	p.compressions = 0
+	p.startNotes(0)
 	p.extReset(old == 0)
 	defer p.extFinish()
 	base := p.nodeNew(-1, 0, false, 1)
@@ -1276,6 +1337,7 @@ func (p *Parser) bufferBytes() int {
 	n += cap(p.seen) * hs
 	n += cap(p.reachBits) * int(unsafe.Sizeof(uint64(0))) // the mark bits of findMultiBits
 	n += cap(p.reduceSet)*int(unsafe.Sizeof(reduceAction{})) + cap(p.rn)*int(unsafe.Sizeof(reusableEntry{}))
+	n += p.local.bytes() + p.notes.bytes()
 	// the scanner side the core owns: the serialized state of every external leaf,
 	// the serialization buffer and the derived valid-symbol rows (not the payload the
 	// language's own scanner holds)

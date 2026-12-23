@@ -1079,12 +1079,17 @@ func (p *Parser) compareStack(stack []Handle) int {
 			continue
 		}
 		ls, rs := p.symbol(left), p.symbol(right)
+		if ls < rs {
+			return -1
+		}
+		if rs < ls {
+			return 1
+		}
+		if p.local.on && (p.isBalanced(left) || p.isBalanced(right)) {
+			p.local.lost = true // a parse without an old tree has a chain here
+		}
 		lc, rc := p.childCount(left), p.childCount(right)
 		switch {
-		case ls < rs:
-			return -1
-		case rs < ls:
-			return 1
 		case lc < rc:
 			return -1
 		case rc < lc:

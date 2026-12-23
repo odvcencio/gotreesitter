@@ -119,6 +119,8 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	p.acceptedNonEOF = false
 	defer func() { p.scanProv = nil }()
 	p.shortcutTaken, p.shortcutWhy = false, ""
+	p.local.done, p.local.why = false, ""
+	p.notes.on, p.notes.was = false, nil
 	p.shortcutMemo = shortcutMemo{}
 	var c *storeCore
 	for {
@@ -219,6 +221,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 		c.mu.Lock()
 		released := old.c.released.Load()
 		oldRoot = Handle(old.c.root.Load())
+		p.notes.was, p.notes.edit = old.c.notes, old.c.noted
 		if ranges := old.c.includedRanges; ranges != nil {
 			oldIncluded = *ranges
 		}
@@ -227,7 +230,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 			// this request, even when explicit ranges make it ineligible to
 			// borrow below (A1-V4).
 			oldShortcutBytes = old.c.shortcut.retainedBytes()
-			if p.includedRanges == nil && (p.shortcutOn || p.lengthShortcutOn) {
+			if p.includedRanges == nil && !p.local.allowed && (p.shortcutOn || p.lengthShortcutOn) {
 				p.shortcutMemo = *old.c.shortcut
 			}
 		}
@@ -237,6 +240,9 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 			return nil, "old tree released"
 		}
 		if oldShortcutBytes != 0 && p.led.Active() && !p.led.Reserve(oldShortcutBytes) {
+			return nil, stopProgress
+		}
+		if n := p.notes.was.bytes(); n != 0 && p.led.Active() && !p.led.Reserve(n) {
 			return nil, stopProgress
 		}
 		if len(oldIncluded) != 0 && p.led.Active() {
@@ -273,6 +279,12 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	if oldRoot != 0 && p.reuseSuppressed(src, oldRoot, oldIncluded, prov) {
 		reuseRoot = 0
 		p.shortcutMemo = shortcutMemo{}
+		p.notes.was = nil
+	}
+	// The notes of a tree need those of every node that it takes from an old tree.
+	p.notes.on = p.local.allowed && p.includedRanges == nil && p.streamProv == nil && len(src) <= 1<<31-1 && (reuseRoot == 0 || p.notes.was != nil)
+	if !p.notes.on {
+		p.notes.was = nil
 	}
 	p.beginParse(old == nil)
 	p.ops = 0
@@ -289,6 +301,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	}
 	t := &Tree{c: c.newCell(p.finished), rd: p.Store}
 	t.c.shortcut = nextMemo
+	t.c.notes, t.c.noted = p.notes.made, noEdit
 	t.c.includedRanges = included
 	t.rd.fresh, t.rd.logging, t.rd.led = false, false, nil
 	t.rd.owner = t.c
@@ -499,7 +512,8 @@ func (p *Parser) parseAndPublish(src []byte, oldRoot Handle) (nextMemo *shortcut
 	if p.hasWorkLimits && !p.checkWorkLimits() {
 		return nil, p.stop, false
 	}
-	if (p.shortcutOn || p.lengthShortcutOn) && p.includedRanges == nil {
+	p.notes.made = p.takeNotes()
+	if !p.local.allowed && (p.shortcutOn || p.lengthShortcutOn) && p.includedRanges == nil {
 		var ok bool
 		nextMemo, ok = p.buildNextShortcutMemo(src)
 		if !ok {
@@ -550,6 +564,7 @@ func (p *Parser) endParse(published bool) {
 // store alive).
 func (p *Parser) clearHandles() {
 	p.shortcutMemo = shortcutMemo{}
+	p.notes.was, p.notes.made = nil, nil
 	p.includedDifferences = nil
 	p.includedDifferenceIndex = 0
 	p.fresh, p.logging = false, false
