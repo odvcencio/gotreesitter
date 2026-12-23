@@ -138,8 +138,8 @@ func caddyIndentProbeLanguage() *gotreesitter.Language {
 // TestCaddyScanCapsIndentDepthUnderProbeGrammar verifies both:
 //  1. Through caddyIndentProbeLanguage and gotreesitter.Parser, the 1-byte
 //     checkpoint format admits 255 strictly-increasing indent levels (1..255
-//     spaces) cleanly, and fails closed with "external scanner checkpoint
-//     incomplete" at 256 spaces where the high byte would be lost.
+//     spaces) cleanly. At 256 spaces, where the high byte is lost, the parse
+//     goes on with the byte that was saved, as in C.
 //  2. Directly driving caddyExternalScanner.Scan across caddyMaxIndentDepth+200
 //     strictly-increasing levels (without checkpoint wrap-around masking it)
 //     enforces tree-sitter-caddy commit f784fd1's MAX_INDENT_DEPTH cap at
@@ -180,13 +180,13 @@ func TestCaddyScanCapsIndentDepthUnderProbeGrammar(t *testing.T) {
 
 	src.WriteString(strings.Repeat(" ", 256))
 	src.WriteString("\n")
-	overflowTree, overflowErr := gotreesitter.NewParser(lang).Parse([]byte(src.String()))
-	if overflowTree != nil {
-		overflowTree.Release()
-		t.Fatal("parse 256 indents unexpectedly returned a tree")
+	overflowTree, err := gotreesitter.NewParser(lang).Parse([]byte(src.String()))
+	if err != nil {
+		t.Fatalf("parse 256 indents: %v", err)
 	}
-	if overflowErr == nil || !strings.Contains(overflowErr.Error(), "external scanner checkpoint incomplete") {
-		t.Fatalf("parse 256 indents err = %v, want external scanner checkpoint incomplete", overflowErr)
+	defer overflowTree.Release()
+	if got, want := overflowTree.RootNode().EndByte(), uint32(src.Len()); got != want {
+		t.Fatalf("the tree of 256 indents ends at byte %d, want %d", got, want)
 	}
 
 	// Direct Scan cap check (upstream commit f784fd1: MAX_INDENT_DEPTH).

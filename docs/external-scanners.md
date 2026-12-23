@@ -120,10 +120,12 @@ Here is the lifecycle, as the runtime actually drives it
   allocation-free and cheap.
   If the snapshot loses state, implement `CheckpointIncomplete() bool` on
   the payload returned by `Create`. Report the status of the most recent
-  serialization. The core stops with `external scanner checkpoint incomplete`
-  when the flag is set. For example, the Python scanner can save 511 non-root
-  indentation levels with no open string delimiters. A 512th level would
-  be lost even though the byte count is still 1024.
+  serialization. The core goes on with what was saved, as C does, so the
+  tree is the one that C gives. The tree also remembers that state was lost:
+  if neither the old tree nor the new one has an error, `ParseIncremental`
+  parses the text afresh. For example, the Python scanner can save 511
+  non-root indentation levels with no open string delimiters. A 512th level
+  is lost even though the byte count is still 1024.
   `Deserialize` restores from a snapshot, which may be empty; treat an
   empty snapshot as a reset to initial state.
 - `Scan` returns true if it recognized a token. On true, the runtime reads
