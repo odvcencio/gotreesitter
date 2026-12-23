@@ -138,7 +138,19 @@ func (l runtimeLanguage) newTagger(query string) (*gotreesitter.Tagger, error) {
 }
 
 func toUTF16(source string) []uint16 {
-	return utf16.Encode([]rune(source))
+	units := make([]uint16, len(source)) // a character has no more code units than bytes
+	n := 0
+	for _, r := range source {
+		if r > 0xffff {
+			lead, trail := utf16.EncodeRune(r)
+			units[n], units[n+1] = uint16(lead), uint16(trail)
+			n += 2
+			continue
+		}
+		units[n] = uint16(r)
+		n++
+	}
+	return units[:n]
 }
 
 // jsonNode is the wire shape of one syntax node in the structured tree the
@@ -253,28 +265,38 @@ func buildJSONParseResult(tree *gotreesitter.Tree, lang *gotreesitter.Language, 
 const maxQueryMatches = 500
 
 type jsonQueryCapture struct {
-	Name    string
-	Type    string
-	Start   uint32
-	End     uint32
-	Start16 uint32
-	End16   uint32
-	Text    string
+	Name    string `json:"name"`
+	Type    string `json:"type,omitempty"`
+	Start   uint32 `json:"start"`
+	End     uint32 `json:"end"`
+	Start16 uint32 `json:"start16"`
+	End16   uint32 `json:"end16"`
+	Text    string `json:"text"`
 }
 
 type jsonQueryMatch struct {
-	Pattern  int
-	Captures []jsonQueryCapture
+	Pattern  int                `json:"pattern"`
+	Captures []jsonQueryCapture `json:"captures"`
+}
+
+type jsonQueryResult struct {
+	OK        bool             `json:"ok"`
+	Matches   []jsonQueryMatch `json:"matches"`
+	Truncated bool             `json:"truncated"`
+}
+
+func newQueryResult(matches []jsonQueryMatch, truncated bool) jsonQueryResult {
+	return jsonQueryResult{OK: true, Matches: matches, Truncated: truncated}
 }
 
 func executeQueryJSON(q *gotreesitter.Query, tree *gotreesitter.Tree, lang *gotreesitter.Language, limit uint32) ([]jsonQueryMatch, bool) {
 	if q == nil || tree == nil || lang == nil {
-		return nil, false
+		return []jsonQueryMatch{}, false
 	}
 
 	root := tree.RootNode()
 	if root == nil {
-		return nil, false
+		return []jsonQueryMatch{}, false
 	}
 	cursor := q.Exec(root, lang, tree.Source())
 	cursor.SetMatchLimit(limit)
@@ -317,28 +339,89 @@ func executeQueryJSON(q *gotreesitter.Query, tree *gotreesitter.Tree, lang *gotr
 	return matches, cursor.DidExceedMatchLimit()
 }
 
-func queryMatchesForJS(matches []jsonQueryMatch) []interface{} {
-	jsMatches := make([]interface{}, len(matches))
-	for i, match := range matches {
-		jsCaptures := make([]interface{}, len(match.Captures))
-		for j, capture := range match.Captures {
-			item := map[string]interface{}{
-				"name":    capture.Name,
-				"start":   capture.Start,
-				"end":     capture.End,
-				"start16": capture.Start16,
-				"end16":   capture.End16,
-				"text":    capture.Text,
-			}
-			if capture.Type != "" {
-				item["type"] = capture.Type
-			}
-			jsCaptures[j] = item
-		}
-		jsMatches[i] = map[string]interface{}{
-			"pattern":  match.Pattern,
-			"captures": jsCaptures,
+// jsonByteRange is a highlight of the stateless highlight call, in UTF-8 byte offsets.
+type jsonByteRange struct {
+	StartByte uint32 `json:"startByte"`
+	EndByte   uint32 `json:"endByte"`
+	Capture   string `json:"capture"`
+}
+
+type jsonHighlightResult struct {
+	OK     bool            `json:"ok"`
+	Ranges []jsonByteRange `json:"ranges"`
+}
+
+type jsonPoint struct {
+	Row    uint32 `json:"row"`
+	Column uint32 `json:"column"`
+}
+
+type jsonRange struct {
+	Start16    uint32    `json:"start16"`
+	End16      uint32    `json:"end16"`
+	StartPoint jsonPoint `json:"startPoint"`
+	EndPoint   jsonPoint `json:"endPoint"`
+}
+
+func toJSONRange(r gotreesitter.UTF16Range) jsonRange {
+	return jsonRange{r.StartCodeUnit, r.EndCodeUnit, jsonPoint(r.StartPoint), jsonPoint(r.EndPoint)}
+}
+
+type jsonHighlight struct {
+	Start16      uint32    `json:"start16"`
+	End16        uint32    `json:"end16"`
+	StartPoint   jsonPoint `json:"startPoint"`
+	EndPoint     jsonPoint `json:"endPoint"`
+	Capture      string    `json:"capture"`
+	PatternIndex int       `json:"patternIndex"`
+}
+
+type jsonTag struct {
+	Kind      string    `json:"kind"`
+	Name      string    `json:"name"`
+	Range     jsonRange `json:"range"`
+	NameRange jsonRange `json:"nameRange"`
+}
+
+type jsonEdit struct {
+	Start16  uint32 `json:"start16"`
+	OldEnd16 uint32 `json:"oldEnd16"`
+	NewEnd16 uint32 `json:"newEnd16"`
+}
+
+// jsonAnalysis is what open and update return.
+type jsonAnalysis struct {
+	OK          bool            `json:"ok"`
+	Revision    uint64          `json:"revision"`
+	Incremental bool            `json:"incremental"`
+	HasError    bool            `json:"hasError"`
+	Highlights  []jsonHighlight `json:"highlights"`
+	Tags        []jsonTag       `json:"tags"`
+	Edit        *jsonEdit       `json:"edit,omitempty"`
+}
+
+func (document *runtimeDocument) analysis(incremental bool, edit *jsonEdit) jsonAnalysis {
+	root := document.tree.RootNode()
+	result := jsonAnalysis{
+		OK:          true,
+		Revision:    document.revision,
+		Incremental: incremental,
+		HasError:    root != nil && root.HasError(),
+		Highlights:  []jsonHighlight{},
+		Tags:        []jsonTag{},
+		Edit:        edit,
+	}
+	if document.runtime.highlighter != nil {
+		ranges := document.runtime.highlighter.HighlightTreeUTF16(document.tree)
+		result.Highlights = make([]jsonHighlight, len(ranges))
+		for i, r := range ranges {
+			result.Highlights[i] = jsonHighlight{r.StartCodeUnit, r.EndCodeUnit, jsonPoint(r.StartPoint), jsonPoint(r.EndPoint), r.Capture, r.PatternIndex}
 		}
 	}
-	return jsMatches
+	if document.runtime.tagger != nil {
+		for _, tag := range document.runtime.tagger.TagTreeUTF16(document.tree) {
+			result.Tags = append(result.Tags, jsonTag{tag.Kind, tag.Name, toJSONRange(tag.Range), toJSONRange(tag.NameRange)})
+		}
+	}
+	return result
 }
