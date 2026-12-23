@@ -40,6 +40,12 @@ func (p *queryParser) parsePredicate() (QueryPredicate, error) {
 		return p.parseRegexPredicate(name, predicateAnyNotMatch, regexp.Compile, "invalid regex")
 	case "#lua-match?":
 		return p.parseRegexPredicate(name, predicateLuaMatch, luapattern.Compile, "invalid lua pattern")
+	case "#not-lua-match?":
+		return p.parseRegexPredicate(name, predicateNotMatch, luapattern.Compile, "invalid lua pattern")
+	case "#contains?":
+		return p.parseRegexPredicate(name, predicateMatch, compileLiteral, "invalid text")
+	case "#not-contains?":
+		return p.parseRegexPredicate(name, predicateNotMatch, compileLiteral, "invalid text")
 	case "#any-of?":
 		return p.parseListPredicate(name, predicateAnyOf, "query: #any-of? requires at least one string literal")
 	case "#not-any-of?":
@@ -192,6 +198,11 @@ func (p *queryParser) parseRegexPredicate(name string, kind queryPredicateType, 
 	}, nil
 }
 
+// compileLiteral returns a pattern that finds text itself.
+func compileLiteral(text string) (*regexp.Regexp, error) {
+	return regexp.Compile(regexp.QuoteMeta(text))
+}
+
 func (p *queryParser) parseListPredicate(name string, kind queryPredicateType, emptyErr string) (QueryPredicate, error) {
 	left, err := p.readPredicateFirstCapture(name)
 	if err != nil {
@@ -277,17 +288,27 @@ func (p *queryParser) parseSetPredicate() (QueryPredicate, error) {
 	if err != nil {
 		return QueryPredicate{}, err
 	}
+	capture := ""
 	if kind == predicateArgCapture {
-		return QueryPredicate{}, fmt.Errorf("query: #set! key must be a non-capture token")
+		// (#set! @capture key value) belongs to one capture
+		// (lib/binding_rust/lib.rs, parse_property).
+		capture = key
+		if key, kind, err = p.readPredicateTokenAfterWhitespace(); err != nil {
+			return QueryPredicate{}, err
+		}
+		if kind == predicateArgCapture {
+			return QueryPredicate{}, fmt.Errorf("query: #set! key must be a non-capture token")
+		}
 	}
 	values, err := p.readPredicateTokenListUntilClose("")
 	if err != nil {
 		return QueryPredicate{}, err
 	}
 	return QueryPredicate{
-		kind:    predicateSet,
-		literal: key,
-		values:  values,
+		kind:        predicateSet,
+		leftCapture: capture,
+		literal:     key,
+		values:      values,
 	}, nil
 }
 

@@ -458,7 +458,7 @@ func highlightPatternPriorities(q *Query) []int32 {
 		priority, set := int32(defaultHighlightPriority), false
 		for i := range q.patterns[pattern].predicates {
 			pred := &q.patterns[pattern].predicates[i]
-			if pred.kind != predicateSet || pred.literal != "priority" || len(pred.values) == 0 {
+			if pred.kind != predicateSet || pred.leftCapture != "" || pred.literal != "priority" || len(pred.values) == 0 {
 				continue
 			}
 			set = true

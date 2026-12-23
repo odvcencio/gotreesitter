@@ -1550,6 +1550,12 @@ func TestMatchPredicate(t *testing.T) {
 		{name: "NotMatch", query: `(identifier) @name (#not-match? @name "^zz")`, wantMatches: 1},
 		{name: "NotAnyOf", query: `(identifier) @name (#not-any-of? @name "root" "entry")`, wantMatches: 1},
 		{name: "LuaMatch", query: `(identifier) @name (#lua-match? @name "^[%l]+$")`, wantMatches: 1},
+		{name: "NotLuaMatch", query: `(identifier) @name (#not-lua-match? @name "^%d")`, wantMatches: 1},
+		{name: "NotLuaMatchNoMatch", query: `(identifier) @name (#not-lua-match? @name "^[%l]+$")`, wantMatches: 0},
+		{name: "Contains", query: `(identifier) @name (#contains? @name "ai")`, wantMatches: 1},
+		{name: "ContainsTakesPlainText", query: `(identifier) @name (#contains? @name "m.in")`, wantMatches: 0},
+		{name: "NotContains", query: `(identifier) @name (#not-contains? @name "m.in")`, wantMatches: 1},
+		{name: "NotContainsNoMatch", query: `(identifier) @name (#not-contains? @name "ai")`, wantMatches: 0},
 		{name: "HasAncestor", query: `(identifier) @name (#has-ancestor? @name function_declaration)`, wantMatches: 1},
 		{name: "HasAncestorViaSupertype", supertypes: true, query: `(identifier) @name (#has-ancestor? @name declaration)`, wantMatches: 1},
 		{name: "NotHasAncestor", query: `(identifier) @name (#not-has-ancestor? @name function_declaration)`, wantMatches: 0},
@@ -1580,6 +1586,34 @@ func TestMatchPredicate(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// (#set! @capture key value) belongs to one capture, so it is no property of the
+// match and no priority of the pattern.
+func TestSetDirectiveOfOneCapture(t *testing.T) {
+	lang := queryTestLanguage()
+	q, err := NewQuery(`((identifier) @name (#set! kind "a") (#set! @name kind "b") (#set! @name priority 200) (#set! @name url @name))`, lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches := q.Execute(buildSimpleTree(lang))
+	if len(matches) != 1 {
+		t.Fatalf("matches: got %d, want 1", len(matches))
+	}
+	if got := matches[0].SetValues(q, "kind"); len(got) != 1 || got[0] != "a" {
+		t.Errorf("SetValues(kind) = %q, want a", got)
+	}
+	if got := matches[0].SetValues(q, "url"); got != nil {
+		t.Errorf("SetValues(url) = %q, want none", got)
+	}
+	if got := highlightPatternPriorities(q); got != nil {
+		t.Errorf("priorities = %v, want none", got)
+	}
+	for _, bad := range []string{`(#set! @name)`, `(#set! @name @name "b")`} {
+		if _, err := NewQuery(`((identifier) @name `+bad+`)`, lang); err == nil {
+			t.Errorf("%s compiles", bad)
+		}
 	}
 }
 

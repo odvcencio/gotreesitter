@@ -433,8 +433,9 @@ var (
 // SetValues returns the values of the #set! directive with the given key for a
 // match's pattern, or nil if not present. When a pattern sets the same key more
 // than once, the last directive wins, as in highlight priorities and in
-// tree-sitter's JavaScript binding. This is used by InjectionParser to read
-// injection.language metadata.
+// tree-sitter's JavaScript binding. A directive that names a capture,
+// (#set! @capture key value), sets nothing for the match. This is used by
+// InjectionParser to read injection.language metadata.
 func (m QueryMatch) SetValues(q *Query, key string) []string {
 	r0 := valueCast[QueryMatch, engine.QueryMatch](m).SetValues((*engine.Query)(unsafe.Pointer(q)), key)
 	return r0
@@ -454,6 +455,9 @@ type QueryOption func(*queryCompileOptions)
 //   - (#match? @a "regex")
 //   - (#not-match? @a "regex")
 //   - (#lua-match? @a "lua-pattern")
+//   - (#not-lua-match? @a "lua-pattern")
+//   - (#contains? @a "text")
+//   - (#not-contains? @a "text")
 //   - (#any-of? @a "v1" "v2" ...)
 //   - (#not-any-of? @a "v1" "v2" ...)
 //   - (#any-eq? @a "literal"), (#any-eq? @a @b)
@@ -465,7 +469,7 @@ type QueryOption func(*queryCompileOptions)
 //   - (#has-parent? @a type ...)
 //   - (#not-has-parent? @a type ...)
 //   - (#is? ...), (#is-not? ...)
-//   - (#set! key value), (#offset! @cap ...)
+//   - (#set! key value), (#set! @a key value), (#offset! @cap ...)
 //   - (#count? @a op value)       -- op: >, <, >=, <=, ==, !=
 //   - (#is-exported? @a)
 type QueryPredicate struct {
