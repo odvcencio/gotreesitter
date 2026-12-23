@@ -64,28 +64,24 @@ func TestReleaseWalkAndFreeOrder(t *testing.T) {
 	c := newStoreCore()
 	s := c.view()
 	c.lease.Lock()
-	s.beginParse(false) // a logging parse: records get the new bit
+	s.beginParse(false) // an incremental parse: it marks what it makes
 	root := buildTree(&s, 4, 3)
 	total := 1 + 3 + 9 + 27 + 81
 	if got := s.allocatedRecords(); got != total {
 		t.Fatalf("allocated %d records, want %d", got, total)
 	}
-	s.publish(root) // everything is reachable: nothing is swept
-	if c.freeRec != 0 {
+	publishTree(&s, root) // everything is reachable: nothing is swept
+	if len(c.freeRec) != 0 {
 		t.Fatal("publication freed a reachable record")
 	}
 	before := counters.double.Load()
-	s.releaseWalk(root)
-	s.flushFree()
-	n, prev := 0, uint32(0)
-	for i := c.freeRec; i != 0; i = s.refs[i>>recShift].refs[i&recMask] & countMask {
-		if i <= prev {
-			t.Fatalf("free list not ascending: %d after %d", i, prev)
+	releaseTree(&s, root)
+	for i := 1; i < len(c.freeRec); i++ { // the parse takes the last one first
+		if c.freeRec[i] >= c.freeRec[i-1] {
+			t.Fatalf("free list not descending: %d after %d", c.freeRec[i], c.freeRec[i-1])
 		}
-		prev = i
-		n++
 	}
-	if n != total {
+	if n := len(c.freeRec); n != total {
 		t.Fatalf("free list holds %d records, want %d", n, total)
 	}
 	s.releaseWalk(root) // a second release of the root reaches a free record
@@ -110,16 +106,42 @@ func TestSharedInTreeCountsOwners(t *testing.T) {
 	leaf := s.add(rec{symbol: 3}) // one record in two slots of one tree
 	root := s.add(rec{symbol: 4, childCount: 2, childrenStart: s.addKids([]Handle{leaf, leaf})})
 	before, beforeDouble := counters.shared.Load(), counters.double.Load()
-	s.publish(root)
+	publishTree(&s, root)
 	if counters.shared.Load() != before+1 || *(&s.refs[leaf>>(recShift+1)].refs[(leaf>>1)&recMask])&countMask != 1 {
 		t.Fatal("a record in two slots must have one owner beyond the first")
 	}
-	s.releaseWalk(root)
-	s.flushFree()
-	if c.freeRec == 0 || counters.double.Load() != beforeDouble {
+	releaseTree(&s, root)
+	if len(c.freeRec) != 2 || counters.double.Load() != beforeDouble {
 		t.Fatal("release of a shared record must free it once and report no double free")
 	}
 	c.lease.Unlock()
+}
+
+// A new tree that holds a record of an older one in two slots gives it two more owners.
+func TestOlderRecordInTwoSlotsOfANewTree(t *testing.T) {
+	c := newStoreCore()
+	s := c.view()
+	c.lease.Lock()
+	defer c.lease.Unlock()
+	s.beginParse(false)
+	leaf := s.add(rec{symbol: 3})
+	first := s.add(rec{symbol: 4, childCount: 1, childrenStart: s.addKids([]Handle{leaf})})
+	publishTree(&s, first)
+	s.beginParse(false)
+	second := s.add(rec{symbol: 4, childCount: 2, childrenStart: s.addKids([]Handle{leaf, leaf})})
+	publishTree(&s, second)
+	count := &s.refs[leaf>>(recShift+1)].refs[(leaf>>1)&recMask]
+	if n := *count & countMask; n != 2 {
+		t.Fatalf("the record has %d owners beyond the first, want 2", n)
+	}
+	releaseTree(&s, second)
+	if n := *count & countMask; n != 0 || len(c.freeRec) != 1 {
+		t.Fatalf("after the release of the second tree: %d owners beyond the first and %d free records, want 0 and 1", n, len(c.freeRec))
+	}
+	releaseTree(&s, first)
+	if *count&flagFree == 0 || len(c.freeRec) != 3 {
+		t.Fatalf("%d records are free after the release of both trees, want 3", len(c.freeRec))
+	}
 }
 
 func TestSweepFreesUnreachable(t *testing.T) {
@@ -131,16 +153,12 @@ func TestSweepFreesUnreachable(t *testing.T) {
 	drop := s.add(rec{symbol: 4, childCount: 2, childrenStart: s.addKids([]Handle{keep, s.add(rec{symbol: 5})})})
 	_ = drop
 	root := s.add(rec{symbol: 6, childCount: 1, childrenStart: s.addKids([]Handle{keep})})
-	s.publish(root)
-	n := 0
-	for i := c.freeRec; i != 0; i = s.refs[i>>recShift].refs[i&recMask] & countMask {
-		n++
-	}
-	if n != 2 { // drop and its second child
+	publishTree(&s, root)
+	if n := len(c.freeRec); n != 2 { // drop and its second child
 		t.Fatalf("sweep freed %d records, want 2", n)
 	}
-	if s.rec(keep).flags&(heapNew|heapMark) != 0 || s.refs[keep>>(recShift+1)].refs[(keep>>1)&recMask]&countMask != 0 {
-		t.Fatal("a kept record must have new and mark cleared and count 0")
+	if marksLeft(c) != 0 || s.refs[keep>>(recShift+1)].refs[(keep>>1)&recMask] != 0 {
+		t.Fatal("a kept record must have no mark and count 0")
 	}
 	c.lease.Unlock()
 }
@@ -325,10 +343,10 @@ func TestPublishSkipsFreedRecord(t *testing.T) {
 	s.beginParse(true)
 	old := s.add(rec{symbol: 3, size: Length{bytes: 4}})
 	s.beginParse(false)
-	s.refs[old>>(recShift+1)].refs[(old>>1)&recMask] = flagFree | 77 // as if released: free flag and a link
+	s.refs[old>>(recShift+1)].refs[(old>>1)&recMask] = flagFree | 77 // as if released: free flag and the link that an edit's record has
 	root := s.add(rec{symbol: 4, childCount: 1, childrenStart: s.addKids([]Handle{old})})
 	before := counters.badRetain.Load()
-	s.publish(root)
+	publishTree(&s, root)
 	if counters.badRetain.Load() != before+1 {
 		t.Fatal("a retain of a freed record was not counted")
 	}
@@ -544,6 +562,17 @@ func addStateLeaf(s *Store, sym Symbol, n uint32) Handle {
 }
 
 // stateListOffsets returns the offsets on a state free list, failing on a cycle.
+func checkFreeState(t *testing.T, free []uint32) {
+	t.Helper()
+	seen := map[uint32]bool{}
+	for _, off := range free {
+		if seen[off] {
+			t.Fatalf("state offset %d twice among the free blocks", off)
+		}
+		seen[off] = true
+	}
+}
+
 func stateListOffsets(t *testing.T, s *Store, head uint32) []uint32 {
 	var out []uint32
 	seen := map[uint32]bool{}
@@ -650,7 +679,7 @@ func TestScannerStateThroughEditRounds(t *testing.T) {
 	c.lease.Lock()
 	v := c.view()
 	for cl := range c.freeSt {
-		stateListOffsets(t, &v, c.freeSt[cl])
+		checkFreeState(t, c.freeSt[cl])
 	}
 	c.mu.Lock()
 	for cl := range c.editFreeSt {
@@ -702,9 +731,8 @@ func TestScannerStateThroughParseSideCopies(t *testing.T) {
 		t.Fatalf("parse-side state kept growing: %d to %d", warm, pos())
 	}
 	c.lease.Lock()
-	v := c.view()
 	for cl := range c.freeSt {
-		stateListOffsets(t, &v, c.freeSt[cl])
+		checkFreeState(t, c.freeSt[cl])
 	}
 	c.lease.Unlock()
 	checkLeafStates(t, &tr.rd, tr.Root(), 2)

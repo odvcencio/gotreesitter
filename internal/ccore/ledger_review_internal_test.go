@@ -73,7 +73,7 @@ func TestStoreScratchConcurrentLargeEdit(t *testing.T) {
 	s.beginParse(false)
 	root := buildTree(&s, 1, 4100)
 	s.rec(root).size = Length{bytes: 4100 * 300, col: 4100 * 300}
-	s.publish(root)
+	publishTree(&s, root)
 	large := &Tree{c: c.newCell(root), rd: s}
 	large.rd.owner = large.c
 	c.lease.Unlock()

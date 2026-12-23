@@ -191,10 +191,11 @@ func (s *Store) writePlan(steps []editStep) {
 func (s *Store) addWithoutPage(r rec) Handle {
 	c := s.core
 	s.syncLocked() // the slot can be in a page that is newer than this view
-	idx, w := c.freeRec, (*uint32)(nil)
+	var idx uint32
+	free := len(c.freeRec)
 	switch {
-	case idx != 0:
-		w = &s.refs[idx>>recShift].refs[idx&recMask]
+	case free > 0:
+		idx = c.freeRec[free-1]
 	case c.pc.recPage >= 0 && c.pc.recSlot < recPageLen:
 		idx = uint32(c.pc.recPage)<<recShift | uint32(c.pc.recSlot)
 	default:
@@ -203,8 +204,9 @@ func (s *Store) addWithoutPage(r rec) Handle {
 	if idx > s.recLimit {
 		return 0
 	}
-	if w != nil {
-		c.freeRec, *w = *w&countMask, 0
+	if free > 0 {
+		c.freeRec = c.freeRec[:free-1]
+		s.refs[idx>>recShift].refs[idx&recMask] = 0
 	} else {
 		c.pc.recSlot++
 	}

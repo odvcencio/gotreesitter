@@ -2,10 +2,10 @@ package ccore
 
 import "testing"
 
-// A record leaves the free list only after the log of taken records has room
-// for it. When the ledger refuses that room, the free list must be as it was:
-// the sweep after a stopped parse finds taken records only through the log, so
-// a record unlinked before the refusal would be lost to the store.
+// A record leaves the free list only after its group of 64 is in the log of touched groups.
+// When the ledger refuses room for the group, the free list must be as it was:
+// the sweep after a stopped parse finds new records only through the log, so
+// a record taken before the refusal would be lost to the store.
 func TestClaimRefusedKeepsTheFreeList(t *testing.T) {
 	p := linBuild(t, linTables(t), []linItem{{"leaf", 2}, {"leaf", 3}, {"leaf", 4}})
 	s := &p.Store
@@ -19,12 +19,12 @@ func TestClaimRefusedKeepsTheFreeList(t *testing.T) {
 	if int(idx>>recShift) >= len(s.refs) {
 		t.Fatalf("no record page for slot %d", idx)
 	}
-	w := &s.refs[idx>>recShift].refs[idx&recMask]
-	*w = 0 // the link of the last free record: no next one
-	c.freeRec = idx
+	side := s.refs[idx>>recShift]
+	side.refs[idx&recMask] = flagFree
+	c.freeRec = []uint32{idx}
 	// A full log large enough that its growth is over the ledger's polling
 	// threshold, so the reservation asks the limit.
-	c.taken = make([]uint32, LedgerGranularity/4)
+	c.touched = make([]uint32, LedgerGranularity/4)
 	s.logging = true
 	var led Ledger
 	asked := 0
@@ -48,10 +48,10 @@ func TestClaimRefusedKeepsTheFreeList(t *testing.T) {
 	if !stopped {
 		t.Fatal("claim did not stop when the ledger refused room in the log")
 	}
-	if c.freeRec != idx {
-		t.Fatalf("the free list starts at %d after the refusal, want %d: the record was unlinked before the log had room", c.freeRec, idx)
+	if len(c.freeRec) != 1 || c.freeRec[0] != idx || side.refs[idx&recMask] != flagFree {
+		t.Fatalf("the free list is %v after the refusal, want %d: the record was taken before the log had room", c.freeRec, idx)
 	}
-	if got := len(c.taken); got != LedgerGranularity/4 {
+	if got := len(c.touched); got != LedgerGranularity/4 || marksLeft(c) != 0 {
 		t.Fatalf("the log has %d entries after the refusal, want %d", got, LedgerGranularity/4)
 	}
 }

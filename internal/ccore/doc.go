@@ -16,7 +16,7 @@
 //     and state bytes are reused by the next parse of the same document
 //     (store.go, lifetime.go, tree.go). ts_subtree_make_mut always copies a
 //     heap leaf; the balance step rotates a node only if the running parse
-//     allocated it (the new flag), which C decides by ref_count == 1.
+//     allocated it (Store.isNew), which C decides by ref_count == 1.
 //   - Reader contract, as C's for a TSTree: many goroutines may read one Tree
 //     value at once; Edit and Release need exclusive use of that value; a
 //     goroutine that reads while another edits takes its own Copy. See
