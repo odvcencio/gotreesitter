@@ -398,19 +398,22 @@ var extensionAliases = map[string]string{}
 // first line of a query, or an entry's explicit InheritHighlights, takes
 // priority (see highlightParents).
 var defaultHighlightInherits = map[string]string{
+	"arduino":    "cpp",
 	"cpp":        "c",
+	"scss":       "css",
 	"tsx":        "typescript",
 	"typescript": "javascript",
 }
 
 // highlightInheritDropNodes lists, per child language, node types that the
 // child's locked grammar lacks but the parent's query uses. Composition drops
-// the parent content that names them (see dropQueryPatterns). The locked CUDA
-// grammar lacks the C++20 module syntax: the module_name node, which stops the
-// C++ "(module_name ...)" pattern from compiling, and the "import", "export"
-// and "module" tokens, which the C reference compiler rejects.
+// the parent content that names them (see dropQueryPatterns). The locked Arduino
+// and CUDA grammars lack the C++20 module syntax: the module_name node, which
+// stops the C++ "(module_name ...)" pattern from compiling, and the "import",
+// "export" and "module" tokens, which the C reference compiler rejects.
 var highlightInheritDropNodes = map[string][]string{
-	"cuda": {"module_name", `"import"`, `"export"`, `"module"`},
+	"arduino": {"module_name", `"import"`, `"export"`, `"module"`},
+	"cuda":    {"module_name", `"import"`, `"export"`, `"module"`},
 }
 
 // resolveHighlightInheritance composes highlight queries for languages that
