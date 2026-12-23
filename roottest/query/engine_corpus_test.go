@@ -365,7 +365,42 @@ func totalMallocs(runs int, f func()) uint64 {
 	return after.Mallocs - before.Mallocs
 }
 
+// fewestMallocs calls totalMallocs several times and returns the lowest result.
+// A single result can be too high by chance: it counts the mallocs of the whole
+// process, and under -race a sync.Pool drops one in four objects at random, so
+// that the next run has to allocate a new one. What f itself allocates in runs
+// calls is in every result.
+func fewestMallocs(tries, runs int, f func()) uint64 {
+	fewest := totalMallocs(runs, f)
+	for range tries - 1 {
+		fewest = min(fewest, totalMallocs(runs, f))
+	}
+	return fewest
+}
+
 var totalMallocsSink []byte
+
+func TestFewestMallocsKeepsRepeatedAllocations(t *testing.T) {
+	calls := 0
+	allocateAt := func(allocates func(call int) bool) func() {
+		calls = 0
+		return func() {
+			calls++
+			if allocates(calls) {
+				totalMallocsSink = make([]byte, 64)
+			}
+		}
+	}
+	if n := fewestMallocs(3, 20, allocateAt(func(call int) bool { return call == 5 })); n != 0 {
+		t.Errorf("one allocation in all calls: %d, want 0", n)
+	}
+	if n := fewestMallocs(3, 20, allocateAt(func(call int) bool { return call%20 == 0 })); n == 0 {
+		t.Error("an allocation every 20 calls: 0, want at least 1")
+	}
+	if calls != 63 {
+		t.Errorf("fewestMallocs made %d calls, want 3 times 21", calls)
+	}
+}
 
 func TestTotalMallocsCountsSingleAllocation(t *testing.T) {
 	calls := 0
@@ -433,7 +468,7 @@ func TestQueryCursorZeroAllocsSteadyState(t *testing.T) {
 		t.Fatalf("warm matches = %d, want 400", warmMatches)
 	}
 
-	allocsMatch := totalMallocs(20, func() {
+	allocsMatch := fewestMallocs(3, 20, func() {
 		cur.Exec(q, reader, root)
 		n := 0
 		for {
@@ -463,7 +498,7 @@ func TestQueryCursorZeroAllocsSteadyState(t *testing.T) {
 		t.Fatalf("warm captures = %d, want 800", warmCaps)
 	}
 
-	allocsCap := totalMallocs(20, func() {
+	allocsCap := fewestMallocs(3, 20, func() {
 		cur.Exec(q, reader, root)
 		n := 0
 		for {

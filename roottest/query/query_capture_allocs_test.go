@@ -18,8 +18,8 @@ import (
 // returning captures. It runs on the direct core cursor and, through
 // RootNodeWithOffset, on the *Node root cursor. The collector is stopped
 // during the measurement, after forcing one collection, so a collection
-// cannot empty and refill pools mid-measurement; the minimum of 3
-// measurements per query is compared, with the same zero tolerance.
+// cannot empty and refill pools mid-measurement. Of twelve runs the one with
+// the fewest allocations counts, with zero tolerance.
 func TestQueryCursorNextCaptureAllocsDoNotGrowWithCaptures(t *testing.T) {
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	runtime.GC()
@@ -54,28 +54,23 @@ func TestQueryCursorNextCaptureAllocsDoNotGrowWithCaptures(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := 0
-			for trial := 0; trial < 3; trial++ {
-				n := totalMallocs(5, func() {
-					c := q.Exec(root, bundle.goLang, execSrc)
-					got = 0
-					for {
-						if _, ok := c.NextCapture(); !ok {
-							break
-						}
-						got++
+			counts[i] = fewestMallocs(12, 1, func() {
+				c := q.Exec(root, bundle.goLang, execSrc)
+				got = 0
+				for {
+					if _, ok := c.NextCapture(); !ok {
+						break
 					}
-				})
-				if trial == 0 || n < counts[i] {
-					counts[i] = n
+					got++
 				}
-			}
+			})
 			if got != tc.want {
 				t.Fatalf("offset=%v %s: %d captures, want %d", offset, tc.query, got, tc.want)
 			}
 		}
-		t.Logf("offset=%v: min of 3 measurements, mallocs in 5 runs: 1 capture=%d, 4000 captures=%d", offset, counts[0], counts[1])
+		t.Logf("offset=%v: fewest mallocs in a run: 1 capture=%d, 4000 captures=%d", offset, counts[0], counts[1])
 		if counts[1] > counts[0] {
-			t.Errorf("offset=%v: 4000 captures made %d mallocs in 5 runs, 1 capture made %d; NextCapture allocates per capture", offset, counts[1], counts[0])
+			t.Errorf("offset=%v: a run with 4000 captures made %d mallocs, one with 1 capture made %d; NextCapture allocates per capture", offset, counts[1], counts[0])
 		}
 	}
 	if ran == 0 {
@@ -311,9 +306,8 @@ func TestQueryCursorNextCaptureSelectAdjacentKeepsTouchingDoc(t *testing.T) {
 // that only NextCapture needs. It uses one small Go input and one query
 // with a single capture. Each run makes a new cursor with Exec, as
 // callers do, and drains it fully. The collector is stopped during the
-// measurements, after forcing one collection, and the minimum of 3
-// measurements per path is used, with 1 run per measurement so each
-// number is allocations per run.
+// measurements, after forcing one collection. Of twelve runs the one with
+// the fewest allocations counts.
 func TestQueryCursorNextMatchAllocsMatchBaseline(t *testing.T) {
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	runtime.GC()
@@ -332,40 +326,29 @@ func TestQueryCursorNextMatchAllocsMatchBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := tree.RootNode()
-	var matchAllocs, captureAllocs uint64
 	matches := 0
-	for trial := 0; trial < 3; trial++ {
-		n := totalMallocs(1, func() {
-			c := q.Exec(root, bundle.goLang, src)
-			matches = 0
-			for {
-				if _, ok := c.NextMatch(); !ok {
-					break
-				}
-				matches++
+	matchAllocs := fewestMallocs(12, 1, func() {
+		c := q.Exec(root, bundle.goLang, src)
+		matches = 0
+		for {
+			if _, ok := c.NextMatch(); !ok {
+				break
 			}
-		})
-		if trial == 0 || n < matchAllocs {
-			matchAllocs = n
+			matches++
 		}
-	}
+	})
 	captures := 0
-	for trial := 0; trial < 3; trial++ {
-		n := totalMallocs(1, func() {
-			c := q.Exec(root, bundle.goLang, src)
-			captures = 0
-			for {
-				if _, ok := c.NextCapture(); !ok {
-					break
-				}
-				captures++
+	captureAllocs := fewestMallocs(12, 1, func() {
+		c := q.Exec(root, bundle.goLang, src)
+		captures = 0
+		for {
+			if _, ok := c.NextCapture(); !ok {
+				break
 			}
-		})
-		if trial == 0 || n < captureAllocs {
-			captureAllocs = n
+			captures++
 		}
-	}
-	t.Logf("NextMatch mallocs=%d per run (min of 3 measurements, 1 run each) matches=%d, NextCapture mallocs=%d per run (min of 3 measurements, 1 run each) captures=%d", matchAllocs, matches, captureAllocs, captures)
+	})
+	t.Logf("fewest mallocs in a run: NextMatch=%d matches=%d, NextCapture=%d captures=%d", matchAllocs, matches, captureAllocs, captures)
 	if matches == 0 {
 		t.Fatal("NextMatch drained no matches; cannot compare allocations")
 	}
