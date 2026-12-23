@@ -369,6 +369,20 @@ jobs:
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           python3 scripts/check_incremental_invariant_ledger.py "$BASE_SHA"
 
+      - name: Test immediate token precedence
+        if: matrix.part == 'guards'
+        run: |
+          set -euo pipefail
+          GOMAXPROCS=1 go test ./grammargen -run '^TestLexImmediateTokenPrecedence$' -count=1 -v -timeout=2m 2>&1 | tee "$RUNNER_TEMP/immediate-token-precedence.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/immediate-token-precedence.log" TestLexImmediateTokenPrecedence
+
+      - name: Test generated repeat associativity
+        if: matrix.part == 'guards'
+        run: |
+          set -euo pipefail
+          GOMAXPROCS=1 go test ./grammargen -run '^TestRepeatAssociativity$' -count=1 -v -timeout=2m 2>&1 | tee "$RUNNER_TEMP/repeat-associativity.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/repeat-associativity.log" TestRepeatAssociativity
+
       - name: Test generated supertype aliases
         if: matrix.part == 'guards'
         run: |

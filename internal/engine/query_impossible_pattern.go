@@ -69,16 +69,13 @@ func (i PatternIssue) String() string {
 // tree-sitter's own "Impossible pattern" analysis (lib/src/query.c,
 // ts_query__analyze_patterns) walks the same generated LR automaton this
 // does, but the C tool that builds it still has the grammar's original
-// production right-hand sides in scope. gotreesitter only carries that shape
-// for languages grammargen assembles at build time
-// (Language.ProductionSignatures); every language decoded from a ts2go blob
-// -- which includes every core-nine language this repository has ever found
-// a dead pattern in, and every language this function's own tests exercise
-// -- leaves ProductionSignatures empty, because tree-sitter's generated
-// parser.c never embeds production right-hand sides either (the code
-// generator throws that shape away once the tables are built). So this
-// reconstructs an approximation of "legal child sets" from the compiled
-// action/goto tables instead of reproducing C's analysis exactly:
+// production right-hand sides in scope. The tables do not hold them:
+// tree-sitter's generated parser.c never embeds them, because the code
+// generator throws that shape away once the tables are built, and grammargen
+// builds the same tables. (Language.ProductionSignatures is filled only in
+// blobs that grammargen wrote up to v1.0.0-rc.4.) So this reconstructs an
+// approximation of "legal child sets" from the compiled action/goto tables
+// instead of reproducing C's analysis exactly:
 //
 //   - Unknown node type names and unknown field names are not re-checked
 //     here: NewQuery already rejects both unconditionally, for every caller,

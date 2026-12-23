@@ -413,10 +413,11 @@ these limits:
   parse states before merging. Every grammar that gotreesitter ships builds within
   the limits; [internal/lexbuild/doc.go](../internal/lexbuild/doc.go) and
   [internal/tablebuild/doc.go](../internal/tablebuild/doc.go) list them.
-- **There is no built-in time limit.** COBOL, the largest owned grammar, takes a
-  few seconds. To bound the build of a grammar you did not write, pass a context
-  with a deadline to `grammargen.GenerateLanguageAndBlobWithContext(ctx, g)`; the
-  build ends when the context does.
+- **There is no built-in time limit.** The slowest grammars that gotreesitter
+  builds itself, F# and COBOL, take about four seconds each. To bound the build
+  of a grammar you did not write, pass a context with a deadline to
+  `grammargen.GenerateLanguageAndBlobWithContext(ctx, g)`; the build ends when
+  the context does.
 
 ## Blob provenance discipline
 

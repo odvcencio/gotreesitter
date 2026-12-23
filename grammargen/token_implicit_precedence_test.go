@@ -68,6 +68,47 @@ func TestLexImmediatePatternBeatsPlainTwinOnSameSpan(t *testing.T) {
 	})
 }
 
+// immediateUnitGrammar has the shape of a CSS number: its unit is a
+// token.immediate() pattern, and a plain value that starts with a letter can
+// follow the digits as well. Only the plain value can hold a backslash.
+func immediateUnitGrammar(unit *Rule) *Grammar {
+	g := NewGrammar("immediate_unit")
+	g.Define("source_file", Seq(
+		Sym("number"),
+		Choice(Sym("plain"), Seq(Sym("unit"), Optional(Sym("rest")))),
+	))
+	g.Define("number", Pat(`[0-9]+`))
+	g.Define("plain", Pat(`[a-z][^;\s]*`))
+	g.Define("unit", ImmToken(unit))
+	g.Define("rest", Pat(`\\[0-9]+`))
+	return g
+}
+
+// TestLexImmediateTokenPrecedence checks that the precedence written inside
+// token.immediate() decides between the unit and the plain value
+// (token_conflicts.rs prefer_token and prefer_transition). Without one, the
+// unit wins on the same text and the plain value wins when it is longer. The
+// trees are those of tree-sitter 0.27.1.
+func TestLexImmediateTokenPrecedence(t *testing.T) {
+	const unit, plain = "(source_file (number) (unit))", "(source_file (number) (plain))"
+	for _, tc := range []struct {
+		name         string
+		unit         *Rule
+		same, longer string
+	}{
+		{"none", Pat(`[a-z]+`), unit, plain},
+		{"positive", Prec(2, Pat(`[a-z]+`)), unit, "(source_file (number) (unit) (rest))"},
+		{"negative", Prec(-1, Pat(`[a-z]+`)), plain, plain},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkTrees(t, func() *Grammar { return immediateUnitGrammar(tc.unit) }, []builderTreeCase{
+				{"8px", tc.same},
+				{`8px\9`, tc.longer},
+			})
+		})
+	}
+}
+
 // charLiteralGrammar has the shape of tree-sitter-c's char_literal: a
 // token.immediate() character class and a token(prec(1, ...)) escape
 // sequence. The escape sequence is longer and has the higher explicit
