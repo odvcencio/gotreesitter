@@ -281,6 +281,8 @@ type GenericCursor[N comparable, TC TreeCursor[N]] struct {
 	// descending is set when the cursor is still to go down, because it returned matches
 	// of the current node.
 	descending bool
+	// sharing is set while the states of a pattern stand for its twins too.
+	sharing bool
 }
 
 // nodeMatch is a match that is complete once its first step has matched a node.
@@ -433,6 +435,9 @@ func (c *GenericCursor[N, TC]) MatchLimit() uint32 { return c.pool.maxCaptureLis
 func (c *GenericCursor[N, TC]) SetMatchLimit(limit uint32) {
 	c.keepHere(math.MaxUint32) // in C, the matches that are complete have their lists by now
 	c.pool.maxCaptureListCount = limit
+	if !c.canShare() {
+		c.splitStates()
+	}
 }
 
 // SetWorkBudget bounds active matching work (pattern starts, active-state
@@ -630,6 +635,7 @@ func (c *GenericCursor[N, TC]) Exec(q *Query, tc TC, empty bool) {
 	clear(c.hereCaps[:])
 	c.captured, c.forgetAt = 0, cursorMinCapturesToForget
 	c.node = NodeView{}
+	c.sharing = c.canShare()
 	if !c.halted {
 		tc.Start(&c.node)
 	}
@@ -1276,8 +1282,10 @@ func (c *GenericCursor[N, TC]) startStates(parentIntersects, intersects bool) {
 // It reports whether the work budget allows more.
 func (c *GenericCursor[N, TC]) startMatch(pattern *patternEntry, step *queryStep) bool {
 	// A limit counts the capture lists of all matches. So under one, all need a state.
-	if pattern.start == startState || c.pool.maxCaptureListCount != math.MaxUint32 {
-		c.addState(pattern)
+	if pattern.start <= startTwin || c.pool.maxCaptureListCount != math.MaxUint32 {
+		if pattern.start != startTwin || !c.sharing {
+			c.addState(pattern)
+		}
 		return !c.halted
 	}
 	if !c.chargeWork(1) {
@@ -1310,7 +1318,7 @@ func (c *GenericCursor[N, TC]) keepHere(limit uint32) {
 			list = c.pool.acquire()
 			c.pool.lists[list] = c.appendHere(c.pool.lists[list], step, c.treeCursor.Capture())
 		}
-		c.pushFinishedState(queryState{id: math.MaxUint32, captureListID: list, stepIndex: match.stepIndex, patternIndex: match.patternIndex})
+		c.pushFinishedState(queryState{id: math.MaxUint32, captureListID: list, stepIndex: match.stepIndex, patternIndex: match.patternIndex, startDepth: uint16(c.depth)})
 	}
 }
 
@@ -1687,6 +1695,9 @@ func (c *GenericCursor[N, TC]) Next(match *GenericMatch[N]) bool {
 		if !c.advance(false) {
 			return false
 		}
+		if c.sharing {
+			c.splitFinished()
+		}
 	}
 	if c.finishedStatesHeapSize > 0 {
 		c.heapifyFinishedStates()
@@ -1784,6 +1795,7 @@ func (c *GenericCursor[N, TC]) RemoveStartedMatches() {
 
 // NextCapture is C ts_query_cursor_next_capture (C/query.c:4736-4872).
 func (c *GenericCursor[N, TC]) NextCapture() (GenericMatch[N], uint32, bool) {
+	c.splitStates()
 	for {
 		c.keepHere(math.MaxUint32)
 		c.heapifyFinishedStates()

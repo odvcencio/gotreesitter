@@ -131,6 +131,8 @@ type startKind uint8
 const (
 	// startState adds a state, which goes on from there.
 	startState startKind = iota
+	// startTwin is startState for a pattern that can share the states of an earlier one.
+	startTwin
 	// matchNode tests the step. If the node passes, the match is complete.
 	matchNode
 	// matchSymbol is matchNode for a step that asks for nothing but the symbol.
@@ -207,6 +209,7 @@ type Query struct {
 	wildcardRootPatternCount          uint16
 	hasSkippedWildcardRoot            bool
 	hasSupertypeStep                  bool        // a step asks for a supertype
+	twins                             [][]twin    // [pattern] -> the later patterns that can share its states; nil if none can
 	patternRanges                     [][2]uint32 // [symbol] -> where its entries in patternMap start and end; see indexPatterns
 	// Compile-time scratch, cleared when compilation ends; none of it is
 	// part of the compiled plan, and queryStep keeps C's 32-byte width.
@@ -647,6 +650,7 @@ func (q *Query) setStartKinds() {
 			entry.start = matchSymbol
 		}
 	}
+	q.findTwins(func(pattern uint16) int { return uses[pattern].entries })
 }
 
 // endsAfter reports whether a match that starts at a step is complete once that step
@@ -1947,6 +1951,7 @@ func (q *Query) DisableCapture(name string) {
 		for i := range q.steps {
 			q.steps[i].removeCapture(target)
 		}
+		q.indexPatterns()
 	}
 }
 
