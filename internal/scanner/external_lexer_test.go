@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"bytes"
 	"math/rand/v2"
 	"reflect"
 	"testing"
@@ -919,5 +920,30 @@ func TestLexerKeepsTheCharacterAtItsPosition(t *testing.T) {
 		if seen[op] < 1000 {
 			t.Errorf("%s ran %d times: too few to say anything", op, seen[op])
 		}
+	}
+}
+
+// BenchmarkLexerPerCharacter times what scanners do for every character of blanks, comments and
+// strings. "skip" and "mark" also copy the position. If the copy waits for the stores of Advance, they
+// take about twice as long as "advance".
+func BenchmarkLexerPerCharacter(b *testing.B) {
+	src := bytes.Repeat([]byte("x"), 4096)
+	for _, c := range []struct {
+		name string
+		step func(l *Lexer)
+	}{
+		{"advance", func(l *Lexer) { l.Advance(false) }},
+		{"skip", func(l *Lexer) { l.Advance(true) }},
+		{"mark", func(l *Lexer) { l.Advance(false); l.MarkEnd() }},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			b.SetBytes(int64(len(src)))
+			for i := 0; i < b.N; i++ {
+				l := NewLexer(src, 0, 0, 0)
+				for !l.EOF() {
+					c.step(l)
+				}
+			}
+		})
 	}
 }
