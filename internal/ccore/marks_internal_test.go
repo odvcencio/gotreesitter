@@ -7,7 +7,7 @@ import (
 )
 
 // findMultiBits (fresh parses) must give the same map as findMultiWalk, which
-// the incremental parse uses and which marks the records in their flags word.
+// the incremental parse uses and which keeps its marks beside the records.
 // Each case builds a graph in a fresh store and compares the two.
 
 // sweepLeaf makes a heap leaf (a size of 255 bytes or more does not fit the
@@ -20,8 +20,8 @@ func sweepInline(p *Parser) Handle {
 	return p.newLeaf(1, Length{}, Length{bytes: 1, col: 1}, 0, 0, false, false, false)
 }
 
-// bothWays runs the walk with flag marks and the walk with bit marks on the same
-// finished tree and returns their maps.
+// bothWays runs findMultiWalk and findMultiBits on the same finished tree and
+// returns their maps.
 func bothWays(t *testing.T, p *Parser) (walk, bitsMap map[Handle]uint32) {
 	t.Helper()
 	p.multi = nil
@@ -39,7 +39,7 @@ func bothWays(t *testing.T, p *Parser) (walk, bitsMap map[Handle]uint32) {
 func sameMulti(t *testing.T, name string, walk, b map[Handle]uint32) {
 	t.Helper()
 	if !maps.Equal(walk, b) {
-		t.Errorf("%s: the walk with flag marks found %v, the walk with bit marks %v", name, walk, b)
+		t.Errorf("%s: findMultiWalk found %v, findMultiBits %v", name, walk, b)
 	}
 }
 
@@ -96,7 +96,7 @@ func TestFindMultiBitsAgreesOnTrees(t *testing.T) {
 }
 
 // An edge to a record of the same or a higher slot (not made by a parse) and a
-// cycle must end, with the same answer as the flag walk.
+// cycle must end, with the same answer as findMultiWalk.
 func TestFindMultiBitsAgreesOnCycles(t *testing.T) {
 	p := newTestParser(t)
 	x := p.newNode(5, []Handle{sweepLeaf(p), sweepLeaf(p)}, 0)
@@ -111,7 +111,7 @@ func TestFindMultiBitsAgreesOnCycles(t *testing.T) {
 }
 
 // Over the bound the function refuses and changes nothing, and findMulti then
-// takes the flag walk and gives the same map.
+// takes findMultiWalk and gives the same map.
 func TestFindMultiBitsRefusesOverTheBoundAndFindMultiFallsBack(t *testing.T) {
 	p := newTestParser(t)
 	x := p.newNode(5, []Handle{sweepLeaf(p), sweepLeaf(p)}, 0)
@@ -166,7 +166,7 @@ func TestFindMultiBitsAgreesOnRandomGraphs(t *testing.T) {
 		p.finished = free[0]
 		walk, b := bothWays(t, p)
 		if !maps.Equal(walk, b) {
-			t.Fatalf("iteration %d: flag walk %v, bit walk %v", iter, walk, b)
+			t.Fatalf("iteration %d: findMultiWalk %v, findMultiBits %v", iter, walk, b)
 		}
 	}
 }

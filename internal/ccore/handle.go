@@ -79,13 +79,6 @@ const (
 	heapRepeatSpineAlias uint16 = 1 << 11
 )
 
-// Flags of the store, in the same word (see store.go): the record was
-// allocated by the parse that is running; the publication walk has seen it.
-const (
-	heapNew  uint16 = 1 << 14
-	heapMark uint16 = 1 << 15
-)
-
 func lenSaturatingSub(a, b Length) Length { // C/length.h length_saturating_sub
 	if a.bytes > b.bytes {
 		return lenSub(a, b)

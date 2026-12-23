@@ -193,7 +193,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 		// drain below (queued releases of earlier trees, which grows the store's free
 		// lists and scratch) is counted in it: reclamation cannot be refused (Force),
 		// and the check after it ends the request when the total is over the limit.
-		p.Store.led = &p.led  // pages and arrays the drain, the parse, the publication walk and the exit claim are reserved on it
+		p.Store.led = &p.led  // pages and arrays the drain, the parse, the publication and the exit claim are reserved on it
 		p.clearStaleHeaders() // no header of an earlier parse is live here
 		if !p.led.Begin(p.accountBase()) {
 			return nil, stopProgress
@@ -523,12 +523,11 @@ func (p *Parser) parseAndPublish(src []byte, oldRoot Handle) (nextMemo *shortcut
 		}
 	}
 	if p.fresh {
-		p.countFreshShared() // a fresh tree has no publication walk: it counts the owners that findMulti found
-	} else {
-		p.publish(p.finished) // a failure here poisons the store and is swallowed
-		if p.core.poisoned.Load() {
-			return nil, p.core.failureText(), false
-		}
+		p.addOwners(p.multi) // a fresh tree owns no older record, and there is nothing to sweep
+	} else if !p.publishRoot() {
+		return nil, p.stop, false
+	} else if p.core.poisoned.Load() {
+		return nil, p.core.failureText(), false
 	}
 	return nextMemo, "", true
 }
@@ -570,7 +569,7 @@ func (p *Parser) clearHandles() {
 	p.includedDifferences = nil
 	p.includedDifferenceIndex = 0
 	p.fresh, p.logging = false, false
-	p.finished = 0
+	p.finished, p.walked = 0, 0
 	p.cacheTok, p.cacheAt, p.cacheStreamCursor, p.ext.cacheLast = 0, 0, 0, 0
 	p.nodes, p.free, p.linkPool, p.linkFree, p.heads = p.nodes[:0], p.free[:0], p.linkPool[:0], p.linkFree[:0], p.heads[:0]
 	p.endRound() // a stopped parse has left it in the middle
@@ -588,7 +587,7 @@ func (p *Parser) LeaseFree() bool {
 	return true
 }
 
-// SharedInTree counts, over every store of the process, the new records the publication walk met in two slots of one tree.
+// SharedInTree counts, over every store of the process, the owners beyond the first that trees had for a new record.
 func (p *Parser) SharedInTree() int64 { return counters.shared.Load() }
 
 // DoubleFree counts, over every store of the process, the releases that reached a record already on the free list.

@@ -731,22 +731,11 @@ func TestBalanceDoesNotDoubleCompressNestedRepeatRoot(t *testing.T) {
 					t.Fatalf("fast balance records (%x/%d) != reference (%x/%d)\nFAST:\n%s\nREF:\n%s",
 						fh, fn, rh, rn, fastBuf.String(), refBuf.String())
 				}
-				// Verify no stale heapMark flags remain on new records.
+				// The publication clears the marks of the walk and of the balance step.
 				if incremental {
-					var check func(Handle)
-					check = func(h Handle) {
-						if h == 0 || h&1 != 0 {
-							return
-						}
-						r := fast.rec(h)
-						if r.flags&heapMark != 0 {
-							t.Fatalf("stale heapMark left on handle %d", h)
-						}
-						for _, k := range fast.children(h) {
-							check(k)
-						}
+					if !fast.publishRoot() || marksLeft(fast.core) != 0 {
+						t.Fatalf("%d groups of records are marked after the publication", marksLeft(fast.core))
 					}
-					check(fast.finished)
 				}
 			})
 		}

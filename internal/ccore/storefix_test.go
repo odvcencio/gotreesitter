@@ -1274,8 +1274,8 @@ func TestReleasedTreeHoldsNoPage(t *testing.T) {
 	if !ccore.Ended(a) {
 		t.Fatal("the store did not end")
 	}
-	if pe, sp, rel, walk, taken, fr := ccore.StoreRetained(a); pe+sp+rel+walk+taken+fr != 0 {
-		t.Fatalf("the core of an ended store keeps lists: pending %d spare %d rel %d walk %d taken %d freed %d", pe, sp, rel, walk, taken, fr)
+	if pe, sp, rel, touched, free := ccore.StoreRetained(a); pe+sp+rel+touched+free != 0 {
+		t.Fatalf("the core of an ended store keeps lists: pending %d spare %d rel %d touched %d free %d", pe, sp, rel, touched, free)
 	}
 	// The parser, which stays reachable too, holds no page and no scratch of records.
 	if pg, _ := ccore.ParserRetained(p); pg != 0 {
@@ -1426,7 +1426,7 @@ func poisonCase(t *testing.T, point string, k int, trigger func(p *ccore.Parser,
 	}
 }
 
-// A panic in the middle of a publication walk (the third marked record).
+// A panic in the middle of a publication (the third owner that it counts).
 func TestPoisonedByPanicInPublication(t *testing.T) {
 	poisonCase(t, "publish", 3, func(p *ccore.Parser, base, nt *ccore.Tree, src []byte) {
 		cp := base.Copy()
@@ -1440,16 +1440,11 @@ func TestPoisonedByPanicInPublication(t *testing.T) {
 func TestPoisonedByPanicInSweep(t *testing.T) {
 	poisonCase(t, "sweep-record", 3, func(p *ccore.Parser, base, nt *ccore.Tree, src []byte) {
 		cp := base.Copy()
-		cp.Edit(selfEdit(src, 6))
+		cp.Edit(selfEdit(src, 40))
 		defer cp.Release()
 		defer p.SetStopAfter(0, false)
-		for n := 20; n <= 400; n += 20 { // a parse that stops without a tree sweeps what it allocated; the panic ends the loop
-			p.SetStopAfter(n, false)
-			p.ParseWith(src, cp)
-			if ccore.Poisoned(base) {
-				break
-			}
-		}
+		p.SetStopAfter(13, false) // a parse that stops without a tree sweeps what it allocated: here three records
+		p.ParseWith(src, cp)
 	})
 }
 

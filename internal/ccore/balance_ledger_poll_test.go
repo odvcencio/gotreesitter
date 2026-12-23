@@ -42,7 +42,7 @@ func blpUnaryChainHandles(p *Parser, n int) (Handle, []Handle) {
 // walk. The walk must stop at its 100th internal node on a ledger refusal
 // without ever invoking the public progress callback (which is installed
 // here and would be invoked by the general path's checkProgress if the walk
-// ran to completion), restoring p.scratch/p.seen and clearing heapMark.
+// ran to completion), restoring p.scratch and clearing its marks.
 // The refusal is identified by its poll site, not by its count, so this
 // test cannot pass if the bitset discovery walk (findMultiBitsInto) polls
 // instead.
@@ -56,19 +56,10 @@ func TestBalanceNonLoggingWalkLedgerPollStopsWithoutProgress(t *testing.T) {
 		progressCalls++
 		return false
 	})
-	root, handles := blpUnaryChainHandles(p, 150)
+	root, _ := blpUnaryChainHandles(p, 150)
 	// Pre-size p.scratch so the walk stack cannot grow before the walk's own
-	// poll. p.seen is deliberately pre-sized far below the 100 entries the
-	// walk records before refusing, so it must grow during the walk: its
-	// growth reservations total well under two kilobytes, far below
-	// LedgerGranularity of unpolled pending bytes, so they cannot poll (and
-	// the polls == 1 assertion below catches it if one ever does). Growing
-	// p.seen makes the deferred restore in findMultiWalkInto observable:
-	// that defer sets p.scratch, p.seen = stack[:0], seen[:0], so after the
-	// refusal p.seen must be empty but hold the grown backing array.
-	p.seen = make([]Handle, 0, 1)
+	// poll.
 	p.scratch = make([]Handle, 0, 256)
-	seenCap := cap(p.seen)
 	polls := 0
 	var pollSites []string
 	p.led.SetPoll(func(int64, bool) bool {
@@ -93,19 +84,11 @@ func TestBalanceNonLoggingWalkLedgerPollStopsWithoutProgress(t *testing.T) {
 	if pollSites[0] != "findMultiWalkInto" {
 		t.Fatalf("refused ledger poll site = %q, want %q; poll sites = %v", pollSites[0], "findMultiWalkInto", pollSites)
 	}
-	if len(p.seen) != 0 {
-		t.Fatalf("len(p.seen) = %d, want 0 (the deferred seen[:0] restore in findMultiWalkInto)", len(p.seen))
-	}
 	if len(p.scratch) != 0 {
 		t.Fatalf("len(p.scratch) = %d, want 0 (the deferred stack[:0] restore in findMultiWalkInto)", len(p.scratch))
 	}
-	if cap(p.seen) <= seenCap {
-		t.Fatalf("cap(p.seen) = %d, want > %d: the walk must have grown p.seen and the deferred restore must keep the grown array", cap(p.seen), seenCap)
-	}
-	for _, h := range handles {
-		if h&1 == 0 && p.rec(h).flags&heapMark != 0 {
-			t.Fatalf("heapMark left on handle %d after the refused walk", h)
-		}
+	if n := marksLeft(p.core); n != 0 {
+		t.Fatalf("%d groups of records are marked after the refused walk", n)
 	}
 }
 
