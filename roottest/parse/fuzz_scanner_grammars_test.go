@@ -1,6 +1,7 @@
 package parse_test
 
 import (
+	"errors"
 	"os"
 	"runtime"
 	"strings"
@@ -176,6 +177,13 @@ func scannerFuzzSeeds() [][]byte {
 	}
 }
 
+// scannerFuzzPanicked reports whether err is the error that the engine makes of a
+// panic in the scanner or in the core. A caller of Parse sees no panic then, only
+// this error and no tree.
+func scannerFuzzPanicked(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "parse panic: ")
+}
+
 // fuzzScannerGrammar fuzzes name's Parse path: no panic, the parse
 // terminates (bounded by scannerFuzzTimeoutMicros /
 // scannerFuzzMemoryBudgetBytes), and allocations stay under
@@ -249,13 +257,15 @@ func fuzzScannerGrammar(f *testing.F, name string) {
 			if tree != nil {
 				tree.Release()
 			}
-			// A non-nil error or a partial (early-stopped) tree is expected and
-			// fine for malformed input -- ParseStopReason, not err, is how the
+			// A partial (early-stopped) tree or an error about a limit is expected
+			// and fine for malformed input -- ParseStopReason, not err, is how the
 			// parser reports a timeout/budget stop; err staying nil for a
 			// partial tree is documented behavior (see README.md "Strict
 			// parsing and partial trees"). Only panics, non-termination, and
 			// runaway allocation are findings here.
-			_ = err
+			if scannerFuzzPanicked(err) {
+				t.Fatalf("%s: fuzz input (%d bytes): %v", name, len(src), err)
+			}
 
 			if after.TotalAlloc < before.TotalAlloc {
 				return 0, elapsed // wrapped counter (effectively never, but stay defensive)
@@ -325,4 +335,28 @@ func fuzzScannerGrammar(f *testing.F, name string) {
 		}
 		t.Fatalf("%s: parsing %d bytes allocated a minimum of %d bytes across %d samples, exceeding the %d byte budget and not in scannerFuzzAllocationKnownExceptions -- this is a new finding", name, len(src), minDelta, allocMinSamples, scannerFuzzAllocationBudgetBytes)
 	})
+}
+
+// panickingScanner is a scanner with a bug.
+type panickingScanner struct{ gotreesitter.ExternalScanner }
+
+func (panickingScanner) Scan(any, *gotreesitter.ExternalLexer, []bool) bool {
+	panic("index out of range")
+}
+
+// TestScannerFuzzReportsAPanic checks what the fuzz targets take for a finding. The
+// engine turns the panic of a scanner into an error of Parse.
+func TestScannerFuzzReportsAPanic(t *testing.T) {
+	lang := *grammars.PythonLanguage()
+	lang.ExternalScanner = panickingScanner{lang.ExternalScanner}
+	_, err := gotreesitter.NewParser(&lang).Parse([]byte("if x:\n  y\n"))
+	if err == nil || !scannerFuzzPanicked(err) {
+		t.Errorf("a scanner that panics: error %v, want one that the fuzz targets report", err)
+	}
+
+	for _, err := range []error{nil, errors.New("gotreesitter: core parse stopped: external scanner checkpoint incomplete")} {
+		if scannerFuzzPanicked(err) {
+			t.Errorf("error %v counts as a panic", err)
+		}
+	}
 }
