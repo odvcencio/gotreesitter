@@ -244,11 +244,12 @@ func sortedSet(lines []string) []string {
 	return out
 }
 
-// QuoteName quotes a symbol name for a record. The committed digests spell a
-// question mark as a grammar file does, as \?.
-func QuoteName(name string) string {
-	return strconv.Quote(strings.ReplaceAll(name, "?", `\?`))
-}
+// fileName is the spelling of a symbol name in a grammar file and in the
+// committed digests: a question mark is \?.
+func fileName(name string) string { return strings.ReplaceAll(name, "?", `\?`) }
+
+// QuoteName quotes a symbol name for a record.
+func QuoteName(name string) string { return strconv.Quote(fileName(name)) }
 
 func preparedRecords(lang *gts.Language) []string {
 	var syms, aliases, fieldMaps []string
