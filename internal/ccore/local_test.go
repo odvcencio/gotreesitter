@@ -408,3 +408,21 @@ func listDepth(p *Parser, tree *Tree) (depth uint32) {
 	walk(tree.Root(), 0)
 	return depth
 }
+
+func TestEndSeveralClampsAtMaxSourceLength(t *testing.T) {
+	p := &Parser{}
+	p.notes = noteTaker{
+		on:      true,
+		several: true,
+		broken:  true,
+		since:   placeAt(1<<31 - 10),
+	}
+	p.endSeveral(1<<31 - 1)
+	spans := p.notes.now[unsurePlaces]
+	if len(spans) != 1 || spans[0].from != placeAt(1<<31-10) || spans[0].to != lastPlace {
+		t.Fatalf("endSeveral at max source length recorded %v, want [{%d %d}]", spans, placeAt(1<<31-10), lastPlace)
+	}
+	if p.notes.several || p.notes.broken {
+		t.Fatalf("endSeveral left several=%t broken=%t", p.notes.several, p.notes.broken)
+	}
+}

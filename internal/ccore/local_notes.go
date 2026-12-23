@@ -240,10 +240,15 @@ func (p *Parser) noteSeveral(at uint32, tok Handle) {
 // how the parser came to a node without an error.
 func (p *Parser) endSeveral(at uint32) {
 	t := &p.notes
+	to := placeAt(t.reach)
 	if t.broken {
-		t.reach = at + 1
+		if at >= 1<<31-1 {
+			to = lastPlace
+		} else {
+			to = placeAt(at + 1)
+		}
 	}
-	p.note(unsurePlaces, t.since, placeAt(t.reach))
+	p.note(unsurePlaces, t.since, to)
 	t.several, t.broken = false, false
 }
 
