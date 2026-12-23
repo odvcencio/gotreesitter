@@ -11,7 +11,6 @@ import (
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
-	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 )
 
 func parseTestTree(t *testing.T, source string) (*gotreesitter.Tree, *gotreesitter.Language) {
@@ -89,11 +88,6 @@ func TestBuildJSONParseResultHandlesEmptyTree(t *testing.T) {
 }
 
 func TestRuntimeBoundaryNilInputsStaySafe(t *testing.T) {
-	loaded := newRuntimeLanguage("json", nil)
-	if loaded.language != nil || loaded.tokenSourceFactory != nil {
-		t.Fatalf("nil runtime language = %+v, want no language or token-source factory", loaded)
-	}
-
 	if start16, end16 := spans16(nil, 7, 19); start16 != 7 || end16 != 19 {
 		t.Fatalf("nil-tree UTF-16 fallback = (%d, %d), want (7, 19)", start16, end16)
 	}
@@ -198,91 +192,18 @@ func TestExecuteQueryJSONCapsWorkAndReportsTruncation(t *testing.T) {
 	}
 }
 
-func TestRuntimeLanguageUsesRegisteredTokenSourceFactory(t *testing.T) {
-	entry := grammars.DetectLanguageByName("c")
-	if entry == nil {
-		t.Skip("C is not included in this grammar subset")
-	}
-	lang := entry.Language()
-	loaded := newRuntimeLanguage("c", lang)
-	if loaded.tokenSourceFactory == nil {
-		t.Fatal("C runtime language did not retain its registered token-source factory")
-	}
-
-	factory := loaded.tokenSourceFactory
-	calls := 0
-	loaded.tokenSourceFactory = func(source []byte) gotreesitter.TokenSource {
-		calls++
-		return factory(source)
-	}
-
-	tree, err := loaded.parseUTF16(`char *s = "gotreesitter";`)
-	if err != nil {
-		t.Fatalf("parse through registered token source: %v", err)
-	}
-	tree.Release()
-	if calls != 1 {
-		t.Fatalf("parse token-source factory calls = %d, want 1", calls)
-	}
-
-	highlighter, err := loaded.newHighlighter(`(string_literal) @string`)
-	if err != nil {
-		t.Fatalf("create highlighter through registered token source: %v", err)
-	}
-	if ranges := highlighter.Highlight([]byte(`char *s = "gotreesitter";`)); len(ranges) == 0 {
-		t.Fatal("highlighter returned no string captures")
-	}
-	if calls != 2 {
-		t.Fatalf("parse and highlight token-source factory calls = %d, want 2", calls)
-	}
-
-	uncertified := newRuntimeLanguage("out-of-tree-c", lang)
-	if uncertified.tokenSourceFactory != nil {
-		t.Fatal("unknown language name inherited a registry token-source factory")
-	}
-}
-
-// The bridge parses a registry language with its registered token-source
-// factory, fresh and then incrementally over UTF-16, and the incremental tree
-// must equal a fresh parse of the edited source on whichever route serves it.
-//
-// On the default route the language's certificate decides. When it lists the
-// table-v1 scan provider (C's does), the certified core serves both parses: it
-// lexes with the grammar's own tables, so the factory is called once per parse
-// and its source is never read. The core runs no fresh-result check of the
-// existing engine; its incremental result equals a fresh parse by
-// certification, and it reparses fresh any incremental result that has an
-// error. Without the grant the existing engine serves both parses.
-// However, every tree from a UTF-16 entry point is marked
-// InputEncodingUTF16, and the core declines incremental service for such
-// old trees (old_encoding fallback), so the edited parse below is served
-// fresh today. The test pins that exact route; a follow-up core change
+// The bridge parses fresh and then incrementally over UTF-16, and the incremental
+// tree must equal a fresh parse of the edited source. Every tree from a UTF-16
+// entry point is marked InputEncodingUTF16, and the core declines incremental
+// service for such old trees (old_encoding fallback), so the edited parse below is
+// served fresh today. The test pins that exact route; a follow-up core change
 // serving UTF-16 old trees incrementally must flip it to incremental.
-//
-// On the existing engine (the core route switched off), a span-changing edit
-// needs a fresh-result check, and that check must build its source with the
-// registered factory from the edited source: the factory is called a third
-// time.
-func TestRuntimeLanguageIncrementalUTF16UsesRegisteredTokenSourceFactory(t *testing.T) {
+func TestRuntimeLanguageIncrementalUTF16MatchesFresh(t *testing.T) {
 	entry := grammars.DetectLanguageByName("c")
 	if entry == nil {
 		t.Skip("C is not included in this grammar subset")
 	}
-	sum, _ := entry.Language().GrammarBlobSHA256()
-	cert, certifiedBlob := certified.Blobs[sum]
-	if !certifiedBlob || !cert.HasProvider("table-v1") {
-		t.Fatalf("C blob %x is not table-v1 certified", sum)
-	}
-	loaded := newRuntimeLanguage("c", entry.Language())
-	if loaded.tokenSourceFactory == nil {
-		t.Fatal("C runtime language did not retain its registered token-source factory")
-	}
-	factory := loaded.tokenSourceFactory
-	var factorySources []string
-	loaded.tokenSourceFactory = func(source []byte) gotreesitter.TokenSource {
-		factorySources = append(factorySources, string(source))
-		return factory(source)
-	}
+	loaded := runtimeLanguage{language: entry.Language()}
 	newParser := func() *gotreesitter.Parser {
 		return gotreesitter.NewParser(loaded.language)
 	}
@@ -317,10 +238,6 @@ func TestRuntimeLanguageIncrementalUTF16UsesRegisteredTokenSourceFactory(t *test
 	fallbacksAfter := bind.IncrFallbacks()
 	if newTree.RootNode() == nil || newTree.RootNode().HasError() {
 		t.Fatalf("incremental parse returned invalid tree: %v", newTree.RootNode())
-	}
-	wantSources := []string{"char *s = \"gotreesitter\";\nint alpha = 1;\nint beta = 2;\nchar *t = \"untouched\";\n", "char *s = \"treesitter\";\nint alpha = 1;\nint beta = 2;\nchar *t = \"untouched\";\n"}
-	if !reflect.DeepEqual(factorySources, wantSources) {
-		t.Fatalf("factory sources = %q, want %q", factorySources, wantSources)
 	}
 	// The initial parse must increase the fresh total alone. The edited
 	// parse is served fresh alone today: the core declines UTF-16 old
@@ -366,7 +283,6 @@ func TestRuntimeLanguageIncrementalUTF16UsesRegisteredTokenSourceFactory(t *test
 	if gotTruncated || wantTruncated || !reflect.DeepEqual(gotJSON, wantJSON) {
 		t.Fatalf("incremental UTF-16 tree differs from fresh: got=%+v want=%+v", gotJSON, wantJSON)
 	}
-	t.Logf("factory calls=%d; incremental UTF-16 tree equals fresh; core incr fallbacks=%v", len(factorySources), bind.IncrFallbacks())
 }
 
 // bridgeCoreCounts returns the numbers of requests the certified core
@@ -454,7 +370,7 @@ func TestBridgeIncrementalCounterVerdict(t *testing.T) {
 // the parser argument) into an error carrying the exact stop reason, instead
 // of publishing the partial tree. Valid source and ordinary recoverable
 // syntax errors (a completed parse whose root has an ERROR node) still
-// return their trees, on both the DFA and token-source-factory routes.
+// return their trees.
 func TestBridgeRejectsStoppedTree(t *testing.T) {
 	source := "package p\nvar x = 1\n"
 
@@ -462,10 +378,7 @@ func TestBridgeRejectsStoppedTree(t *testing.T) {
 	if entry == nil {
 		t.Skip("Go is not included in this grammar subset")
 	}
-	loaded := newRuntimeLanguage("go", entry.Language())
-	if loaded.tokenSourceFactory != nil {
-		t.Fatal("Go runtime language unexpectedly has a token-source factory")
-	}
+	loaded := runtimeLanguage{language: entry.Language()}
 
 	stoppedParser := gotreesitter.NewParser(loaded.language)
 	stoppedParser.SetParseWorkLimits(gotreesitter.ParseWorkLimits{IterationLimit: 1})
@@ -482,29 +395,6 @@ func TestBridgeRejectsStoppedTree(t *testing.T) {
 	}
 	if tree != nil {
 		t.Fatal("stopped DFA parse returned a published tree, want nil")
-	}
-
-	// Token-source-factory route: C registers a factory, and the same
-	// injected iteration limit must be rejected there too.
-	cEntry := grammars.DetectLanguageByName("c")
-	if cEntry != nil {
-		cLoaded := newRuntimeLanguage("c", cEntry.Language())
-		if cLoaded.tokenSourceFactory == nil {
-			t.Fatal("C runtime language did not retain its token-source factory")
-		}
-		cParser := gotreesitter.NewParser(cLoaded.language)
-		cParser.SetParseWorkLimits(gotreesitter.ParseWorkLimits{IterationLimit: 1})
-		cTree, cErr := cLoaded.parseUTF16Units(cParser, units(`char *s = "gotreesitter";`), nil)
-		if cTree != nil {
-			cTree.Release()
-		}
-		var cStopped *gotreesitter.ParseStoppedEarlyError
-		if !errors.As(cErr, &cStopped) || cStopped.Reason != gotreesitter.ParseStopIterationLimit {
-			t.Fatalf("stopped token-source parse: err=%v, want iteration_limit stop", cErr)
-		}
-		if cTree != nil {
-			t.Fatal("stopped token-source parse returned a published tree, want nil")
-		}
 	}
 
 	// Valid source parses normally.
@@ -532,16 +422,6 @@ func TestBridgeRejectsStoppedTree(t *testing.T) {
 	badTree.Release()
 }
 
-func TestRuntimeLanguageKeepsGoOnDFA(t *testing.T) {
-	entry := grammars.DetectLanguageByName("go")
-	if entry == nil {
-		t.Skip("Go is not included in this grammar subset")
-	}
-	if loaded := newRuntimeLanguage("go", entry.Language()); loaded.tokenSourceFactory != nil {
-		t.Fatal("Go runtime language revived the intentionally disabled token-source factory")
-	}
-}
-
 // TestBridgeAcceptsYAMLAcceptedPrefix proves a completed C-parity parse
 // whose root ends before EOF (accepted_prefix, e.g. ordinary incomplete
 // YAML) is published as a completed error tree, not rejected as a safety
@@ -552,7 +432,7 @@ func TestBridgeAcceptsYAMLAcceptedPrefix(t *testing.T) {
 	if entry == nil {
 		t.Skip("YAML is not included in this grammar subset")
 	}
-	loaded := newRuntimeLanguage("yaml", entry.Language())
+	loaded := runtimeLanguage{language: entry.Language()}
 	tree, err := loaded.parseUTF16Units(nil, units("name: [\n"), nil)
 	if err != nil {
 		t.Fatalf("accepted_prefix parse: err=%v, want a completed tree", err)
@@ -577,7 +457,7 @@ func TestHighlightStrictAcceptedPrefixFallback(t *testing.T) {
 	if entry == nil {
 		t.Skip("YAML is not included in this grammar subset")
 	}
-	loaded := newRuntimeLanguage("yaml", entry.Language())
+	loaded := runtimeLanguage{language: entry.Language()}
 	hl, err := loaded.newHighlighter(`(string_scalar) @string`)
 	if err != nil {
 		t.Fatalf("create YAML highlighter: %v", err)

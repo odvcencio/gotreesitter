@@ -51,7 +51,7 @@ func TestDocumentStopDoesNotAdvanceRevision(t *testing.T) {
 		t.Skip("Go is not included in this grammar subset")
 	}
 	lang := entry.Language()
-	loaded := newRuntimeLanguage("go", lang)
+	loaded := runtimeLanguage{language: lang}
 	oldSource := units("package p\nvar x = 1\n")
 
 	newDocument := func() *runtimeDocument {
@@ -124,7 +124,7 @@ func TestDocumentUpdateAcceptsYAMLAcceptedPrefix(t *testing.T) {
 	if entry == nil {
 		t.Skip("YAML is not included in this grammar subset")
 	}
-	loaded := newRuntimeLanguage("yaml", entry.Language())
+	loaded := runtimeLanguage{language: entry.Language()}
 	document := &runtimeDocument{
 		runtime:  loaded,
 		source:   units("x: 1\n"),
@@ -163,7 +163,7 @@ func TestDocumentStopRestoresPreviousSource(t *testing.T) {
 		t.Skip("Go is not included in this grammar subset")
 	}
 	lang := entry.Language()
-	loaded := newRuntimeLanguage("go", lang)
+	loaded := runtimeLanguage{language: lang}
 
 	oldText := "package p\nvar x = 1\n"
 	newText := oldText

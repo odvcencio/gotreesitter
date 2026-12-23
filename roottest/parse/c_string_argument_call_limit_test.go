@@ -28,61 +28,48 @@ func TestCStringArgumentCallCountBoundary(t *testing.T) {
 		{count: 65536},
 	}
 	for _, tc := range cases {
-		for _, route := range []string{"token_source", "dfa"} {
-			shape := "calls"
-			if tc.functions {
-				shape = "functions"
-			}
-			t.Run(fmt.Sprintf("%d/%s/%s", tc.count, shape, route), func(t *testing.T) {
-				lang := grammars.CLanguage()
-				before := cStringArgumentCalls(tc.count-1, tc.functions)
-				after := cStringArgumentCalls(tc.count, tc.functions)
-				parser := gotreesitter.NewParser(lang)
-				parseFresh := func(source []byte) *gotreesitter.Tree {
-					t.Helper()
-					var tree *gotreesitter.Tree
-					var err error
-					if route == "token_source" {
-						tree, err = parser.ParseWithTokenSource(source, grammars.NewCTokenSourceOrEOF(source, lang))
-					} else {
-						tree, err = parser.Parse(source)
-					}
-					if err != nil {
-						t.Fatal(err)
-					}
-					cRequireCompleteStringCalls(t, tree, source)
-					return tree
-				}
-				oldTree := parseFresh(before)
-				fresh := parseFresh(after)
-				freshDigest, err := benchfixtures.InspectGoTree(fresh.RootNode(), lang)
-				fresh.Release()
-				if err != nil {
-					oldTree.Release()
-					t.Fatalf("fresh tree digest: %v", err)
-				}
-				cEditInsertedCalls(oldTree, before, after)
-				var incremental *gotreesitter.Tree
-				if route == "token_source" {
-					incremental, err = parser.ParseIncrementalWithTokenSource(after, oldTree, grammars.NewCTokenSourceOrEOF(after, lang))
-				} else {
-					incremental, err = parser.ParseIncremental(after, oldTree)
-				}
-				oldTree.Release()
-				if err != nil {
-					t.Fatalf("incremental parse: %v", err)
-				}
-				defer incremental.Release()
-				cRequireCompleteStringCalls(t, incremental, after)
-				incrementalDigest, err := benchfixtures.InspectGoTree(incremental.RootNode(), lang)
-				if err != nil {
-					t.Fatalf("incremental tree digest: %v", err)
-				}
-				if incrementalDigest.SHA256 != freshDigest.SHA256 {
-					t.Fatalf("incremental digest %s differs from fresh %s", incrementalDigest.SHA256, freshDigest.SHA256)
-				}
-			})
+		shape := "calls"
+		if tc.functions {
+			shape = "functions"
 		}
+		t.Run(fmt.Sprintf("%d/%s", tc.count, shape), func(t *testing.T) {
+			lang := grammars.CLanguage()
+			before := cStringArgumentCalls(tc.count-1, tc.functions)
+			after := cStringArgumentCalls(tc.count, tc.functions)
+			parser := gotreesitter.NewParser(lang)
+			parseFresh := func(source []byte) *gotreesitter.Tree {
+				t.Helper()
+				tree, err := parser.Parse(source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cRequireCompleteStringCalls(t, tree, source)
+				return tree
+			}
+			oldTree := parseFresh(before)
+			fresh := parseFresh(after)
+			freshDigest, err := benchfixtures.InspectGoTree(fresh.RootNode(), lang)
+			fresh.Release()
+			if err != nil {
+				oldTree.Release()
+				t.Fatalf("fresh tree digest: %v", err)
+			}
+			cEditInsertedCalls(oldTree, before, after)
+			incremental, err := parser.ParseIncremental(after, oldTree)
+			oldTree.Release()
+			if err != nil {
+				t.Fatalf("incremental parse: %v", err)
+			}
+			defer incremental.Release()
+			cRequireCompleteStringCalls(t, incremental, after)
+			incrementalDigest, err := benchfixtures.InspectGoTree(incremental.RootNode(), lang)
+			if err != nil {
+				t.Fatalf("incremental tree digest: %v", err)
+			}
+			if incrementalDigest.SHA256 != freshDigest.SHA256 {
+				t.Fatalf("incremental digest %s differs from fresh %s", incrementalDigest.SHA256, freshDigest.SHA256)
+			}
+		})
 	}
 }
 

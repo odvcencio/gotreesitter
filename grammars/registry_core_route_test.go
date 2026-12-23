@@ -14,9 +14,7 @@ import (
 )
 
 // registryCoreInputs holds a valid input and an input with a syntax error for
-// each grammar whose registry entry has a token-source factory. A certified
-// grammar with a factory and no inputs here fails the test, so a new factory
-// cannot skip it.
+// each grammar that the test covers.
 var registryCoreInputs = map[string][2]string{
 	"c":       {"#include <stdio.h>\nint main(void) {\n  int x = 1;\n  return x + 2;\n}\n", "void f() { x = ; y = 1 }\n"},
 	"cpp":     {"#include <vector>\nint main() {\n  std::vector<int> v{1, 2};\n  return v.size();\n}\n", "class A { int f( { return 1; } };\n"},
@@ -79,8 +77,8 @@ func registryCoreEdit(src []byte) ([]byte, gotreesitter.InputEdit) {
 	}
 }
 
-// registryCoreRoute is one public way to parse through a registry entry's
-// token-source factory. A fresh route parses src; an incremental route parses
+// registryCoreRoute is one public way to parse with a registry entry. A fresh
+// route parses src; an incremental route parses
 // src after a one-byte edit of an old tree that the same route made. run
 // returns the root of the result (nil for a route that returns no tree) and a
 // function that releases what it made.
@@ -115,9 +113,6 @@ func registryCoreRoutes() []registryCoreRoute {
 		t.Fatalf("%s: no extension detects the entry", e.Name)
 		return ""
 	}
-	factory := func(e *LangEntry, lang *gotreesitter.Language) func([]byte) gotreesitter.TokenSource {
-		return func(b []byte) gotreesitter.TokenSource { return e.TokenSourceFactory(b, lang) }
-	}
 	highlighter := func(t *testing.T, e *LangEntry) *gotreesitter.Highlighter {
 		t.Helper()
 		h, err := e.NewHighlighter()
@@ -132,7 +127,7 @@ func registryCoreRoutes() []registryCoreRoute {
 		if query == "" {
 			query = "(ERROR) @name" // the route is what is checked; every grammar has ERROR
 		}
-		tg, err := gotreesitter.NewTagger(lang, query, gotreesitter.WithTaggerTokenSourceFactory(factory(e, lang)))
+		tg, err := gotreesitter.NewTagger(lang, query)
 		if err != nil {
 			t.Fatalf("NewTagger: %v", err)
 		}
@@ -192,17 +187,17 @@ func registryCoreRoutes() []registryCoreRoute {
 			_, tr := tg.TagIncremental(src, nil)
 			return tree(tr, nil, t, "TagIncremental")
 		}},
-		{name: "Parser.ParseIncrementalWithTokenSource", incr: true, run: func(t *testing.T, e *LangEntry, lang *gotreesitter.Language, src []byte) (*gotreesitter.Node, func()) {
+		{name: "Parser.ParseIncremental", incr: true, run: func(t *testing.T, e *LangEntry, lang *gotreesitter.Language, src []byte) (*gotreesitter.Node, func()) {
 			p := gotreesitter.NewParser(lang)
 			old, edited := editedOld(t, src, func(b []byte) *gotreesitter.Tree {
-				tr, _ := p.ParseWithTokenSource(b, e.TokenSourceFactory(b, lang))
+				tr, _ := p.Parse(b)
 				return tr
 			})
 			defer old.Release()
 			before, _ := registryCoreServed()
-			tr, err := p.ParseIncrementalWithTokenSource(edited, old, e.TokenSourceFactory(edited, lang))
+			tr, err := p.ParseIncremental(edited, old)
 			registryCoreMark(t, before)
-			return tree(tr, err, t, "ParseIncrementalWithTokenSource")
+			return tree(tr, err, t, "ParseIncremental")
 		}},
 		{name: "Highlighter.HighlightIncremental/edit", incr: true, run: func(t *testing.T, e *LangEntry, _ *gotreesitter.Language, src []byte) (*gotreesitter.Node, func()) {
 			h := highlighter(t, e)
@@ -241,47 +236,39 @@ func registryCoreMark(t *testing.T, before int64) {
 	registryCoreIncrServed = after - before
 }
 
-// Every public entry point that parses through a registry entry's token-source
-// factory parses a certified grammar on the core, as Parser.Parse does: the
-// core's serve counter rises by one for the request, no decline is counted, and
-// the tree equals the one Parser.Parse gives for the same bytes. The grammars
-// are those that have a factory and a certificate in the generated list; the
-// test finds them, so a grammar that is certified later is covered without a
-// change here. (Markdown's fenced-code injection is not one of these routes:
-// the highlighter pins every injected parser to the existing engine.)
+// Every public entry point that parses with a registry entry parses a certified
+// grammar on the core, as Parser.Parse does: the core's serve counter rises by
+// one for the request, no decline is counted, and the tree equals the one
+// Parser.Parse gives for the same bytes. (Markdown's fenced-code injection is not
+// one of these routes: the highlighter pins every injected parser to the existing
+// engine.)
 func TestRegistryEntryPointsParseCertifiedGrammarsOnTheCore(t *testing.T) {
-	var covered []string
-	for _, entry := range AllLanguages() {
-		if entry.TokenSourceFactory == nil || entry.Language == nil {
-			continue
+	covered := 0
+	for name, inputs := range registryCoreInputs {
+		e := DetectLanguageByName(name)
+		if e == nil {
+			continue // not in this build
 		}
-		e := entry
+		covered++
 		lang := e.Language()
 		if !registryCoreCertified(lang) {
-			t.Logf("%s: token-source factory, not certified", e.Name)
-			continue
-		}
-		covered = append(covered, e.Name)
-		inputs, ok := registryCoreInputs[e.Name]
-		if !ok {
-			t.Errorf("%s is certified and has a token-source factory: add a valid and an error input to registryCoreInputs", e.Name)
+			t.Errorf("%s is not certified", name)
 			continue
 		}
 		for i, text := range inputs {
 			src := []byte(text)
 			kind := [2]string{"valid", "error"}[i]
-			t.Run(e.Name+"/"+kind, func(t *testing.T) {
+			t.Run(name+"/"+kind, func(t *testing.T) {
 				for _, route := range registryCoreRoutes() {
 					t.Run(route.name, func(t *testing.T) {
-						registryCoreCheck(t, &e, lang, src, kind, route)
+						registryCoreCheck(t, e, lang, src, kind, route)
 					})
 				}
 			})
 		}
 	}
-	t.Logf("certified grammars with a registry token-source factory: %v", covered)
-	if len(covered) == 0 {
-		t.Skip("no certified grammar has a registry token-source factory in this build")
+	if covered == 0 {
+		t.Skip("none of the grammars is in this build")
 	}
 }
 

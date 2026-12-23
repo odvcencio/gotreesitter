@@ -32,6 +32,3 @@ func init() {
 
 func loadEmbeddedLanguage(name string) *gotreesitter.Language  { return grammarruntime.Language(name) }
 func loadPreferredLanguage(name string) *gotreesitter.Language { return grammarruntime.Language(name) }
-func defaultTokenSourceFactory(name string) func([]byte, *gotreesitter.Language) gotreesitter.TokenSource {
-	return grammarruntime.TokenSourceFactory(name)
-}

@@ -89,13 +89,15 @@ func TestDetectLanguageGo(t *testing.T) {
 	if entry.Name != "go" {
 		t.Fatalf("expected language name %q, got %q", "go", entry.Name)
 	}
-	// Go no longer registers a default TokenSourceFactory as of 0.14.0 — the
-	// grammargen-compiled blob ships DFA tables that parse Go on their own,
-	// and the hand-tuned GoTokenSource was calibrated to ts2go's symbol
-	// layout. GoTokenSource remains available via the public API for
-	// callers that carry a ts2go-compiled Go blob.
-	if entry.TokenSourceFactory != nil {
-		t.Fatal("Go now uses the DFA backend by default; no TokenSourceFactory should be registered")
+}
+
+// Every built-in grammar lexes with its own tables. The field is for callers that
+// register an entry with a token source of their own.
+func TestNoBuiltinEntryHasATokenSourceFactory(t *testing.T) {
+	for _, entry := range AllLanguages() {
+		if entry.TokenSourceFactory != nil {
+			t.Errorf("%s has a TokenSourceFactory", entry.Name)
+		}
 	}
 }
 
@@ -203,20 +205,6 @@ func TestAuditParseSupportUsesDFAForGo(t *testing.T) {
 	}
 }
 
-func TestAuditParseSupportIncludesCCustomTokenSource(t *testing.T) {
-	report := parseSupportForLang(t, "c")
-	if report.Backend != ParseBackendTokenSource {
-		t.Fatalf("expected c backend %q, got %q", ParseBackendTokenSource, report.Backend)
-	}
-}
-
-func TestAuditParseSupportIncludesCppCustomTokenSource(t *testing.T) {
-	report := parseSupportForLang(t, "cpp")
-	if report.Backend != ParseBackendTokenSource {
-		t.Fatalf("expected cpp backend %q, got %q", ParseBackendTokenSource, report.Backend)
-	}
-}
-
 // JSON parses through the blob's DFA lexer. Its hand-written token source was
 // deleted after the DFA path matched the locked C parser on every corpus file
 // the token source matched, and on more besides.
@@ -231,37 +219,6 @@ func TestAuditParseSupportJSONUsesDFA(t *testing.T) {
 	}
 	if entry.TokenSourceFactory != nil {
 		t.Fatal("json should not register a token source factory")
-	}
-}
-
-func TestAuditParseSupportIncludesJavaCustomTokenSource(t *testing.T) {
-	report := parseSupportForLang(t, "java")
-	if report.Backend != ParseBackendTokenSource {
-		t.Fatalf("expected java backend %q, got %q", ParseBackendTokenSource, report.Backend)
-	}
-}
-
-// Lua parses via the blob's DFA lexer plus LuaExternalScanner (a line-faithful
-// port of upstream scanner.c), not the hand-tuned LuaTokenSource — the DFA path
-// matches the C oracle where the token source diverged. The public
-// LuaTokenSource remains available to downstream callers, but the registry no
-// longer routes lua through it.
-func TestAuditParseSupportLuaUsesDFAExternalScanner(t *testing.T) {
-	report := parseSupportForLang(t, "lua")
-	if report.Backend != ParseBackendDFA && report.Backend != ParseBackendDFAPartial {
-		t.Fatalf("expected lua backend to use native DFA lexer, got %q", report.Backend)
-	}
-	if entry := lookupByName("lua"); entry == nil {
-		t.Fatal("missing registry entry for lua")
-	} else if entry.TokenSourceFactory != nil {
-		t.Fatal("lua should no longer register a token source factory")
-	}
-}
-
-func TestAuditParseSupportIncludesTomlNativeLexerBackend(t *testing.T) {
-	report := parseSupportForLang(t, "toml")
-	if report.Backend != ParseBackendDFA && report.Backend != ParseBackendDFAPartial {
-		t.Fatalf("expected toml backend to use native lexer, got %q", report.Backend)
 	}
 }
 

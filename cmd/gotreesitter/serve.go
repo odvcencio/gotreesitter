@@ -143,15 +143,7 @@ func (s *serveSession) resolveLang(name, file string) (*serveLang, *serveError) 
 }
 
 func (sl *serveLang) parseRaw(src []byte) (*gotreesitter.Tree, *serveError) {
-	var (
-		tree *gotreesitter.Tree
-		err  error
-	)
-	if sl.entry != nil && sl.entry.TokenSourceFactory != nil {
-		tree, err = sl.parser.ParseWithTokenSource(src, sl.entry.TokenSourceFactory(src, sl.lang))
-	} else {
-		tree, err = sl.parser.Parse(src)
-	}
+	tree, err := sl.parser.Parse(src)
 	if err != nil {
 		return nil, classifyParseError(err)
 	}
@@ -175,15 +167,7 @@ func (sl *serveLang) parse(src []byte) (*gotreesitter.BoundTree, *serveError) {
 }
 
 func (sl *serveLang) parseIncremental(src []byte, oldTree *gotreesitter.Tree) (*gotreesitter.Tree, *serveError) {
-	var (
-		tree *gotreesitter.Tree
-		err  error
-	)
-	if sl.entry != nil && sl.entry.TokenSourceFactory != nil {
-		tree, err = sl.parser.ParseIncrementalWithTokenSource(src, oldTree, sl.entry.TokenSourceFactory(src, sl.lang))
-	} else {
-		tree, err = sl.parser.ParseIncremental(src, oldTree)
-	}
+	tree, err := sl.parser.ParseIncremental(src, oldTree)
 	if err != nil {
 		return nil, classifyParseError(err)
 	}
@@ -223,15 +207,7 @@ func (sl *serveLang) getHighlighter() (*gotreesitter.Highlighter, *serveError) {
 			Message: fmt.Sprintf("%s has no highlight query", sl.name),
 		}
 	}
-	var opts []gotreesitter.HighlighterOption
-	if sl.entry != nil && sl.entry.TokenSourceFactory != nil {
-		f := sl.entry.TokenSourceFactory
-		lang := sl.lang
-		opts = append(opts, gotreesitter.WithTokenSourceFactory(func(src []byte) gotreesitter.TokenSource {
-			return f(src, lang)
-		}))
-	}
-	h, err := gotreesitter.NewHighlighter(sl.lang, sl.highlightQuery, opts...)
+	h, err := gotreesitter.NewHighlighter(sl.lang, sl.highlightQuery)
 	if err != nil {
 		return nil, &serveError{Code: "invalid_query", Message: err.Error()}
 	}
@@ -249,15 +225,7 @@ func (sl *serveLang) getTagger() (*gotreesitter.Tagger, *serveError) {
 			Message: fmt.Sprintf("%s has no tags query", sl.name),
 		}
 	}
-	var opts []gotreesitter.TaggerOption
-	if sl.entry != nil && sl.entry.TokenSourceFactory != nil {
-		f := sl.entry.TokenSourceFactory
-		lang := sl.lang
-		opts = append(opts, gotreesitter.WithTaggerTokenSourceFactory(func(src []byte) gotreesitter.TokenSource {
-			return f(src, lang)
-		}))
-	}
-	tg, err := gotreesitter.NewTagger(sl.lang, sl.tagsQuery, opts...)
+	tg, err := gotreesitter.NewTagger(sl.lang, sl.tagsQuery)
 	if err != nil {
 		return nil, &serveError{Code: "invalid_query", Message: err.Error()}
 	}

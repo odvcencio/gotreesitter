@@ -5678,218 +5678,10 @@ func TestCoreScanTokenSourceThroughEntries(t *testing.T) {
 	}
 }
 
-const coreScanJavaSource = "class A {\n int x = 1;\n void f() { x++; }\n}\n"
-
 func coreScanJavaCounts() (served, scans int64) {
 	_, f := CcoreTestCounters()
 	_, i := CcoreTestIncr()
 	return f + i, CcoreTestProviderScans()
-}
-
-// Java's registered factory, with a test grant for its blob: LangEntry.Parse and
-// the incremental entry points are served by the core, the provider answers the
-// scans, and the tree is the one Parser.Parse gives. The production certificate
-// grants the same provider, and its tree equals the unwrapped Java source's.
-func TestCoreScanJavaRegisteredFactory(t *testing.T) {
-	entry := grammars.DetectLanguageByName("java")
-	if entry == nil || entry.TokenSourceFactory == nil {
-		t.Fatal("java has no registered token source factory")
-	}
-	lang := entry.Language()
-	src := []byte(coreScanJavaSource)
-	edited, edit := ccoreInsert(src, 10, ' ')
-	checked := []string{"ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState"}
-
-	// What the present engine gives for the real Java source, with no core involved.
-	plain := gts.NewParser(lang)
-	raw, err := plain.ParseWithTokenSource(src, mustJavaSource(t, src, lang))
-	if err != nil || raw == nil {
-		t.Fatal(err)
-	}
-	defer raw.Release()
-	rawEdited, err := gts.NewParser(lang).ParseWithTokenSource(edited, mustJavaSource(t, edited, lang))
-	if err != nil || rawEdited == nil {
-		t.Fatal(err)
-	}
-	defer rawEdited.Release()
-
-	t.Run("granted", func(t *testing.T) {
-		defer CcoreTestCertifyProviders(ccoreModesIncr, []string{"table-v1"}, checked...)()
-		want, err := ccoreRouteParser(lang).Parse(src)
-		if err != nil || want == nil {
-			t.Fatal(err)
-		}
-		defer want.Release()
-		CcoreTestReset()
-		tree, err := entry.Parse(src)
-		if err != nil || tree == nil {
-			t.Fatal(err)
-		}
-		defer tree.Release()
-		served, scans := coreScanJavaCounts()
-		if served != 1 || scans == 0 {
-			decl, _ := CcoreTestCounters()
-			t.Fatalf("LangEntry.Parse: core serves %d, provider scans %d, want 1 and more than 0 (declines %v)", served, scans, decl)
-		}
-		if ccoreWalkDigest(tree, lang) != ccoreWalkDigest(want, lang) {
-			t.Fatal("LangEntry.Parse differs from Parser.Parse on the same bytes")
-		}
-
-		// An edit through the token-source entry point.
-		old, err := ccoreRouteParser(lang).Parse(src)
-		if err != nil || old == nil {
-			t.Fatal(err)
-		}
-		defer old.Release()
-		old.Edit(edit)
-		CcoreTestReset()
-		next, err := ccoreRouteParser(lang).ParseIncrementalWithTokenSource(edited, old, entry.TokenSourceFactory(edited, lang))
-		if err != nil || next == nil {
-			t.Fatal(err)
-		}
-		defer next.Release()
-		if served, scans := coreScanJavaCounts(); served != 1 || scans == 0 {
-			t.Fatalf("ParseIncrementalWithTokenSource: core serves %d, provider scans %d", served, scans)
-		}
-		wantEdited, _ := ccoreRouteParser(lang).Parse(edited)
-		defer wantEdited.Release()
-		if ccoreWalkDigest(next, lang) != ccoreWalkDigest(wantEdited, lang) {
-			t.Fatal("incremental tree differs from Parser.Parse on the edited bytes")
-		}
-
-		// The same through the highlighter.
-		h, err := entry.NewHighlighter()
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, first := h.HighlightIncremental(src, nil)
-		defer first.Release()
-		first.Edit(edit)
-		CcoreTestReset()
-		_, second := h.HighlightIncremental(edited, first)
-		defer second.Release()
-		if served, scans := coreScanJavaCounts(); served != 1 || scans == 0 {
-			t.Fatalf("highlighter incremental: core serves %d, provider scans %d", served, scans)
-		}
-	})
-
-	// The generated list grants table-v1 to Java's blob, so the registered factory is
-	// served with no test certification. A record without the provider stays on the
-	// present engine: TestCoreScanCAndCppWithoutAGrantAreUnchanged covers that rule.
-	t.Run("production_certificate", func(t *testing.T) {
-		CcoreTestReset()
-		tree, err := entry.Parse(src)
-		if err != nil || tree == nil {
-			t.Fatal(err)
-		}
-		defer tree.Release()
-		if served, scans := coreScanJavaCounts(); served != 1 || scans == 0 {
-			decl, _ := CcoreTestCounters()
-			t.Fatalf("production certificate: core serves %d, provider scans %d, want 1 and more than 0 (declines %v)", served, scans, decl)
-		}
-		if ccoreWalkDigest(tree, lang) != ccoreWalkDigest(raw, lang) {
-			t.Fatal("the production route's tree differs from the unwrapped Java source's")
-		}
-	})
-}
-
-func mustJavaSource(t *testing.T, src []byte, lang *gts.Language) gts.TokenSource {
-	t.Helper()
-	ts, err := grammars.NewJavaTokenSource(src, lang)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ts
-}
-
-// The present engine sees the real Java source behind the wrapper: an
-// end-of-file comment append is verified the same number of times, and gives the
-// same tree, through the registered factory as through the unwrapped source.
-func TestCoreScanJavaWrapperKeepsTheEOFExtraProof(t *testing.T) {
-	lang := ccoreRouteLang(t, "java")
-	source := []byte("class Main {\n int x = 2;\n}\n// ")
-	edited := append(bytes.Clone(source), 'w')
-	run := func(mk func([]byte) gts.TokenSource) (streams int, digest string) {
-		factory := func(b []byte) (gts.TokenSource, error) { streams++; return mk(b), nil }
-		p := gts.NewParser(lang)
-		old, err := p.ParseWithTokenSourceFactory(source, factory)
-		if err != nil || old == nil {
-			t.Fatal(err)
-		}
-		defer old.Release()
-		old.Edit(gts.InputEdit{StartByte: uint32(len(source)), OldEndByte: uint32(len(source)), NewEndByte: uint32(len(edited)),
-			StartPoint: gts.Point{Row: 3, Column: 3}, OldEndPoint: gts.Point{Row: 3, Column: 3}, NewEndPoint: gts.Point{Row: 3, Column: 4}})
-		streams = 0
-		next, err := p.ParseIncrementalWithTokenSourceFactory(edited, old, factory)
-		if err != nil || next == nil {
-			t.Fatal(err)
-		}
-		defer next.Release()
-		return streams, ccoreWalkDigest(next, lang)
-	}
-	wrapped, wd := run(func(b []byte) gts.TokenSource { return grammars.NewJavaTokenSourceOrEOF(b, lang) })
-	rawStreams, rd := run(func(b []byte) gts.TokenSource { return mustJavaSource(t, b, lang) })
-	if wrapped != rawStreams || wd != rd {
-		t.Fatalf("wrapped: %d streams, raw: %d; trees equal %v", wrapped, rawStreams, wd == rd)
-	}
-}
-
-// C and C++ mark their registered token source for the core scan provider, as
-// Java does, and each follows its generated certificate. A record that lists the
-// table-v1 provider has LangEntry.Parse served by the core, with the provider
-// answering its scans and no decline. A record without it keeps LangEntry.Parse
-// on the present engine and counts one provider_not_granted decline. A blob
-// with no record keeps it on the present engine and counts nothing, as
-// Parser.Parse counts nothing for such a blob. On this valid input the tree is
-// the one the unwrapped source gives in every case.
-func TestCoreScanCAndCppFollowTheirProviderGrants(t *testing.T) {
-	for _, name := range []string{"c", "cpp"} {
-		t.Run(name, func(t *testing.T) {
-			entry := grammars.DetectLanguageByName(name)
-			if entry == nil || entry.TokenSourceFactory == nil {
-				t.Fatalf("%s has no registered token source factory", name)
-			}
-			lang := entry.Language()
-			sha, _ := lang.GrammarBlobSHA256()
-			cert, hasCert := certified.Blobs[sha]
-			granted := hasCert && cert.HasProvider("table-v1")
-			src := []byte("#include <stdio.h>\nint main(void) {\n  int x = 1;\n  return x + 2;\n}\n")
-			raw, err := grammars.NewCTokenSource(src, lang)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want, err := gts.NewParser(lang).ParseWithTokenSource(src, raw)
-			if err != nil || want == nil {
-				t.Fatal(err)
-			}
-			defer want.Release()
-			CcoreTestReset()
-			got, err := entry.Parse(src)
-			if err != nil || got == nil {
-				t.Fatal(err)
-			}
-			defer got.Release()
-			served, scans := coreScanJavaCounts()
-			declines, _ := CcoreTestCounters()
-			switch {
-			case granted:
-				if served != 1 || scans == 0 || len(declines) != 0 {
-					t.Fatalf("with the grant: core serves %d, provider scans %d, declines %v, want 1, some and none", served, scans, declines)
-				}
-			case hasCert:
-				if served != 1 || scans != 0 || declines["provider_not_granted"] != 1 {
-					t.Fatalf("without the grant: core serves %d, provider scans %d, declines %v, want 1 stream serve, 0 provider scans, and one provider_not_granted", served, scans, declines)
-				}
-			default:
-				if served != 0 || scans != 0 || len(declines) != 0 {
-					t.Fatalf("without a certificate: core serves %d, provider scans %d, declines %v, want none", served, scans, declines)
-				}
-			}
-			if ccoreWalkDigest(got, lang) != ccoreWalkDigest(want, lang) {
-				t.Fatal("LangEntry.Parse differs from the unwrapped source's tree")
-			}
-		})
-	}
 }
 
 func TestCoreScanTokenSourceIncludedRanges(t *testing.T) {
@@ -7591,7 +7383,7 @@ func TestCcoreNoEditIsolatesStreamAndDFA(t *testing.T) {
 			}
 
 			CcoreTestReset()
-			got, err := p.ParseIncrementalWithTokenSource(src, streamOld, grammars.NewCTokenSourceOrEOF(src, cLang))
+			got, err := p.ParseIncrementalWithTokenSource(src, streamOld, NewCoreScanTokenSource(&scanProbe{}, cLang, src))
 			if err != nil || got == nil {
 				t.Fatalf("provider no-edit after stream: %v", err)
 			}
@@ -7606,7 +7398,7 @@ func TestCcoreNoEditIsolatesStreamAndDFA(t *testing.T) {
 		cLang := ccoreRouteLang(t, "c")
 		src := []byte("int x = 1;\n")
 		p := gts.NewParser(cLang)
-		old, err := p.ParseWithTokenSource(src, grammars.NewCTokenSourceOrEOF(src, cLang))
+		old, err := p.ParseWithTokenSource(src, NewCoreScanTokenSource(&scanProbe{}, cLang, src))
 		if err != nil || old == nil {
 			t.Fatal(err)
 		}

@@ -106,63 +106,13 @@ func tokenSourceWithSentinel(
 	runtime.KeepAlive(ts)
 }
 
-func TestTokenSourceLexerTablesDoNotRetainLanguage(t *testing.T) {
-	cases := []struct {
-		name   string
-		sample string
-		makeTS func([]byte, *gotreesitter.Language) (gotreesitter.TokenSource, error)
-	}{
-		{
-			name:   "c",
-			sample: "int main(void) { return 0; }\n",
-			makeTS: func(src []byte, lang *gotreesitter.Language) (gotreesitter.TokenSource, error) {
-				return NewCTokenSource(src, lang)
-			},
-		},
-		{
-			name:   "cpp",
-			sample: "int main() { return 0; }\n",
-			makeTS: func(src []byte, lang *gotreesitter.Language) (gotreesitter.TokenSource, error) {
-				return NewCTokenSource(src, lang)
-			},
-		},
-		{
-			name:   "java",
-			sample: "class A { int x = 1; }\n",
-			makeTS: func(src []byte, lang *gotreesitter.Language) (gotreesitter.TokenSource, error) {
-				return NewJavaTokenSource(src, lang)
-			},
-		},
-		{
-			name:   "go",
-			sample: "package main\nfunc main() {}\n",
-			makeTS: func(src []byte, lang *gotreesitter.Language) (gotreesitter.TokenSource, error) {
-				return NewGoTokenSource(src, lang)
-			},
-		},
-		{
-			name:   "lua",
-			sample: "local x = 1\n",
-			makeTS: func(src []byte, lang *gotreesitter.Language) (gotreesitter.TokenSource, error) {
-				return NewLuaTokenSource(src, lang)
-			},
-		},
-		{
-			name:   "python",
-			sample: "def f():\n    return 1\n",
-			makeTS: func(src []byte, lang *gotreesitter.Language) (gotreesitter.TokenSource, error) {
-				return NewGenericTokenSource(src, lang)
-			},
-		},
-	}
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			PurgeEmbeddedLanguageCache()
-			done := make(chan struct{})
-			tokenSourceWithSentinel(t, tc.name, tc.sample, tc.makeTS, done)
-			PurgeEmbeddedLanguageCache()
-			waitForFinalizer(t, done, tc.name)
-		})
-	}
+func TestGoTokenSourceDoesNotRetainLanguage(t *testing.T) {
+	PurgeEmbeddedLanguageCache()
+	done := make(chan struct{})
+	tokenSourceWithSentinel(t, "go", "package main\nfunc main() {}\n",
+		func(src []byte, lang *gotreesitter.Language) (gotreesitter.TokenSource, error) {
+			return NewGoTokenSource(src, lang)
+		}, done)
+	PurgeEmbeddedLanguageCache()
+	waitForFinalizer(t, done, "go")
 }

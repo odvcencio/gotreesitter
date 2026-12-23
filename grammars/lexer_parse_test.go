@@ -11,9 +11,7 @@ import (
 type parseTestCase struct {
 	name     string
 	src      []byte
-	factory  func([]byte, *gotreesitter.Language) gotreesitter.TokenSource
 	lang     func() *gotreesitter.Language
-	wantErr  bool
 	minNodes int
 }
 
@@ -34,7 +32,6 @@ int main(void) {
     return 0;
 }
 `),
-			factory:  NewCTokenSourceOrEOF,
 			lang:     CLanguage,
 			minNodes: 2,
 		},
@@ -62,7 +59,6 @@ func main() {
 	fmt.Println(strings.ToUpper(c.String()))
 }
 `),
-			factory:  NewGoTokenSourceOrEOF,
 			lang:     GoLanguage,
 			minNodes: 3,
 		},
@@ -89,7 +85,6 @@ public class Main {
     }
 }
 `),
-			factory:  NewJavaTokenSourceOrEOF,
 			lang:     JavaLanguage,
 			minNodes: 2,
 		},
@@ -113,7 +108,6 @@ public class Main {
 </body>
 </html>
 `),
-			factory:  NewHTMLTokenSourceOrEOF,
 			lang:     HtmlLanguage,
 			minNodes: 1,
 		},
@@ -136,7 +130,6 @@ for i = 1, 10 do
     print(fibonacci(i))
 end
 `),
-			factory:  NewLuaTokenSourceOrEOF,
 			lang:     LuaLanguage,
 			minNodes: 2,
 		},
@@ -154,7 +147,6 @@ tokio = {version = "1.0", features = ["full"]}
 name = "server"
 path = "src/main.rs"
 `),
-			factory:  NewTomlTokenSourceOrEOF,
 			lang:     TomlLanguage,
 			minNodes: 1,
 		},
@@ -169,7 +161,6 @@ definition document {
     permission view = viewer + writer
 }
 `),
-			factory:  NewAuthzedTokenSourceOrEOF,
 			lang:     AuthzedLanguage,
 			minNodes: 2,
 		},
@@ -179,15 +170,7 @@ definition document {
 		t.Run(tc.name, func(t *testing.T) {
 			lang := tc.lang()
 			parser := gotreesitter.NewParser(lang)
-			ts := tc.factory(tc.src, lang)
-
-			tree, err := parser.ParseWithTokenSource(tc.src, ts)
-			if tc.wantErr {
-				if err == nil {
-					t.Fatal("expected parse error, got nil")
-				}
-				return
-			}
+			tree, err := parser.Parse(tc.src)
 			if err != nil {
 				t.Fatalf("parse failed: %v", err)
 			}
@@ -197,9 +180,7 @@ definition document {
 
 			root := tree.RootNode()
 			if root.HasError() {
-				// Custom lexers are approximate — syntax errors in the parse tree
-				// are common and expected. Log for visibility but don't fail.
-				t.Logf("parse has syntax errors (root type=%s, children=%d)", root.Type(lang), root.ChildCount())
+				t.Errorf("parse has syntax errors: %s", root.SExpr(lang))
 			}
 			if root.ChildCount() < tc.minNodes {
 				t.Errorf("expected at least %d child nodes, got %d", tc.minNodes, root.ChildCount())

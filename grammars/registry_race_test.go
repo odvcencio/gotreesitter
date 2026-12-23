@@ -247,53 +247,6 @@ func TestHeldChildEntryNotWrittenByInheritance(t *testing.T) {
 	}
 }
 
-// TestHeldEntryNotWrittenByFactoryFill checks that a held entry is
-// not written when the token-source factory fill in ensureReady runs
-// for it. The language is "c", which has a default token-source
-// factory. Register normally fills that factory when an entry is
-// stored, so this test first stores a copy of the "c" entry with a
-// nil factory; that is the state the fill in ensureReady exists for.
-// The fill must store a replacement entry, leaving the held entry's
-// factory nil.
-func TestHeldEntryNotWrittenByFactoryFill(t *testing.T) {
-	preserveRegistryState(t)
-
-	const name = "c"
-	if defaultTokenSourceFactory(name) == nil {
-		t.Skip("c has no default token-source factory")
-	}
-
-	registryMu.Lock()
-	var held *LangEntry
-	for i := range registry {
-		if registry[i].Name == name {
-			copied := *registry[i]
-			copied.TokenSourceFactory = nil
-			registry[i] = &copied
-			held = &copied
-			break
-		}
-	}
-	extIndex = nil
-	registryMu.Unlock()
-	if held == nil {
-		t.Skip("c not registered")
-	}
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		Register(LangEntry{Name: "zz_factory_fill", Extensions: []string{".zz-factory-fill"}})
-		_ = DetectLanguage("x.zz-factory-fill")
-	}()
-	_ = held.TokenSourceFactory
-	<-done
-
-	if held.TokenSourceFactory != nil {
-		t.Errorf("held c entry TokenSourceFactory was filled in place; want nil on the held entry")
-	}
-}
-
 // TestRegisterDoesNotRepublishUnrelatedEntries checks that Register
 // of a new language does not replace the stored entries of unrelated
 // languages: a lookup after the Register returns the same pointers

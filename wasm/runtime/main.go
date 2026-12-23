@@ -206,7 +206,7 @@ func loadBlob(this js.Value, args []js.Value) interface{} {
 	if langErr != nil {
 		return err("load blob: " + langErr.Error())
 	}
-	loaded := newRuntimeLanguage(name, lang)
+	loaded := runtimeLanguage{language: lang}
 
 	var hl *gotreesitter.Highlighter
 	if queryText != "" {

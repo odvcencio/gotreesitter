@@ -124,6 +124,27 @@ func NewGoTokenSourceOrEOF(src []byte, lang *gotreesitter.Language) gotreesitter
 	return ts
 }
 
+type tokenSourceInitError struct {
+	sourceLen uint32
+}
+
+func (e tokenSourceInitError) Next() gotreesitter.Token {
+	return gotreesitter.Token{
+		StartByte: e.sourceLen,
+		EndByte:   e.sourceLen,
+	}
+}
+
+func (e tokenSourceInitError) SkipToByte(offset uint32) gotreesitter.Token {
+	if offset > e.sourceLen {
+		offset = e.sourceLen
+	}
+	return gotreesitter.Token{
+		StartByte: offset,
+		EndByte:   offset,
+	}
+}
+
 // RebuildTokenSource constructs a fresh Go token source for the given source.
 func (ts *GoTokenSource) RebuildTokenSource(src []byte, lang *gotreesitter.Language) (gotreesitter.TokenSource, error) {
 	if lang == nil {

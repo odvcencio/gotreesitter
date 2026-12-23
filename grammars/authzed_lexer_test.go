@@ -9,36 +9,7 @@ import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
 
-func TestAuthzedTokenSourceRebuildStartsFreshAndPreservesCursor(t *testing.T) {
-	lang := AuthzedLanguage()
-	original, err := NewAuthzedTokenSource([]byte("definition old {}"), lang)
-	if err != nil {
-		t.Fatal(err)
-	}
-	original.Next()
-	var rebuilder gotreesitter.TokenSourceRebuilder = original
-	source := []byte("definition next {}")
-	rebuilt, err := rebuilder.RebuildTokenSource(source, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rebuilt == original {
-		t.Fatal("rebuild must return an independent token stream")
-	}
-	tree, err := gotreesitter.NewParser(lang).ParseWithTokenSource(source, rebuilt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tree.Release()
-	if tree.RootNode().HasError() || tree.RootNode().EndByte() != uint32(len(source)) {
-		t.Fatal("rebuilt stream must parse the complete new definition from its start")
-	}
-	if token := original.Next(); token.StartByte != uint32(len("definition")) {
-		t.Fatalf("rebuild changed the original cursor: next token starts at %d, want the space after definition", token.StartByte)
-	}
-}
-
-func TestAuthzedTokenSourceParsesSpiceDBSchemaBasic(t *testing.T) {
+func TestAuthzedParsesSpiceDBSchemaBasic(t *testing.T) {
 	src := []byte("caveat foo(someParam int) {\n\tsomeParam == 42\n}\n\n" +
 		"definition document {\n" +
 		"\trelation viewer: user | user:*\n" +
@@ -53,32 +24,25 @@ func TestAuthzedTokenSourceParsesSpiceDBSchemaBasic(t *testing.T) {
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
-	ts := &recordingAuthzedTokenSource{
-		base: NewAuthzedTokenSourceOrEOF(src, lang),
-		lang: lang,
-	}
-	tree, err := parser.ParseWithTokenSource(src, ts)
+	tree, err := parser.Parse(src)
 	if err != nil {
-		t.Fatalf("ParseWithTokenSource failed: %v", err)
+		t.Fatalf("Parse failed: %v", err)
 	}
 	defer tree.Release()
 
 	root := tree.RootNode()
 	if got := root.Type(lang); got != "source_file" {
-		t.Logf("tokens: %v", ts.tokens)
 		t.Fatalf("root type = %q, want source_file", got)
 	}
 	if root.HasError() {
-		t.Logf("tokens: %v", ts.tokens)
 		t.Fatal("root has syntax errors")
 	}
 	if got, want := root.EndByte(), uint32(len(src)); got != want {
-		t.Logf("tokens: %v", ts.tokens)
 		t.Fatalf("root end byte = %d, want %d", got, want)
 	}
 }
 
-func TestAuthzedTokenSourceRecoversSingleQuotedCaveatLiteralLikeC(t *testing.T) {
+func TestAuthzedRecoversSingleQuotedCaveatLiteralLikeC(t *testing.T) {
 	src := []byte("definition another {}\n\n" +
 		"caveat somecaveat(somecondition uint, somebool bool, somestring string) {\n" +
 		"  somecondition == 42 && somebool && somestring == 'hello'\n" +
@@ -87,9 +51,9 @@ func TestAuthzedTokenSourceRecoversSingleQuotedCaveatLiteralLikeC(t *testing.T) 
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.ParseWithTokenSource(src, NewAuthzedTokenSourceOrEOF(src, lang))
+	tree, err := parser.Parse(src)
 	if err != nil {
-		t.Fatalf("ParseWithTokenSource failed: %v", err)
+		t.Fatalf("Parse failed: %v", err)
 	}
 	defer tree.Release()
 
@@ -138,7 +102,7 @@ func TestAuthzedTokenSourceRecoversSingleQuotedCaveatLiteralLikeC(t *testing.T) 
 	}
 }
 
-func TestAuthzedTokenSourceRecoversStrayCaveatTailLikeC(t *testing.T) {
+func TestAuthzedRecoversStrayCaveatTailLikeC(t *testing.T) {
 	src := []byte("definition user {}\n\n" +
 		"caveat somecaveat(somecondition int) {\n" +
 		"  somecondition == 42 `\n" +
@@ -146,9 +110,9 @@ func TestAuthzedTokenSourceRecoversStrayCaveatTailLikeC(t *testing.T) {
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.ParseWithTokenSource(src, NewAuthzedTokenSourceOrEOF(src, lang))
+	tree, err := parser.Parse(src)
 	if err != nil {
-		t.Fatalf("ParseWithTokenSource failed: %v", err)
+		t.Fatalf("Parse failed: %v", err)
 	}
 	defer tree.Release()
 
@@ -182,7 +146,7 @@ func TestAuthzedTokenSourceRecoversStrayCaveatTailLikeC(t *testing.T) {
 	}
 }
 
-func TestAuthzedTokenSourceRecoversUnclosedCaveatLikeC(t *testing.T) {
+func TestAuthzedRecoversUnclosedCaveatLikeC(t *testing.T) {
 	src := []byte("definition another {}\n\n" +
 		"caveat somecaveat(somecondition uint, somebool bool) {\n" +
 		"  somemap{\n\n" +
@@ -192,9 +156,9 @@ func TestAuthzedTokenSourceRecoversUnclosedCaveatLikeC(t *testing.T) {
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.ParseWithTokenSource(src, NewAuthzedTokenSourceOrEOF(src, lang))
+	tree, err := parser.Parse(src)
 	if err != nil {
-		t.Fatalf("ParseWithTokenSource failed: %v", err)
+		t.Fatalf("Parse failed: %v", err)
 	}
 	defer tree.Release()
 
@@ -234,7 +198,7 @@ func TestAuthzedTokenSourceRecoversUnclosedCaveatLikeC(t *testing.T) {
 	}
 }
 
-func TestAuthzedTokenSourceRecoversUnsupportedUseDirectiveLikeC(t *testing.T) {
+func TestAuthzedRecoversUnsupportedUseDirectiveLikeC(t *testing.T) {
 	src := []byte("use import\n\n" +
 		"import \"subjects.zed\"\n\n" +
 		"definition resource {\n" +
@@ -244,9 +208,9 @@ func TestAuthzedTokenSourceRecoversUnsupportedUseDirectiveLikeC(t *testing.T) {
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.ParseWithTokenSource(src, NewAuthzedTokenSourceOrEOF(src, lang))
+	tree, err := parser.Parse(src)
 	if err != nil {
-		t.Fatalf("ParseWithTokenSource failed: %v", err)
+		t.Fatalf("Parse failed: %v", err)
 	}
 	defer tree.Release()
 
@@ -278,14 +242,14 @@ func TestAuthzedTokenSourceRecoversUnsupportedUseDirectiveLikeC(t *testing.T) {
 	}
 }
 
-func TestAuthzedTokenSourceRecoversUnsupportedUseAfterDefinitionLikeC(t *testing.T) {
+func TestAuthzedRecoversUnsupportedUseAfterDefinitionLikeC(t *testing.T) {
 	src := []byte("definition resource {}\n\nuse expiration")
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.ParseWithTokenSource(src, NewAuthzedTokenSourceOrEOF(src, lang))
+	tree, err := parser.Parse(src)
 	if err != nil {
-		t.Fatalf("ParseWithTokenSource failed: %v", err)
+		t.Fatalf("Parse failed: %v", err)
 	}
 	defer tree.Release()
 
@@ -323,7 +287,7 @@ func TestAuthzedTokenSourceRecoversUnsupportedUseAfterDefinitionLikeC(t *testing
 	}
 }
 
-func TestAuthzedTokenSourceIncrementalRetryHandlesAssociativityFirstByteToggle(t *testing.T) {
+func TestAuthzedIncrementalRetryHandlesAssociativityFirstByteToggle(t *testing.T) {
 	src := []byte("definition resource {\n" +
 		"    permission union = a + b + c\n" +
 		"    permission exclusion = a - b - c\n" +
@@ -344,8 +308,6 @@ func TestAuthzedTokenSourceIncrementalRetryHandlesAssociativityFirstByteToggle(t
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
-	// The certified core serves Authzed by default and never takes the present
-	// engine's token-source incremental retry path; this test checks that path.
 	freshOriginal := parseAuthzedForTest(t, parser, lang, src)
 	defer freshOriginal.Release()
 	freshEdited := parseAuthzedForTest(t, parser, lang, edited)
@@ -354,18 +316,18 @@ func TestAuthzedTokenSourceIncrementalRetryHandlesAssociativityFirstByteToggle(t
 	oldTree := parseAuthzedForTest(t, parser, lang, src)
 	defer oldTree.Release()
 	oldTree.Edit(edit)
-	incrEdited, _, err := parser.ParseIncrementalWithTokenSourceProfiled(edited, oldTree, NewAuthzedTokenSourceOrEOF(edited, lang))
+	incrEdited, _, err := parser.ParseIncrementalProfiled(edited, oldTree)
 	if err != nil {
-		t.Fatalf("ParseIncrementalWithTokenSourceProfiled edited failed: %v", err)
+		t.Fatalf("ParseIncrementalProfiled edited failed: %v", err)
 	}
 	defer incrEdited.Release()
 	requireCompleteAuthzedTreeForTest(t, incrEdited, edited)
 	assertAuthzedNodeShapeEqual(t, lang, incrEdited.RootNode(), freshEdited.RootNode(), "root")
 
 	incrEdited.Edit(edit)
-	incrOriginal, profile, err := parser.ParseIncrementalWithTokenSourceProfiled(src, incrEdited, NewAuthzedTokenSourceOrEOF(src, lang))
+	incrOriginal, profile, err := parser.ParseIncrementalProfiled(src, incrEdited)
 	if err != nil {
-		t.Fatalf("ParseIncrementalWithTokenSourceProfiled original failed: %v", err)
+		t.Fatalf("ParseIncrementalProfiled original failed: %v", err)
 	}
 	defer incrOriginal.Release()
 	requireCompleteAuthzedTreeForTest(t, incrOriginal, src)
@@ -380,38 +342,23 @@ func TestAuthzedTokenSourceIncrementalRetryHandlesAssociativityFirstByteToggle(t
 	if got, want := incrOriginal.RootNode().SExpr(lang), freshOriginal.RootNode().SExpr(lang); got != want {
 		t.Fatalf("incremental reparse SExpr diverges from fresh parse:\n incr:  %s\n fresh: %s", got, want)
 	}
-	// Prior to the C-faithful error-recovery fix, the incremental dispatch
-	// could not resolve this associativity-sensitive recovery on its own
-	// (toggling the first byte away from and back to the "definition"
-	// keyword invalidates essentially the whole tree) and fell back to a
-	// full re-parse, which set ReuseUnsupportedReason to
-	// "incremental_parse_full_retry". Recovery now succeeds directly inside
-	// the incremental dispatch, so no full retry is triggered:
-	// ReuseUnsupported stays false and the reason is empty. The shape/SExpr
-	// checks above (plus ProfileReuseRejectHasError/ReuseRejectAncestorDirty
-	// accounting showing the dirtied span was correctly NOT reused) are what
-	// actually guard against a stale/incorrect-reuse regression here; this
-	// just pins the (now empty) retry bookkeeping so a regression back to
-	// the old fallback path would be caught too.
-	// Authzed is certified with ErrReuse and the table-v1 scan provider, so
-	// incremental error-tree reparses through ParseIncrementalWithTokenSourceProfiled
-	// now reuse clean subtrees directly on internal/ccore rather than falling
-	// back to ccore_fresh.
+	// Authzed is certified for reuse of trees with errors (ErrReuse), so the reparse
+	// reuses the clean subtrees and does not fall back to a fresh parse.
 	if profile.ReuseUnsupported || profile.ReuseUnsupportedReason != "" || !profile.OldTreeReuseRoute || profile.ReusedSubtrees == 0 {
 		t.Fatalf("incremental reuse status = %+v, want active OldTreeReuseRoute with ReusedSubtrees > 0 and no fallback", profile)
 	}
 }
 
-func TestAuthzedTokenSourceRecoversMalformedPermissionMethodLikeC(t *testing.T) {
+func TestAuthzedRecoversMalformedPermissionMethodLikeC(t *testing.T) {
 	src := []byte("definition resource {\n" +
 		"    permission view = a.foo(bar)\n" +
 		"}")
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.ParseWithTokenSource(src, NewAuthzedTokenSourceOrEOF(src, lang))
+	tree, err := parser.Parse(src)
 	if err != nil {
-		t.Fatalf("ParseWithTokenSource failed: %v", err)
+		t.Fatalf("Parse failed: %v", err)
 	}
 	defer tree.Release()
 
@@ -447,7 +394,7 @@ func TestAuthzedTokenSourceRecoversMalformedPermissionMethodLikeC(t *testing.T) 
 	}
 }
 
-func TestAuthzedTokenSourceRecoversMalformedChainedPermissionMethodLikeC(t *testing.T) {
+func TestAuthzedRecoversMalformedChainedPermissionMethodLikeC(t *testing.T) {
 	src := []byte("definition resource {\n" +
 		"    permission view = parent1.any(member1) + parent2.all(member2)\n" +
 		"    permission chained = parent1.any(member1).all(member2)->member3\n" +
@@ -455,9 +402,9 @@ func TestAuthzedTokenSourceRecoversMalformedChainedPermissionMethodLikeC(t *test
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.ParseWithTokenSource(src, NewAuthzedTokenSourceOrEOF(src, lang))
+	tree, err := parser.Parse(src)
 	if err != nil {
-		t.Fatalf("ParseWithTokenSource failed: %v", err)
+		t.Fatalf("Parse failed: %v", err)
 	}
 	defer tree.Release()
 
@@ -489,7 +436,7 @@ func TestAuthzedTokenSourceRecoversMalformedChainedPermissionMethodLikeC(t *test
 	}
 }
 
-func TestAuthzedTokenSourceRecoversDigitPermissionNamesLikeC(t *testing.T) {
+func TestAuthzedRecoversDigitPermissionNamesLikeC(t *testing.T) {
 	src := []byte("definition resource {\n" +
 		"    permission union = a + b + c\n" +
 		"    permission exclusion = a - b - c\n" +
@@ -500,9 +447,9 @@ func TestAuthzedTokenSourceRecoversDigitPermissionNamesLikeC(t *testing.T) {
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.ParseWithTokenSource(src, NewAuthzedTokenSourceOrEOF(src, lang))
+	tree, err := parser.Parse(src)
 	if err != nil {
-		t.Fatalf("ParseWithTokenSource failed: %v", err)
+		t.Fatalf("Parse failed: %v", err)
 	}
 	defer tree.Release()
 
@@ -534,7 +481,7 @@ func TestAuthzedTokenSourceRecoversDigitPermissionNamesLikeC(t *testing.T) {
 	}
 }
 
-func TestAuthzedTokenSourceRecoversWildcardPermissionNameLikeC(t *testing.T) {
+func TestAuthzedRecoversWildcardPermissionNameLikeC(t *testing.T) {
 	src := []byte("definition org {\n" +
 		"    relation admin: user\n" +
 		"    relation member: user\n\n" +
@@ -547,9 +494,9 @@ func TestAuthzedTokenSourceRecoversWildcardPermissionNameLikeC(t *testing.T) {
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.ParseWithTokenSource(src, NewAuthzedTokenSourceOrEOF(src, lang))
+	tree, err := parser.Parse(src)
 	if err != nil {
-		t.Fatalf("ParseWithTokenSource failed: %v", err)
+		t.Fatalf("Parse failed: %v", err)
 	}
 	defer tree.Release()
 
@@ -575,7 +522,7 @@ func TestAuthzedTokenSourceRecoversWildcardPermissionNameLikeC(t *testing.T) {
 	}
 }
 
-func TestAuthzedTokenSourceRecoversInvalidRelationWildcardLikeC(t *testing.T) {
+func TestAuthzedRecoversInvalidRelationWildcardLikeC(t *testing.T) {
 	src := []byte("definition mydefinition {\n" +
 		"    /**\n" +
 		"     * some doc comment\n" +
@@ -588,9 +535,9 @@ func TestAuthzedTokenSourceRecoversInvalidRelationWildcardLikeC(t *testing.T) {
 
 	lang := AuthzedLanguage()
 	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.ParseWithTokenSource(src, NewAuthzedTokenSourceOrEOF(src, lang))
+	tree, err := parser.Parse(src)
 	if err != nil {
-		t.Fatalf("ParseWithTokenSource failed: %v", err)
+		t.Fatalf("Parse failed: %v", err)
 	}
 	defer tree.Release()
 
@@ -629,71 +576,6 @@ func TestAuthzedTokenSourceRecoversInvalidRelationWildcardLikeC(t *testing.T) {
 	}
 }
 
-type recordingAuthzedTokenSource struct {
-	base   gotreesitter.TokenSource
-	lang   *gotreesitter.Language
-	tokens []string
-}
-
-func (ts *recordingAuthzedTokenSource) Next() gotreesitter.Token {
-	tok := ts.base.Next()
-	name := "<invalid>"
-	if int(tok.Symbol) >= 0 && int(tok.Symbol) < len(ts.lang.SymbolNames) {
-		name = ts.lang.SymbolNames[tok.Symbol]
-	}
-	ts.tokens = append(ts.tokens, fmt.Sprintf("%s@%d:%d", name, tok.StartByte, tok.EndByte))
-	return tok
-}
-
-func (ts *recordingAuthzedTokenSource) SetParserState(state gotreesitter.StateID) {
-	if stateful, ok := ts.base.(interface{ SetParserState(gotreesitter.StateID) }); ok {
-		stateful.SetParserState(state)
-	}
-}
-
-func (ts *recordingAuthzedTokenSource) SetGLRStates(states []gotreesitter.StateID) {
-	if stateful, ok := ts.base.(interface{ SetGLRStates([]gotreesitter.StateID) }); ok {
-		stateful.SetGLRStates(states)
-	}
-}
-
-func TestAuthzedTokenSourceEmitsWildcardType(t *testing.T) {
-	src := []byte("user:*")
-	lang := AuthzedLanguage()
-	ts := NewAuthzedTokenSourceOrEOF(src, lang)
-	tok := ts.Next()
-
-	if got := lang.SymbolNames[tok.Symbol]; got != "wildcard_type" {
-		t.Fatalf("first token symbol = %q, want wildcard_type", got)
-	}
-	if got := tok.Text; got != "user:*" {
-		t.Fatalf("first token text = %q, want user:*", got)
-	}
-	if got, want := tok.EndByte, uint32(len(src)); got != want {
-		t.Fatalf("first token end byte = %d, want %d", got, want)
-	}
-}
-
-func TestAuthzedTokenSourceEmitsBlockComment(t *testing.T) {
-	src := []byte("/**\n * doc\n */")
-	lang := AuthzedLanguage()
-	ts := NewAuthzedTokenSourceOrEOF(src, lang)
-	tok := ts.Next()
-
-	if got := lang.SymbolNames[tok.Symbol]; got != "comment" {
-		t.Fatalf("first token symbol = %q, want comment", got)
-	}
-	if got := tok.Text; got != string(src) {
-		t.Fatalf("first token text = %q, want %q", got, string(src))
-	}
-	if got, want := tok.EndByte, uint32(len(src)); got != want {
-		t.Fatalf("first token end byte = %d, want %d", got, want)
-	}
-	if got, want := tok.EndPoint.Row, uint32(2); got != want {
-		t.Fatalf("first token end row = %d, want %d", got, want)
-	}
-}
-
 func nodeTypeForTest(node *gotreesitter.Node, lang *gotreesitter.Language) string {
 	if node == nil {
 		return "<nil>"
@@ -703,9 +585,9 @@ func nodeTypeForTest(node *gotreesitter.Node, lang *gotreesitter.Language) strin
 
 func parseAuthzedForTest(t *testing.T, parser *gotreesitter.Parser, lang *gotreesitter.Language, src []byte) *gotreesitter.Tree {
 	t.Helper()
-	tree, err := parser.ParseWithTokenSource(src, NewAuthzedTokenSourceOrEOF(src, lang))
+	tree, err := parser.Parse(src)
 	if err != nil {
-		t.Fatalf("ParseWithTokenSource failed: %v", err)
+		t.Fatalf("Parse failed: %v", err)
 	}
 	requireCompleteAuthzedTreeForTest(t, tree, src)
 	return tree

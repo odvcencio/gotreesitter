@@ -179,7 +179,7 @@ func (c *cli) queryBatch(language, blobPath, pattern string) int {
 			return c.fail("document %d: expected a JSON string", document)
 		}
 		in := input{name: fmt.Sprintf("document %d", document), text: []byte(*source), entry: entry, blobLang: lang}
-		tree, err := in.parseWith(parser, lang)
+		tree, err := in.parseWith(parser)
 		if err != nil {
 			return c.parseFailure(in.name, err)
 		}

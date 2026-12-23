@@ -378,12 +378,11 @@ func init() {
 		Language:       %s,
 		GrammarSource:  GrammarSourceTS2GoBlob,
 		HighlightQuery: %sHighlightQuery,
-		TokenSourceFactory: defaultTokenSourceFactory(%q),
 	})
 }
 
 const %sHighlightQuery = %q
-`, entry.Name, extExpr, funcName, nameIdent, entry.Name, nameIdent, highlightQuery)
+`, entry.Name, extExpr, funcName, nameIdent, nameIdent, highlightQuery)
 
 	outFile := filepath.Join(outDir, safeFileBase(entry.Name)+"_register.go")
 	return os.WriteFile(outFile, []byte(code), 0644)

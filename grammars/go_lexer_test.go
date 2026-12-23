@@ -247,3 +247,44 @@ func casgstatus(gp *g, oldval, newval uint32) {
 		t.Fatalf("unexpected parse error: %s", tree.RootNode().SExpr(lang))
 	}
 }
+
+// TestGoTokenSourceTokens checks the whole stream: spans and points go forward and do
+// not overlap, a newline gives a semicolon, the stream ends, and SkipToByte does not
+// return a token that starts before its target.
+func TestGoTokenSourceTokens(t *testing.T) {
+	lang := GoLanguage()
+	src := []byte("package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello\")\n}\n")
+	source := func() *GoTokenSource {
+		ts, err := NewGoTokenSource(src, lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ts
+	}
+	var last gotreesitter.Token
+	count, semicolon := 0, false
+	for ts := source(); ; count++ {
+		tok := ts.Next()
+		if tok.Symbol == 0 {
+			break
+		}
+		if count == 1000 {
+			t.Fatal("no end after 1,000 tokens")
+		}
+		name := lang.SymbolNames[tok.Symbol]
+		semicolon = semicolon || name == ";" || name == "source_file_token1"
+		back := func(a, b gotreesitter.Point) bool { return b.Row < a.Row || b.Row == a.Row && b.Column < a.Column }
+		if tok.StartByte < last.EndByte || tok.EndByte < tok.StartByte || tok.EndByte > uint32(len(src)) ||
+			back(last.EndPoint, tok.StartPoint) || back(tok.StartPoint, tok.EndPoint) {
+			t.Errorf("token %d %q at %d-%d %v-%v follows one at %d-%d %v-%v", count, name, tok.StartByte, tok.EndByte, tok.StartPoint, tok.EndPoint,
+				last.StartByte, last.EndByte, last.StartPoint, last.EndPoint)
+		}
+		if got := source().SkipToByte(tok.StartByte); got.Symbol == 0 || got.StartByte < tok.StartByte {
+			t.Errorf("SkipToByte(%d) gives a token at %d (symbol %d)", tok.StartByte, got.StartByte, got.Symbol)
+		}
+		last = tok
+	}
+	if count == 0 || !semicolon {
+		t.Errorf("%d tokens, a semicolon for a newline: %v", count, semicolon)
+	}
+}

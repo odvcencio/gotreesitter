@@ -28,25 +28,6 @@ func TestIssue667CEnumListsRemainHealthy(t *testing.T) {
 	}
 }
 
-func TestIssue667CEnumTokenSourceRouteRemainsHealthy(t *testing.T) {
-	lang := grammars.CLanguage()
-	for _, test := range issue667CEnumCases() {
-		test := test
-		t.Run(test.name, func(t *testing.T) {
-			source := []byte(test.source)
-			tree, err := gotreesitter.NewParser(lang).ParseWithTokenSource(source, grammars.NewCTokenSourceOrEOF(source, lang))
-			if err != nil {
-				t.Fatalf("ParseWithTokenSource: %v", err)
-			}
-			defer tree.Release()
-			issue667RequireHealthyTree(t, lang, tree, source)
-			if got := issue667Enumerators(tree.RootNode(), lang, source); !reflect.DeepEqual(got, test.enumerators) {
-				t.Fatalf("enumerators = %q, want %q; tree=%s", got, test.enumerators, tree.RootNode().SExpr(lang))
-			}
-		})
-	}
-}
-
 func TestIssue667CEnumIncrementalMatchesFresh(t *testing.T) {
 	lang := grammars.CLanguage()
 	cases := []struct {
@@ -116,35 +97,6 @@ func TestIssue667CEnumIncrementalMatchesFresh(t *testing.T) {
 				t.Fatalf("incremental tree = %s, want fresh tree = %s", got, want)
 			}
 		})
-	}
-}
-
-func TestIssue667CEnumTokenSourceIncrementalMatchesFresh(t *testing.T) {
-	lang := grammars.CLanguage()
-	before := []byte("enum E { A, B };\n")
-	after := []byte("enum E { A, B, C };\n")
-	oldTree, err := gotreesitter.NewParser(lang).ParseWithTokenSource(before, grammars.NewCTokenSourceOrEOF(before, lang))
-	if err != nil {
-		t.Fatalf("base ParseWithTokenSource: %v", err)
-	}
-	defer oldTree.Release()
-	issue667ApplyEdit(t, oldTree, before, after)
-
-	incremental, _, err := gotreesitter.NewParser(lang).ParseIncrementalWithTokenSourceProfiled(after, oldTree, grammars.NewCTokenSourceOrEOF(after, lang))
-	if err != nil {
-		t.Fatalf("ParseIncrementalWithTokenSourceProfiled: %v", err)
-	}
-	defer incremental.Release()
-	issue667RequireHealthyTree(t, lang, incremental, after)
-
-	fresh, err := gotreesitter.NewParser(lang).ParseWithTokenSource(after, grammars.NewCTokenSourceOrEOF(after, lang))
-	if err != nil {
-		t.Fatalf("fresh ParseWithTokenSource: %v", err)
-	}
-	defer fresh.Release()
-	issue667RequireHealthyTree(t, lang, fresh, after)
-	if got, want := incremental.RootNode().SExpr(lang), fresh.RootNode().SExpr(lang); got != want {
-		t.Fatalf("incremental tree = %s, want fresh tree = %s", got, want)
 	}
 }
 

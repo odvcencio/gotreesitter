@@ -14,7 +14,6 @@ import (
 const BlobSHA256 = "b67dcbb69f12fa2437796a0c5ddea3c1c684ef983b5f47a15bd05fe32a2216e7"
 
 func init() {
-	grammarruntime.RegisterJavaSupport()
 	grammarruntime.RegisterBlob("java", grammarblobs.Java)
 }
 

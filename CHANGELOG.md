@@ -14,11 +14,13 @@ versioning.
 - **75 functions `Register<Name>Support` are gone from `grammars/runtime`**, such as `RegisterJsonSupport` and `RegisterZigSupport`. These grammars need only their table, so the functions registered nothing that a parse used. Delete the call; `LoadLanguage` works without it. Grammars with a scanner, such as Python, keep theirs.
 - **13 optional scanner methods are gone from the scanner types in `grammars/runtime`**, such as `SupportsPackedGSSVersionOrder` and `SupportsIncrementalReuseFromErrorTree`. Only the parser engine that `v1.0.0-rc.1` replaced read them, so a scanner of your own can drop them too. [external-scanners.md](docs/external-scanners.md#optional-capability-methods) lists the five that `cmd/scannercert` still reads.
 - `grammars.OutlineTier`, `OutlineCensusRow` and `OutlineCensusResult` are gone. They belonged to a test of this repository.
+- **Seven hand-written lexers are gone**: `New<Name>TokenSource` and `New<Name>TokenSourceOrEOF` for `Authzed`, `C`, `Generic`, `HTML`, `Java`, `Lua` and `Toml`, with their types such as `JavaTokenSource`, and `RegisterAuthzedSupport`, `RegisterCSupport`, `RegisterJavaSupport` and `TokenSourceFactory` in `grammars/runtime`. Call `Parser.Parse` instead of `ParseWithTokenSource` with such a lexer. `LangEntry.Parse` already used the grammar's tables for these languages, so its trees do not change. `NewGoTokenSource` stays, and so does the field `LangEntry.TokenSourceFactory` for entries that you register; it is nil for every built-in language. See [v1-migration.md](docs/v1-migration.md#9-hand-written-lexers-after-v100-rc4).
 - **`QueryCapture.TextOverride` is gone.** Call `capture.Text(source)`: it returns the text that a `#strip!` or `#offset!` directive left, and the text of the node if there is no directive, as before.
 
 ### Performance
 
 - Programs that import `grammars` start with less. They allocate 508 KiB in 1,960 allocations at start instead of 1,155 KiB in 4,125, keep 377 KiB instead of 879 KiB, and are 512 KB smaller. The WASM runtime is 629 KB smaller. Each grammar registered a record of its C lexer that no parse ever read; the records are gone.
+- `LangEntry.Parse` takes less time for a short C, C++, Java or Authzed file: 2.8 µs instead of 4.0 µs for one line of C, and 3.1 µs instead of 6.6 µs for one of Authzed. It made a hand-written lexer for each parse, which the parse did not read. Without these lexers, a stripped program that imports `grammars` is 238 KB smaller, and the WASM runtime is 439 KB smaller.
 - A highlight query after an edit takes 20 to 39% less time (median 27%) and 13 to 41% less memory on the ten files measured. `Highlighter.HighlightTree` takes 18 to 36% less time on the same files (median 23%). A pattern that looks at one node only, such as `(identifier) @variable`, no longer keeps a match state, and the query looks up the position of such a node without a copy. A `Node` takes 64 bytes instead of 80.
 - `InjectionParser.ParseIncremental` needs memory in proportion to the depth of nested injections, and no longer to its square. At a depth of 200 it allocates 0.96 MB instead of 5.1 MB.
 - An edit no longer checks the tables of the grammar again when it finds no pooled parser. Go drops pooled parsers after two garbage collections, so this could hit any keystroke. Such an edit now takes 0.06 ms instead of 0.93 ms in C++, 0.09 instead of 1.22 ms in SQL, 0.08 instead of 0.81 ms in Swift and 0.04 instead of 0.29 ms in TypeScript.
@@ -32,7 +34,7 @@ versioning.
 ### Fixed
 
 - After `Tree.Release`, `Node.Parent` returns nil, as the other methods of a node do. It used to return the old parent.
-- Token-source lexer tables for `c`, `cpp`, `java`, `go`, `lua`, and `generic` are now cached on each `*Language` instead of in process-global `sync.Map`s, so `PurgeEmbeddedLanguageCache()`, `UnloadEmbeddedLanguage()`, size-limit eviction, and idle-TTL eviction release them cleanly instead of leaking ~3.7 MiB (C), ~18.5 MiB (C++), or ~2.2 MiB (Java) per reload cycle.
+- The tables of the hand-written lexers no longer leak when a grammar is purged and loaded again: about 3.7 MiB per cycle for C, 18.5 MiB for C++ and 2.2 MiB for Java. Go's lexer now keeps its tables on the `*Language`, so `PurgeEmbeddedLanguageCache()`, `UnloadEmbeddedLanguage()`, size-limit eviction and idle-TTL eviction release them, and the others are gone.
 
 ## [1.0.0-rc.4] - 2026-12-22
 

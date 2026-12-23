@@ -6,29 +6,13 @@ import (
 	"unicode/utf16"
 
 	"github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/wasm/internal/highlightfallback"
 )
 
 type runtimeLanguage struct {
-	language           *gotreesitter.Language
-	tokenSourceFactory func([]byte) gotreesitter.TokenSource
-	highlighter        *gotreesitter.Highlighter
-	tagger             *gotreesitter.Tagger
-}
-
-func newRuntimeLanguage(name string, lang *gotreesitter.Language) runtimeLanguage {
-	loaded := runtimeLanguage{language: lang}
-	if lang == nil {
-		return loaded
-	}
-	entry := grammars.DetectLanguageByName(name)
-	if entry != nil && entry.TokenSourceFactory != nil {
-		loaded.tokenSourceFactory = func(source []byte) gotreesitter.TokenSource {
-			return entry.TokenSourceFactory(source, lang)
-		}
-	}
-	return loaded
+	language    *gotreesitter.Language
+	highlighter *gotreesitter.Highlighter
+	tagger      *gotreesitter.Tagger
 }
 
 func (l runtimeLanguage) parseUTF16(source string) (*gotreesitter.Tree, error) {
@@ -42,21 +26,10 @@ func (l runtimeLanguage) parseUTF16Units(parser *gotreesitter.Parser, source []u
 	}
 	var tree *gotreesitter.Tree
 	var err error
-	if l.tokenSourceFactory == nil {
-		if oldTree != nil {
-			tree, err = parser.ParseIncrementalUTF16(source, oldTree)
-		} else {
-			tree, err = parser.ParseUTF16(source)
-		}
+	if oldTree != nil {
+		tree, err = parser.ParseIncrementalUTF16(source, oldTree)
 	} else {
-		factory := func(source []byte) (gotreesitter.TokenSource, error) {
-			return l.tokenSourceFactory(source), nil
-		}
-		if oldTree != nil {
-			tree, err = parser.ParseIncrementalUTF16WithTokenSourceFactory(source, oldTree, factory)
-		} else {
-			tree, err = parser.ParseUTF16WithTokenSourceFactory(source, factory)
-		}
+		tree, err = parser.ParseUTF16(source)
 	}
 	return checkParseResult(tree, err, oldTree)
 }
@@ -116,25 +89,11 @@ func highlightStrictWithAcceptedPrefixFallback(hl *gotreesitter.Highlighter, sou
 }
 
 func (l runtimeLanguage) newHighlighter(query string) (*gotreesitter.Highlighter, error) {
-	if l.tokenSourceFactory == nil {
-		return gotreesitter.NewHighlighter(l.language, query)
-	}
-	return gotreesitter.NewHighlighter(
-		l.language,
-		query,
-		gotreesitter.WithTokenSourceFactory(l.tokenSourceFactory),
-	)
+	return gotreesitter.NewHighlighter(l.language, query)
 }
 
 func (l runtimeLanguage) newTagger(query string) (*gotreesitter.Tagger, error) {
-	if l.tokenSourceFactory == nil {
-		return gotreesitter.NewTagger(l.language, query)
-	}
-	return gotreesitter.NewTagger(
-		l.language,
-		query,
-		gotreesitter.WithTaggerTokenSourceFactory(l.tokenSourceFactory),
-	)
+	return gotreesitter.NewTagger(l.language, query)
 }
 
 func toUTF16(source string) []uint16 {

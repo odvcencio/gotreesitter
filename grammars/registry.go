@@ -83,10 +83,10 @@ type LangEntry struct {
 }
 
 // registry holds the stored entries. Each published entry is
-// read-only: updates (Register, highlight inheritance resolution and
-// the token-source factory fill in ensureReady) store a copy's
-// pointer instead of writing through a pointer a reader may hold, so
-// an entry obtained earlier keeps the registration it came from.
+// read-only: updates (Register and highlight inheritance resolution)
+// store a copy's pointer instead of writing through a pointer a reader
+// may hold, so an entry obtained earlier keeps the registration it came
+// from.
 var registry []*LangEntry
 var highlightInheritanceResolved bool
 
@@ -162,15 +162,6 @@ func ensureReady() {
 		resolveHighlightInheritance()
 	}
 	if extIndex == nil {
-		for i := range registry {
-			if registry[i].TokenSourceFactory == nil {
-				if f := defaultTokenSourceFactory(registry[i].Name); f != nil {
-					copied := *registry[i]
-					copied.TokenSourceFactory = f
-					registry[i] = &copied
-				}
-			}
-		}
 		buildExtIndex()
 	}
 }
@@ -223,9 +214,6 @@ func registerEntry(entry LangEntry, aliases []string, replaceAliases bool) {
 	}
 	applyGrammarOwnership(&entry)
 	applyHighlightQueryFile(&entry)
-	if entry.TokenSourceFactory == nil {
-		entry.TokenSourceFactory = defaultTokenSourceFactory(entry.Name)
-	}
 	if entry.Language == nil {
 		// Registered entries must always carry a callable loader so callers
 		// (AuditParseSupport, ParseFilePooled, fence resolution) never panic
