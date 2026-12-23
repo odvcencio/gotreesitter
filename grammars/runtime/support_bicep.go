@@ -10,7 +10,6 @@ var bicepRuntimeOnce sync.Once
 func RegisterBicepSupport() {
 	bicepRuntimeOnce.Do(func() {
 		registerBicepScanner()
-		registerBicepExternalLexStates()
 		RegisterExternalScanner("bicep", BicepExternalScanner{})
 	})
 }

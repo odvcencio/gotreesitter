@@ -10,7 +10,6 @@ var rescriptRuntimeOnce sync.Once
 func RegisterRescriptSupport() {
 	rescriptRuntimeOnce.Do(func() {
 		registerRescriptScanner()
-		registerRescriptExternalLexStates()
 		RegisterExternalScanner("rescript", RescriptExternalScanner{})
 	})
 }

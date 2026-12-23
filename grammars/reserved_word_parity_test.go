@@ -6,10 +6,8 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-// reservedWordParityLanguages are the six languages whose checked-in blob
-// predates cmd/ts2go's ABI 15 reserved-word extraction (extractReservedWords)
-// and now carries its reserved-word table through a
-// runtime/*_reserved_words_gen.go sidecar (cmd/ts2go -reservedwords-only).
+// reservedWordParityLanguages are languages whose parser.c has an ABI 15
+// reserved-word table (ts_reserved_words) that decides about real source text.
 var reservedWordParityLanguages = []string{
 	"javascript",
 	"python",
@@ -66,29 +64,19 @@ func findLangEntry(name string) (LangEntry, bool) {
 	return LangEntry{}, false
 }
 
-// TestReservedWordAttachedForSixLanguages confirms the runtime attach guard
-// (attachRegisteredReservedWords) actually merges the generated sidecar
-// table onto each of the six languages' decoded embedded Language: the data
-// gap this sidecar closes is silent by construction (a language with no
-// reserved words parses exactly like one whose reserved-word table failed
-// the attach guard), so this test is the only signal that the sidecar
-// pipeline (cmd/ts2go -reservedwords-only through
-// grammars/runtime/*_reserved_words_gen.go) reached the embedded language at
-// all.
-func TestReservedWordAttachedForSixLanguages(t *testing.T) {
-	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
+// TestGrammarsHoldTheirReservedWords confirms that the grammar files carry the
+// table: a language without its reserved words parses exactly like one that has
+// none, so nothing else would tell that the table is gone.
+func TestGrammarsHoldTheirReservedWords(t *testing.T) {
 	for _, name := range reservedWordParityLanguages {
-		name := name
 		t.Run(name, func(t *testing.T) {
 			entry, ok := findLangEntry(name)
 			if !ok {
 				t.Fatalf("language %q not registered", name)
 			}
-			UnloadEmbeddedLanguage(entry.Name + ".bin")
-			t.Cleanup(func() { UnloadEmbeddedLanguage(entry.Name + ".bin") })
 			lang := entry.Language()
 			if len(lang.ReservedWords) == 0 || lang.MaxReservedWordSetSize == 0 {
-				t.Fatalf("%s: reserved-word sidecar did not attach (ReservedWords=%d, MaxReservedWordSetSize=%d)",
+				t.Fatalf("%s: no reserved words (ReservedWords=%d, MaxReservedWordSetSize=%d)",
 					name, len(lang.ReservedWords), lang.MaxReservedWordSetSize)
 			}
 		})
@@ -179,7 +167,7 @@ func TestReservedWordAllowedPositionsStillParseClean(t *testing.T) {
 
 // TestReservedWordSixLanguageSmokeSamplesStillParseClean confirms the
 // embedded ParseSmokeSamples entry for each of the six languages still
-// parses with no error node once its reserved-word sidecar is attached.
+// parses with no error node with its reserved words.
 func TestReservedWordSixLanguageSmokeSamplesStillParseClean(t *testing.T) {
 	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
 	for _, name := range reservedWordParityLanguages {

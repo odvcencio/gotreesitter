@@ -10,7 +10,6 @@ var nickelRuntimeOnce sync.Once
 func RegisterNickelSupport() {
 	nickelRuntimeOnce.Do(func() {
 		registerNickelScanner()
-		registerNickelExternalLexStates()
 		RegisterExternalScanner("nickel", NickelExternalScanner{})
 	})
 }

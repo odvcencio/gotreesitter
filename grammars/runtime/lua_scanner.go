@@ -82,19 +82,6 @@ func registerLuaScanner() {
 	})
 }
 
-// luaExternalLexStates mirrors ts_external_scanner_states in the pinned
-// upstream parser.c (tree-sitter-grammars/tree-sitter-lua @ 10fe0054).
-var luaExternalLexStates = [][]bool{
-	0: {false, false, false, false, false, false},
-	1: {true, true, true, true, true, true},
-	2: {true, false, false, false, false, false},
-	3: {true, false, false, true, false, false},
-	4: {true, false, false, false, false, true},
-	5: {true, true, false, false, false, false},
-	6: {true, false, true, false, false, false},
-	7: {true, false, false, false, true, false},
-}
-
 // luaScannerState mirrors the Scanner struct in upstream scanner.c.
 // ending_char is vestigial upstream (only ever written as 0 by reset_state),
 // but it participates in serialization, so it is kept for byte parity.

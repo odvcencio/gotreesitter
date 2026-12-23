@@ -11,7 +11,6 @@ func RegisterMojoSupport() {
 	mojoRuntimeOnce.Do(func() {
 		registerMojoScannerSpec()
 		registerMojoScanMode()
-		registerMojoExternalLexStates()
 		RegisterExternalScanner("mojo", MojoExternalScanner{})
 	})
 }

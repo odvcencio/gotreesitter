@@ -10,7 +10,6 @@ var earthfileRuntimeOnce sync.Once
 func RegisterEarthfileSupport() {
 	earthfileRuntimeOnce.Do(func() {
 		registerEarthfileScanner()
-		registerEarthfileExternalLexStates()
 		RegisterExternalScanner("earthfile", EarthfileExternalScanner{})
 	})
 }

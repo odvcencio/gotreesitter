@@ -10,7 +10,6 @@ var cairoRuntimeOnce sync.Once
 func RegisterCairoSupport() {
 	cairoRuntimeOnce.Do(func() {
 		registerCairoScanner()
-		registerCairoExternalLexStates()
 		RegisterExternalScanner("cairo", CairoExternalScanner{})
 	})
 }

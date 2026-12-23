@@ -5,8 +5,6 @@ package grammarruntime
 import (
 	"slices"
 	"testing"
-
-	"github.com/odvcencio/gotreesitter"
 )
 
 // LoadLanguage must apply the same post-decode repairs as the embedded
@@ -22,113 +20,6 @@ func loadBlobForRepairTest(t *testing.T, name string) []byte {
 		t.Fatalf("BlobByName(%q) returned no data", name)
 	}
 	return blob
-}
-
-func TestLoadLanguageAppliesReservedWordRepair(t *testing.T) {
-	RegisterPhpSupport()
-	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
-
-	cached := Language("php")
-	if len(cached.ReservedWords) == 0 || cached.MaxReservedWordSetSize == 0 {
-		t.Fatalf("cached php has no reserved words (len=%d, max=%d); fixture does not exercise the repair",
-			len(cached.ReservedWords), cached.MaxReservedWordSetSize)
-	}
-
-	lang, err := LoadLanguage("php", loadBlobForRepairTest(t, "php"))
-	if err != nil {
-		t.Fatalf("LoadLanguage(php): %v", err)
-	}
-	if lang.MaxReservedWordSetSize != cached.MaxReservedWordSetSize {
-		t.Fatalf("MaxReservedWordSetSize = %d, want %d (cached php)",
-			lang.MaxReservedWordSetSize, cached.MaxReservedWordSetSize)
-	}
-	if !slices.Equal(lang.ReservedWords, cached.ReservedWords) {
-		t.Fatalf("ReservedWords differ from cached php: got len=%d, want len=%d",
-			len(lang.ReservedWords), len(cached.ReservedWords))
-	}
-
-	// The shipped php blob now carries its own reserved words, so the
-	// comparison above would also pass against a plain decode. A blob that
-	// predates reserved-word extraction (no ReservedWords in the blob, as
-	// the sidecar in php_reserved_words_gen.go exists for) must gain
-	// the registered table through LoadLanguage: decodeLanguageBlobData
-	// attaches it, a plain gotreesitter.LoadLanguage would leave it empty.
-	stripped := &gotreesitter.Language{
-		Name:           "php",
-		SymbolCount:    cached.SymbolCount,
-		TokenCount:     cached.TokenCount,
-		SymbolNames:    append([]string(nil), cached.SymbolNames...),
-		SymbolMetadata: append([]gotreesitter.SymbolMetadata(nil), cached.SymbolMetadata...),
-		LexModes:       append([]gotreesitter.LexMode(nil), cached.LexModes...),
-		// ReservedWords and MaxReservedWordSetSize intentionally left empty.
-	}
-	strippedLang, err := LoadLanguage("php", encodeLanguageBlobForTest(t, stripped))
-	if err != nil {
-		t.Fatalf("LoadLanguage(php stripped blob): %v", err)
-	}
-	if strippedLang.MaxReservedWordSetSize != cached.MaxReservedWordSetSize {
-		t.Fatalf("stripped blob: MaxReservedWordSetSize = %d, want %d (cached php)",
-			strippedLang.MaxReservedWordSetSize, cached.MaxReservedWordSetSize)
-	}
-	if !slices.Equal(strippedLang.ReservedWords, cached.ReservedWords) {
-		t.Fatalf("stripped blob: ReservedWords differ from cached php: got len=%d, want len=%d",
-			len(strippedLang.ReservedWords), len(cached.ReservedWords))
-	}
-}
-
-func TestLoadLanguageAppliesDhallSymbolRepair(t *testing.T) {
-	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
-
-	cached := DhallLanguage()
-	if len(cached.SymbolNames) == 0 {
-		t.Fatal("cached dhall has no symbol names; fixture does not exercise the repair")
-	}
-
-	lang, err := LoadLanguage("dhall", loadBlobForRepairTest(t, "dhall"))
-	if err != nil {
-		t.Fatalf("LoadLanguage(dhall): %v", err)
-	}
-	if !slices.Equal(lang.SymbolNames, cached.SymbolNames) {
-		for i := range cached.SymbolNames {
-			if i >= len(lang.SymbolNames) || lang.SymbolNames[i] != cached.SymbolNames[i] {
-				got := "<missing>"
-				if i < len(lang.SymbolNames) {
-					got = lang.SymbolNames[i]
-				}
-				t.Fatalf("SymbolNames[%d] = %q, want %q (cached dhall)", i, got, cached.SymbolNames[i])
-			}
-		}
-		t.Fatalf("SymbolNames differ from cached dhall: got len=%d, want len=%d",
-			len(lang.SymbolNames), len(cached.SymbolNames))
-	}
-
-	// As with python above, the shipped dhall blob may already carry the
-	// decoded name. A blob still carrying the escaped `\u2192` spelling of
-	// the anonymous arrow must be decoded by LoadLanguage's Dhall repair.
-	escaped := &gotreesitter.Language{
-		Name:        "dhall",
-		SymbolCount: 3,
-		TokenCount:  3,
-		SymbolNames: []string{"end", `\u2192`, "identifier"},
-		SymbolMetadata: []gotreesitter.SymbolMetadata{
-			{Name: "end", Visible: true, Named: true},
-			{Name: `\u2192`, Visible: true, Named: false},
-			{Name: "identifier", Visible: true, Named: true},
-		},
-	}
-	escapedLang, err := LoadLanguage("dhall", encodeLanguageBlobForTest(t, escaped))
-	if err != nil {
-		t.Fatalf("LoadLanguage(dhall escaped blob): %v", err)
-	}
-	if len(escapedLang.SymbolNames) != 3 {
-		t.Fatalf("escaped blob: SymbolNames = %q, want 3 entries", escapedLang.SymbolNames)
-	}
-	if got := escapedLang.SymbolNames[1]; got != "→" {
-		t.Fatalf("escaped blob: SymbolNames[1] = %q, want decoded arrow %q", got, "→")
-	}
-	if len(escapedLang.SymbolMetadata) != 3 || escapedLang.SymbolMetadata[1].Name != "→" {
-		t.Fatalf("escaped blob: SymbolMetadata = %+v, want metadata[1].Name decoded arrow", escapedLang.SymbolMetadata)
-	}
 }
 
 func TestLoadLanguageAppliesJavaScriptSymbolRepair(t *testing.T) {

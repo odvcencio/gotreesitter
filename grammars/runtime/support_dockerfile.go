@@ -10,7 +10,6 @@ var dockerfileRuntimeOnce sync.Once
 func RegisterDockerfileSupport() {
 	dockerfileRuntimeOnce.Do(func() {
 		registerDockerfileScanner()
-		registerDockerfileExternalLexStates()
 		RegisterExternalScanner("dockerfile", DockerfileExternalScanner{})
 	})
 }

@@ -10,7 +10,6 @@ var javascriptRuntimeOnce sync.Once
 func RegisterJavascriptSupport() {
 	javascriptRuntimeOnce.Do(func() {
 		registerJavascriptScanner()
-		registerJavascriptExternalLexStates()
 		RegisterExternalScanner("javascript", JavaScriptExternalScanner{})
 	})
 }

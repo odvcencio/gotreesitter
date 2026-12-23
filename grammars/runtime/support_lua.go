@@ -11,6 +11,5 @@ func RegisterLuaSupport() {
 	luaRuntimeOnce.Do(func() {
 		registerLuaScanner()
 		RegisterExternalScanner("lua", LuaExternalScanner{})
-		RegisterExternalLexStates("lua", luaExternalLexStates)
 	})
 }

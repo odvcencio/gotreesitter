@@ -10,7 +10,6 @@ var purescriptRuntimeOnce sync.Once
 func RegisterPurescriptSupport() {
 	purescriptRuntimeOnce.Do(func() {
 		registerPurescriptScanner()
-		registerPurescriptExternalLexStates()
 		RegisterExternalScanner("purescript", PurescriptExternalScanner{})
 	})
 }

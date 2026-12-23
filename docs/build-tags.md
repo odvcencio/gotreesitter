@@ -89,8 +89,6 @@ fmt.Println(lang.Size())                      // approximate decoded table bytes
 GOTREESITTER_GRAMMAR_CACHE_LIMIT=8       # LRU cap via env
 GOTREESITTER_GRAMMAR_IDLE_TTL=5m         # evict after idle
 GOTREESITTER_GRAMMAR_IDLE_SWEEP=30s      # sweep interval
-GOTREESITTER_GRAMMAR_COMPACT=true        # loader compaction (default)
-GOTREESITTER_GRAMMAR_STRING_INTERN_LIMIT=200000
 ```
 
 ## Parse memory limits

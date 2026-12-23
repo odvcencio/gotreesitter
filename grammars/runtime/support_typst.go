@@ -10,7 +10,6 @@ var typstRuntimeOnce sync.Once
 func RegisterTypstSupport() {
 	typstRuntimeOnce.Do(func() {
 		registerTypstScanner()
-		registerTypstExternalLexStates()
 		RegisterExternalScanner("typst", TypstExternalScanner{})
 	})
 }

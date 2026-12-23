@@ -21,7 +21,5 @@
 1	grammars/runtime/embedded_loader.go|env|GOTREESITTER_GRAMMAR_IDLE_TTL
 1	grammars/runtime/external_scanner_binding.go|env|GOT_DEBUG_EXTERNAL_BINDING
 1	grammars/runtime/grammargen_blob_override.go|env|GOTREESITTER_GRAMMARGEN_BLOB_DIR
-1	grammars/runtime/language_compact.go|env|GOTREESITTER_GRAMMAR_COMPACT
-1	grammars/runtime/language_compact.go|env|GOTREESITTER_GRAMMAR_STRING_INTERN_LIMIT
 1	parser_config.go|env|GOT_PARSE_MEMORY_BUDGET_MB
 1	parser_config.go|env|GOT_PARSE_MEMORY_HARD_CEILING_MB

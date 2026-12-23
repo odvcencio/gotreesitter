@@ -10,7 +10,6 @@ var vhdlRuntimeOnce sync.Once
 func RegisterVhdlSupport() {
 	vhdlRuntimeOnce.Do(func() {
 		registerVhdlScanner()
-		registerVhdlExternalLexStates()
 		RegisterExternalScanner("vhdl", VhdlExternalScanner{})
 	})
 }

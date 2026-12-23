@@ -19,7 +19,6 @@ var caddyRuntimeOnce sync.Once
 func RegisterCaddySupport() {
 	caddyRuntimeOnce.Do(func() {
 		registerCaddyScanner()
-		registerCaddyExternalLexStates()
 		RegisterExternalScanner("caddy", CaddyExternalScanner{})
 	})
 }

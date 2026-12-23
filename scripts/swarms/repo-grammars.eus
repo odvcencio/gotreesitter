@@ -25,7 +25,7 @@ swarm "review_grammars" {
     allowed_tools = ["read_file", "search_text", "find_files"]
     max_model_requests = 12
     initial_task = """
-      Inspect grammars/runtime/javascript_scanner.go, javascript_external_lex_states.go, swift_scanner.go and docs/external-scanners.md for context state not captured in checkpoints or inconsistent symbol indexing. Check whether reuse is actually enabled.
+      Inspect grammars/runtime/javascript_scanner.go, swift_scanner.go and docs/external-scanners.md for context state not captured in checkpoints or inconsistent symbol indexing. Check whether reuse is actually enabled.
       ${rules}
     """
   }

@@ -10,7 +10,6 @@ var ronRuntimeOnce sync.Once
 func RegisterRonSupport() {
 	ronRuntimeOnce.Do(func() {
 		registerRonScanner()
-		registerRonExternalLexStates()
 		RegisterExternalScanner("ron", RonExternalScanner{})
 	})
 }

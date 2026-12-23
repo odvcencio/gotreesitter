@@ -10,7 +10,6 @@ var cppRuntimeOnce sync.Once
 func RegisterCppSupport() {
 	cppRuntimeOnce.Do(func() {
 		registerCppScanner()
-		registerCppExternalLexStates()
 		RegisterExternalScanner("cpp", CppExternalScanner{})
 	})
 }

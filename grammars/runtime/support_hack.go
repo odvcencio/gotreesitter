@@ -10,7 +10,6 @@ var hackRuntimeOnce sync.Once
 func RegisterHackSupport() {
 	hackRuntimeOnce.Do(func() {
 		registerHackScanner()
-		registerHackExternalLexStates()
 		RegisterExternalScanner("hack", HackExternalScanner{})
 	})
 }

@@ -10,7 +10,6 @@ var cmakeRuntimeOnce sync.Once
 func RegisterCmakeSupport() {
 	cmakeRuntimeOnce.Do(func() {
 		registerCmakeScanner()
-		registerCmakeExternalLexStates()
 		RegisterExternalScanner("cmake", CmakeExternalScanner{})
 	})
 }

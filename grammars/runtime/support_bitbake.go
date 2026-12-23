@@ -10,7 +10,6 @@ var bitbakeRuntimeOnce sync.Once
 func RegisterBitbakeSupport() {
 	bitbakeRuntimeOnce.Do(func() {
 		registerBitbakeScanner()
-		registerBitbakeExternalLexStates()
 		RegisterExternalScanner("bitbake", BitbakeExternalScanner{})
 	})
 }

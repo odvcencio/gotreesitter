@@ -10,7 +10,6 @@ var janetRuntimeOnce sync.Once
 func RegisterJanetSupport() {
 	janetRuntimeOnce.Do(func() {
 		registerJanetScanner()
-		registerJanetExternalLexStates()
 		RegisterExternalScanner("janet", JanetExternalScanner{})
 	})
 }

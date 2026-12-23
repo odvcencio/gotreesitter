@@ -20,110 +20,35 @@ func TestLookupExternalScanner(t *testing.T) {
 	}
 }
 
-func TestLookupExternalLexStates(t *testing.T) {
-	// scss, yaml, python, and generated sidecars have registered external lex states.
-	for _, name := range []string{"python", "scss", "yaml", "wgsl", "angular", "jsonnet", "caddy", "cooklang", "kconfig"} {
-		if els := LookupExternalLexStates(name); els == nil {
-			t.Errorf("LookupExternalLexStates(%q) = nil, want non-nil", name)
+// TestGrammarsHoldTheirExternalLexStates checks that the grammar files carry the rows of
+// C's ts_external_scanner_states. A grammar without them still parses, with rows that the
+// parser works out from the action table, so nothing else would tell that they are gone.
+func TestGrammarsHoldTheirExternalLexStates(t *testing.T) {
+	checked := 0
+	for _, entry := range AllLanguages() {
+		lang := entry.Language()
+		if len(lang.ExternalSymbols) == 0 {
+			continue
+		}
+		checked++
+		if len(lang.ExternalLexStates) < 2 {
+			t.Errorf("%s: %d external lex states; want the empty one and at least one more", entry.Name, len(lang.ExternalLexStates))
+			continue
+		}
+		for i, row := range lang.ExternalLexStates {
+			if len(row) != len(lang.ExternalSymbols) {
+				t.Errorf("%s: external lex state %d has %d columns, want %d", entry.Name, i, len(row), len(lang.ExternalSymbols))
+			}
+		}
+		for state, mode := range lang.LexModes {
+			if int(mode.ExternalLexState) >= len(lang.ExternalLexStates) {
+				t.Errorf("%s: parse state %d wants external lex state %d of %d", entry.Name, state, mode.ExternalLexState, len(lang.ExternalLexStates))
+				break
+			}
 		}
 	}
-
-	if els := LookupExternalLexStates("nonexistent_language_xyz"); els != nil {
-		t.Errorf("LookupExternalLexStates(%q) = %v, want nil", "nonexistent_language_xyz", els)
-	}
-}
-
-func TestGeneratedExternalLexStatesAttachToExternalScannerLanguages(t *testing.T) {
-	tests := []struct {
-		name       string
-		load       func() *gotreesitter.Language
-		wantRows   int
-		wantCols   int
-		checkState int
-		checkCols  []int
-	}{
-		{
-			name:       "wgsl",
-			load:       WgslLanguage,
-			wantRows:   2,
-			wantCols:   1,
-			checkState: 1,
-			checkCols:  []int{0},
-		},
-		{
-			name:       "angular",
-			load:       AngularLanguage,
-			wantRows:   14,
-			wantCols:   13,
-			checkState: 1,
-			checkCols:  []int{0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12},
-		},
-		{
-			name:       "jsonnet",
-			load:       JsonnetLanguage,
-			wantRows:   5,
-			wantCols:   3,
-			checkState: 1,
-			checkCols:  []int{0, 1, 2},
-		},
-		{
-			name:       "caddy",
-			load:       CaddyLanguage,
-			wantRows:   3,
-			wantCols:   3,
-			checkState: 1,
-			checkCols:  []int{0, 1, 2},
-		},
-		{
-			name:       "cooklang",
-			load:       CooklangLanguage,
-			wantRows:   2,
-			wantCols:   1,
-			checkState: 1,
-			checkCols:  []int{0},
-		},
-		{
-			name:       "kconfig",
-			load:       KconfigLanguage,
-			wantRows:   2,
-			wantCols:   1,
-			checkState: 1,
-			checkCols:  []int{0},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			registered := LookupExternalLexStates(tt.name)
-			if len(registered) != tt.wantRows {
-				t.Fatalf("registered rows = %d, want %d", len(registered), tt.wantRows)
-			}
-			if got := len(registered[0]); got != tt.wantCols {
-				t.Fatalf("registered columns = %d, want %d", got, tt.wantCols)
-			}
-			for _, col := range tt.checkCols {
-				if !registered[tt.checkState][col] {
-					t.Fatalf("registered[%d][%d] = false, want true; row=%v", tt.checkState, col, registered[tt.checkState])
-				}
-			}
-
-			lang := tt.load()
-			if len(lang.ExternalSymbols) != tt.wantCols {
-				t.Fatalf("ExternalSymbols = %d, want %d", len(lang.ExternalSymbols), tt.wantCols)
-			}
-			if len(lang.ExternalLexStates) != tt.wantRows {
-				t.Fatalf("attached rows = %d, want %d", len(lang.ExternalLexStates), tt.wantRows)
-			}
-			if got := len(lang.ExternalLexStates[0]); got != tt.wantCols {
-				t.Fatalf("attached columns = %d, want %d", got, tt.wantCols)
-			}
-			for state := 0; state < int(lang.StateCount) && state < len(lang.LexModes); state++ {
-				if int(lang.LexModes[state].ExternalLexState) >= len(lang.ExternalLexStates) {
-					t.Fatalf("LexModes[%d].ExternalLexState = %d beyond %d rows",
-						state, lang.LexModes[state].ExternalLexState, len(lang.ExternalLexStates))
-				}
-			}
-		})
+	if checked == 0 {
+		t.Fatal("no grammar has external tokens")
 	}
 }
 
@@ -186,16 +111,8 @@ func TestAdaptScannerForGeneratedLanguagePreservesGeneratedExternalLexStates(t *
 			externalRow,
 		},
 	}
-	registered := LookupExternalLexStates("yaml")
-	if len(registered) == 0 {
-		t.Fatal("yaml registered ExternalLexStates missing")
-	}
-
 	if !AdaptScannerForLanguage("yaml", target) {
 		t.Fatal("AdaptScannerForLanguage(yaml) returned false")
-	}
-	if len(target.ExternalLexStates) == len(registered) {
-		t.Fatalf("len(ExternalLexStates) = registered len %d, want existing generated rows preserved", len(registered))
 	}
 	if len(target.ExternalLexStates) != 2 {
 		t.Fatalf("len(ExternalLexStates) = %d, want existing generated len 2", len(target.ExternalLexStates))

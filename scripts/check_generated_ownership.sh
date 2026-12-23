@@ -24,12 +24,6 @@ expected_owner() {
     grammars/embedded_grammars_gen.go|grammars/registry_builtin_gen.go)
       printf '%s\n' 'cmd/ts2go batch'
       ;;
-    grammars/*_external_lex_states_gen.go)
-      printf '%s\n' 'cmd/ts2go'
-      ;;
-    grammars/runtime/*_reserved_words_gen.go)
-      printf '%s\n' 'cmd/ts2go'
-      ;;
     grammars/runtime/haskell_unicode_tables.go)
       printf '%s\n' 'scripts/gen_haskell_unicode_tables.sh'
       ;;

@@ -102,12 +102,9 @@ type BashExternalScanner struct{}
 type ExternalScanner struct{}
 type GoExternalScanner struct{}
 type Kept struct{}
-type ReservedWordTable struct{}
 func RegisterBashSupport() {}
 func RegisterExternalScanner(name string) {}
 func LookupExternalScanner(name string) int { return 0 }
-func RegisterReservedWords(name string, table ReservedWordTable) {}
-func LookupReservedWords(name string) (ReservedWordTable, bool) { return ReservedWordTable{}, false }
 func DecodeAndCertifyLanguageBlob(name string) error { return nil }
 `)
 	fs := token.NewFileSet()
@@ -119,8 +116,6 @@ func DecodeAndCertifyLanguageBlob(name string) error { return nil }
 	for _, want := range []string{
 		"type ExternalScanner =", "type GoExternalScanner =", "type Kept =",
 		"func RegisterExternalScanner(", "func LookupExternalScanner(",
-		// cmd/ts2go sidecars call these without a package qualifier.
-		"type ReservedWordTable =", "func RegisterReservedWords(", "func LookupReservedWords(",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("compatibility source lacks %q: %s", want, got)

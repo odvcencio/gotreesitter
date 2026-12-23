@@ -10,7 +10,6 @@ var orgRuntimeOnce sync.Once
 func RegisterOrgSupport() {
 	orgRuntimeOnce.Do(func() {
 		registerOrgScanner()
-		registerOrgExternalLexStates()
 		RegisterExternalScanner("org", OrgExternalScanner{})
 	})
 }

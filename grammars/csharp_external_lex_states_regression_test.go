@@ -10,24 +10,10 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-// TestCSharpExternalLexStatesRegression guards the c_sharp ExternalLexStates
-// table. The embedded c_sharp grammar blob preserves LexModes[state].ExternalLexState
-// but ships an EMPTY ExternalLexStates validity table. Without the table, the GLR
-// token source falls back to a union-of-active-stacks external-validity mask, which
-// over-approximates valid external tokens and corrupts the stateful interpolated-
-// string external scanner (the interpolation stack never pops, so pass-1 diverges
-// at an interpolated string and ends no_stacks_alive, driving a ~1000x retry
-// cascade). The sidecar (grammars/runtime/c_sharp_external_lex_states_gen.go)
-// restores the precise table extracted verbatim from tree-sitter-c-sharp
-// src/parser.c (ts_external_scanner_states) at the commit pinned in
-// grammars/languages.lock. Regenerate the sidecar with:
-//
-//	go run ./cmd/ts2go -lexstates-only -only c_sharp \
-//	  -manifest grammars/languages.lock -outdir grammars/runtime \
-//	  -package grammarruntime
-//
-// The precise table also gates the c_sharp C-recovery election, so a missing or
-// stale sidecar silently drops the faithful C error-recovery cost competition.
+// TestCSharpExternalLexStatesRegression pins the c_sharp ExternalLexStates
+// table to ts_external_scanner_states of tree-sitter-c-sharp's src/parser.c at
+// the commit pinned in grammars/languages.lock. With rows that allow too much,
+// the scanner for interpolated strings never closes an interpolation.
 //
 // The 9150f7d56bb4 refresh appended the _lambda_paren_open external, so the
 // table grew from 10 rows by 12 columns to 12 rows by 13 columns.
@@ -58,7 +44,7 @@ func TestCSharpExternalLexStatesRegression(t *testing.T) {
 	}
 
 	if got := len(lang.ExternalLexStates); got != len(want) {
-		t.Fatalf("c_sharp ExternalLexStates rows = %d, want %d (missing sidecar => union-mask fallback corrupts interpolation scanner)", got, len(want))
+		t.Fatalf("c_sharp ExternalLexStates rows = %d, want %d", got, len(want))
 	}
 	for i, wantRow := range want {
 		gotRow := lang.ExternalLexStates[i]

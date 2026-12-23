@@ -363,10 +363,7 @@ When `grammars/languages.lock` gains a new entry:
    `grammars/z_subset_registry_register_<name>.go` with
    `&& !gotreesitter_no_copyleft`. If the grammar is in the Core100 set, embed
    its table in `grammars/blob_source_embedded_core_copyleft.go`.
-   Generated `*_external_lex_states_gen.go` and `*_reserved_words_gen.go` files
-   already register on request via
-   `register<Name><Table>()` called from `Register<Name>Support` rather than
-   from `init`. If the grammar also needs a hand-ported external scanner, give
+   If the grammar also needs a hand-ported external scanner, give
    that scanner file the same `&& !gotreesitter_no_copyleft` build-tag
    treatment as `caddy_scanner.go`, with a matching `_no_copyleft_stub.go`
    companion, and register its spec and scan mode from a function that its

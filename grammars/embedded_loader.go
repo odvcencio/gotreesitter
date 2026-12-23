@@ -11,18 +11,6 @@ import (
 func RegisterExternalScanner(name string, s gotreesitter.ExternalScanner) {
 	grammarruntime.RegisterExternalScanner(name, s)
 }
-func RegisterExternalLexStates(name string, states [][]bool) {
-	grammarruntime.RegisterExternalLexStates(name, states)
-}
-
-type ReservedWordTable = grammarruntime.ReservedWordTable
-
-func RegisterReservedWords(name string, table ReservedWordTable) {
-	grammarruntime.RegisterReservedWords(name, table)
-}
-func LookupReservedWords(name string) (ReservedWordTable, bool) {
-	return grammarruntime.LookupReservedWords(name)
-}
 func LoadLanguage(name string, data []byte) (*gotreesitter.Language, error) {
 	return grammarruntime.LoadLanguage(name, data)
 }
@@ -46,9 +34,6 @@ func EmbeddedLanguageIdleConfig() (ttl time.Duration, sweepInterval time.Duratio
 }
 func LookupExternalScanner(name string) gotreesitter.ExternalScanner {
 	return grammarruntime.LookupExternalScanner(name)
-}
-func LookupExternalLexStates(name string) [][]bool {
-	return grammarruntime.LookupExternalLexStates(name)
 }
 func AdaptScannerForLanguage(name string, targetLang *gotreesitter.Language) bool {
 	return grammarruntime.AdaptScannerForLanguage(name, targetLang)

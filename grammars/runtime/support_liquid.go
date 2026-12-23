@@ -10,7 +10,6 @@ var liquidRuntimeOnce sync.Once
 func RegisterLiquidSupport() {
 	liquidRuntimeOnce.Do(func() {
 		registerLiquidScanner()
-		registerLiquidExternalLexStates()
 		RegisterExternalScanner("liquid", LiquidExternalScanner{})
 	})
 }

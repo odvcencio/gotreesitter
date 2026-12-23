@@ -10,8 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf16"
-	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter"
 )
@@ -23,130 +21,11 @@ var runtimeSupportRegistryMu sync.RWMutex
 // (or by RegisterBuiltinScanners when importing the aggregate grammars package).
 var externalScannerRegistry = map[string]gotreesitter.ExternalScanner{}
 
-// externalLexStatesRegistry maps language names to their external lex states
-// tables, matching C tree-sitter's ts_external_scanner_states. Populated on
-// request by Register<Name>Support.
-var externalLexStatesRegistry = map[string][][]bool{}
-
 // RegisterExternalScanner registers an external scanner for a language name.
 func RegisterExternalScanner(name string, s gotreesitter.ExternalScanner) {
 	runtimeSupportRegistryMu.Lock()
 	externalScannerRegistry[name] = s
 	runtimeSupportRegistryMu.Unlock()
-}
-
-// RegisterExternalLexStates registers the external lex states table for a
-// language, matching C tree-sitter's ts_external_scanner_states.
-func RegisterExternalLexStates(name string, states [][]bool) {
-	runtimeSupportRegistryMu.Lock()
-	externalLexStatesRegistry[name] = states
-	runtimeSupportRegistryMu.Unlock()
-}
-
-// ReservedWordTable holds one language's ABI 15 reserved-word data
-// (ts_reserved_words) plus the provenance AttachLanguageSupport needs to
-// confirm the table still matches the embedded language's decoded symbol
-// table before it writes anything onto that language.
-type ReservedWordTable struct {
-	// MaxSetSize is the reserved-word set stride: C's ts_reserved_words row
-	// width, matching gotreesitter.Language.MaxReservedWordSetSize.
-	MaxSetSize int
-	// Words is the flat reserved-word array, stride MaxSetSize, matching
-	// gotreesitter.Language.ReservedWords layout.
-	Words []gotreesitter.Symbol
-	// SymbolCount is the total ts_symbol_names entry count of the source
-	// parser.c this table was generated against.
-	SymbolCount int
-	// SymbolNames records, for every symbol ID this table references, that
-	// symbol's C ts_symbol_names display name at generation time.
-	SymbolNames map[gotreesitter.Symbol]string
-}
-
-// reservedWordsRegistry maps language names to their ABI 15 reserved-word
-// table. Populated by generated runtime/*_reserved_words_gen.go sidecars
-// (cmd/ts2go -reservedwords-only).
-var reservedWordsRegistry = map[string]ReservedWordTable{}
-
-// RegisterReservedWords registers the ABI 15 reserved-word table for a
-// language name. Called on request by Register<Name>Support.
-func RegisterReservedWords(name string, table ReservedWordTable) {
-	runtimeSupportRegistryMu.Lock()
-	reservedWordsRegistry[name] = table
-	runtimeSupportRegistryMu.Unlock()
-}
-
-// LookupReservedWords returns the registered ABI 15 reserved-word table for
-// the given language name, and whether one is registered.
-func LookupReservedWords(name string) (ReservedWordTable, bool) {
-	runtimeSupportRegistryMu.RLock()
-	table, ok := reservedWordsRegistry[name]
-	runtimeSupportRegistryMu.RUnlock()
-	return table, ok
-}
-
-// attachRegisteredReservedWords attaches the registered ABI 15 reserved-word
-// table for name onto lang, when doing so is provably safe.
-//
-// The blobs for a handful of legacy languages predate cmd/ts2go's
-// reserved-word extraction, so their decoded Language carries no
-// ReservedWords data even though their lex modes reference reserved-word set
-// IDs. This sidecar mechanism supplies that missing data after the fact,
-// generated separately from the pinned blob. A language drops out of this
-// group once its blob is regenerated with a ts2go build that extracts
-// ts_reserved_words directly (see ocaml, retired 2026-09-20): the freshly
-// decoded Language then already carries ReservedWords, so the fail-closed
-// check below skips the sidecar and its file becomes dead weight.
-//
-// Because the sidecar and the blob can drift independently, the attach fails
-// closed: it requires every one of the following before it writes anything
-// onto lang.
-//
-//   - lang carries no reserved-word data yet. A blob that already encodes
-//     ts_reserved_words itself always wins over this sidecar.
-//   - lang's decoded symbol count matches the table's recorded symbol count
-//     exactly, so no symbol ID has shifted since generation.
-//   - lang.SymbolNames[id] equals the table's recorded name for every symbol
-//     ID the table references.
-//   - every lex mode's ReservedWordSetID indexes a row inside the table.
-//
-// Any mismatch skips the attach silently. lang then keeps parsing with no
-// reserved-word promotion, exactly as it did before this sidecar existed.
-func attachRegisteredReservedWords(name string, lang *gotreesitter.Language) bool {
-	if lang == nil {
-		return false
-	}
-	table, ok := LookupReservedWords(name)
-	if !ok {
-		return false
-	}
-	if len(lang.ReservedWords) != 0 || lang.MaxReservedWordSetSize != 0 {
-		return false
-	}
-	if table.MaxSetSize <= 0 || table.MaxSetSize > 65535 || len(table.Words) == 0 || len(table.Words)%table.MaxSetSize != 0 {
-		return false
-	}
-	if table.SymbolCount <= 0 || len(lang.SymbolNames) != table.SymbolCount {
-		return false
-	}
-	for id, wantName := range table.SymbolNames {
-		idx := int(id)
-		if idx < 0 || idx >= len(lang.SymbolNames) {
-			return false
-		}
-		if lang.SymbolNames[idx] != wantName {
-			return false
-		}
-	}
-	numSets := len(table.Words) / table.MaxSetSize
-	for i := range lang.LexModes {
-		setID := int(lang.LexModes[i].ReservedWordSetID)
-		if setID < 0 || setID >= numSets {
-			return false
-		}
-	}
-	lang.ReservedWords = table.Words
-	lang.MaxReservedWordSetSize = uint16(table.MaxSetSize)
-	return true
 }
 
 type embeddedLanguageCacheEntry struct {
@@ -223,20 +102,15 @@ func loadEmbeddedLanguage(blobName string) *gotreesitter.Language {
 	return loadEmbeddedLanguageBase(blobName)
 }
 
-// LoadLanguage deserializes a raw grammar blob and attaches registered
-// gotreesitter/grammars runtime support for name, including external scanners
-// and external lex-state tables. Use this instead of gotreesitter.LoadLanguage
+// LoadLanguage deserializes a raw grammar blob and attaches the external
+// scanner registered for name. Use this instead of gotreesitter.LoadLanguage
 // when loading blobs that came from BlobByName, grammar_subset, or a remote
 // WASM bundle and the caller knows the language name.
 func LoadLanguage(name string, data []byte) (*gotreesitter.Language, error) {
 	// Decode through the same post-decode repairs as the embedded cache
-	// (decodeLanguageBlobData): table compaction, the no-lookahead
-	// lex-mode repair, reserved-word attachment, and the JS/TS, Dart and
-	// Dhall symbol repairs. The name-specific repairs are no-ops for a
-	// name they do not recognise (attachReservedWordsForBlob finds no
-	// registered table; the JS/TS, Dart and Dhall repairs return early),
-	// and the remaining repairs are name-independent, so an unknown name
-	// simply gets the generic repairs.
+	// (decodeLanguageBlobData): the no-lookahead lex-mode repair, which does
+	// not depend on the name, and the JS/TS and Dart symbol repairs, which
+	// return early for a name they do not recognise.
 	lang, err := decodeLanguageBlobData(canonicalLanguageName(name), data)
 	if err != nil {
 		return nil, err
@@ -245,8 +119,8 @@ func LoadLanguage(name string, data []byte) (*gotreesitter.Language, error) {
 	return lang, nil
 }
 
-// AttachLanguageSupport attaches registered scanner and external lex-state
-// support for name to lang.
+// AttachLanguageSupport attaches the external scanner registered for name to
+// lang.
 func AttachLanguageSupport(name string, lang *gotreesitter.Language) bool {
 	if lang == nil {
 		return false
@@ -282,10 +156,7 @@ func loadEmbeddedLanguageBase(blobName string) *gotreesitter.Language {
 	entry.once.Do(func() {
 		entry.lang, entry.blobSHA256, entry.err = decodeEmbeddedLanguage(blobName)
 		if entry.err == nil {
-			// Attach external scanner and lex states if registered.
-			name := strings.TrimSuffix(blobName, ".bin")
-			attachExternalScannerForLanguage(name, entry.lang)
-			attachRegisteredExternalLexStates(name, entry.lang)
+			attachExternalScannerForLanguage(strings.TrimSuffix(blobName, ".bin"), entry.lang)
 		}
 	})
 	if entry.err != nil {
@@ -507,15 +378,6 @@ func LookupExternalScanner(name string) gotreesitter.ExternalScanner {
 	return s
 }
 
-// LookupExternalLexStates returns the registered external lex states table
-// for the given language name, or nil if none is registered.
-func LookupExternalLexStates(name string) [][]bool {
-	runtimeSupportRegistryMu.RLock()
-	els := externalLexStatesRegistry[name]
-	runtimeSupportRegistryMu.RUnlock()
-	return els
-}
-
 type languageBoundExternalScanner interface {
 	ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner
 }
@@ -566,7 +428,6 @@ func AdaptScannerForLanguage(name string, targetLang *gotreesitter.Language) boo
 		targetLang.ExternalScanner = bound.ExternalScannerForLanguage(targetLang)
 	}
 	if targetLang.ExternalScanner != nil {
-		attachRegisteredExternalLexStates(lookupName, targetLang)
 		return true
 	}
 
@@ -588,7 +449,6 @@ func AdaptScannerForLanguage(name string, targetLang *gotreesitter.Language) boo
 		}
 		if same {
 			targetLang.ExternalScanner = refLang.ExternalScanner
-			attachRegisteredExternalLexStates(lookupName, targetLang)
 			return true
 		}
 	}
@@ -598,18 +458,7 @@ func AdaptScannerForLanguage(name string, targetLang *gotreesitter.Language) boo
 		return false
 	}
 	targetLang.ExternalScanner = adapted
-	attachRegisteredExternalLexStates(lookupName, targetLang)
 	return true
-}
-
-func attachRegisteredExternalLexStates(name string, targetLang *gotreesitter.Language) {
-	if targetLang == nil {
-		return
-	}
-	els := LookupExternalLexStates(name)
-	if len(els) > 0 && len(targetLang.ExternalLexStates) == 0 {
-		targetLang.ExternalLexStates = els
-	}
 }
 
 func decodeEmbeddedLanguage(blobName string) (*gotreesitter.Language, [32]byte, error) {
@@ -630,17 +479,12 @@ func decodeEmbeddedLanguage(blobName string) (*gotreesitter.Language, [32]byte, 
 }
 
 // DecodeAndCertifyLanguageBlob decodes a raw grammar blob and reproduces
-// every step production's embedded loader applies before it certifies the
-// language's C-recovery gate state: the post-decode table repairs
-// (decodeLanguageBlobData — compaction, the no-lookahead lex-mode repair,
-// reserved-word attachment, and grammar-specific symbol repairs), then the
-// registered scanner and ExternalLexStates attachment, which certifies the
-// gate as its last step (attachRegisteredExternalLexStates).
+// every step of the embedded loader: the post-decode table repairs
+// (decodeLanguageBlobData), then the registered scanner.
 //
-// name is both the scanner/lex-state registry key and lang.Name; the two
-// stay one value regardless of what the blob itself embeds, so a scanner
-// attach and an opt-out check can never key on two different names for the
-// same grammar.
+// name is both the scanner registry key and lang.Name; the two stay one value
+// regardless of what the blob itself embeds, so a scanner attach and an
+// opt-out check can never key on two different names for the same grammar.
 //
 // A tool that measures a shipped or candidate grammars/grammar_blobs/*.bin
 // file directly (cmd/grammar_update_guard) should
@@ -654,7 +498,6 @@ func DecodeAndCertifyLanguageBlob(name string, data []byte) (*gotreesitter.Langu
 	}
 	lang.Name = name
 	attachExternalScannerForLanguage(name, lang)
-	attachRegisteredExternalLexStates(name, lang)
 	return lang, nil
 }
 
@@ -663,136 +506,10 @@ func decodeLanguageBlobData(blobName string, data []byte) (*gotreesitter.Languag
 	if err != nil {
 		return nil, fmt.Errorf("decode grammar blob %q: %w", blobName, err)
 	}
-	compactDecodedLanguage(lang)
 	repairNoLookaheadLexModes(lang)
-	// Attach reserved words before any repair below that appends a
-	// synthetic symbol name (e.g. the JS/TS optional-chain repair): the
-	// sidecar's recorded symbol count is the original ts_symbol_names
-	// count from parser.c, and appended synthetic symbols never appear in
-	// any reserved-word set, so validating first keeps the exact symbol
-	// count match meaningful.
-	attachReservedWordsForBlob(blobName, lang)
 	repairJavaScriptTypeScriptOptionalChainTokenSymbol(blobName, lang)
 	repairDartCollapsedLeafTokenSymbols(blobName, lang)
-	repairDhallUnicodeAnonymousSymbolNames(blobName, lang)
-
 	return lang, nil
-}
-
-// attachReservedWordsForBlob normalizes blobName to a bare language name
-// (stripping any directory and .bin suffix, matching the sibling repair*
-// helpers above) and, when a sidecar reserved-word table is registered for
-// that name, attaches it via attachRegisteredReservedWords. This runs for
-// every decoded language, not only ones with a hand-written external
-// scanner, because reserved words are a plain grammar-table gap: several
-// checked-in blobs predate cmd/ts2go's reserved-word extraction.
-func attachReservedWordsForBlob(blobName string, lang *gotreesitter.Language) {
-	if lang == nil {
-		return
-	}
-	name := strings.TrimSuffix(blobName, ".bin")
-	if slash := strings.LastIndexAny(name, "/\\"); slash >= 0 {
-		name = name[slash+1:]
-	}
-	if name == "" {
-		return
-	}
-	attachRegisteredReservedWords(name, lang)
-}
-
-func repairDhallUnicodeAnonymousSymbolNames(blobName string, lang *gotreesitter.Language) {
-	if lang == nil {
-		return
-	}
-	name := strings.TrimSuffix(blobName, ".bin")
-	if slash := strings.LastIndexAny(name, "/\\"); slash >= 0 {
-		name = name[slash+1:]
-	}
-	if name != "dhall" {
-		return
-	}
-	for i := range lang.SymbolNames {
-		if i >= len(lang.SymbolMetadata) {
-			break
-		}
-		meta := lang.SymbolMetadata[i]
-		if !meta.Visible || meta.Named || !strings.Contains(lang.SymbolNames[i], `\u`) {
-			continue
-		}
-		normalized := decodeDhallAnonymousUnicodeEscapes(lang.SymbolNames[i])
-		if normalized == lang.SymbolNames[i] {
-			continue
-		}
-		lang.SymbolNames[i] = normalized
-		lang.SymbolMetadata[i].Name = normalized
-	}
-}
-
-func decodeDhallAnonymousUnicodeEscapes(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		r, next, ok := parseDhallAnonymousUnicodeEscape(s, i)
-		if ok {
-			b.WriteRune(r)
-			i = next
-			continue
-		}
-		b.WriteByte(s[i])
-		i++
-	}
-	return b.String()
-}
-
-func parseDhallAnonymousUnicodeEscape(s string, i int) (rune, int, bool) {
-	if i+2 > len(s) || s[i] != '\\' || s[i+1] != 'u' {
-		return 0, i, false
-	}
-	if i+2 < len(s) && s[i+2] == '{' {
-		end := strings.IndexByte(s[i+3:], '}')
-		if end < 0 {
-			return 0, i, false
-		}
-		hex := s[i+3 : i+3+end]
-		if hex == "" {
-			return 0, i, false
-		}
-		r, ok := parseDhallAnonymousUnicodeHex(hex)
-		if !ok || utf16.IsSurrogate(r) {
-			return 0, i, false
-		}
-		return r, i + 3 + end + 1, true
-	}
-	if i+6 > len(s) {
-		return 0, i, false
-	}
-	r, ok := parseDhallAnonymousUnicodeHex(s[i+2 : i+6])
-	if !ok {
-		return 0, i, false
-	}
-	if utf16.IsSurrogate(r) {
-		if r < 0xD800 || r > 0xDBFF || i+12 > len(s) || s[i+6] != '\\' || s[i+7] != 'u' {
-			return 0, i, false
-		}
-		r2, ok := parseDhallAnonymousUnicodeHex(s[i+8 : i+12])
-		if !ok || r2 < 0xDC00 || r2 > 0xDFFF {
-			return 0, i, false
-		}
-		return utf16.DecodeRune(r, r2), i + 12, true
-	}
-	return r, i + 6, true
-}
-
-func parseDhallAnonymousUnicodeHex(hex string) (rune, bool) {
-	n, err := strconv.ParseUint(hex, 16, 32)
-	if err != nil {
-		return 0, false
-	}
-	r := rune(n)
-	if !utf8.ValidRune(r) && !utf16.IsSurrogate(r) {
-		return 0, false
-	}
-	return r, true
 }
 
 func repairJavaScriptTypeScriptOptionalChainTokenSymbol(blobName string, lang *gotreesitter.Language) {
