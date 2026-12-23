@@ -39,11 +39,14 @@ function wrapApi(raw) {
       const res = unwrap(raw.highlight(name, source), 'highlight');
       return res.ranges || [];
     },
-    open(name, documentID, source) {
-      return unwrap(raw.open(name, documentID, source), 'open');
+    open(name, documentID, source, lists) {
+      return unwrap(raw.open(name, documentID, source, lists), 'open');
     },
-    update(documentID, source) {
-      return unwrap(raw.update(documentID, source), 'update');
+    update(documentID, source, lists) {
+      return unwrap(raw.update(documentID, source, lists), 'update');
+    },
+    highlightDocument(documentID, start16, end16) {
+      return unwrap(raw.highlightDocument(documentID, start16, end16), 'highlightDocument').highlights;
     },
     queryDocument(documentID, queryText) {
       const res = unwrap(raw.queryDocument(documentID, queryText), 'queryDocument');

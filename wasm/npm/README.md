@@ -24,6 +24,7 @@ console.log(parsed.tree.type, parsed.sexp);
 // Incremental editor document lifecycle (UTF-16 offsets):
 ts.open('go', 'main.go', 'package main\nfunc first() {}\n');
 ts.update('main.go', 'package main\nfunc second() {}\n');
+const visible = ts.highlightDocument('main.go', 0, 27); // the highlights of a part of the text
 const matches = ts.queryDocument('main.go', '(function_declaration name: (identifier) @name)');
 ts.close('main.go');
 ```

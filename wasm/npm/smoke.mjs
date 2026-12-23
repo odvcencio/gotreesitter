@@ -38,6 +38,11 @@ try {
   ts.update('doc1', 'package main\nfunc world() {}\n');
   const updated = ts.queryDocument('doc1', '(function_declaration name: (identifier) @name)');
   assert.equal(updated.matches[0].captures[0].text, 'world');
+
+  // An editor updates without the lists and asks for the visible lines.
+  const quiet = ts.update('doc1', 'package main\nfunc there() {}\n', { highlights: false, tags: false });
+  assert.deepEqual([quiet.revision, quiet.highlights, quiet.tags], [3, [], []]);
+  assert.deepEqual(ts.highlightDocument('doc1', 13, 28).map((h) => [h.start16, h.end16, h.capture]), [[18, 23, 'function']]);
   ts.close('doc1');
 
   // Raw loadBlob boundary: invalid blob values must be rejected with

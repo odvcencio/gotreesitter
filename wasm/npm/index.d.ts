@@ -57,9 +57,9 @@ export interface WasmPoint {
 }
 
 /**
- * A highlight range in the `highlights` array that `open` and `update` return.
- * `start16` and `end16` are UTF-16 code-unit offsets, so they index a
- * JavaScript string directly.
+ * A highlight range in the `highlights` array that `open` and `update` return,
+ * and in the array that `highlightDocument` returns. `start16` and `end16` are
+ * UTF-16 code-unit offsets, so they index a JavaScript string directly.
  */
 export interface WasmDocumentHighlightRange {
   /** UTF-16 code-unit offset where the range starts. */
@@ -73,6 +73,14 @@ export interface WasmDocumentHighlightRange {
   patternIndex: number;
 }
 
+/** Which lists `open` and `update` fill in. A list set to `false` comes back empty. */
+export interface WasmDocumentLists {
+  /** Default: `true`. */
+  highlights?: boolean;
+  /** Default: `true`. */
+  tags?: boolean;
+}
+
 export interface GotreesitterWasm {
   readonly raw: Record<string, unknown>;
   loadBlob(
@@ -84,8 +92,13 @@ export interface GotreesitterWasm {
   parse(name: string, source: string): WasmParseResult;
   query(name: string, source: string, queryText: string): WasmQueryResult;
   highlight(name: string, source: string): WasmHighlightRange[];
-  open(name: string, documentID: string, source: string): Record<string, unknown>;
-  update(documentID: string, source: string): Record<string, unknown>;
+  open(name: string, documentID: string, source: string, lists?: WasmDocumentLists): Record<string, unknown>;
+  update(documentID: string, source: string, lists?: WasmDocumentLists): Record<string, unknown>;
+  /**
+   * The highlights between two UTF-16 offsets of an open document, for example
+   * the visible lines. A highlight that crosses an end of the range is cut there.
+   */
+  highlightDocument(documentID: string, start16: number, end16: number): WasmDocumentHighlightRange[];
   queryDocument(documentID: string, queryText: string): WasmQueryResult;
   close(documentID: string): { ok: true };
 }

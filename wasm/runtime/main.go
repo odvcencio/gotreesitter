@@ -25,6 +25,7 @@ func main() {
 	runtime.Set("update", js.FuncOf(updateDocument))
 	runtime.Set("close", js.FuncOf(closeDocument))
 	runtime.Set("queryDocument", js.FuncOf(queryDocument))
+	runtime.Set("highlightDocument", js.FuncOf(highlightDocument))
 	runtime.Set("version", "1.0.0-rc.4")
 	runtime.Set("mode", "runtime")
 	js.Global().Set("gotreesitter", runtime)
@@ -348,15 +349,39 @@ func highlight(this js.Value, args []js.Value) interface{} {
 	return toJS(result)
 }
 
+// listsArg reads the optional last argument {highlights, tags} of open and update. A list is
+// wanted unless its field is false.
+func listsArg(args []js.Value, index int) (lists analysisLists, ok bool) {
+	lists = analysisLists{highlights: true, tags: true}
+	if len(args) <= index || args[index].IsUndefined() || args[index].IsNull() {
+		return lists, true
+	}
+	defer func() { ok = recover() == nil && ok }()
+	for name, wanted := range map[string]*bool{"highlights": &lists.highlights, "tags": &lists.tags} {
+		// A property that throws is a panic in Call. In Get it would end the runtime.
+		value := js.Global().Get("Reflect").Call("get", args[index], name)
+		switch value.Type() {
+		case js.TypeUndefined:
+		case js.TypeBoolean:
+			*wanted = value.Bool()
+		default:
+			return lists, false
+		}
+	}
+	return lists, true
+}
+
 func openDocument(this js.Value, args []js.Value) interface{} {
+	const usage = "usage: open(name, documentID, source, [{highlights, tags}])"
 	if len(args) < 3 {
-		return err("usage: open(name, documentID, source)")
+		return err(usage)
 	}
 	name, nameOK := stringArg(args[0])
 	documentID, idOK := stringArg(args[1])
 	sourceText, sourceOK := stringArg(args[2])
-	if !nameOK || !idOK || !sourceOK {
-		return err("usage: open(name, documentID, source)")
+	lists, listsOK := listsArg(args, 3)
+	if !nameOK || !idOK || !sourceOK || !listsOK {
+		return err(usage)
 	}
 	if documentID == "" {
 		return err("document id is required")
@@ -388,17 +413,19 @@ func openDocument(this js.Value, args []js.Value) interface{} {
 		previous.release()
 	}
 	documents[documentID] = document
-	return toJS(document.analysis(false, nil))
+	return toJS(document.analysis(false, nil, lists))
 }
 
 func updateDocument(this js.Value, args []js.Value) interface{} {
+	const usage = "usage: update(documentID, source, [{highlights, tags}])"
 	if len(args) < 2 {
-		return err("usage: update(documentID, source)")
+		return err(usage)
 	}
 	documentID, idOK := stringArg(args[0])
 	sourceText, sourceOK := stringArg(args[1])
-	if !idOK || !sourceOK {
-		return err("usage: update(documentID, source)")
+	lists, listsOK := listsArg(args, 2)
+	if !idOK || !sourceOK || !listsOK {
+		return err(usage)
 	}
 	document, has := documents[documentID]
 	if !has {
@@ -416,7 +443,36 @@ func updateDocument(this js.Value, args []js.Value) interface{} {
 		delete(documents, documentID)
 		return err("update failed and the document was closed")
 	}
-	return toJS(document.analysis(true, &jsonEdit{edit.StartCodeUnit, edit.OldEndCodeUnit, edit.NewEndCodeUnit}))
+	return toJS(document.analysis(true, &jsonEdit{edit.StartCodeUnit, edit.OldEndCodeUnit, edit.NewEndCodeUnit}, lists))
+}
+
+// offsetArg reads a UTF-16 offset. One outside of the text stands for the start or the end.
+func offsetArg(value js.Value) (uint32, bool) {
+	if value.Type() != js.TypeNumber || math.IsNaN(value.Float()) {
+		return 0, false
+	}
+	return uint32(math.Max(0, math.Min(value.Float(), math.MaxUint32))), true
+}
+
+func highlightDocument(this js.Value, args []js.Value) interface{} {
+	const usage = "usage: highlightDocument(documentID, start16, end16)"
+	if len(args) < 3 {
+		return err(usage)
+	}
+	documentID, idOK := stringArg(args[0])
+	start16, startOK := offsetArg(args[1])
+	end16, endOK := offsetArg(args[2])
+	if !idOK || !startOK || !endOK {
+		return err(usage)
+	}
+	document, has := documents[documentID]
+	if !has {
+		return err("document not open: " + documentID)
+	}
+	if document.runtime.highlighter == nil {
+		return err("no highlight query was loaded for the language of document: " + documentID)
+	}
+	return toJS(document.highlightRange(start16, end16))
 }
 
 func closeDocument(this js.Value, args []js.Value) interface{} {

@@ -28,7 +28,8 @@ method signatures, and documented behavioral contracts of:
 `wasm/runtime` (`//go:build js && wasm`) is a `package main` WebAssembly
 command rather than an importable Go library package; its public surface is the
 JavaScript/WASM runtime API exposed on `globalThis.gotreesitter` (`parse`,
-`query`, `highlight`, `loadBlob`, `open`, `update`, `close`, `queryDocument`). `wasm/grammargen` is also a `package main` WebAssembly
+`query`, `highlight`, `loadBlob`, `open`, `update`, `close`, `queryDocument`,
+`highlightDocument`). `wasm/grammargen` is also a `package main` WebAssembly
 command, not a library package.
 
 The following paths are **not** part of the Go library API compatibility

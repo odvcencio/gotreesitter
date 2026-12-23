@@ -87,6 +87,56 @@ func TestBuildJSONParseResultHandlesEmptyTree(t *testing.T) {
 	}
 }
 
+// TestDocumentListsAndHighlightRange: a result can leave out its lists, and an editor can ask for
+// the highlights of the visible text only. They are those of the whole document, cut at both ends.
+func TestDocumentListsAndHighlightRange(t *testing.T) {
+	const source = "package p\n\nfunc é() { fé(\"😀\") }\n"
+	tree, lang := parseTestTree(t, source)
+	loaded := runtimeLanguage{language: lang}
+	var err error
+	if loaded.highlighter, err = loaded.newHighlighter(`(identifier) @variable (interpreted_string_literal) @string`); err != nil {
+		t.Fatal(err)
+	}
+	if loaded.tagger, err = loaded.newTagger(`(function_declaration name: (identifier) @name) @definition.function`); err != nil {
+		t.Fatal(err)
+	}
+	document := &runtimeDocument{runtime: loaded, source: units(source), tree: tree, revision: 1}
+
+	all := document.analysis(false, nil, analysisLists{highlights: true, tags: true})
+	if len(all.Highlights) != 3 || len(all.Tags) != 1 {
+		t.Fatalf("the whole document has highlights %v and tags %v, want 3 and 1", all.Highlights, all.Tags)
+	}
+	want := all
+	want.Highlights, want.Tags = []jsonHighlight{}, []jsonTag{} // empty lists, not null
+	if got := document.analysis(false, nil, analysisLists{}); !reflect.DeepEqual(got, want) {
+		t.Errorf("without lists: got %+v, want %+v", got, want)
+	}
+
+	const line = 11 // all three highlights are in the line that starts here
+	for start := uint32(0); start <= 33; start++ {
+		for end := uint32(0); end <= 33; end++ {
+			from, to := start, end
+			if from == 27 { // the range includes both halves of the emoji
+				from = 26
+			}
+			if to == 27 {
+				to = 28
+			}
+			want := []jsonHighlight{}
+			for _, h := range all.Highlights {
+				h.Start16, h.End16 = max(h.Start16, from), min(h.End16, to)
+				h.StartPoint.Column, h.EndPoint.Column = h.Start16-line, h.End16-line
+				if start < end && h.Start16 < h.End16 {
+					want = append(want, h)
+				}
+			}
+			if got := document.highlightRange(start, end); !got.OK || !reflect.DeepEqual(got.Highlights, want) {
+				t.Fatalf("range %d to %d: got %+v, want %+v", start, end, got.Highlights, want)
+			}
+		}
+	}
+}
+
 func TestRuntimeBoundaryNilInputsStaySafe(t *testing.T) {
 	if start16, end16 := spans16(nil, 7, 19); start16 != 7 || end16 != 19 {
 		t.Fatalf("nil-tree UTF-16 fallback = (%d, %d), want (7, 19)", start16, end16)
