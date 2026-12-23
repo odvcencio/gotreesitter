@@ -132,6 +132,11 @@ type Parser struct {
 
 	local localRun  // local.go
 	notes noteTaker // local_notes.go
+
+	// The versions before turns have had their turn in this round (endTurns). halted counts the
+	// halted ones among them, and nextAlive[v] is the first one from v on that a merge can meet.
+	turns, halted int
+	nextAlive     []int32
 }
 
 // NewParser returns a parser for the language described by c, or an error
@@ -354,7 +359,7 @@ func (p *Parser) reduce(version int, sym Symbol, count uint32, dynPrec int32, pr
 		for _, t := range p.trailing {
 			p.push(sliceVersion, t, false, next)
 		}
-		for j := 0; j < sliceVersion; j++ {
+		for j := p.mergeCandidate(0); j < sliceVersion; j = p.mergeCandidate(j + 1) {
 			if j == version {
 				continue
 			}
@@ -405,7 +410,7 @@ func (p *Parser) wouldRejectReduction(version, sliceVersion int, sym Symbol, nex
 	if size == 0 {
 		return false
 	}
-	for j := 0; j < sliceVersion; j++ {
+	for j := p.mergeCandidate(0); j < sliceVersion; j = p.mergeCandidate(j + 1) {
 		if j == version {
 			continue
 		}
@@ -730,7 +735,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 						p.shifts++
 						p.shift(forkVer, next, forkLA, action.Extra)
 						merged := false
-						for j := 0; j < forkVer; j++ {
+						for j := p.mergeCandidate(0); j < forkVer; j = p.mergeCandidate(j + 1) {
 							if j == version {
 								continue
 							}
@@ -1155,7 +1160,11 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 					break
 				}
 			}
+			if len(p.heads) > manyVersions {
+				p.endTurns(version)
+			}
 		}
+		p.endRound()
 		if !p.ambObsOn && p.finished == 0 && len(p.heads) == 1 && p.heads[0].status == headActive {
 			// Single active head with no finished tree: condense has no effect
 			// (C/parser.c:1814 ts_parser__condense_stack).
@@ -1339,7 +1348,7 @@ func (p *Parser) bufferBytes() int {
 	n += cap(p.seen) * hs
 	n += cap(p.reachBits) * int(unsafe.Sizeof(uint64(0))) // the mark bits of findMultiBits
 	n += cap(p.reduceSet)*int(unsafe.Sizeof(reduceAction{})) + cap(p.rn)*int(unsafe.Sizeof(reusableEntry{}))
-	n += p.local.bytes() + p.notes.bytes()
+	n += p.local.bytes() + p.notes.bytes() + cap(p.nextAlive)*4
 	// the scanner side the core owns: the serialized state of every external leaf,
 	// the serialization buffer and the derived valid-symbol rows (not the payload the
 	// language's own scanner holds)
