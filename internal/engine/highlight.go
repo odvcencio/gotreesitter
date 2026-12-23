@@ -12,15 +12,19 @@ import (
 // HighlightRange represents a styled range of source code, mapping a byte span
 // to a capture name from a highlight query. The editor maps capture names
 // (e.g., "keyword", "string", "function") to FSS style classes.
+//
+// PatternIndex is the pattern of the highlight query that gave the range its
+// capture. For the same span, a later pattern wins over an earlier one. The
+// patterns of an injected language count on from the query's PatternCount.
 type HighlightRange struct {
 	StartByte    uint32
 	EndByte      uint32
 	Capture      string // "keyword", "string", "function", etc.
-	PatternIndex int    // query pattern index; later patterns override earlier for identical ranges
+	PatternIndex int
 }
 
 // UTF16HighlightRange is a styled source range in UTF-16 code-unit
-// coordinates.
+// coordinates. PatternIndex means the same as in HighlightRange.
 type UTF16HighlightRange struct {
 	StartCodeUnit uint32
 	EndCodeUnit   uint32
@@ -630,11 +634,11 @@ func overlayHighlightRangesInto(lower, upper, dst []HighlightRange) []HighlightR
 				next++
 			}
 			if next == len(upper) || upper[next].StartByte >= l.EndByte {
-				out = appendHighlightSegment(out, HighlightRange{StartByte: start, EndByte: l.EndByte, Capture: l.Capture})
+				out = appendHighlightSegment(out, HighlightRange{StartByte: start, EndByte: l.EndByte, Capture: l.Capture, PatternIndex: l.PatternIndex})
 				break
 			}
 			if upper[next].StartByte > start {
-				out = appendHighlightSegment(out, HighlightRange{StartByte: start, EndByte: upper[next].StartByte, Capture: l.Capture})
+				out = appendHighlightSegment(out, HighlightRange{StartByte: start, EndByte: upper[next].StartByte, Capture: l.Capture, PatternIndex: l.PatternIndex})
 			}
 			out = appendHighlightSegment(out, upper[next])
 			start = upper[next].EndByte
@@ -649,16 +653,16 @@ func overlayHighlightRangesInto(lower, upper, dst []HighlightRange) []HighlightR
 }
 
 // appendHighlightSegment appends r, joining it to the last range when they touch
-// and share a capture.
+// and share a capture and a pattern.
 func appendHighlightSegment(dst []HighlightRange, r HighlightRange) []HighlightRange {
 	if r.EndByte <= r.StartByte {
 		return dst
 	}
-	if n := len(dst); n > 0 && dst[n-1].Capture == r.Capture && dst[n-1].EndByte == r.StartByte {
+	if n := len(dst); n > 0 && dst[n-1].EndByte == r.StartByte && dst[n-1].PatternIndex == r.PatternIndex && dst[n-1].Capture == r.Capture {
 		dst[n-1].EndByte = r.EndByte
 		return dst
 	}
-	return append(dst, HighlightRange{StartByte: r.StartByte, EndByte: r.EndByte, Capture: r.Capture})
+	return append(dst, r)
 }
 
 // resolveOverlaps takes a range list (in any order) and returns a sorted,
@@ -785,24 +789,17 @@ func minHighlightBoundary(a, b uint32) uint32 {
 
 func (r *highlightOverlapResolver) emitActiveUntil(nextPos uint32) {
 	if len(r.stack) > 0 && nextPos > r.curPos {
-		r.emit(r.curPos, nextPos, r.stack[len(r.stack)-1].Capture)
+		top := r.stack[len(r.stack)-1]
+		if top.Capture != "" {
+			top.StartByte, top.EndByte = r.curPos, nextPos
+			r.result = appendHighlightSegment(r.result, top)
+		}
 		r.curPos = nextPos
 		return
 	}
 	if r.curPos < nextPos {
 		r.curPos = nextPos
 	}
-}
-
-func (r *highlightOverlapResolver) emit(start, end uint32, capture string) {
-	if capture == "" || end <= start {
-		return
-	}
-	if n := len(r.result); n > 0 && r.result[n-1].Capture == capture && r.result[n-1].EndByte == start {
-		r.result[n-1].EndByte = end
-		return
-	}
-	r.result = append(r.result, HighlightRange{StartByte: start, EndByte: end, Capture: capture})
 }
 
 func (r *highlightOverlapResolver) popEndedRanges() {

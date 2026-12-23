@@ -28,9 +28,7 @@ func TestResultsInJavaScript(t *testing.T) {
 	data := js.Global().Get("Uint8Array").New(len(blob))
 	js.CopyBytesToJS(data, blob)
 	const (
-		// One pattern for both captures: the ranges of a highlighter do not keep the
-		// index of their pattern, so this test must not depend on it.
-		names    = `[(identifier) @variable (interpreted_string_literal) @string]`
+		names    = `(identifier) @variable (interpreted_string_literal) @string`
 		function = `(function_declaration name: (identifier) @name) @definition.function`
 		source   = "package p\n\nfunc é() { f(\"😀\") }\n"
 		edited   = "package p\n\nfunc é() { fé(\"😀\") }\n"
@@ -42,7 +40,7 @@ func TestResultsInJavaScript(t *testing.T) {
 			"highlights": [
 				{"start16": 16, "end16": 17, "startPoint": {"row": 2, "column": 5}, "endPoint": {"row": 2, "column": 6}, "capture": "variable", "patternIndex": 0},
 				{"start16": 22, "end16": 23, "startPoint": {"row": 2, "column": 11}, "endPoint": {"row": 2, "column": 12}, "capture": "variable", "patternIndex": 0},
-				{"start16": 24, "end16": 28, "startPoint": {"row": 2, "column": 13}, "endPoint": {"row": 2, "column": 17}, "capture": "string", "patternIndex": 0}],
+				{"start16": 24, "end16": 28, "startPoint": {"row": 2, "column": 13}, "endPoint": {"row": 2, "column": 17}, "capture": "string", "patternIndex": 1}],
 			"tags": [{"kind": "definition.function", "name": "é",
 				"range": {"start16": 11, "end16": 31, "startPoint": {"row": 2, "column": 0}, "endPoint": {"row": 2, "column": 20}},
 				"nameRange": {"start16": 16, "end16": 17, "startPoint": {"row": 2, "column": 5}, "endPoint": {"row": 2, "column": 6}}}]}`},
@@ -51,7 +49,7 @@ func TestResultsInJavaScript(t *testing.T) {
 			"highlights": [
 				{"start16": 16, "end16": 17, "startPoint": {"row": 2, "column": 5}, "endPoint": {"row": 2, "column": 6}, "capture": "variable", "patternIndex": 0},
 				{"start16": 22, "end16": 24, "startPoint": {"row": 2, "column": 11}, "endPoint": {"row": 2, "column": 13}, "capture": "variable", "patternIndex": 0},
-				{"start16": 25, "end16": 29, "startPoint": {"row": 2, "column": 14}, "endPoint": {"row": 2, "column": 18}, "capture": "string", "patternIndex": 0}],
+				{"start16": 25, "end16": 29, "startPoint": {"row": 2, "column": 14}, "endPoint": {"row": 2, "column": 18}, "capture": "string", "patternIndex": 1}],
 			"tags": [{"kind": "definition.function", "name": "é",
 				"range": {"start16": 11, "end16": 32, "startPoint": {"row": 2, "column": 0}, "endPoint": {"row": 2, "column": 21}},
 				"nameRange": {"start16": 16, "end16": 17, "startPoint": {"row": 2, "column": 5}, "endPoint": {"row": 2, "column": 6}}}]}`},

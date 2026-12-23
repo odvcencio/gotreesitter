@@ -45,6 +45,7 @@ versioning.
 
 ### Fixed
 
+- `HighlightRange.PatternIndex`, the same field of `UTF16HighlightRange` and `patternIndex` in the browser runtime name the pattern that gave the range its capture. They were always 0. Two ranges that touch and have the same capture now stay apart when they come from different patterns.
 - After `Tree.Release`, `Node.Parent` returns nil, as the other methods of a node do. It used to return the old parent.
 - A reparse without an edit never allocates. For a language with an external scanner it could, at a random call: the Go runtime built the cache of a type assertion, up to three times for each type of scanner in the program.
 - The bundled highlight queries of Arduino and SCSS include those of C++ and CSS, which they only add to. In the sample files the share of the text that gets a color rises from 3% to 97% for Arduino and from 53% to 92% for SCSS.
