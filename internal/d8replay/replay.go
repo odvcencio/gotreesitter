@@ -36,11 +36,22 @@ type Check struct {
 type Tree struct {
 	Digest     string
 	Hash, Rows uint64
+	// Local says that a local reparse had a part in the tree. It does not keep the hidden
+	// records of C, so only the visible trees can be compared.
+	Local bool `json:",omitempty"`
 }
 
 func GoTree(tree *gts.Tree, digest string) Tree {
 	hash, rows := bind.CompactRecords(tree, nil)
-	return Tree{Digest: digest, Hash: hash, Rows: rows}
+	return Tree{Digest: digest, Hash: hash, Rows: rows, Local: bind.Local(tree)}
+}
+
+// Matches reports whether t, a tree of pinned C, is what the check wants.
+func (t Tree) Matches(want Tree) bool {
+	if want.Local {
+		return t.Digest == want.Digest
+	}
+	return t == want
 }
 
 // AddSplit records both live trees before the caller releases them.
@@ -97,6 +108,9 @@ func (r Request) Validate() error {
 			if tree.Digest == "" || tree.Rows == 0 {
 				return fmt.Errorf("step %d missing tree digest or subtree records", c.Step)
 			}
+		}
+		if c.Fresh.Local {
+			return fmt.Errorf("step %d has a fresh tree from a local reparse", c.Step)
 		}
 		previous = c.Step
 	}

@@ -44,6 +44,7 @@ func TestRequestValidate(t *testing.T) {
 		{"fresh rows missing", func(r *Request) { r.Checks[0].Fresh.Rows = 0 }},
 		{"incremental digest missing", func(r *Request) { r.Checks[0].Incremental.Digest = "" }},
 		{"incremental rows missing", func(r *Request) { r.Checks[0].Incremental.Rows = 0 }},
+		{"local fresh tree", func(r *Request) { r.Checks[0].Fresh.Local = true }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -88,6 +89,7 @@ func TestMatchesRequiresExactPassAndInput(t *testing.T) {
 		{"incremental route digest", func(r *Request) { r.Checks[0].Incremental.Digest += " changed" }},
 		{"incremental route hash", func(r *Request) { r.Checks[0].Incremental.Hash++ }},
 		{"incremental route rows", func(r *Request) { r.Checks[0].Incremental.Rows++ }},
+		{"incremental route local", func(r *Request) { r.Checks[0].Incremental.Local = true }},
 	}
 	for _, tt := range mutations {
 		t.Run(tt.name, func(t *testing.T) {
@@ -114,5 +116,24 @@ func TestVerifyRequiresBinary(t *testing.T) {
 func TestUnverifiedFixtureFails(t *testing.T) {
 	if err := validRequest().CheckFixture(); err == nil {
 		t.Fatal("accepted an unrelated edit as a pinned C fixture")
+	}
+}
+
+func TestTreeMatches(t *testing.T) {
+	c := Tree{Digest: "a", Hash: 1, Rows: 2}
+	for _, tt := range []struct {
+		name string
+		want Tree
+		ok   bool
+	}{
+		{"same", c, true},
+		{"other digest", Tree{Digest: "b", Hash: 1, Rows: 2}, false},
+		{"other records", Tree{Digest: "a", Hash: 9, Rows: 2}, false},
+		{"other records after a local reparse", Tree{Digest: "a", Hash: 9, Rows: 3, Local: true}, true},
+		{"other digest after a local reparse", Tree{Digest: "b", Hash: 1, Rows: 2, Local: true}, false},
+	} {
+		if got := c.Matches(tt.want); got != tt.ok {
+			t.Errorf("%s: Matches = %t, want %t", tt.name, got, tt.ok)
+		}
 	}
 }

@@ -295,18 +295,12 @@ func (p *Parser) noteMet(n int32, kids []Handle) {
 		return
 	}
 	stack := push(&p.led, t.stack[:0], n)
-	for last := len(kids) - 1; last > 0; last-- {
-		from := len(stack) // the nodes before kids[last]
-		for _, n := range stack[:from] {
-			for i := 0; i < int(p.nodes[n].linkCount); i++ {
-				l := p.nodeLink(n, i)
-				if l.sub != kids[last] || has(stack[from:], l.node) {
-					continue
-				}
-				stack = push(&p.led, stack, l.node)
-			}
+	for last := len(kids) - 1; last > 0 && len(stack) != 0; last-- {
+		if nd := &p.nodes[stack[0]]; len(stack) == 1 && nd.linkCount == 1 && nd.link0Sub == kids[last] {
+			stack[0] = nd.link0Node
+		} else {
+			stack = p.nodesBefore(stack, kids[last])
 		}
-		stack = stack[:copy(stack, stack[from:])]
 		for _, n := range stack {
 			if nd := &p.nodes[n]; nd.linkCount > 1 {
 				x := p.placeAfter(kids[:last], nd.position.bytes)
@@ -316,6 +310,19 @@ func (p *Parser) noteMet(n int32, kids []Handle) {
 		}
 	}
 	t.stack = stack[:0]
+}
+
+// nodesBefore returns the nodes from which kid leads to one of stack.
+func (p *Parser) nodesBefore(stack []int32, kid Handle) []int32 {
+	from := len(stack)
+	for _, n := range stack[:from] {
+		for i := 0; i < int(p.nodes[n].linkCount); i++ {
+			if l := p.nodeLink(n, i); l.sub == kid && !has(stack[from:], l.node) {
+				stack = push(&p.led, stack, l.node)
+			}
+		}
+	}
+	return stack[:copy(stack, stack[from:])]
 }
 
 func has(nodes []int32, n int32) bool {
@@ -364,8 +371,14 @@ func (p *Parser) noteOrder(ways []stackSlice, end uint32) {
 	if !p.notes.on || len(ways) < 2 {
 		return
 	}
+	kids, i := ways[0].subtrees, 1
+	for i < len(ways) && p.alike(kids, ways[i].subtrees) {
+		i++
+	}
+	if i == len(ways) {
+		return
+	}
 	first, common := maxByte, end
-	kids := ways[0].subtrees
 	at := end - p.totalBytes(kids)
 	for i := range ways[1:] {
 		others := ways[i+1].subtrees
@@ -377,9 +390,25 @@ func (p *Parser) noteOrder(ways []stackSlice, end uint32) {
 	}
 }
 
+// alike reports whether two lists have equally many nodes, each as long as its counterpart.
+func (p *Parser) alike(kids, others []Handle) bool {
+	if len(kids) != len(others) {
+		return false
+	}
+	for i, kid := range kids {
+		if kid != others[i] && p.totalSize(kid).bytes != p.totalSize(others[i]).bytes {
+			return false
+		}
+	}
+	return true
+}
+
 // firstApart returns the first byte at which an extra would be a child in one of two lists
 // of children, but not in the other, or maxByte. kids start at byte a, and others at byte b.
 func (p *Parser) firstApart(kids []Handle, a uint32, others []Handle, b uint32) uint32 {
+	if a == b && p.alike(kids, others) {
+		return maxByte
+	}
 	for i := 0; ; i++ {
 		switch {
 		case i == len(kids) && i == len(others):

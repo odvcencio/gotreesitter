@@ -9,6 +9,7 @@ import (
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 )
 
 // A local reparse (internal/ccore/local.go) starts at the change and stops soon after it.
@@ -197,6 +198,37 @@ func TestLocalReparseTakesOldTokensAtOnePlace(t *testing.T) {
 	defer tree.Release()
 	if !local || tree.RootNode().HasError() {
 		t.Errorf("local %v, error %v: the test compares nothing", local, tree.RootNode().HasError())
+	}
+}
+
+// TestLocalReparseLeavesBrokenCodeAlone has a syntax error from the start, so there never is a
+// local reparse. Then every tree must be the one that C makes, with its hidden nodes and parse
+// states. The scanner of F# reads the column, and Tree.Edit marks what depends on it.
+func TestLocalReparseLeavesBrokenCodeAlone(t *testing.T) {
+	src := "type]\nr(0:"
+	lt := newLocalTester(t, "fsharp")
+	reparse := func(at int, off bool) (hash, rows uint64) {
+		defer bind.ShortcutOff(bind.ShortcutOff(off))
+		tree := lt.parse(src)
+		if !tree.RootNode().HasError() {
+			t.Fatal("the text has no syntax error")
+		}
+		next, e := localEdit(src, at, at, "x")
+		tree.Edit(e)
+		now, local := lt.reparse(next, tree)
+		tree.Release()
+		if local {
+			t.Errorf("byte %d: a local reparse of broken code", at)
+		}
+		hash, rows = bind.CompactRecords(now, nil)
+		now.Release()
+		return hash, rows
+	}
+	for at := range len(src) {
+		hash, rows := reparse(at, false)
+		if h, n := reparse(at, true); h != hash || n != rows {
+			t.Errorf("an x at byte %d: records %x (%d), on C's way %x (%d)", at, hash, rows, h, n)
+		}
 	}
 }
 

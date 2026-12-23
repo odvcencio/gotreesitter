@@ -205,6 +205,10 @@ Run this gate for every language the change can affect:
 - The root covers the input, or the stop reason explains the gap.
 - A reparse without edits allocates nothing.
 
+Run each edit session twice: with local reparses switched off, so that the parser goes through the whole text as C does, and with the parser as shipped.
+Where C has to confirm an error tree, compare the visible tree and the hidden subtree records.
+After a local reparse, compare the visible tree only: a local reparse can group hidden nodes in another way than C.
+
 These four checks apply to the public parse API. For a language that `internal/ccore` serves, run them through the public route that serves it.
 The core's own `ParseWith` hands out a new tree handle on every call, also for an unedited tree; `TestNoEditReparseAllocations` in `internal/ccore` pins how many objects that allocates.
 
