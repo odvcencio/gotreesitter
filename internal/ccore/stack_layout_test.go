@@ -149,18 +149,18 @@ func TestMergeWalk(t *testing.T) {
 	check := func(when string, want ...int) {
 		t.Helper()
 		var walk []int
-		for k := 0; p.mergeCandidate(k) < len(p.heads); k++ {
-			walk = append(walk, p.mergeCandidate(k))
+		for j := p.mergeCandidate(0); j < len(p.heads); j = p.mergeCandidate(j + 1) {
+			walk = append(walk, j)
 		}
 		if !slices.Equal(walk, want) || p.haltedCount() != 2 {
 			t.Errorf("%s: the walk is %v and %d are halted, want %v and 2", when, walk, p.haltedCount(), want)
 		}
 	}
 	check("before the first turn", 0, 1, 2, 3, 4, 5, 6, 7)
-	for version := 0; version < 6; version++ {
-		p.endTurn(version)
-	}
-	check("after six turns", 0, 3, 4, 5, 6, 7)
+	p.endTurns(2)
+	check("after three turns", 0, 3, 4, 5, 6, 7)
+	p.endTurns(6)
+	check("after seven turns", 0, 3, 4, 5, 7)
 	p.endRound()
 	check("after the round", 0, 1, 2, 3, 4, 5, 6, 7)
 }
