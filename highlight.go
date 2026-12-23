@@ -49,6 +49,9 @@ var (
 // Highlighter is a high-level API that takes source code and returns styled
 // ranges. It combines a Parser, a compiled Query, and a Language to provide
 // a single Highlight() call for the editor.
+//
+// A Highlighter keeps the highlights of the injected documents of its last call, such as
+// the code fences of a Markdown file. The next call parses only those whose text is new.
 type Highlighter struct {
 	raw engine.Highlighter
 }

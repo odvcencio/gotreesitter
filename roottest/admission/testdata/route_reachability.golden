@@ -2210,7 +2210,7 @@ html	parser_included_ranges_incremental	core:incr
 html	lang_entry_parse	core:fresh
 html	lang_entry_parse_context	core:fresh
 html	highlighter_highlight	core:fresh
-html	highlighter_incremental	core:fresh+incr
+html	highlighter_incremental	core:incr
 http	parser_parse	core:fresh
 http	parser_parse_strict	core:fresh
 http	parser_parse_utf16	core:fresh

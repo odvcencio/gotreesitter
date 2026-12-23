@@ -12,6 +12,9 @@ func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, span highl
 		return nil
 	}
 
+	h.injectedCalls++
+	defer h.dropUnusedInjectedLayers()
+
 	cursor := h.injectionQuery.Exec(root, h.lang, source)
 	cursor.SetByteRange(span.start, span.end)
 	for {
@@ -28,13 +31,51 @@ func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, span highl
 		if part.start >= part.end {
 			continue
 		}
-		layer, err := h.collectInjectedHighlightRanges(ctx, part, strict)
-		if err != nil {
-			return err
+		var layer *injectedLayer
+		key := injectedLayerKey{ctx.lang, ctx.cacheKey, ctx.querySource, string(ctx.source)}
+		if ctx.tokenSourceFactory == nil {
+			layer = h.injectedLayers[key]
 		}
-		tiers.merge(&layer, ctx.start, h.query.PatternCount())
+		if layer == nil {
+			found, whole, err := h.collectInjectedHighlightRanges(ctx, part, strict)
+			if err != nil {
+				return err
+			}
+			layer = &injectedLayer{tiers: found}
+			if whole {
+				if h.injectedLayers == nil {
+					h.injectedLayers = make(map[injectedLayerKey]*injectedLayer)
+				}
+				h.injectedLayers[key] = layer
+			}
+		}
+		layer.call = h.injectedCalls
+		tiers.merge(&layer.tiers, ctx.start, h.query.PatternCount())
 	}
 	return nil
+}
+
+// injectedLayerKey is everything that the highlights of an injected document depend on.
+type injectedLayerKey struct {
+	lang        *Language
+	cacheKey    string
+	querySource string
+	text        string
+}
+
+// injectedLayer holds all highlights of an injected document, and the number of the last
+// call that used them.
+type injectedLayer struct {
+	tiers highlightTiers
+	call  uint
+}
+
+func (h *Highlighter) dropUnusedInjectedLayers() {
+	for key, layer := range h.injectedLayers {
+		if layer.call != h.injectedCalls {
+			delete(h.injectedLayers, key)
+		}
+	}
 }
 
 type injectionMatchCaptures struct {
@@ -131,27 +172,32 @@ func injectedHighlightCacheKey(lang *Language, fallback string) string {
 }
 
 // collectInjectedHighlightRanges returns the highlights of the injected document that
-// touch span, and possibly others.
-func (h *Highlighter) collectInjectedHighlightRanges(ctx injectedHighlightContext, span highlightSpan, strict bool) (highlightTiers, error) {
+// touch span, and possibly others. It reports whether they are the highlights of the whole
+// text, and a later parse of the same text can only find the same.
+func (h *Highlighter) collectInjectedHighlightRanges(ctx injectedHighlightContext, span highlightSpan, strict bool) (highlightTiers, bool, error) {
 	childTree, err := h.parseHighlightInjection(ctx, ctx.source, strict)
 	if childTree == nil {
-		return highlightTiers{}, err
+		return highlightTiers{}, false, err
 	}
 	defer childTree.Release()
 
 	childQuery, ok := h.childHighlightQuery(ctx.cacheKey, ctx.querySource, ctx.lang)
 	if !ok {
-		return highlightTiers{}, nil
+		return highlightTiers{}, false, nil
 	}
 	wrap, wrappable := lookupHighlightFragmentWrapper(ctx.cacheKey)
 	if wrappable {
 		span = wholeDocument // only a document without any highlight is wrapped
 	}
+	whole := span.start == 0 && uint64(span.end) >= uint64(len(ctx.source)) &&
+		!childTree.ParseStoppedEarly() && ctx.tokenSourceFactory == nil
 	layer := collectHighlightTiers(childQuery, childTree, span)
 	if wrappable && layer.empty() {
-		return h.collectWrappedHighlightRanges(ctx, childQuery, wrap.prefix, wrap.suffix, strict)
+		var wrappedWhole bool
+		layer, wrappedWhole, err = h.collectWrappedHighlightRanges(ctx, childQuery, wrap.prefix, wrap.suffix, strict)
+		whole = whole && wrappedWhole
 	}
-	return layer, nil
+	return layer, whole, err
 }
 
 func (h *Highlighter) childHighlightQuery(cacheKey string, querySource string, lang *Language) (*Query, bool) {
@@ -175,7 +221,7 @@ func (h *Highlighter) childHighlightQuery(cacheKey string, querySource string, l
 	return childQuery, true
 }
 
-func (h *Highlighter) collectWrappedHighlightRanges(ctx injectedHighlightContext, childQuery *Query, prefix, suffix string, strict bool) (highlightTiers, error) {
+func (h *Highlighter) collectWrappedHighlightRanges(ctx injectedHighlightContext, childQuery *Query, prefix, suffix string, strict bool) (highlightTiers, bool, error) {
 	wrapped := make([]byte, 0, len(prefix)+len(ctx.source)+len(suffix))
 	wrapped = append(wrapped, []byte(prefix)...)
 	wrapped = append(wrapped, ctx.source...)
@@ -183,14 +229,14 @@ func (h *Highlighter) collectWrappedHighlightRanges(ctx injectedHighlightContext
 
 	wrappedTree, err := h.parseHighlightInjection(ctx, wrapped, strict)
 	if wrappedTree == nil {
-		return highlightTiers{}, err
+		return highlightTiers{}, false, err
 	}
 	defer wrappedTree.Release()
 
 	offset := uint32(len(prefix))
 	layer := collectHighlightTiers(childQuery, wrappedTree, wholeDocument)
 	layer.clip(offset, offset+uint32(len(ctx.source)))
-	return layer, nil
+	return layer, !wrappedTree.ParseStoppedEarly(), nil
 }
 
 func (h *Highlighter) parseHighlightInjection(ctx injectedHighlightContext, source []byte, strict bool) (*Tree, error) {

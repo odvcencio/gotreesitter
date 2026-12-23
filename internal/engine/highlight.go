@@ -43,6 +43,9 @@ type childQueryKey struct {
 // Highlighter is a high-level API that takes source code and returns styled
 // ranges. It combines a Parser, a compiled Query, and a Language to provide
 // a single Highlight() call for the editor.
+//
+// A Highlighter keeps the highlights of the injected documents of its last call, such as
+// the code fences of a Markdown file. The next call parses only those whose text is new.
 type Highlighter struct {
 	parser             *Parser
 	query              *Query
@@ -51,6 +54,8 @@ type Highlighter struct {
 	injectionQuery     *Query
 	injectionResolver  HighlighterInjectionResolver
 	childQueries       map[childQueryKey]*Query
+	injectedLayers     map[injectedLayerKey]*injectedLayer
+	injectedCalls      uint
 	execBuffer         queryExecBuffer
 	rangeBuffer        []HighlightRange
 	resolvedBuffer     []HighlightRange
