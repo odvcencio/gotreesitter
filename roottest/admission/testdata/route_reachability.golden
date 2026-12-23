@@ -1221,7 +1221,7 @@ earthfile	parser_included_ranges_incremental	core:incr
 earthfile	lang_entry_parse	core:fresh
 earthfile	lang_entry_parse_context	core:fresh
 earthfile	highlighter_highlight	core:fresh
-earthfile	highlighter_incremental	core:fresh+incr
+earthfile	highlighter_incremental	core:incr
 ebnf	parser_parse	core:fresh
 ebnf	parser_parse_strict	core:fresh
 ebnf	parser_parse_utf16	core:fresh
@@ -2555,7 +2555,7 @@ just	parser_included_ranges_incremental	core:incr
 just	lang_entry_parse	core:fresh
 just	lang_entry_parse_context	core:fresh
 just	highlighter_highlight	core:fresh
-just	highlighter_incremental	core:fresh+incr
+just	highlighter_incremental	core:incr
 kconfig	parser_parse	core:fresh
 kconfig	parser_parse_strict	core:fresh
 kconfig	parser_parse_utf16	core:fresh
