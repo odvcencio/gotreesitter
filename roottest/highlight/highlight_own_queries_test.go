@@ -40,13 +40,37 @@ step[f_, x_] := x - f[x]/2.5;
 If[step[Sin, 1] > 0 && True, "yes", Null]
 `, `(*=comment step=function.call x=variable -=operator 2.5=number If=keyword &&=operator True=constant.builtin "yes"=string Null=constant.builtin`},
 	} {
-		h, _ := highlighterForEntry(t, tc.language)
-		ranges := h.Highlight([]byte(tc.source))
-		for _, pair := range strings.Fields(tc.want) {
-			text, want, _ := strings.Cut(pair, "=")
-			if got := captureAt(ranges, uint32(strings.Index(tc.source, text))); got != want {
-				t.Errorf("%s: %q has capture %q, want %q", tc.language, text, got, want)
-			}
+		checkCaptures(t, tc.language, tc.source, tc.want)
+	}
+}
+
+// TestHighlightQueriesFromNeovim covers the languages that take their query from
+// nvim-treesitter because the one of the grammar leaves much of the text plain.
+func TestHighlightQueriesFromNeovim(t *testing.T) {
+	for _, tc := range []struct{ language, source, want string }{
+		{"clojure", "(defn total [x]\n  (if (pos? x) x nil))\n", `defn=keyword.function total=function if=keyword.conditional pos?=function.builtin`},
+		{"devicetree", "/ {\n\tmodel = \"Demo\";\n\treg = <0x40>;\n};\n", `model=property "Demo"=string reg=property 0x40=number`},
+		{"dot", "digraph G {\n  a -> b [shape=box];\n}\n", `G=type b=type box=constant`},
+		{"glsl", "uniform mat4 m;\nvoid main() { float f = max(1.0, 2.0); }\n", `uniform=keyword.modifier main=function max=function`},
+		{"gomod", "module example.com/shop\n\ntoolchain go1.24.3\n", `example.com/shop=string.special.url go1.24.3=string.special`},
+		{"pkl", "class Server {\n  name: String\n}\nfunction twice(n: Int): Int = n * 2\n", `Server=type name=property String=type twice=function.method`},
+		{"promql", "sum(rate(http_requests_total[5m])) > 0.05 # Share\n", `sum=function.call rate=function.call >=operator 0.05=number.float #=comment`},
+		{"wgsl", "struct Light { power: f32 }\n@fragment\nfn main() { if (true) { return; } }\n", `Light=type fragment=attribute main=function if=keyword.conditional`},
+	} {
+		checkCaptures(t, tc.language, tc.source, tc.want)
+	}
+}
+
+// checkCaptures checks pairs "text=capture": the first place of text in source has
+// the capture.
+func checkCaptures(t *testing.T, language, source, pairs string) {
+	t.Helper()
+	h, _ := highlighterForEntry(t, language)
+	ranges := h.Highlight([]byte(source))
+	for _, pair := range strings.Fields(pairs) {
+		text, want, _ := strings.Cut(pair, "=")
+		if got := captureAt(ranges, uint32(strings.Index(source, text))); got != want {
+			t.Errorf("%s: %q has capture %q, want %q", language, text, got, want)
 		}
 	}
 }

@@ -19,8 +19,9 @@ var inheritsDirective = sync.OnceValue(func() *regexp.Regexp {
 
 // InheritsFromQuery returns the parents named by the "; inherits:"
 // directive on the first non-blank line of a query. Like nvim, it ignores the
-// directive anywhere else: glsl embeds a copy of the C query and mentions
-// "inherits: c" mid-file, and composing C again would only duplicate patterns.
+// directive anywhere else: a query that starts with a copy of its parent can
+// name it mid-file, as the one in the glsl repository does, and composing the
+// parent again would only duplicate patterns.
 func InheritsFromQuery(query string) []string {
 	line, _, _ := strings.Cut(strings.TrimSpace(query), "\n")
 	line = strings.TrimSpace(line)

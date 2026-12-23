@@ -21,7 +21,7 @@
       "license_file_url": "https://github.com/nvim-treesitter/nvim-treesitter/blob/a2f694478be07f89c2d03cc17858a8745a400c4b/LICENSE",
       "method": "github_license_api",
       "copyleft": false,
-      "note": "The LICENSE at the pinned commit is the standard Apache-2.0 text with its appendix unfilled (\"Copyright [yyyy] [name of copyright owner]\"). The README and CONTRIBUTING.md name no copyright holder, and the repository has no NOTICE file at that commit, so no copyright statement is asserted here; the repository owner is recorded for reference only, not as a confirmed copyright holder. None of the ten copied files carries a copyright or license comment. commonlisp.scm keeps its upstream \"Generated via\" pointer to the script that produced its symbol list, and markdown_inline.scm keeps its upstream credit to MDeiml/tree-sitter-markdown, whose MIT license is recorded with the markdown grammars. Checked with gh api at the pinned commit on 2026-10-27.",
+      "note": "The LICENSE at the pinned commit is the standard Apache-2.0 text with its appendix unfilled (\"Copyright [yyyy] [name of copyright owner]\"). The README and CONTRIBUTING.md name no copyright holder, and the repository has no NOTICE file at that commit, so no copyright statement is asserted here; the repository owner is recorded for reference only, not as a confirmed copyright holder. None of the eighteen copied files carries a copyright or license comment. commonlisp.scm keeps its upstream \"Generated via\" pointer to the script that produced its symbol list, and markdown_inline.scm keeps its upstream credit to MDeiml/tree-sitter-markdown, whose MIT license is recorded with the markdown grammars. Checked with gh api at the pinned commit on 2026-10-27; the eight files that came later were checked in the archive of that commit on 2026-12-22.",
       "repository_owner": "nvim-treesitter",
       "files": [
         {
@@ -30,8 +30,23 @@
           "modified": true
         },
         {
+          "file": "clojure.scm",
+          "upstream": "runtime/queries/clojure/highlights.scm",
+          "modified": false
+        },
+        {
           "file": "commonlisp.scm",
           "upstream": "runtime/queries/commonlisp/highlights.scm",
+          "modified": false
+        },
+        {
+          "file": "devicetree.scm",
+          "upstream": "runtime/queries/devicetree/highlights.scm",
+          "modified": false
+        },
+        {
+          "file": "dot.scm",
+          "upstream": "runtime/queries/dot/highlights.scm",
           "modified": false
         },
         {
@@ -40,8 +55,18 @@
           "modified": false
         },
         {
+          "file": "glsl.scm",
+          "upstream": "runtime/queries/glsl/highlights.scm",
+          "modified": false
+        },
+        {
           "file": "godot_resource.scm",
           "upstream": "runtime/queries/godot_resource/highlights.scm",
+          "modified": false
+        },
+        {
+          "file": "gomod.scm",
+          "upstream": "runtime/queries/gomod/highlights.scm",
           "modified": false
         },
         {
@@ -65,6 +90,16 @@
           "modified": true
         },
         {
+          "file": "pkl.scm",
+          "upstream": "runtime/queries/pkl/highlights.scm",
+          "modified": false
+        },
+        {
+          "file": "promql.scm",
+          "upstream": "runtime/queries/promql/highlights.scm",
+          "modified": false
+        },
+        {
           "file": "rst.scm",
           "upstream": "runtime/queries/rst/highlights.scm",
           "modified": false
@@ -73,6 +108,11 @@
           "file": "typst.scm",
           "upstream": "runtime/queries/typst/highlights.scm",
           "modified": true
+        },
+        {
+          "file": "wgsl.scm",
+          "upstream": "runtime/queries/wgsl/highlights.scm",
+          "modified": false
         }
       ]
     },

@@ -76,7 +76,7 @@ var Chatito string
 //go:embed upstream/circom.scm
 var Circom string
 
-//go:embed upstream/clojure.scm
+//go:embed clojure.scm
 var Clojure string
 
 //go:embed upstream/cmake.scm
@@ -130,7 +130,7 @@ var Dart string
 //go:embed upstream/desktop.scm
 var Desktop string
 
-//go:embed upstream/devicetree.scm
+//go:embed devicetree.scm
 var Devicetree string
 
 //go:embed upstream/dhall.scm
@@ -148,7 +148,7 @@ var Djot string
 //go:embed upstream/dockerfile.scm
 var Dockerfile string
 
-//go:embed upstream/dot.scm
+//go:embed dot.scm
 var Dot string
 
 //go:embed upstream/doxygen.scm
@@ -244,7 +244,7 @@ var Gitignore string
 //go:embed upstream/gleam.scm
 var Gleam string
 
-//go:embed upstream/glsl.scm
+//go:embed glsl.scm
 var Glsl string
 
 //go:embed upstream/gn.scm
@@ -256,7 +256,7 @@ var Go string
 //go:embed godot_resource.scm
 var Godot_resource string
 
-//go:embed upstream/gomod.scm
+//go:embed gomod.scm
 var Gomod string
 
 //go:embed upstream/graphql.scm
@@ -433,7 +433,7 @@ var Perl string
 //go:embed upstream/php.scm
 var Php string
 
-//go:embed upstream/pkl.scm
+//go:embed pkl.scm
 var Pkl string
 
 //go:embed upstream/powershell.scm
@@ -445,7 +445,7 @@ var Prisma string
 //go:embed prolog.scm
 var Prolog string
 
-//go:embed upstream/promql.scm
+//go:embed promql.scm
 var Promql string
 
 //go:embed upstream/properties.scm
@@ -604,7 +604,7 @@ var Vue string
 //go:embed wat.scm
 var Wat string
 
-//go:embed upstream/wgsl.scm
+//go:embed wgsl.scm
 var Wgsl string
 
 //go:embed wolfram.scm

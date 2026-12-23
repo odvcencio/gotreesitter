@@ -22,7 +22,7 @@ func init() {
 func Language() *gotreesitter.Language { return grammarruntime.Language("glsl.bin") }
 
 // HighlightQuery returns the tree-sitter highlight query for glsl.
-func HighlightQuery() string { return highlightqueries.Glsl }
+func HighlightQuery() string { return highlightqueries.C + "\n" + highlightqueries.Glsl }
 
 // TagsQuery returns the tree-sitter tags query for glsl.
 func TagsQuery() string { return tagsQuery }

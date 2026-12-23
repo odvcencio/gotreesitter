@@ -101,7 +101,8 @@ func TestHighlightInheritanceEdgesResolve(t *testing.T) {
 
 // TestHighlightCompositionFixes pins the three defects of the old name table:
 // angular never got its html parent, cuda was blocked from its cpp parent, and
-// glsl composed the C query a second time on top of its embedded copy.
+// glsl composed the C query a second time on top of the copy in the query of
+// its repository.
 func TestHighlightCompositionFixes(t *testing.T) {
 	get := func(name string) *LangEntry {
 		entry := DetectLanguageByName(name)
@@ -120,8 +121,12 @@ func TestHighlightCompositionFixes(t *testing.T) {
 	if want := highlightquery.DropQueryPatterns(cpp.HighlightQuery, highlightInheritDropNodes["cuda"]); !strings.HasPrefix(cuda.HighlightQuery, want) {
 		t.Error("cuda must compose the rest of the cpp query ahead of its own")
 	}
-	if glsl := get("glsl"); glsl.HighlightQuery != glsl.rawHighlightQuery {
-		t.Error("glsl already embeds the C query; composing C again duplicates every pattern")
+	c, glsl := get("c"), get("glsl")
+	if !strings.HasPrefix(glsl.HighlightQuery, c.HighlightQuery) {
+		t.Error("glsl must compose the c query ahead of its own")
+	}
+	if n := strings.Count(glsl.HighlightQuery, `"sizeof"`); n != 1 {
+		t.Errorf("the glsl query has the C keyword sizeof %d times, want 1: the C patterns must be there once", n)
 	}
 }
 
