@@ -78,7 +78,7 @@ func (r Request) CheckFixture() error {
 		"2cbee62e4d670ab9c13b75578d5e6b31b538c1d71dc262f97caa99d75661d2bb":
 		return nil
 	// TestCcoreD8TypeScriptProbeLedgerMatchesPinnedC, steps 4 and 5 of 96.
-	case "7ec208055d184c8a59700dbb850df18fbc73f5a226a10fc681981a5fc9972f73":
+	case "f10524e3cd775ce3d672e74df6c236175bb37973d03b49dd0f90a11d36458c8e":
 		return nil
 	}
 	return fmt.Errorf("unverified D8 fixture for %s (%d edits, %d splits): %s", r.Language, len(r.Steps), len(r.Checks), sum)

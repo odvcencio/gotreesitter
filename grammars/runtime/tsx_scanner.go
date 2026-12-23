@@ -37,9 +37,9 @@ const (
 	tsxSymTemplateChars   gotreesitter.Symbol = 168
 	tsxSymTernaryQmark    gotreesitter.Symbol = 169
 	tsxSymHtmlComment     gotreesitter.Symbol = 170
-	tsxSymLogicalOr       gotreesitter.Symbol = 81
-	tsxSymEscapeSequence  gotreesitter.Symbol = 109
-	tsxSymRegexPattern    gotreesitter.Symbol = 114
+	tsxSymLogicalOr       gotreesitter.Symbol = 82
+	tsxSymEscapeSequence  gotreesitter.Symbol = 110
+	tsxSymRegexPattern    gotreesitter.Symbol = 115
 	tsxSymJsxText         gotreesitter.Symbol = 171
 	tsxSymFuncSigAutoSemi gotreesitter.Symbol = 172
 	tsxSymErrorRecovery   gotreesitter.Symbol = 173

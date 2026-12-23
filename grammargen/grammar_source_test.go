@@ -348,7 +348,7 @@ func TestImportedJavaScriptTypeScriptTSXFortranGrammarConstructors(t *testing.T)
 		{
 			name:         "typescript",
 			grammar:      TypeScriptGrammar(),
-			rules:        235,
+			rules:        237,
 			binaryRepeat: true,
 			externals: []string{
 				"_automatic_semicolon",
@@ -366,7 +366,7 @@ func TestImportedJavaScriptTypeScriptTSXFortranGrammarConstructors(t *testing.T)
 		{
 			name:         "tsx",
 			grammar:      TSXGrammar(),
-			rules:        235,
+			rules:        237,
 			binaryRepeat: true,
 			externals: []string{
 				"_automatic_semicolon",
