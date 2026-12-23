@@ -29,7 +29,7 @@ Summary
      1  MPL-2.0
      1  Unlicense
 
-15 embedded highlight query files, copied from 8 upstream repositories
+23 embedded highlight query files, copied from 8 upstream repositories
 (see "Imported highlight queries").
 
 Copyleft components (GPL-3.0 / MPL-2.0)
@@ -161,21 +161,30 @@ nvim-treesitter -- https://github.com/nvim-treesitter/nvim-treesitter @ a2f69447
     ("Copyright [yyyy] [name of copyright owner]"). The README and CONTRIBUTING.md name no copyright
     holder, and the repository has no NOTICE file at that commit, so no copyright statement is
     asserted here; the repository owner is recorded for reference only, not as a confirmed copyright
-    holder. None of the ten copied files carries a copyright or license comment. commonlisp.scm
+    holder. None of the eighteen copied files carries a copyright or license comment. commonlisp.scm
     keeps its upstream "Generated via" pointer to the script that produced its symbol list, and
     markdown_inline.scm keeps its upstream credit to MDeiml/tree-sitter-markdown, whose MIT license
-    is recorded with the markdown grammars. Checked with gh api at the pinned commit on 2026-10-27.
+    is recorded with the markdown grammars. Checked with gh api at the pinned commit on 2026-10-27;
+    the eight files that came later were checked in the archive of that commit on 2026-12-22.
   Files:
     astro.scm            <- runtime/queries/astro/highlights.scm (modified)
+    clojure.scm          <- runtime/queries/clojure/highlights.scm
     commonlisp.scm       <- runtime/queries/commonlisp/highlights.scm
+    devicetree.scm       <- runtime/queries/devicetree/highlights.scm
+    dot.scm              <- runtime/queries/dot/highlights.scm
     fennel.scm           <- runtime/queries/fennel/highlights.scm
+    glsl.scm             <- runtime/queries/glsl/highlights.scm
     godot_resource.scm   <- runtime/queries/godot_resource/highlights.scm
+    gomod.scm            <- runtime/queries/gomod/highlights.scm
     hlsl.scm             <- runtime/queries/hlsl/highlights.scm
     html.scm             <- runtime/queries/html_tags/highlights.scm (modified)
     jsdoc.scm            <- runtime/queries/jsdoc/highlights.scm
     markdown_inline.scm  <- runtime/queries/markdown_inline/highlights.scm (modified)
+    pkl.scm              <- runtime/queries/pkl/highlights.scm
+    promql.scm           <- runtime/queries/promql/highlights.scm
     rst.scm              <- runtime/queries/rst/highlights.scm
     typst.scm            <- runtime/queries/typst/highlights.scm (modified)
+    wgsl.scm             <- runtime/queries/wgsl/highlights.scm
 
 nvim-treesitter-kotlin-query -- https://github.com/nvim-treesitter/nvim-treesitter @ f8ab59861eed
   (no copyright line stated upstream; repository owner: nvim-treesitter)

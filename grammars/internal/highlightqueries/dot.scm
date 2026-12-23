@@ -1,3 +1,8 @@
+; Source: nvim-treesitter/nvim-treesitter runtime/queries/dot/highlights.scm at a2f694478be07f89c2d03cc17858a8745a400c4b (Apache-2.0)
+; Change: none.
+
+(identifier) @type
+
 [
   "strict"
   "graph"
@@ -6,7 +11,9 @@
   "node"
   "edge"
 ] @keyword
+
 (string_literal) @string
+
 (number_literal) @number
 
 [
@@ -30,24 +37,16 @@
 
 (subgraph
   id: (id
-    (identifier) @namespace)
-)
+    (identifier) @module))
 
 (attribute
   name: (id
-    (identifier) @type)
-)
+    (identifier) @variable.member))
 
 (attribute
   value: (id
-    (identifier) @constant)
-)
+    (identifier) @constant))
 
-[
-(comment)
-(preproc)
-] @comment
+(comment) @comment @spell
 
-(ERROR) @error
-
-(identifier) @variable
+(preproc) @keyword.directive
