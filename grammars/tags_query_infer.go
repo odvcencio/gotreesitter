@@ -28,107 +28,17 @@ type inferredTagsQueryCacheEntry struct {
 	query string
 }
 
-// inferredTagsQueryOverrides holds two kinds of entries, both per-language
-// data, exactly like the pre-existing Go row:
+// inferredTagsQueryOverrides holds the tags queries of the languages for which the shared
+// table below misses or misnames definitions. Those of the most used languages are in
+// tags_query_core.go.
 //
-//  1. Precision overrides: the shared inference table either misses a
-//     language's conventional shapes or misnames them (a field-constrained
-//     query resolves what a positional pattern cannot, e.g. the Go override
-//     already does for the return-type overcapture bug). These use `name:`
-//     and other field constraints verified against this repository's
-//     compiled grammars, not against upstream tree-sitter, because a
-//     grammargen/ts2go-compiled blob's field map is the fact that matters
-//     here.
-//
-//  2. Golden-fixture freezes: python, javascript, typescript, tsx, java,
-//     rust, c, cpp, and c_sharp each already carry a committed, exact-match
-//     golden fixture in the core package (outline_golden_test.go,
-//     testdata/outline/**). Those files sit outside grammars/ and are out of
-//     scope for a grammars-data change, and TestOutlineGoldens compares full
-//     JSON including DefinitionKinds() -- which is the compiled query's
-//     static capture-name list, so even an unmatched new pattern changes it.
-//     Any shared-inferredTagsQueryPatterns edit that a frozen language's
-//     grammar happens to satisfy would silently move that language's golden
-//     output. Snapshotting each one's pre-change resolved query here removes
-//     that whole risk class: overrides short-circuit inference (see
-//     inferredTagsQuery below) before the shared table is ever consulted, so
-//     these nine stay byte-identical no matter what the shared table gains.
-//     Each snapshot is the exact string ResolveTagsQuery produced before
-//     this change; verified unchanged by TestOutlineGoldens continuing to
-//     pass. A future change that also updates the goldens in the same
-//     commit is free to replace any of these with a real fix.
-//
-//  3. Impossible-pattern fixes (2026-08-11, cgo_harness C-oracle exhaustive
-//     sweep, cgo_harness/outline_differential_test.go): tree-sitter's C
-//     ts_query_new statically rejects a pattern whose child node type can
-//     never occur at that position in the grammar's rules ("Impossible
-//     pattern"), and rejects the WHOLE multi-pattern query atomically --
-//     one bad line drops every valid line for that language on the C side.
-//     gotreesitter's Go NewQuery has no equivalent static check, so a dead
-//     line "compiled" here while producing zero matches, silently masking
-//     the C incompatibility. Because C reports only the FIRST impossible
-//     pattern it hits, an initial hand-reported list (from a first C-oracle
-//     pass) undercounted: fixing pattern 1 in a language's query routinely
-//     exposed pattern 2 on the next compile attempt. Every row below was
-//     therefore run against BOTH sides before being trusted fixed: Go side
-//     via SExpr(lang) dumps of this repository's own compiled grammar
-//     blobs plus an isolated single-pattern gotreesitter.NewQuery/Execute
-//     firing test (0 matches = dead), C side via
-//
-//     CGO_ENABLED=1 GTS_PARITY_ALLOW_HOST=1 go test -tags "cgo treesitter_c_parity" \
-//     ./cgo_harness -run 'TestOutlineOracleDifferential/CoreNine' -v
-//
-//     which now reports status=equal for all nine core languages (go,
-//     python, javascript, typescript, tsx, rust, java, c, cpp) -- zero
-//     query_incompatible, zero diverged. Final dead/corrected rows, all
-//     confirmed 0-match on Go and "Impossible pattern" on C before the fix,
-//     and firing correctly (or simply absent, superseded by a working row)
-//     after it:
-//     - javascript: (method_definition (identifier) @name) -- every JS
-//     method_definition names through property_identifier,
-//     computed_property_name, or private_property_identifier, never a
-//     bare identifier.
-//     - typescript, tsx: (function_declaration (type_identifier) @name);
-//     (class_declaration (identifier) @name); (interface_declaration
-//     (identifier) @name); (enum_declaration (type_identifier) @name).
-//     The pattern is consistent: function/enum name through (identifier)
-//     only, class/interface name through (type_identifier) only -- never
-//     the other spelling, for any of the four.
-//     - java: (class_declaration (type_identifier) @name);
-//     (interface_declaration (type_identifier) @name); (enum_declaration
-//     (type_identifier) @name). Java's own-name child is (identifier)
-//     only for all three; type_identifier appears solely inside
-//     type_parameters/superclass/super_interfaces/extends/implements
-//     clauses, never as the declaration's own name.
-//     - c, cpp: (function_definition (identifier) @name) and
-//     (function_definition (field_identifier) @name) -- a
-//     function_definition's name is always wrapped one level inside
-//     function_declarator, never a bare direct child; the two wrapped
-//     rows already cover both spellings. cpp's (type_definition
-//     (identifier) @name) -- a typedef's target is always
-//     (type_identifier) in this grammar family, never plain identifier.
-//     - rust, c, cpp: (call_expression (field_identifier) @name) for a
-//     method-call reference like "obj.method()" -- field_identifier is
-//     always nested one level inside field_expression, never a bare
-//     direct child of call_expression. Corrected in place (not deleted)
-//     to (call_expression (field_expression (field_identifier) @name))
-//     @reference.call, which fires correctly on the same witness.
-//     Every row above is either a removal (a working alternate spelling
-//     already covers the same capture name) or, for the three
-//     field_identifier reference corrections, a reference.* capture:
-//     OutlineTree's collectOutlineCandidates discards any match without a
-//     definition.* capture before it is ever counted (outline.go), and
-//     DefinitionKinds() filters CaptureNames() to the "definition." prefix
-//     (isOutlineDefinitionCapture). So none of this can move Symbols, any
-//     OutlineReport counter, or DefinitionKinds() for a frozen language --
-//     confirmed by TestOutlineGoldens continuing to pass byte for byte
-//     after every edit in this list.
-//     python and c_sharp were checked against the same method (real
-//     source, SExpr dump, isolated single-pattern firing test, and the
-//     CoreNine C-oracle run above) and carry no structurally-impossible
-//     row. c_sharp's method_declaration name/return-type collision is a
-//     real, already-documented ambiguity (see the c_sharp golden fixture
-//     purpose string), not a dead pattern, and is left exactly as shipped.
+// Impossible-pattern fixes (2026-08-11): C rejects a whole query if one of its patterns can
+// never match in the grammar ("Impossible pattern"), and it reports only the first such
+// pattern. The queries of go, python, javascript, typescript, tsx, rust, java, c, cpp,
+// c_sharp and lua were then checked pattern by pattern; the test file
+// roottest/query/query_impossible_pattern_test.go lists what was removed.
+// TestOutlineOracleDifferential in cgo_harness compiles these queries in C and compares what
+// they find.
 var inferredTagsQueryOverrides = map[string]string{
 	"less": "(call_expression name: (function_name) @name) @reference.call",
 	// BitBake uses python_identifier (not identifier) inside embedded Python calls
@@ -206,109 +116,41 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(call_expression function: (selector_expression field: (field_identifier) @name)) @reference.call",
 	}, "\n"),
 
-	// --- golden-fixture freezes (see comment above) ---
-
-	"python": strings.Join([]string{
-		"(function_definition (identifier) @name) @definition.function",
-		"(class_definition (identifier) @name) @definition.class",
-		"(call (identifier) @name) @reference.call",
-		"(call (attribute (identifier) @name)) @reference.call",
-	}, "\n"),
-	"javascript": strings.Join([]string{
-		"(function_declaration (identifier) @name) @definition.function",
-		"(method_definition (property_identifier) @name) @definition.method",
-		"(class_declaration (identifier) @name) @definition.class",
-		"(call_expression (identifier) @name) @reference.call",
-		"(call_expression (member_expression (property_identifier) @name)) @reference.call",
-	}, "\n"),
-	"typescript": strings.Join([]string{
-		"(function_declaration (identifier) @name) @definition.function",
-		"(method_definition (property_identifier) @name) @definition.method",
-		"(class_declaration (type_identifier) @name) @definition.class",
-		"(interface_declaration (type_identifier) @name) @definition.interface",
-		"(enum_declaration (identifier) @name) @definition.type",
-		"(call_expression (identifier) @name) @reference.call",
-		"(call_expression (member_expression (property_identifier) @name)) @reference.call",
-	}, "\n"),
-	"tsx": strings.Join([]string{
-		"(function_declaration (identifier) @name) @definition.function",
-		"(method_definition (property_identifier) @name) @definition.method",
-		"(class_declaration (type_identifier) @name) @definition.class",
-		"(interface_declaration (type_identifier) @name) @definition.interface",
-		"(enum_declaration (identifier) @name) @definition.type",
-		"(call_expression (identifier) @name) @reference.call",
-		"(call_expression (member_expression (property_identifier) @name)) @reference.call",
-	}, "\n"),
-	"java": strings.Join([]string{
-		"(method_declaration (identifier) @name) @definition.method",
-		"(class_declaration (identifier) @name) @definition.class",
-		"(interface_declaration (identifier) @name) @definition.interface",
-		"(enum_declaration (identifier) @name) @definition.type",
-		"(constructor_declaration (identifier) @name) @definition.constructor",
-		"(method_invocation (identifier) @name) @reference.call",
-	}, "\n"),
-	"rust": strings.Join([]string{
-		"(function_item (identifier) @name) @definition.function",
-		"(function_signature_item (identifier) @name) @definition.function",
-		"(struct_item (type_identifier) @name) @definition.type",
-		"(enum_item (type_identifier) @name) @definition.type",
-		"(trait_item (type_identifier) @name) @definition.type",
-		"(call_expression (identifier) @name) @reference.call",
-		"(call_expression (field_expression (field_identifier) @name)) @reference.call",
-		"(call_expression (scoped_identifier (identifier) @name)) @reference.call",
-		"(macro_invocation (identifier) @name) @reference.call",
-	}, "\n"),
-	"c": strings.Join([]string{
-		"(function_definition (function_declarator (identifier) @name)) @definition.function",
-		"(function_definition (function_declarator (field_identifier) @name)) @definition.function",
-		"(type_definition (type_identifier) @name) @definition.type",
-		"(struct_specifier (type_identifier) @name) @definition.type",
-		"(call_expression (identifier) @name) @reference.call",
-		"(call_expression (field_expression (field_identifier) @name)) @reference.call",
-	}, "\n"),
-	"cpp": strings.Join([]string{
-		"(function_definition (function_declarator (identifier) @name)) @definition.function",
-		"(function_definition (function_declarator (field_identifier) @name)) @definition.function",
-		"(type_definition (type_identifier) @name) @definition.type",
-		"(class_specifier (type_identifier) @name) @definition.class",
-		"(struct_specifier (type_identifier) @name) @definition.type",
-		"(call_expression (identifier) @name) @reference.call",
-		"(call_expression (field_expression (field_identifier) @name)) @reference.call",
-	}, "\n"),
-	// Arduino inherits tree-sitter-cpp's grammar rules, so field_identifier
-	// inside call_expression is nested inside field_expression and
-	// function_definition's name is nested inside function_declarator.
-	"arduino": strings.Join([]string{
-		"(function_definition (function_declarator (identifier) @name)) @definition.function",
-		"(function_definition (function_declarator (field_identifier) @name)) @definition.function",
-		"(type_definition (type_identifier) @name) @definition.type",
-		"(class_specifier (type_identifier) @name) @definition.class",
-		"(struct_specifier (type_identifier) @name) @definition.type",
-		"(call_expression (identifier) @name) @reference.call",
-		"(call_expression (field_expression (field_identifier) @name)) @reference.call",
-	}, "\n"),
-	// CUDA inherits C++'s call_expression grammar where field_identifier sits
-	// under field_expression rather than directly under call_expression.
-	"cuda": strings.Join([]string{
-		"(function_definition (function_declarator (identifier) @name)) @definition.function",
-		"(function_definition (function_declarator (field_identifier) @name)) @definition.function",
-		"(type_definition (type_identifier) @name) @definition.type",
-		"(class_specifier (type_identifier) @name) @definition.class",
-		"(struct_specifier (type_identifier) @name) @definition.type",
-		"(call_expression (identifier) @name) @reference.call",
-		"(call_expression (field_expression (field_identifier) @name)) @reference.call",
-	}, "\n"),
-	// HLSL inherits C++'s call_expression grammar where field_identifier sits
-	// under field_expression rather than directly under call_expression.
-	"hlsl": strings.Join([]string{
-		"(function_definition (function_declarator (identifier) @name)) @definition.function",
-		"(function_definition (function_declarator (field_identifier) @name)) @definition.function",
-		"(type_definition (type_identifier) @name) @definition.type",
-		"(class_specifier (type_identifier) @name) @definition.class",
-		"(struct_specifier (type_identifier) @name) @definition.type",
-		"(call_expression (identifier) @name) @reference.call",
-		"(call_expression (field_expression (field_identifier) @name)) @reference.call",
-	}, "\n"),
+	"python": pythonTagsQuery + `
+(class_definition name: (identifier) @name) @definition.class
+(type_alias_statement left: (type (identifier) @name)) @definition.type`,
+	"starlark": pythonTagsQuery,
+	"mojo": pythonTagsQuery + `
+(struct_definition name: (identifier) @name) @definition.struct
+(trait_definition name: (identifier) @name) @definition.interface
+(type_alias_statement . (type (identifier) @name)) @definition.type`,
+	"javascript": javascriptTagsQuery + `
+(class_declaration name: (identifier) @name) @definition.class
+(field_definition property: [(property_identifier) (private_property_identifier)] @name value: [(arrow_function) (function_expression)]) @definition.method`,
+	"typescript": javascriptTagsQuery + typescriptTagsQuery,
+	"tsx":        javascriptTagsQuery + typescriptTagsQuery,
+	"java": javaTagsQuery + `
+(record_declaration name: (identifier) @name) @definition.class
+(annotation_type_declaration name: (identifier) @name) @definition.interface
+(annotation_type_element_declaration name: (identifier) @name) @definition.method
+(compact_constructor_declaration name: (identifier) @name) @definition.constructor`,
+	"apex":    javaTagsQuery,
+	"rust":    rustTagsQuery,
+	"c_sharp": csharpTagsQuery,
+	"c":       cTagsQuery,
+	"glsl":    cTagsQuery,
+	"objc": cTagsQuery + `
+(class_interface . (identifier) @name) @definition.class
+(class_implementation . (identifier) @name) @definition.class
+(protocol_declaration . (identifier) @name) @definition.interface
+(method_declaration (method_type) . (identifier) @name) @definition.method
+(method_definition (method_type) . (identifier) @name) @definition.method
+(message_expression receiver: (_) . method: (identifier) @name) @reference.call`,
+	"cpp": cTagsQuery + cppTagsQuery,
+	// These three grammars extend the one of C++.
+	"arduino": cTagsQuery + cppTagsQuery,
+	"cuda":    cTagsQuery + cppTagsQuery,
+	"hlsl":    cTagsQuery + cppTagsQuery,
 	// VHDL's interface_declaration holds an identifier_list rather than a direct
 	// identifier child, so the shared interface_declaration pattern is impossible.
 	"vhdl": strings.Join([]string{
@@ -322,13 +164,6 @@ var inferredTagsQueryOverrides = map[string]string{
 		"(subtype_declaration type: (identifier) @name) @definition.type",
 		"(interface_declaration (identifier_list (identifier) @name)) @definition.interface",
 	}, "\n"),
-	"c_sharp": strings.Join([]string{
-		"(method_declaration (identifier) @name) @definition.method",
-		"(class_declaration (identifier) @name) @definition.class",
-		"(interface_declaration (identifier) @name) @definition.interface",
-		"(enum_declaration (identifier) @name) @definition.type",
-		"(constructor_declaration (identifier) @name) @definition.constructor",
-	}, "\n"),
 
 	// --- stage-5 coverage growth overrides (2026-08-11) ---
 	//
@@ -337,8 +172,7 @@ var inferredTagsQueryOverrides = map[string]string{
 	// Node.SExpr(lang) was read to confirm the exact child shape, and the
 	// candidate pattern was run in isolation through gotreesitter.NewTagger
 	// to confirm it fires exactly once per definition with the expected
-	// name text and no duplicate/conflicting capture. None of these touch a
-	// golden-frozen language.
+	// name text and no duplicate/conflicting capture.
 
 	// PHP: the grammar has no plain "identifier" symbol at all (verified:
 	// SymbolByName("identifier") absent) -- every name-bearing leaf is
@@ -772,53 +606,9 @@ var inferredTagsQueryOverrides = map[string]string{
 	// pattern is impossible and causes pinned C to reject the query.
 	"css": "(call_expression (function_name) @name) @reference.call",
 
-	// Preserve the inferred Objective-C tags that compile with the pinned
-	// grammar. The class type_identifier and call field_identifier forms
-	// are impossible direct matches and make C reject the entire query.
-	"objc": strings.Join([]string{
-		"(function_definition (identifier) @name) @definition.function",
-		"(function_definition (field_identifier) @name) @definition.function",
-		"(function_definition (function_declarator (identifier) @name)) @definition.function",
-		"(function_definition (function_declarator (field_identifier) @name)) @definition.function",
-		"(method_declaration (identifier) @name) @definition.method",
-		"(method_declaration (field_identifier) @name) @definition.method",
-		"(method_definition (identifier) @name) @definition.method",
-		"(class_declaration (identifier) @name) @definition.class",
-		"(type_definition (type_identifier) @name) @definition.type",
-		"(type_definition (identifier) @name) @definition.type",
-		"(struct_specifier (type_identifier) @name) @definition.type",
-		"(call_expression (identifier) @name) @reference.call",
-	}, "\n"),
-
-	// The next eight keep the inferred rows that pinned C compiles. Pinned C
-	// rejected each inferred query whole as an "Impossible pattern"; every
-	// row left out below was rejected on its own when each inferred row was
-	// compiled separately against the pinned grammar. The rows left out match
-	// nothing in Go either, so Go results do not change.
-	//
-	// Apex: names are identifier, never field_identifier or type_identifier.
-	"apex": strings.Join([]string{
-		"(method_declaration (identifier) @name) @definition.method",
-		"(class_declaration (identifier) @name) @definition.class",
-		"(interface_declaration (identifier) @name) @definition.interface",
-		"(enum_declaration (identifier) @name) @definition.type",
-		"(constructor_declaration (identifier) @name) @definition.constructor",
-		"(method_invocation (identifier) @name) @reference.call",
-	}, "\n"),
 	// Circom: a call has no property_identifier or member_expression callee.
 	"circom": strings.Join([]string{
 		"(function_definition (identifier) @name) @definition.function",
-		"(call_expression (identifier) @name) @reference.call",
-	}, "\n"),
-	// GLSL: a call's callee is never a bare field_identifier.
-	"glsl": strings.Join([]string{
-		"(function_definition (identifier) @name) @definition.function",
-		"(function_definition (field_identifier) @name) @definition.function",
-		"(function_definition (function_declarator (identifier) @name)) @definition.function",
-		"(function_definition (function_declarator (field_identifier) @name)) @definition.function",
-		"(type_definition (type_identifier) @name) @definition.type",
-		"(type_definition (identifier) @name) @definition.type",
-		"(struct_specifier (type_identifier) @name) @definition.type",
 		"(call_expression (identifier) @name) @reference.call",
 	}, "\n"),
 	// Move: a call's callee is never a bare identifier.

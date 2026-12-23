@@ -1,14 +1,17 @@
 {
   "language": "cpp",
   "fixture": "cpp/registry.cpp",
-  "purpose": "class with member function definitions nested inside it; clean of the struct_specifier over-capture only because the parameter type omits the class keyword",
+  "purpose": "namespace, struct, class with methods nested inside it, function",
   "query_definition_kinds": [
     "class",
     "function",
+    "macro",
+    "method",
+    "module",
     "type"
   ],
   "report": {
-    "Symbols": 5,
+    "Symbols": 6,
     "OmittedNoName": 0,
     "OmittedDuplicate": 0,
     "OmittedNameConflict": 0,
@@ -23,96 +26,116 @@
   },
   "symbols": [
     {
-      "kind": "type",
-      "name": "Point",
-      "node_type": "struct_specifier",
+      "kind": "module",
+      "name": "demo",
+      "node_type": "namespace_definition",
       "range": {
-        "start_byte": 18,
-        "end_byte": 56,
-        "start_point": "2:0",
-        "end_point": "5:1"
+        "start_byte": 0,
+        "end_byte": 288,
+        "start_point": "0:0",
+        "end_point": "25:1"
       },
       "name_range": {
-        "start_byte": 25,
-        "end_byte": 30,
-        "start_point": "2:7",
-        "end_point": "2:12"
-      },
-      "owner": ""
-    },
-    {
-      "kind": "class",
-      "name": "Registry",
-      "node_type": "class_specifier",
-      "range": {
-        "start_byte": 59,
-        "end_byte": 214,
-        "start_point": "7:0",
-        "end_point": "19:1"
-      },
-      "name_range": {
-        "start_byte": 65,
-        "end_byte": 73,
-        "start_point": "7:6",
-        "end_point": "7:14"
+        "start_byte": 10,
+        "end_byte": 14,
+        "start_point": "0:10",
+        "end_point": "0:14"
       },
       "owner": "",
       "children": [
         {
-          "kind": "function",
-          "name": "count",
-          "node_type": "function_definition",
+          "kind": "type",
+          "name": "Point",
+          "node_type": "struct_specifier",
           "range": {
-            "start_byte": 88,
-            "end_byte": 136,
-            "start_point": "9:4",
-            "end_point": "11:5"
+            "start_byte": 18,
+            "end_byte": 56,
+            "start_point": "2:0",
+            "end_point": "5:1"
           },
           "name_range": {
-            "start_byte": 92,
-            "end_byte": 97,
-            "start_point": "9:8",
-            "end_point": "9:13"
+            "start_byte": 25,
+            "end_byte": 30,
+            "start_point": "2:7",
+            "end_point": "2:12"
           },
           "owner": ""
         },
         {
-          "kind": "function",
-          "name": "reset",
-          "node_type": "function_definition",
+          "kind": "class",
+          "name": "Registry",
+          "node_type": "class_specifier",
           "range": {
-            "start_byte": 142,
-            "end_byte": 182,
-            "start_point": "13:4",
-            "end_point": "15:5"
+            "start_byte": 59,
+            "end_byte": 214,
+            "start_point": "7:0",
+            "end_point": "19:1"
           },
           "name_range": {
-            "start_byte": 147,
-            "end_byte": 152,
-            "start_point": "13:9",
-            "end_point": "13:14"
+            "start_byte": 65,
+            "end_byte": 73,
+            "start_point": "7:6",
+            "end_point": "7:14"
+          },
+          "owner": "",
+          "children": [
+            {
+              "kind": "method",
+              "name": "count",
+              "node_type": "function_definition",
+              "range": {
+                "start_byte": 88,
+                "end_byte": 136,
+                "start_point": "9:4",
+                "end_point": "11:5"
+              },
+              "name_range": {
+                "start_byte": 92,
+                "end_byte": 97,
+                "start_point": "9:8",
+                "end_point": "9:13"
+              },
+              "owner": ""
+            },
+            {
+              "kind": "method",
+              "name": "reset",
+              "node_type": "function_definition",
+              "range": {
+                "start_byte": 142,
+                "end_byte": 182,
+                "start_point": "13:4",
+                "end_point": "15:5"
+              },
+              "name_range": {
+                "start_byte": 147,
+                "end_byte": 152,
+                "start_point": "13:9",
+                "end_point": "13:14"
+              },
+              "owner": ""
+            }
+          ]
+        },
+        {
+          "kind": "function",
+          "name": "total",
+          "node_type": "function_definition",
+          "range": {
+            "start_byte": 217,
+            "end_byte": 285,
+            "start_point": "21:0",
+            "end_point": "23:1"
+          },
+          "name_range": {
+            "start_byte": 221,
+            "end_byte": 226,
+            "start_point": "21:4",
+            "end_point": "21:9"
           },
           "owner": ""
         }
       ]
-    },
-    {
-      "kind": "function",
-      "name": "total",
-      "node_type": "function_definition",
-      "range": {
-        "start_byte": 217,
-        "end_byte": 285,
-        "start_point": "21:0",
-        "end_point": "23:1"
-      },
-      "name_range": {
-        "start_byte": 221,
-        "end_byte": 226,
-        "start_point": "21:4",
-        "end_point": "21:9"
-      },
-      "owner": ""
     }
   ]
 }

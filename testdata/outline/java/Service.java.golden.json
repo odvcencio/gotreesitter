@@ -10,7 +10,7 @@
     "type"
   ],
   "report": {
-    "Symbols": 8,
+    "Symbols": 9,
     "OmittedNoName": 0,
     "OmittedDuplicate": 0,
     "OmittedNameConflict": 0,
@@ -77,6 +77,24 @@
         "end_byte": 74,
         "start_point": "6:5",
         "end_point": "6:10"
+      },
+      "owner": ""
+    },
+    {
+      "kind": "record",
+      "name": "Point",
+      "node_type": "record_declaration",
+      "range": {
+        "start_byte": 99,
+        "end_byte": 129,
+        "start_point": "11:0",
+        "end_point": "12:1"
+      },
+      "name_range": {
+        "start_byte": 106,
+        "end_byte": 111,
+        "start_point": "11:7",
+        "end_point": "11:12"
       },
       "owner": ""
     },

@@ -27,4 +27,4 @@ func HighlightQuery() string { return highlightqueries.Apex }
 // TagsQuery returns the tree-sitter tags query for apex.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(method_declaration (identifier) @name) @definition.method\n(class_declaration (identifier) @name) @definition.class\n(interface_declaration (identifier) @name) @definition.interface\n(enum_declaration (identifier) @name) @definition.type\n(constructor_declaration (identifier) @name) @definition.constructor\n(method_invocation (identifier) @name) @reference.call"
+const tagsQuery = "\n(class_declaration name: (identifier) @name) @definition.class\n(interface_declaration name: (identifier) @name) @definition.interface\n(enum_declaration name: (identifier) @name) @definition.type\n(method_declaration name: (identifier) @name) @definition.method\n(constructor_declaration name: (identifier) @name) @definition.constructor\n(method_invocation name: (identifier) @name) @reference.call\n(object_creation_expression type: [(type_identifier) @name (generic_type (type_identifier) @name)]) @reference.class\n"

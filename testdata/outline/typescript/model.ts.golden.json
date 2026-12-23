@@ -7,10 +7,11 @@
     "function",
     "interface",
     "method",
+    "module",
     "type"
   ],
   "report": {
-    "Symbols": 7,
+    "Symbols": 8,
     "OmittedNoName": 0,
     "OmittedDuplicate": 0,
     "OmittedNameConflict": 0,
@@ -58,7 +59,27 @@
         "start_point": "5:17",
         "end_point": "5:22"
       },
-      "owner": ""
+      "owner": "",
+      "children": [
+        {
+          "kind": "method",
+          "name": "area",
+          "node_type": "method_signature",
+          "range": {
+            "start_byte": 65,
+            "end_byte": 79,
+            "start_point": "6:2",
+            "end_point": "6:16"
+          },
+          "name_range": {
+            "start_byte": 65,
+            "end_byte": 69,
+            "start_point": "6:2",
+            "end_point": "6:6"
+          },
+          "owner": ""
+        }
+      ]
     },
     {
       "kind": "class",

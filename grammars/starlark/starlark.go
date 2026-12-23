@@ -28,4 +28,4 @@ func HighlightQuery() string { return highlightqueries.Starlark }
 // TagsQuery returns the tree-sitter tags query for starlark.
 func TagsQuery() string { return tagsQuery }
 
-const tagsQuery = "(function_definition (identifier) @name) @definition.function\n(call (identifier) @name) @reference.call\n(call (attribute (identifier) @name)) @reference.call"
+const tagsQuery = "\n(function_definition name: (identifier) @name) @definition.function\n(call function: (identifier) @name) @reference.call\n(call function: (attribute attribute: (identifier) @name)) @reference.call\n"
