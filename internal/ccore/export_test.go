@@ -336,8 +336,8 @@ func FirstPageCharges() (recPage, kidPage int64) {
 // list, all versions that can merge, and the number of halted versions as haltedCount has it and
 // as a walk over all versions finds it.
 func (p *Parser) MergeCandidates() (looked, can []int, halted, all int) {
-	for k := 0; p.mergeCandidate(k) < len(p.heads); k++ {
-		looked = append(looked, p.mergeCandidate(k))
+	for j := p.mergeCandidate(0); j < len(p.heads); j = p.mergeCandidate(j + 1) {
+		looked = append(looked, j)
 	}
 	for i := range p.heads {
 		switch p.heads[i].status {
