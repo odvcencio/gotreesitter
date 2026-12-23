@@ -21,10 +21,8 @@ func main() {
 	manifest := flag.String("manifest", "", "batch mode: path to manifest file")
 	outdir := flag.String("outdir", "", "batch mode: output directory for generated files")
 	compact := flag.Bool("compact", true, "compact and intern repeated tables before encoding")
-	lexStatesOnly := flag.Bool("lexstates-only", false, "batch mode: only (re)generate *_external_lex_states_gen.go sidecars; never touch blobs, register stubs, or the embedded loader aggregate")
-	reservedWordsOnly := flag.Bool("reservedwords-only", false, "batch mode: only (re)generate *_reserved_words_gen.go sidecars; never touch blobs, register stubs, or the embedded loader aggregate")
 	aliasMapOnly := flag.Bool("alias-map-only", false, "refresh only nonterminal alias metadata in the existing -output blob from -input parser.c")
-	only := flag.String("only", "", "-lexstates-only/-reservedwords-only/-fetch-sources mode: comma-separated list of manifest language names to restrict to (ignored by plain batch mode, which always processes every manifest entry)")
+	only := flag.String("only", "", "-fetch-sources mode: comma-separated list of manifest language names to restrict to (ignored by plain batch mode, which always processes every manifest entry)")
 	fetchSources := flag.String("fetch-sources", "", "batch mode: write the pinned, patched parser.c of every manifest entry that ts2go converts to <dir>/<name>/parser.c for the blob freshness check; never writes blobs")
 	jobs := flag.Int("jobs", 4, "-fetch-sources mode: concurrent fetches")
 	tablebuildRecords := flag.String("tablebuild-records", "", "write the internal/tablebuild/ref record lines of -input parser.c to this file (strict reader); never writes a blob")
@@ -41,13 +39,13 @@ func main() {
 		}
 		return
 	}
-	if *aliasMapOnly && (*manifest != "" || *lexStatesOnly || *reservedWordsOnly) {
+	if *aliasMapOnly && *manifest != "" {
 		fmt.Fprintln(os.Stderr, "-alias-map-only requires single-file -input and -output")
 		os.Exit(2)
 	}
 
 	if *fetchSources != "" {
-		if *manifest == "" || *outdir != "" || *lexStatesOnly || *reservedWordsOnly || *aliasMapOnly {
+		if *manifest == "" || *outdir != "" || *aliasMapOnly {
 			fmt.Fprintln(os.Stderr, "-fetch-sources requires -manifest and no -outdir or other mode")
 			os.Exit(2)
 		}
@@ -66,28 +64,6 @@ func main() {
 		if *outdir == "" {
 			fmt.Fprintln(os.Stderr, "batch mode requires -outdir")
 			os.Exit(1)
-		}
-		if *lexStatesOnly {
-			var names []string
-			if *only != "" {
-				names = strings.Split(*only, ",")
-			}
-			if err := RunLexStatesOnlyManifest(*manifest, *outdir, *pkg, names); err != nil {
-				fmt.Fprintf(os.Stderr, "lexstates-only: %v\n", err)
-				os.Exit(1)
-			}
-			return
-		}
-		if *reservedWordsOnly {
-			var names []string
-			if *only != "" {
-				names = strings.Split(*only, ",")
-			}
-			if err := RunReservedWordsOnlyManifest(*manifest, *outdir, *pkg, names); err != nil {
-				fmt.Fprintf(os.Stderr, "reservedwords-only: %v\n", err)
-				os.Exit(1)
-			}
-			return
 		}
 		if err := RunBatchManifest(*manifest, *outdir, *pkg, *compact); err != nil {
 			fmt.Fprintf(os.Stderr, "batch: %v\n", err)
@@ -152,10 +128,6 @@ func main() {
 	code := GenerateEmbeddedGo(grammar, *pkg, blobName)
 	if err := os.WriteFile(*output, []byte(code), 0644); err != nil {
 		fmt.Fprintf(os.Stderr, "write %s: %v\n", *output, err)
-		os.Exit(1)
-	}
-	if err := writeExternalLexStatesSidecar(filepath.Dir(*output), *pkg, grammar.Name, filepath.Base(*input), grammar.ExternalLexStates); err != nil {
-		fmt.Fprintf(os.Stderr, "write external lex states: %v\n", err)
 		os.Exit(1)
 	}
 

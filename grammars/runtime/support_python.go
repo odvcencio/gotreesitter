@@ -10,7 +10,6 @@ var pythonRuntimeOnce sync.Once
 func RegisterPythonSupport() {
 	pythonRuntimeOnce.Do(func() {
 		registerPythonScanner()
-		registerPythonExternalLexStates()
 		RegisterExternalScanner("python", PythonExternalScanner{})
 	})
 }

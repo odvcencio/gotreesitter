@@ -10,7 +10,6 @@ var htmlRuntimeOnce sync.Once
 func RegisterHtmlSupport() {
 	htmlRuntimeOnce.Do(func() {
 		registerHtmlScanner()
-		registerHtmlExternalLexStates()
 		RegisterExternalScanner("html", HTMLExternalScanner{})
 	})
 }

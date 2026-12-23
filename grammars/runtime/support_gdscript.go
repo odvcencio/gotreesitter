@@ -10,7 +10,6 @@ var gdscriptRuntimeOnce sync.Once
 func RegisterGdscriptSupport() {
 	gdscriptRuntimeOnce.Do(func() {
 		registerGdscriptScanner()
-		registerGdscriptExternalLexStates()
 		RegisterExternalScanner("gdscript", GdscriptExternalScanner{})
 	})
 }

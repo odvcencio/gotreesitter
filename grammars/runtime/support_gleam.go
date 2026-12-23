@@ -10,7 +10,6 @@ var gleamRuntimeOnce sync.Once
 func RegisterGleamSupport() {
 	gleamRuntimeOnce.Do(func() {
 		registerGleamScanner()
-		registerGleamExternalLexStates()
 		RegisterExternalScanner("gleam", GleamExternalScanner{})
 	})
 }

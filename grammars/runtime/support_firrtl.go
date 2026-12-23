@@ -10,7 +10,6 @@ var firrtlRuntimeOnce sync.Once
 func RegisterFirrtlSupport() {
 	firrtlRuntimeOnce.Do(func() {
 		registerFirrtlScanner()
-		registerFirrtlExternalLexStates()
 		RegisterExternalScanner("firrtl", FirrtlExternalScanner{})
 	})
 }

@@ -10,7 +10,6 @@ var sqlRuntimeOnce sync.Once
 func RegisterSqlSupport() {
 	sqlRuntimeOnce.Do(func() {
 		registerSqlScanner()
-		registerSqlExternalLexStates()
 		RegisterExternalScanner("sql", SqlExternalScanner{})
 	})
 }

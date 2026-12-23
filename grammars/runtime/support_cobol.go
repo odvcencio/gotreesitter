@@ -10,7 +10,6 @@ var cobolRuntimeOnce sync.Once
 func RegisterCobolSupport() {
 	cobolRuntimeOnce.Do(func() {
 		registerCobolScanner()
-		registerCobolExternalLexStates()
 		RegisterExternalScanner("cobol", CobolExternalScanner{})
 	})
 }

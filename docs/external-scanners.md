@@ -285,8 +285,7 @@ lang.ExternalScanner = NewPawnScanner(lang)
 ```
 
 If you distribute through the `grammars` registry
-(`grammars.RegisterExternalScanner(name, s)` +
-`grammars.RegisterExternalLexStates(name, states)`, then
+(`grammars.RegisterExternalScanner(name, s)`, then
 `grammars.LoadLanguage(name, blob)` / `grammars.AttachLanguageSupport`),
 note one caveat verified against `grammars/embedded_loader.go`: for a
 language whose name has **no embedded reference blob in this repo**, the

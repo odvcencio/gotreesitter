@@ -10,7 +10,6 @@ var kdlRuntimeOnce sync.Once
 func RegisterKdlSupport() {
 	kdlRuntimeOnce.Do(func() {
 		registerKdlScanner()
-		registerKdlExternalLexStates()
 		RegisterExternalScanner("kdl", KdlExternalScanner{})
 	})
 }

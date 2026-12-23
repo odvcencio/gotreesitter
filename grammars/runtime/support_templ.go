@@ -11,8 +11,6 @@ func RegisterTemplSupport() {
 	templRuntimeOnce.Do(func() {
 		registerTemplScannerSpec()
 		registerTemplScanMode()
-		registerTemplExternalLexStates()
-		registerTemplReservedWords()
 		RegisterExternalScanner("templ", TemplExternalScanner{})
 	})
 }

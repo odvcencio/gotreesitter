@@ -10,7 +10,6 @@ var elmRuntimeOnce sync.Once
 func RegisterElmSupport() {
 	elmRuntimeOnce.Do(func() {
 		registerElmScanner()
-		registerElmExternalLexStates()
 		RegisterExternalScanner("elm", ElmExternalScanner{})
 	})
 }

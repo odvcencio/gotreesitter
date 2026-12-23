@@ -10,7 +10,6 @@ var crystalRuntimeOnce sync.Once
 func RegisterCrystalSupport() {
 	crystalRuntimeOnce.Do(func() {
 		registerCrystalScanner()
-		registerCrystalExternalLexStates()
 		RegisterExternalScanner("crystal", CrystalExternalScanner{})
 	})
 }

@@ -10,7 +10,6 @@ var gnRuntimeOnce sync.Once
 func RegisterGnSupport() {
 	gnRuntimeOnce.Do(func() {
 		registerGnScanner()
-		registerGnExternalLexStates()
 		RegisterExternalScanner("gn", GnExternalScanner{})
 	})
 }

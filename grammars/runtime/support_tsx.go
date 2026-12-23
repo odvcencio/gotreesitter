@@ -11,7 +11,6 @@ func RegisterTsxSupport() {
 	tsxRuntimeOnce.Do(func() {
 		registerTsxScanner()
 		registerTsxScanMode()
-		registerTsxExternalLexStates()
 		RegisterExternalScanner("tsx", TsxExternalScanner{})
 	})
 }

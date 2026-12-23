@@ -10,7 +10,6 @@ var cssRuntimeOnce sync.Once
 func RegisterCssSupport() {
 	cssRuntimeOnce.Do(func() {
 		registerCssScanner()
-		registerCssExternalLexStates()
 		RegisterExternalScanner("css", CssExternalScanner{})
 	})
 }

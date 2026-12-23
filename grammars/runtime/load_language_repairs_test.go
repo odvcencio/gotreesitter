@@ -24,58 +24,6 @@ func loadBlobForRepairTest(t *testing.T, name string) []byte {
 	return blob
 }
 
-func TestLoadLanguageAppliesReservedWordRepair(t *testing.T) {
-	RegisterPhpSupport()
-	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
-
-	cached := Language("php")
-	if len(cached.ReservedWords) == 0 || cached.MaxReservedWordSetSize == 0 {
-		t.Fatalf("cached php has no reserved words (len=%d, max=%d); fixture does not exercise the repair",
-			len(cached.ReservedWords), cached.MaxReservedWordSetSize)
-	}
-
-	lang, err := LoadLanguage("php", loadBlobForRepairTest(t, "php"))
-	if err != nil {
-		t.Fatalf("LoadLanguage(php): %v", err)
-	}
-	if lang.MaxReservedWordSetSize != cached.MaxReservedWordSetSize {
-		t.Fatalf("MaxReservedWordSetSize = %d, want %d (cached php)",
-			lang.MaxReservedWordSetSize, cached.MaxReservedWordSetSize)
-	}
-	if !slices.Equal(lang.ReservedWords, cached.ReservedWords) {
-		t.Fatalf("ReservedWords differ from cached php: got len=%d, want len=%d",
-			len(lang.ReservedWords), len(cached.ReservedWords))
-	}
-
-	// The shipped php blob now carries its own reserved words, so the
-	// comparison above would also pass against a plain decode. A blob that
-	// predates reserved-word extraction (no ReservedWords in the blob, as
-	// the sidecar in php_reserved_words_gen.go exists for) must gain
-	// the registered table through LoadLanguage: decodeLanguageBlobData
-	// attaches it, a plain gotreesitter.LoadLanguage would leave it empty.
-	stripped := &gotreesitter.Language{
-		Name:           "php",
-		SymbolCount:    cached.SymbolCount,
-		TokenCount:     cached.TokenCount,
-		SymbolNames:    append([]string(nil), cached.SymbolNames...),
-		SymbolMetadata: append([]gotreesitter.SymbolMetadata(nil), cached.SymbolMetadata...),
-		LexModes:       append([]gotreesitter.LexMode(nil), cached.LexModes...),
-		// ReservedWords and MaxReservedWordSetSize intentionally left empty.
-	}
-	strippedLang, err := LoadLanguage("php", encodeLanguageBlobForTest(t, stripped))
-	if err != nil {
-		t.Fatalf("LoadLanguage(php stripped blob): %v", err)
-	}
-	if strippedLang.MaxReservedWordSetSize != cached.MaxReservedWordSetSize {
-		t.Fatalf("stripped blob: MaxReservedWordSetSize = %d, want %d (cached php)",
-			strippedLang.MaxReservedWordSetSize, cached.MaxReservedWordSetSize)
-	}
-	if !slices.Equal(strippedLang.ReservedWords, cached.ReservedWords) {
-		t.Fatalf("stripped blob: ReservedWords differ from cached php: got len=%d, want len=%d",
-			len(strippedLang.ReservedWords), len(cached.ReservedWords))
-	}
-}
-
 func TestLoadLanguageAppliesDhallSymbolRepair(t *testing.T) {
 	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
 

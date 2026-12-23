@@ -295,14 +295,12 @@ field.
 - **`grammars.LoadLanguage(name string, data []byte)`**: Decodes through
   `decodeLanguageBlobData` (the same compaction and repairs as the
   built-in loaders below), then calls `AttachLanguageSupport(name, lang)`
-  to attach the registered external scanner and external lex states for
-  `name`.
+  to attach the external scanner registered for `name`.
 - **Built-in embedded language loaders** (`grammars.<Lang>Language()`,
   `grammars/<name>.Language()`): Decode embedded blobs through
   `decodeLanguageBlobData`, which additionally runs table compaction,
-  `repairNoLookaheadLexModes`, sidecar ABI 15 reserved-word table attachment
-  (`attachReservedWordsForBlob`), and built-in decode repairs before attaching
-  the registered external scanner and external lex states.
+  `repairNoLookaheadLexModes` and built-in decode repairs before attaching
+  the registered external scanner.
 
 ## Orthogonal versioning: Grammar ABI (`LanguageVersion`)
 

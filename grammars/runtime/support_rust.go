@@ -10,7 +10,6 @@ var rustRuntimeOnce sync.Once
 func RegisterRustSupport() {
 	rustRuntimeOnce.Do(func() {
 		registerRustScanner()
-		registerRustExternalLexStates()
 		RegisterExternalScanner("rust", RustExternalScanner{})
 	})
 }

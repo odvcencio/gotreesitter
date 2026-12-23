@@ -10,7 +10,6 @@ var jsdocRuntimeOnce sync.Once
 func RegisterJsdocSupport() {
 	jsdocRuntimeOnce.Do(func() {
 		registerJsdocScanner()
-		registerJsdocExternalLexStates()
 		RegisterExternalScanner("jsdoc", JsdocExternalScanner{})
 	})
 }

@@ -38,7 +38,7 @@ The relevant functions are all public:
 | `grammargen.GenerateLanguageAndBlob(g *Grammar) (*gotreesitter.Language, []byte, error)` | `grammargen/encode.go` | Same, plus a serialized Grammar Format v1 blob in one pass (`GTSVER1\0` header, optional `GTSLEX\x01\x00` end-state extension, optional `GTSBLOB\0` envelope + sorted `LargeStateGotos` trailer, gzipped gob payload; see [grammar-format-v1.md](grammar-format-v1.md)). Load with `gotreesitter.LoadLanguage`. `...WithContext` variants exist for cancellation. |
 | `grammargen.EmitGrammarGo(g *Grammar, pkgName, funcName string) ([]byte, error)` | `grammargen/emit_grammar_go.go` | Emit Go DSL source that reconstructs the grammar (useful for vendoring the grammar as reviewable Go code instead of JSON). |
 | `gotreesitter.LoadLanguage(data []byte) (*Language, error)` | `load_language.go` | Deserialize a blob at runtime. The only function needed to load a pre-compiled grammar — no grammargen import, no registry. |
-| `grammars.LoadLanguage(name string, data []byte)` | `grammars/runtime/embedded_loader.go` | Decodes with the same repairs as the built-in loaders, then attaches any external scanner and external lex-state tables registered for `name`. |
+| `grammars.LoadLanguage(name string, data []byte)` | `grammars/runtime/embedded_loader.go` | Decodes with the same repairs as the built-in loaders, then attaches the external scanner registered for `name`. |
 | `grammars.Register` / `grammars.RegisterExtension` | `grammars/registry.go` | Put your language into the shared registry: file-extension detection, markdown fence aliases, highlight queries. |
 | `taproot.Parse` / `taproot.ParseFromBlob` | `taproot/taproot.go` | One-call front-end: language generation + caching + parse + syntax-error formatting. |
 
@@ -503,6 +503,5 @@ specification and [versioning.md](versioning.md) for `v1.x` compatibility rules.
   `grammars.LoadLanguage(name, data)` and the built-in embedded loaders
   (`grammars.<Lang>Language()`, `grammars/<name>.Language()`) decode through
   `decodeLanguageBlobData`, which also runs table compaction,
-  `repairNoLookaheadLexModes`, sidecar ABI 15 reserved-word attachment, and
-  built-in decode repairs, and then attach the registered external scanner
-  and external lex states.
+  `repairNoLookaheadLexModes` and built-in decode repairs, and then attach the
+  registered external scanner.

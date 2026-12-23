@@ -10,7 +10,6 @@ var yamlRuntimeOnce sync.Once
 func RegisterYamlSupport() {
 	yamlRuntimeOnce.Do(func() {
 		registerYamlScanner()
-		registerYamlExternalLexStates()
 		RegisterExternalScanner("yaml", YamlExternalScanner{})
 	})
 }

@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -985,53 +983,6 @@ static const bool ts_external_scanner_states[13][EXTERNAL_TOKEN_COUNT] = {
 				}
 			}
 		})
-	}
-}
-
-func TestWriteExternalLexStatesSidecarRegistersTable(t *testing.T) {
-	dir := t.TempDir()
-	states := [][]bool{
-		{false, false},
-		{true, false},
-	}
-	if err := writeExternalLexStatesSidecar(dir, "grammars", "test_lang", "repo abc src/parser.c", states); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "test_lang_external_lex_states_gen.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := string(data)
-	for _, want := range []string{
-		"//go:build !grammar_subset || grammar_subset_test_lang",
-		"var testLangExternalLexStates = [][]bool{",
-		"/* 1 */ {true, false},",
-		"RegisterExternalLexStates(\"test_lang\", testLangExternalLexStates)",
-		"// Source: repo abc src/parser.c",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("generated sidecar missing %q:\n%s", want, got)
-		}
-	}
-}
-
-func TestWriteExternalLexStatesSidecarUsesSharedRuntime(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "runtime"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeExternalLexStatesSidecar(dir, "grammars", "test_lang", "fixture", [][]bool{{false}, {true}}); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "runtime", "test_lang_external_lex_states_gen.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "package grammarruntime") {
-		t.Fatal("sidecar uses the aggregate package")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "test_lang_external_lex_states_gen.go")); !os.IsNotExist(err) {
-		t.Fatalf("aggregate sidecar exists: %v", err)
 	}
 }
 

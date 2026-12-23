@@ -10,7 +10,6 @@ var hlslRuntimeOnce sync.Once
 func RegisterHlslSupport() {
 	hlslRuntimeOnce.Do(func() {
 		registerHlslScanner()
-		registerHlslExternalLexStates()
 		RegisterExternalScanner("hlsl", HlslExternalScanner{})
 	})
 }

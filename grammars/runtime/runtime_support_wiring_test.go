@@ -14,8 +14,8 @@ import (
 //  1. No per-grammar func init() exists in non-test files (only package-level
 //     configuration in embedded_loader.go and language_compact.go is allowed).
 //  2. Every unexported per-grammar func register<Name><Table>() defined in
-//     grammars/runtime is called from a support_<name>.go file, so cmd/ts2go
-//     sidecars can never be silently left unwired.
+//     grammars/runtime is called from a support_<name>.go file, so that no
+//     registration can silently be left out.
 func TestRuntimeSupportWiring(t *testing.T) {
 	allowedInitFiles := map[string]bool{
 		"embedded_loader.go":  true,
@@ -82,7 +82,7 @@ func isPerGrammarRegisterHelper(name string) bool {
 	if !strings.HasPrefix(name, "register") || len(name) <= len("register") {
 		return false
 	}
-	for _, suffix := range []string{"Scanner", "ScannerSpec", "ScanMode", "ExternalLexStates", "ReservedWords"} {
+	for _, suffix := range []string{"Scanner", "ScannerSpec", "ScanMode"} {
 		if strings.HasSuffix(name, suffix) {
 			return true
 		}

@@ -10,7 +10,6 @@ var beancountRuntimeOnce sync.Once
 func RegisterBeancountSupport() {
 	beancountRuntimeOnce.Do(func() {
 		registerBeancountScanner()
-		registerBeancountExternalLexStates()
 		RegisterExternalScanner("beancount", BeancountExternalScanner{})
 	})
 }
