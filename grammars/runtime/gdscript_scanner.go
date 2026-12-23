@@ -96,12 +96,12 @@ var gdsExternalScannerSpec = ExternalScannerSpec{
 func registerGdscriptScanner() {
 	RegisterExternalScannerSpec(gdsExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(GdscriptExternalScanner{}, (*gdscriptState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(GdscriptExternalScanner)
+	scanmode.RegisterScanner(gdscriptExternalScanner{}, (*gdscriptState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(gdscriptExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(GdscriptExternalScanner), right.(GdscriptExternalScanner)
+		a, b := left.(gdscriptExternalScanner), right.(gdscriptExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -143,7 +143,7 @@ func (s *gdscriptState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// GdscriptExternalScanner handles indent/dedent, strings, and body_end for GDScript.
+// gdscriptExternalScanner handles indent/dedent, strings, and body_end for GDScript.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -152,7 +152,7 @@ func (s *gdscriptState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type GdscriptExternalScanner struct {
+type gdscriptExternalScanner struct {
 	symbols         [gdsTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -161,27 +161,27 @@ type GdscriptExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers gdscript's external symbols.
-func (GdscriptExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := GdscriptExternalScanner{symbols: gdsDefaultSymTable}
+func (gdscriptExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := gdscriptExternalScanner{symbols: gdsDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, gdsExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s GdscriptExternalScanner) symbolTable() *[gdsTokenCount]gotreesitter.Symbol {
+func (s gdscriptExternalScanner) symbolTable() *[gdsTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([gdsTokenCount]gotreesitter.Symbol{}) {
 		return &gdsDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (GdscriptExternalScanner) Create() any {
+func (gdscriptExternalScanner) Create() any {
 	return &gdscriptState{indents: []uint16{0}}
 }
-func (GdscriptExternalScanner) Destroy(payload any) {}
+func (gdscriptExternalScanner) Destroy(payload any) {}
 
-func (GdscriptExternalScanner) Serialize(payload any, buf []byte) int {
+func (gdscriptExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*gdscriptState)
 	s.serializationIncomplete = false
 	if len(buf) == 0 {
@@ -213,7 +213,7 @@ func (GdscriptExternalScanner) Serialize(payload any, buf []byte) int {
 	return size
 }
 
-func (GdscriptExternalScanner) Deserialize(payload any, buf []byte) {
+func (gdscriptExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*gdscriptState)
 	s.serializationIncomplete = false
 	s.delimiters = s.delimiters[:0]
@@ -234,7 +234,7 @@ func (GdscriptExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc GdscriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc gdscriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*gdscriptState)
 	if len(s.indents) == 0 {
 		s.indents = append(s.indents, 0)

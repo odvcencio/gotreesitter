@@ -10,7 +10,7 @@ import "testing"
 // stops at the first zero byte, so for ASCII text only the first character of
 // the terminator and of the line are compared. The port compared whole lines.
 func TestRacketHereStringEndMatchesC(t *testing.T) {
-	scanner := RacketExternalScanner{}
+	scanner := racketExternalScanner{}
 	valid := make([]bool, racketTokenCount)
 	valid[racketTokHereStringBody] = true
 	sym := racketDefaultSymTable[racketTokHereStringBody]
@@ -42,7 +42,7 @@ func TestRacketHereStringEndMatchesC(t *testing.T) {
 // input (lexer->eof is false): "A\x00B\nA" then "A" matches at the third line
 // as C reads it, so the terminator "A\x00B" is compared with the line "A".
 func TestRacketHereStringRawBytesLikeC(t *testing.T) {
-	scanner := RacketExternalScanner{}
+	scanner := racketExternalScanner{}
 	valid := make([]bool, racketTokenCount)
 	valid[racketTokHereStringBody] = true
 	sym := racketDefaultSymTable[racketTokHereStringBody]

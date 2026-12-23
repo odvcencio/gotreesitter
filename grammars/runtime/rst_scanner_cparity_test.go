@@ -5,7 +5,7 @@ package grammarruntime
 import "testing"
 
 func TestRstScannerCParityReproducers(t *testing.T) {
-	sc := RstExternalScanner{}
+	sc := rstExternalScanner{}
 
 	t.Run("serialize-deserialize-4byte-le-roundtrip", func(t *testing.T) {
 		payload := sc.Create()

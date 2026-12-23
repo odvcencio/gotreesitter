@@ -10,6 +10,6 @@ var bashRuntimeOnce sync.Once
 func RegisterBashSupport() {
 	bashRuntimeOnce.Do(func() {
 		registerBashScanner()
-		RegisterExternalScanner("bash", BashExternalScanner{})
+		RegisterExternalScanner("bash", bashExternalScanner{})
 	})
 }

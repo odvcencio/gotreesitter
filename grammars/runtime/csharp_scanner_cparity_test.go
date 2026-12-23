@@ -6,14 +6,14 @@ import "testing"
 
 // C src/scanner.c:493-510, 548-572 carries the brace count across handlers.
 func TestCSharpScannerCParityBraceCarry(t *testing.T) {
-	checkScannerGroup1(t, CSharpExternalScanner{}, scannerGroup1Case{
+	checkScannerGroup1(t, cSharpExternalScanner{}, scannerGroup1Case{
 		"brace-carry", "{{{{{x", 0, "0000001010000", "\x00\x01\x02\x03\x03\x04", true, 214, 0, 6, 7,
 	})
 }
 
 // Pinned C scanner src/scanner.c:225,350,409,522.
 func TestCSharpScannerCParityReproducers(t *testing.T) {
-	sc := CSharpExternalScanner{}
+	sc := cSharpExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		{"damaged-point", "\x0a\xc2\xa0", 1, "0001011011111", "\x02\x01\x00\x02\x03\x02", true, 217, 1, 3, 4},
 		{"damaged-start", "\x0a\xc2\xa0", 1, "0001011011111", "\x02\x01\x00\x02\x03\x02", true, 217, 1, 3, 4},

@@ -10,6 +10,6 @@ var propertiesRuntimeOnce sync.Once
 func RegisterPropertiesSupport() {
 	propertiesRuntimeOnce.Do(func() {
 		registerPropertiesScanner()
-		RegisterExternalScanner("properties", PropertiesExternalScanner{})
+		RegisterExternalScanner("properties", propertiesExternalScanner{})
 	})
 }

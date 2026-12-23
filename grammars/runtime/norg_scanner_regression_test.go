@@ -5,7 +5,7 @@ package grammarruntime
 import "testing"
 
 func TestNorgDetachedProbeCountsConsumedMarkers(t *testing.T) {
-	scanner := NorgExternalScanner{}
+	scanner := norgExternalScanner{}
 	for _, tc := range []struct {
 		name, source string
 		token, count int
@@ -36,7 +36,7 @@ func TestNorgDetachedProbeCountsConsumedMarkers(t *testing.T) {
 // The pinned scanner marks the @ before examining the tag name, while its
 // checkpoint records the last character reached by that examination.
 func TestNorgVerbatimTagMarkAndCheckpoint(t *testing.T) {
-	scanner := NorgExternalScanner{}
+	scanner := norgExternalScanner{}
 	for _, tc := range []struct {
 		name, source  string
 		in, out       norgTagType
@@ -73,7 +73,7 @@ func TestNorgVerbatimTagMarkAndCheckpoint(t *testing.T) {
 	}
 }
 func TestNorgStrongDelimiterMarkAndCheckpoint(t *testing.T) {
-	scanner := NorgExternalScanner{}
+	scanner := norgExternalScanner{}
 	for _, tc := range []struct {
 		name, source string
 		token        int
@@ -106,7 +106,7 @@ func TestNorgStrongDelimiterMarkAndCheckpoint(t *testing.T) {
 // context or the valid tokens. The changed tag, delimiter and detached-marker
 // paths must not produce a token or move the rest of the checkpoint.
 func TestNorgEmptyInputProducesNoToken(t *testing.T) {
-	scanner := NorgExternalScanner{}
+	scanner := norgExternalScanner{}
 	for _, tc := range []struct {
 		name string
 		in   norgTagType

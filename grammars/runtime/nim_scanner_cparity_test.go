@@ -9,7 +9,7 @@ import (
 
 // Pinned C scanner src/scanner.c:393-405.
 func TestNimScannerCParityReproducers(t *testing.T) {
-	sc := NimExternalScanner{}
+	sc := nimExternalScanner{}
 	for _, c := range []struct {
 		tc    scannerGroup1Case
 		state string

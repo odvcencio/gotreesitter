@@ -60,12 +60,12 @@ var beancountExternalScannerSpec = ExternalScannerSpec{
 func registerBeancountScanner() {
 	RegisterExternalScannerSpec(beancountExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(BeancountExternalScanner{}, (*beancountState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(BeancountExternalScanner)
+	scanmode.RegisterScanner(beancountExternalScanner{}, (*beancountState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(beancountExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(BeancountExternalScanner), right.(BeancountExternalScanner)
+		a, b := left.(beancountExternalScanner), right.(beancountExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -85,7 +85,7 @@ func (s *beancountState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// BeancountExternalScanner handles org-mode style section headers and EOF for
+// beancountExternalScanner handles org-mode style section headers and EOF for
 // Beancount.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -95,7 +95,7 @@ func (s *beancountState) CheckpointIncomplete() bool {
 // without touching the externals list order, and a scanner that still called
 // SetResultSymbol with a stale hardcoded ID would silently emit the wrong
 // (but still structurally valid) node type instead of failing loudly.
-type BeancountExternalScanner struct {
+type beancountExternalScanner struct {
 	symbols         [beancountTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -104,19 +104,19 @@ type BeancountExternalScanner struct {
 // loaded Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers beancount's external symbols.
-func (BeancountExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := BeancountExternalScanner{symbols: beancountDefaultSymTable}
+func (beancountExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := beancountExternalScanner{symbols: beancountDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, beancountExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (BeancountExternalScanner) Create() any {
+func (beancountExternalScanner) Create() any {
 	return &beancountState{orgSectionStack: []int16{0}}
 }
-func (BeancountExternalScanner) Destroy(payload any) {}
-func (BeancountExternalScanner) Serialize(payload any, buf []byte) int {
+func (beancountExternalScanner) Destroy(payload any) {}
+func (beancountExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*beancountState)
 	s.serializationIncomplete = false
 	if len(buf) < 3 {
@@ -159,7 +159,7 @@ func (BeancountExternalScanner) Serialize(payload any, buf []byte) int {
 	}
 	return i
 }
-func (BeancountExternalScanner) Deserialize(payload any, buf []byte) {
+func (beancountExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*beancountState)
 	s.serializationIncomplete = false
 	s.orgSectionStack = s.orgSectionStack[:0]
@@ -189,7 +189,7 @@ func (BeancountExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (s BeancountExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s beancountExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, beancountTokenCount)
 	symbols := s.symbolTable()
 	st := payload.(*beancountState)
@@ -262,7 +262,7 @@ func (s BeancountExternalScanner) Scan(payload any, lexer *gotreesitter.External
 	return false
 }
 
-func (s BeancountExternalScanner) symbolTable() *[beancountTokenCount]gotreesitter.Symbol {
+func (s beancountExternalScanner) symbolTable() *[beancountTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([beancountTokenCount]gotreesitter.Symbol{}) {
 		return &beancountDefaultSymTable
 	}

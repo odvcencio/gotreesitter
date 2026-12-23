@@ -11,7 +11,7 @@ import (
 // - :19-21 uses C-locale iswspace (ASCII whitespace only), not Unicode IsSpace
 // - empty input and comment without trailing newline
 func TestUxntalScannerCParityReproducers(t *testing.T) {
-	sc := UxntalExternalScanner{}
+	sc := uxntalExternalScanner{}
 	sym := uxntalDefaultSymTable[uxntalTokComment]
 	cases := []scannerGroup1Case{
 		{"empty-input", "", 0, "1", "", false, 0, 0, 0, 1},

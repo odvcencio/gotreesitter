@@ -10,6 +10,6 @@ var cSharpRuntimeOnce sync.Once
 func RegisterC_sharpSupport() {
 	cSharpRuntimeOnce.Do(func() {
 		registerCSharpScanner()
-		RegisterExternalScanner("c_sharp", CSharpExternalScanner{})
+		RegisterExternalScanner("c_sharp", cSharpExternalScanner{})
 	})
 }

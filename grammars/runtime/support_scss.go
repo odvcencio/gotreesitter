@@ -10,6 +10,6 @@ var scssRuntimeOnce sync.Once
 func RegisterScssSupport() {
 	scssRuntimeOnce.Do(func() {
 		registerScssScanner()
-		RegisterExternalScanner("scss", ScssExternalScanner{})
+		RegisterExternalScanner("scss", scssExternalScanner{})
 	})
 }

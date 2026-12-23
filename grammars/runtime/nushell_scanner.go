@@ -60,12 +60,12 @@ var nushellExternalScannerSpec = ExternalScannerSpec{
 func registerNushellScanner() {
 	RegisterExternalScannerSpec(nushellExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(NushellExternalScanner{}, (*nushellScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(NushellExternalScanner)
+	scanmode.RegisterScanner(nushellExternalScanner{}, (*nushellScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(nushellExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(NushellExternalScanner), right.(NushellExternalScanner)
+		a, b := left.(nushellExternalScanner), right.(nushellExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -75,7 +75,7 @@ type nushellScannerState struct {
 	level uint8
 }
 
-// NushellExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-nu.
+// nushellExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-nu.
 //
 // This is a Go port of the C external scanner from tree-sitter-nu
 // (https://github.com/nushell/tree-sitter-nu). The scanner handles:
@@ -90,7 +90,7 @@ type nushellScannerState struct {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type NushellExternalScanner struct {
+type nushellExternalScanner struct {
 	symbols         [nushellTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -99,28 +99,28 @@ type NushellExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers nushell's external symbols.
-func (NushellExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := NushellExternalScanner{symbols: nushellDefaultSymTable}
+func (nushellExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := nushellExternalScanner{symbols: nushellDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, nushellExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s NushellExternalScanner) symbolTable() *[nushellTokenCount]gotreesitter.Symbol {
+func (s nushellExternalScanner) symbolTable() *[nushellTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([nushellTokenCount]gotreesitter.Symbol{}) {
 		return &nushellDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (NushellExternalScanner) Create() any {
+func (nushellExternalScanner) Create() any {
 	return &nushellScannerState{level: 0}
 }
 
-func (NushellExternalScanner) Destroy(payload any) {}
+func (nushellExternalScanner) Destroy(payload any) {}
 
-func (NushellExternalScanner) Serialize(payload any, buf []byte) int {
+func (nushellExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*nushellScannerState)
 	if len(buf) >= 1 {
 		buf[0] = s.level
@@ -129,7 +129,7 @@ func (NushellExternalScanner) Serialize(payload any, buf []byte) int {
 	return 0
 }
 
-func (NushellExternalScanner) Deserialize(payload any, buf []byte) {
+func (nushellExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*nushellScannerState)
 	s.level = 0
 	if len(buf) == 1 {
@@ -137,7 +137,7 @@ func (NushellExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc NushellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc nushellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, nushellTokenCount)
 	syms := sc.symbolTable()
 

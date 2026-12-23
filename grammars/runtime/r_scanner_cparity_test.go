@@ -14,7 +14,7 @@ func TestRScannerCParityCharacterClasses(t *testing.T) {
 		{"non-ascii-whitespace", "\xc2\xa0\n", 0, "0100000000000000", "", false, 0, 0, 0, 1},
 		{"invalid-after-else", "else\xff", 0, "0000001000000000", "", true, 72, 0, 4, 9},
 	} {
-		t.Run(tc.name, func(t *testing.T) { checkScannerGroup1(t, RExternalScanner{}, tc) })
+		t.Run(tc.name, func(t *testing.T) { checkScannerGroup1(t, rExternalScanner{}, tc) })
 	}
 }
 
@@ -23,7 +23,7 @@ func TestRScannerCParityCharacterClasses(t *testing.T) {
 // that quote or bracket: U+0122 has low byte 0x22 ('"') and U+0128 has low
 // byte 0x28 ('(').
 func TestRScannerCParityRawStringOpenNarrowed(t *testing.T) {
-	sc := RExternalScanner{}
+	sc := rExternalScanner{}
 	cases := []struct {
 		name           string
 		src            string
@@ -94,7 +94,7 @@ func TestRScannerCParityRawStringOpenNarrowed(t *testing.T) {
 
 // Pinned C scanner src/scanner.c:100-145, 241-287, 336-350.
 func TestRScannerCParityReproducers(t *testing.T) {
-	sc := RExternalScanner{}
+	sc := rExternalScanner{}
 	for _, c := range []struct {
 		tc    scannerGroup1Case
 		state string

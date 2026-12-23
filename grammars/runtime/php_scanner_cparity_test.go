@@ -18,7 +18,7 @@ func phpScanOnce(src string, valid int, heredocs ...string) (bool, uint32) {
 	vs[valid] = true
 	lexer := newPortParityLexer([]byte(src), 0, 0, 0)
 	portInstallObserver(lexer)
-	ok := PhpExternalScanner{}.Scan(st, lexer, vs)
+	ok := phpExternalScanner{}.Scan(st, lexer, vs)
 	r := portObserve(lexer, ok)
 	return r.ok, r.end
 }
@@ -57,7 +57,7 @@ func TestPhpScannerCParityReproducers(t *testing.T) {
 // :88-90 C empties the words of its entries but keeps the entries; the next
 // serialize writes them (:65-79).
 func TestPhpScannerCParityStaleHeredocEntries(t *testing.T) {
-	sc := PhpExternalScanner{}
+	sc := phpExternalScanner{}
 	st := &phpState{}
 	two := []byte{2, 0, 1, 0, 0, 0, 'A', 0, 0, 0, 1, 1, 0, 0, 0, 'B', 0, 0, 0}
 	sc.Deserialize(st, two)
@@ -79,7 +79,7 @@ func TestPhpScannerCParityStaleHeredocEntries(t *testing.T) {
 
 // :69 the C check uses the 1,024 bytes of the C runtime, not the larger buffer of the engine.
 func TestPhpScannerCParitySerializeLimit(t *testing.T) {
-	sc := PhpExternalScanner{}
+	sc := phpExternalScanner{}
 	st := &phpState{heredocs: []phpHeredoc{{word: make([]rune, 300)}}}
 	buf := make([]byte, 4096)
 	if n := sc.Serialize(st, buf); n != 0 {

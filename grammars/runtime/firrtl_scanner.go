@@ -60,12 +60,12 @@ var firrtlExternalScannerSpec = ExternalScannerSpec{
 func registerFirrtlScanner() {
 	RegisterExternalScannerSpec(firrtlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(FirrtlExternalScanner{}, (*firrtlState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(FirrtlExternalScanner)
+	scanmode.RegisterScanner(firrtlExternalScanner{}, (*firrtlState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(firrtlExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(FirrtlExternalScanner), right.(FirrtlExternalScanner)
+		a, b := left.(firrtlExternalScanner), right.(firrtlExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -82,7 +82,7 @@ func (s *firrtlState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// FirrtlExternalScanner handles newline/indent/dedent for FIRRTL.
+// firrtlExternalScanner handles newline/indent/dedent for FIRRTL.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -91,7 +91,7 @@ func (s *firrtlState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type FirrtlExternalScanner struct {
+type firrtlExternalScanner struct {
 	symbols         [firrtlTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -100,31 +100,31 @@ type FirrtlExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers firrtl's external symbols.
-func (FirrtlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := FirrtlExternalScanner{symbols: firrtlDefaultSymTable}
+func (firrtlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := firrtlExternalScanner{symbols: firrtlDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, firrtlExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s FirrtlExternalScanner) symbolTable() *[firrtlTokenCount]gotreesitter.Symbol {
+func (s firrtlExternalScanner) symbolTable() *[firrtlTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([firrtlTokenCount]gotreesitter.Symbol{}) {
 		return &firrtlDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (FirrtlExternalScanner) Create() any {
+func (firrtlExternalScanner) Create() any {
 	return &firrtlState{indents: []uint16{0}}
 }
 
-func (FirrtlExternalScanner) Destroy(payload any) {}
+func (firrtlExternalScanner) Destroy(payload any) {}
 
 // Serialize ports tree_sitter_firrtl_external_scanner_serialize
 // (C/src/scanner.c:130-142): one byte per indent after the sentinel 0,
 // stopping at TREE_SITTER_SERIALIZATION_BUFFER_SIZE (1024).
-func (FirrtlExternalScanner) Serialize(payload any, buf []byte) int {
+func (firrtlExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*firrtlState)
 	s.serializationIncomplete = false
 	limit := len(buf)
@@ -146,7 +146,7 @@ func (FirrtlExternalScanner) Serialize(payload any, buf []byte) int {
 	return n
 }
 
-func (FirrtlExternalScanner) Deserialize(payload any, buf []byte) {
+func (firrtlExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*firrtlState)
 	s.serializationIncomplete = false
 	s.indents = s.indents[:0]
@@ -156,7 +156,7 @@ func (FirrtlExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc FirrtlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc firrtlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*firrtlState)
 
 	validSymbols = validByToken(validSymbols, sc.externalToToken, firrtlTokenCount)

@@ -11,7 +11,7 @@ import (
 // TestDjotScannerCParityReproducers pins behavior from tree-sitter-djot 74fac1f5
 // src/scanner.c that differed in the earlier Go port.
 func TestDjotScannerCParityReproducers(t *testing.T) {
-	sc := DjotExternalScanner{}
+	sc := djotExternalScanner{}
 
 	t.Run("nul-byte-is-not-eof", func(t *testing.T) {
 		// C/src/scanner.c:3133: EOF_OR_NEWLINE requires lexer->eof(lexer),
@@ -71,7 +71,7 @@ func TestDjotScannerCParityReproducers(t *testing.T) {
 // ':' and marks the end without consuming the following space
 // (C/src/scanner.c:1738-1742), so the definition marker ends at byte 1.
 func TestDjotScannerCParityDefinitionColon(t *testing.T) {
-	sc := DjotExternalScanner{}
+	sc := djotExternalScanner{}
 	valid := make([]bool, djotTokenCount)
 	valid[djotTokListMarkerDefinition] = true
 
@@ -123,7 +123,7 @@ func TestDjotScannerCParityDefinitionColon(t *testing.T) {
 // (C/src/scanner.c:2090, --top->data), so ending a cell in a row that
 // began with data 0 wraps the data byte to 0xFF.
 func TestDjotScannerCParityTableCellWrap(t *testing.T) {
-	sc := DjotExternalScanner{}
+	sc := djotExternalScanner{}
 	src := "| a | b |\n"
 
 	type outcome struct {
@@ -243,7 +243,7 @@ func djotL7ValidMask(toks ...int) []bool {
 	return v
 }
 
-func djotL7ScanAt(t *testing.T, sc DjotExternalScanner, payload any, src string, pos int, valid []bool) portScanResult {
+func djotL7ScanAt(t *testing.T, sc djotExternalScanner, payload any, src string, pos int, valid []bool) portScanResult {
 	t.Helper()
 	done := make(chan portScanResult, 1)
 	go func() { done <- portScanAt(sc, payload, src, pos, valid) }()
@@ -265,7 +265,7 @@ func djotL7State(t *testing.T, payload any) *djotScannerState {
 	return st
 }
 
-func djotL7Serialize(t *testing.T, sc DjotExternalScanner, payload any) []byte {
+func djotL7Serialize(t *testing.T, sc djotExternalScanner, payload any) []byte {
 	t.Helper()
 	buf := make([]byte, 64)
 	n := sc.Serialize(payload, buf)
@@ -275,7 +275,7 @@ func djotL7Serialize(t *testing.T, sc DjotExternalScanner, payload any) []byte {
 // TestDjotDefinitionMarkerSpan: C/src/scanner.c:1734-1745 marks the
 // definition marker at the colon, leaving the following space unconsumed.
 func TestDjotDefinitionMarkerSpan(t *testing.T) {
-	sc := DjotExternalScanner{}
+	sc := djotExternalScanner{}
 	valid := djotL7ValidMask(djotTokListMarkerDefinition)
 
 	if got := djotL7ScanAt(t, sc, sc.Create(), "", 0, valid); got.ok {
@@ -304,7 +304,7 @@ func TestDjotDefinitionMarkerSpan(t *testing.T) {
 // TestDjotTableCellStateUnderflow: C/src/scanner.c:2055,2076-2094,3184
 // decrements the uint8 table-row data unconditionally, wrapping 0 to 255.
 func TestDjotTableCellStateUnderflow(t *testing.T) {
-	sc := DjotExternalScanner{}
+	sc := djotExternalScanner{}
 	src := "|x|y|\n"
 
 	if got := djotL7ScanAt(t, sc, sc.Create(), "", 0, djotL7ValidMask(djotTokTableRowBegin)); got.ok {
@@ -350,7 +350,7 @@ func TestDjotTableCellStateUnderflow(t *testing.T) {
 // 903-917,2951-2956. With no block at the requested level, close_blocks
 // still does blocks_to_close += count-1, i.e. 0+0-1 wraps to 255.
 func TestDjotMissingQuoteLevelCloseState(t *testing.T) {
-	sc := DjotExternalScanner{}
+	sc := djotExternalScanner{}
 	valid := djotL7ValidMask(djotTokBlockClose)
 
 	if got := djotL7ScanAt(t, sc, sc.Create(), "", 0, valid); got.ok {
@@ -405,7 +405,7 @@ func TestDjotMissingQuoteLevelCloseState(t *testing.T) {
 // 1181-1192. The candidate char is narrowed to C char before classification,
 // while the punctuation and space checks use the full lookahead.
 func TestDjotOrderedListCharacterWidth(t *testing.T) {
-	sc := DjotExternalScanner{}
+	sc := djotExternalScanner{}
 
 	if got := djotL7ScanAt(t, sc, sc.Create(), "", 0, djotL7ValidMask(djotTokListMarkerDecimalPeriod)); got.ok {
 		t.Errorf("empty input: Scan returned true, want false")

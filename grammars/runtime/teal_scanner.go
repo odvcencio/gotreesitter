@@ -74,7 +74,7 @@ type tealState struct {
 	pad          [2]byte // struct padding copied by C memcpy
 }
 
-// TealExternalScanner handles Teal/Lua string and comment scanning.
+// tealExternalScanner handles Teal/Lua string and comment scanning.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -83,7 +83,7 @@ type tealState struct {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type TealExternalScanner struct {
+type tealExternalScanner struct {
 	symbols         [tealTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -92,23 +92,23 @@ type TealExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers teal's external symbols.
-func (TealExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := TealExternalScanner{symbols: tealDefaultSymTable}
+func (tealExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := tealExternalScanner{symbols: tealDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, tealExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s TealExternalScanner) symbolTable() *[tealTokenCount]gotreesitter.Symbol {
+func (s tealExternalScanner) symbolTable() *[tealTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([tealTokenCount]gotreesitter.Symbol{}) {
 		return &tealDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (TealExternalScanner) Create() any         { return &tealState{} }
-func (TealExternalScanner) Destroy(payload any) {}
+func (tealExternalScanner) Create() any         { return &tealState{} }
+func (tealExternalScanner) Destroy(payload any) {}
 
 // tealStateSize is sizeof(State) in the pinned C scanner (tree-sitter-teal
 // src/scanner.c:6-10): a 32-bit count, two one-byte fields and two bytes of
@@ -120,7 +120,7 @@ const tealStateSize = 8
 // reset clears the scan state.
 func (s *tealState) reset() { *s = tealState{} }
 
-func (TealExternalScanner) Serialize(payload any, buf []byte) int {
+func (tealExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*tealState)
 	if len(buf) < tealStateSize {
 		return 0
@@ -142,7 +142,7 @@ func (TealExternalScanner) Serialize(payload any, buf []byte) int {
 // Deserialize leaves the payload untouched when the saved state is shorter than
 // the struct (scanner.c:98-102), copies the padding, and reads opening_quote as
 // a signed char matching the pinned C scanner.
-func (TealExternalScanner) Deserialize(payload any, buf []byte) {
+func (tealExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*tealState)
 	if len(buf) < tealStateSize {
 		return
@@ -153,7 +153,7 @@ func (TealExternalScanner) Deserialize(payload any, buf []byte) {
 	s.pad = [2]byte{buf[6], buf[7]}
 }
 
-func (sc TealExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc tealExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, tealTokenCount)
 	syms := sc.symbolTable()
 
@@ -318,12 +318,12 @@ func tealIsASCIIWhitespace(ch rune) bool {
 func tealValid(vs []bool, i int) bool { return i < len(vs) && vs[i] }
 
 func registerTealScanMode() {
-	scanmode.RegisterScanner(TealExternalScanner{}, (*tealState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(TealExternalScanner)
+	scanmode.RegisterScanner(tealExternalScanner{}, (*tealState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(tealExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(TealExternalScanner), right.(TealExternalScanner)
+		a, b := left.(tealExternalScanner), right.(tealExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }

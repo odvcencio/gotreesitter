@@ -236,12 +236,12 @@ var cryExternalScannerSpec = ExternalScannerSpec{
 
 func registerCrystalScanner() {
 	RegisterExternalScannerSpec(cryExternalScannerSpec)
-	scanmode.RegisterScanner(CrystalExternalScanner{}, (*cryScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(CrystalExternalScanner)
+	scanmode.RegisterScanner(crystalExternalScanner{}, (*cryScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(crystalExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(CrystalExternalScanner), right.(CrystalExternalScanner)
+		a, b := left.(crystalExternalScanner), right.(crystalExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -299,10 +299,10 @@ type cryScannerState struct {
 }
 
 // ---------------------------------------------------------------------------
-// CrystalExternalScanner
+// crystalExternalScanner
 // ---------------------------------------------------------------------------
 
-// CrystalExternalScanner implements gotreesitter.ExternalScanner for
+// crystalExternalScanner implements gotreesitter.ExternalScanner for
 // tree-sitter-crystal.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -312,7 +312,7 @@ type cryScannerState struct {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type CrystalExternalScanner struct {
+type crystalExternalScanner struct {
 	symbols         [cryTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -321,41 +321,41 @@ type CrystalExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers crystal's external symbols.
-func (CrystalExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := CrystalExternalScanner{symbols: cryDefaultSymTable}
+func (crystalExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := crystalExternalScanner{symbols: cryDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, cryExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s CrystalExternalScanner) symbolTable() *[cryTokenCount]gotreesitter.Symbol {
+func (s crystalExternalScanner) symbolTable() *[cryTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([cryTokenCount]gotreesitter.Symbol{}) {
 		return &cryDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (CrystalExternalScanner) Create() any {
+func (crystalExternalScanner) Create() any {
 	return &cryScannerState{}
 }
 
-func (CrystalExternalScanner) Destroy(payload any) {}
+func (crystalExternalScanner) Destroy(payload any) {}
 
 func (s *cryScannerState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
-func (CrystalExternalScanner) Serialize(payload any, buf []byte) int {
+func (crystalExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*cryScannerState)
 	n, complete := crySerializeExact(s, buf)
 	s.checkpointComplete = complete
 	return n
 }
 
-func (CrystalExternalScanner) Deserialize(payload any, buf []byte) {
+func (crystalExternalScanner) Deserialize(payload any, buf []byte) {
 	cryDeserializeExact(payload.(*cryScannerState), buf)
 }
 
-func (sc CrystalExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc crystalExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*cryScannerState)
 	validSymbols = validByToken(validSymbols, sc.externalToToken, cryTokenCount)
 	return cryScanExact(s, lexer, validSymbols, sc.symbolTable())

@@ -12,7 +12,7 @@ import (
 )
 
 func TestBashASCIIDigitEquivalenceCounterexamples(t *testing.T) {
-	sc := BashExternalScanner{}
+	sc := bashExternalScanner{}
 	t.Run("variable_name_zero", func(t *testing.T) {
 		var valid [bshTokErrorRecovery + 1]bool
 		valid[bshTokVariableName] = true

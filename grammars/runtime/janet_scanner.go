@@ -57,17 +57,17 @@ var janetExternalScannerSpec = ExternalScannerSpec{
 func registerJanetScanner() {
 	RegisterExternalScannerSpec(janetExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(JanetExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(JanetExternalScanner)
+	scanmode.RegisterScanner(janetExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(janetExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(JanetExternalScanner), right.(JanetExternalScanner)
+		a, b := left.(janetExternalScanner), right.(janetExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// JanetExternalScanner handles @`...` long buffers and `...` long strings for Janet.
+// janetExternalScanner handles @`...` long buffers and `...` long strings for Janet.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -76,7 +76,7 @@ func registerJanetScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type JanetExternalScanner struct {
+type janetExternalScanner struct {
 	symbols         [janetTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -85,34 +85,34 @@ type JanetExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers janet's external symbols.
-func (JanetExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := JanetExternalScanner{symbols: janetDefaultSymTable}
+func (janetExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := janetExternalScanner{symbols: janetDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, janetExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s JanetExternalScanner) symbolTable() *[janetTokenCount]gotreesitter.Symbol {
+func (s janetExternalScanner) symbolTable() *[janetTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([janetTokenCount]gotreesitter.Symbol{}) {
 		return &janetDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (JanetExternalScanner) Create() any                           { return nil }
-func (JanetExternalScanner) Destroy(payload any)                   {}
-func (JanetExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (JanetExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (janetExternalScanner) Create() any                           { return nil }
+func (janetExternalScanner) Destroy(payload any)                   {}
+func (janetExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (janetExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (JanetExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (JanetExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (JanetExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (janetExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (janetExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (janetExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc JanetExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc janetExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	syms := sc.symbolTable()
 
 	// C skips whitespace before it looks at the valid symbols, with iswspace in

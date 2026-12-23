@@ -62,17 +62,17 @@ var dtdExternalScannerSpec = ExternalScannerSpec{
 func registerDtdScanner() {
 	RegisterExternalScannerSpec(dtdExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(DtdExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(DtdExternalScanner)
+	scanmode.RegisterScanner(dtdExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(dtdExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(DtdExternalScanner), right.(DtdExternalScanner)
+		a, b := left.(dtdExternalScanner), right.(dtdExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// DtdExternalScanner handles processing instructions and <!-- --> comments for DTD.
+// dtdExternalScanner handles processing instructions and <!-- --> comments for DTD.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -81,7 +81,7 @@ func registerDtdScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type DtdExternalScanner struct {
+type dtdExternalScanner struct {
 	symbols         [dtdTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -90,29 +90,29 @@ type DtdExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers dtd's external symbols.
-func (DtdExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := DtdExternalScanner{symbols: dtdDefaultSymTable}
+func (dtdExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := dtdExternalScanner{symbols: dtdDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, dtdExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s DtdExternalScanner) symbolTable() *[dtdTokenCount]gotreesitter.Symbol {
+func (s dtdExternalScanner) symbolTable() *[dtdTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([dtdTokenCount]gotreesitter.Symbol{}) {
 		return &dtdDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (DtdExternalScanner) Create() any                           { return nil }
-func (DtdExternalScanner) Destroy(payload any)                   {}
-func (DtdExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (DtdExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (DtdExternalScanner) SupportsIncrementalReuse() bool        { return true }
-func (DtdExternalScanner) ExternalScannerIsStateless() bool      { return true }
+func (dtdExternalScanner) Create() any                           { return nil }
+func (dtdExternalScanner) Destroy(payload any)                   {}
+func (dtdExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (dtdExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (dtdExternalScanner) SupportsIncrementalReuse() bool        { return true }
+func (dtdExternalScanner) ExternalScannerIsStateless() bool      { return true }
 
-func (s DtdExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s dtdExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, dtdTokenCount)
 	syms := s.symbolTable()
 

@@ -47,17 +47,17 @@ var uxntalExternalScannerSpec = ExternalScannerSpec{
 func registerUxntalScanner() {
 	RegisterExternalScannerSpec(uxntalExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff); stateless, no mode.
-	scanmode.RegisterScanner(UxntalExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(UxntalExternalScanner)
+	scanmode.RegisterScanner(uxntalExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(uxntalExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(UxntalExternalScanner), right.(UxntalExternalScanner)
+		a, b := left.(uxntalExternalScanner), right.(uxntalExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// UxntalExternalScanner handles nestable ( ) Forth-style comments for Uxntal.
+// uxntalExternalScanner handles nestable ( ) Forth-style comments for Uxntal.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -66,7 +66,7 @@ func registerUxntalScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type UxntalExternalScanner struct {
+type uxntalExternalScanner struct {
 	symbols         [uxntalTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -75,34 +75,34 @@ type UxntalExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers uxntal's external symbols.
-func (UxntalExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := UxntalExternalScanner{symbols: uxntalDefaultSymTable}
+func (uxntalExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := uxntalExternalScanner{symbols: uxntalDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, uxntalExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s UxntalExternalScanner) symbolTable() *[uxntalTokenCount]gotreesitter.Symbol {
+func (s uxntalExternalScanner) symbolTable() *[uxntalTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([uxntalTokenCount]gotreesitter.Symbol{}) {
 		return &uxntalDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (UxntalExternalScanner) Create() any                           { return nil }
-func (UxntalExternalScanner) Destroy(payload any)                   {}
-func (UxntalExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (UxntalExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (uxntalExternalScanner) Create() any                           { return nil }
+func (uxntalExternalScanner) Destroy(payload any)                   {}
+func (uxntalExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (uxntalExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // Comment depth is local to one Scan call. No state survives a token or a
 // failed unterminated-comment scan.
-func (UxntalExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (UxntalExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (UxntalExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (uxntalExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (uxntalExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (uxntalExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 // Scan ports tree_sitter_uxntal_external_scanner_scan (C/src/scanner.c:17-59).
-func (sc UxntalExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, _ []bool) bool {
+func (sc uxntalExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, _ []bool) bool {
 	syms := sc.symbolTable()
 
 	// C/src/scanner.c:19-21 consumes C-locale iswspace with advance(lexer, false).

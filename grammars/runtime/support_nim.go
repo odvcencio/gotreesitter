@@ -19,6 +19,6 @@ var nimRuntimeOnce sync.Once
 func RegisterNimSupport() {
 	nimRuntimeOnce.Do(func() {
 		registerNimScanner()
-		RegisterExternalScanner("nim", NimExternalScanner{})
+		RegisterExternalScanner("nim", nimExternalScanner{})
 	})
 }

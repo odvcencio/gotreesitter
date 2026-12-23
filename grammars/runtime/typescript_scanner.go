@@ -95,9 +95,9 @@ func registerTypescriptScanner() {
 	RegisterExternalScannerSpec(tsExternalScannerSpec)
 }
 
-// TypeScriptExternalScanner handles automatic semicolons, template strings,
+// typeScriptExternalScanner handles automatic semicolons, template strings,
 // JSX text, ternary question marks, and HTML comments for TypeScript.
-type TypeScriptExternalScanner struct {
+type typeScriptExternalScanner struct {
 	symbols         [tsTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -109,31 +109,31 @@ type TypeScriptExternalScanner struct {
 // not come from the exact blob those absolute IDs were pinned against (e.g.
 // a grammargen regeneration that shifts the automaton's overall symbol
 // numbering) -- see bindExternalScannerSymbolNames.
-func (TypeScriptExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := TypeScriptExternalScanner{symbols: tsDefaultSymTable}
+func (typeScriptExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := typeScriptExternalScanner{symbols: tsDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, tsExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (TypeScriptExternalScanner) Create() any                           { return nil }
-func (TypeScriptExternalScanner) Destroy(payload any)                   {}
-func (TypeScriptExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (TypeScriptExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (TypeScriptExternalScanner) SupportsIncrementalReuse() bool        { return true }
+func (typeScriptExternalScanner) Create() any                           { return nil }
+func (typeScriptExternalScanner) Destroy(payload any)                   {}
+func (typeScriptExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (typeScriptExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (typeScriptExternalScanner) SupportsIncrementalReuse() bool        { return true }
 
 // symbolTable returns the per-Language-bound result-symbol table, falling
 // back to the pinned defaults when Scan is invoked on an unbound scanner
 // value (s.symbols is still its zero value).
-func (s TypeScriptExternalScanner) symbolTable() *[tsTokenCount]gotreesitter.Symbol {
+func (s typeScriptExternalScanner) symbolTable() *[tsTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([tsTokenCount]gotreesitter.Symbol{}) {
 		return &tsDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (s TypeScriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s typeScriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, tsTokenCount)
 	return s.scanC(lexer, validSymbols, s.symbolTable())
 }

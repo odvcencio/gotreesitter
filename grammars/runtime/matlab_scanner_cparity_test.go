@@ -18,7 +18,7 @@ func matAllValid() []bool {
 // Reproducers from the pinned C scanner (acristoffers/tree-sitter-matlab 574dde56,
 // src/scanner.c). The expected results follow the C code and the scandiff runs.
 func TestMatlabScannerCParityReproducers(t *testing.T) {
-	sc := MatlabExternalScanner{}
+	sc := matlabExternalScanner{}
 
 	t.Run("non-ascii-space-is-not-white-space", func(t *testing.T) {
 		// scanner.c:145 iswspace: false for U+00A0 in the oracle. The entry
@@ -79,7 +79,7 @@ func TestMatlabScannerCParityReproducers(t *testing.T) {
 // advancing past '.', so it is false for '.' itself even when the following
 // byte (here '5') is a digit.
 func TestMatlabScannerCParityLineContinuationDotDigit(t *testing.T) {
-	sc := MatlabExternalScanner{}
+	sc := matlabExternalScanner{}
 	cases := []struct {
 		name string
 		src  string

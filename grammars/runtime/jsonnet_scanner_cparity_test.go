@@ -8,7 +8,7 @@ import (
 )
 
 func TestJsonnetScannerCParityReproducers(t *testing.T) {
-	sc := JsonnetExternalScanner{}
+	sc := jsonnetExternalScanner{}
 
 	t.Run("deserialize-empty-resets-all-fields", func(t *testing.T) {
 		payload := sc.Create()

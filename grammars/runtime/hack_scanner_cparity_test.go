@@ -6,7 +6,7 @@ import "testing"
 
 // Reproducers of the pinned C scanner (C/src/scanner.c:164, 174-188, 199, 334-353).
 func TestHackScannerCParityReproducers(t *testing.T) {
-	sc := HackExternalScanner{}
+	sc := hackExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		// C/src/scanner.c:334: C-locale iswspace does not skip U+00A0 (NBSP).
 		{"nbsp-not-space", "\xc2\xa0EOF\n", 0, "100000", "", false, 0, 0, 0, 1},

@@ -9,7 +9,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
-// YamlExternalScanner is a direct port of tree-sitter-yaml's C external
+// yamlExternalScanner is a direct port of tree-sitter-yaml's C external
 // scanner (scanner.c + schema.core.c). It tracks indentation state and
 // uses the parser's validSymbols context to emit the correct token variant.
 
@@ -404,11 +404,11 @@ func registerYamlScanner() {
 	RegisterExternalScannerSpec(yamlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls
 	// per run, hostile states off and truncated).
-	// A Language holds the bound *YamlExternalScanner (ExternalScannerForLanguage),
+	// A Language holds the bound *yamlExternalScanner (ExternalScannerForLanguage),
 	// so the pointer type is the one the core serves.
-	scanmode.RegisterScanner((*YamlExternalScanner)(nil), (*yamlPayload)(nil), func(v any) (any, []byte, bool) {
-		s := v.(*YamlExternalScanner)
-		private := &YamlExternalScanner{}
+	scanmode.RegisterScanner((*yamlExternalScanner)(nil), (*yamlPayload)(nil), func(v any) (any, []byte, bool) {
+		s := v.(*yamlExternalScanner)
+		private := &yamlExternalScanner{}
 		if s.binding != nil {
 			binding := *s.binding
 			binding.externalToToken = append([]int(nil), s.binding.externalToToken...)
@@ -416,7 +416,7 @@ func registerYamlScanner() {
 		}
 		return private, scannerKey(private.symbolTable()[:], private.externalToToken()), true
 	}, func(left, right any) bool {
-		a, b := left.(*YamlExternalScanner), right.(*YamlExternalScanner)
+		a, b := left.(*yamlExternalScanner), right.(*yamlExternalScanner)
 		return scannerConfigEqual(a.symbolTable()[:], b.symbolTable()[:], a.externalToToken(), b.externalToToken())
 	})
 }
@@ -502,7 +502,7 @@ func (p *yamlPayload) CheckpointIncomplete() bool {
 // Section 3: ExternalScanner interface
 // ---------------------------------------------------------------------------
 
-// YamlExternalScanner is a direct port of tree-sitter-yaml's C external
+// yamlExternalScanner is a direct port of tree-sitter-yaml's C external
 // scanner.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -512,7 +512,7 @@ func (p *yamlPayload) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type YamlExternalScanner struct {
+type yamlExternalScanner struct {
 	binding *yamlExternalScannerBinding
 }
 
@@ -529,19 +529,19 @@ type yamlExternalScannerBinding struct {
 // grammar bump renumbers yaml's external symbols. This also removes the
 // prior per-payload lazy loadEmbeddedLanguage("yaml.bin") lookup entirely:
 // the scanner now resolves its symbols once, at bind time.
-func (YamlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+func (yamlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
 	binding := &yamlExternalScannerBinding{symbols: yamlDefaultSymTable}
 	binding.externalToToken = bindExternalScannerSpec(lang, yamlExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		binding.symbols[tokenIdx] = sym
 	})
-	s := YamlExternalScanner{binding: binding}
+	s := yamlExternalScanner{binding: binding}
 	// The binding is immutable; per-parse state lives in Create's payload.
 	// Give it a stable instance identity so owned lexer snapshots do not copy
 	// or fingerprint the entire symbol mapping on each validation.
 	return &s
 }
 
-func (s YamlExternalScanner) symbolTable() *[yTokCount]gotreesitter.Symbol {
+func (s yamlExternalScanner) symbolTable() *[yTokCount]gotreesitter.Symbol {
 	if s.binding == nil {
 		return &yamlDefaultSymTable
 	}
@@ -549,14 +549,14 @@ func (s YamlExternalScanner) symbolTable() *[yTokCount]gotreesitter.Symbol {
 }
 
 // externalToToken returns the bound external-to-token map, nil before binding.
-func (s YamlExternalScanner) externalToToken() []int {
+func (s yamlExternalScanner) externalToToken() []int {
 	if s.binding == nil {
 		return nil
 	}
 	return s.binding.externalToToken
 }
 
-func (YamlExternalScanner) Create() any {
+func (yamlExternalScanner) Create() any {
 	p := &yamlPayload{}
 	p.state.blkImpRow = -1
 	p.state.blkImpCol = -1
@@ -564,9 +564,9 @@ func (YamlExternalScanner) Create() any {
 	return p
 }
 
-func (YamlExternalScanner) Destroy(payload any) {}
+func (yamlExternalScanner) Destroy(payload any) {}
 
-func (YamlExternalScanner) Serialize(payload any, buf []byte) int {
+func (yamlExternalScanner) Serialize(payload any, buf []byte) int {
 	p := payload.(*yamlPayload)
 	p.serializationIncomplete = false
 	s := &p.state
@@ -599,7 +599,7 @@ func (YamlExternalScanner) Serialize(payload any, buf []byte) int {
 	return size
 }
 
-func (YamlExternalScanner) Deserialize(payload any, buf []byte) {
+func (yamlExternalScanner) Deserialize(payload any, buf []byte) {
 	p := payload.(*yamlPayload)
 	p.serializationIncomplete = false
 	s := &p.state
@@ -634,7 +634,7 @@ func (YamlExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (s YamlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s yamlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	p := payload.(*yamlPayload)
 
 	validSymbols = validByToken(validSymbols, s.externalToToken(), yTokCount)

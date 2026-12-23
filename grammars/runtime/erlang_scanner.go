@@ -14,7 +14,7 @@ import (
 // blob regen as long as the externals list itself does not reorder; concrete
 // numeric gotreesitter.Symbol IDs are NOT stable (they shift whenever the
 // grammar's total symbol count changes), so this scanner never hardcodes
-// them -- see the symbols field on ErlangExternalScanner below.
+// them -- see the symbols field on erlangExternalScanner below.
 const (
 	erlangTokTQString      = 0 // "_tq_string" — triple-quoted string
 	erlangTokTQSigilString = 1 // "_tq_sigil_string" — triple-quoted sigil string (~s""")
@@ -59,17 +59,17 @@ var erlangExternalScannerSpec = ExternalScannerSpec{
 func registerErlangScanner() {
 	RegisterExternalScannerSpec(erlangExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(ErlangExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(ErlangExternalScanner)
+	scanmode.RegisterScanner(erlangExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(erlangExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(ErlangExternalScanner), right.(ErlangExternalScanner)
+		a, b := left.(erlangExternalScanner), right.(erlangExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// ErlangExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-erlang.
+// erlangExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-erlang.
 //
 // This is a Go port of the C external scanner from tree-sitter-erlang
 // (WhatsApp/tree-sitter-erlang). The scanner handles Erlang's triple-quoted
@@ -85,34 +85,34 @@ func registerErlangScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type ErlangExternalScanner struct {
+type erlangExternalScanner struct {
 	symbols         [erlangTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
 
 // ExternalScannerForLanguage binds this scanner's token indices to lang's
 // concrete external symbol IDs, positionally, via erlangExternalScannerSpec.
-func (ErlangExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := ErlangExternalScanner{symbols: erlangDefaultSymTable}
+func (erlangExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := erlangExternalScanner{symbols: erlangDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, erlangExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (ErlangExternalScanner) Create() any                           { return nil }
-func (ErlangExternalScanner) Destroy(payload any)                   {}
-func (ErlangExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (ErlangExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (erlangExternalScanner) Create() any                           { return nil }
+func (erlangExternalScanner) Destroy(payload any)                   {}
+func (erlangExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (erlangExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (ErlangExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (ErlangExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (ErlangExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (erlangExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (erlangExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (erlangExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (s ErlangExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s erlangExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, erlangTokenCount)
 	syms := s.symbolTable()
 
@@ -204,7 +204,7 @@ func (s ErlangExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 	}
 }
 
-func (s ErlangExternalScanner) symbolTable() *[erlangTokenCount]gotreesitter.Symbol {
+func (s erlangExternalScanner) symbolTable() *[erlangTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([erlangTokenCount]gotreesitter.Symbol{}) {
 		return &erlangDefaultSymTable
 	}

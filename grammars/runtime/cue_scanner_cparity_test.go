@@ -34,7 +34,7 @@ func TestCueScannerCParityReproducers(t *testing.T) {
 		{"raw-nul-first", "\x00\"#", "001000", true, 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sc := CueExternalScanner{}
+			sc := cueExternalScanner{}
 			valid := make([]bool, len(c.mask))
 			for i := range valid {
 				valid[i] = c.mask[i] == '1'

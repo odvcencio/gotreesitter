@@ -32,14 +32,14 @@ func bladeWithTimeout(t *testing.T, f func()) {
 
 // TestBladeScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestBladeScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "blade", BladeExternalScanner{})
+	checkRegisteredScanner(t, "blade", bladeExternalScanner{})
 }
 
 // TestBladeXSlotClassificationAndBareClose: C/src/tag.h:297-314 classifies "X-SLOT"
 // and "X-SLOT:<nonempty>" (len > 7) as X_SLOT (127), whereas "X-SLOT:" (len == 7) is
 // CUSTOM (126). C/src/tag.h:344-362 lets bare </x-slot> close <x-slot:header>.
 func TestBladeXSlotClassificationAndBareClose(t *testing.T) {
-	sc := BladeExternalScanner{}
+	sc := bladeExternalScanner{}
 
 	// "x-slot:" (len 7) must be CUSTOM (126), not X_SLOT (127).
 	st := sc.Create()
@@ -71,7 +71,7 @@ func TestBladeXSlotClassificationAndBareClose(t *testing.T) {
 // in tag names, and C/src/scanner.c:167-214 emits START_TAG_NAME for a self-closing
 // custom tag when the tag stack is empty.
 func TestBladeDotTagNameAndSelfClosingEmptyStack(t *testing.T) {
-	sc := BladeExternalScanner{}
+	sc := bladeExternalScanner{}
 	st := sc.Create()
 	portWantScan(t, "dot-tag", portScan(sc, st, "x-card.body", bladeValidMask(bladeTokStartTagName)), true, bladeDefaultSymTable[bladeTokStartTagName], 11)
 
@@ -83,7 +83,7 @@ func TestBladeDotTagNameAndSelfClosingEmptyStack(t *testing.T) {
 // TestBladeSerializeTruncatedMarksCheckpointIncomplete verifies that oversized custom
 // tag names (>255 bytes) match C truncation and mark CheckpointIncomplete.
 func TestBladeSerializeTruncatedMarksCheckpointIncomplete(t *testing.T) {
-	sc := BladeExternalScanner{}
+	sc := bladeExternalScanner{}
 	st := sc.Create().(*bladeState)
 	longName := strings.Repeat("a", 300)
 	portWantScan(t, "long-tag", portScan(sc, st, longName, bladeValidMask(bladeTokStartTagName)), true, bladeDefaultSymTable[bladeTokStartTagName], 300)
@@ -97,7 +97,7 @@ func TestBladeSerializeTruncatedMarksCheckpointIncomplete(t *testing.T) {
 // TestBladeEmptyInputAndNoFinalNewlineTerminate ensures Scan terminates cleanly on
 // empty input and inputs without trailing newlines.
 func TestBladeEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
-	sc := BladeExternalScanner{}
+	sc := bladeExternalScanner{}
 	masks := [][]bool{
 		bladeValidMask(bladeTokStartTagName),
 		bladeValidMask(bladeTokEndTagName, bladeTokErroneousEndTagName),

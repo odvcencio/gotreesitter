@@ -12,7 +12,7 @@ import (
 )
 
 func TestSQLScannerCheckpointRoundTrip(t *testing.T) {
-	scanner := SqlExternalScanner{}.ExternalScannerForLanguage(SqlLanguage()).(SqlExternalScanner)
+	scanner := sqlExternalScanner{}.ExternalScannerForLanguage(SqlLanguage()).(sqlExternalScanner)
 	buf := make([]byte, 4096)
 
 	for _, tag := range []string{"", "$$", "$named_42$", "$" + strings.Repeat("x", sqlMaxDollarTagBytes-2) + "$"} {
@@ -42,13 +42,13 @@ func TestSQLScannerAcceptsUncheckpointableDollarTagForFullParse(t *testing.T) {
 		t.Fatalf("valid uncheckpointable tag was rejected: len=%d ok=%v", len(tag), ok)
 	}
 	buf := make([]byte, 4096)
-	if n := (SqlExternalScanner{}).Serialize(&sqlScannerState{started: true, tag: tooLongTag}, buf); n != 0 {
+	if n := (sqlExternalScanner{}).Serialize(&sqlScannerState{started: true, tag: tooLongTag}, buf); n != 0 {
 		t.Fatalf("uncheckpointable scanner state serialized as %d bytes, want absent checkpoint", n)
 	}
 }
 
 func TestSQLScannerFailedClosePreservesCheckpointState(t *testing.T) {
-	scanner := SqlExternalScanner{}
+	scanner := sqlExternalScanner{}
 	state := &sqlScannerState{started: true, tag: "$wanted$"}
 	valid := make([]bool, sqlTokDollarTagEnd+1)
 	valid[sqlTokDollarTagEnd] = true

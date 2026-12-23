@@ -60,17 +60,17 @@ func registerCudaScanner() {
 	// on safe-state runs: the pinned C scanner asserts on non-multiple-of-4 lengths
 	// and overflows past its 16-character delimiter on forged saved states
 	// (C/src/scanner.c:135-143).
-	scanmode.RegisterScanner(CudaExternalScanner{}, (*cudaState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(CudaExternalScanner)
+	scanmode.RegisterScanner(cudaExternalScanner{}, (*cudaState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(cudaExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(CudaExternalScanner), right.(CudaExternalScanner)
+		a, b := left.(cudaExternalScanner), right.(cudaExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// CudaExternalScanner handles C++ R"delim(...)delim" raw string literals for
+// cudaExternalScanner handles C++ R"delim(...)delim" raw string literals for
 // CUDA. It reuses the shared rawstring_scanner.go helper (also used by cpp,
 // arduino, and hlsl), passing this instance's bound symbols in as concrete
 // gotreesitter.Symbol arguments; the shared helper itself never hardcodes an
@@ -83,7 +83,7 @@ func registerCudaScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type CudaExternalScanner struct {
+type cudaExternalScanner struct {
 	symbols         [cudaTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -92,15 +92,15 @@ type CudaExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers cuda's external symbols.
-func (CudaExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := CudaExternalScanner{symbols: cudaDefaultSymTable}
+func (cudaExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := cudaExternalScanner{symbols: cudaDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, cudaExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s CudaExternalScanner) symbolTable() *[cudaTokenCount]gotreesitter.Symbol {
+func (s cudaExternalScanner) symbolTable() *[cudaTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([cudaTokenCount]gotreesitter.Symbol{}) {
 		return &cudaDefaultSymTable
 	}
@@ -112,16 +112,16 @@ type cudaState struct {
 	rawStringState
 }
 
-func (CudaExternalScanner) Create() any         { return &cudaState{} }
-func (CudaExternalScanner) Destroy(payload any) {}
-func (CudaExternalScanner) Serialize(payload any, buf []byte) int {
+func (cudaExternalScanner) Create() any         { return &cudaState{} }
+func (cudaExternalScanner) Destroy(payload any) {}
+func (cudaExternalScanner) Serialize(payload any, buf []byte) int {
 	return rawStringSerializePinnedC(&payload.(*cudaState).rawStringState, buf)
 }
-func (CudaExternalScanner) Deserialize(payload any, buf []byte) {
+func (cudaExternalScanner) Deserialize(payload any, buf []byte) {
 	rawStringDeserializePinnedC(&payload.(*cudaState).rawStringState, buf)
 }
 
-func (s CudaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s cudaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, cudaTokenCount)
 	syms := s.symbolTable()
 	return rawStringScanPinnedC(&payload.(*cudaState).rawStringState, lexer, validSymbols,

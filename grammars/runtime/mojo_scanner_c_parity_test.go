@@ -10,7 +10,7 @@ import "testing"
 // start a string (the C scanner has no such case). The prefix letters are
 // f F t T r R b B u U (scanner.c:324-336).
 func TestMojoStringStartMatchesC(t *testing.T) {
-	scanner := MojoExternalScanner{}
+	scanner := mojoExternalScanner{}
 	valid := make([]bool, mojoTokenCount)
 	valid[mojoTokStringStart] = true
 	sym := mojoDefaultSymTable[mojoTokStringStart]
@@ -37,7 +37,7 @@ func TestMojoStringStartMatchesC(t *testing.T) {
 // "\n`x`", the C scanner returns DEDENT (a backtick is not a quote at
 // scanner.c:298-300) although DEDENT is not valid.
 func TestMojoDedentBeforeBacktickFollowsValidSymbols(t *testing.T) {
-	scanner := MojoExternalScanner{}
+	scanner := mojoExternalScanner{}
 	valid := make([]bool, mojoTokenCount)
 	valid[mojoTokStringStart] = true
 	src := "\n`x`"
@@ -60,7 +60,7 @@ func TestMojoUsesTheExternalOrderMappingLikePython(t *testing.T) {
 		m[i] = i
 	}
 	m[0], m[mojoTokStringStart] = mojoTokStringStart, m[0]
-	scanner := MojoExternalScanner{externalToToken: m}
+	scanner := mojoExternalScanner{externalToToken: m}
 	valid := make([]bool, mojoTokenCount)
 	valid[0] = true
 	got := portScan(scanner, scanner.Create(), `"x"`, valid)

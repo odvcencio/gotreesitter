@@ -10,6 +10,6 @@ var cooklangRuntimeOnce sync.Once
 func RegisterCooklangSupport() {
 	cooklangRuntimeOnce.Do(func() {
 		registerCooklangScanner()
-		RegisterExternalScanner("cooklang", CooklangExternalScanner{})
+		RegisterExternalScanner("cooklang", cooklangExternalScanner{})
 	})
 }

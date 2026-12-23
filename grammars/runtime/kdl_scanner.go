@@ -60,17 +60,17 @@ var kdlExternalScannerSpec = ExternalScannerSpec{
 func registerKdlScanner() {
 	RegisterExternalScannerSpec(kdlExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(KdlExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(KdlExternalScanner)
+	scanmode.RegisterScanner(kdlExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(kdlExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(KdlExternalScanner), right.(KdlExternalScanner)
+		a, b := left.(kdlExternalScanner), right.(kdlExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// KdlExternalScanner handles EOF detection, nestable /* */ comments,
+// kdlExternalScanner handles EOF detection, nestable /* */ comments,
 // and r#"..."# raw strings for KDL.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -80,7 +80,7 @@ func registerKdlScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type KdlExternalScanner struct {
+type kdlExternalScanner struct {
 	symbols         [kdlTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -89,33 +89,33 @@ type KdlExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers kdl's external symbols.
-func (KdlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := KdlExternalScanner{symbols: kdlDefaultSymTable}
+func (kdlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := kdlExternalScanner{symbols: kdlDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, kdlExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s KdlExternalScanner) symbolTable() *[kdlTokenCount]gotreesitter.Symbol {
+func (s kdlExternalScanner) symbolTable() *[kdlTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([kdlTokenCount]gotreesitter.Symbol{}) {
 		return &kdlDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (KdlExternalScanner) Create() any                           { return nil }
-func (KdlExternalScanner) Destroy(payload any)                   {}
-func (KdlExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (KdlExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (kdlExternalScanner) Create() any                           { return nil }
+func (kdlExternalScanner) Destroy(payload any)                   {}
+func (kdlExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (kdlExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // Nesting depth and raw-string delimiters are local to one Scan call. The
 // scanner retains no state between tokens or after a failed scan.
-func (KdlExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (KdlExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (KdlExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (kdlExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (kdlExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (kdlExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc KdlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc kdlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	syms := sc.symbolTable()
 
 	// EOF detection

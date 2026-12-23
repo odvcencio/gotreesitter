@@ -57,17 +57,17 @@ var jsdocExternalScannerSpec = ExternalScannerSpec{
 func registerJsdocScanner() {
 	RegisterExternalScannerSpec(jsdocExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(JsdocExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(JsdocExternalScanner)
+	scanmode.RegisterScanner(jsdocExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(jsdocExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(JsdocExternalScanner), right.(JsdocExternalScanner)
+		a, b := left.(jsdocExternalScanner), right.(jsdocExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// JsdocExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-jsdoc.
+// jsdocExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-jsdoc.
 //
 // The jsdoc grammar uses an external scanner to match the "type" token,
 // which represents text inside a JSDoc type annotation between { and }.
@@ -81,7 +81,7 @@ func registerJsdocScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type JsdocExternalScanner struct {
+type jsdocExternalScanner struct {
 	symbols         [jsdocTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -90,27 +90,27 @@ type JsdocExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers jsdoc's external symbols.
-func (JsdocExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := JsdocExternalScanner{symbols: jsdocDefaultSymTable}
+func (jsdocExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := jsdocExternalScanner{symbols: jsdocDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, jsdocExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s JsdocExternalScanner) symbolTable() *[jsdocTokenCount]gotreesitter.Symbol {
+func (s jsdocExternalScanner) symbolTable() *[jsdocTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([jsdocTokenCount]gotreesitter.Symbol{}) {
 		return &jsdocDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (JsdocExternalScanner) Create() any                           { return nil }
-func (JsdocExternalScanner) Destroy(payload any)                   {}
-func (JsdocExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (JsdocExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (jsdocExternalScanner) Create() any                           { return nil }
+func (jsdocExternalScanner) Destroy(payload any)                   {}
+func (jsdocExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (jsdocExternalScanner) Deserialize(payload any, buf []byte)   {}
 
-func (sc JsdocExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc jsdocExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	syms := sc.symbolTable()
 
 	if jsdocValid(validSymbols, jsdocTokType) {

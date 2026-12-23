@@ -89,12 +89,12 @@ var psExternalScannerSpec = ExternalScannerSpec{
 
 func registerPurescriptScanner() {
 	RegisterExternalScannerSpec(psExternalScannerSpec)
-	scanmode.RegisterScanner(PurescriptExternalScanner{}, (*psScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(PurescriptExternalScanner)
+	scanmode.RegisterScanner(purescriptExternalScanner{}, (*psScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(purescriptExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(PurescriptExternalScanner), right.(PurescriptExternalScanner)
+		a, b := left.(purescriptExternalScanner), right.(purescriptExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -127,7 +127,7 @@ func psResFinish(sym int) psResult {
 	return psResult{sym: sym, finished: true}
 }
 
-// PurescriptExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-purescript.
+// purescriptExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-purescript.
 //
 // This is a Go port of the C external scanner from tree-sitter-purescript
 // (https://github.com/purerl/tree-sitter-purescript). The scanner handles
@@ -142,7 +142,7 @@ func psResFinish(sym int) psResult {
 // list order, and a scanner that still emitted a stale hardcoded ID would
 // silently produce the wrong (but still structurally valid) node type
 // instead of failing loudly.
-type PurescriptExternalScanner struct {
+type purescriptExternalScanner struct {
 	symbols         [psTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -151,41 +151,41 @@ type PurescriptExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers purescript's external symbols.
-func (PurescriptExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := PurescriptExternalScanner{symbols: psDefaultSymTable}
+func (purescriptExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := purescriptExternalScanner{symbols: psDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, psExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s PurescriptExternalScanner) symbolTable() *[psTokenCount]gotreesitter.Symbol {
+func (s purescriptExternalScanner) symbolTable() *[psTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([psTokenCount]gotreesitter.Symbol{}) {
 		return &psDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (PurescriptExternalScanner) Create() any {
+func (purescriptExternalScanner) Create() any {
 	return &psScannerState{}
 }
 
-func (PurescriptExternalScanner) Destroy(payload any) {}
+func (purescriptExternalScanner) Destroy(payload any) {}
 
-func (PurescriptExternalScanner) Serialize(payload any, buf []byte) int {
+func (purescriptExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*psScannerState)
 	n, ok := psSerializeExact(s.indents, buf)
 	s.checkpointIncomplete = !ok
 	return n
 }
 
-func (PurescriptExternalScanner) Deserialize(payload any, buf []byte) {
+func (purescriptExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*psScannerState)
 	s.checkpointIncomplete = false
 	s.indents = psDeserializeExact(s.indents, buf)
 }
 
-func (sc PurescriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc purescriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, psTokenCount)
 	s := payload.(*psScannerState)
 	return psScanExact(&s.indents, lexer, validSymbols, sc.symbolTable())

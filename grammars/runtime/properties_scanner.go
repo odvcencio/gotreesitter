@@ -55,12 +55,12 @@ var propertiesExternalScannerSpec = ExternalScannerSpec{
 func registerPropertiesScanner() {
 	RegisterExternalScannerSpec(propertiesExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(PropertiesExternalScanner{}, (*propertiesScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(PropertiesExternalScanner)
+	scanmode.RegisterScanner(propertiesExternalScanner{}, (*propertiesScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(propertiesExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(PropertiesExternalScanner), right.(PropertiesExternalScanner)
+		a, b := left.(propertiesExternalScanner), right.(propertiesExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -69,7 +69,7 @@ type propertiesScannerState struct {
 	emittedEOF bool
 }
 
-// PropertiesExternalScanner handles EOF detection for Java .properties files.
+// propertiesExternalScanner handles EOF detection for Java .properties files.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -78,7 +78,7 @@ type propertiesScannerState struct {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type PropertiesExternalScanner struct {
+type propertiesExternalScanner struct {
 	symbols         [propertiesTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -87,31 +87,31 @@ type PropertiesExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers properties' external symbols.
-func (PropertiesExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := PropertiesExternalScanner{symbols: propertiesDefaultSymTable}
+func (propertiesExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := propertiesExternalScanner{symbols: propertiesDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, propertiesExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s PropertiesExternalScanner) symbolTable() *[propertiesTokenCount]gotreesitter.Symbol {
+func (s propertiesExternalScanner) symbolTable() *[propertiesTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([propertiesTokenCount]gotreesitter.Symbol{}) {
 		return &propertiesDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (PropertiesExternalScanner) Create() any {
+func (propertiesExternalScanner) Create() any {
 	return &propertiesScannerState{}
 }
 
-func (PropertiesExternalScanner) Destroy(payload any) {}
+func (propertiesExternalScanner) Destroy(payload any) {}
 
 // Serialize mirrors tree-sitter-properties src/scanner.c:18-20: returns 1 when
 // emittedEOF is set (leaving the buffer byte zeroed, matching C's untouched
 // zero-initialized serialization buffer) and 0 otherwise.
-func (PropertiesExternalScanner) Serialize(payload any, buf []byte) int {
+func (propertiesExternalScanner) Serialize(payload any, buf []byte) int {
 	st := payload.(*propertiesScannerState)
 	if !st.emittedEOF || len(buf) == 0 {
 		return 0
@@ -122,14 +122,14 @@ func (PropertiesExternalScanner) Serialize(payload any, buf []byte) int {
 
 // Deserialize mirrors tree-sitter-properties src/scanner.c:22-24:
 // reached_eof = length (any non-empty snapshot sets emittedEOF).
-func (PropertiesExternalScanner) Deserialize(payload any, buf []byte) {
+func (propertiesExternalScanner) Deserialize(payload any, buf []byte) {
 	st := payload.(*propertiesScannerState)
 	st.emittedEOF = len(buf) != 0
 }
 
 // Scan mirrors tree-sitter-properties src/scanner.c:13-16:
 // reached_eof = !reached_eof && valid_symbols[FAKE_EOL] && lexer->eof(lexer).
-func (sc PropertiesExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc propertiesExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, propertiesTokenCount)
 	syms := sc.symbolTable()
 

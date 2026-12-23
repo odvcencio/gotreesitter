@@ -51,7 +51,7 @@ func TestFortranScannerCParityReproducers(t *testing.T) {
 		{"do-label-ends-at-last-mark", "12ex", []int{ftnTokDoLabel}, true, ftnTokDoLabel, 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sc := FortranExternalScanner{}
+			sc := fortranExternalScanner{}
 			valid := make([]bool, ftnTokenCount)
 			for _, i := range c.valid {
 				valid[i] = true
@@ -71,7 +71,7 @@ func TestFortranScannerCParityReproducers(t *testing.T) {
 // that is the depth field itself, so the label 0 matches and the scanner counts it in an
 // array item that is never saved: nothing is pushed and the saved state stays empty.
 func TestFortranScannerCParityDoLabelZeroOnEmptyStack(t *testing.T) {
-	sc := FortranExternalScanner{}
+	sc := fortranExternalScanner{}
 	p := sc.Create()
 	valid := make([]bool, ftnTokenCount)
 	valid[ftnTokDoLabel] = true
@@ -103,7 +103,7 @@ func TestFortranScannerCParityShortSavedState(t *testing.T) {
 		{"one-byte", []byte{1}, []byte{1, 0, 0, 0, 0, 0, 0, 0, 0, 0}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sc := FortranExternalScanner{}
+			sc := fortranExternalScanner{}
 			p := sc.Create()
 			sc.Deserialize(p, c.state)
 			buf := make([]byte, 1024)

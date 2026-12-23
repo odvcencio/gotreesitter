@@ -25,7 +25,7 @@ func TestEditorconfigScannerCParityReproducers(t *testing.T) {
 		{"real-eof", "", "10", true, 23, 0, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sc := EditorconfigExternalScanner{}
+			sc := editorconfigExternalScanner{}
 			valid := make([]bool, len(c.mask))
 			for i := range valid {
 				valid[i] = c.mask[i] == '1'

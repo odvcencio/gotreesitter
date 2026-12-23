@@ -102,17 +102,17 @@ var pklExternalScannerSpec = ExternalScannerSpec{
 func registerPklScanner() {
 	RegisterExternalScannerSpec(pklExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(PklExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(PklExternalScanner)
+	scanmode.RegisterScanner(pklExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(pklExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(PklExternalScanner), right.(PklExternalScanner)
+		a, b := left.(pklExternalScanner), right.(pklExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// PklExternalScanner handles string content and contextual operators for Pkl.
+// pklExternalScanner handles string content and contextual operators for Pkl.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -121,7 +121,7 @@ func registerPklScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type PklExternalScanner struct {
+type pklExternalScanner struct {
 	symbols         [pklTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -130,34 +130,34 @@ type PklExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers pkl's external symbols.
-func (PklExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := PklExternalScanner{symbols: pklDefaultSymTable}
+func (pklExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := pklExternalScanner{symbols: pklDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, pklExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s PklExternalScanner) symbolTable() *[pklTokenCount]gotreesitter.Symbol {
+func (s pklExternalScanner) symbolTable() *[pklTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([pklTokenCount]gotreesitter.Symbol{}) {
 		return &pklDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (PklExternalScanner) Create() any                           { return nil }
-func (PklExternalScanner) Destroy(payload any)                   {}
-func (PklExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (PklExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (pklExternalScanner) Create() any                           { return nil }
+func (pklExternalScanner) Destroy(payload any)                   {}
+func (pklExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (pklExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (PklExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (PklExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (PklExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (pklExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (pklExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (pklExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc PklExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc pklExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	syms := sc.symbolTable()
 
 	// Error recovery: if all string tokens valid, bail out.

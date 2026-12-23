@@ -47,17 +47,17 @@ var wolframExternalScannerSpec = ExternalScannerSpec{
 func registerWolframScanner() {
 	RegisterExternalScannerSpec(wolframExternalScannerSpec)
 	// Checked against the pinned C++ scanner (cgo_harness scandiff); stateless, no mode.
-	scanmode.RegisterScanner(WolframExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(WolframExternalScanner)
+	scanmode.RegisterScanner(wolframExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(wolframExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(WolframExternalScanner), right.(WolframExternalScanner)
+		a, b := left.(wolframExternalScanner), right.(wolframExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// WolframExternalScanner handles nestable (* *) comments for Wolfram/Mathematica.
+// wolframExternalScanner handles nestable (* *) comments for Wolfram/Mathematica.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -66,7 +66,7 @@ func registerWolframScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type WolframExternalScanner struct {
+type wolframExternalScanner struct {
 	symbols         [wolframTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -75,28 +75,28 @@ type WolframExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers wolfram's external symbols.
-func (WolframExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := WolframExternalScanner{symbols: wolframDefaultSymTable}
+func (wolframExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := wolframExternalScanner{symbols: wolframDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, wolframExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s WolframExternalScanner) symbolTable() *[wolframTokenCount]gotreesitter.Symbol {
+func (s wolframExternalScanner) symbolTable() *[wolframTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([wolframTokenCount]gotreesitter.Symbol{}) {
 		return &wolframDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (WolframExternalScanner) Create() any                           { return nil }
-func (WolframExternalScanner) Destroy(payload any)                   {}
-func (WolframExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (WolframExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (wolframExternalScanner) Create() any                           { return nil }
+func (wolframExternalScanner) Destroy(payload any)                   {}
+func (wolframExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (wolframExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // Scan ports Scanner::scan and Scanner::scan_comment (C/src/scanner.cc:21-98).
-func (sc WolframExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, _ []bool) bool {
+func (sc wolframExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, _ []bool) bool {
 	syms := sc.symbolTable()
 
 	// C/src/scanner.cc:77-79 skips C-locale iswspace and ignores valid_symbols.

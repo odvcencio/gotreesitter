@@ -6,7 +6,7 @@ import "testing"
 
 // Reproductions of the pinned C scanner, scanner.c:24-30, 48-73.
 func TestFishScannerCParityReproducers(t *testing.T) {
-	sc := FishExternalScanner{}
+	sc := fishExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		{"damaged-found", "\x29\xc2\xa0", 1, "0110", "\xd8\xa8\xa7\x55\x22\xba\x98\xf8\x5a\x7a\xb2\x4e\xd8\xc1\xe2\x65\xfa", true, 54, 1, 1, 2},
 		{"mask-found", "\x20\xe2\x80\xa8", 1, "1100", "", true, 53, 1, 1, 2},

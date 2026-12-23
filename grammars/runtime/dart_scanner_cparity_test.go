@@ -6,7 +6,7 @@ import "testing"
 
 // Reproducers from pinned C scanner src/scanner.c:4-12, 72-132.
 func TestDartScannerCParityReproducers(t *testing.T) {
-	sc := DartExternalScanner{}
+	sc := dartExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		{"damaged-lookahead", "\x0a\xc2\xa0", 1, "0000001", "\xdc\x22\x11\x45\x57\x1d\x04\xe6\xfc\x18\x4a\x08\xa9\x65\x83\xc6\x83\xc6\xf0\xee\xd3\xee\x86\x13\x6c\x3c\x10\x0f\x9d\x80\x48\x5e\x32\x91", false, 0, 0, 0, 2},
 		{"damaged-symbol", "\x20\x20\x27", 1, "1111111", "\xe0\x62\x3e\x8f\xe9\xa5\xe7\x5c\x7f", true, 155, 1, 2, 3},

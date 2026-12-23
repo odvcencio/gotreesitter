@@ -60,12 +60,12 @@ var jsonnetExternalScannerSpec = ExternalScannerSpec{
 func registerJsonnetScanner() {
 	RegisterExternalScannerSpec(jsonnetExternalScannerSpec)
 	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls).
-	scanmode.RegisterScanner(JsonnetExternalScanner{}, (*jsonnetState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(JsonnetExternalScanner)
+	scanmode.RegisterScanner(jsonnetExternalScanner{}, (*jsonnetState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(jsonnetExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(JsonnetExternalScanner), right.(JsonnetExternalScanner)
+		a, b := left.(jsonnetExternalScanner), right.(jsonnetExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -77,7 +77,7 @@ type jsonnetState struct {
 	levelCount   uint8
 }
 
-// JsonnetExternalScanner handles Jsonnet string literals including
+// jsonnetExternalScanner handles Jsonnet string literals including
 // single/double quoted strings and ||| block strings.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -87,7 +87,7 @@ type jsonnetState struct {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type JsonnetExternalScanner struct {
+type jsonnetExternalScanner struct {
 	symbols         [jsonnetTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -96,27 +96,27 @@ type JsonnetExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers jsonnet's external symbols.
-func (JsonnetExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := JsonnetExternalScanner{symbols: jsonnetDefaultSymTable}
+func (jsonnetExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := jsonnetExternalScanner{symbols: jsonnetDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, jsonnetExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s JsonnetExternalScanner) symbolTable() *[jsonnetTokenCount]gotreesitter.Symbol {
+func (s jsonnetExternalScanner) symbolTable() *[jsonnetTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([jsonnetTokenCount]gotreesitter.Symbol{}) {
 		return &jsonnetDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (JsonnetExternalScanner) Create() any         { return &jsonnetState{} }
-func (JsonnetExternalScanner) Destroy(payload any) {}
+func (jsonnetExternalScanner) Create() any         { return &jsonnetState{} }
+func (jsonnetExternalScanner) Destroy(payload any) {}
 
 // Serialize encodes per-instance string state (replacing upstream
 // C/src/scanner.c:47-49 process globals with thread-safe per-instance state).
-func (JsonnetExternalScanner) Serialize(payload any, buf []byte) int {
+func (jsonnetExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*jsonnetState)
 	if len(buf) < 3 {
 		return 0
@@ -134,7 +134,7 @@ func (JsonnetExternalScanner) Serialize(payload any, buf []byte) int {
 // Deserialize resets all per-instance fields before restoring from buf,
 // fixing upstream C/src/scanner.c:64-71 which returned early on length==0
 // without resetting stale state.
-func (JsonnetExternalScanner) Deserialize(payload any, buf []byte) {
+func (jsonnetExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*jsonnetState)
 	s.insideString = false
 	s.endingChar = 0
@@ -151,7 +151,7 @@ func (JsonnetExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc JsonnetExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc jsonnetExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, jsonnetTokenCount)
 	s := payload.(*jsonnetState)
 

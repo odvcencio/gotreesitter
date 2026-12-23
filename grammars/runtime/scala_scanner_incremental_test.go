@@ -11,7 +11,7 @@ import (
 )
 
 func TestScalaScannerCheckpointCodec(t *testing.T) {
-	scanner := ScalaExternalScanner{}
+	scanner := scalaExternalScanner{}
 	tests := []scalaState{
 		{lastIndentationSize: -1, lastColumn: -1},
 		{lastIndentationSize: 7, lastNewlineCount: 3, lastColumn: 19},
@@ -70,7 +70,7 @@ func TestScalaScannerCheckpointCodecIsInjective(t *testing.T) {
 	seen := make(map[string]int, len(states))
 	for index := range states {
 		buffer := make([]byte, 4096)
-		size := (ScalaExternalScanner{}).Serialize(&states[index], buffer)
+		size := (scalaExternalScanner{}).Serialize(&states[index], buffer)
 		if prior, exists := seen[string(buffer[:size])]; exists {
 			t.Fatalf("states %d and %d produced the same checkpoint", prior, index)
 		}
@@ -86,7 +86,7 @@ func TestScalaScannerCheckpointRestoreReusesIndentCapacity(t *testing.T) {
 		lastColumn:          12,
 	}
 	buffer := make([]byte, 4096)
-	scanner := ScalaExternalScanner{}
+	scanner := scalaExternalScanner{}
 	size := scanner.Serialize(&original, buffer)
 	restored := scalaState{indents: make([]int16, 0, len(original.indents))}
 
@@ -104,10 +104,10 @@ func TestScalaScannerCheckpointRestoreReusesIndentCapacity(t *testing.T) {
 func TestScalaScannerShortCheckpointResetsWithoutPanic(t *testing.T) {
 	validState := scalaState{indents: []int16{2}, lastIndentationSize: 3, lastNewlineCount: 4, lastColumn: 5}
 	valid := make([]byte, 4096)
-	valid = valid[:(ScalaExternalScanner{}).Serialize(&validState, valid)]
+	valid = valid[:(scalaExternalScanner{}).Serialize(&validState, valid)]
 	for _, checkpoint := range [][]byte{nil, valid[:1], valid[:scalaScannerCheckpointHeader-1]} {
 		state := scalaState{indents: []int16{99}, lastIndentationSize: 99, lastNewlineCount: 99, lastColumn: 99, afterColonEol: 3}
-		(ScalaExternalScanner{}).Deserialize(&state, checkpoint)
+		(scalaExternalScanner{}).Deserialize(&state, checkpoint)
 		want := scalaState{lastIndentationSize: -1, lastColumn: -1}
 		if !scalaStatesEqual(state, want) {
 			t.Fatalf("short checkpoint of %d bytes restored %+v, want %+v", len(checkpoint), state, want)
@@ -115,7 +115,7 @@ func TestScalaScannerShortCheckpointResetsWithoutPanic(t *testing.T) {
 	}
 	// C ignores a trailing odd byte (scanner.c:219 integer division).
 	state := scalaState{}
-	(ScalaExternalScanner{}).Deserialize(&state, append(append([]byte(nil), valid...), 0))
+	(scalaExternalScanner{}).Deserialize(&state, append(append([]byte(nil), valid...), 0))
 	if !scalaStatesEqual(state, validState) {
 		t.Fatalf("odd trailing byte restored %+v, want %+v", state, validState)
 	}
@@ -125,7 +125,7 @@ func TestScalaScannerFailedScanRequiresEagerRollback(t *testing.T) {
 	state := &scalaState{lastIndentationSize: 7, lastColumn: -1}
 	valid := make([]bool, scaTokenCount)
 	valid[scaTokAutoSemicolon] = true
-	if (ScalaExternalScanner{}).Scan(state, newScalaExternalLexer([]byte("\n."), 0, 0, 0), valid) {
+	if (scalaExternalScanner{}).Scan(state, newScalaExternalLexer([]byte("\n."), 0, 0, 0), valid) {
 		t.Fatal("Scala automatic-semicolon rejection returned a token")
 	}
 	if state.lastIndentationSize != -1 {

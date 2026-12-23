@@ -10,6 +10,6 @@ var bladeRuntimeOnce sync.Once
 func RegisterBladeSupport() {
 	bladeRuntimeOnce.Do(func() {
 		registerBladeScanner()
-		RegisterExternalScanner("blade", BladeExternalScanner{})
+		RegisterExternalScanner("blade", bladeExternalScanner{})
 	})
 }

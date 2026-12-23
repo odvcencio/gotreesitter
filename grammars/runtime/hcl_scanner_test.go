@@ -21,9 +21,9 @@ func TestHclExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 		"template_interpolation_start",
 	)
 
-	scanner, ok := HclExternalScanner{}.ExternalScannerForLanguage(lang).(HclExternalScanner)
+	scanner, ok := hclExternalScanner{}.ExternalScannerForLanguage(lang).(hclExternalScanner)
 	if !ok {
-		t.Fatalf("HclExternalScanner binding type = %T, want HclExternalScanner", HclExternalScanner{}.ExternalScannerForLanguage(lang))
+		t.Fatalf("hclExternalScanner binding type = %T, want hclExternalScanner", hclExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
 	if got, want := scanner.externalToToken, []int{0, 1, 2, 3, 4}; !slices.Equal(got, want) {
 		t.Fatalf("hcl externalToToken = %v, want %v", got, want)
@@ -43,7 +43,7 @@ func TestHclExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 }
 
 func TestHclExternalScannerZeroValueKeepsLegacySymbols(t *testing.T) {
-	scanner := HclExternalScanner{}
+	scanner := hclExternalScanner{}
 	symbols := scanner.symbolTable()
 	if got, want := symbols[hclTokQuotedTemplateStart], hclSymQuotedTemplateStart; got != want {
 		t.Fatalf("zero-value quoted-template-start symbol = %d, want %d", got, want)
@@ -65,9 +65,9 @@ func TestHclExternalScannerZeroValueKeepsLegacySymbols(t *testing.T) {
 // for a *new* canonical blob — not if the scanner were bound incorrectly.
 func TestHclLanguageExternalBindingTableIsIdentityOnCurrentBlob(t *testing.T) {
 	lang := HclLanguage()
-	scanner, ok := HclExternalScanner{}.ExternalScannerForLanguage(lang).(HclExternalScanner)
+	scanner, ok := hclExternalScanner{}.ExternalScannerForLanguage(lang).(hclExternalScanner)
 	if !ok {
-		t.Fatalf("HclExternalScanner binding type = %T, want HclExternalScanner", HclExternalScanner{}.ExternalScannerForLanguage(lang))
+		t.Fatalf("hclExternalScanner binding type = %T, want hclExternalScanner", hclExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
 	if got := scanner.externalToToken; got != nil {
 		t.Fatalf("hcl externalToToken = %v, want nil (every external is the token of the same index)", got)

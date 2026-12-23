@@ -13,7 +13,7 @@ import (
 // exactly 1024 bytes is refused and one of 1023 bytes is kept. The limit is
 // C's constant, not the length of the buffer the caller passes.
 func TestHclSerializeRefusesAtBufferSizeLikeC(t *testing.T) {
-	scanner := HclExternalScanner{}
+	scanner := hclExternalScanner{}
 	// Eight heredoc contexts: 4 bytes of count, then 8 bytes plus the
 	// identifier for each. Seven identifiers have 119 bytes (7*127 = 889);
 	// the eighth is sized so that the whole state has the wanted size.
@@ -44,7 +44,7 @@ func TestHclSerializeRefusesAtBufferSizeLikeC(t *testing.T) {
 // scanner (tree-sitter-hcl src/scanner.c:315). In the C locale only ASCII
 // letters and digits are alphanumeric, so the identifier "aé" ends after "a".
 func TestHclHeredocIdentifierIsAsciiLikeC(t *testing.T) {
-	scanner := HclExternalScanner{}
+	scanner := hclExternalScanner{}
 	valid := make([]bool, hclTokenCount)
 	valid[hclTokHeredocIdentifier] = true
 	got := portScan(scanner, scanner.Create(), "aé\n", valid)
@@ -56,7 +56,7 @@ func TestHclHeredocIdentifierIsAsciiLikeC(t *testing.T) {
 // target. An identifier of 127 letters is saved, one of 128 gives a zero-length
 // state; so are 127 and 128 contexts.
 func TestHclCharMaxIs127OnEveryTarget(t *testing.T) {
-	scanner := HclExternalScanner{}
+	scanner := hclExternalScanner{}
 	s := &hclState{}
 	for _, id := range []int{127, 128} {
 		s.contextStack = []hclContext{{ctxType: hclCtxHeredocTemplate, heredocIdentifier: strings.Repeat("a", id)}}
@@ -77,7 +77,7 @@ func TestHclCharMaxIs127OnEveryTarget(t *testing.T) {
 // TestHclWhitespaceIsCLocaleLikeC: the white space skipped before a token is
 // iswspace of the C locale (scanner.c:198, :237, :337).
 func TestHclWhitespaceIsCLocaleLikeC(t *testing.T) {
-	scanner := HclExternalScanner{}
+	scanner := hclExternalScanner{}
 	valid := make([]bool, hclTokenCount)
 	valid[hclTokQuotedTemplateStart] = true
 	if got := portScan(scanner, &hclState{}, " \"", valid); got.ok {

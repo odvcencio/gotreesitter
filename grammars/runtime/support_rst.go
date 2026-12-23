@@ -10,6 +10,6 @@ var rstRuntimeOnce sync.Once
 func RegisterRstSupport() {
 	rstRuntimeOnce.Do(func() {
 		registerRstScanner()
-		RegisterExternalScanner("rst", RstExternalScanner{})
+		RegisterExternalScanner("rst", rstExternalScanner{})
 	})
 }

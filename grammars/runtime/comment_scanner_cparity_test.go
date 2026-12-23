@@ -25,7 +25,7 @@ func TestCommentScannerCParityReproducers(t *testing.T) {
 		{"invalid-only", "TODO: x", "01", false, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sc := CommentExternalScanner{}
+			sc := commentExternalScanner{}
 			valid := make([]bool, len(c.mask))
 			for i := range valid {
 				valid[i] = c.mask[i] == '1'

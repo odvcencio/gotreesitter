@@ -84,12 +84,12 @@ var kotlinExternalScannerSpec = ExternalScannerSpec{
 func registerKotlinScanner() {
 	RegisterExternalScannerSpec(kotlinExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(KotlinExternalScanner{}, (*kotlinScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(KotlinExternalScanner)
+	scanmode.RegisterScanner(kotlinExternalScanner{}, (*kotlinScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(kotlinExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(KotlinExternalScanner), right.(KotlinExternalScanner)
+		a, b := left.(kotlinExternalScanner), right.(kotlinExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -127,35 +127,35 @@ func (s *kotlinScannerState) pop() {
 	s.delimiters = s.delimiters[:len(s.delimiters)-1]
 }
 
-// KotlinExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-kotlin.
+// kotlinExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-kotlin.
 //
 // This is a Go port of the C external scanner from fwcd/tree-sitter-kotlin.
 // The scanner handles 10 external tokens including automatic semicolon
 // insertion (ASI), nested multiline comments, string start/end/content with
 // multi-dollar interpolation support, primary constructor keyword detection,
 // import path handling, and a by-delegation ASI hint.
-type KotlinExternalScanner struct {
+type kotlinExternalScanner struct {
 	symbols         [kotlinTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
 
-func (KotlinExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := KotlinExternalScanner{symbols: kotlinDefaultSymTable}
+func (kotlinExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := kotlinExternalScanner{symbols: kotlinDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, kotlinExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (KotlinExternalScanner) Create() any {
+func (kotlinExternalScanner) Create() any {
 	return &kotlinScannerState{}
 }
 
-func (KotlinExternalScanner) Destroy(payload any) {}
+func (kotlinExternalScanner) Destroy(payload any) {}
 
 // Serialize writes the delimiter stack as 2 bytes per entry: [delimiter,
 // prefixLen]. Mirrors the C scanner's wire format after the 2.1 refresh.
-func (KotlinExternalScanner) Serialize(payload any, buf []byte) int {
+func (kotlinExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*kotlinScannerState)
 	s.serializationIncomplete = false
 	n := len(s.delimiters) * 2
@@ -174,7 +174,7 @@ func (KotlinExternalScanner) Serialize(payload any, buf []byte) int {
 // Deserialize restores the delimiter stack from 2-byte entries. An odd
 // length is corrupted state; discard it and reset to empty, matching the C
 // scanner's `length % 2 == 0` guard.
-func (KotlinExternalScanner) Deserialize(payload any, buf []byte) {
+func (kotlinExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*kotlinScannerState)
 	s.serializationIncomplete = false
 	s.delimiters = s.delimiters[:0]
@@ -186,7 +186,7 @@ func (KotlinExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (k KotlinExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (k kotlinExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*kotlinScannerState)
 	symbols := k.symbolTable()
 	validSymbols = validByToken(validSymbols, k.externalToToken, kotlinTokenCount)
@@ -253,7 +253,7 @@ func (k KotlinExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 	return false
 }
 
-func (k KotlinExternalScanner) symbolTable() *[kotlinTokenCount]gotreesitter.Symbol {
+func (k kotlinExternalScanner) symbolTable() *[kotlinTokenCount]gotreesitter.Symbol {
 	if k.symbols == ([kotlinTokenCount]gotreesitter.Symbol{}) {
 		return &kotlinDefaultSymTable
 	}

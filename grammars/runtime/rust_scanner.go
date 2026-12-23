@@ -86,12 +86,12 @@ var rustExternalScannerSpec = ExternalScannerSpec{
 
 func registerRustScanner() {
 	RegisterExternalScannerSpec(rustExternalScannerSpec)
-	scanmode.RegisterScanner(RustExternalScanner{}, (*rustScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(RustExternalScanner)
+	scanmode.RegisterScanner(rustExternalScanner{}, (*rustScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(rustExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(RustExternalScanner), right.(RustExternalScanner)
+		a, b := left.(rustExternalScanner), right.(rustExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -101,7 +101,7 @@ type rustScannerState struct {
 	openingHashCount uint8
 }
 
-// RustExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-rust.
+// rustExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-rust.
 //
 // This is a Go port of the C external scanner from tree-sitter/tree-sitter-rust.
 // The scanner handles 10 external tokens:
@@ -112,33 +112,33 @@ type rustScannerState struct {
 //   - Doc comments (/// and //!)
 //   - Outer/inner doc comment markers
 //   - Error sentinel for error recovery detection
-type RustExternalScanner struct {
+type rustExternalScanner struct {
 	symbols         [rustTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
 
-func (RustExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := RustExternalScanner{symbols: rustDefaultSymTable}
+func (rustExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := rustExternalScanner{symbols: rustDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, rustExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s RustExternalScanner) symbolTable() *[rustTokenCount]gotreesitter.Symbol {
+func (s rustExternalScanner) symbolTable() *[rustTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([rustTokenCount]gotreesitter.Symbol{}) {
 		return &rustDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (RustExternalScanner) Create() any {
+func (rustExternalScanner) Create() any {
 	return &rustScannerState{}
 }
 
-func (RustExternalScanner) Destroy(payload any) {}
+func (rustExternalScanner) Destroy(payload any) {}
 
-func (RustExternalScanner) Serialize(payload any, buf []byte) int {
+func (rustExternalScanner) Serialize(payload any, buf []byte) int {
 	state := payload.(*rustScannerState)
 	if len(buf) < 1 {
 		return 0
@@ -147,7 +147,7 @@ func (RustExternalScanner) Serialize(payload any, buf []byte) int {
 	return 1
 }
 
-func (RustExternalScanner) Deserialize(payload any, buf []byte) {
+func (rustExternalScanner) Deserialize(payload any, buf []byte) {
 	state := payload.(*rustScannerState)
 	state.openingHashCount = 0
 	if len(buf) == 1 {
@@ -157,13 +157,13 @@ func (RustExternalScanner) Deserialize(payload any, buf []byte) {
 
 // SupportsIncrementalReuse reports that the Rust scanner can restore its
 // complete serialized state at a reused subtree boundary.
-func (RustExternalScanner) SupportsIncrementalReuse() bool { return true }
+func (rustExternalScanner) SupportsIncrementalReuse() bool { return true }
 
 // UsesExternalScannerCheckpoints requires reuse to authenticate the raw-string
 // hash count before it resumes scanning after a reused subtree.
-func (RustExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
+func (rustExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
-func (scanner RustExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (scanner rustExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	return scanner.scanC(payload, lexer, validSymbols)
 }
 

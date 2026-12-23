@@ -10,6 +10,6 @@ var rustRuntimeOnce sync.Once
 func RegisterRustSupport() {
 	rustRuntimeOnce.Do(func() {
 		registerRustScanner()
-		RegisterExternalScanner("rust", RustExternalScanner{})
+		RegisterExternalScanner("rust", rustExternalScanner{})
 	})
 }

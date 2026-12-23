@@ -93,12 +93,12 @@ func registerPhpScanner() {
 	// 0 differences on real saved states. The pinned C scanner asserts on every
 	// saved state whose length is not what it reads (common/scanner.h:118) and
 	// reads past the buffer on forged ones.
-	scanmode.RegisterScanner(PhpExternalScanner{}, (*phpState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(PhpExternalScanner)
+	scanmode.RegisterScanner(phpExternalScanner{}, (*phpState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(phpExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(PhpExternalScanner), right.(PhpExternalScanner)
+		a, b := left.(phpExternalScanner), right.(phpExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -129,7 +129,7 @@ func phpLA(lexer *gotreesitter.ExternalLexer) rune {
 	return rune(cLookahead(lexer))
 }
 
-// PhpExternalScanner handles heredocs, encapsed strings, auto-semicolons, and
+// phpExternalScanner handles heredocs, encapsed strings, auto-semicolons, and
 // EOF for PHP.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -139,7 +139,7 @@ func phpLA(lexer *gotreesitter.ExternalLexer) rune {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type PhpExternalScanner struct {
+type phpExternalScanner struct {
 	symbols         [phpTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -148,27 +148,27 @@ type PhpExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers php's external symbols.
-func (PhpExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := PhpExternalScanner{symbols: phpDefaultSymTable}
+func (phpExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := phpExternalScanner{symbols: phpDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, phpExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s PhpExternalScanner) symbolTable() *[phpTokenCount]gotreesitter.Symbol {
+func (s phpExternalScanner) symbolTable() *[phpTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([phpTokenCount]gotreesitter.Symbol{}) {
 		return &phpDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (PhpExternalScanner) Create() any {
+func (phpExternalScanner) Create() any {
 	return &phpState{}
 }
-func (PhpExternalScanner) Destroy(payload any) {}
+func (phpExternalScanner) Destroy(payload any) {}
 
-func (PhpExternalScanner) Serialize(payload any, buf []byte) int {
+func (phpExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*phpState)
 	s.serializationIncomplete = false
 	size := 0
@@ -209,7 +209,7 @@ func (PhpExternalScanner) Serialize(payload any, buf []byte) int {
 	return size
 }
 
-func (PhpExternalScanner) Deserialize(payload any, buf []byte) {
+func (phpExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*phpState)
 	s.serializationIncomplete = false
 	// common/scanner.h:88-90: C empties the word of every entry it holds but keeps
@@ -253,7 +253,7 @@ func (PhpExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (s PhpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s phpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*phpState)
 
 	validSymbols = validByToken(validSymbols, s.externalToToken, phpTokenCount)

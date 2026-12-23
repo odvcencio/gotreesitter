@@ -7,7 +7,7 @@ import "testing"
 // Reproducers of the pinned C scanner (C/src/scanner.c:88, 93, 137):
 // embedded NUL is distinct from EOF, and Serialize caps at 1024 bytes.
 func TestFirrtlScannerCParityReproducers(t *testing.T) {
-	sc := FirrtlExternalScanner{}
+	sc := firrtlExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		// C/src/scanner.c:93: NUL byte is not EOF, so found_end_of_line stays false.
 		{"nul-not-eof", "\x00a", 0, "111", "", false, 0, 0, 0, 1},

@@ -10,6 +10,6 @@ var pklRuntimeOnce sync.Once
 func RegisterPklSupport() {
 	pklRuntimeOnce.Do(func() {
 		registerPklScanner()
-		RegisterExternalScanner("pkl", PklExternalScanner{})
+		RegisterExternalScanner("pkl", pklExternalScanner{})
 	})
 }

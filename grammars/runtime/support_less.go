@@ -10,6 +10,6 @@ var lessRuntimeOnce sync.Once
 func RegisterLessSupport() {
 	lessRuntimeOnce.Do(func() {
 		registerLessScanner()
-		RegisterExternalScanner("less", LessExternalScanner{})
+		RegisterExternalScanner("less", lessExternalScanner{})
 	})
 }

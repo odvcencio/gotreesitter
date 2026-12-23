@@ -57,12 +57,12 @@ var earthfileExternalScannerSpec = ExternalScannerSpec{
 func registerEarthfileScanner() {
 	RegisterExternalScannerSpec(earthfileExternalScannerSpec)
 	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls).
-	scanmode.RegisterScanner(EarthfileExternalScanner{}, (*earthfileState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(EarthfileExternalScanner)
+	scanmode.RegisterScanner(earthfileExternalScanner{}, (*earthfileState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(earthfileExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(EarthfileExternalScanner), right.(EarthfileExternalScanner)
+		a, b := left.(earthfileExternalScanner), right.(earthfileExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -73,7 +73,7 @@ type earthfileState struct {
 	hasSeenEof bool
 }
 
-// EarthfileExternalScanner handles indent/dedent for Earthfile.
+// earthfileExternalScanner handles indent/dedent for Earthfile.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -82,7 +82,7 @@ type earthfileState struct {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type EarthfileExternalScanner struct {
+type earthfileExternalScanner struct {
 	symbols         [earthfileTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -91,25 +91,25 @@ type EarthfileExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers earthfile's external symbols.
-func (EarthfileExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := EarthfileExternalScanner{symbols: earthfileDefaultSymTable}
+func (earthfileExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := earthfileExternalScanner{symbols: earthfileDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, earthfileExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s EarthfileExternalScanner) symbolTable() *[earthfileTokenCount]gotreesitter.Symbol {
+func (s earthfileExternalScanner) symbolTable() *[earthfileTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([earthfileTokenCount]gotreesitter.Symbol{}) {
 		return &earthfileDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (EarthfileExternalScanner) Create() any         { return &earthfileState{} }
-func (EarthfileExternalScanner) Destroy(payload any) {}
+func (earthfileExternalScanner) Create() any         { return &earthfileState{} }
+func (earthfileExternalScanner) Destroy(payload any) {}
 
-func (EarthfileExternalScanner) Serialize(payload any, buf []byte) int {
+func (earthfileExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*earthfileState)
 	if len(buf) < 5 {
 		return 0
@@ -126,7 +126,7 @@ func (EarthfileExternalScanner) Serialize(payload any, buf []byte) int {
 	return 5
 }
 
-func (EarthfileExternalScanner) Deserialize(payload any, buf []byte) {
+func (earthfileExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*earthfileState)
 	s.prevIndent = 0
 	s.hasSeenEof = false
@@ -136,7 +136,7 @@ func (EarthfileExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc EarthfileExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc earthfileExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*earthfileState)
 
 	validSymbols = validByToken(validSymbols, sc.externalToToken, earthfileTokenCount)

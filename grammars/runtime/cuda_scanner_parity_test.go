@@ -12,7 +12,7 @@ import (
 // CUDA raw string literals in C-faithful mode and verifies empty and
 // no-final-newline inputs terminate promptly.
 func TestCudaScannerParityReproducers(t *testing.T) {
-	sc := CudaExternalScanner{}
+	sc := cudaExternalScanner{}
 	delim := []bool{true, false}
 	content := []bool{false, true}
 	le := func(cs ...rune) []byte {

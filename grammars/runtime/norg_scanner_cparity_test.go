@@ -11,7 +11,7 @@ import (
 // TestNorgScannerCParityReproducers pins behavior from tree-sitter-norg d89d95af
 // src/scanner.cc that differed in the earlier Go port.
 func TestNorgScannerCParityReproducers(t *testing.T) {
-	sc := NorgExternalScanner{}
+	sc := norgExternalScanner{}
 	allValid := make([]bool, norgTokenCount)
 	for i := range allValid {
 		allValid[i] = true

@@ -10,6 +10,6 @@ var cairoRuntimeOnce sync.Once
 func RegisterCairoSupport() {
 	cairoRuntimeOnce.Do(func() {
 		registerCairoScanner()
-		RegisterExternalScanner("cairo", CairoExternalScanner{})
+		RegisterExternalScanner("cairo", cairoExternalScanner{})
 	})
 }

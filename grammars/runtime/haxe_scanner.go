@@ -60,12 +60,12 @@ var haxeExternalScannerSpec = ExternalScannerSpec{
 func registerHaxeScanner() {
 	RegisterExternalScannerSpec(haxeExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(HaxeExternalScanner{}, (*haxeState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(HaxeExternalScanner)
+	scanmode.RegisterScanner(haxeExternalScanner{}, (*haxeState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(haxeExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(HaxeExternalScanner), right.(HaxeExternalScanner)
+		a, b := left.(haxeExternalScanner), right.(haxeExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -82,7 +82,7 @@ func (s *haxeState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// HaxeExternalScanner handles lookback semicolons and closing brace
+// haxeExternalScanner handles lookback semicolons and closing brace
 // detection for Haxe automatic semicolon insertion.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -92,7 +92,7 @@ func (s *haxeState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type HaxeExternalScanner struct {
+type haxeExternalScanner struct {
 	symbols         [haxeTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -101,24 +101,24 @@ type HaxeExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers haxe's external symbols.
-func (HaxeExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := HaxeExternalScanner{symbols: haxeDefaultSymTable}
+func (haxeExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := haxeExternalScanner{symbols: haxeDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, haxeExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s HaxeExternalScanner) symbolTable() *[haxeTokenCount]gotreesitter.Symbol {
+func (s haxeExternalScanner) symbolTable() *[haxeTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([haxeTokenCount]gotreesitter.Symbol{}) {
 		return &haxeDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (HaxeExternalScanner) Create() any         { return &haxeState{} }
-func (HaxeExternalScanner) Destroy(payload any) {}
-func (HaxeExternalScanner) Serialize(payload any, buf []byte) int {
+func (haxeExternalScanner) Create() any         { return &haxeState{} }
+func (haxeExternalScanner) Destroy(payload any) {}
+func (haxeExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*haxeState)
 	s.serializationIncomplete = false
 	if len(buf) < 1 {
@@ -132,7 +132,7 @@ func (HaxeExternalScanner) Serialize(payload any, buf []byte) int {
 	}
 	return 1
 }
-func (HaxeExternalScanner) Deserialize(payload any, buf []byte) {
+func (haxeExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*haxeState)
 	s.serializationIncomplete = false
 	if len(buf) > 0 {
@@ -142,7 +142,7 @@ func (HaxeExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc HaxeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc haxeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*haxeState)
 
 	syms := sc.symbolTable()

@@ -38,9 +38,9 @@ import (
 
 func TestCSharpExternalScannerBindsPositionally(t *testing.T) {
 	lang := Language("c_sharp")
-	scanner, ok := CSharpExternalScanner{}.ExternalScannerForLanguage(lang).(CSharpExternalScanner)
+	scanner, ok := cSharpExternalScanner{}.ExternalScannerForLanguage(lang).(cSharpExternalScanner)
 	if !ok {
-		t.Fatalf("CSharpExternalScanner binding type = %T, want CSharpExternalScanner", CSharpExternalScanner{}.ExternalScannerForLanguage(lang))
+		t.Fatalf("cSharpExternalScanner binding type = %T, want cSharpExternalScanner", cSharpExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
 	if got := scanner.externalToToken; got != nil {
 		t.Fatalf("c_sharp externalToToken = %v, want nil (every external is the token of the same index)", got)
@@ -68,9 +68,9 @@ var scaCurrentSymTable = [scaTokenCount]gotreesitter.Symbol{
 
 func TestScalaExternalScannerBindsPositionally(t *testing.T) {
 	lang := Language("scala")
-	scanner, ok := ScalaExternalScanner{}.ExternalScannerForLanguage(lang).(ScalaExternalScanner)
+	scanner, ok := scalaExternalScanner{}.ExternalScannerForLanguage(lang).(scalaExternalScanner)
 	if !ok {
-		t.Fatalf("ScalaExternalScanner binding type = %T, want ScalaExternalScanner", ScalaExternalScanner{}.ExternalScannerForLanguage(lang))
+		t.Fatalf("scalaExternalScanner binding type = %T, want scalaExternalScanner", scalaExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
 	if got := scanner.externalToToken; got != nil {
 		t.Fatalf("scala externalToToken = %v, want nil (every external is the token of the same index)", got)
@@ -94,9 +94,9 @@ var erlangCurrentSymTable = [erlangTokenCount]gotreesitter.Symbol{
 
 func TestErlangExternalScannerBindsPositionally(t *testing.T) {
 	lang := Language("erlang")
-	scanner, ok := ErlangExternalScanner{}.ExternalScannerForLanguage(lang).(ErlangExternalScanner)
+	scanner, ok := erlangExternalScanner{}.ExternalScannerForLanguage(lang).(erlangExternalScanner)
 	if !ok {
-		t.Fatalf("ErlangExternalScanner binding type = %T, want ErlangExternalScanner", ErlangExternalScanner{}.ExternalScannerForLanguage(lang))
+		t.Fatalf("erlangExternalScanner binding type = %T, want erlangExternalScanner", erlangExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
 	if got := scanner.externalToToken; got != nil {
 		t.Fatalf("erlang externalToToken = %v, want nil (every external is the token of the same index)", got)
@@ -154,9 +154,9 @@ func TestSqlExternalScannerSpecOrderIsInformational(t *testing.T) {
 
 func TestBeancountExternalScannerBindsPositionally(t *testing.T) {
 	lang := Language("beancount")
-	scanner, ok := BeancountExternalScanner{}.ExternalScannerForLanguage(lang).(BeancountExternalScanner)
+	scanner, ok := beancountExternalScanner{}.ExternalScannerForLanguage(lang).(beancountExternalScanner)
 	if !ok {
-		t.Fatalf("BeancountExternalScanner binding type = %T, want BeancountExternalScanner", BeancountExternalScanner{}.ExternalScannerForLanguage(lang))
+		t.Fatalf("beancountExternalScanner binding type = %T, want beancountExternalScanner", beancountExternalScanner{}.ExternalScannerForLanguage(lang))
 	}
 	if got := scanner.externalToToken; got != nil {
 		t.Fatalf("beancount externalToToken = %v, want nil (every external is the token of the same index)", got)
@@ -277,7 +277,7 @@ var scannerSpecCases = []scannerSpecCase{
 			"_bare_dashes",
 		},
 		tokenCount: powershellTokenCount,
-		bind:       scannerBinder(PowershellExternalScanner{}, func(s PowershellExternalScanner) ([]int, any) { return s.externalToToken, nil }),
+		bind:       scannerBinder(powershellExternalScanner{}, func(s powershellExternalScanner) ([]int, any) { return s.externalToToken, nil }),
 	},
 	{
 		lang: "caddy",
@@ -287,7 +287,7 @@ var scannerSpecCases = []scannerSpecCase{
 			"_dedent",
 		},
 		tokenCount: caddyTokenCount,
-		bind:       scannerBinder(CaddyExternalScanner{}, func(s CaddyExternalScanner) ([]int, any) { return s.externalToToken, nil }),
+		bind:       scannerBinder(caddyExternalScanner{}, func(s caddyExternalScanner) ([]int, any) { return s.externalToToken, nil }),
 	},
 	{
 		lang:   "doxygen",
@@ -300,7 +300,7 @@ var scannerSpecCases = []scannerSpecCase{
 			"code_block_end",
 		},
 		tokenCount: doxygenTokenCount,
-		bind:       scannerBinder(DoxygenExternalScanner{}, func(s DoxygenExternalScanner) ([]int, any) { return s.externalToToken, nil }),
+		bind:       scannerBinder(doxygenExternalScanner{}, func(s doxygenExternalScanner) ([]int, any) { return s.externalToToken, nil }),
 	},
 	{
 		lang: "blade",
@@ -325,7 +325,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     bladeTokenCount,
 		defaultSymbols: bladeDefaultSymTable,
-		bind:           scannerBinder(BladeExternalScanner{}, func(s BladeExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(bladeExternalScanner{}, func(s bladeExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang: "angular",
@@ -357,7 +357,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     angularTokenCount,
 		defaultSymbols: angularDefaultSymTable,
-		bind:           scannerBinder(AngularExternalScanner{}, func(s AngularExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(angularExternalScanner{}, func(s angularExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "css",
@@ -372,7 +372,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"_descendant_operator", ":", "__error_recovery"},
 		tokenCount:     cssTokenCount,
 		defaultSymbols: cssDefaultSymTable,
-		bind:           scannerBinder(CssExternalScanner{}, func(s CssExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(cssExternalScanner{}, func(s cssExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "toml",
@@ -386,7 +386,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     tomlTokenCount,
 		defaultSymbols: tomlDefaultSymTable,
-		bind:           scannerBinder(TomlExternalScanner{}, func(s TomlExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(tomlExternalScanner{}, func(s tomlExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "html",
@@ -412,7 +412,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     htmlTokenCount,
 		defaultSymbols: htmlDefaultSymTable,
-		bind:           scannerBinder(HTMLExternalScanner{}, func(s HTMLExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(hTMLExternalScanner{}, func(s hTMLExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "bash",
@@ -463,7 +463,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     bshTokenCount,
 		defaultSymbols: bshDefaultSymTable,
-		bind:           scannerBinder(BashExternalScanner{}, func(s BashExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(bashExternalScanner{}, func(s bashExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "ruby",
@@ -515,7 +515,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     rbyTokenCount,
 		defaultSymbols: rbyDefaultSymTable,
-		bind:           scannerBinder(RubyExternalScanner{}, func(s RubyExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(rubyExternalScanner{}, func(s rubyExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "php",
@@ -545,7 +545,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     phpTokenCount,
 		defaultSymbols: phpDefaultSymTable,
-		bind:           scannerBinder(PhpExternalScanner{}, func(s PhpExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(phpExternalScanner{}, func(s phpExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "cmake",
@@ -561,7 +561,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     cmakeTokenCount,
 		defaultSymbols: cmakeDefaultSymTable,
-		bind:           scannerBinder(CmakeExternalScanner{}, func(s CmakeExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(cmakeExternalScanner{}, func(s cmakeExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "cpp",
@@ -619,7 +619,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     elixirTokenCount,
 		defaultSymbols: elixirDefaultSymTable,
-		bind:           scannerBinder(ElixirExternalScanner{}, func(s ElixirExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(elixirExternalScanner{}, func(s elixirExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "elm",
@@ -643,7 +643,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     elmTokenCount,
 		defaultSymbols: elmDefaultSymTable,
-		bind:           scannerBinder(ElmExternalScanner{}, func(s ElmExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(elmExternalScanner{}, func(s elmExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "haskell",
@@ -720,7 +720,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     hsTokenCount,
 		defaultSymbols: hsDefaultSymTable,
-		bind:           scannerBinder(HaskellExternalScanner{}, func(s HaskellExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(haskellExternalScanner{}, func(s haskellExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "julia",
@@ -754,7 +754,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     juliaTokenCount,
 		defaultSymbols: juliaDefaultSymTable,
-		bind:           scannerBinder(JuliaExternalScanner{}, func(s JuliaExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(juliaExternalScanner{}, func(s juliaExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "lua",
@@ -777,7 +777,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     luaTokenCount,
 		defaultSymbols: luaDefaultSymTable,
-		bind:           scannerBinder(LuaExternalScanner{}, func(s LuaExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(luaExternalScanner{}, func(s luaExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "markdown",
@@ -873,7 +873,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     nixTokenCount,
 		defaultSymbols: nixDefaultSymTable,
-		bind:           scannerBinder(NixExternalScanner{}, func(s NixExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(nixExternalScanner{}, func(s nixExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "scss",
@@ -891,7 +891,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     scssTokenCount,
 		defaultSymbols: scssDefaultSymTable,
-		bind:           scannerBinder(ScssExternalScanner{}, func(s ScssExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(scssExternalScanner{}, func(s scssExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "svelte",
@@ -927,7 +927,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     svelteTokenCount,
 		defaultSymbols: svelteDefaultSymTable,
-		bind:           scannerBinder(SvelteExternalScanner{}, func(s SvelteExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(svelteExternalScanner{}, func(s svelteExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "awk",
@@ -940,7 +940,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     awkTokenCount,
 		defaultSymbols: awkDefaultSymTable,
-		bind:           scannerBinder(AwkExternalScanner{}, func(s AwkExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(awkExternalScanner{}, func(s awkExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "xml",
@@ -967,7 +967,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     xmlTokenCount,
 		defaultSymbols: xmlDefaultSymTable,
-		bind:           scannerBinder(XMLExternalScanner{}, func(s XMLExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(xMLExternalScanner{}, func(s xMLExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "yaml",
@@ -1125,7 +1125,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     yTokCount,
 		defaultSymbols: yamlDefaultSymTable,
-		bind:           scannerBinder(YamlExternalScanner{}, func(s *YamlExternalScanner) ([]int, any) { return s.binding.externalToToken, s.binding.symbols }),
+		bind:           scannerBinder(yamlExternalScanner{}, func(s *yamlExternalScanner) ([]int, any) { return s.binding.externalToToken, s.binding.symbols }),
 	},
 	{
 		lang:   "agda",
@@ -1137,7 +1137,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     agdaTokenCount,
 		defaultSymbols: agdaDefaultSymTable,
-		bind:           scannerBinder(AgdaExternalScanner{}, func(s AgdaExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(agdaExternalScanner{}, func(s agdaExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "arduino",
@@ -1148,7 +1148,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     arduinoTokenCount,
 		defaultSymbols: arduinoDefaultSymTable,
-		bind:           scannerBinder(ArduinoExternalScanner{}, func(s ArduinoExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(arduinoExternalScanner{}, func(s arduinoExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "astro",
@@ -1183,7 +1183,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     astroTokenCount,
 		defaultSymbols: astroDefaultSymTable,
-		bind:           scannerBinder(AstroExternalScanner{}, func(s AstroExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(astroExternalScanner{}, func(s astroExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "bicep",
@@ -1197,7 +1197,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"*", "_multiline_string_content"},
 		tokenCount:     bicepTokenCount,
 		defaultSymbols: bicepDefaultSymTable,
-		bind:           scannerBinder(BicepExternalScanner{}, func(s BicepExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(bicepExternalScanner{}, func(s bicepExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "bitbake",
@@ -1219,7 +1219,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     bbTokenCount,
 		defaultSymbols: bbDefaultSymTable,
-		bind:           scannerBinder(BitbakeExternalScanner{}, func(s BitbakeExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(bitbakeExternalScanner{}, func(s bitbakeExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "cairo",
@@ -1231,7 +1231,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     cairoTokenCount,
 		defaultSymbols: cairoDefaultSymTable,
-		bind:           scannerBinder(CairoExternalScanner{}, func(s CairoExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(cairoExternalScanner{}, func(s cairoExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "cuda",
@@ -1242,7 +1242,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     cudaTokenCount,
 		defaultSymbols: cudaDefaultSymTable,
-		bind:           scannerBinder(CudaExternalScanner{}, func(s CudaExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(cudaExternalScanner{}, func(s cudaExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "comment",
@@ -1253,7 +1253,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     commentTokenCount,
 		defaultSymbols: commentDefaultSymTable,
-		bind:           scannerBinder(CommentExternalScanner{}, func(s CommentExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(commentExternalScanner{}, func(s commentExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "cooklang",
@@ -1263,7 +1263,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     cooklangTokenCount,
 		defaultSymbols: cooklangDefaultSymTable,
-		bind:           scannerBinder(CooklangExternalScanner{}, func(s CooklangExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(cooklangExternalScanner{}, func(s cooklangExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "cue",
@@ -1278,7 +1278,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     cueTokenCount,
 		defaultSymbols: cueDefaultSymTable,
-		bind:           scannerBinder(CueExternalScanner{}, func(s CueExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(cueExternalScanner{}, func(s cueExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "disassembly",
@@ -1295,7 +1295,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"identifier", "instruction", "memory_dump", "_error_sentinel"},
 		tokenCount:     disasmTokenCount,
 		defaultSymbols: disasmDefaultSymTable,
-		bind:           scannerBinder(DisassemblyExternalScanner{}, func(s DisassemblyExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(disassemblyExternalScanner{}, func(s disassemblyExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "djot",
@@ -1414,7 +1414,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     djotTokenCount,
 		defaultSymbols: djotDefaultSymTable,
-		bind:           scannerBinder(DjotExternalScanner{}, func(s DjotExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(djotExternalScanner{}, func(s djotExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "earthfile",
@@ -1425,7 +1425,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     earthfileTokenCount,
 		defaultSymbols: earthfileDefaultSymTable,
-		bind:           scannerBinder(EarthfileExternalScanner{}, func(s EarthfileExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(earthfileExternalScanner{}, func(s earthfileExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "dtd",
@@ -1437,7 +1437,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     dtdTokenCount,
 		defaultSymbols: dtdDefaultSymTable,
-		bind:           scannerBinder(DtdExternalScanner{}, func(s DtdExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(dtdExternalScanner{}, func(s dtdExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "dockerfile",
@@ -1461,7 +1461,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     dockerfileTokenCount,
 		defaultSymbols: dockerfileDefaultSymTable,
-		bind:           scannerBinder(DockerfileExternalScanner{}, func(s DockerfileExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(dockerfileExternalScanner{}, func(s dockerfileExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "fennel",
@@ -1486,7 +1486,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     fennelTokenCount,
 		defaultSymbols: fennelDefaultSymTable,
-		bind:           scannerBinder(FennelExternalScanner{}, func(s FennelExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(fennelExternalScanner{}, func(s fennelExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "cobol",
@@ -1501,7 +1501,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     cobolTokenCount,
 		defaultSymbols: cobolDefaultSymTable,
-		bind:           scannerBinder(CobolExternalScanner{}, func(s CobolExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(cobolExternalScanner{}, func(s cobolExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "crystal",
@@ -1583,7 +1583,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     cryTokenCount,
 		defaultSymbols: cryDefaultSymTable,
-		bind:           scannerBinder(CrystalExternalScanner{}, func(s CrystalExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(crystalExternalScanner{}, func(s crystalExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "dhall",
@@ -1594,7 +1594,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     dhallTokenCount,
 		defaultSymbols: dhallDefaultSymTable,
-		bind:           scannerBinder(DhallExternalScanner{}, func(s DhallExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(dhallExternalScanner{}, func(s dhallExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "firrtl",
@@ -1606,7 +1606,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     firrtlTokenCount,
 		defaultSymbols: firrtlDefaultSymTable,
-		bind:           scannerBinder(FirrtlExternalScanner{}, func(s FirrtlExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(firrtlExternalScanner{}, func(s firrtlExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "fish",
@@ -1628,7 +1628,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     fishTokenCount,
 		defaultSymbols: fishDefaultSymTable,
-		bind:           scannerBinder(FishExternalScanner{}, func(s FishExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(fishExternalScanner{}, func(s fishExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "foam",
@@ -1640,7 +1640,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     foamTokenCount,
 		defaultSymbols: foamDefaultSymTable,
-		bind:           scannerBinder(FoamExternalScanner{}, func(s FoamExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(foamExternalScanner{}, func(s foamExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "fortran",
@@ -1679,7 +1679,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     ftnTokenCount,
 		defaultSymbols: ftnDefaultSymTable,
-		bind:           scannerBinder(FortranExternalScanner{}, func(s FortranExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(fortranExternalScanner{}, func(s fortranExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "fsharp",
@@ -1761,7 +1761,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     fsTokenCount,
 		defaultSymbols: fsDefaultSymTable,
-		bind:           scannerBinder(FsharpExternalScanner{}, func(s FsharpExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(fsharpExternalScanner{}, func(s fsharpExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "gdscript",
@@ -1803,7 +1803,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     gdsTokenCount,
 		defaultSymbols: gdsDefaultSymTable,
-		bind:           scannerBinder(GdscriptExternalScanner{}, func(s GdscriptExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(gdscriptExternalScanner{}, func(s gdscriptExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "gitcommit",
@@ -1820,7 +1820,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     gitcommitTokenCount,
 		defaultSymbols: gitcommitDefaultSymTable,
-		bind:           scannerBinder(GitcommitExternalScanner{}, func(s GitcommitExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(gitcommitExternalScanner{}, func(s gitcommitExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "gleam",
@@ -1831,7 +1831,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     gleamTokenCount,
 		defaultSymbols: gleamDefaultSymTable,
-		bind:           scannerBinder(GleamExternalScanner{}, func(s GleamExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(gleamExternalScanner{}, func(s gleamExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "gn",
@@ -1841,7 +1841,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     gnTokenCount,
 		defaultSymbols: gnDefaultSymTable,
-		bind:           scannerBinder(GnExternalScanner{}, func(s GnExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(gnExternalScanner{}, func(s gnExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "godot_resource",
@@ -1851,7 +1851,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     godotResourceTokenCount,
 		defaultSymbols: godotResourceDefaultSymTable,
-		bind:           scannerBinder(GodotResourceExternalScanner{}, func(s GodotResourceExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(godotResourceExternalScanner{}, func(s godotResourceExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "hack",
@@ -1877,7 +1877,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     hackTokenCount,
 		defaultSymbols: hackDefaultSymTable,
-		bind:           scannerBinder(HackExternalScanner{}, func(s HackExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(hackExternalScanner{}, func(s hackExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "haxe",
@@ -1889,7 +1889,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     haxeTokenCount,
 		defaultSymbols: haxeDefaultSymTable,
-		bind:           scannerBinder(HaxeExternalScanner{}, func(s HaxeExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(haxeExternalScanner{}, func(s haxeExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "hlsl",
@@ -1900,7 +1900,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     hlslTokenCount,
 		defaultSymbols: hlslDefaultSymTable,
-		bind:           scannerBinder(HlslExternalScanner{}, func(s HlslExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(hlslExternalScanner{}, func(s hlslExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "janet",
@@ -1911,7 +1911,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     janetTokenCount,
 		defaultSymbols: janetDefaultSymTable,
-		bind:           scannerBinder(JanetExternalScanner{}, func(s JanetExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(janetExternalScanner{}, func(s janetExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "jsdoc",
@@ -1922,7 +1922,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     jsdocTokenCount,
 		defaultSymbols: jsdocDefaultSymTable,
-		bind:           scannerBinder(JsdocExternalScanner{}, func(s JsdocExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(jsdocExternalScanner{}, func(s jsdocExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "jsonnet",
@@ -1941,7 +1941,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     jsonnetTokenCount,
 		defaultSymbols: jsonnetDefaultSymTable,
-		bind:           scannerBinder(JsonnetExternalScanner{}, func(s JsonnetExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(jsonnetExternalScanner{}, func(s jsonnetExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "just",
@@ -1955,7 +1955,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     justTokenCount,
 		defaultSymbols: justDefaultSymTable,
-		bind:           scannerBinder(JustExternalScanner{}, func(s JustExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(justExternalScanner{}, func(s justExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "kconfig",
@@ -1969,7 +1969,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     kconfigTokenCount,
 		defaultSymbols: kconfigDefaultSymTable,
-		bind:           scannerBinder(KconfigExternalScanner{}, func(s KconfigExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(kconfigExternalScanner{}, func(s kconfigExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "kdl",
@@ -1981,7 +1981,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     kdlTokenCount,
 		defaultSymbols: kdlDefaultSymTable,
-		bind:           scannerBinder(KdlExternalScanner{}, func(s KdlExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(kdlExternalScanner{}, func(s kdlExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "less",
@@ -1991,7 +1991,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     lessTokenCount,
 		defaultSymbols: lessDefaultSymTable,
-		bind:           scannerBinder(LessExternalScanner{}, func(s LessExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(lessExternalScanner{}, func(s lessExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "luau",
@@ -2016,7 +2016,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     luauTokenCount,
 		defaultSymbols: luauDefaultSymTable,
-		bind:           scannerBinder(LuauExternalScanner{}, func(s LuauExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(luauExternalScanner{}, func(s luauExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "markdown_inline",
@@ -2062,7 +2062,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     mdiTokenCount,
 		defaultSymbols: mdiDefaultSymTable,
-		bind:           scannerBinder(MarkdownInlineExternalScanner{}, func(s MarkdownInlineExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(markdownInlineExternalScanner{}, func(s markdownInlineExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "matlab",
@@ -2113,7 +2113,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     matTokenCount,
 		defaultSymbols: matDefaultSymTable,
-		bind:           scannerBinder(MatlabExternalScanner{}, func(s MatlabExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(matlabExternalScanner{}, func(s matlabExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "mojo",
@@ -2133,7 +2133,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     mojoTokenCount,
 		defaultSymbols: mojoDefaultSymTable,
-		bind:           scannerBinder(MojoExternalScanner{}, func(s MojoExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(mojoExternalScanner{}, func(s mojoExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "move",
@@ -2146,7 +2146,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     moveTokenCount,
 		defaultSymbols: moveDefaultSymTable,
-		bind:           scannerBinder(MoveExternalScanner{}, func(s MoveExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(moveExternalScanner{}, func(s moveExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "nginx",
@@ -2158,7 +2158,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     nginxTokenCount,
 		defaultSymbols: nginxDefaultSymTable,
-		bind:           scannerBinder(NginxExternalScanner{}, func(s NginxExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(nginxExternalScanner{}, func(s nginxExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "nickel",
@@ -2175,7 +2175,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     nickelTokenCount,
 		defaultSymbols: nickelDefaultSymTable,
-		bind:           scannerBinder(NickelExternalScanner{}, func(s NickelExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(nickelExternalScanner{}, func(s nickelExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "nim",
@@ -2225,7 +2225,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     nimTokLen,
 		defaultSymbols: nimDefaultSymTable,
-		bind:           scannerBinder(NimExternalScanner{}, func(s NimExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(nimExternalScanner{}, func(s nimExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "norg",
@@ -2486,7 +2486,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     norgTokenCount,
 		defaultSymbols: norgDefaultSymTable,
-		bind:           scannerBinder(NorgExternalScanner{}, func(s NorgExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(norgExternalScanner{}, func(s norgExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "nushell",
@@ -2504,7 +2504,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     nushellTokenCount,
 		defaultSymbols: nushellDefaultSymTable,
-		bind:           scannerBinder(NushellExternalScanner{}, func(s NushellExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(nushellExternalScanner{}, func(s nushellExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "odin",
@@ -2531,7 +2531,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     odinTokenCount,
 		defaultSymbols: odinDefaultSymTable,
-		bind:           scannerBinder(OdinExternalScanner{}, func(s OdinExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(odinExternalScanner{}, func(s odinExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "org",
@@ -2547,7 +2547,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     orgTokenCount,
 		defaultSymbols: orgDefaultSymTable,
-		bind:           scannerBinder(OrgExternalScanner{}, func(s OrgExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(orgExternalScanner{}, func(s orgExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:   "pkl",
@@ -2594,7 +2594,7 @@ var scannerSpecCases = []scannerSpecCase{
 		},
 		tokenCount:     pklTokenCount,
 		defaultSymbols: pklDefaultSymTable,
-		bind:           scannerBinder(PklExternalScanner{}, func(s PklExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(pklExternalScanner{}, func(s pklExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "properties",
@@ -2603,7 +2603,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"_eof"},
 		tokenCount:     propertiesTokenCount,
 		defaultSymbols: propertiesDefaultSymTable,
-		bind:           scannerBinder(PropertiesExternalScanner{}, func(s PropertiesExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(propertiesExternalScanner{}, func(s propertiesExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "pug",
@@ -2612,7 +2612,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"_newline", "_indent", "_dedent"},
 		tokenCount:     pugTokenCount,
 		defaultSymbols: pugDefaultSymTable,
-		bind:           scannerBinder(PugExternalScanner{}, func(s PugExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(pugExternalScanner{}, func(s pugExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "tcl",
@@ -2621,7 +2621,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"_concat", "_immediate"},
 		tokenCount:     tclTokenCount,
 		defaultSymbols: tclDefaultSymTable,
-		bind:           scannerBinder(TclExternalScanner{}, func(s TclExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(tclExternalScanner{}, func(s tclExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "uxntal",
@@ -2630,7 +2630,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"comment"},
 		tokenCount:     uxntalTokenCount,
 		defaultSymbols: uxntalDefaultSymTable,
-		bind:           scannerBinder(UxntalExternalScanner{}, func(s UxntalExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(uxntalExternalScanner{}, func(s uxntalExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "squirrel",
@@ -2639,7 +2639,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"verbatim_string"},
 		tokenCount:     squirrelTokenCount,
 		defaultSymbols: squirrelDefaultSymTable,
-		bind:           scannerBinder(SquirrelExternalScanner{}, func(s SquirrelExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(squirrelExternalScanner{}, func(s squirrelExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "racket",
@@ -2648,7 +2648,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"_here_string_body"},
 		tokenCount:     racketTokenCount,
 		defaultSymbols: racketDefaultSymTable,
-		bind:           scannerBinder(RacketExternalScanner{}, func(s RacketExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(racketExternalScanner{}, func(s racketExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "yuck",
@@ -2657,7 +2657,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"_unescaped_single_quote_string_fragment", "_unescaped_double_quote_string_fragment", "_unescaped_backtick_string_fragment"},
 		tokenCount:     yuckTokenCount,
 		defaultSymbols: yuckDefaultSymTable,
-		bind:           scannerBinder(YuckExternalScanner{}, func(s YuckExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(yuckExternalScanner{}, func(s yuckExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "tablegen",
@@ -2666,7 +2666,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"multiline_comment"},
 		tokenCount:     tablegenTokenCount,
 		defaultSymbols: tablegenDefaultSymTable,
-		bind:           scannerBinder(TablegenExternalScanner{}, func(s TablegenExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(tablegenExternalScanner{}, func(s tablegenExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "wgsl",
@@ -2675,7 +2675,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"block_comment"},
 		tokenCount:     wgslTokenCount,
 		defaultSymbols: wgslDefaultSymTable,
-		bind:           scannerBinder(WgslExternalScanner{}, func(s WgslExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(wgslExternalScanner{}, func(s wgslExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "wolfram",
@@ -2684,7 +2684,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"comment"},
 		tokenCount:     wolframTokenCount,
 		defaultSymbols: wolframDefaultSymTable,
-		bind:           scannerBinder(WolframExternalScanner{}, func(s WolframExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(wolframExternalScanner{}, func(s wolframExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "ron",
@@ -2693,7 +2693,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"_string_content", "raw_string", "float", "block_comment"},
 		tokenCount:     ronTokenCount,
 		defaultSymbols: ronDefaultSymTable,
-		bind:           scannerBinder(RonExternalScanner{}, func(s RonExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(ronExternalScanner{}, func(s ronExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "templ",
@@ -2702,7 +2702,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"css_property_value", "script_block_text", "element_text", "element_text"},
 		tokenCount:     templTokenCount,
 		defaultSymbols: templDefaultSymTable,
-		bind:           scannerBinder(TemplExternalScanner{}, func(s TemplExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(templExternalScanner{}, func(s templExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "vue",
@@ -2711,7 +2711,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"tag_name", "tag_name", "tag_name", "tag_name", "erroneous_end_tag_name", "/>", "_implicit_end_tag", "raw_text", "comment", "tag_name", "_text_fragment", "raw_text"},
 		tokenCount:     vueTokenCount,
 		defaultSymbols: vueDefaultSymTable,
-		bind:           scannerBinder(VueExternalScanner{}, func(s VueExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(vueExternalScanner{}, func(s vueExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "teal",
@@ -2720,7 +2720,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"comment", "long_string_start", "_long_string_char", "long_string_end", "short_string_start", "_short_string_char", "short_string_end"},
 		tokenCount:     tealTokenCount,
 		defaultSymbols: tealDefaultSymTable,
-		bind:           scannerBinder(TealExternalScanner{}, func(s TealExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(tealExternalScanner{}, func(s tealExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "starlark",
@@ -2729,7 +2729,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"_newline", "_indent", "_dedent", "string_start", "_string_content", "escape_interpolation", "string_end", "comment", "]", ")", "}", "except"},
 		tokenCount:     slTokenCount,
 		defaultSymbols: slDefaultSymTable,
-		bind:           scannerBinder(StarlarkExternalScanner{}, func(s StarlarkExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(starlarkExternalScanner{}, func(s starlarkExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "rescript",
@@ -2738,7 +2738,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"_newline", "comment", "comment", "\"", "`", "_template_chars", "_lparen", "_rparen", "_list_constructor", "dict", "decorator_identifier", "decorator_identifier"},
 		tokenCount:     rescriptTokenCount,
 		defaultSymbols: rescriptDefaultSymTable,
-		bind:           scannerBinder(RescriptExternalScanner{}, func(s RescriptExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(rescriptExternalScanner{}, func(s rescriptExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "typst",
@@ -2747,7 +2747,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"_indent", "_dedent", "_redent", "_line_start_check", "[", "*", "_", "_barrier", "text", "_token_section", "_termination", "end", "end", "sep", "letter", "ident", "/", ")", "else", "_token_unit", "_token_url", "-", "/", "=", "==", "===", "====", "=====", "======", "_token_string_blob", "blob", "```", "```", "blob", "ident", "_token_identifier", "_token_label", "_token_anti_markup", "comment", "_sp", "_immediate", "_immediate_paren", "_immediate_brack", "_immediate_ident", "_immediate_math_call", "_immediate_math_apply", "_immediate_math_field", "_immediate_math_prime", "_recovery"},
 		tokenCount:     typstTokenCount,
 		defaultSymbols: typstDefaultSymTable,
-		bind:           scannerBinder(TypstExternalScanner{}, func(s TypstExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(typstExternalScanner{}, func(s typstExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "purescript",
@@ -2756,7 +2756,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"_layout_semicolon", "_layout_start", "_layout_end", "_dot", "where", "type_operator", "comment", "comma", "@", "=", "|", "in", "_token1", "empty_file"},
 		tokenCount:     psTokenCount,
 		defaultSymbols: psDefaultSymTable,
-		bind:           scannerBinder(PurescriptExternalScanner{}, func(s PurescriptExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(purescriptExternalScanner{}, func(s purescriptExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "rst",
@@ -2765,7 +2765,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"_newline", "_blankline", "_indent", "_newline_indent", "_dedent", "adornment", "adornment", "transition", "bullet", "bullet", ":", ":", "::", "::", "literal_block", "|", "--", "_doctest_block_mark", "text", "emphasis", "strong", "interpreted_text", "interpreted_text", "role", "role", "literal", "substitution_reference", "inline_target", "footnote_reference", "citation_reference", "reference", "standalone_hyperlink", "..", "label", "label", "name", "__", "type", "substitution", "comment", "_invalid_token"},
 		tokenCount:     rstTokenCount,
 		defaultSymbols: rstDefaultSymTable,
-		bind:           scannerBinder(RstExternalScanner{}, func(s RstExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(rstExternalScanner{}, func(s rstExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "tlaplus",
@@ -2774,7 +2774,7 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"extramodular_text", "extramodular_text", "_indent", "_bullet", "_dedent", "_begin_proof", "_begin_proof_step", "PROOF", "BY", "OBVIOUS", "OMITTED", "QED", "WF_", "SF_", "_notify_pcal_algorithm_start", "_notify_pcal_algorithm_end", "!!", "_error_sentinel"},
 		tokenCount:     tlaTokenCount,
 		defaultSymbols: tlaDefaultSymTable,
-		bind:           scannerBinder(TlaplusExternalScanner{}, func(s TlaplusExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(tlaplusExternalScanner{}, func(s tlaplusExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 	{
 		lang:           "vhdl",
@@ -2783,6 +2783,6 @@ var scannerSpecCases = []scannerSpecCase{
 		display:        []string{"identifier", "abs", "access", "after", "alias", "ALL", "and", "architecture", "array", "assert", "ASSUME", "attribute", "begin", "block", "body", "buffer", "bus", "case", "component", "configuration", "constant", "context", "COVER", "DEFAULT", "disconnect", "downto", "else", "elsif", "end", "entity", "exit", "FAIRNESS", "file", "for", "force", "function", "generate", "generic", "group", "guarded", "if", "impure", "in", "inertial", "inout", "is", "label", "library", "linkage", "literal", "loop", "map", "mod", "nand", "new", "next", "nor", "not", "null", "of", "on", "OPEN", "or", "OTHERS", "out", "package", "parameter", "port", "postponed", "procedure", "process", "property", "protected", "private", "pure", "range", "record", "register", "reject", "release", "rem", "report", "RESTRICT", "return", "rol", "ror", "select", "sequence", "severity", "signal", "shared", "sla", "sll", "sra", "srl", "STRONG", "subtype", "then", "to", "transport", "type", "unaffected", "units", "until", "use", "variable", "view", "VMODE", "VPKG", "VPROP", "vunit", "wait", "when", "while", "with", "xnor", "xor", "reserved_end_marker", "directive_body", "directive_constant_builtin", "directive_error", "directive_protect", "directive_warning", "_directive_newline", "_grave_accent", "<>", "delimiter_end_marker", "decimal_integer", "decimal_float", "based_base", "based_integer", "based_float", "character_literal", "string_literal", "string_literal_std_logic", "bit_string_length", "bit_string_base", "bit_string_value", "operator_symbol", "_line_comment_start", "_block_comment_start", "_block_comment_end", "comment_content", "token_end_marker", "attribute_function", "attribute_impure_function", "attribute_mode_view", "attribute_pure_function", "attribute_range", "attribute_signal", "attribute_subtype", "attribute_type", "attribute_value", "library_attribute", "library_constant", "library_constant_boolean", "library_constant_character", "library_constant_debug", "library_constant_env", "library_constant_standard", "library_constant_std_logic", "library_constant_unit", "library_function", "library_namespace", "library_type", "_end_of_file", "error_sentinel"},
 		tokenCount:     vhdlTokenCount,
 		defaultSymbols: vhdlDefaultSymTable,
-		bind:           scannerBinder(VhdlExternalScanner{}, func(s VhdlExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
+		bind:           scannerBinder(vhdlExternalScanner{}, func(s vhdlExternalScanner) ([]int, any) { return s.externalToToken, s.symbols }),
 	},
 }

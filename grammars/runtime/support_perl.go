@@ -10,6 +10,6 @@ var perlRuntimeOnce sync.Once
 func RegisterPerlSupport() {
 	perlRuntimeOnce.Do(func() {
 		registerPerlScanner()
-		RegisterExternalScanner("perl", PerlExternalScanner{})
+		RegisterExternalScanner("perl", perlExternalScanner{})
 	})
 }

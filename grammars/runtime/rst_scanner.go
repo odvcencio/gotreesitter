@@ -170,12 +170,12 @@ var rstExternalScannerSpec = ExternalScannerSpec{
 func registerRstScanner() {
 	RegisterExternalScannerSpec(rstExternalScannerSpec)
 	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,001 calls).
-	scanmode.RegisterScanner(RstExternalScanner{}, (*rstScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(RstExternalScanner)
+	scanmode.RegisterScanner(rstExternalScanner{}, (*rstScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(rstExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(RstExternalScanner), right.(RstExternalScanner)
+		a, b := left.(rstExternalScanner), right.(rstExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -486,7 +486,7 @@ type rstCtx struct {
 	// at the very end).
 	resultTok int
 	// syms maps external token indexes to the symbols bound to the loaded
-	// Language (see RstExternalScanner.ExternalScannerForLanguage).
+	// Language (see rstExternalScanner.ExternalScannerForLanguage).
 	syms *[rstTokenCount]gotreesitter.Symbol
 }
 
@@ -537,7 +537,7 @@ func (r *rstCtx) getIndentLevel() int {
 }
 
 // ---------------------------------------------------------------------------
-// RstExternalScanner — implements gotreesitter.ExternalScanner.
+// rstExternalScanner — implements gotreesitter.ExternalScanner.
 // ---------------------------------------------------------------------------
 
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -547,7 +547,7 @@ func (r *rstCtx) getIndentLevel() int {
 // list order, and a scanner that still emitted a stale hardcoded ID would
 // silently produce the wrong (but still structurally valid) node type
 // instead of failing loudly.
-type RstExternalScanner struct {
+type rstExternalScanner struct {
 	symbols         [rstTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -556,31 +556,31 @@ type RstExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers rst's external symbols.
-func (RstExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := RstExternalScanner{symbols: rstDefaultSymTable}
+func (rstExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := rstExternalScanner{symbols: rstDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, rstExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s RstExternalScanner) symbolTable() *[rstTokenCount]gotreesitter.Symbol {
+func (s rstExternalScanner) symbolTable() *[rstTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([rstTokenCount]gotreesitter.Symbol{}) {
 		return &rstDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (RstExternalScanner) Create() any {
+func (rstExternalScanner) Create() any {
 	return &rstScannerState{}
 }
 
-func (RstExternalScanner) Destroy(payload any) {}
+func (rstExternalScanner) Destroy(payload any) {}
 
 // Serialize encodes the indent stack as 4-byte little-endian int32 values
 // (fixing upstream C/src/tree_sitter_rst/scanner.c:84-92, which passed the
 // element count instead of the byte count to memcpy).
-func (RstExternalScanner) Serialize(payload any, buf []byte) int {
+func (rstExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*rstScannerState)
 	s.serializationIncomplete = false
 	count := len(s.indentStack)
@@ -607,7 +607,7 @@ func (RstExternalScanner) Serialize(payload any, buf []byte) int {
 // Deserialize restores the indent stack from 4-byte little-endian int32 values
 // (fixing upstream C/src/tree_sitter_rst/scanner.c:94-102, which reversed the
 // memcpy src/dst arguments and corrupted the saved state buffer).
-func (RstExternalScanner) Deserialize(payload any, buf []byte) {
+func (rstExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*rstScannerState)
 	s.serializationIncomplete = false
 	s.indentStack = s.indentStack[:0]
@@ -622,7 +622,7 @@ func (RstExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc RstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc rstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, rstTokenCount)
 	syms := sc.symbolTable()
 

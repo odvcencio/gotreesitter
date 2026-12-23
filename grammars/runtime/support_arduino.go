@@ -10,6 +10,6 @@ var arduinoRuntimeOnce sync.Once
 func RegisterArduinoSupport() {
 	arduinoRuntimeOnce.Do(func() {
 		registerArduinoScanner()
-		RegisterExternalScanner("arduino", ArduinoExternalScanner{})
+		RegisterExternalScanner("arduino", arduinoExternalScanner{})
 	})
 }

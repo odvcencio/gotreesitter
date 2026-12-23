@@ -216,12 +216,12 @@ func registerHaskellScanner() {
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls) on
 	// the safe-state runs, with 0 differences. The pinned C scanner reads its saved
 	// state without checking the length (src/scanner.c:3434-3460).
-	scanmode.RegisterScanner(HaskellExternalScanner{}, (*hsState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(HaskellExternalScanner)
+	scanmode.RegisterScanner(haskellExternalScanner{}, (*hsState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(haskellExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(HaskellExternalScanner), right.(HaskellExternalScanner)
+		a, b := left.(haskellExternalScanner), right.(haskellExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -2374,7 +2374,7 @@ func hsDeserialize(state *hsState, buf []byte) {
 // ExternalScanner interface
 // ---------------------------------------------------------------------------
 
-// HaskellExternalScanner implements the gotreesitter.ExternalScanner
+// haskellExternalScanner implements the gotreesitter.ExternalScanner
 // interface.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -2384,7 +2384,7 @@ func hsDeserialize(state *hsState, buf []byte) {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type HaskellExternalScanner struct {
+type haskellExternalScanner struct {
 	symbols         [hsTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -2393,22 +2393,22 @@ type HaskellExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers haskell's external symbols.
-func (HaskellExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := HaskellExternalScanner{symbols: hsDefaultSymTable}
+func (haskellExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := haskellExternalScanner{symbols: hsDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, hsExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s HaskellExternalScanner) symbolTable() *[hsTokenCount]gotreesitter.Symbol {
+func (s haskellExternalScanner) symbolTable() *[hsTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([hsTokenCount]gotreesitter.Symbol{}) {
 		return &hsDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (HaskellExternalScanner) Create() any {
+func (haskellExternalScanner) Create() any {
 	return &hsState{
 		// Upstream initializes a fresh scanner through deserialization with an empty
 		// buffer, which sets NResume before scanning the first source token. Without
@@ -2420,20 +2420,20 @@ func (HaskellExternalScanner) Create() any {
 	}
 }
 
-func (HaskellExternalScanner) Destroy(_ any) {}
+func (haskellExternalScanner) Destroy(_ any) {}
 
-func (HaskellExternalScanner) Serialize(payload any, buf []byte) int {
+func (haskellExternalScanner) Serialize(payload any, buf []byte) int {
 	return hsSerialize(payload.(*hsState), buf)
 }
 
-func (HaskellExternalScanner) Deserialize(payload any, buf []byte) {
+func (haskellExternalScanner) Deserialize(payload any, buf []byte) {
 	state := payload.(*hsState)
 	state.lookahead.contents = state.lookahead.contents[:0]
 	state.lookahead.offset = 0
 	hsDeserialize(state, buf)
 }
 
-func (s HaskellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s haskellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*hsState)
 	// Reset transient lookahead state for each scan run.
 	state.lookahead.contents = state.lookahead.contents[:0]

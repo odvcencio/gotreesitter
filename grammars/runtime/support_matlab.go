@@ -10,6 +10,6 @@ var matlabRuntimeOnce sync.Once
 func RegisterMatlabSupport() {
 	matlabRuntimeOnce.Do(func() {
 		registerMatlabScanner()
-		RegisterExternalScanner("matlab", MatlabExternalScanner{})
+		RegisterExternalScanner("matlab", matlabExternalScanner{})
 	})
 }

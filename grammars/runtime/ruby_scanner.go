@@ -146,12 +146,12 @@ var rbyExternalScannerSpec = ExternalScannerSpec{
 
 func registerRubyScanner() {
 	RegisterExternalScannerSpec(rbyExternalScannerSpec)
-	scanmode.RegisterScanner(RubyExternalScanner{}, (*rbyScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(RubyExternalScanner)
+	scanmode.RegisterScanner(rubyExternalScanner{}, (*rbyScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(rubyExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(RubyExternalScanner), right.(RubyExternalScanner)
+		a, b := left.(rubyExternalScanner), right.(rubyExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -193,7 +193,7 @@ func (s *rbyScannerState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// RubyExternalScanner handles all external tokens for the Ruby grammar.
+// rubyExternalScanner handles all external tokens for the Ruby grammar.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -202,7 +202,7 @@ func (s *rbyScannerState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type RubyExternalScanner struct {
+type rubyExternalScanner struct {
 	symbols         [rbyTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -211,28 +211,28 @@ type RubyExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers ruby's external symbols.
-func (RubyExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := RubyExternalScanner{symbols: rbyDefaultSymTable}
+func (rubyExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := rubyExternalScanner{symbols: rbyDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, rbyExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s RubyExternalScanner) symbolTable() *[rbyTokenCount]gotreesitter.Symbol {
+func (s rubyExternalScanner) symbolTable() *[rbyTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([rbyTokenCount]gotreesitter.Symbol{}) {
 		return &rbyDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (RubyExternalScanner) Create() any {
+func (rubyExternalScanner) Create() any {
 	return &rbyScannerState{}
 }
 
-func (RubyExternalScanner) Destroy(payload any) {}
+func (rubyExternalScanner) Destroy(payload any) {}
 
-func (RubyExternalScanner) Serialize(payload any, buf []byte) int {
+func (rubyExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*rbyScannerState)
 	s.serializationIncomplete = false
 	size := 0
@@ -325,7 +325,7 @@ func (RubyExternalScanner) Serialize(payload any, buf []byte) int {
 	return size
 }
 
-func (RubyExternalScanner) Deserialize(payload any, buf []byte) {
+func (rubyExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*rbyScannerState)
 	s.serializationIncomplete = false
 	s.hasLeadingWhitespace = false
@@ -382,7 +382,7 @@ func (RubyExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (s RubyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s rubyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*rbyScannerState)
 	validSymbols = validByToken(validSymbols, s.externalToToken, rbyTokenCount)
 	return rbyScan(state, lexer, validSymbols, s.symbolTable())

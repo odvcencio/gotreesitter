@@ -8,7 +8,7 @@ import "testing"
 // "\x00x" and only DEDENT valid, C does not see the end of the input at the NUL
 // byte and returns false (a NUL is not the end: lexer->eof is false).
 func TestMojoNulIsNotTheEndLikeC(t *testing.T) {
-	scanner := MojoExternalScanner{}
+	scanner := mojoExternalScanner{}
 	valid := make([]bool, mojoTokenCount)
 	valid[mojoTokDedent] = true
 	st := scanner.Create().(*pythonScannerState)

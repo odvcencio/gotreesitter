@@ -28,7 +28,7 @@ import (
 // blob regen as long as the externals list itself does not reorder;
 // concrete numeric gotreesitter.Symbol IDs are NOT stable (they shift
 // whenever the grammar's total symbol count changes), so this scanner never
-// hardcodes them -- see the symbols field on CaddyExternalScanner below.
+// hardcodes them -- see the symbols field on caddyExternalScanner below.
 const (
 	caddyTokNewline = 0
 	caddyTokIndent  = 1
@@ -75,12 +75,12 @@ var caddyExternalScannerSpec = ExternalScannerSpec{
 func registerCaddyScanner() {
 	RegisterExternalScannerSpec(caddyExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(CaddyExternalScanner{}, (*caddyScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(CaddyExternalScanner)
+	scanmode.RegisterScanner(caddyExternalScanner{}, (*caddyScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(caddyExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(CaddyExternalScanner), right.(CaddyExternalScanner)
+		a, b := left.(caddyExternalScanner), right.(caddyExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -102,7 +102,7 @@ func (s *caddyScannerState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// CaddyExternalScanner implements gotreesitter.ExternalScanner for
+// caddyExternalScanner implements gotreesitter.ExternalScanner for
 // tree-sitter-caddy. Handles _newline, _indent, and _dedent tokens for
 // indentation tracking.
 //
@@ -113,29 +113,29 @@ func (s *caddyScannerState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type CaddyExternalScanner struct {
+type caddyExternalScanner struct {
 	symbols         [caddyTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
 
 // ExternalScannerForLanguage binds this scanner's token indices to lang's
 // concrete external symbol IDs, positionally, via caddyExternalScannerSpec.
-func (CaddyExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := CaddyExternalScanner{symbols: caddyDefaultSymTable}
+func (caddyExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := caddyExternalScanner{symbols: caddyDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, caddyExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (CaddyExternalScanner) Create() any {
+func (caddyExternalScanner) Create() any {
 	return &caddyScannerState{indents: []uint16{0}}
 }
 
-func (CaddyExternalScanner) Destroy(payload any) {}
+func (caddyExternalScanner) Destroy(payload any) {}
 
 // Serialize matches tree_sitter_caddy_external_scanner_serialize (C/src/scanner.c:63-76).
-func (CaddyExternalScanner) Serialize(payload any, buf []byte) int {
+func (caddyExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*caddyScannerState)
 	s.serializationIncomplete = false
 	size := 0
@@ -157,7 +157,7 @@ func (CaddyExternalScanner) Serialize(payload any, buf []byte) int {
 }
 
 // Deserialize matches tree_sitter_caddy_external_scanner_deserialize (C/src/scanner.c:78-95).
-func (CaddyExternalScanner) Deserialize(payload any, buf []byte) {
+func (caddyExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*caddyScannerState)
 	s.serializationIncomplete = false
 	s.indents = s.indents[:0]
@@ -175,7 +175,7 @@ func (CaddyExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 // Scan matches tree_sitter_caddy_external_scanner_scan (C/src/scanner.c:104-151).
-func (s CaddyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s caddyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*caddyScannerState)
 	validSymbols = validByToken(validSymbols, s.externalToToken, caddyTokenCount)
 	syms := s.symbolTable()
@@ -229,7 +229,7 @@ func (s CaddyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	return false
 }
 
-func (s CaddyExternalScanner) symbolTable() *[caddyTokenCount]gotreesitter.Symbol {
+func (s caddyExternalScanner) symbolTable() *[caddyTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([caddyTokenCount]gotreesitter.Symbol{}) {
 		return &caddyDefaultSymTable
 	}

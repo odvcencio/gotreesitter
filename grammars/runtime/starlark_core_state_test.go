@@ -14,7 +14,7 @@ import (
 // the scanner and its payload type. Without that registration the core refuses to
 // bind it with a named reason and the present engine parses the language.
 func TestStarlarkIsRefusedByTheCoreUnlessItsPortIsRegistered(t *testing.T) {
-	if _, ok := scanmode.Lookup(StarlarkExternalScanner{}); ok {
+	if _, ok := scanmode.Lookup(starlarkExternalScanner{}); ok {
 		t.Skip("the starlark port is registered here")
 	}
 	lang, err := LoadLanguage("starlark", BlobByName("starlark"))

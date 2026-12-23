@@ -10,6 +10,6 @@ var juliaRuntimeOnce sync.Once
 func RegisterJuliaSupport() {
 	juliaRuntimeOnce.Do(func() {
 		registerJuliaScanner()
-		RegisterExternalScanner("julia", JuliaExternalScanner{})
+		RegisterExternalScanner("julia", juliaExternalScanner{})
 	})
 }

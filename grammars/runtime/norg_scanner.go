@@ -419,12 +419,12 @@ var norgExternalScannerSpec = ExternalScannerSpec{
 func registerNorgScanner() {
 	RegisterExternalScannerSpec(norgExternalScannerSpec)
 	// C-faithful port of tree-sitter-norg d89d95af src/scanner.cc.
-	scanmode.RegisterScanner(NorgExternalScanner{}, (*norgState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(NorgExternalScanner)
+	scanmode.RegisterScanner(norgExternalScanner{}, (*norgState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(norgExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(NorgExternalScanner), right.(NorgExternalScanner)
+		a, b := left.(norgExternalScanner), right.(norgExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -464,7 +464,7 @@ func (s *norgState) CheckpointIncomplete() bool {
 // assigning norg's 122 externals a contiguous absolute range; positional
 // binding at load time replaces that assumption with an explicit
 // per-instance table read from the loaded Language (see
-// NorgExternalScanner.ExternalScannerForLanguage).
+// norgExternalScanner.ExternalScannerForLanguage).
 func norgSym(tok int, syms *[norgTokenCount]gotreesitter.Symbol) gotreesitter.Symbol {
 	return syms[tok]
 }
@@ -485,7 +485,7 @@ func (s *norgState) clearMod(tok int) {
 
 func (s *norgState) resetMods() { s.activeModifiers = 0 }
 
-// NorgExternalScanner handles norg markup disambiguation.
+// norgExternalScanner handles norg markup disambiguation.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -494,7 +494,7 @@ func (s *norgState) resetMods() { s.activeModifiers = 0 }
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type NorgExternalScanner struct {
+type norgExternalScanner struct {
 	symbols         [norgTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -503,25 +503,25 @@ type NorgExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers norg's external symbols.
-func (NorgExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := NorgExternalScanner{symbols: norgDefaultSymTable}
+func (norgExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := norgExternalScanner{symbols: norgDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, norgExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s NorgExternalScanner) symbolTable() *[norgTokenCount]gotreesitter.Symbol {
+func (s norgExternalScanner) symbolTable() *[norgTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([norgTokenCount]gotreesitter.Symbol{}) {
 		return &norgDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (NorgExternalScanner) Create() any   { return &norgState{tagContext: norgTagNone} }
-func (NorgExternalScanner) Destroy(_ any) {}
+func (norgExternalScanner) Create() any   { return &norgState{tagContext: norgTagNone} }
+func (norgExternalScanner) Destroy(_ any) {}
 
-func (NorgExternalScanner) Serialize(payload any, buf []byte) int {
+func (norgExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*norgState)
 	s.serializationIncomplete = false
 	if len(buf) < 19 {
@@ -554,7 +554,7 @@ func (NorgExternalScanner) Serialize(payload any, buf []byte) int {
 	return 19
 }
 
-func (NorgExternalScanner) Deserialize(payload any, buf []byte) {
+func (norgExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*norgState)
 	s.serializationIncomplete = false
 	if len(buf) == 0 {
@@ -588,7 +588,7 @@ func (NorgExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc NorgExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc norgExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*norgState)
 	return norgScan(s, lexer, validSymbols, sc.symbolTable())
 }

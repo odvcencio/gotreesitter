@@ -57,17 +57,17 @@ var gitcommitExternalScannerSpec = ExternalScannerSpec{
 func registerGitcommitScanner() {
 	RegisterExternalScannerSpec(gitcommitExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(GitcommitExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(GitcommitExternalScanner)
+	scanmode.RegisterScanner(gitcommitExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(gitcommitExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(GitcommitExternalScanner), right.(GitcommitExternalScanner)
+		a, b := left.(gitcommitExternalScanner), right.(gitcommitExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// GitcommitExternalScanner handles conventional commit prefix detection.
+// gitcommitExternalScanner handles conventional commit prefix detection.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -76,7 +76,7 @@ func registerGitcommitScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type GitcommitExternalScanner struct {
+type gitcommitExternalScanner struct {
 	symbols         [gitcommitTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -85,27 +85,27 @@ type GitcommitExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers gitcommit's external symbols.
-func (GitcommitExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := GitcommitExternalScanner{symbols: gitcommitDefaultSymTable}
+func (gitcommitExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := gitcommitExternalScanner{symbols: gitcommitDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, gitcommitExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s GitcommitExternalScanner) symbolTable() *[gitcommitTokenCount]gotreesitter.Symbol {
+func (s gitcommitExternalScanner) symbolTable() *[gitcommitTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([gitcommitTokenCount]gotreesitter.Symbol{}) {
 		return &gitcommitDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (GitcommitExternalScanner) Create() any                           { return nil }
-func (GitcommitExternalScanner) Destroy(payload any)                   {}
-func (GitcommitExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (GitcommitExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (gitcommitExternalScanner) Create() any                           { return nil }
+func (gitcommitExternalScanner) Destroy(payload any)                   {}
+func (gitcommitExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (gitcommitExternalScanner) Deserialize(payload any, buf []byte)   {}
 
-func (sc GitcommitExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc gitcommitExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, gitcommitTokenCount)
 	syms := sc.symbolTable()
 

@@ -10,7 +10,7 @@ import (
 // C stores one byte per indent (C/src/scanner.c:61-73), so an indent above 255
 // loses its high bits. The Go port matches C rather than widening the state.
 func TestNginxSerializeKeepsOneByteLikeC(t *testing.T) {
-	scanner := NginxExternalScanner{}
+	scanner := nginxExternalScanner{}
 	state := scanner.Create().(*nginxScannerState)
 	state.indents = []uint16{0, 128, 300, 1024}
 
@@ -28,7 +28,7 @@ func TestNginxSerializeKeepsOneByteLikeC(t *testing.T) {
 }
 
 func TestNginxDeserializeLegacySingleByteState(t *testing.T) {
-	scanner := NginxExternalScanner{}
+	scanner := nginxExternalScanner{}
 	state := scanner.Create().(*nginxScannerState)
 
 	legacy := []byte{2, 10, 255}

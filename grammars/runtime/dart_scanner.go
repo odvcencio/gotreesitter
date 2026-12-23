@@ -67,43 +67,43 @@ var dartExternalScannerSpec = ExternalScannerSpec{
 func registerDartScanner() {
 	RegisterExternalScannerSpec(dartExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(DartExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(DartExternalScanner)
+	scanmode.RegisterScanner(dartExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(dartExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(DartExternalScanner), right.(DartExternalScanner)
+		a, b := left.(dartExternalScanner), right.(dartExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// DartExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-dart.
+// dartExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-dart.
 //
 // This is a Go port of the C external scanner from UserNobody14/tree-sitter-dart.
 // The scanner is stateless and handles:
 //   - Template/string content tokens for 4 string variants (single/double x single/multi-line)
 //   - Raw string backslash passthrough
 //   - Nestable block comments (/* */ and /** */)
-type DartExternalScanner struct {
+type dartExternalScanner struct {
 	symbols         [dartTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
 
-func (DartExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := DartExternalScanner{symbols: dartDefaultSymTable}
+func (dartExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := dartExternalScanner{symbols: dartDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, dartExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (DartExternalScanner) Create() any                           { return nil }
-func (DartExternalScanner) Destroy(payload any)                   {}
-func (DartExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (DartExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (DartExternalScanner) SupportsIncrementalReuse() bool        { return true }
+func (dartExternalScanner) Create() any                           { return nil }
+func (dartExternalScanner) Destroy(payload any)                   {}
+func (dartExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (dartExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (dartExternalScanner) SupportsIncrementalReuse() bool        { return true }
 
-func (s DartExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s dartExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, dartTokenCount)
 	symbols := s.symbolTable()
 
@@ -127,7 +127,7 @@ func (s DartExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 	return false
 }
 
-func (s DartExternalScanner) symbolTable() *[dartTokenCount]gotreesitter.Symbol {
+func (s dartExternalScanner) symbolTable() *[dartTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([dartTokenCount]gotreesitter.Symbol{}) {
 		return &dartDefaultSymTable
 	}

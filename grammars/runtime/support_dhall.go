@@ -10,6 +10,6 @@ var dhallRuntimeOnce sync.Once
 func RegisterDhallSupport() {
 	dhallRuntimeOnce.Do(func() {
 		registerDhallScanner()
-		RegisterExternalScanner("dhall", DhallExternalScanner{})
+		RegisterExternalScanner("dhall", dhallExternalScanner{})
 	})
 }

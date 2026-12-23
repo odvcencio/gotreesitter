@@ -301,12 +301,12 @@ var djotExternalScannerSpec = ExternalScannerSpec{
 func registerDjotScanner() {
 	RegisterExternalScannerSpec(djotExternalScannerSpec)
 	// Follows tree-sitter-djot 74fac1f5 src/scanner.c.
-	scanmode.RegisterScanner(DjotExternalScanner{}, (*djotScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(DjotExternalScanner)
+	scanmode.RegisterScanner(djotExternalScanner{}, (*djotScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(djotExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(DjotExternalScanner), right.(DjotExternalScanner)
+		a, b := left.(djotExternalScanner), right.(djotExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -423,7 +423,7 @@ const (
 	djotStateTableSeparatorNext      uint8 = 1 << 2
 )
 
-// DjotExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-djot.
+// djotExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-djot.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -432,7 +432,7 @@ const (
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type DjotExternalScanner struct {
+type djotExternalScanner struct {
 	symbols         [djotTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -441,28 +441,28 @@ type DjotExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers djot's external symbols.
-func (DjotExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := DjotExternalScanner{symbols: djotDefaultSymTable}
+func (djotExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := djotExternalScanner{symbols: djotDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, djotExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s DjotExternalScanner) symbolTable() *[djotTokenCount]gotreesitter.Symbol {
+func (s djotExternalScanner) symbolTable() *[djotTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([djotTokenCount]gotreesitter.Symbol{}) {
 		return &djotDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (s DjotExternalScanner) Create() any {
+func (s djotExternalScanner) Create() any {
 	return &djotScannerState{symTable: s.symbolTable()}
 }
 
-func (DjotExternalScanner) Destroy(payload any) {}
+func (djotExternalScanner) Destroy(payload any) {}
 
-func (DjotExternalScanner) Serialize(payload any, buf []byte) int {
+func (djotExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*djotScannerState)
 	s.serializationIncomplete = false
 	size := 0
@@ -505,7 +505,7 @@ func (DjotExternalScanner) Serialize(payload any, buf []byte) int {
 	return size
 }
 
-func (DjotExternalScanner) Deserialize(payload any, buf []byte) {
+func (djotExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*djotScannerState)
 	s.serializationIncomplete = false
 	s.openBlocks = s.openBlocks[:0]
@@ -547,7 +547,7 @@ func (DjotExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc DjotExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc djotExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*djotScannerState)
 
 	validSymbols = validByToken(validSymbols, sc.externalToToken, djotTokenCount)

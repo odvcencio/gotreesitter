@@ -33,7 +33,7 @@ func caddyWithTimeout(t *testing.T, f func()) {
 // lexer->mark_end(lexer) before skipping leading spaces/tabs, so INDENT and DEDENT
 // are zero-width tokens at column 0 and do not consume the indentation whitespace.
 func TestCaddyIndentAndDedentAreZeroWidthLikeC(t *testing.T) {
-	sc := CaddyExternalScanner{}
+	sc := caddyExternalScanner{}
 	st := sc.Create()
 
 	gotIndent := portScan(sc, st, "    root * /srv", caddyValidMask(caddyTokIndent, caddyTokDedent))
@@ -52,7 +52,7 @@ func TestCaddyIndentAndDedentAreZeroWidthLikeC(t *testing.T) {
 // TestCaddyNewlineSkipsLikeC: C/src/scanner.c:107-114 skips '\n' without calling
 // mark_end, matching C's zero-width skipped NEWLINE token.
 func TestCaddyNewlineSkipsLikeC(t *testing.T) {
-	sc := CaddyExternalScanner{}
+	sc := caddyExternalScanner{}
 	st := sc.Create()
 	got := portScan(sc, st, "\nfoo", caddyValidMask(caddyTokNewline))
 	portWantScan(t, "newline-skip", got, true, caddyDefaultSymTable[caddyTokNewline], 1)
@@ -64,7 +64,7 @@ func TestCaddyNewlineSkipsLikeC(t *testing.T) {
 // TestCaddySerializeRoundTripMatchesC: C/src/scanner.c:63-95 serializes each pushed
 // indent as one byte capped at 1024 bytes.
 func TestCaddySerializeRoundTripMatchesC(t *testing.T) {
-	sc := CaddyExternalScanner{}
+	sc := caddyExternalScanner{}
 	st := sc.Create().(*caddyScannerState)
 	st.indents = []uint16{0, 2, 8}
 	buf := make([]byte, 16)
@@ -82,7 +82,7 @@ func TestCaddySerializeRoundTripMatchesC(t *testing.T) {
 // TestCaddyEmptyInputAndNoFinalNewlineTerminate ensures Scan terminates on empty
 // input and input without a trailing newline.
 func TestCaddyEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
-	sc := CaddyExternalScanner{}
+	sc := caddyExternalScanner{}
 	masks := [][]bool{
 		caddyValidMask(caddyTokNewline),
 		caddyValidMask(caddyTokIndent, caddyTokDedent),

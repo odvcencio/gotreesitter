@@ -10,6 +10,6 @@ var tablegenRuntimeOnce sync.Once
 func RegisterTablegenSupport() {
 	tablegenRuntimeOnce.Do(func() {
 		registerTablegenScanner()
-		RegisterExternalScanner("tablegen", TablegenExternalScanner{})
+		RegisterExternalScanner("tablegen", tablegenExternalScanner{})
 	})
 }

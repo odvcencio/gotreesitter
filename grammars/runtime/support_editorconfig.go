@@ -10,6 +10,6 @@ var editorconfigRuntimeOnce sync.Once
 func RegisterEditorconfigSupport() {
 	editorconfigRuntimeOnce.Do(func() {
 		registerEditorconfigScanner()
-		RegisterExternalScanner("editorconfig", EditorconfigExternalScanner{})
+		RegisterExternalScanner("editorconfig", editorconfigExternalScanner{})
 	})
 }

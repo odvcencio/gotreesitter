@@ -78,12 +78,12 @@ var fennelExternalScannerSpec = ExternalScannerSpec{
 func registerFennelScanner() {
 	RegisterExternalScannerSpec(fennelExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(FennelExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(FennelExternalScanner)
+	scanmode.RegisterScanner(fennelExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(fennelExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(FennelExternalScanner), right.(FennelExternalScanner)
+		a, b := left.(fennelExternalScanner), right.(fennelExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -91,7 +91,7 @@ func registerFennelScanner() {
 // Reader macro characters indexed by token index.
 var fennelReaderMacroChars = [4]rune{'#', '\'', '`', ','}
 
-// FennelExternalScanner handles reader macros and shebang for Fennel.
+// fennelExternalScanner handles reader macros and shebang for Fennel.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -100,7 +100,7 @@ var fennelReaderMacroChars = [4]rune{'#', '\'', '`', ','}
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type FennelExternalScanner struct {
+type fennelExternalScanner struct {
 	symbols         [fennelTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -109,34 +109,34 @@ type FennelExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers fennel's external symbols.
-func (FennelExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := FennelExternalScanner{symbols: fennelDefaultSymTable}
+func (fennelExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := fennelExternalScanner{symbols: fennelDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, fennelExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s FennelExternalScanner) symbolTable() *[fennelTokenCount]gotreesitter.Symbol {
+func (s fennelExternalScanner) symbolTable() *[fennelTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([fennelTokenCount]gotreesitter.Symbol{}) {
 		return &fennelDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (FennelExternalScanner) Create() any                           { return nil }
-func (FennelExternalScanner) Destroy(payload any)                   {}
-func (FennelExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (FennelExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (fennelExternalScanner) Create() any                           { return nil }
+func (fennelExternalScanner) Destroy(payload any)                   {}
+func (fennelExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (fennelExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (FennelExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (FennelExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (FennelExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (fennelExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (fennelExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (fennelExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc FennelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc fennelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, fennelTokenCount)
 	syms := sc.symbolTable()
 

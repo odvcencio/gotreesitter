@@ -196,12 +196,12 @@ var typstExternalScannerSpec = ExternalScannerSpec{
 func registerTypstScanner() {
 	RegisterExternalScannerSpec(typstExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff).
-	scanmode.RegisterScanner(TypstExternalScanner{}, (*typstScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(TypstExternalScanner)
+	scanmode.RegisterScanner(typstExternalScanner{}, (*typstScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(typstExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(TypstExternalScanner), right.(TypstExternalScanner)
+		a, b := left.(typstExternalScanner), right.(typstExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -376,7 +376,7 @@ func (s *typstScannerState) termination(lexer *gotreesitter.ExternalLexer, valid
 	}
 }
 
-// TypstExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-typst.
+// typstExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-typst.
 //
 // This is a Go port of the C external scanner from tree-sitter-typst
 // (https://github.com/Enter-tainer/tree-sitter-typst). The scanner handles 49
@@ -390,7 +390,7 @@ func (s *typstScannerState) termination(lexer *gotreesitter.ExternalLexer, valid
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type TypstExternalScanner struct {
+type typstExternalScanner struct {
 	symbols         [typstTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -399,15 +399,15 @@ type TypstExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers typst's external symbols.
-func (TypstExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := TypstExternalScanner{symbols: typstDefaultSymTable}
+func (typstExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := typstExternalScanner{symbols: typstDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, typstExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s TypstExternalScanner) symbolTable() *[typstTokenCount]gotreesitter.Symbol {
+func (s typstExternalScanner) symbolTable() *[typstTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([typstTokenCount]gotreesitter.Symbol{}) {
 		return &typstDefaultSymTable
 	}
@@ -419,15 +419,15 @@ const typstSizeTBytes = int(unsafe.Sizeof(uintptr(0)))
 // Create returns the initial Typst scanner state with baseline indent 0
 // (matching C/src/scanner.c:383 after empty deserialize, needed by the legacy
 // engine which starts directly from Create without calling Deserialize(nil)).
-func (TypstExternalScanner) Create() any {
+func (typstExternalScanner) Create() any {
 	return &typstScannerState{indentation: []uint32{0}}
 }
 
-func (TypstExternalScanner) Destroy(payload any) {}
+func (typstExternalScanner) Destroy(payload any) {}
 
 // Serialize ports tree_sitter_typst_external_scanner_serialize (C/src/scanner.c:345-358)
 // and vec_u32_serialize (C/src/scanner.c:179-189) using native size_t length prefixes.
-func (TypstExternalScanner) Serialize(payload any, buf []byte) int {
+func (typstExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*typstScannerState)
 	s.serializationIncomplete = false
 	need := 2*typstSizeTBytes + (len(s.indentation)+len(s.containers))*4 + 4
@@ -461,7 +461,7 @@ func (TypstExternalScanner) Serialize(payload any, buf []byte) int {
 
 // Deserialize ports tree_sitter_typst_external_scanner_deserialize (C/src/scanner.c:360-385)
 // with bounds checks so truncated or malformed buffers reset cleanly instead of panicking.
-func (TypstExternalScanner) Deserialize(payload any, buf []byte) {
+func (typstExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*typstScannerState)
 	s.serializationIncomplete = false
 	s.indentation = s.indentation[:0]
@@ -672,7 +672,7 @@ func typstParseSpace(s *typstScannerState, lexer *gotreesitter.ExternalLexer, sy
 // Scan
 // ---------------------------------------------------------------------------
 
-func (sc TypstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc typstExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, typstTokenCount)
 	syms := sc.symbolTable()
 

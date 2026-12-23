@@ -55,17 +55,17 @@ var godotResourceExternalScannerSpec = ExternalScannerSpec{
 func registerGodotResourceScanner() {
 	RegisterExternalScannerSpec(godotResourceExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(GodotResourceExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(GodotResourceExternalScanner)
+	scanmode.RegisterScanner(godotResourceExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(godotResourceExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(GodotResourceExternalScanner), right.(GodotResourceExternalScanner)
+		a, b := left.(godotResourceExternalScanner), right.(godotResourceExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// GodotResourceExternalScanner handles multiline string literals in
+// godotResourceExternalScanner handles multiline string literals in
 // Godot .tres/.tscn resource files. Strings are "..." with \" escapes.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -75,7 +75,7 @@ func registerGodotResourceScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type GodotResourceExternalScanner struct {
+type godotResourceExternalScanner struct {
 	symbols         [godotResourceTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -84,27 +84,27 @@ type GodotResourceExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers godot_resource's external symbols.
-func (GodotResourceExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := GodotResourceExternalScanner{symbols: godotResourceDefaultSymTable}
+func (godotResourceExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := godotResourceExternalScanner{symbols: godotResourceDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, godotResourceExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s GodotResourceExternalScanner) symbolTable() *[godotResourceTokenCount]gotreesitter.Symbol {
+func (s godotResourceExternalScanner) symbolTable() *[godotResourceTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([godotResourceTokenCount]gotreesitter.Symbol{}) {
 		return &godotResourceDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (GodotResourceExternalScanner) Create() any                           { return nil }
-func (GodotResourceExternalScanner) Destroy(payload any)                   {}
-func (GodotResourceExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (GodotResourceExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (GodotResourceExternalScanner) SupportsIncrementalReuse() bool        { return true }
-func (GodotResourceExternalScanner) ExternalScannerIsStateless() bool      { return true }
+func (godotResourceExternalScanner) Create() any                           { return nil }
+func (godotResourceExternalScanner) Destroy(payload any)                   {}
+func (godotResourceExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (godotResourceExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (godotResourceExternalScanner) SupportsIncrementalReuse() bool        { return true }
+func (godotResourceExternalScanner) ExternalScannerIsStateless() bool      { return true }
 
 // Scan is a line-faithful port of the pinned upstream src/scanner.c
 // (PrestonKnopp/tree-sitter-godot-resource @ 302c1895).
@@ -113,7 +113,7 @@ func (GodotResourceExternalScanner) ExternalScannerIsStateless() bool      { ret
 // the PREVIOUS character was not a backslash. That means `\\"` does NOT
 // terminate (the quote follows a backslash) — upstream does not treat `\\`
 // as a completed escape pair. Parity requires reproducing that exactly.
-func (sc GodotResourceExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc godotResourceExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, godotResourceTokenCount)
 	syms := sc.symbolTable()
 

@@ -24,10 +24,10 @@ func TestRegisteredScannersBindThroughTheRealRegistration(t *testing.T) {
 		pos      int
 	}{
 		// scanner.c:133-135: an automatic semicolon is accepted at byte 0.
-		{"javascript", JavaScriptExternalScanner{}, "_automatic_semicolon", "a", 0},
+		{"javascript", javaScriptExternalScanner{}, "_automatic_semicolon", "a", 0},
 		// scanner.h:90-101: "}" returns at once, with no JSX veto.
-		{"typescript", TypeScriptExternalScanner{}, "_automatic_semicolon", "c}</", 1},
-		{"tsx", TsxExternalScanner{}, "_automatic_semicolon", "c}</", 1},
+		{"typescript", typeScriptExternalScanner{}, "_automatic_semicolon", "c}</", 1},
+		{"tsx", tsxExternalScanner{}, "_automatic_semicolon", "c}</", 1},
 	}
 	for _, c := range cases {
 		reg, ok := scanmode.Lookup(c.scanner)

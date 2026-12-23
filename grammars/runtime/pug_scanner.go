@@ -60,12 +60,12 @@ var pugExternalScannerSpec = ExternalScannerSpec{
 func registerPugScanner() {
 	RegisterExternalScannerSpec(pugExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(PugExternalScanner{}, (*pugState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(PugExternalScanner)
+	scanmode.RegisterScanner(pugExternalScanner{}, (*pugState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(pugExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(PugExternalScanner), right.(PugExternalScanner)
+		a, b := left.(pugExternalScanner), right.(pugExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -82,7 +82,7 @@ func (s *pugState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// PugExternalScanner handles newline/indent/dedent for Pug templates.
+// pugExternalScanner handles newline/indent/dedent for Pug templates.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -91,7 +91,7 @@ func (s *pugState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type PugExternalScanner struct {
+type pugExternalScanner struct {
 	symbols         [pugTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -100,30 +100,30 @@ type PugExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers pug's external symbols.
-func (PugExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := PugExternalScanner{symbols: pugDefaultSymTable}
+func (pugExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := pugExternalScanner{symbols: pugDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, pugExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s PugExternalScanner) symbolTable() *[pugTokenCount]gotreesitter.Symbol {
+func (s pugExternalScanner) symbolTable() *[pugTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([pugTokenCount]gotreesitter.Symbol{}) {
 		return &pugDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (PugExternalScanner) Create() any {
+func (pugExternalScanner) Create() any {
 	return &pugState{indents: []uint16{0}}
 }
 
-func (PugExternalScanner) Destroy(payload any) {}
+func (pugExternalScanner) Destroy(payload any) {}
 
 // Serialize mirrors tree-sitter-pug src/scanner.c:61-74, capping serialized
 // indent bytes at TREE_SITTER_SERIALIZATION_BUFFER_SIZE (1024).
-func (PugExternalScanner) Serialize(payload any, buf []byte) int {
+func (pugExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*pugState)
 	s.serializationIncomplete = false
 	limit := len(buf)
@@ -145,7 +145,7 @@ func (PugExternalScanner) Serialize(payload any, buf []byte) int {
 }
 
 // Deserialize mirrors tree-sitter-pug src/scanner.c:76-89.
-func (PugExternalScanner) Deserialize(payload any, buf []byte) {
+func (pugExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*pugState)
 	s.serializationIncomplete = false
 	s.indents = s.indents[:0]
@@ -156,7 +156,7 @@ func (PugExternalScanner) Deserialize(payload any, buf []byte) {
 }
 
 // Scan mirrors tree-sitter-pug src/scanner.c:98-143.
-func (sc PugExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc pugExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, pugTokenCount)
 	syms := sc.symbolTable()
 

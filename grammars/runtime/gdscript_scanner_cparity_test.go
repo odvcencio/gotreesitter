@@ -8,7 +8,7 @@ import "testing"
 // backslash continuation tests lexer->eof, so a NUL byte after a backslash is
 // not the end of the input and the scan fails at once (the older port skipped it).
 func TestGdscriptScannerCParityReproducers(t *testing.T) {
-	sc := GdscriptExternalScanner{}
+	sc := gdscriptExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		{"nul-after-backslash-is-not-eof", "\\\x00x", 0, "1111111111111", "", false, 0, 0, 0, 2},
 	} {

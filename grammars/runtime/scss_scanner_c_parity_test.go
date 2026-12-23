@@ -9,7 +9,7 @@ import "testing"
 // locale, where only ASCII letters and digits are alphanumeric, so "é" is not.
 // The port used unicode.IsLetter and unicode.IsDigit.
 func TestScssAlnumIsAsciiLikeC(t *testing.T) {
-	scanner := ScssExternalScanner{}
+	scanner := scssExternalScanner{}
 	concat := make([]bool, scssTokenCount)
 	concat[scssTokConcat] = true
 	descendant := make([]bool, scssTokenCount)
@@ -41,7 +41,7 @@ func TestScssAlnumIsAsciiLikeC(t *testing.T) {
 // lookahead of the descendant operator goes on over it and finds the "{"
 // (scanner.c, the loop after the colon in the descendant branch).
 func TestScssVerticalTabAndNulLikeC(t *testing.T) {
-	scanner := ScssExternalScanner{}
+	scanner := scssExternalScanner{}
 	valid := make([]bool, scssTokenCount)
 	valid[scssTokDescendantOp] = true
 	sym := scssDefaultSymTable[scssTokDescendantOp]

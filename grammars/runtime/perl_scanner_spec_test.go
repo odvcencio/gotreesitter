@@ -40,9 +40,9 @@ func TestPerlExternalScannerSpecMatchesBlob(t *testing.T) {
 		t.Fatalf("perl spec has %d externals, blob has %d", got, want)
 	}
 
-	bound, ok := PerlExternalScanner{}.ExternalScannerForLanguage(lang).(PerlExternalScanner)
+	bound, ok := perlExternalScanner{}.ExternalScannerForLanguage(lang).(perlExternalScanner)
 	if !ok {
-		t.Fatal("ExternalScannerForLanguage did not return a PerlExternalScanner")
+		t.Fatal("ExternalScannerForLanguage did not return a perlExternalScanner")
 	}
 	if got := bound.externalToToken; got != nil {
 		t.Fatalf("externalToToken = %v, want nil (every external is the token of the same index)", got)

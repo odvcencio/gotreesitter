@@ -75,7 +75,7 @@ func TestPerlScannerSerializeMatchesCLayout(t *testing.T) {
 	st.heredocDelim.push('E')
 	st.heredocDelim.push('O')
 	buf := make([]byte, 4096)
-	n := (PerlExternalScanner{}).Serialize(st, buf)
+	n := (perlExternalScanner{}).Serialize(st, buf)
 	if want := 1 + 12 + 3 + 36; n != want {
 		t.Fatalf("saved state = %d bytes, want %d", n, want)
 	}
@@ -84,15 +84,15 @@ func TestPerlScannerSerializeMatchesCLayout(t *testing.T) {
 		t.Fatalf("saved state starts %v, want %v", buf[:len(want)], want)
 	}
 	var back plState
-	(PerlExternalScanner{}).Deserialize(&back, buf[:n])
+	(perlExternalScanner{}).Deserialize(&back, buf[:n])
 	again := make([]byte, 4096)
-	if m := (PerlExternalScanner{}).Serialize(&back, again); m != n || !bytes.Equal(again[:m], buf[:n]) {
+	if m := (perlExternalScanner{}).Serialize(&back, again); m != n || !bytes.Equal(again[:m], buf[:n]) {
 		t.Fatal("a restored state does not save the same bytes")
 	}
 }
 
 func TestPerlScannerReportsIncompleteCheckpoint(t *testing.T) {
-	scanner := PerlExternalScanner{}
+	scanner := perlExternalScanner{}
 	state := scanner.Create().(*plState)
 	checkpoint, ok := any(state).(interface{ CheckpointIncomplete() bool })
 	if !ok {
@@ -123,7 +123,7 @@ func TestPerlScannerReportsIncompleteCheckpoint(t *testing.T) {
 // fields (scanner.c:339-342).
 func TestPerlScannerEmptyDeserializeClearsOnlyQuotes(t *testing.T) {
 	st := &plState{quotes: []plQuote{{open: '(', close: ')'}}, heredocInterpolates: true, heredocState: plHeredocEnd}
-	(PerlExternalScanner{}).Deserialize(st, nil)
+	(perlExternalScanner{}).Deserialize(st, nil)
 	if len(st.quotes) != 0 || !st.heredocInterpolates || st.heredocState != plHeredocEnd {
 		t.Fatalf("state after an empty restore = %+v", st)
 	}
@@ -134,7 +134,7 @@ func TestPerlScannerEmptyAndUnterminatedInputTerminate(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		scanner := PerlExternalScanner{}
+		scanner := perlExternalScanner{}
 		for _, input := range inputs {
 			for sym := -1; sym < plTokenCount; sym++ {
 				valid := make([]bool, plTokenCount)
@@ -158,7 +158,7 @@ func TestPerlScannerEmptyAndUnterminatedInputTerminate(t *testing.T) {
 }
 
 func TestPerlScannerIsRegisteredForTheCore(t *testing.T) {
-	if _, ok := scanmode.Lookup(PerlExternalScanner{}); !ok {
-		t.Fatal("PerlExternalScanner is not registered with scanmode")
+	if _, ok := scanmode.Lookup(perlExternalScanner{}); !ok {
+		t.Fatal("perlExternalScanner is not registered with scanmode")
 	}
 }

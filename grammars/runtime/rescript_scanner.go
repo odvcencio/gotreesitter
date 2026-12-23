@@ -83,12 +83,12 @@ func registerRescriptScanner() {
 	// on safe-state runs (HOSTILE=off and HOSTILE=trunc): the pinned C scanner
 	// corrupts its own heap on a forged saved state longer than sizeof(ScannerState)
 	// (8 bytes) via unbounded memcpy(state, buffer, n_bytes) (src/scanner.c:46-48).
-	scanmode.RegisterScanner(RescriptExternalScanner{}, (*rescriptState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(RescriptExternalScanner)
+	scanmode.RegisterScanner(rescriptExternalScanner{}, (*rescriptState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(rescriptExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(RescriptExternalScanner), right.(RescriptExternalScanner)
+		a, b := left.(rescriptExternalScanner), right.(rescriptExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -107,7 +107,7 @@ type rescriptState struct {
 	pad           byte // struct padding byte copied by C memcpy
 }
 
-// RescriptExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-rescript.
+// rescriptExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-rescript.
 //
 // This is a Go port of the C external scanner from rescript-lang/tree-sitter-rescript.
 // The scanner handles 12 external tokens: newlines (with statement-termination
@@ -122,7 +122,7 @@ type rescriptState struct {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type RescriptExternalScanner struct {
+type rescriptExternalScanner struct {
 	symbols         [rescriptTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -131,30 +131,30 @@ type RescriptExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers rescript's external symbols.
-func (RescriptExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := RescriptExternalScanner{symbols: rescriptDefaultSymTable}
+func (rescriptExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := rescriptExternalScanner{symbols: rescriptDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, rescriptExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s RescriptExternalScanner) symbolTable() *[rescriptTokenCount]gotreesitter.Symbol {
+func (s rescriptExternalScanner) symbolTable() *[rescriptTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([rescriptTokenCount]gotreesitter.Symbol{}) {
 		return &rescriptDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (RescriptExternalScanner) Create() any {
+func (rescriptExternalScanner) Create() any {
 	return &rescriptState{}
 }
 
-func (RescriptExternalScanner) Destroy(payload any) {}
+func (rescriptExternalScanner) Destroy(payload any) {}
 
 // Serialize mirrors tree-sitter-rescript src/scanner.c:41-44
 // (sizeof(ScannerState)==8 with raw bool bytes and struct padding).
-func (RescriptExternalScanner) Serialize(payload any, buf []byte) int {
+func (rescriptExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*rescriptState)
 	if len(buf) < rescriptStateSize {
 		return 0
@@ -174,7 +174,7 @@ func (RescriptExternalScanner) Serialize(payload any, buf []byte) int {
 // Deserialize mirrors tree-sitter-rescript src/scanner.c:46-48:
 // memcpy(state, buffer, n_bytes) overwrites only the first min(len, 8)
 // bytes and leaves the rest untouched (including on len==0).
-func (RescriptExternalScanner) Deserialize(payload any, buf []byte) {
+func (rescriptExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*rescriptState)
 	n := len(buf)
 	if n > rescriptStateSize {
@@ -197,7 +197,7 @@ func (RescriptExternalScanner) Deserialize(payload any, buf []byte) {
 	s.pad = raw[7]
 }
 
-func (sc RescriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc rescriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, rescriptTokenCount)
 	syms := sc.symbolTable()
 

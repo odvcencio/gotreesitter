@@ -35,7 +35,7 @@ func TestOrgScannerCParityReproducers(t *testing.T) {
 		{"stars-space", "* x", "0000100", true, 121, 0, noPos},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sc := OrgExternalScanner{}
+			sc := orgExternalScanner{}
 			valid := make([]bool, len(c.mask))
 			for i := range valid {
 				valid[i] = c.mask[i] == '1'
@@ -51,7 +51,7 @@ func TestOrgScannerCParityReproducers(t *testing.T) {
 // scanner.c:120-127: each saved byte is a char, which is signed where the C code ran, and the
 // indent and bullet loops do not test the length, so a short state reads zero bytes past its end.
 func TestOrgScannerCParityDeserialize(t *testing.T) {
-	sc := OrgExternalScanner{}
+	sc := orgExternalScanner{}
 	p := sc.Create().(*orgState)
 
 	sc.Deserialize(p, []byte{1, 0xFC, 0x03})
@@ -73,7 +73,7 @@ func TestOrgScannerCParityDeserialize(t *testing.T) {
 // scanner.c:78-102: serialize writes the whole of each stack, one after the other. It does not cut
 // the bullet stack to the length of the indent stack.
 func TestOrgScannerCParitySerializeWholeStacks(t *testing.T) {
-	sc := OrgExternalScanner{}
+	sc := orgExternalScanner{}
 	p := sc.Create().(*orgState)
 	p.indents = []int16{-1, 4, 6}
 	p.bullets = []int16{0, 1}

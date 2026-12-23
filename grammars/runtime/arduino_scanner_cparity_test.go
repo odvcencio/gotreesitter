@@ -11,7 +11,7 @@ import (
 // TestArduinoScannerCParityReproducers pins behavior from tree-sitter-arduino
 // 11dd46c9 src/scanner.c in the C-faithful mode.
 func TestArduinoScannerCParityReproducers(t *testing.T) {
-	sc := ArduinoExternalScanner{}
+	sc := arduinoExternalScanner{}
 	delim := []bool{true, false}
 	content := []bool{false, true}
 

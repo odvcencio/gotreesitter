@@ -8,7 +8,7 @@ import "testing"
 // The expected results follow the C code: when several string tokens are valid, the first
 // in the order sl, ml, sl1, ml1, sl2, ml2, ... decides (:259-292).
 func TestPklScannerCParityReproducers(t *testing.T) {
-	sc := PklExternalScanner{}
+	sc := pklExternalScanner{}
 	ml1Sym := pklDefaultSymTable[pklTokMl1StringChars]
 	ml2Sym := pklDefaultSymTable[pklTokMl2StringChars]
 	for _, tc := range []scannerGroup1Case{

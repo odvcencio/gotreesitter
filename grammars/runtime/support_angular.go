@@ -10,6 +10,6 @@ var angularRuntimeOnce sync.Once
 func RegisterAngularSupport() {
 	angularRuntimeOnce.Do(func() {
 		registerAngularScanner()
-		RegisterExternalScanner("angular", AngularExternalScanner{})
+		RegisterExternalScanner("angular", angularExternalScanner{})
 	})
 }

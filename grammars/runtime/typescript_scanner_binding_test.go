@@ -13,7 +13,7 @@ import (
 // automaton grew (or otherwise shifted overall symbol numbering) still emits
 // the same 10 externals in the same declared order, but under different
 // absolute Symbol IDs than the ones tsSym* were pinned against. Before
-// TypeScriptExternalScanner implemented ExternalScannerForLanguage, the
+// typeScriptExternalScanner implemented ExternalScannerForLanguage, the
 // scanner was attached raw (attachExternalScannerForLanguage's non-bound
 // branch) and every SetResultSymbol call emitted the stale, hardcoded tsSym*
 // IDs regardless of the attached Language's real numbering -- silently
@@ -40,9 +40,9 @@ func TestTypeScriptExternalScannerBindsPositionally(t *testing.T) {
 		"_function_signature_automatic_semicolon",
 		"__error_recovery",
 	)
-	tsScanner, ok := TypeScriptExternalScanner{}.ExternalScannerForLanguage(tsLang).(TypeScriptExternalScanner)
+	tsScanner, ok := typeScriptExternalScanner{}.ExternalScannerForLanguage(tsLang).(typeScriptExternalScanner)
 	if !ok {
-		t.Fatalf("TypeScriptExternalScanner binding type = %T, want TypeScriptExternalScanner", TypeScriptExternalScanner{}.ExternalScannerForLanguage(tsLang))
+		t.Fatalf("typeScriptExternalScanner binding type = %T, want typeScriptExternalScanner", typeScriptExternalScanner{}.ExternalScannerForLanguage(tsLang))
 	}
 	if got := tsScanner.externalToToken; got != nil {
 		t.Fatalf("typescript externalToToken = %v, want nil (every external is the token of the same index)", got)

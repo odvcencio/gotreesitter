@@ -13,7 +13,7 @@ func TestCooklangExternalScannerEmitsZeroWidthNewline(t *testing.T) {
 
 	lexer := scanner.NewHostLexer[*gotreesitter.ExternalLexer](src, int(newlineAt), 0, newlineAt)
 	validSymbols := []bool{true}
-	sc := CooklangExternalScanner{}
+	sc := cooklangExternalScanner{}
 	if !sc.Scan(nil, lexer, validSymbols) {
 		t.Fatal("Scan returned false for valid newline")
 	}

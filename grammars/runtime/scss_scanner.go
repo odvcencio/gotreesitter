@@ -63,17 +63,17 @@ var scssExternalScannerSpec = ExternalScannerSpec{
 func registerScssScanner() {
 	RegisterExternalScannerSpec(scssExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no saved state.
-	scanmode.RegisterScanner(ScssExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(ScssExternalScanner)
+	scanmode.RegisterScanner(scssExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(scssExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(ScssExternalScanner), right.(ScssExternalScanner)
+		a, b := left.(scssExternalScanner), right.(scssExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// ScssExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-scss.
+// scssExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-scss.
 //
 // Ported from tree-sitter-scss/src/scanner.c (pinned commit bca847c).
 // The scanner handles four external tokens:
@@ -89,7 +89,7 @@ func registerScssScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type ScssExternalScanner struct {
+type scssExternalScanner struct {
 	symbols         [scssTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -102,31 +102,31 @@ type ScssExternalScanner struct {
 // scanner now resolves its symbols once, at bind time, instead of caching a
 // Language pointer in the scan payload and indexing ExternalSymbols on
 // every Scan call.
-func (ScssExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := ScssExternalScanner{symbols: scssDefaultSymTable}
+func (scssExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := scssExternalScanner{symbols: scssDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, scssExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s ScssExternalScanner) symbolTable() *[scssTokenCount]gotreesitter.Symbol {
+func (s scssExternalScanner) symbolTable() *[scssTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([scssTokenCount]gotreesitter.Symbol{}) {
 		return &scssDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (ScssExternalScanner) Create() any                           { return nil }
-func (ScssExternalScanner) Destroy(payload any)                   {}
-func (ScssExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (ScssExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (ScssExternalScanner) SupportsIncrementalReuse() bool        { return true }
+func (scssExternalScanner) Create() any                           { return nil }
+func (scssExternalScanner) Destroy(payload any)                   {}
+func (scssExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (scssExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (scssExternalScanner) SupportsIncrementalReuse() bool        { return true }
 
 // Scan reads only forward source bytes and the valid-symbol set. Serialization remains empty.
-func (ScssExternalScanner) ExternalScannerIsStateless() bool { return true }
+func (scssExternalScanner) ExternalScannerIsStateless() bool { return true }
 
-func (s ScssExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s scssExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, scssTokenCount)
 	syms := s.symbolTable()
 

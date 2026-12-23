@@ -10,6 +10,6 @@ var awkRuntimeOnce sync.Once
 func RegisterAwkSupport() {
 	awkRuntimeOnce.Do(func() {
 		registerAwkScanner()
-		RegisterExternalScanner("awk", AwkExternalScanner{})
+		RegisterExternalScanner("awk", awkExternalScanner{})
 	})
 }

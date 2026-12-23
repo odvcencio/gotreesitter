@@ -62,17 +62,17 @@ var awkExternalScannerSpec = ExternalScannerSpec{
 func registerAwkScanner() {
 	RegisterExternalScannerSpec(awkExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(AwkExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(AwkExternalScanner)
+	scanmode.RegisterScanner(awkExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(awkExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(AwkExternalScanner), right.(AwkExternalScanner)
+		a, b := left.(awkExternalScanner), right.(awkExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// AwkExternalScanner handles spacing-sensitive tokens for AWK.
+// awkExternalScanner handles spacing-sensitive tokens for AWK.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -81,7 +81,7 @@ func registerAwkScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type AwkExternalScanner struct {
+type awkExternalScanner struct {
 	symbols         [awkTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -90,15 +90,15 @@ type AwkExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers awk's external symbols.
-func (AwkExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := AwkExternalScanner{symbols: awkDefaultSymTable}
+func (awkExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := awkExternalScanner{symbols: awkDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, awkExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s AwkExternalScanner) symbolTable() *[awkTokenCount]gotreesitter.Symbol {
+func (s awkExternalScanner) symbolTable() *[awkTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([awkTokenCount]gotreesitter.Symbol{}) {
 		return &awkDefaultSymTable
 	}
@@ -106,25 +106,25 @@ func (s AwkExternalScanner) symbolTable() *[awkTokenCount]gotreesitter.Symbol {
 }
 
 // Create mirrors C/src/scanner.c:180-183 (tree_sitter_awk_external_scanner_create).
-func (AwkExternalScanner) Create() any { return nil }
+func (awkExternalScanner) Create() any { return nil }
 
 // Destroy mirrors C/src/scanner.c:185-187 (tree_sitter_awk_external_scanner_destroy).
-func (AwkExternalScanner) Destroy(payload any) {}
+func (awkExternalScanner) Destroy(payload any) {}
 
 // Serialize mirrors C/src/scanner.c:189-192 (tree_sitter_awk_external_scanner_serialize).
-func (AwkExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (awkExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 
 // Deserialize mirrors C/src/scanner.c:194-196 (tree_sitter_awk_external_scanner_deserialize).
-func (AwkExternalScanner) Deserialize(payload any, buf []byte) {}
+func (awkExternalScanner) Deserialize(payload any, buf []byte) {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols. Failed scans cannot mutate persistent state.
-func (AwkExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (AwkExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (AwkExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (awkExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (awkExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (awkExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 // Scan mirrors C/src/scanner.c:198-248 (tree_sitter_awk_external_scanner_scan).
-func (s AwkExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s awkExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, awkTokenCount)
 	syms := s.symbolTable()
 

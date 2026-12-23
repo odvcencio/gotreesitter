@@ -11,7 +11,7 @@ import (
 // TestJustScannerCParityReproducers pins behavior from tree-sitter-just
 // 60df3d5b src/scanner.c in the C-faithful mode.
 func TestJustScannerCParityReproducers(t *testing.T) {
-	sc := JustExternalScanner{}
+	sc := justExternalScanner{}
 	allValid := []bool{true, true, true, true, false}
 
 	t.Run("eight-byte-struct-serialization", func(t *testing.T) {

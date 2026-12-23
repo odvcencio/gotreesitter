@@ -6,7 +6,7 @@ import "testing"
 
 // Reproducers and character-class behavior from the pinned C scanner, src/scanner.c:39, 71-76, 134-153.
 func TestLuaScannerCParityReproducers(t *testing.T) {
-	sc := LuaExternalScanner{}
+	sc := luaExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		{"damaged-found", "\xc3", 0, "010001", "\xff\xff\xff\xff\xff\xff\xff\xff\xff", true, 68, 0, 0, 5},
 		{"damaged-lookahead", "\xc3", 0, "010001", "\xff\xff\xff\xff\xff\xff\xff\xff\xff", true, 68, 0, 0, 5},

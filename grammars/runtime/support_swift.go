@@ -10,6 +10,6 @@ var swiftRuntimeOnce sync.Once
 func RegisterSwiftSupport() {
 	swiftRuntimeOnce.Do(func() {
 		registerSwiftScanner()
-		RegisterExternalScanner("swift", SwiftExternalScanner{})
+		RegisterExternalScanner("swift", swiftExternalScanner{})
 	})
 }

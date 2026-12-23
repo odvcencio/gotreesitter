@@ -85,12 +85,12 @@ var disasmExternalScannerSpec = ExternalScannerSpec{
 func registerDisassemblyScanner() {
 	RegisterExternalScannerSpec(disasmExternalScannerSpec)
 	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls).
-	scanmode.RegisterScanner(DisassemblyExternalScanner{}, (*disasmState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(DisassemblyExternalScanner)
+	scanmode.RegisterScanner(disassemblyExternalScanner{}, (*disasmState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(disassemblyExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(DisassemblyExternalScanner), right.(DisassemblyExternalScanner)
+		a, b := left.(disassemblyExternalScanner), right.(disassemblyExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -100,7 +100,7 @@ type disasmState struct {
 	expectedBytesWidth uint32
 }
 
-// DisassemblyExternalScanner handles assembly instruction vs memory dump disambiguation.
+// disassemblyExternalScanner handles assembly instruction vs memory dump disambiguation.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -109,7 +109,7 @@ type disasmState struct {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type DisassemblyExternalScanner struct {
+type disassemblyExternalScanner struct {
 	symbols         [disasmTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -118,28 +118,28 @@ type DisassemblyExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers disassembly's external symbols.
-func (DisassemblyExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := DisassemblyExternalScanner{symbols: disasmDefaultSymTable}
+func (disassemblyExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := disassemblyExternalScanner{symbols: disasmDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, disasmExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s DisassemblyExternalScanner) symbolTable() *[disasmTokenCount]gotreesitter.Symbol {
+func (s disassemblyExternalScanner) symbolTable() *[disasmTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([disasmTokenCount]gotreesitter.Symbol{}) {
 		return &disasmDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (DisassemblyExternalScanner) Create() any         { return &disasmState{} }
-func (DisassemblyExternalScanner) Destroy(payload any) {}
+func (disassemblyExternalScanner) Create() any         { return &disasmState{} }
+func (disassemblyExternalScanner) Destroy(payload any) {}
 
 // Serialize encodes per-instance expectedBytesCount and expectedBytesWidth
 // as 8 bytes little-endian when non-zero (replacing upstream C/src/scanner.c:29-30
 // process globals with thread-safe per-instance serialized state).
-func (DisassemblyExternalScanner) Serialize(payload any, buf []byte) int {
+func (disassemblyExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*disasmState)
 	if (s.expectedBytesCount == 0 && s.expectedBytesWidth == 0) || len(buf) < 8 {
 		return 0
@@ -159,7 +159,7 @@ func (DisassemblyExternalScanner) Serialize(payload any, buf []byte) int {
 
 // Deserialize resets per-instance state and restores expectedBytesCount and
 // expectedBytesWidth from 8 bytes little-endian when present.
-func (DisassemblyExternalScanner) Deserialize(payload any, buf []byte) {
+func (disassemblyExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*disasmState)
 	s.expectedBytesCount = 0
 	s.expectedBytesWidth = 0
@@ -169,7 +169,7 @@ func (DisassemblyExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc DisassemblyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc disassemblyExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*disasmState)
 
 	validSymbols = validByToken(validSymbols, sc.externalToToken, disasmTokenCount)

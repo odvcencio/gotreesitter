@@ -12,7 +12,7 @@ import (
 func TestUxntalScannerConsumesWhitespaceAndNestedComment(t *testing.T) {
 	source := []byte("\n\t( outer (inner) tail )next")
 	lexer := scanner.NewHostLexer[*gotreesitter.ExternalLexer](source, 0, 0, 0)
-	if !((UxntalExternalScanner{}).Scan(nil, lexer, nil)) {
+	if !((uxntalExternalScanner{}).Scan(nil, lexer, nil)) {
 		t.Fatal("Scan returned false for a nested comment")
 	}
 	tok, ok := scanner.ResultOf(lexer)
@@ -35,7 +35,7 @@ func TestUxntalScannerConsumesWhitespaceAndNestedComment(t *testing.T) {
 
 func TestUxntalScannerRejectsUnterminatedComment(t *testing.T) {
 	lexer := scanner.NewHostLexer[*gotreesitter.ExternalLexer]([]byte(" (unterminated"), 0, 0, 0)
-	if (UxntalExternalScanner{}).Scan(nil, lexer, []bool{true}) {
+	if (uxntalExternalScanner{}).Scan(nil, lexer, []bool{true}) {
 		t.Fatal("Scan returned true for an unterminated comment")
 	}
 	if tok, ok := scanner.ResultOf(lexer); ok {

@@ -60,17 +60,17 @@ func registerArduinoScanner() {
 	// identical to tree-sitter-cpp src/scanner.c) on safe-state runs: the pinned C
 	// scanner asserts length%4==0 and writes past its 16-wchar_t delimiter on forged
 	// states (scanner.c:135-143).
-	scanmode.RegisterScanner(ArduinoExternalScanner{}, (*arduinoState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(ArduinoExternalScanner)
+	scanmode.RegisterScanner(arduinoExternalScanner{}, (*arduinoState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(arduinoExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(ArduinoExternalScanner), right.(ArduinoExternalScanner)
+		a, b := left.(arduinoExternalScanner), right.(arduinoExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// ArduinoExternalScanner handles C++ R"delim(...)delim" raw string literals
+// arduinoExternalScanner handles C++ R"delim(...)delim" raw string literals
 // for Arduino. It reuses the shared rawstring_scanner.go helper (also used
 // by cpp, cuda, and hlsl), passing this instance's bound symbols in as
 // concrete gotreesitter.Symbol arguments; the shared helper itself never
@@ -83,7 +83,7 @@ func registerArduinoScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type ArduinoExternalScanner struct {
+type arduinoExternalScanner struct {
 	symbols         [arduinoTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -92,15 +92,15 @@ type ArduinoExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers arduino's external symbols.
-func (ArduinoExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := ArduinoExternalScanner{symbols: arduinoDefaultSymTable}
+func (arduinoExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := arduinoExternalScanner{symbols: arduinoDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, arduinoExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s ArduinoExternalScanner) symbolTable() *[arduinoTokenCount]gotreesitter.Symbol {
+func (s arduinoExternalScanner) symbolTable() *[arduinoTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([arduinoTokenCount]gotreesitter.Symbol{}) {
 		return &arduinoDefaultSymTable
 	}
@@ -112,16 +112,16 @@ type arduinoState struct {
 	rawStringState
 }
 
-func (ArduinoExternalScanner) Create() any         { return &arduinoState{} }
-func (ArduinoExternalScanner) Destroy(payload any) {}
-func (ArduinoExternalScanner) Serialize(payload any, buf []byte) int {
+func (arduinoExternalScanner) Create() any         { return &arduinoState{} }
+func (arduinoExternalScanner) Destroy(payload any) {}
+func (arduinoExternalScanner) Serialize(payload any, buf []byte) int {
 	return rawStringSerializePinnedC(&payload.(*arduinoState).rawStringState, buf)
 }
-func (ArduinoExternalScanner) Deserialize(payload any, buf []byte) {
+func (arduinoExternalScanner) Deserialize(payload any, buf []byte) {
 	rawStringDeserializePinnedC(&payload.(*arduinoState).rawStringState, buf)
 }
 
-func (s ArduinoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s arduinoExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, arduinoTokenCount)
 	syms := s.symbolTable()
 	return rawStringScanPinnedC(&payload.(*arduinoState).rawStringState, lexer, validSymbols,

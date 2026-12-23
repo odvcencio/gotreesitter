@@ -9,7 +9,7 @@ import (
 // (C/scanner.c:275-277), and its checkpoint is that value in four bytes,
 // most significant first (C/scanner.c:299-307).
 func TestSwiftExternalScannerCheckpointRoundTrip(t *testing.T) {
-	scanner := SwiftExternalScanner{}
+	scanner := swiftExternalScanner{}
 	if !scanner.UsesExternalScannerCheckpoints() {
 		t.Fatal("Swift scanner does not advertise complete checkpoints")
 	}
@@ -35,7 +35,7 @@ func TestSwiftExternalScannerCheckpointRoundTrip(t *testing.T) {
 }
 
 func TestSwiftExternalScannerRestoreRawStringContinuation(t *testing.T) {
-	scanner := SwiftExternalScanner{}
+	scanner := swiftExternalScanner{}
 	hashes := strings.Repeat("#", 17)
 	var valid [swtTokenCount]bool
 	valid[swtTokRawStrPart], valid[swtTokRawStrEndPart] = true, true
@@ -61,7 +61,7 @@ func TestSwiftExternalScannerRestoreRawStringContinuation(t *testing.T) {
 // x86-64): a byte of 0x80 or more sets every bit above its own position, so a
 // count of 200 comes back as 0xffffffc8. The port keeps that.
 func TestSwiftExternalScannerDeserializeSignedBytes(t *testing.T) {
-	scanner := SwiftExternalScanner{}
+	scanner := swiftExternalScanner{}
 	for _, tc := range []struct {
 		payload []byte
 		want    uint32
@@ -83,7 +83,7 @@ func TestSwiftExternalScannerDeserializeSignedBytes(t *testing.T) {
 // A payload under four bytes leaves the state as it is (C/scanner.c:314-316),
 // and a longer one is read for its first four bytes.
 func TestSwiftExternalScannerDeserializeShortPayload(t *testing.T) {
-	scanner := SwiftExternalScanner{}
+	scanner := swiftExternalScanner{}
 	state := &swtScannerState{ongoingRawStrHashCount: 7}
 	for _, short := range [][]byte{nil, {}, {1}, {0, 0, 9}} {
 		scanner.Deserialize(state, short)

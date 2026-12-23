@@ -34,14 +34,14 @@ func svelteWithTimeout(t *testing.T, f func()) {
 
 // TestSvelteScannerIsRegisteredAndBindsThroughTheCore pins the registration.
 func TestSvelteScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "svelte", SvelteExternalScanner{})
+	checkRegisteredScanner(t, "svelte", svelteExternalScanner{})
 }
 
 // TestSvelteTagNamesKeepTheirCaseLikeC: scan_tag_name (scanner.c:107-135) keeps the case and
 // accepts '.', and tag.h looks names up in a lowercase table, so <div> is DIV and <DIV> and
 // <a.b> are custom tags. The state is the C layout (scanner.c:43-75).
 func TestSvelteTagNamesKeepTheirCaseLikeC(t *testing.T) {
-	sc := SvelteExternalScanner{}
+	sc := svelteExternalScanner{}
 	valid := svelteValidMask(svelteTokStartTagName)
 	for _, tc := range []struct {
 		src  string
@@ -64,7 +64,7 @@ func TestSvelteTagNamesKeepTheirCaseLikeC(t *testing.T) {
 // TestSvelteRawTextCases covers scanner.c:333-519 including empty input and input without
 // a final newline, each under a timeout.
 func TestSvelteRawTextCases(t *testing.T) {
-	sc := SvelteExternalScanner{}
+	sc := svelteExternalScanner{}
 	raw := svelteValidMask(svelteTokSvelteRawText)
 	each := svelteValidMask(svelteTokSvelteRawTextEach)
 	snip := svelteValidMask(svelteTokSvelteRawTextSnippetArgs)
@@ -106,7 +106,7 @@ func TestSvelteRawTextCases(t *testing.T) {
 // U+0153 (low byte 0x53, 'S') matches the S of "</SCRIPT" where the comparison of the other
 // scanners in this family would not.
 func TestSvelteRawTextDelimiterCastsToCharLikeC(t *testing.T) {
-	sc := SvelteExternalScanner{}
+	sc := svelteExternalScanner{}
 	st := sc.Create().(*svelteState)
 	portScan(sc, st, "script", svelteValidMask(svelteTokStartTagName))
 	src := "x</œCRIPT>"
@@ -117,7 +117,7 @@ func TestSvelteRawTextDelimiterCastsToCharLikeC(t *testing.T) {
 // TestSvelteEmptyInputAndNoFinalNewlineTerminate runs valid-symbol subsets over empty and
 // unterminated inputs.
 func TestSvelteEmptyInputAndNoFinalNewlineTerminate(t *testing.T) {
-	sc := SvelteExternalScanner{}
+	sc := svelteExternalScanner{}
 	svelteWithTimeout(t, func() {
 		for _, src := range []string{"", "<", "</", "<!--", "{", "{#each", "/*", "//", "`${", "'\\", "<div"} {
 			for mask := 0; mask < 1<<svelteTokenCount; mask += 13 {

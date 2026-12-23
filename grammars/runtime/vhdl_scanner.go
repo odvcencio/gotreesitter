@@ -583,12 +583,12 @@ func registerVhdlScanner() {
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls)
 	// on safe-state runs: the pinned C scanner copies length bytes unconditionally
 	// into its 12-byte Scanner struct (C/src/scanner.c:99-102).
-	scanmode.RegisterScanner(VhdlExternalScanner{}, (*vhdlScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(VhdlExternalScanner)
+	scanmode.RegisterScanner(vhdlExternalScanner{}, (*vhdlScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(vhdlExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(VhdlExternalScanner), right.(VhdlExternalScanner)
+		a, b := left.(vhdlExternalScanner), right.(vhdlExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -1263,10 +1263,10 @@ type vhdlScannerState struct {
 }
 
 // ---------------------------------------------------------------------------
-// VhdlExternalScanner
+// vhdlExternalScanner
 // ---------------------------------------------------------------------------
 
-// VhdlExternalScanner implements gotreesitter.ExternalScanner for
+// vhdlExternalScanner implements gotreesitter.ExternalScanner for
 // tree-sitter-vhdl (jpt13653903). It handles identifier/keyword matching,
 // number/string literals, comments, directives, and library tokens.
 //
@@ -1277,7 +1277,7 @@ type vhdlScannerState struct {
 // list order, and a scanner that still emitted a stale hardcoded ID would
 // silently produce the wrong (but still structurally valid) node type
 // instead of failing loudly.
-type VhdlExternalScanner struct {
+type vhdlExternalScanner struct {
 	symbols         [vhdlTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -1286,36 +1286,36 @@ type VhdlExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers vhdl's external symbols.
-func (VhdlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := VhdlExternalScanner{symbols: vhdlDefaultSymTable}
+func (vhdlExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := vhdlExternalScanner{symbols: vhdlDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, vhdlExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s VhdlExternalScanner) symbolTable() *[vhdlTokenCount]gotreesitter.Symbol {
+func (s vhdlExternalScanner) symbolTable() *[vhdlTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([vhdlTokenCount]gotreesitter.Symbol{}) {
 		return &vhdlDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (VhdlExternalScanner) Create() any {
+func (vhdlExternalScanner) Create() any {
 	return &vhdlScannerState{}
 }
 
-func (VhdlExternalScanner) Destroy(payload any) {}
+func (vhdlExternalScanner) Destroy(payload any) {}
 
-func (VhdlExternalScanner) Serialize(payload any, buf []byte) int {
+func (vhdlExternalScanner) Serialize(payload any, buf []byte) int {
 	return vhdlSerializePinnedC(payload.(*vhdlScannerState), buf)
 }
 
-func (VhdlExternalScanner) Deserialize(payload any, buf []byte) {
+func (vhdlExternalScanner) Deserialize(payload any, buf []byte) {
 	vhdlDeserializePinnedC(payload.(*vhdlScannerState), buf)
 }
 
-func (sc VhdlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc vhdlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, vhdlTokenCount)
 	return vhdlScanPinnedC(payload.(*vhdlScannerState), lexer, validSymbols, sc.symbolTable())
 }

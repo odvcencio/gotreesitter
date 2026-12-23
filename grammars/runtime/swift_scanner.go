@@ -123,12 +123,12 @@ var swiftExternalScannerSpec = ExternalScannerSpec{
 
 func registerSwiftScanner() {
 	RegisterExternalScannerSpec(swiftExternalScannerSpec)
-	scanmode.RegisterScanner(SwiftExternalScanner{}, (*swtScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(SwiftExternalScanner)
+	scanmode.RegisterScanner(swiftExternalScanner{}, (*swtScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(swiftExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(SwiftExternalScanner), right.(SwiftExternalScanner)
+		a, b := left.(swiftExternalScanner), right.(swiftExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -253,14 +253,14 @@ type swtScannerState struct {
 	ongoingRawStrHashCount uint32
 }
 
-// SwiftExternalScanner is the Go port of tree-sitter-swift's external scanner.
-type SwiftExternalScanner struct {
+// swiftExternalScanner is the Go port of tree-sitter-swift's external scanner.
+type swiftExternalScanner struct {
 	symbols         [swtTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
 
-func (SwiftExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := SwiftExternalScanner{symbols: swtDefaultSymTable}
+func (swiftExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := swiftExternalScanner{symbols: swtDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, swiftExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
@@ -268,14 +268,14 @@ func (SwiftExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Langua
 }
 
 // Create is tree_sitter_swift_external_scanner_create, C/scanner.c:282-289.
-func (SwiftExternalScanner) Create() any { return &swtScannerState{} }
+func (swiftExternalScanner) Create() any { return &swtScannerState{} }
 
-func (SwiftExternalScanner) Destroy(payload any) {}
+func (swiftExternalScanner) Destroy(payload any) {}
 
 // Serialize is tree_sitter_swift_external_scanner_serialize,
 // C/scanner.c:299-307: the hash count, four bytes, most significant first. A
 // buffer under four bytes gets nothing (the runtime's buffer is far larger).
-func (SwiftExternalScanner) Serialize(payload any, buf []byte) int {
+func (swiftExternalScanner) Serialize(payload any, buf []byte) int {
 	if len(buf) < 4 {
 		return 0
 	}
@@ -295,7 +295,7 @@ func (SwiftExternalScanner) Serialize(payload any, buf []byte) int {
 // (Linux on x86-64, the platform of the pinned oracle; Linux on arm64 has an
 // unsigned `char` and reads the bytes as they are). A hash count of 128 or more
 // therefore comes back changed from its serialized form.
-func (SwiftExternalScanner) Deserialize(payload any, buf []byte) {
+func (swiftExternalScanner) Deserialize(payload any, buf []byte) {
 	state := payload.(*swtScannerState)
 	if len(buf) < 4 {
 		return
@@ -307,18 +307,18 @@ func (SwiftExternalScanner) Deserialize(payload any, buf []byte) {
 // UsesExternalScannerCheckpoints holds: the serialized state is the one value
 // that the scanner keeps (C/scanner.c:275-277), and a payload is always four
 // bytes, so the empty state is not an empty payload.
-func (SwiftExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
+func (swiftExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
 // SupportsIncrementalReuse certifies the scanner's state for changed edits:
 // the whole state is the hash count, and the checkpoint holds it.
-func (SwiftExternalScanner) SupportsIncrementalReuse() bool { return true }
+func (swiftExternalScanner) SupportsIncrementalReuse() bool { return true }
 
 // PreservesStateOnScanFailure holds: the state changes only on the two
 // returns that report a raw string part (C/scanner.c:925, 932), never on a
 // failed scan.
-func (SwiftExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (swiftExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (s SwiftExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s swiftExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, swtTokenCount)
 	if len(validSymbols) < swtTokenCount {
 		var padded [swtTokenCount]bool
@@ -328,7 +328,7 @@ func (s SwiftExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexe
 	return swtScan(payload.(*swtScannerState), lexer, validSymbols, s.symbolTable())
 }
 
-func (s SwiftExternalScanner) symbolTable() *[swtTokenCount]gotreesitter.Symbol {
+func (s swiftExternalScanner) symbolTable() *[swtTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([swtTokenCount]gotreesitter.Symbol{}) {
 		return &swtDefaultSymTable
 	}

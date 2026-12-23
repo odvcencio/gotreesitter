@@ -8,7 +8,7 @@ import "testing"
 // locale is ASCII only), :57 (lexer->eof, not lookahead == 0) and :30
 // (deserialize restores a saved state of exactly one byte).
 func TestBicepScannerCParityReproducers(t *testing.T) {
-	sc := BicepExternalScanner{}
+	sc := bicepExternalScanner{}
 	multiline := bicepDefaultSymTable[bicepTokMultilineStringContent]
 	for _, tc := range []scannerGroup1Case{
 		{"no-break-space-is-not-space", "\xc2\xa0*:", 0, "10", "", false, 0, 0, 0, 1},

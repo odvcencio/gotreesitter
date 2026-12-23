@@ -66,12 +66,12 @@ var justExternalScannerSpec = ExternalScannerSpec{
 func registerJustScanner() {
 	RegisterExternalScannerSpec(justExternalScannerSpec)
 	// Follows tree-sitter-just 60df3d5b src/scanner.c.
-	scanmode.RegisterScanner(JustExternalScanner{}, (*justState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(JustExternalScanner)
+	scanmode.RegisterScanner(justExternalScanner{}, (*justState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(justExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(JustExternalScanner), right.(JustExternalScanner)
+		a, b := left.(justExternalScanner), right.(justExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -85,7 +85,7 @@ type justState struct {
 	pad               byte
 }
 
-// JustExternalScanner handles indent/dedent/newline/text for justfiles.
+// justExternalScanner handles indent/dedent/newline/text for justfiles.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -94,7 +94,7 @@ type justState struct {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type JustExternalScanner struct {
+type justExternalScanner struct {
 	symbols         [justTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -103,25 +103,25 @@ type JustExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers just's external symbols.
-func (JustExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := JustExternalScanner{symbols: justDefaultSymTable}
+func (justExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := justExternalScanner{symbols: justDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, justExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s JustExternalScanner) symbolTable() *[justTokenCount]gotreesitter.Symbol {
+func (s justExternalScanner) symbolTable() *[justTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([justTokenCount]gotreesitter.Symbol{}) {
 		return &justDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (JustExternalScanner) Create() any         { return &justState{} }
-func (JustExternalScanner) Destroy(payload any) {}
+func (justExternalScanner) Create() any         { return &justState{} }
+func (justExternalScanner) Destroy(payload any) {}
 
-func (JustExternalScanner) Serialize(payload any, buf []byte) int {
+func (justExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*justState)
 	// C/src/scanner.c:107-113: memcpy(buffer, payload, sizeof(Scanner)) (8 bytes).
 	if len(buf) < 8 {
@@ -142,7 +142,7 @@ func (JustExternalScanner) Serialize(payload any, buf []byte) int {
 	return 8
 }
 
-func (JustExternalScanner) Deserialize(payload any, buf []byte) {
+func (justExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*justState)
 	// C/src/scanner.c:117-127: length == 0 resets prev_indent and has_seen_eof
 	// (leaving advance_brace_count); non-empty copies sizeof(Scanner) == 8 bytes.
@@ -159,7 +159,7 @@ func (JustExternalScanner) Deserialize(payload any, buf []byte) {
 	s.pad = raw[7]
 }
 
-func (sc JustExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc justExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*justState)
 
 	validSymbols = validByToken(validSymbols, sc.externalToToken, justTokenCount)

@@ -78,12 +78,12 @@ var htmlExternalScannerSpec = ExternalScannerSpec{
 
 func registerHtmlScanner() {
 	RegisterExternalScannerSpec(htmlExternalScannerSpec)
-	scanmode.RegisterScanner(HTMLExternalScanner{}, (*htmlScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(HTMLExternalScanner)
+	scanmode.RegisterScanner(hTMLExternalScanner{}, (*htmlScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(hTMLExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(HTMLExternalScanner), right.(HTMLExternalScanner)
+		a, b := left.(hTMLExternalScanner), right.(hTMLExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -100,7 +100,7 @@ func (s *htmlScannerState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// HTMLExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-html.
+// hTMLExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-html.
 //
 // This is a Go port of the C external scanner from tree-sitter-html
 // (https://github.com/tree-sitter/tree-sitter-html).
@@ -112,7 +112,7 @@ func (s *htmlScannerState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type HTMLExternalScanner struct {
+type hTMLExternalScanner struct {
 	symbols         [htmlTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -121,49 +121,49 @@ type HTMLExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers html's external symbols.
-func (HTMLExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := HTMLExternalScanner{symbols: htmlDefaultSymTable}
+func (hTMLExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := hTMLExternalScanner{symbols: htmlDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, htmlExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (HTMLExternalScanner) Create() any         { return &htmlScannerState{} }
-func (HTMLExternalScanner) Destroy(payload any) {}
+func (hTMLExternalScanner) Create() any         { return &htmlScannerState{} }
+func (hTMLExternalScanner) Destroy(payload any) {}
 
-func (HTMLExternalScanner) Serialize(payload any, buf []byte) int {
+func (hTMLExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*htmlScannerState)
 	n, complete := htmlSerializeC(s.ctags, buf)
 	s.serializationIncomplete = !complete
 	return n
 }
 
-func (HTMLExternalScanner) Deserialize(payload any, buf []byte) {
+func (hTMLExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*htmlScannerState)
 	s.serializationIncomplete = false
 	s.ctags = htmlDeserializeC(s.ctags, buf)
 }
 
 // SupportsIncrementalReuse certifies HTML's scanner state for changed edits.
-func (HTMLExternalScanner) SupportsIncrementalReuse() bool { return true }
+func (hTMLExternalScanner) SupportsIncrementalReuse() bool { return true }
 
 // UsesExternalScannerCheckpoints selects exact tag-stack checkpoints. States
 // that do not fit the runtime buffer serialize to zero and fail closed.
-func (HTMLExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
+func (hTMLExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
 // PreservesStateOnScanFailure holds because tag-stack mutations occur only on
 // the successful implicit-end, self-closing, start-tag, and end-tag routes.
-func (HTMLExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (hTMLExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (s HTMLExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s hTMLExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	st := payload.(*htmlScannerState)
 
 	validSymbols = validByToken(validSymbols, s.externalToToken, htmlTokenCount)
 	return htmlScanC(st, lexer, validSymbols, s.symbolTable())
 }
 
-func (s HTMLExternalScanner) symbolTable() *[htmlTokenCount]gotreesitter.Symbol {
+func (s hTMLExternalScanner) symbolTable() *[htmlTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([htmlTokenCount]gotreesitter.Symbol{}) {
 		return &htmlDefaultSymTable
 	}

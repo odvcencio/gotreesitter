@@ -53,17 +53,17 @@ var gnExternalScannerSpec = ExternalScannerSpec{
 func registerGnScanner() {
 	RegisterExternalScannerSpec(gnExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(GnExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(GnExternalScanner)
+	scanmode.RegisterScanner(gnExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(gnExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(GnExternalScanner), right.(GnExternalScanner)
+		a, b := left.(gnExternalScanner), right.(gnExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// GnExternalScanner handles string content for GN (Generate Ninja) build files.
+// gnExternalScanner handles string content for GN (Generate Ninja) build files.
 // Scans content inside "..." strings, stopping at closing quote, escape
 // sequences, and ${...} interpolations.
 //
@@ -74,7 +74,7 @@ func registerGnScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type GnExternalScanner struct {
+type gnExternalScanner struct {
 	symbols         [gnTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -83,36 +83,36 @@ type GnExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers gn's external symbols.
-func (GnExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := GnExternalScanner{symbols: gnDefaultSymTable}
+func (gnExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := gnExternalScanner{symbols: gnDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, gnExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s GnExternalScanner) symbolTable() *[gnTokenCount]gotreesitter.Symbol {
+func (s gnExternalScanner) symbolTable() *[gnTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([gnTokenCount]gotreesitter.Symbol{}) {
 		return &gnDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (GnExternalScanner) Create() any                           { return nil }
-func (GnExternalScanner) Destroy(payload any)                   {}
-func (GnExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (GnExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (gnExternalScanner) Create() any                           { return nil }
+func (gnExternalScanner) Destroy(payload any)                   {}
+func (gnExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (gnExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (GnExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (GnExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (GnExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (gnExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (gnExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (gnExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 // Scan is a line-faithful port of the pinned upstream src/scanner.c
 // (tree-sitter-grammars/tree-sitter-gn @ bc06955b).
-func (sc GnExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc gnExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, gnTokenCount)
 	syms := sc.symbolTable()
 

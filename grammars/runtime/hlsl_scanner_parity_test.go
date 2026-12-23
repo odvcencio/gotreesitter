@@ -12,7 +12,7 @@ import (
 // HLSL raw string literals in C-faithful mode and verifies empty and
 // no-final-newline inputs terminate promptly.
 func TestHlslScannerParityReproducers(t *testing.T) {
-	sc := HlslExternalScanner{}
+	sc := hlslExternalScanner{}
 	delim := []bool{true, false}
 	content := []bool{false, true}
 	le := func(cs ...rune) []byte {

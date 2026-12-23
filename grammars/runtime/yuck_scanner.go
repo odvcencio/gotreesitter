@@ -53,17 +53,17 @@ var yuckExternalScannerSpec = ExternalScannerSpec{
 func registerYuckScanner() {
 	RegisterExternalScannerSpec(yuckExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(YuckExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(YuckExternalScanner)
+	scanmode.RegisterScanner(yuckExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(yuckExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(YuckExternalScanner), right.(YuckExternalScanner)
+		a, b := left.(yuckExternalScanner), right.(yuckExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// YuckExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-yuck.
+// yuckExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-yuck.
 // Handles unescaped string fragments for single-quote, double-quote, and backtick strings.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -73,7 +73,7 @@ func registerYuckScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type YuckExternalScanner struct {
+type yuckExternalScanner struct {
 	symbols         [yuckTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -82,34 +82,34 @@ type YuckExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers yuck's external symbols.
-func (YuckExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := YuckExternalScanner{symbols: yuckDefaultSymTable}
+func (yuckExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := yuckExternalScanner{symbols: yuckDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, yuckExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s YuckExternalScanner) symbolTable() *[yuckTokenCount]gotreesitter.Symbol {
+func (s yuckExternalScanner) symbolTable() *[yuckTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([yuckTokenCount]gotreesitter.Symbol{}) {
 		return &yuckDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (YuckExternalScanner) Create() any                           { return nil }
-func (YuckExternalScanner) Destroy(payload any)                   {}
-func (YuckExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (YuckExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (yuckExternalScanner) Create() any                           { return nil }
+func (yuckExternalScanner) Destroy(payload any)                   {}
+func (yuckExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (yuckExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (YuckExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (YuckExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (YuckExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (yuckExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (yuckExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (yuckExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc YuckExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc yuckExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, yuckTokenCount)
 	syms := sc.symbolTable()
 

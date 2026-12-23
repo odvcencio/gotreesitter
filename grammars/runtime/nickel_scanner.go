@@ -75,12 +75,12 @@ var nickelExternalScannerSpec = ExternalScannerSpec{
 func registerNickelScanner() {
 	RegisterExternalScannerSpec(nickelExternalScannerSpec)
 	// Checked against the patched pinned C scanner (cgo_harness scandiff, 600,000 calls).
-	scanmode.RegisterScanner(NickelExternalScanner{}, (*nickelState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(NickelExternalScanner)
+	scanmode.RegisterScanner(nickelExternalScanner{}, (*nickelState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(nickelExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(NickelExternalScanner), right.(NickelExternalScanner)
+		a, b := left.(nickelExternalScanner), right.(nickelExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -97,7 +97,7 @@ func (s *nickelState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// NickelExternalScanner handles Nickel's multi-line strings, interpolation, and comments.
+// nickelExternalScanner handles Nickel's multi-line strings, interpolation, and comments.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -106,7 +106,7 @@ func (s *nickelState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type NickelExternalScanner struct {
+type nickelExternalScanner struct {
 	symbols         [nickelTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -115,26 +115,26 @@ type NickelExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers nickel's external symbols.
-func (NickelExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := NickelExternalScanner{symbols: nickelDefaultSymTable}
+func (nickelExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := nickelExternalScanner{symbols: nickelDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, nickelExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s NickelExternalScanner) symbolTable() *[nickelTokenCount]gotreesitter.Symbol {
+func (s nickelExternalScanner) symbolTable() *[nickelTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([nickelTokenCount]gotreesitter.Symbol{}) {
 		return &nickelDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (NickelExternalScanner) Create() any         { return &nickelState{} }
-func (NickelExternalScanner) Destroy(payload any) {}
+func (nickelExternalScanner) Create() any         { return &nickelState{} }
+func (nickelExternalScanner) Destroy(payload any) {}
 
 // Serialize encodes expectedPercentCount as [len, elem0, ...] (C/src/scanner.c:73-93).
-func (NickelExternalScanner) Serialize(payload any, buf []byte) int {
+func (nickelExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*nickelState)
 	s.serializationIncomplete = false
 	if len(s.expectedPercentCount) >= len(buf) {
@@ -162,7 +162,7 @@ func (NickelExternalScanner) Serialize(payload any, buf []byte) int {
 
 // Deserialize restores expectedPercentCount safely without asserting on malformed
 // buffers (C/src/scanner.c:95-107).
-func (NickelExternalScanner) Deserialize(payload any, buf []byte) {
+func (nickelExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*nickelState)
 	s.serializationIncomplete = false
 	s.expectedPercentCount = s.expectedPercentCount[:0]
@@ -174,7 +174,7 @@ func (NickelExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc NickelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc nickelExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, nickelTokenCount)
 	syms := sc.symbolTable()
 

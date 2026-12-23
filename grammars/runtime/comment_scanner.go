@@ -61,17 +61,17 @@ var commentExternalScannerSpec = ExternalScannerSpec{
 func registerCommentScanner() {
 	RegisterExternalScannerSpec(commentExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(CommentExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(CommentExternalScanner)
+	scanmode.RegisterScanner(commentExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(commentExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(CommentExternalScanner), right.(CommentExternalScanner)
+		a, b := left.(commentExternalScanner), right.(commentExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// CommentExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-comment.
+// commentExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-comment.
 //
 // The comment grammar (tree-sitter-comment) parses structured comment text
 // such as "TODO: fix this" or "FIXME(user): description". The external
@@ -90,7 +90,7 @@ func registerCommentScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type CommentExternalScanner struct {
+type commentExternalScanner struct {
 	symbols         [commentTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -99,29 +99,29 @@ type CommentExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers comment's external symbols.
-func (CommentExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := CommentExternalScanner{symbols: commentDefaultSymTable}
+func (commentExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := commentExternalScanner{symbols: commentDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, commentExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s CommentExternalScanner) symbolTable() *[commentTokenCount]gotreesitter.Symbol {
+func (s commentExternalScanner) symbolTable() *[commentTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([commentTokenCount]gotreesitter.Symbol{}) {
 		return &commentDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (CommentExternalScanner) Create() any                           { return nil }
-func (CommentExternalScanner) Destroy(payload any)                   {}
-func (CommentExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (CommentExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (CommentExternalScanner) SupportsIncrementalReuse() bool        { return true }
-func (CommentExternalScanner) ExternalScannerIsStateless() bool      { return true }
+func (commentExternalScanner) Create() any                           { return nil }
+func (commentExternalScanner) Destroy(payload any)                   {}
+func (commentExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (commentExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (commentExternalScanner) SupportsIncrementalReuse() bool        { return true }
+func (commentExternalScanner) ExternalScannerIsStateless() bool      { return true }
 
-func (s CommentExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s commentExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, commentTokenCount)
 	syms := s.symbolTable()
 

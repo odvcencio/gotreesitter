@@ -46,7 +46,7 @@ func TestSQLScannerCParityReproducers(t *testing.T) {
 		{name: "tag-letters-c", src: "$aB$", valid: tag, state: &sqlScannerState{}, found: true, sym: sqlTokDollarTagStart, endByte: 4, wantState: "\x01$aB$"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			sc := SqlExternalScanner{}
+			sc := sqlExternalScanner{}
 			state := *c.state
 			valid := make([]bool, sqlTokDollarTagEnd+1)
 			for i := range valid {
@@ -78,7 +78,7 @@ func TestSQLScannerCParityReproducers(t *testing.T) {
 
 // :40-41 Deserialize reads the started byte and then the whole rest as the tag.
 func TestSQLScannerCParityDeserialize(t *testing.T) {
-	sc := SqlExternalScanner{}
+	sc := sqlExternalScanner{}
 	for _, c := range []struct {
 		state   string
 		started bool

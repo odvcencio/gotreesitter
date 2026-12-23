@@ -5,37 +5,18 @@ package cgoharness
 import (
 	"fmt"
 	"os"
-	"reflect"
 	"testing"
 
 	"github.com/odvcencio/gotreesitter/grammars"
-	gr "github.com/odvcencio/gotreesitter/grammars/runtime"
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
-	"github.com/odvcencio/gotreesitter/internal/scanmode"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
-
-// Lua's scanner is not yet admitted by the core. This opt-in is only for this
-// C differential; it does not certify the scanner or enable any public route.
-func init() {
-	if os.Getenv("CCORE_FIELD_LUA_UNCHECKED_SCANNER") == "1" {
-		s := gr.LuaExternalScanner{}
-		// A test-only snapshot, as in ccore_unchecked_scanners_test.go: the value
-		// is used as it is and its type name is the key.
-		scanmode.RegisterScanner(s, s.Create(), func(v any) (any, []byte, bool) {
-			return v, []byte(reflect.TypeOf(v).String()), true
-		})
-	}
-}
 
 func TestCcoreFieldLookupPathsAgainstC(t *testing.T) {
 	var name, source string
 	switch os.Getenv("CCORE_FIELD_GRAMMAR") {
 	case "lua":
-		if os.Getenv("CCORE_FIELD_LUA_UNCHECKED_SCANNER") != "1" {
-			t.Skip("Lua requires the diagnostic scanner opt-in")
-		}
 		name = "lua"
 		source = "local M = {}\nlocal function f(a) return a + 1 end\n"
 	case "", "json":

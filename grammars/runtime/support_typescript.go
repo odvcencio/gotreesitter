@@ -11,6 +11,6 @@ func RegisterTypescriptSupport() {
 	typescriptRuntimeOnce.Do(func() {
 		registerTypescriptScanner()
 		registerTypescriptScanMode()
-		RegisterExternalScanner("typescript", TypeScriptExternalScanner{})
+		RegisterExternalScanner("typescript", typeScriptExternalScanner{})
 	})
 }

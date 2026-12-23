@@ -12,7 +12,7 @@ import (
 // - non-ASCII Unicode space (e.g. U+00A0) is not C-locale iswspace
 // - :34 returns false on NUL/EOF without closing quote
 func TestSquirrelScannerCParityReproducers(t *testing.T) {
-	sc := SquirrelExternalScanner{}
+	sc := squirrelExternalScanner{}
 	sym := squirrelDefaultSymTable[squirrelTokVerbatimString]
 	cases := []scannerGroup1Case{
 		{"empty-input", "", 0, "1", "", false, 0, 0, 0, 1},

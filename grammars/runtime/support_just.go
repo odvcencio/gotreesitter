@@ -10,6 +10,6 @@ var justRuntimeOnce sync.Once
 func RegisterJustSupport() {
 	justRuntimeOnce.Do(func() {
 		registerJustScanner()
-		RegisterExternalScanner("just", JustExternalScanner{})
+		RegisterExternalScanner("just", justExternalScanner{})
 	})
 }

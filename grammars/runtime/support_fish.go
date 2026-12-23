@@ -10,6 +10,6 @@ var fishRuntimeOnce sync.Once
 func RegisterFishSupport() {
 	fishRuntimeOnce.Do(func() {
 		registerFishScanner()
-		RegisterExternalScanner("fish", FishExternalScanner{})
+		RegisterExternalScanner("fish", fishExternalScanner{})
 	})
 }

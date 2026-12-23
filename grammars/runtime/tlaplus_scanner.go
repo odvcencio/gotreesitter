@@ -108,12 +108,12 @@ var tlaExternalScannerSpec = ExternalScannerSpec{
 func registerTlaplusScanner() {
 	RegisterExternalScannerSpec(tlaExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff).
-	scanmode.RegisterScanner(TlaplusExternalScanner{}, (*tlaNestedScanner)(nil), func(v any) (any, []byte, bool) {
-		s := v.(TlaplusExternalScanner)
+	scanmode.RegisterScanner(tlaplusExternalScanner{}, (*tlaNestedScanner)(nil), func(v any) (any, []byte, bool) {
+		s := v.(tlaplusExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(TlaplusExternalScanner), right.(TlaplusExternalScanner)
+		a, b := left.(tlaplusExternalScanner), right.(tlaplusExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -369,7 +369,7 @@ func tlaParseProofStepID(rawLevel []byte) tlaProofStepID {
 
 type tlaScanner struct {
 	// syms maps external token indexes to the symbols bound to the loaded
-	// Language; set by TlaplusExternalScanner.Scan on every call, never
+	// Language; set by tlaplusExternalScanner.Scan on every call, never
 	// serialized.
 	syms                 *[tlaTokenCount]gotreesitter.Symbol
 	jlists               []tlaJunctList
@@ -2075,10 +2075,10 @@ func (ns *tlaNestedScanner) scan(
 }
 
 // ---------------------------------------------------------------------------
-// TlaplusExternalScanner — implements gotreesitter.ExternalScanner
+// tlaplusExternalScanner — implements gotreesitter.ExternalScanner
 // ---------------------------------------------------------------------------
 
-// TlaplusExternalScanner handles junction lists, proofs, extramodular text,
+// tlaplusExternalScanner handles junction lists, proofs, extramodular text,
 // fairness operators, and PlusCal context nesting for the TLA+ grammar.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -2088,7 +2088,7 @@ func (ns *tlaNestedScanner) scan(
 // list order, and a scanner that still emitted a stale hardcoded ID would
 // silently produce the wrong (but still structurally valid) node type
 // instead of failing loudly.
-type TlaplusExternalScanner struct {
+type tlaplusExternalScanner struct {
 	symbols         [tlaTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -2097,28 +2097,28 @@ type TlaplusExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers tlaplus's external symbols.
-func (TlaplusExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := TlaplusExternalScanner{symbols: tlaDefaultSymTable}
+func (tlaplusExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := tlaplusExternalScanner{symbols: tlaDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, tlaExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s TlaplusExternalScanner) symbolTable() *[tlaTokenCount]gotreesitter.Symbol {
+func (s tlaplusExternalScanner) symbolTable() *[tlaTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([tlaTokenCount]gotreesitter.Symbol{}) {
 		return &tlaDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (TlaplusExternalScanner) Create() any {
+func (tlaplusExternalScanner) Create() any {
 	return newTlaNestedScanner()
 }
 
-func (TlaplusExternalScanner) Destroy(payload any) {}
+func (tlaplusExternalScanner) Destroy(payload any) {}
 
-func (TlaplusExternalScanner) Serialize(payload any, buf []byte) int {
+func (tlaplusExternalScanner) Serialize(payload any, buf []byte) int {
 	ns := payload.(*tlaNestedScanner)
 	ns.serializationIncomplete = false
 	data := ns.serialize()
@@ -2130,13 +2130,13 @@ func (TlaplusExternalScanner) Serialize(payload any, buf []byte) int {
 	return len(data)
 }
 
-func (TlaplusExternalScanner) Deserialize(payload any, buf []byte) {
+func (tlaplusExternalScanner) Deserialize(payload any, buf []byte) {
 	ns := payload.(*tlaNestedScanner)
 	ns.serializationIncomplete = false
 	ns.deserialize(buf)
 }
 
-func (sc TlaplusExternalScanner) Scan(
+func (sc tlaplusExternalScanner) Scan(
 	payload any,
 	lexer *gotreesitter.ExternalLexer,
 	validSymbols []bool,

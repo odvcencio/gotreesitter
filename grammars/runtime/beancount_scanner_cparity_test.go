@@ -11,7 +11,7 @@ import (
 // uses iswspace in the C locale (C/src/scanner.c:359), which is
 // ASCII-only: a U+00A0 after "*" does not make a section header.
 func TestBeancountScannerCParityNonASCIISpace(t *testing.T) {
-	sc := BeancountExternalScanner{}
+	sc := beancountExternalScanner{}
 	valid := make([]bool, beancountTokenCount)
 	valid[beancountTokStars] = true
 

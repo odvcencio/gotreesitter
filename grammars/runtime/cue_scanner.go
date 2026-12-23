@@ -68,17 +68,17 @@ var cueExternalScannerSpec = ExternalScannerSpec{
 func registerCueScanner() {
 	RegisterExternalScannerSpec(cueExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(CueExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(CueExternalScanner)
+	scanmode.RegisterScanner(cueExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(cueExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(CueExternalScanner), right.(CueExternalScanner)
+		a, b := left.(cueExternalScanner), right.(cueExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// CueExternalScanner handles string content scanning for CUE's various
+// cueExternalScanner handles string content scanning for CUE's various
 // string types: multi-line, raw, and multi-line raw strings/bytes.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -88,7 +88,7 @@ func registerCueScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type CueExternalScanner struct {
+type cueExternalScanner struct {
 	symbols         [cueTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -97,34 +97,34 @@ type CueExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers cue's external symbols.
-func (CueExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := CueExternalScanner{symbols: cueDefaultSymTable}
+func (cueExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := cueExternalScanner{symbols: cueDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, cueExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s CueExternalScanner) symbolTable() *[cueTokenCount]gotreesitter.Symbol {
+func (s cueExternalScanner) symbolTable() *[cueTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([cueTokenCount]gotreesitter.Symbol{}) {
 		return &cueDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (CueExternalScanner) Create() any                           { return nil }
-func (CueExternalScanner) Destroy(payload any)                   {}
-func (CueExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (CueExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (cueExternalScanner) Create() any                           { return nil }
+func (cueExternalScanner) Destroy(payload any)                   {}
+func (cueExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (cueExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (CueExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (CueExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (CueExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (cueExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (cueExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (cueExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (s CueExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s cueExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, cueTokenCount)
 	syms := s.symbolTable()
 

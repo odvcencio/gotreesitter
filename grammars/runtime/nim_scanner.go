@@ -121,12 +121,12 @@ var nimExternalScannerSpec = ExternalScannerSpec{
 func registerNimScanner() {
 	RegisterExternalScannerSpec(nimExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(NimExternalScanner{}, (*nimState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(NimExternalScanner)
+	scanmode.RegisterScanner(nimExternalScanner{}, (*nimState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(nimExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(NimExternalScanner), right.(NimExternalScanner)
+		a, b := left.(nimExternalScanner), right.(nimExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -873,7 +873,7 @@ func nimLexMain(ctx *nimContext) bool {
 }
 
 // ---------------------------------------------------------------------------
-// NimExternalScanner implements gotreesitter.ExternalScanner
+// nimExternalScanner implements gotreesitter.ExternalScanner
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -883,7 +883,7 @@ func nimLexMain(ctx *nimContext) bool {
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
 // ---------------------------------------------------------------------------
-type NimExternalScanner struct {
+type nimExternalScanner struct {
 	symbols         [nimTokLen]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -892,28 +892,28 @@ type NimExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers nim's external symbols.
-func (NimExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := NimExternalScanner{symbols: nimDefaultSymTable}
+func (nimExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := nimExternalScanner{symbols: nimDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, nimExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s NimExternalScanner) symbolTable() *[nimTokLen]gotreesitter.Symbol {
+func (s nimExternalScanner) symbolTable() *[nimTokLen]gotreesitter.Symbol {
 	if s.symbols == ([nimTokLen]gotreesitter.Symbol{}) {
 		return &nimDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (NimExternalScanner) Create() any {
+func (nimExternalScanner) Create() any {
 	return &nimState{}
 }
 
-func (NimExternalScanner) Destroy(payload any) {}
+func (nimExternalScanner) Destroy(payload any) {}
 
-func (NimExternalScanner) Serialize(payload any, buf []byte) int {
+func (nimExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*nimState)
 	s.serializationIncomplete = false
 	n := len(s.layoutStack)
@@ -928,7 +928,7 @@ func (NimExternalScanner) Serialize(payload any, buf []byte) int {
 	return n
 }
 
-func (NimExternalScanner) Deserialize(payload any, buf []byte) {
+func (nimExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*nimState)
 	s.serializationIncomplete = false
 	s.layoutStack = s.layoutStack[:0]
@@ -938,7 +938,7 @@ func (NimExternalScanner) Deserialize(payload any, buf []byte) {
 	s.layoutStack = append(s.layoutStack, buf...)
 }
 
-func (sc NimExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc nimExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 
 	s := payload.(*nimState)
 

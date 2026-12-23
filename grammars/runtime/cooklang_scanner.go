@@ -54,17 +54,17 @@ var cooklangExternalScannerSpec = ExternalScannerSpec{
 func registerCooklangScanner() {
 	RegisterExternalScannerSpec(cooklangExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(CooklangExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(CooklangExternalScanner)
+	scanmode.RegisterScanner(cooklangExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(cooklangExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(CooklangExternalScanner), right.(CooklangExternalScanner)
+		a, b := left.(cooklangExternalScanner), right.(cooklangExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// CooklangExternalScanner handles newline detection for Cooklang recipe files.
+// cooklangExternalScanner handles newline detection for Cooklang recipe files.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -73,7 +73,7 @@ func registerCooklangScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type CooklangExternalScanner struct {
+type cooklangExternalScanner struct {
 	symbols         [cooklangTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -82,27 +82,27 @@ type CooklangExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers cooklang's external symbols.
-func (CooklangExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := CooklangExternalScanner{symbols: cooklangDefaultSymTable}
+func (cooklangExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := cooklangExternalScanner{symbols: cooklangDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, cooklangExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s CooklangExternalScanner) symbolTable() *[cooklangTokenCount]gotreesitter.Symbol {
+func (s cooklangExternalScanner) symbolTable() *[cooklangTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([cooklangTokenCount]gotreesitter.Symbol{}) {
 		return &cooklangDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (CooklangExternalScanner) Create() any                           { return nil }
-func (CooklangExternalScanner) Destroy(payload any)                   {}
-func (CooklangExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (CooklangExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (cooklangExternalScanner) Create() any                           { return nil }
+func (cooklangExternalScanner) Destroy(payload any)                   {}
+func (cooklangExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (cooklangExternalScanner) Deserialize(payload any, buf []byte)   {}
 
-func (s CooklangExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s cooklangExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, cooklangTokenCount)
 	syms := s.symbolTable()
 

@@ -171,12 +171,12 @@ func registerFsharpScanner() {
 	RegisterExternalScannerSpec(fsExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls,
 	// seeds 1 and 2 and hostile=off): zero differences, zero crashes.
-	scanmode.RegisterScanner(FsharpExternalScanner{}, (*fsState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(FsharpExternalScanner)
+	scanmode.RegisterScanner(fsharpExternalScanner{}, (*fsState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(fsharpExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(FsharpExternalScanner), right.(FsharpExternalScanner)
+		a, b := left.(fsharpExternalScanner), right.(fsharpExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -198,7 +198,7 @@ func (s *fsState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
 
-// FsharpExternalScanner handles indent/dedent, keywords, preprocessor
+// fsharpExternalScanner handles indent/dedent, keywords, preprocessor
 // directives, quotations, interpolated strings, and comments for F#.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -208,7 +208,7 @@ func (s *fsState) CheckpointIncomplete() bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type FsharpExternalScanner struct {
+type fsharpExternalScanner struct {
 	symbols         [fsTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -217,15 +217,15 @@ type FsharpExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers fsharp's external symbols.
-func (FsharpExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := FsharpExternalScanner{symbols: fsDefaultSymTable}
+func (fsharpExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := fsharpExternalScanner{symbols: fsDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, fsExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s FsharpExternalScanner) symbolTable() *[fsTokenCount]gotreesitter.Symbol {
+func (s fsharpExternalScanner) symbolTable() *[fsTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([fsTokenCount]gotreesitter.Symbol{}) {
 		return &fsDefaultSymTable
 	}
@@ -233,24 +233,24 @@ func (s FsharpExternalScanner) symbolTable() *[fsTokenCount]gotreesitter.Symbol 
 }
 
 // Create is C's create (scanner.h:1184-1191).
-func (FsharpExternalScanner) Create() any {
+func (fsharpExternalScanner) Create() any {
 	s := &fsState{}
 	fsDeserialize(s, nil)
 	return s
 }
 
 // Destroy is C's destroy (scanner.h:1193-1198); the garbage collector frees the arrays.
-func (FsharpExternalScanner) Destroy(payload any) {}
+func (fsharpExternalScanner) Destroy(payload any) {}
 
-func (FsharpExternalScanner) Serialize(payload any, buf []byte) int {
+func (fsharpExternalScanner) Serialize(payload any, buf []byte) int {
 	return fsSerialize(payload.(*fsState), buf)
 }
 
-func (FsharpExternalScanner) Deserialize(payload any, buf []byte) {
+func (fsharpExternalScanner) Deserialize(payload any, buf []byte) {
 	fsDeserialize(payload.(*fsState), buf)
 }
 
-func (sc FsharpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc fsharpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	valid := [fsTokenCount]bool(validByToken(validSymbols, sc.externalToToken, fsTokenCount))
 	return fsScan(payload.(*fsState), lexer, &valid, sc.symbolTable())
 }

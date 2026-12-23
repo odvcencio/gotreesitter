@@ -55,18 +55,18 @@ var liquidExternalScannerSpec = ExternalScannerSpec{
 func registerLiquidScanner() {
 	RegisterExternalScannerSpec(liquidExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(LiquidExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(LiquidExternalScanner)
+	scanmode.RegisterScanner(liquidExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(liquidExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(LiquidExternalScanner), right.(LiquidExternalScanner)
+		a, b := left.(liquidExternalScanner), right.(liquidExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// LiquidExternalScanner handles comment content, raw blocks, and front matter for Liquid templates.
-type LiquidExternalScanner struct {
+// liquidExternalScanner handles comment content, raw blocks, and front matter for Liquid templates.
+type liquidExternalScanner struct {
 	symbols         [liquidTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -75,27 +75,27 @@ type LiquidExternalScanner struct {
 // loaded Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers liquid's external symbols.
-func (LiquidExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := LiquidExternalScanner{symbols: liquidDefaultSymTable}
+func (liquidExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := liquidExternalScanner{symbols: liquidDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, liquidExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (LiquidExternalScanner) Create() any                           { return nil }
-func (LiquidExternalScanner) Destroy(payload any)                   {}
-func (LiquidExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (LiquidExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (liquidExternalScanner) Create() any                           { return nil }
+func (liquidExternalScanner) Destroy(payload any)                   {}
+func (liquidExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (liquidExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (LiquidExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (LiquidExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (LiquidExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (liquidExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (liquidExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (liquidExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (s LiquidExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s liquidExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, liquidTokenCount)
 	symbols := s.symbolTable()
 
@@ -149,7 +149,7 @@ func (s LiquidExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 	return false
 }
 
-func (s LiquidExternalScanner) symbolTable() *[liquidTokenCount]gotreesitter.Symbol {
+func (s liquidExternalScanner) symbolTable() *[liquidTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([liquidTokenCount]gotreesitter.Symbol{}) {
 		return &liquidDefaultSymTable
 	}

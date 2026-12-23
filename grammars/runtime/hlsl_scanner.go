@@ -60,17 +60,17 @@ func registerHlslScanner() {
 	// on safe-state runs: the pinned C scanner asserts on non-multiple-of-4 lengths
 	// and overflows past its 16-character delimiter on forged saved states
 	// (C/src/scanner.c:135-143).
-	scanmode.RegisterScanner(HlslExternalScanner{}, (*hlslState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(HlslExternalScanner)
+	scanmode.RegisterScanner(hlslExternalScanner{}, (*hlslState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(hlslExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(HlslExternalScanner), right.(HlslExternalScanner)
+		a, b := left.(hlslExternalScanner), right.(hlslExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// HlslExternalScanner handles C++ R"delim(...)delim" raw string literals for
+// hlslExternalScanner handles C++ R"delim(...)delim" raw string literals for
 // HLSL. It reuses the shared rawstring_scanner.go helper (also used by cpp,
 // arduino, and cuda), passing this instance's bound symbols in as concrete
 // gotreesitter.Symbol arguments; the shared helper itself never hardcodes an
@@ -83,7 +83,7 @@ func registerHlslScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type HlslExternalScanner struct {
+type hlslExternalScanner struct {
 	symbols         [hlslTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -92,15 +92,15 @@ type HlslExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers hlsl's external symbols.
-func (HlslExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := HlslExternalScanner{symbols: hlslDefaultSymTable}
+func (hlslExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := hlslExternalScanner{symbols: hlslDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, hlslExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s HlslExternalScanner) symbolTable() *[hlslTokenCount]gotreesitter.Symbol {
+func (s hlslExternalScanner) symbolTable() *[hlslTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([hlslTokenCount]gotreesitter.Symbol{}) {
 		return &hlslDefaultSymTable
 	}
@@ -112,16 +112,16 @@ type hlslState struct {
 	rawStringState
 }
 
-func (HlslExternalScanner) Create() any         { return &hlslState{} }
-func (HlslExternalScanner) Destroy(payload any) {}
-func (HlslExternalScanner) Serialize(payload any, buf []byte) int {
+func (hlslExternalScanner) Create() any         { return &hlslState{} }
+func (hlslExternalScanner) Destroy(payload any) {}
+func (hlslExternalScanner) Serialize(payload any, buf []byte) int {
 	return rawStringSerializePinnedC(&payload.(*hlslState).rawStringState, buf)
 }
-func (HlslExternalScanner) Deserialize(payload any, buf []byte) {
+func (hlslExternalScanner) Deserialize(payload any, buf []byte) {
 	rawStringDeserializePinnedC(&payload.(*hlslState).rawStringState, buf)
 }
 
-func (s HlslExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s hlslExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, hlslTokenCount)
 	syms := s.symbolTable()
 	return rawStringScanPinnedC(&payload.(*hlslState).rawStringState, lexer, validSymbols,

@@ -10,6 +10,6 @@ var moveRuntimeOnce sync.Once
 func RegisterMoveSupport() {
 	moveRuntimeOnce.Do(func() {
 		registerMoveScanner()
-		RegisterExternalScanner("move", MoveExternalScanner{})
+		RegisterExternalScanner("move", moveExternalScanner{})
 	})
 }

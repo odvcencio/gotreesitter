@@ -10,6 +10,6 @@ var elixirRuntimeOnce sync.Once
 func RegisterElixirSupport() {
 	elixirRuntimeOnce.Do(func() {
 		registerElixirScanner()
-		RegisterExternalScanner("elixir", ElixirExternalScanner{})
+		RegisterExternalScanner("elixir", elixirExternalScanner{})
 	})
 }

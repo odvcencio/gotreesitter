@@ -25,7 +25,7 @@ func TestCobolShortPrefixScanner(t *testing.T) {
 			lexer := newPortParityLexer([]byte(tc.source), 0, 0, 0)
 			var valid [cobolTokenCount]bool
 			valid[cobolTokLinePrefixComment] = true
-			if !(CobolExternalScanner{}).Scan(nil, lexer, valid[:]) {
+			if !(cobolExternalScanner{}).Scan(nil, lexer, valid[:]) {
 				t.Fatal("scanner declined the prefix")
 			}
 			token, ok := portParityLexerToken(lexer)

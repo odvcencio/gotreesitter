@@ -69,17 +69,17 @@ var nixExternalScannerSpec = ExternalScannerSpec{
 func registerNixScanner() {
 	RegisterExternalScannerSpec(nixExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(NixExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(NixExternalScanner)
+	scanmode.RegisterScanner(nixExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(nixExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(NixExternalScanner), right.(NixExternalScanner)
+		a, b := left.(nixExternalScanner), right.(nixExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// NixExternalScanner handles string fragments, path literals, and dollar
+// nixExternalScanner handles string fragments, path literals, and dollar
 // escapes for the Nix expression language.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -89,7 +89,7 @@ func registerNixScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type NixExternalScanner struct {
+type nixExternalScanner struct {
 	symbols         [nixTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -98,33 +98,33 @@ type NixExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers nix's external symbols.
-func (NixExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := NixExternalScanner{symbols: nixDefaultSymTable}
+func (nixExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := nixExternalScanner{symbols: nixDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, nixExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s NixExternalScanner) symbolTable() *[nixTokenCount]gotreesitter.Symbol {
+func (s nixExternalScanner) symbolTable() *[nixTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([nixTokenCount]gotreesitter.Symbol{}) {
 		return &nixDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (NixExternalScanner) Create() any                           { return nil }
-func (NixExternalScanner) Destroy(payload any)                   {}
-func (NixExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (NixExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (nixExternalScanner) Create() any                           { return nil }
+func (nixExternalScanner) Destroy(payload any)                   {}
+func (nixExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (nixExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // String and path modes come exclusively from validSymbols; no mode or
 // delimiter survives a Scan call. Failed scans therefore preserve empty state.
-func (NixExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (NixExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (NixExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (nixExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (nixExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (nixExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (s NixExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s nixExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, nixTokenCount)
 	syms := s.symbolTable()
 

@@ -20,7 +20,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 	}{
 		{
 			name:    "agda",
-			scanner: AgdaExternalScanner{},
+			scanner: agdaExternalScanner{},
 			normal: func(p any) {
 				s := p.(*agdaState)
 				s.indents = []uint16{0, 2, 4}
@@ -34,7 +34,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "bash",
-			scanner: BashExternalScanner{},
+			scanner: bashExternalScanner{},
 			normal: func(p any) {
 				s := p.(*bshState)
 				s.heredocs = []bshHeredoc{{delimiter: []byte("EOF")}}
@@ -47,7 +47,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "caddy",
-			scanner: CaddyExternalScanner{},
+			scanner: caddyExternalScanner{},
 			normal: func(p any) {
 				s := p.(*caddyScannerState)
 				s.indents = []uint16{0, 2, 4}
@@ -60,7 +60,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "elm",
-			scanner: ElmExternalScanner{},
+			scanner: elmExternalScanner{},
 			normal: func(p any) {
 				s := p.(*elmState)
 				s.indents = []uint8{0, 2, 4}
@@ -74,7 +74,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "firrtl",
-			scanner: FirrtlExternalScanner{},
+			scanner: firrtlExternalScanner{},
 			normal: func(p any) {
 				s := p.(*firrtlState)
 				s.indents = []uint16{0, 2, 4}
@@ -87,7 +87,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "fsharp",
-			scanner: FsharpExternalScanner{},
+			scanner: fsharpExternalScanner{},
 			normal: func(p any) {
 				s := p.(*fsState)
 				s.indents = []uint16{0, 2}
@@ -101,7 +101,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "hack",
-			scanner: HackExternalScanner{},
+			scanner: hackExternalScanner{},
 			normal: func(p any) {
 				s := p.(*hackState)
 				s.delimiter = []byte("END")
@@ -114,7 +114,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "hcl",
-			scanner: HclExternalScanner{},
+			scanner: hclExternalScanner{},
 			normal: func(p any) {
 				s := p.(*hclState)
 				s.contextStack = []hclContext{{ctxType: 1, heredocIdentifier: "EOF"}}
@@ -127,7 +127,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "ocaml",
-			scanner: OcamlExternalScanner{},
+			scanner: ocamlExternalScanner{},
 			normal: func(p any) {
 				s := p.(*ocamlScannerState)
 				s.inString = true
@@ -143,7 +143,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "org",
-			scanner: OrgExternalScanner{},
+			scanner: orgExternalScanner{},
 			normal: func(p any) {
 				s := p.(*orgState)
 				s.indents = []int16{-1, 2}
@@ -158,7 +158,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "php",
-			scanner: PhpExternalScanner{},
+			scanner: phpExternalScanner{},
 			normal: func(p any) {
 				s := p.(*phpState)
 				s.heredocs = []phpHeredoc{{word: []rune("EOF")}}
@@ -171,7 +171,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "pug",
-			scanner: PugExternalScanner{},
+			scanner: pugExternalScanner{},
 			normal: func(p any) {
 				s := p.(*pugState)
 				s.indents = []uint16{0, 2, 4}
@@ -184,7 +184,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "r",
-			scanner: RExternalScanner{},
+			scanner: rExternalScanner{},
 			normal: func(p any) {
 				s := p.(*rScannerState)
 				s.stack = []byte{1, 2}
@@ -197,7 +197,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "ruby",
-			scanner: RubyExternalScanner{},
+			scanner: rubyExternalScanner{},
 			normal: func(p any) {
 				s := p.(*rbyScannerState)
 				s.openHeredocs = []rbyHeredoc{{word: []byte("EOF")}}
@@ -210,7 +210,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "sql",
-			scanner: SqlExternalScanner{},
+			scanner: sqlExternalScanner{},
 			normal: func(p any) {
 				s := p.(*sqlScannerState)
 				s.started = true
@@ -225,7 +225,7 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 		},
 		{
 			name:    "xml",
-			scanner: XMLExternalScanner{},
+			scanner: xMLExternalScanner{},
 			normal: func(p any) {
 				s := p.(*xmlScannerState)
 				s.tags = [][]byte{[]byte("root"), []byte("child")}

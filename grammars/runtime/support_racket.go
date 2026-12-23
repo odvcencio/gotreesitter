@@ -10,6 +10,6 @@ var racketRuntimeOnce sync.Once
 func RegisterRacketSupport() {
 	racketRuntimeOnce.Do(func() {
 		registerRacketScanner()
-		RegisterExternalScanner("racket", RacketExternalScanner{})
+		RegisterExternalScanner("racket", racketExternalScanner{})
 	})
 }

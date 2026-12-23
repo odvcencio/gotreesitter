@@ -17,9 +17,6 @@ func TestFieldAnswersAgainstC(t *testing.T) {
 	var name, source string
 	switch os.Getenv("CCORE_FIELD_GRAMMAR") {
 	case "lua":
-		if os.Getenv("CCORE_FIELD_LUA_UNCHECKED_SCANNER") != "1" {
-			t.Skip("Lua requires the diagnostic scanner opt-in")
-		}
 		name = "lua"
 		source = "local M = {}\nlocal function f(a) return a + 1 end\n"
 	case "", "json":

@@ -5,7 +5,7 @@ package grammarruntime
 import "testing"
 
 func TestNickelScannerCParityReproducers(t *testing.T) {
-	sc := NickelExternalScanner{}
+	sc := nickelExternalScanner{}
 
 	t.Run("empty-stack-never-panics-or-underflows", func(t *testing.T) {
 		payload := sc.Create()

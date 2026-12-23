@@ -19,6 +19,6 @@ var disassemblyRuntimeOnce sync.Once
 func RegisterDisassemblySupport() {
 	disassemblyRuntimeOnce.Do(func() {
 		registerDisassemblyScanner()
-		RegisterExternalScanner("disassembly", DisassemblyExternalScanner{})
+		RegisterExternalScanner("disassembly", disassemblyExternalScanner{})
 	})
 }

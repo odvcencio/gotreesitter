@@ -67,17 +67,17 @@ var fishExternalScannerSpec = ExternalScannerSpec{
 func registerFishScanner() {
 	RegisterExternalScannerSpec(fishExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(FishExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(FishExternalScanner)
+	scanmode.RegisterScanner(fishExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(fishExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(FishExternalScanner), right.(FishExternalScanner)
+		a, b := left.(fishExternalScanner), right.(fishExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// FishExternalScanner handles concatenation detection and begin-brace
+// fishExternalScanner handles concatenation detection and begin-brace
 // disambiguation for the Fish shell.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -87,7 +87,7 @@ func registerFishScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type FishExternalScanner struct {
+type fishExternalScanner struct {
 	symbols         [fishTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -96,34 +96,34 @@ type FishExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers fish's external symbols.
-func (FishExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := FishExternalScanner{symbols: fishDefaultSymTable}
+func (fishExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := fishExternalScanner{symbols: fishDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, fishExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s FishExternalScanner) symbolTable() *[fishTokenCount]gotreesitter.Symbol {
+func (s fishExternalScanner) symbolTable() *[fishTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([fishTokenCount]gotreesitter.Symbol{}) {
 		return &fishDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (FishExternalScanner) Create() any                           { return nil }
-func (FishExternalScanner) Destroy(payload any)                   {}
-func (FishExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (FishExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (fishExternalScanner) Create() any                           { return nil }
+func (fishExternalScanner) Destroy(payload any)                   {}
+func (fishExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (fishExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (FishExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (FishExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (FishExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (fishExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (fishExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (fishExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc FishExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc fishExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, fishTokenCount)
 	syms := sc.symbolTable()
 

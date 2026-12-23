@@ -60,17 +60,17 @@ var foamExternalScannerSpec = ExternalScannerSpec{
 func registerFoamScanner() {
 	RegisterExternalScannerSpec(foamExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(FoamExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(FoamExternalScanner)
+	scanmode.RegisterScanner(foamExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(foamExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(FoamExternalScanner), right.(FoamExternalScanner)
+		a, b := left.(foamExternalScanner), right.(foamExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// FoamExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-foam.
+// foamExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-foam.
 //
 // This is a Go port of the C external scanner from tree-sitter-foam
 // (https://github.com/FoamScience/tree-sitter-foam). The scanner handles:
@@ -85,7 +85,7 @@ func registerFoamScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type FoamExternalScanner struct {
+type foamExternalScanner struct {
 	symbols         [foamTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -94,31 +94,31 @@ type FoamExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers foam's external symbols.
-func (FoamExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := FoamExternalScanner{symbols: foamDefaultSymTable}
+func (foamExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := foamExternalScanner{symbols: foamDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, foamExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s FoamExternalScanner) symbolTable() *[foamTokenCount]gotreesitter.Symbol {
+func (s foamExternalScanner) symbolTable() *[foamTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([foamTokenCount]gotreesitter.Symbol{}) {
 		return &foamDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (FoamExternalScanner) Create() any                           { return nil }
-func (FoamExternalScanner) Destroy(payload any)                   {}
-func (FoamExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (FoamExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (FoamExternalScanner) SupportsIncrementalReuse() bool        { return true }
-func (FoamExternalScanner) ExternalScannerIsStateless() bool      { return true }
-func (FoamExternalScanner) PreservesStateOnScanFailure() bool     { return true }
+func (foamExternalScanner) Create() any                           { return nil }
+func (foamExternalScanner) Destroy(payload any)                   {}
+func (foamExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (foamExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (foamExternalScanner) SupportsIncrementalReuse() bool        { return true }
+func (foamExternalScanner) ExternalScannerIsStateless() bool      { return true }
+func (foamExternalScanner) PreservesStateOnScanFailure() bool     { return true }
 
 // Scan ports tree_sitter_foam_external_scanner_scan (C/src/scanner.c:64-125).
-func (sc FoamExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc foamExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, foamTokenCount)
 	syms := sc.symbolTable()
 

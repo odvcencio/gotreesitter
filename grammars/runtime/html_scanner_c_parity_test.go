@@ -24,7 +24,7 @@ func htmlSymOf(tok int) gotreesitter.Symbol { return htmlDefaultSymTable[tok] }
 // (scanner.c:276-287) returns true without setting a result symbol when the stack is empty; the
 // C lexer starts a scan with result_symbol 0, the external START_TAG_NAME.
 func TestHTMLSelfClosingWithNoOpenTagReturnsStartTagNameLikeC(t *testing.T) {
-	sc := HTMLExternalScanner{}
+	sc := hTMLExternalScanner{}
 	valid := htmlValid(htmlTokSelfClosingTag)
 	portWantScan(t, "empty stack", portScanAt(sc, sc.Create(), "T/>", 1, valid), true, htmlSymOf(htmlTokStartTagName), 3)
 }
@@ -33,7 +33,7 @@ func TestHTMLSelfClosingWithNoOpenTagReturnsStartTagNameLikeC(t *testing.T) {
 // (written, held) then one byte per tag with the tag.h enum (AREA 0 ... WBR 22, END_OF_VOID_TAGS
 // 23, A 24, ...). <audio> is a known tag in C (AUDIO).
 func TestHTMLTagTableAndStateFollowC(t *testing.T) {
-	sc := HTMLExternalScanner{}
+	sc := hTMLExternalScanner{}
 	valid := htmlValid(htmlTokStartTagName)
 	st := sc.Create()
 	portScan(sc, st, "audio", valid)
@@ -51,7 +51,7 @@ func TestHTMLTagTableAndStateFollowC(t *testing.T) {
 // TestHTMLParagraphContentModelFollowsC: tag_can_contain for P (tag.h:356-362) forbids exactly the
 // 26 listed tags. A <p> followed by <ul> stays open in C.
 func TestHTMLParagraphContentModelFollowsC(t *testing.T) {
-	sc := HTMLExternalScanner{}
+	sc := hTMLExternalScanner{}
 	st := sc.Create().(*htmlScannerState)
 	portScan(sc, st, "p", htmlValid(htmlTokStartTagName))
 	if got := portScan(sc, st, "<ul>", htmlValid(htmlTokImplicitEndTag)); got.ok {
@@ -62,7 +62,7 @@ func TestHTMLParagraphContentModelFollowsC(t *testing.T) {
 // TestHTMLWhiteSpaceIsTheCLocale: iswspace (scanner.c:294) is ASCII-only in the C locale;
 // vertical tab and form feed are white space, U+0085 is not.
 func TestHTMLWhiteSpaceIsTheCLocale(t *testing.T) {
-	sc := HTMLExternalScanner{}
+	sc := hTMLExternalScanner{}
 	valid := htmlValid(htmlTokStartTagName)
 	portWantScan(t, "vertical tab", portScan(sc, sc.Create(), "\vdiv", valid), true, htmlSymOf(htmlTokStartTagName), 4)
 	if got := portScan(sc, sc.Create(), "\u0085div", valid); got.ok {
@@ -73,7 +73,7 @@ func TestHTMLWhiteSpaceIsTheCLocale(t *testing.T) {
 // TestHTMLSerializeLimitIs1024LikeC: a custom tag that would take the state to 1024 bytes ends
 // the list (scanner.c:43-45, :51-53), with the written count in the first two bytes.
 func TestHTMLSerializeLimitIs1024LikeC(t *testing.T) {
-	sc := HTMLExternalScanner{}
+	sc := hTMLExternalScanner{}
 	st := sc.Create().(*htmlScannerState)
 	for i := 0; i < 5; i++ {
 		st.ctags = append(st.ctags, htmlCTag{typ: htmlCCustom, name: make([]byte, 255)})

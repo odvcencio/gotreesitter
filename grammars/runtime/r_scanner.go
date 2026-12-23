@@ -16,7 +16,7 @@ import (
 // long as the externals list itself does not reorder; concrete numeric
 // gotreesitter.Symbol IDs are NOT stable (they shift whenever the grammar's
 // total symbol count changes), so this scanner never hardcodes them -- see
-// the symbols field on RExternalScanner below.
+// the symbols field on rExternalScanner below.
 //
 // r-lib/tree-sitter-r@58a22794466c split `_raw_string_literal` into three
 // externals (`_raw_string_open`, `_raw_string_content`, `_raw_string_close`),
@@ -104,12 +104,12 @@ var rExternalScannerSpec = ExternalScannerSpec{
 func registerRScanner() {
 	RegisterExternalScannerSpec(rExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(RExternalScanner{}, (*rScannerState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(RExternalScanner)
+	scanmode.RegisterScanner(rExternalScanner{}, (*rScannerState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(rExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(RExternalScanner), right.(RExternalScanner)
+		a, b := left.(rExternalScanner), right.(rExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -179,7 +179,7 @@ func (s *rScannerState) pop(expected byte) bool {
 	return actual == expected
 }
 
-// RExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-r.
+// rExternalScanner implements gotreesitter.ExternalScanner for tree-sitter-r.
 //
 // This is a Go port of the C external scanner from tree-sitter-r
 // (https://github.com/r-lib/tree-sitter-r). The scanner handles:
@@ -201,29 +201,29 @@ func (s *rScannerState) pop(expected byte) bool {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type RExternalScanner struct {
+type rExternalScanner struct {
 	symbols         [rTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
 
 // ExternalScannerForLanguage binds this scanner's token indices to lang's
 // concrete external symbol IDs, positionally, via rExternalScannerSpec.
-func (RExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := RExternalScanner{symbols: rDefaultSymTable}
+func (rExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := rExternalScanner{symbols: rDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, rExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (RExternalScanner) Create() any {
+func (rExternalScanner) Create() any {
 	return &rScannerState{}
 }
 
-func (RExternalScanner) Destroy(payload any) {}
+func (rExternalScanner) Destroy(payload any) {}
 
 // Serialize follows the raw string and scope layout at C/src/scanner.c:100-114, 241-254.
-func (RExternalScanner) Serialize(payload any, buf []byte) int {
+func (rExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*rScannerState)
 	s.serializationIncomplete = false
 	needed := 3 + 4 + len(s.stack)
@@ -250,7 +250,7 @@ func (RExternalScanner) Serialize(payload any, buf []byte) int {
 // tree_sitter_r_external_scanner_deserialize()'s length == 0 case. A buffer
 // too short to hold the header is treated the same way, matching upstream's
 // fail-safe payload_reset() on a failed payload_deserialize().
-func (RExternalScanner) Deserialize(payload any, buf []byte) {
+func (rExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*rScannerState)
 	s.serializationIncomplete = false
 	s.closingBracket = 0
@@ -273,13 +273,13 @@ func (RExternalScanner) Deserialize(payload any, buf []byte) {
 	s.stack = append(s.stack, buf[7:7+int(count)]...)
 }
 
-func (s RExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s rExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*rScannerState)
 	validSymbols = validByToken(validSymbols, s.externalToToken, rTokenCount)
 	return rScan(state, lexer, validSymbols, s.symbolTable())
 }
 
-func (s RExternalScanner) symbolTable() *[rTokenCount]gotreesitter.Symbol {
+func (s rExternalScanner) symbolTable() *[rTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([rTokenCount]gotreesitter.Symbol{}) {
 		return &rDefaultSymTable
 	}

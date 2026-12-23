@@ -100,17 +100,17 @@ var juliaExternalScannerSpec = ExternalScannerSpec{
 func registerJuliaScanner() {
 	RegisterExternalScannerSpec(juliaExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(JuliaExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(JuliaExternalScanner)
+	scanmode.RegisterScanner(juliaExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(juliaExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(JuliaExternalScanner), right.(JuliaExternalScanner)
+		a, b := left.(juliaExternalScanner), right.(juliaExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// JuliaExternalScanner handles block comments, immediate tokens, and
+// juliaExternalScanner handles block comments, immediate tokens, and
 // string/command content for Julia.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -120,7 +120,7 @@ func registerJuliaScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type JuliaExternalScanner struct {
+type juliaExternalScanner struct {
 	symbols         [juliaTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -129,35 +129,35 @@ type JuliaExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers julia's external symbols.
-func (JuliaExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := JuliaExternalScanner{symbols: juliaDefaultSymTable}
+func (juliaExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := juliaExternalScanner{symbols: juliaDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, juliaExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s JuliaExternalScanner) symbolTable() *[juliaTokenCount]gotreesitter.Symbol {
+func (s juliaExternalScanner) symbolTable() *[juliaTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([juliaTokenCount]gotreesitter.Symbol{}) {
 		return &juliaDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (JuliaExternalScanner) Create() any                           { return nil }
-func (JuliaExternalScanner) Destroy(payload any)                   {}
-func (JuliaExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (JuliaExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (juliaExternalScanner) Create() any                           { return nil }
+func (juliaExternalScanner) Destroy(payload any)                   {}
+func (juliaExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (juliaExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (JuliaExternalScanner) SupportsIncrementalReuse() bool   { return true }
-func (JuliaExternalScanner) ExternalScannerIsStateless() bool { return true }
+func (juliaExternalScanner) SupportsIncrementalReuse() bool   { return true }
+func (juliaExternalScanner) ExternalScannerIsStateless() bool { return true }
 
-func (JuliaExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (juliaExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (s JuliaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (s juliaExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, juliaTokenCount)
 	syms := s.symbolTable()
 

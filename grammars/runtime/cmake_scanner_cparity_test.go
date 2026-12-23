@@ -16,7 +16,7 @@ func cmakeMask(idx ...int) []bool {
 }
 
 func TestCmakeScannerWhitespaceBeforeLineComment(t *testing.T) {
-	sc := CmakeExternalScanner{}
+	sc := cmakeExternalScanner{}
 	for _, tc := range []struct {
 		name  string
 		src   string
@@ -42,7 +42,7 @@ func TestCmakeScannerWhitespaceBeforeLineComment(t *testing.T) {
 // Reproducers from the pinned C scanner (uyha/tree-sitter-cmake c42f2fe0,
 // src/scanner.c). The expected results follow the C code.
 func TestCmakeScannerCParityReproducers(t *testing.T) {
-	sc := CmakeExternalScanner{}
+	sc := cmakeExternalScanner{}
 
 	t.Run("state-is-eight-bytes", func(t *testing.T) {
 		// scanner.c:16-21, 116-120: STATE_SIZE is sizeof(unsigned) + sizeof(enum).

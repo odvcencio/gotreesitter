@@ -56,17 +56,17 @@ var ronExternalScannerSpec = ExternalScannerSpec{
 func registerRonScanner() {
 	RegisterExternalScannerSpec(ronExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(RonExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(RonExternalScanner)
+	scanmode.RegisterScanner(ronExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(ronExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(RonExternalScanner), right.(RonExternalScanner)
+		a, b := left.(ronExternalScanner), right.(ronExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// RonExternalScanner handles string content, raw strings, floats,
+// ronExternalScanner handles string content, raw strings, floats,
 // and nestable block comments for RON (Rusty Object Notation).
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -76,7 +76,7 @@ func registerRonScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type RonExternalScanner struct {
+type ronExternalScanner struct {
 	symbols         [ronTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -85,29 +85,29 @@ type RonExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers ron's external symbols.
-func (RonExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := RonExternalScanner{symbols: ronDefaultSymTable}
+func (ronExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := ronExternalScanner{symbols: ronDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, ronExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s RonExternalScanner) symbolTable() *[ronTokenCount]gotreesitter.Symbol {
+func (s ronExternalScanner) symbolTable() *[ronTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([ronTokenCount]gotreesitter.Symbol{}) {
 		return &ronDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (RonExternalScanner) Create() any                           { return nil }
-func (RonExternalScanner) Destroy(payload any)                   {}
-func (RonExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (RonExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (RonExternalScanner) SupportsIncrementalReuse() bool        { return true }
-func (RonExternalScanner) ExternalScannerIsStateless() bool      { return true }
+func (ronExternalScanner) Create() any                           { return nil }
+func (ronExternalScanner) Destroy(payload any)                   {}
+func (ronExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (ronExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (ronExternalScanner) SupportsIncrementalReuse() bool        { return true }
+func (ronExternalScanner) ExternalScannerIsStateless() bool      { return true }
 
-func (sc RonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc ronExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, ronTokenCount)
 	syms := sc.symbolTable()
 

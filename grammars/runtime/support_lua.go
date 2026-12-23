@@ -10,6 +10,6 @@ var luaRuntimeOnce sync.Once
 func RegisterLuaSupport() {
 	luaRuntimeOnce.Do(func() {
 		registerLuaScanner()
-		RegisterExternalScanner("lua", LuaExternalScanner{})
+		RegisterExternalScanner("lua", luaExternalScanner{})
 	})
 }

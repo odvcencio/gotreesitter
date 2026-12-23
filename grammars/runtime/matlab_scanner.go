@@ -104,12 +104,12 @@ var matExternalScannerSpec = ExternalScannerSpec{
 func registerMatlabScanner() {
 	RegisterExternalScannerSpec(matExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff).
-	scanmode.RegisterScanner(MatlabExternalScanner{}, (*matlabState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(MatlabExternalScanner)
+	scanmode.RegisterScanner(matlabExternalScanner{}, (*matlabState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(matlabExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(MatlabExternalScanner), right.(MatlabExternalScanner)
+		a, b := left.(matlabExternalScanner), right.(matlabExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -129,7 +129,7 @@ type matlabState struct {
 	generateEntryDelimiter bool
 }
 
-// MatlabExternalScanner handles the external scanning for the MATLAB grammar.
+// matlabExternalScanner handles the external scanning for the MATLAB grammar.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -138,7 +138,7 @@ type matlabState struct {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type MatlabExternalScanner struct {
+type matlabExternalScanner struct {
 	symbols         [matTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -147,28 +147,28 @@ type MatlabExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers matlab's external symbols.
-func (MatlabExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := MatlabExternalScanner{symbols: matDefaultSymTable}
+func (matlabExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := matlabExternalScanner{symbols: matDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, matExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s MatlabExternalScanner) symbolTable() *[matTokenCount]gotreesitter.Symbol {
+func (s matlabExternalScanner) symbolTable() *[matTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([matTokenCount]gotreesitter.Symbol{}) {
 		return &matDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (MatlabExternalScanner) Create() any {
+func (matlabExternalScanner) Create() any {
 	return &matlabState{}
 }
 
-func (MatlabExternalScanner) Destroy(payload any) {}
+func (matlabExternalScanner) Destroy(payload any) {}
 
-func (MatlabExternalScanner) Serialize(payload any, buf []byte) int {
+func (matlabExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*matlabState)
 	if len(buf) < 5 {
 		return 0
@@ -187,7 +187,7 @@ func (MatlabExternalScanner) Serialize(payload any, buf []byte) int {
 	return 5
 }
 
-func (MatlabExternalScanner) Deserialize(payload any, buf []byte) {
+func (matlabExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*matlabState)
 	// C/src/scanner.c:192-205: any length other than 5 leaves the state as it was.
 	if len(buf) == 5 {
@@ -199,7 +199,7 @@ func (MatlabExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
-func (sc MatlabExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc matlabExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*matlabState)
 
 	syms := sc.symbolTable()

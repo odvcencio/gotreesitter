@@ -22,10 +22,10 @@ func TestLiquidExternalScannerBindsExternalSymbolsPositionally(t *testing.T) {
 		"front_matter",
 	)
 
-	bound := LiquidExternalScanner{}.ExternalScannerForLanguage(lang)
-	scanner, ok := bound.(LiquidExternalScanner)
+	bound := liquidExternalScanner{}.ExternalScannerForLanguage(lang)
+	scanner, ok := bound.(liquidExternalScanner)
 	if !ok {
-		t.Fatalf("LiquidExternalScanner binding type = %T, want LiquidExternalScanner", bound)
+		t.Fatalf("liquidExternalScanner binding type = %T, want liquidExternalScanner", bound)
 	}
 	if got := scanner.externalToToken; got != nil {
 		t.Fatalf("liquid externalToToken = %v, want nil (every external is the token of the same index)", got)
@@ -58,10 +58,10 @@ func TestLiquidExternalScannerBindsShippedBlob(t *testing.T) {
 		t.Fatalf("liquid.ExternalSymbols = %v, want %v (update the scanner's default fallback table if this legitimately changed)", got, want)
 	}
 
-	bound := LiquidExternalScanner{}.ExternalScannerForLanguage(lang)
-	scanner, ok := bound.(LiquidExternalScanner)
+	bound := liquidExternalScanner{}.ExternalScannerForLanguage(lang)
+	scanner, ok := bound.(liquidExternalScanner)
 	if !ok {
-		t.Fatalf("LiquidExternalScanner binding type = %T, want LiquidExternalScanner", bound)
+		t.Fatalf("liquidExternalScanner binding type = %T, want liquidExternalScanner", bound)
 	}
 	wantSymbols := [liquidTokenCount]gotreesitter.Symbol{98, 99, 100, 101, 102, 103}
 	if scanner.symbols != wantSymbols {
@@ -70,7 +70,7 @@ func TestLiquidExternalScannerBindsShippedBlob(t *testing.T) {
 }
 
 func TestLiquidExternalScannerZeroValueKeepsDefaultSymbols(t *testing.T) {
-	scanner := LiquidExternalScanner{}
+	scanner := liquidExternalScanner{}
 	symbols := scanner.symbolTable()
 	if *symbols != liquidDefaultSymTable {
 		t.Fatalf("zero-value symbols = %v, want %v", *symbols, liquidDefaultSymTable)

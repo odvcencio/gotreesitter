@@ -6,7 +6,7 @@ import "testing"
 
 // Reproductions of the pinned C scanner, scanner.c:30-35, 137-195, 219-231.
 func TestOdinScannerCParityReproducers(t *testing.T) {
-	sc := OdinExternalScanner{}
+	sc := odinExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		{"damaged-lookahead", "\x00\xc2\xa0", 1, "0100110", "\x68\x2d\x4c\x0e\x86", false, 0, 0, 0, 2},
 		{"mask-lookahead", "\x0a\xc2\xa0", 1, "0000001", "", false, 0, 0, 0, 2},
@@ -23,5 +23,5 @@ func TestOdinScannerCParityReproducers(t *testing.T) {
 
 // scanner.c:180-204 truncates the lookahead to char before strcmp.
 func TestOdinScannerCParityTruncatedNextWord(t *testing.T) {
-	checkScannerGroup1(t, OdinExternalScanner{}, scannerGroup1Case{"truncated-next-word", "\n\u017b ", 0, "1000010", "", false, 0, 0, 0, 4})
+	checkScannerGroup1(t, odinExternalScanner{}, scannerGroup1Case{"truncated-next-word", "\n\u017b ", 0, "1000010", "", false, 0, 0, 0, 4})
 }

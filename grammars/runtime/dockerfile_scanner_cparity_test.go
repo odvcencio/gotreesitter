@@ -9,7 +9,7 @@ import (
 
 // Pinned C scanner src/scanner.c:112-295.
 func TestDockerfileScannerCParityReproducers(t *testing.T) {
-	sc := DockerfileExternalScanner{}
+	sc := dockerfileExternalScanner{}
 	for _, c := range []struct {
 		tc    scannerGroup1Case
 		state string
@@ -53,7 +53,7 @@ func TestDockerfileScannerCParityReproducers(t *testing.T) {
 // 169, 234): a character whose low byte is zero ends it. The port stores the
 // same bytes, so a saved state gives back what the scanner held.
 func TestDockerfileScannerCParityDelimiterEndsAtZeroByte(t *testing.T) {
-	sc := DockerfileExternalScanner{}
+	sc := dockerfileExternalScanner{}
 	marker := []bool{true, false, false, false, false}
 	for _, c := range []struct {
 		name, src, state string

@@ -6,7 +6,7 @@ import "testing"
 
 // Reproducers and character-class behavior from the pinned C scanner, src/scanner.c:20-24.
 func TestTablegenScannerCParityReproducers(t *testing.T) {
-	sc := TablegenExternalScanner{}
+	sc := tablegenExternalScanner{}
 	for _, tc := range []scannerGroup1Case{
 		{"ordinary-lookahead", "\x74\xc2\xa0", 1, "1", "", false, 0, 0, 0, 2},
 	} {

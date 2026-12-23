@@ -79,12 +79,12 @@ var vueExternalScannerSpec = ExternalScannerSpec{
 
 func registerVueScanner() {
 	RegisterExternalScannerSpec(vueExternalScannerSpec)
-	scanmode.RegisterScanner(VueExternalScanner{}, (*vueState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(VueExternalScanner)
+	scanmode.RegisterScanner(vueExternalScanner{}, (*vueState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(vueExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(VueExternalScanner), right.(VueExternalScanner)
+		a, b := left.(vueExternalScanner), right.(vueExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -96,7 +96,7 @@ type vueState struct {
 
 func (s *vueState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 
-// VueExternalScanner handles HTML tag tracking plus Vue-specific text fragments and interpolation.
+// vueExternalScanner handles HTML tag tracking plus Vue-specific text fragments and interpolation.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -105,7 +105,7 @@ func (s *vueState) CheckpointIncomplete() bool { return !s.checkpointComplete }
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type VueExternalScanner struct {
+type vueExternalScanner struct {
 	symbols         [vueTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -114,48 +114,48 @@ type VueExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers vue's external symbols.
-func (VueExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := VueExternalScanner{symbols: vueDefaultSymTable}
+func (vueExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := vueExternalScanner{symbols: vueDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, vueExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s VueExternalScanner) symbolTable() *[vueTokenCount]gotreesitter.Symbol {
+func (s vueExternalScanner) symbolTable() *[vueTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([vueTokenCount]gotreesitter.Symbol{}) {
 		return &vueDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (VueExternalScanner) Create() any         { return &vueState{} }
-func (VueExternalScanner) Destroy(payload any) {}
+func (vueExternalScanner) Create() any         { return &vueState{} }
+func (vueExternalScanner) Destroy(payload any) {}
 
-func (VueExternalScanner) Serialize(payload any, buf []byte) int {
+func (vueExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*vueState)
 	n, complete := htmlSerializeC(s.ctags, buf)
 	s.checkpointComplete = complete
 	return n
 }
 
-func (VueExternalScanner) Deserialize(payload any, buf []byte) {
+func (vueExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*vueState)
 	s.ctags = htmlDeserializeC(s.ctags, buf)
 }
 
 // SupportsIncrementalReuse certifies the scanner's state for changed edits: the saved state is
 // the exact tag stack (scanner.c serialize), and a scan changes it only on success.
-func (VueExternalScanner) SupportsIncrementalReuse() bool { return true }
+func (vueExternalScanner) SupportsIncrementalReuse() bool { return true }
 
 // UsesExternalScannerCheckpoints selects exact tag-stack checkpoints.
-func (VueExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
+func (vueExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
 // PreservesStateOnScanFailure holds because the tag stack changes only on the successful
 // implicit-end, self-closing, start-tag and end-tag routes.
-func (VueExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (vueExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc VueExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc vueExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, vueTokenCount)
 	s := payload.(*vueState)
 	return vueScanC(&s.ctags, lexer, validSymbols, sc.symbolTable())

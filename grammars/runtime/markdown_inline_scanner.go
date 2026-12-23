@@ -96,12 +96,12 @@ var mdiExternalScannerSpec = ExternalScannerSpec{
 func registerMarkdownInlineScanner() {
 	RegisterExternalScannerSpec(mdiExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(MarkdownInlineExternalScanner{}, (*mdiState)(nil), func(v any) (any, []byte, bool) {
-		s := v.(MarkdownInlineExternalScanner)
+	scanmode.RegisterScanner(markdownInlineExternalScanner{}, (*mdiState)(nil), func(v any) (any, []byte, bool) {
+		s := v.(markdownInlineExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(MarkdownInlineExternalScanner), right.(MarkdownInlineExternalScanner)
+		a, b := left.(markdownInlineExternalScanner), right.(markdownInlineExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
@@ -119,7 +119,7 @@ type mdiState struct {
 	numEmphasisDelimitersLeft uint8
 }
 
-// MarkdownInlineExternalScanner handles external scanning for the markdown_inline grammar.
+// markdownInlineExternalScanner handles external scanning for the markdown_inline grammar.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
 // in the Language this instance was bound to (see ExternalScannerForLanguage).
@@ -128,7 +128,7 @@ type mdiState struct {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type MarkdownInlineExternalScanner struct {
+type markdownInlineExternalScanner struct {
 	symbols         [mdiTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -137,28 +137,28 @@ type MarkdownInlineExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers markdown_inline's external symbols.
-func (MarkdownInlineExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := MarkdownInlineExternalScanner{symbols: mdiDefaultSymTable}
+func (markdownInlineExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := markdownInlineExternalScanner{symbols: mdiDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, mdiExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s MarkdownInlineExternalScanner) symbolTable() *[mdiTokenCount]gotreesitter.Symbol {
+func (s markdownInlineExternalScanner) symbolTable() *[mdiTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([mdiTokenCount]gotreesitter.Symbol{}) {
 		return &mdiDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (MarkdownInlineExternalScanner) Create() any {
+func (markdownInlineExternalScanner) Create() any {
 	return &mdiState{}
 }
 
-func (MarkdownInlineExternalScanner) Destroy(payload any) {}
+func (markdownInlineExternalScanner) Destroy(payload any) {}
 
-func (MarkdownInlineExternalScanner) Serialize(payload any, buf []byte) int {
+func (markdownInlineExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*mdiState)
 	if len(buf) < 4 {
 		return 0
@@ -170,7 +170,7 @@ func (MarkdownInlineExternalScanner) Serialize(payload any, buf []byte) int {
 	return 4
 }
 
-func (MarkdownInlineExternalScanner) Deserialize(payload any, buf []byte) {
+func (markdownInlineExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*mdiState)
 	s.state = 0
 	s.codeSpanDelimiterLength = 0
@@ -184,7 +184,7 @@ func (MarkdownInlineExternalScanner) Deserialize(payload any, buf []byte) {
 	s.latexSpanDelimiterLength, s.numEmphasisDelimitersLeft = state[2], state[3]
 }
 
-func (sc MarkdownInlineExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc markdownInlineExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*mdiState)
 
 	syms := sc.symbolTable()

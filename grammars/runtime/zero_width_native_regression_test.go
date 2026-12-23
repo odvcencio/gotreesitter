@@ -31,7 +31,7 @@ func TestHaskellFreshScannerStartsHeaderlessLayout(t *testing.T) {
 	validSymbols := make([]bool, len(hsDefaultSymTable))
 	validSymbols[hsSTART] = true
 	validSymbols[hsUPDATE] = true
-	sc := HaskellExternalScanner{}
+	sc := haskellExternalScanner{}
 	payload := sc.Create()
 	defer sc.Destroy(payload)
 
@@ -66,7 +66,7 @@ func TestHaskellUpdateControlTokenIsZeroWidth(t *testing.T) {
 	lexer := scanner.NewHostLexer[*gotreesitter.ExternalLexer](source, 0, 0, 0)
 	validSymbols := make([]bool, len(hsDefaultSymTable))
 	validSymbols[hsUPDATE] = true
-	sc := HaskellExternalScanner{}
+	sc := haskellExternalScanner{}
 	payload := sc.Create()
 	defer sc.Destroy(payload)
 

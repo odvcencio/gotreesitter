@@ -11,7 +11,7 @@ import (
 // the pinned commit (src/scanner.c:363-413): flag byte, delimiter count,
 // delimiters, then ONE byte per indent (the low byte), unlike Python's two.
 func TestStarlarkStateBytesMatchPinnedC(t *testing.T) {
-	scanner := StarlarkExternalScanner{}
+	scanner := starlarkExternalScanner{}
 	state := &pythonScannerState{
 		Indents:                  []uint16{0, 4, 8},
 		Delimiters:               []pyDelimiter{pyDelimDoubleQuote | pyDelimFormat},
@@ -34,7 +34,7 @@ func TestStarlarkStateBytesMatchPinnedC(t *testing.T) {
 // indents [0,4], input "\x00x" and only DEDENT valid, C returns false (a NUL is
 // not the end of the input).
 func TestStarlarkNulIsNotTheEndLikeC(t *testing.T) {
-	scanner := StarlarkExternalScanner{}
+	scanner := starlarkExternalScanner{}
 	valid := make([]bool, slTokenCount)
 	valid[slTokDedent] = true
 	st := scanner.Create().(*pythonScannerState)

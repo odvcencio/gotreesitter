@@ -10,6 +10,6 @@ var fsharpRuntimeOnce sync.Once
 func RegisterFsharpSupport() {
 	fsharpRuntimeOnce.Do(func() {
 		registerFsharpScanner()
-		RegisterExternalScanner("fsharp", FsharpExternalScanner{})
+		RegisterExternalScanner("fsharp", fsharpExternalScanner{})
 	})
 }

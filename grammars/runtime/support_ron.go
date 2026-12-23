@@ -10,6 +10,6 @@ var ronRuntimeOnce sync.Once
 func RegisterRonSupport() {
 	ronRuntimeOnce.Do(func() {
 		registerRonScanner()
-		RegisterExternalScanner("ron", RonExternalScanner{})
+		RegisterExternalScanner("ron", ronExternalScanner{})
 	})
 }

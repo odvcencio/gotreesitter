@@ -47,17 +47,17 @@ var racketExternalScannerSpec = ExternalScannerSpec{
 func registerRacketScanner() {
 	RegisterExternalScannerSpec(racketExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls); no saved state.
-	scanmode.RegisterScanner(RacketExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(RacketExternalScanner)
+	scanmode.RegisterScanner(racketExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(racketExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(RacketExternalScanner), right.(RacketExternalScanner)
+		a, b := left.(racketExternalScanner), right.(racketExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// RacketExternalScanner handles #<<DELIM here-strings for Racket.
+// racketExternalScanner handles #<<DELIM here-strings for Racket.
 // The scanner reads the terminator from the first line, then consumes
 // subsequent lines until it finds one with the same prefix under the pinned
 // C scanner's strcmp comparison.
@@ -69,7 +69,7 @@ func registerRacketScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type RacketExternalScanner struct {
+type racketExternalScanner struct {
 	symbols         [racketTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -78,34 +78,34 @@ type RacketExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers racket's external symbols.
-func (RacketExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := RacketExternalScanner{symbols: racketDefaultSymTable}
+func (racketExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := racketExternalScanner{symbols: racketDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, racketExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s RacketExternalScanner) symbolTable() *[racketTokenCount]gotreesitter.Symbol {
+func (s racketExternalScanner) symbolTable() *[racketTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([racketTokenCount]gotreesitter.Symbol{}) {
 		return &racketDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (RacketExternalScanner) Create() any                           { return nil }
-func (RacketExternalScanner) Destroy(payload any)                   {}
-func (RacketExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (RacketExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (racketExternalScanner) Create() any                           { return nil }
+func (racketExternalScanner) Destroy(payload any)                   {}
+func (racketExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (racketExternalScanner) Deserialize(payload any, buf []byte)   {}
 
 // The scanner carries no payload and derives every result from local
 // lookahead plus validSymbols, so every incremental boundary is quiescent and
 // failed scans cannot mutate persistent state.
-func (RacketExternalScanner) SupportsIncrementalReuse() bool    { return true }
-func (RacketExternalScanner) ExternalScannerIsStateless() bool  { return true }
-func (RacketExternalScanner) PreservesStateOnScanFailure() bool { return true }
+func (racketExternalScanner) SupportsIncrementalReuse() bool    { return true }
+func (racketExternalScanner) ExternalScannerIsStateless() bool  { return true }
+func (racketExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
-func (sc RacketExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc racketExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, racketTokenCount)
 	syms := sc.symbolTable()
 

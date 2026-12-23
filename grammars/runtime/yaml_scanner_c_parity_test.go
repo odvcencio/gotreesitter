@@ -5,7 +5,7 @@ package grammarruntime
 import "testing"
 
 func TestYAMLScannerDistinguishesMalformedUTF8FromReplacementRune(t *testing.T) {
-	scanner := YamlExternalScanner{}
+	scanner := yamlExternalScanner{}
 	valid := make([]bool, yTokCount)
 	valid[yTokRDqtStrCtn] = true
 	valid[yTokBRDqtStrCtn] = true

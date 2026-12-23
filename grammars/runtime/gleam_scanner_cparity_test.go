@@ -7,7 +7,7 @@ import "testing"
 // Reproduction of the pinned C scanner, scanner.c:30-43: the doc comment
 // branch tests lexer->eof, so a NUL byte inside a comment is content.
 func TestGleamScannerCParityReproducers(t *testing.T) {
-	sc := GleamExternalScanner{}
+	sc := gleamExternalScanner{}
 	doc := gleamDefaultSymTable[gleamTokDocCommentContent]
 	for _, tc := range []scannerGroup1Case{
 		{"doc-comment-nul-is-content", "a\x00b\nc", 0, "01", "", true, doc, 0, 4, 5},

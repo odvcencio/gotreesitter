@@ -12,7 +12,7 @@ import (
 // The port also took t and T, which the C scanner treats as the end of the
 // prefix, so T" is not a string start there.
 func TestStarlarkStringPrefixMatchesC(t *testing.T) {
-	scanner := StarlarkExternalScanner{}
+	scanner := starlarkExternalScanner{}
 	valid := make([]bool, slTokenCount)
 	valid[slTokStringStart] = true
 	sym := slDefaultSymTable[slTokStringStart]
@@ -40,7 +40,7 @@ func TestStarlarkStringPrefixMatchesC(t *testing.T) {
 // give an indent that is larger than the sentinel 0; a 16-bit counter wraps to 0
 // and the INDENT is refused.
 func TestStarlarkIndentWidthIs32BitLikeC(t *testing.T) {
-	scanner := StarlarkExternalScanner{}
+	scanner := starlarkExternalScanner{}
 	valid := make([]bool, slTokenCount)
 	valid[slTokIndent] = true
 	got := portScan(scanner, scanner.Create(), "\n"+strings.Repeat(" ", 65536)+"x", valid)

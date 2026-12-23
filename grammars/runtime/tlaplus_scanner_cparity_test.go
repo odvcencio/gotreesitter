@@ -13,7 +13,7 @@ import (
 // - :127,:468,:750,:767 uses C-locale iswdigit/iswalnum (ASCII only)
 // - :1888-1934 deserialize bounds-checks truncated/hostile inputs cleanly in Go
 func TestTlaplusScannerCParityReproducers(t *testing.T) {
-	sc := TlaplusExternalScanner{}
+	sc := tlaplusExternalScanner{}
 	trailingSym := tlaDefaultSymTable[tlaTokTrailingExtramodularText]
 	cases := []scannerGroup1Case{
 		{"empty-input", "", 0, "010000000000000000", "", false, 0, 0, 0, 1},

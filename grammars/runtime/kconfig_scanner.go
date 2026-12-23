@@ -54,17 +54,17 @@ var kconfigExternalScannerSpec = ExternalScannerSpec{
 func registerKconfigScanner() {
 	RegisterExternalScannerSpec(kconfigExternalScannerSpec)
 	// Checked against the pinned C scanner (cgo_harness scandiff, 200,000 calls).
-	scanmode.RegisterScanner(KconfigExternalScanner{}, nil, func(v any) (any, []byte, bool) {
-		s := v.(KconfigExternalScanner)
+	scanmode.RegisterScanner(kconfigExternalScanner{}, nil, func(v any) (any, []byte, bool) {
+		s := v.(kconfigExternalScanner)
 		s.externalToToken = append([]int(nil), s.externalToToken...)
 		return s, scannerKey(s.symbols[:], s.externalToToken), true
 	}, func(left, right any) bool {
-		a, b := left.(KconfigExternalScanner), right.(KconfigExternalScanner)
+		a, b := left.(kconfigExternalScanner), right.(kconfigExternalScanner)
 		return scannerConfigEqual(a.symbols[:], b.symbols[:], a.externalToToken, b.externalToToken)
 	})
 }
 
-// KconfigExternalScanner handles indented help text blocks in Linux Kconfig files.
+// kconfigExternalScanner handles indented help text blocks in Linux Kconfig files.
 // Help text continues as long as lines have consistent indentation.
 //
 // symbols holds the concrete gotreesitter.Symbol each external index maps to
@@ -74,7 +74,7 @@ func registerKconfigScanner() {
 // list order, and a scanner that still called SetResultSymbol with a stale
 // hardcoded ID would silently emit the wrong (but still structurally valid)
 // node type instead of failing loudly.
-type KconfigExternalScanner struct {
+type kconfigExternalScanner struct {
 	symbols         [kconfigTokenCount]gotreesitter.Symbol
 	externalToToken []int
 }
@@ -83,29 +83,29 @@ type KconfigExternalScanner struct {
 // Language's ExternalSymbols positionally. A hardcoded absolute
 // gotreesitter.Symbol constant here would emit the wrong token whenever a
 // grammar bump renumbers kconfig's external symbols.
-func (KconfigExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
-	s := KconfigExternalScanner{symbols: kconfigDefaultSymTable}
+func (kconfigExternalScanner) ExternalScannerForLanguage(lang *gotreesitter.Language) gotreesitter.ExternalScanner {
+	s := kconfigExternalScanner{symbols: kconfigDefaultSymTable}
 	s.externalToToken = bindExternalScannerSpec(lang, kconfigExternalScannerSpec, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
 	return s
 }
 
-func (s KconfigExternalScanner) symbolTable() *[kconfigTokenCount]gotreesitter.Symbol {
+func (s kconfigExternalScanner) symbolTable() *[kconfigTokenCount]gotreesitter.Symbol {
 	if s.symbols == ([kconfigTokenCount]gotreesitter.Symbol{}) {
 		return &kconfigDefaultSymTable
 	}
 	return &s.symbols
 }
 
-func (KconfigExternalScanner) Create() any                           { return nil }
-func (KconfigExternalScanner) Destroy(payload any)                   {}
-func (KconfigExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
-func (KconfigExternalScanner) Deserialize(payload any, buf []byte)   {}
-func (KconfigExternalScanner) SupportsIncrementalReuse() bool        { return true }
-func (KconfigExternalScanner) ExternalScannerIsStateless() bool      { return true }
+func (kconfigExternalScanner) Create() any                           { return nil }
+func (kconfigExternalScanner) Destroy(payload any)                   {}
+func (kconfigExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
+func (kconfigExternalScanner) Deserialize(payload any, buf []byte)   {}
+func (kconfigExternalScanner) SupportsIncrementalReuse() bool        { return true }
+func (kconfigExternalScanner) ExternalScannerIsStateless() bool      { return true }
 
-func (sc KconfigExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
+func (sc kconfigExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	syms := sc.symbolTable()
 
 	if !kconfigValid(validSymbols, kconfigTokText) {

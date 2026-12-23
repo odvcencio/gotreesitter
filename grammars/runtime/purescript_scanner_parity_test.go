@@ -36,12 +36,12 @@ func psWithTimeout(t *testing.T, f func()) {
 
 // TestPurescriptScannerIsRegisteredAndBindsThroughTheCore pins the scanmode registration.
 func TestPurescriptScannerIsRegisteredAndBindsThroughTheCore(t *testing.T) {
-	checkRegisteredScanner(t, "purescript", PurescriptExternalScanner{})
+	checkRegisteredScanner(t, "purescript", purescriptExternalScanner{})
 }
 
 func TestPurescriptParityEmptyAndNoFinalNewline(t *testing.T) {
 	psWithTimeout(t, func() {
-		sc := PurescriptExternalScanner{}
+		sc := purescriptExternalScanner{}
 
 		// Empty input at EOF emits EMPTY when valid (C/src/scanner.c:715-719).
 		st := sc.Create()
@@ -73,7 +73,7 @@ func TestPurescriptParityEmptyAndNoFinalNewline(t *testing.T) {
 }
 
 func TestPurescriptParityDeserializePreservesOnShortAndSkipsOddByte(t *testing.T) {
-	sc := PurescriptExternalScanner{}
+	sc := purescriptExternalScanner{}
 	payload := sc.Create()
 	st := payload.(*psScannerState)
 
@@ -105,7 +105,7 @@ func TestPurescriptParityDeserializePreservesOnShortAndSkipsOddByte(t *testing.T
 }
 
 func TestPurescriptParitySerializeOverflowSetsIncomplete(t *testing.T) {
-	sc := PurescriptExternalScanner{}
+	sc := purescriptExternalScanner{}
 	payload := sc.Create()
 	st := payload.(*psScannerState)
 
@@ -134,7 +134,7 @@ func TestPurescriptParityElseQuirkAndUnicodeSymbol(t *testing.T) {
 		// C/src/scanner.c:855 evaluates !token("else instance") && token("else")
 		// without rewinding: on "else x", token("else instance") consumes "else ",
 		// so the second token("else") sees "x" and returns false.
-		sc := PurescriptExternalScanner{}
+		sc := purescriptExternalScanner{}
 		st := sc.Create()
 		st.(*psScannerState).indents = []uint16{0}
 		portWantScan(t, "else x no-rewind", portScan(sc, st, "else x", psValidMask(psTokEnd)), false, 0, 0)

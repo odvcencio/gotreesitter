@@ -10,6 +10,6 @@ var squirrelRuntimeOnce sync.Once
 func RegisterSquirrelSupport() {
 	squirrelRuntimeOnce.Do(func() {
 		registerSquirrelScanner()
-		RegisterExternalScanner("squirrel", SquirrelExternalScanner{})
+		RegisterExternalScanner("squirrel", squirrelExternalScanner{})
 	})
 }

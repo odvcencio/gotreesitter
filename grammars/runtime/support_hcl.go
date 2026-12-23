@@ -11,6 +11,6 @@ func RegisterHclSupport() {
 	hclRuntimeOnce.Do(func() {
 		registerHclScannerSpec()
 		registerHclScanMode()
-		RegisterExternalScanner("hcl", HclExternalScanner{})
+		RegisterExternalScanner("hcl", hclExternalScanner{})
 	})
 }
