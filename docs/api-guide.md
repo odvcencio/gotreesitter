@@ -303,9 +303,14 @@ rw.Replace(funcNameNode, []byte("newName"))
 rw.InsertBefore(bodyNode, []byte("// added\n"))
 rw.Delete(unusedNode)
 
-newSrc, _ := rw.ApplyToTree(tree)
-newTree, _ := parser.ParseIncremental(newSrc, tree)
+newSrc, err := rw.ApplyToTree(tree)
+if err != nil {
+    return err // edits overlap, or a node was nil
+}
+newTree, err := parser.ParseIncremental(newSrc, tree)
 ```
+
+The edit methods accept the result of a lookup such as `ChildByFieldName` as it is. If the lookup found nothing, `Apply` and `ApplyToTree` return an error and change nothing.
 
 `Apply()` returns both the new source bytes and the `[]InputEdit` records. `ApplyToTree()` is a convenience method that calls `tree.Edit()` for each edit and returns source ready for `ParseIncremental`.
 

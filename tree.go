@@ -396,7 +396,8 @@ var (
 // Apply sorts edits, validates no overlaps, applies them, and returns the
 // new source bytes plus InputEdit records for incremental reparsing.
 // Returns an error if edits overlap, use reversed ranges, or extend beyond
-// the source.
+// the source, and if a node given for an edit was nil or belongs to a released
+// tree.
 func (r *Rewriter) Apply() (newSource []byte, edits []InputEdit, err error) {
 	r0, r1, r2 := (*engine.Rewriter)(unsafe.Pointer(r)).Apply()
 	return r0, sliceCast[engine.InputEdit, InputEdit](r1), wrapEngineError(r2)
