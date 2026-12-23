@@ -348,6 +348,11 @@ type jsonEdit struct {
 	NewEnd16 uint32 `json:"newEnd16"`
 }
 
+// analysisLists says which lists open and update fill in; the others stay empty.
+type analysisLists struct {
+	highlights, tags bool
+}
+
 // jsonAnalysis is what open and update return.
 type jsonAnalysis struct {
 	OK          bool            `json:"ok"`
@@ -359,7 +364,7 @@ type jsonAnalysis struct {
 	Edit        *jsonEdit       `json:"edit,omitempty"`
 }
 
-func (document *runtimeDocument) analysis(incremental bool, edit *jsonEdit) jsonAnalysis {
+func (document *runtimeDocument) analysis(incremental bool, edit *jsonEdit, lists analysisLists) jsonAnalysis {
 	root := document.tree.RootNode()
 	result := jsonAnalysis{
 		OK:          true,
@@ -370,17 +375,33 @@ func (document *runtimeDocument) analysis(incremental bool, edit *jsonEdit) json
 		Tags:        []jsonTag{},
 		Edit:        edit,
 	}
-	if document.runtime.highlighter != nil {
-		ranges := document.runtime.highlighter.HighlightTreeUTF16(document.tree)
-		result.Highlights = make([]jsonHighlight, len(ranges))
-		for i, r := range ranges {
-			result.Highlights[i] = jsonHighlight{r.StartCodeUnit, r.EndCodeUnit, jsonPoint(r.StartPoint), jsonPoint(r.EndPoint), r.Capture, r.PatternIndex}
-		}
+	if lists.highlights && document.runtime.highlighter != nil {
+		result.Highlights = toJSONHighlights(document.runtime.highlighter.HighlightTreeUTF16(document.tree))
 	}
-	if document.runtime.tagger != nil {
+	if lists.tags && document.runtime.tagger != nil {
 		for _, tag := range document.runtime.tagger.TagTreeUTF16(document.tree) {
 			result.Tags = append(result.Tags, jsonTag{tag.Kind, tag.Name, toJSONRange(tag.Range), toJSONRange(tag.NameRange)})
 		}
 	}
 	return result
+}
+
+func toJSONHighlights(ranges []gotreesitter.UTF16HighlightRange) []jsonHighlight {
+	highlights := make([]jsonHighlight, len(ranges))
+	for i, r := range ranges {
+		highlights[i] = jsonHighlight{r.StartCodeUnit, r.EndCodeUnit, jsonPoint(r.StartPoint), jsonPoint(r.EndPoint), r.Capture, r.PatternIndex}
+	}
+	return highlights
+}
+
+// jsonDocumentHighlights is what highlightDocument returns.
+type jsonDocumentHighlights struct {
+	OK         bool            `json:"ok"`
+	Highlights []jsonHighlight `json:"highlights"`
+}
+
+// highlightRange returns the highlights of a part of the document, cut at both ends.
+func (document *runtimeDocument) highlightRange(start16, end16 uint32) jsonDocumentHighlights {
+	ranges := document.runtime.highlighter.HighlightTreeRangeUTF16(document.tree, start16, end16)
+	return jsonDocumentHighlights{OK: true, Highlights: toJSONHighlights(ranges)}
 }
