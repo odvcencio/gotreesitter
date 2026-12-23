@@ -22,7 +22,8 @@ import (
 // 0.27.1: for every grammar in a reference set (TABLEBUILD_REF, written by
 // cgo_harness/docker/tablebuild_reference.sh), does the faithful table
 // builder build exactly the tables the pinned generator writes to parser.c,
-// sections L4 and L5, and, when they match, the same lex functions? It is a
+// layers L1, L2, L4 and L5 (see package ref), and, when they match, the same
+// lex functions? It is a
 // measurement tool: it changes no builder.
 //
 // One row per grammar is appended, tab-separated, to the file named by
@@ -59,7 +60,12 @@ const (
 	censusGeneratorErrorFile = "generator-error.txt"
 )
 
-func isL4OrL5(section string) bool { return isL4(section) || isL5(section) }
+// inCensus reports whether the census compares a section: the symbols, alias
+// sequences, field maps, alias map and supertypes (L1), their numbering (L2),
+// the parse tables (L4) and the lexers (L5).
+func inCensus(section string) bool {
+	return strings.HasPrefix(section, "L1 ") || isL2(section) || isL4(section) || isL5(section)
+}
 
 // censusDetail sanitizes a row detail: tabs and newlines become spaces and
 // the result is cut to 400 bytes.
@@ -397,13 +403,13 @@ func censusCheckLexAgainstC(layout *Layout, dir string) (string, error) {
 	return "", nil
 }
 
-// censusCompareRecords classifies the port and reference L4/L5 record
-// lists. An empty list on either side is a build-error, not equal: a
-// change that empties both lists (for example the prefixes isL4OrL5
-// filters on) must not row equal after comparing no records.
+// censusCompareRecords classifies the port and reference record lists. An
+// empty list on either side is a build-error, not equal: a change that
+// empties both lists (for example the prefixes inCensus filters on) must not
+// row equal after comparing no records.
 func censusCompareRecords(port, refLines []string) (string, string) {
 	if len(port) == 0 || len(refLines) == 0 {
-		return "build-error", "no L4/L5 records compared"
+		return "build-error", "no records compared"
 	}
 	d := ref.Compare(port, refLines)
 	if d != nil {
@@ -461,12 +467,12 @@ func censusOneGrammar(root, name string) (result, detail string, portCount, refC
 	// The port's Language writes C's end-of-input step (since #2008),
 	// which is what cmd/ts2go reads from parser.c, so the census
 	// compares b.lang directly.
-	lines, err := ref.LanguageRecords(b.lang, ref.Extra{SymbolMap: symbolMap, MaxAliasSequenceLength: -1}, "L4")
+	lines, err := ref.LanguageRecords(b.lang, ref.Extra{SymbolMap: symbolMap, MaxAliasSequenceLength: b.layout.MaxAliasSequenceLength}, "L4")
 	if err != nil {
 		detail = censusFirstLine(err.Error())
 		return result, detail, portCount, refCount
 	}
-	port := ref.Without(lines, func(s string) bool { return !isL4OrL5(s) })
+	port := ref.Without(lines, func(s string) bool { return !inCensus(s) })
 	portCount = len(port)
 
 	allRefLines, err := censusLayerReference(root, name, grammarJSON, "parser.c", "L4")
@@ -474,7 +480,7 @@ func censusOneGrammar(root, name string) (result, detail string, portCount, refC
 		detail = censusFirstLine(err.Error())
 		return result, detail, portCount, refCount
 	}
-	refLines := ref.Without(allRefLines, func(s string) bool { return !isL4OrL5(s) })
+	refLines := ref.Without(allRefLines, func(s string) bool { return !inCensus(s) })
 	refCount = len(refLines)
 
 	result, detail = censusCompareRecords(port, refLines)
@@ -1026,8 +1032,8 @@ func TestCensusCompareRecords_NoRecordsIsBuildError(t *testing.T) {
 			if result != tc.want {
 				t.Fatalf("result: got %q, want %q (detail %q)", result, tc.want, detail)
 			}
-			if tc.want == "build-error" && detail != "no L4/L5 records compared" {
-				t.Errorf("detail: got %q, want %q", detail, "no L4/L5 records compared")
+			if tc.want == "build-error" && detail != "no records compared" {
+				t.Errorf("detail: got %q, want %q", detail, "no records compared")
 			}
 		})
 	}
