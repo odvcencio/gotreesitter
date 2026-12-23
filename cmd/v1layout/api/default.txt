@@ -388,14 +388,12 @@ func engineExternalScanner.Deserialize(payload any, b []byte)
 func engineExternalScanner.Destroy(payload any)
 func engineExternalScanner.Scan(payload any, lexer *ExternalLexer, validSymbols []bool) bool
 func engineExternalScanner.Serialize(payload any, b []byte) int
-func engineExternalScanner.UnwrapEngineScanner() engine.ExternalScanner
 func engineTokenSourceAdapter.Next() Token
 func hostExternalScanner.Create() any
 func hostExternalScanner.Deserialize(payload any, b []byte)
 func hostExternalScanner.Destroy(payload any)
 func hostExternalScanner.Scan(payload any, raw *scanner.Lexer, validSymbols []bool) bool
 func hostExternalScanner.Serialize(payload any, b []byte) int
-func hostExternalScanner.UnwrapHostScanner() any
 func hostTokenSource.Close()
 func hostTokenSource.HasByteSkip() bool
 func hostTokenSource.HasClose() bool

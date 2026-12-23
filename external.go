@@ -246,7 +246,6 @@ func (h hostExternalScanner) Scan(payload any, raw *scanner.Lexer, validSymbols 
 	}
 	return h.sc.Scan(payload, el, validSymbols)
 }
-func (h hostExternalScanner) UnwrapHostScanner() any { return h.sc }
 
 type engineExternalScanner struct {
 	raw engine.ExternalScanner
@@ -265,7 +264,6 @@ func (e engineExternalScanner) Scan(payload any, lexer *ExternalLexer, validSymb
 	}
 	return e.raw.Scan(payload, raw, validSymbols)
 }
-func (e engineExternalScanner) UnwrapEngineScanner() engine.ExternalScanner { return e.raw }
 
 func wrapExternalScanner(sc ExternalScanner) engine.ExternalScanner {
 	if sc == nil {
@@ -305,4 +303,14 @@ func unwrapExternalScanner(es engine.ExternalScanner) ExternalScanner {
 
 func unwrapExternalScannerAny(es engine.ExternalScanner) any {
 	return unwrapExternalScanner(es)
+}
+
+func unwrapScanner(sc any) (inner any, ok bool) {
+	switch s := sc.(type) {
+	case hostExternalScanner:
+		return s.sc, true
+	case engineExternalScanner:
+		return s.raw, true
+	}
+	return nil, false
 }

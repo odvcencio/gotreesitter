@@ -20,31 +20,23 @@ import (
 // ccore_bind.go converts. Nothing in this file parses; ccore_bind.go hands the
 // hook to internal/ccore/bind, which the equality tests in cgo_harness use.
 
+// unwrapAnyScanner returns the scanner inside the wrappers of the host, which is the one that
+// scanmode knows and that a user has set.
+func unwrapAnyScanner(v any) any {
+	for langHost != nil && langHost.UnwrapScanner != nil {
+		inner, ok := langHost.UnwrapScanner(v)
+		if !ok {
+			break
+		}
+		v = inner
+	}
+	return v
+}
+
 // ccoreExtScanner serves ccore.ExtScanner (through bind.NewFuncScanner, so that no
 // exported method lands on a root type and in the API snapshots) over a language's
 // ExternalScanner. The payload is created on the first Scan and destroyed by
 // Close.
-// EngineScannerWrapper is implemented by root's wrapper around an
-// engine-created ExternalScanner (such as *externalScannerOrderAdapter) so
-// ccoreScannerMatches and WrapExternalScanner can unwrap it with zero
-// allocations.
-type EngineScannerWrapper interface {
-	UnwrapEngineScanner() ExternalScanner
-}
-
-func unwrapAnyScanner(v any) any {
-	for {
-		switch s := v.(type) {
-		case EngineScannerWrapper:
-			v = s.UnwrapEngineScanner()
-		case HostExternalScanner:
-			v = s.UnwrapHostScanner()
-		default:
-			return v
-		}
-	}
-}
-
 type ccoreExtScanner struct {
 	sc          ExternalScanner
 	payload     any
@@ -112,13 +104,10 @@ func ccoreScannerMatches(st *ccoreLanguageTables, rawSC any) bool {
 	if !st.scannerPresent || st.scannerError != "" {
 		return !st.scannerPresent && rawSC == nil
 	}
-	sc := rawSC
+	rawInner := unwrapAnyScanner(rawSC)
 	var private any = st.scanner
 	for {
-		if w, ok := sc.(EngineScannerWrapper); ok {
-			sc = w.UnwrapEngineScanner()
-		}
-		original, ok := sc.(*externalScannerOrderAdapter)
+		original, ok := rawInner.(*externalScannerOrderAdapter)
 		if !ok {
 			break
 		}
@@ -130,9 +119,8 @@ func ccoreScannerMatches(st *ccoreLanguageTables, rawSC any) bool {
 			original.targetGrammar != copyAdapter.targetGrammar || original.targetGrammarValid != copyAdapter.targetGrammarValid {
 			return false
 		}
-		sc, private = original.inner, copyAdapter.inner
+		rawInner, private = unwrapAnyScanner(original.inner), copyAdapter.inner
 	}
-	rawInner := unwrapAnyScanner(sc)
 	rawPrivate := unwrapAnyScanner(private)
 	if isNilValue(rawInner) || isNilValue(rawPrivate) || reflect.TypeOf(rawInner) != st.scannerType || reflect.TypeOf(rawPrivate) != st.scannerType {
 		return false
@@ -174,9 +162,6 @@ func isNilValue(v any) bool {
 func ccoreScannerChain(sc ExternalScanner) (reg scanmode.Registered, registered bool, layers int, reason string) {
 	for {
 		if isNilValue(sc) {
-			return scanmode.Registered{}, false, 0, errScannerNil
-		}
-		if h, ok := sc.(HostExternalScanner); ok && isNilValue(h.UnwrapHostScanner()) {
 			return scanmode.Registered{}, false, 0, errScannerNil
 		}
 		a, isAdapter := sc.(*externalScannerOrderAdapter)
