@@ -213,25 +213,30 @@ func twinsText(q *Query) string {
 	return strings.Join(out, " ")
 }
 
-// twinsAtWork returns a cursor for a number of patterns of one shape that match at many
-// children of an array.
-func twinsAtWork(t *testing.T, patterns int) *GenericCursor[*synthNode, *synthCursor] {
-	t.Helper()
-	lang := minimalTestLanguage()
+// nineNumbers returns an array of nine numbers.
+func nineNumbers() *synthNode {
 	root := &synthNode{sym: 7, named: true, endByte: 9}
 	for i := range 9 {
 		root.children = append(root.children, &synthNode{id: i + 1, sym: 1, named: true, startByte: uint32(i), endByte: uint32(i + 1)})
 	}
+	return root
+}
+
+// twinsAtWork returns a cursor for a number of patterns of one shape that match at many
+// children of an array.
+func twinsAtWork(t *testing.T, patterns int) *GenericCursor[*synthNode, *synthCursor] {
+	t.Helper()
 	var source strings.Builder
 	for i := range patterns {
 		fmt.Fprintf(&source, "(array (number) @x%d (number) @y%d)\n", i, i)
 	}
+	lang := minimalTestLanguage()
 	q, err := Compile(lang, source.String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	cur := NewGenericCursor[*synthNode, *synthCursor]()
-	cur.Exec(q, newSynthCursor(lang, root), false)
+	cur.Exec(q, newSynthCursor(lang, nineNumbers()), false)
 	return cur
 }
 
@@ -273,6 +278,38 @@ func TestTwinsShareStates(t *testing.T) {
 			if int(live) != shared {
 				t.Errorf("%s: pattern %d has %d live states, want %d", name, pattern, live, shared)
 			}
+		}
+	}
+}
+
+// TestTwinsAmongMatchesOfOneNode checks that the matches of patterns of one node come at
+// their place among those of twins, and get a state only if a match of a later pattern
+// comes after them.
+func TestTwinsAmongMatchesOfOneNode(t *testing.T) {
+	for _, tc := range []struct {
+		name, query string
+		stateless   int // matches of one node without a state
+	}{
+		{"a pattern after the twins", `(array (number) @a) (array (number) @b) (number) @x`, 9},
+		{"twins that start above the number, so before it", `(array (number) @a) (number) @x (array (number) @b)`, 9},
+		// The first number ends no match of two numbers, so its matches of one need no state.
+		{"twins that start beside the number", `((number) @a (number) @b) (number) @x ((number) @c (number) @d) (number) @y`, 1 + 9},
+		{"two groups", `((number) @a (number) @b) ((number) @c . (number) @d) ((number) @e (number) @f) (number) @x ((number) @g . (number) @h)`, 1},
+	} {
+		q, err := Compile(minimalTestLanguage(), tc.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q.twins == nil {
+			t.Errorf("%s: no twins", tc.name)
+		}
+		want, _ := queryRun{}.matches(t, q, nineNumbers(), stateForEachMatch)
+		got, stateless := queryRun{}.matches(t, q, nineNumbers(), math.MaxUint32)
+		if g, w := strings.Join(got, "\n"), strings.Join(want, "\n"); g != w {
+			t.Errorf("%s: with shared states:\n%s\n\nwith a state each:\n%s", tc.name, g, w)
+		}
+		if stateless != tc.stateless {
+			t.Errorf("%s: %d matches have no state, want %d", tc.name, stateless, tc.stateless)
 		}
 	}
 }

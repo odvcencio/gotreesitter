@@ -129,9 +129,10 @@ func inPatternOrder(states []queryState) {
 }
 
 // splitFinished gives each twin its own finished state. All that are finished did so at the
-// current node.
+// current node. A match of one node that comes after the last twin stays in here, because a
+// state for it costs time and memory and changes nothing.
 func (c *GenericCursor[N, TC]) splitFinished() {
-	end := len(c.finishedStates)
+	end, last := len(c.finishedStates), uint32(0)
 	for i := range end {
 		twins := c.query.twins[c.finishedStates[i].patternIndex]
 		for k := range twins {
@@ -139,12 +140,15 @@ func (c *GenericCursor[N, TC]) splitFinished() {
 				break
 			}
 			c.pushFinishedState(c.twinState(c.finishedStates[i], &twins[k]))
+			if uint32(c.finishedStates[i].startDepth) == c.depth {
+				last = max(last, uint32(twins[k].patternIndex))
+			}
 		}
 	}
 	if len(c.finishedStates) == end {
 		return
 	}
-	c.keepHere(math.MaxUint32) // a match in here can come before the one of a twin
+	c.keepHere(last)
 	inPatternOrder(c.finishedStates)
 	for i := range c.finishedStates {
 		c.finishedStates[i].heapInsertOrder = c.nextFinishedStateID - uint32(len(c.finishedStates)-i)
