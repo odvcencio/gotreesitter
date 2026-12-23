@@ -21,9 +21,9 @@ func loadJSONTestTables(t *testing.T) *Tables {
 	return &tables
 }
 
-// TestPublishWalkStackStaysBounded pins that incremental publication grows
-// storeCore.walk to the actual DFS stack depth rather than pre-allocating
-// nKids+1 handles, and still enforces the request ledger before serving a tree.
+// TestPublishWalkStackStaysBounded pins that the walk of an incremental parse grows
+// its stack to the actual DFS stack depth rather than pre-allocating
+// nKids+1 handles, and that the request ledger is still asked before a tree is served.
 func TestPublishWalkStackStaysBounded(t *testing.T) {
 	tables := loadJSONTestTables(t)
 	src := []byte("[" + strings.Repeat(`{"a":1,"b":[2,3]},`, 6000) + `{"a":1,"b":[2,3]}]`)
@@ -56,9 +56,9 @@ func TestPublishWalkStackStaysBounded(t *testing.T) {
 	if p.nKids < 10000 {
 		t.Fatalf("fixture built only %d child handles, want >= 10000", p.nKids)
 	}
-	walkCap := cap(next.c.store.walk)
+	walkCap := cap(p.scratch)
 	if walkCap > 512 {
-		t.Fatalf("publish walk stack capacity = %d handles (nKids=%d), want <= 512", walkCap, p.nKids)
+		t.Fatalf("walk stack capacity = %d handles (nKids=%d), want <= 512", walkCap, p.nKids)
 	}
 
 	fresh, stop := p.Parse(nextSrc)
@@ -70,7 +70,7 @@ func TestPublishWalkStackStaysBounded(t *testing.T) {
 		t.Fatalf("incremental digest differs from fresh")
 	}
 
-	// Verify budget enforcement when publish forces walk growth: refuse on the
+	// Verify budget enforcement after the publication: refuse on the
 	// post-exit check after the parse finishes, without poisoning the store.
 	edited2 := base.Copy()
 	defer edited2.Release()
@@ -80,11 +80,6 @@ func TestPublishWalkStackStaysBounded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Reset walk so publish must grow it under the active ledger.
-	edited2.c.store.lease.Lock()
-	edited2.c.store.walk = nil
-	edited2.c.store.lease.Unlock()
-
 	sawFinished := false
 	q.Ledger().SetPoll(func(total int64, _ bool) bool {
 		if q.finished != 0 {
@@ -115,8 +110,8 @@ func TestPublishWalkStackStaysBounded(t *testing.T) {
 }
 
 // TestFindMultiWalkIncrementalSkipsSeenSlice pins that incremental findMultiWalk
-// clears heapMark through the allocation log (spans + taken) rather than growing
-// a per-record Parser.seen slice, including when a ledger refusal aborts the walk.
+// keeps its marks beside the records rather than growing a per-record Parser.seen
+// slice, and that no mark is left when a ledger refusal aborts the walk.
 func TestFindMultiWalkIncrementalSkipsSeenSlice(t *testing.T) {
 	tables := loadJSONTestTables(t)
 	src := []byte("[" + strings.Repeat(`{"a":1,"b":[2,3]},`, 4000) + `{"a":1,"b":[2,3]}]`)
@@ -153,8 +148,8 @@ func TestFindMultiWalkIncrementalSkipsSeenSlice(t *testing.T) {
 		t.Fatalf("incremental findMultiWalk grew Parser.seen to cap=%d, want 0", cap(q.seen))
 	}
 
-	// Refuse inside findMultiWalk (when q.finished != 0) and confirm clearNewMarks
-	// plus abort sweep leave zero stale heapMark/heapNew bits and an unpoisoned store.
+	// Refuse inside findMultiWalk (when q.finished != 0) and confirm that the abort
+	// sweep leaves no mark and an unpoisoned store.
 	r, err := NewParser(Config{Tables: tables})
 	if err != nil {
 		t.Fatal(err)
@@ -177,16 +172,8 @@ func TestFindMultiWalkIncrementalSkipsSeenSlice(t *testing.T) {
 	}
 	c := base.c.store
 	c.lease.Lock()
-	c.mu.Lock()
-	for pi, pg := range c.recs {
-		for si := range pg {
-			if pg[si].flags&(heapMark|heapNew) != 0 {
-				c.mu.Unlock()
-				c.lease.Unlock()
-				t.Fatalf("stale flags 0x%x left on rec[%d][%d] after findMultiWalk refusal", pg[si].flags, pi, si)
-			}
-		}
+	defer c.lease.Unlock()
+	if n := marksLeft(c); n != 0 {
+		t.Fatalf("%d groups of records are marked after the findMultiWalk refusal", n)
 	}
-	c.mu.Unlock()
-	c.lease.Unlock()
 }

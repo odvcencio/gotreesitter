@@ -487,7 +487,7 @@ func (p *Parser) tryLengthShortcut(src []byte, old Handle) bool {
 			newKids[marked[ci].childSlot] = marked[ci].rebuilt
 		}
 		r := *p.rec(mk.b)
-		r.flags &^= heapHasChanges | heapMark
+		r.flags &^= heapHasChanges
 		var lookaheadEnd uint32
 		for j, ch := range newKids {
 			cpad, csize, clook := p.padding(ch), p.size(ch), p.lookaheadBytes(ch)

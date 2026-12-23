@@ -76,14 +76,13 @@ var exempt = map[string]string{
 	"store.go:growState":  "page and its table entry; chargePage reserves the page first",
 	"store.go:allocKids":  "a list longer than a page: chargePage reserves its array first",
 	"store.go:presize":    "the page tables of a new store: presizeTables (api.go) reserves their bytes first (presizeBytes) and makes the request stop when refused",
-	"store.go:closeSpan":  "one 24-byte span per record page, claimed with that page",
 	// notes of a tree (local_notes.go)
 	"local_notes.go:edited":   "Tree.Edit is no parse request; the next parse charges the notes of its old tree (api.go)",
 	"local_notes.go:joinSpan": "appends to a list that its callers have made long enough",
 	// pool: retention, at most poolMaxBytes (128 MiB), idle pages dropped after 30 s; stated, not charged to a request
 	"store.go:putPages":       "page pool retention",
 	"store.go:trimPoolLocked": "page pool retention",
-	// reclamation: the free-list batches, the sort scratch, the publication walk stack and the release walk stack go
+	// reclamation: the free lists, the edit allocator's batches, the sort scratch and the release walk stack go
 	// through fgrow and fmake (ledger.go), which count their growth without the possibility of
 	// a refusal; the retained capacities are in StoreBytes (scratchBytes)
 	"lifetime.go:appendOps": "queued retain and release operations, 24 bytes per operation, outside a request",
