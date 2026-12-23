@@ -1,5 +1,7 @@
 package ccore
 
+import "fmt"
+
 // Hooks for the tests in package ccore_test. They read or drive the internals
 // of one store; none runs in production code.
 
@@ -46,7 +48,7 @@ func FillRecordPage(t *Tree) {
 	c := t.c.store
 	c.lease.Lock()
 	defer c.lease.Unlock()
-	c.freeRec, c.pc.recSlot = 0, recPageLen
+	c.freeRec, c.pc.recSlot = nil, recPageLen
 }
 
 // EditByCopy is an edit that copies the path, also when no other tree shares it.
@@ -200,6 +202,55 @@ func (p *Parser) DuplicateAChildBeforeBalance() *Handle {
 	return &target
 }
 
+// WrongOwners applies what is queued and then compares the reference word of every record
+// that the trees reach with the slots and roots that hold it. The trees must be all the
+// live trees of their store. It describes the first difference, or returns "".
+func WrongOwners(trees ...*Tree) string {
+	c := trees[0].c.store
+	c.tryDrain()
+	if n := marksLeft(c); n != 0 {
+		return fmt.Sprintf("%d groups of records keep marks of the parse", n)
+	}
+	c.lease.Lock()
+	defer c.lease.Unlock()
+	c.emu.Lock()
+	defer c.emu.Unlock()
+	v := c.view()
+	owners := make([]uint32, len(v.recs)<<recShift)
+	var stack []Handle
+	own := func(h Handle) {
+		if h == 0 || h&1 != 0 {
+			return
+		}
+		if owners[h>>1]++; owners[h>>1] == 1 {
+			stack = append(stack, h)
+		}
+	}
+	for _, t := range trees {
+		own(Handle(t.c.root.Load()))
+	}
+	for len(stack) > 0 {
+		h := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if r := v.rec(h); r.childCount > 0 {
+			for _, k := range v.kidSpan(r.childrenStart, r.childCount) {
+				own(k)
+			}
+		}
+	}
+	for i, n := range owners {
+		if n == 0 {
+			continue
+		}
+		if w := v.refs[i>>recShift].refs[i&recMask]; w&flagFree != 0 {
+			return fmt.Sprintf("record %d is free and has %d owners", i, n)
+		} else if w&countMask != n-1 {
+			return fmt.Sprintf("record %d has %d owners, its reference word says %d", i, n, w&countMask+1)
+		}
+	}
+	return ""
+}
+
 // RefCount is the number of owners beyond the first of the record h (a handle) in the store of t.
 func RefCount(t *Tree, h Handle) uint32 {
 	v := t.c.store.view()
@@ -279,12 +330,44 @@ func StoreInlinePages(t *Tree) int {
 }
 
 // StoreRetained is the capacity of what the store core of t holds after the store ended and is not a page
-// table: the pending and spare queues, the free-list state and the release stack.
-func StoreRetained(t *Tree) (pending, spare, rel, walk, taken, freedRecs int) {
+// table: the pending and spare queues, the release stack, the log of touched pages and the free lists.
+func StoreRetained(t *Tree) (pending, spare, rel, touched, free int) {
 	c := t.c.store
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return cap(c.pending), cap(c.spare), cap(c.rel), cap(c.walk), cap(c.taken), cap(c.freedRecs)
+	free = cap(c.freeRec)
+	for i := range c.freeKid {
+		free += cap(c.freeKid[i])
+	}
+	for i := range c.freeSt {
+		free += cap(c.freeSt[i])
+	}
+	return cap(c.pending), cap(c.spare), cap(c.rel), cap(c.touched), free
+}
+
+// publishTree publishes the tree under root, which the parse that s runs has made.
+func publishTree(s *Store, root Handle) {
+	p := &Parser{Store: *s, finished: root}
+	p.publishRoot()
+}
+
+// releaseTree gives up one owner of root, as a drain does.
+func releaseTree(s *Store, root Handle) {
+	was := s.core.freeCounts()
+	s.releaseWalk(root)
+	s.flushFree(was)
+}
+
+// marksLeft counts the groups of 64 records that carry a mark of an incremental parse.
+func marksLeft(c *storeCore) (n int) {
+	for _, side := range c.refs {
+		for _, m := range side.marks {
+			if m != (recMarks{}) {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // ParserRetained counts the page pointers and record slices that the parser p holds
@@ -329,5 +412,5 @@ func (p *Parser) Finished() Handle { return p.finished }
 // FirstPageCharges are the bytes a fresh request reserves for the first record page (with its
 // counts page, two table entries and a span) and the first child page (with its table entry).
 func FirstPageCharges() (recPage, kidPage int64) {
-	return int64(recPageBytes()) + 2*ptrBytes + spanBytes, int64(kidPageBytes) + ptrBytes
+	return int64(recPageBytes()) + 2*ptrBytes, int64(kidPageBytes) + ptrBytes
 }

@@ -183,18 +183,18 @@ func TestFreeListIndexIsCheckedAgainstTheLimit(t *testing.T) {
 		p.add(rec{})
 	}
 	p.sweep(true) // all three go to the parse's free list
-	head := c.freeRec
-	if head == 0 {
-		t.Fatal("nothing on the free list")
+	if len(c.freeRec) != 3 {
+		t.Fatalf("the free list is %v, want three records", c.freeRec)
 	}
+	head := c.freeRec[2]
 	c.recLimit.Store(head - 1)
 	p.recLimit = head - 1
 	le := catchLimit(func() { p.add(rec{}) })
 	if le == nil || !strings.Contains(le.Error(), "record index limit") {
 		t.Fatalf("limit error %v: the index from the free list was not checked", le)
 	}
-	if c.freeRec != head {
-		t.Errorf("the refused claim popped the free list (head %d, was %d)", c.freeRec, head)
+	if len(c.freeRec) != 3 || c.freeRec[2] != head {
+		t.Errorf("the refused claim popped the free list: %v, the next was %d", c.freeRec, head)
 	}
 
 	// the edit allocator's free list
@@ -310,7 +310,7 @@ func TestFreshTreeCountsARecordItOwnsTwice(t *testing.T) {
 	w := p.newNode(6, []Handle{r, x}, 0)
 	p.finished = w
 	p.balance()
-	p.countFreshShared()
+	p.addOwners(p.multi)
 	ref := func(h Handle) uint32 { return p.refs[h>>(recShift+1)].refs[(h>>1)&recMask] }
 	if got := ref(x); got != 1 {
 		t.Fatalf("the reference word of X is %d, want 1 (one owner beyond the first)", got)
@@ -319,21 +319,20 @@ func TestFreshTreeCountsARecordItOwnsTwice(t *testing.T) {
 	p.beginParse(false)
 	f := leaf()
 	v := p.newNode(7, []Handle{x, f}, 0)
-	p.publish(v)
+	p.finished = v
+	p.publishRoot()
 	if got := ref(x); got != 2 {
 		t.Fatalf("after V is published the reference word of X is %d, want 2", got)
 	}
 	double0 := counters.double.Load()
-	p.releaseWalk(w) // the fresh tree goes: X loses its two owners from W
-	p.flushFree()
+	releaseTree(&p.Store, w) // the fresh tree goes: X loses its two owners from W
 	if ref(x)&flagFree != 0 {
 		t.Fatal("X was freed while the later tree still owns it")
 	}
 	if got := ref(x) & countMask; got != 0 {
 		t.Fatalf("X has count %d after W was released, want 0 (V's single owner)", got)
 	}
-	p.releaseWalk(v)
-	p.flushFree()
+	releaseTree(&p.Store, v)
 	if counters.double.Load() != double0 {
 		t.Error("a record was released twice")
 	}

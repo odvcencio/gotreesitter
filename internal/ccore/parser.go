@@ -132,6 +132,11 @@ type Parser struct {
 
 	local localRun  // local.go
 	notes noteTaker // local_notes.go
+
+	// What the last findMultiWalk found, for the publication: the root it began at (0 for
+	// none), and the older records that the new ones hold, one entry for each slot.
+	walked Handle
+	older  []Handle
 }
 
 // NewParser returns a parser for the language described by c, or an error
@@ -1334,7 +1339,7 @@ func (p *Parser) bufferBytes() int {
 	}
 	n += (cap(p.trailing) + cap(p.trail2) + cap(p.scratch) + cap(p.compressTmp)) * hs
 	n += cap(p.includedDifferences) * int(unsafe.Sizeof(Range{}))
-	n += cap(p.seen) * hs
+	n += (cap(p.seen) + cap(p.older)) * hs
 	n += cap(p.reachBits) * int(unsafe.Sizeof(uint64(0))) // the mark bits of findMultiBits
 	n += cap(p.reduceSet)*int(unsafe.Sizeof(reduceAction{})) + cap(p.rn)*int(unsafe.Sizeof(reusableEntry{}))
 	n += p.local.bytes() + p.notes.bytes()

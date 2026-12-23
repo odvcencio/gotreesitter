@@ -15,11 +15,11 @@ package ccore
 //     and left empty), then its storage is allocated, then the record is filled
 //     (Store.fill). No other allocator can take the slot in between, and a
 //     refusal of the storage leaves an empty record that the abort sweep frees,
-//     never storage that no record owns. In an incremental parse each record gets the new flag; a
-//     fresh parse sets no flag and runs neither a publication walk nor a sweep,
-//     so what it allocated and the finished tree does not reach (a replaced
-//     root, discarded error leaves) stays in the store until the store ends.
-//     Nothing is counted during a parse.
+//     never storage that no record owns. An incremental parse marks each record as
+//     made (recMarks, store.go); a fresh parse marks nothing and runs no sweep, so
+//     what it allocated and the finished tree does not reach (a replaced root,
+//     discarded error leaves) stays in the store until the store ends. Nothing is
+//     counted during a parse.
 //  2. Heap leaves: a cached heap token is handed out once and every later
 //     hand-out is a copy made by Store.copyHeapLeaf (subtree.go; called from the
 //     parse loop in parser.go). setSymbol (the keyword switch) and setExtra make
@@ -27,15 +27,16 @@ package ccore
 //     of a tree. Before the balance step, every parse that finished a tree walks it
 //     for new records that it reaches more than once (findMulti, subtree.go; a fresh
 //     parse keeps the marks of the walk in a bit set, one bit per record slot, and
-//     an incremental parse in the flags word of the records it visits; both give
-//     the same counts); the
-//     balance step treats them as shared, and a fresh parse, which has no
-//     publication walk, adds the extra owners to the reference words
-//     (countFreshShared).
-//  3. Publication (incremental parses): after the parse and the balance step,
-//     Store.publish (store.go) walks the new tree, counts the owners it adds and
-//     clears the flags; a sweep frees what the parse allocated and the tree does
-//     not reach. This happens before the tree has a cell.
+//     an incremental parse in the marks beside the records; both give the same
+//     counts). The balance step treats them as shared.
+//  3. Publication, after the parse and the balance step and before the tree has a
+//     cell: the owners that the walk of step 2 found go to the reference words. A
+//     fresh tree has only new records (Store.addOwners, store.go). In an incremental
+//     parse that walk also listed the older records that the tree holds, each of
+//     which gets one more owner for each slot (Store.publish), and a sweep then
+//     frees what the parse allocated and the walk did not reach. The tree is not
+//     walked again, because the balance step moves records among the slots of the
+//     tree and neither adds one nor takes one away.
 //  4. Trees: the parse then creates the tree's cell, one count in the store's
 //     cell count (newCell, tree.go).
 //  5. One exit: ParseWith registers endParse (api.go) directly after taking the
@@ -80,7 +81,7 @@ package ccore
 // 11. Store end: endLocked (store.go) drops the pages whole when the cell count is
 //     zero.
 //
-// Failures. A panic or a limit refusal inside a publication walk, a sweep or a
+// Failures. A panic or a limit refusal inside a publication, a sweep or a
 // drain poisons the store (poisonOnPanic, store.go) and is swallowed there: it is
 // never re-thrown from a place without a caller. ParseWith turns it into
 // (nil, stop) with the reason; a drain that runs in Release, in a finalizer's
@@ -176,7 +177,7 @@ func (s *Store) drain() {
 		c.mu.Unlock()
 		return
 	}
-	done := 0
+	done, was := 0, c.freeCounts()
 	defer func() {
 		if done < len(ops) {
 			c.mu.Lock()
@@ -198,7 +199,7 @@ func (s *Store) drain() {
 			s.releaseWalk(o.h)
 		}
 	}
-	s.flushFree()
+	s.flushFree(was)
 	c.mu.Lock()
 	c.spare = ops[:0]
 	c.mu.Unlock()

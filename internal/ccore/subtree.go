@@ -39,14 +39,13 @@ type recMeta struct {
 
 // claim takes a record slot for the running parse and returns its handle
 // (lifetime.go, step 1). While a parse logs (an incremental parse) it takes from
-// the free list first, sets the new bit, logs what it took and leaves an empty
-// record in the slot, so that the sweep of an aborted parse finds and frees it;
-// otherwise it bumps. A record that will own storage (a child list, scanner-state
-// bytes) is claimed before that storage is allocated and filled afterwards (fill):
-// the slot is the parse's own from the claim on, so no other allocator can take
-// its place, and a refusal of the storage leaves an empty record, never storage
-// that no record owns. An index from the free list is checked against the record
-// limit like a bumped one.
+// the free list first, marks the record as made and leaves it without storage, so
+// that the sweep of an aborted parse finds and frees it; otherwise it bumps. A
+// record that will own storage (a child list, scanner-state bytes) is claimed
+// before that storage is allocated and filled afterwards (fill): the slot is the
+// parse's own from the claim on, so no other allocator can take its place, and a
+// refusal of the storage leaves an empty record, never storage that no record owns.
+// An index from the free list is checked against the record limit like a bumped one.
 func (s *Store) claim() Handle {
 	c := s.core
 	if !s.logging { // a fresh parse: bump into the current page; the store is dropped if the parse fails, so the slot is not written
@@ -62,43 +61,45 @@ func (s *Store) claim() Handle {
 		return Handle(s.bumpRec(cur)) << 1
 	}
 	var idx uint32
-	if idx = c.freeRec; idx != 0 {
-		if idx > s.recLimit {
-			c.limitPanic("record index limit reached")
-		}
-		// The record is logged as taken before it leaves the free list. A
-		// refused reservation of room in the log then leaves the free list as it
-		// was, and the abort sweep, which finds taken records only through the
-		// log, cannot lose the slot. Nothing between the log entry and the
-		// unlinking can fail.
-		if len(c.taken) == cap(c.taken) {
-			c.taken = grow(s.lg(), c.taken, 1)
-		}
-		c.taken = append(c.taken, idx)
-		w := &s.refs[idx>>recShift].refs[idx&recMask]
-		c.freeRec = *w & countMask
-		*w = 0 // a record taken from the free list has one owner
+	free := len(c.freeRec)
+	if free > 0 {
+		idx = c.freeRec[free-1]
 	} else {
-		cur := &c.pc
-		if cur.recSlot == recPageLen {
-			s.closeSpan()
-			s.growRec(cur)
-			c.spanFirst = cur.recSlot
+		if c.pc.recSlot == recPageLen {
+			s.growRec(&c.pc)
 		}
-		idx = s.bumpRec(cur)
+		idx = uint32(c.pc.recPage)<<recShift | uint32(c.pc.recSlot)
 	}
-	*s.recAt(idx) = rec{flags: heapNew}
-	*s.recMetaAt(idx) = recMeta{}
+	if idx > s.recLimit {
+		c.limitPanic("record index limit reached")
+	}
+	side := s.refs[idx>>recShift]
+	if !side.logged {
+		// The page is logged before the record is taken. A refused reservation of
+		// room in the log then leaves the allocator as it was, and the abort sweep,
+		// which finds the record only through the log, cannot lose the slot.
+		// Nothing between the log entry and the mark can fail.
+		if len(c.touched) == cap(c.touched) {
+			c.touched = grow(s.lg(), c.touched, 1)
+		}
+		c.touched = append(c.touched, idx>>recShift)
+		side.logged = true
+	}
+	if free > 0 {
+		c.freeRec = c.freeRec[:free-1]
+		side.refs[idx&recMask] = 0 // a record taken from the free list has one owner
+	} else {
+		c.pc.recSlot++
+	}
+	side.marks[(idx&recMask)>>6].made |= 1 << (idx & 63)
+	side.meta[idx&recMask] = recMeta{}
+	r := s.recAt(idx)
+	r.childCount, r.flags = 0, 0 // it owns no storage; the caller sets the rest
 	return Handle(idx) << 1
 }
 
 // fill sets the record that claim gave out.
-func (s *Store) fill(h Handle, r rec) {
-	if s.logging {
-		r.flags |= heapNew
-	}
-	*s.recAt(uint32(h >> 1)) = r
-}
+func (s *Store) fill(h Handle, r rec) { *s.recAt(uint32(h >> 1)) = r }
 
 // add is claim and fill for a record that owns no storage.
 func (s *Store) add(r rec) Handle {
@@ -132,10 +133,11 @@ func (s *Store) addKids(children []Handle) uint32 {
 	c := s.core
 	if n == 2 {
 		if s.logging {
-			if start := c.freeKid[1]; start != 0 {
+			if free := c.freeKid[1]; len(free) > 0 {
+				start := free[len(free)-1]
+				c.freeKid[1] = free[:len(free)-1]
 				pg := s.kids[start>>kidShift]
 				o := start & kidMask
-				c.freeKid[1] = uint32(pg[o])
 				pg[o] = children[0]
 				pg[o+1] = children[1]
 				return start
@@ -151,11 +153,10 @@ func (s *Store) addKids(children []Handle) uint32 {
 		}
 	} else if n == 1 {
 		if s.logging {
-			if start := c.freeKid[0]; start != 0 {
-				pg := s.kids[start>>kidShift]
-				o := start & kidMask
-				c.freeKid[0] = uint32(pg[o])
-				pg[o] = children[0]
+			if free := c.freeKid[0]; len(free) > 0 {
+				start := free[len(free)-1]
+				c.freeKid[0] = free[:len(free)-1]
+				s.kids[start>>kidShift][start&kidMask] = children[0]
 				return start
 			}
 		}
@@ -273,9 +274,7 @@ func (c *storeCore) liveRecords() int {
 	if n > 0 {
 		n-- // index 0 is Handle 0, never handed out
 	}
-	for i := c.freeRec; i != 0; i = v.refs[i>>recShift].refs[i&recMask] & countMask {
-		n--
-	}
+	n -= len(c.freeRec)
 	for i := c.editFreeRec; i != 0; i = v.refs[i>>recShift].refs[i&recMask] & countMask {
 		n--
 	}
@@ -743,9 +742,6 @@ func (p *Parser) newNodeRec(sym Symbol, children []Handle, productionID uint16) 
 		p.core.fire("storage") // test hook: the child list exists; the record must already be ours
 	}
 	p.nNode++
-	if p.logging {
-		fl |= heapNew
-	}
 	self := p.rec(h)
 	self.symbol = sym
 	self.childCount = uint32(len(children))
@@ -1132,7 +1128,7 @@ func (p *Parser) compressCount(tree Handle, count uint32, stack *[]Handle) (zero
 		return false, 0, false
 	}
 	tr := p.rec(tree)
-	if !p.fresh && tr.flags&heapNew == 0 {
+	if !p.isNew(tree) {
 		return false, 0, false
 	}
 	if p.t.hasNonZeroAlias(p.recMeta(tree).productionID) {
@@ -1157,7 +1153,7 @@ func (p *Parser) compressCount(tree Handle, count uint32, stack *[]Handle) (zero
 			break
 		}
 		cr := p.rec(child)
-		if cr.childCount < 2 || (!p.fresh && cr.flags&heapNew == 0) {
+		if cr.childCount < 2 || !p.isNew(child) {
 			break
 		}
 		if p.t.hasNonZeroAlias(p.recMeta(child).productionID) {
@@ -1179,7 +1175,7 @@ func (p *Parser) compressCount(tree Handle, count uint32, stack *[]Handle) (zero
 			break
 		}
 		gr := p.rec(grand)
-		if gr.childCount < 2 || (!p.fresh && gr.flags&heapNew == 0) {
+		if gr.childCount < 2 || !p.isNew(grand) {
 			break
 		}
 		if p.t.hasNonZeroAlias(p.recMeta(grand).productionID) {
@@ -1289,10 +1285,11 @@ func (p *Parser) shared(h Handle) bool {
 // new record that it reaches more than once, how many times more than once
 // (p.multi: the number of owners beyond the first, the count that the reference
 // word keeps). It marks the records it visits (new records only: an old record
-// has only old children, and a parse never writes to one) and clears the marks
-// before it returns. A fresh parse has no publication walk, so countFreshShared adds these
-// counts to the reference words; an incremental parse's publication walk counts
-// the same owners itself.
+// has only old children, and a parse never writes to one). An incremental parse also
+// lists the older records it meets (p.older), once for each slot that holds one: these
+// are the owners that the new tree adds. The balance step moves nodes among the slots
+// but leaves each in as many as before, so the publication uses the lists and the
+// marks of this walk (see publishRoot).
 //
 // When repeat-spine roots were collected during the walk (p.progress == nil and
 // either findMultiBits or incremental findMultiWalk ran), findMulti returns
@@ -1304,7 +1301,7 @@ func (p *Parser) findMulti() bool {
 
 func (p *Parser) findMultiInto() (repeats []Handle, hasRepeats bool, ok bool) {
 	p.balanceChecks++
-	p.multi = nil
+	p.multi, p.walked = nil, 0
 	if p.fresh {
 		reps, used, cont := p.findMultiBitsInto()
 		if !cont {
@@ -1317,157 +1314,55 @@ func (p *Parser) findMultiInto() (repeats []Handle, hasRepeats bool, ok bool) {
 	return p.findMultiWalkInto()
 }
 
-// clearNewMarks clears heapMark on every record slot the running incremental
-// parse allocated (its completed spans, its current open span, and its popped
-// free-list slots), avoiding a per-record seen slice during findMultiWalk.
-func (p *Parser) clearNewMarks() {
-	c := p.core
-	for _, sp := range c.spans {
-		pg := p.recs[sp.page]
-		for slot := sp.first; slot < sp.last; slot++ {
-			pg[slot].flags &^= heapMark
-		}
-	}
-	if c.pc.recPage >= 0 && c.pc.recSlot > c.spanFirst {
-		pg := p.recs[c.pc.recPage]
-		for slot := c.spanFirst; slot < c.pc.recSlot; slot++ {
-			pg[slot].flags &^= heapMark
-		}
-	}
-	for _, idx := range c.taken {
-		p.recAt(idx).flags &^= heapMark
-	}
-}
-
-// findMultiWalk is the walk of findMulti: it marks the records it visits in
-// their flags word, so it also serves an incremental parse, where only new
-// records are visited. A fresh parse uses findMultiBits, which gives the same result.
+// findMultiWalk is the walk of findMulti with the marks beside the records (recMarks),
+// so it also serves an incremental parse, where it visits only new records. A fresh
+// parse uses findMultiBits, which gives the same result, unless its store is very large.
 func (p *Parser) findMultiWalk() {
 	p.findMultiWalkInto()
 }
 
-func (p *Parser) findMultiWalkInto() ([]Handle, bool, bool) {
+func (p *Parser) findMultiWalkInto() (repeats []Handle, hasRepeats bool, ok bool) {
+	collectRepeats := p.logging && p.progress == nil
+	ledActive := p.led.Active()
+	// discoveryWork bounds this Go-only walk's ledger polls; it is not
+	// parser progress (C/parser.c:1933 counts the balance visit once).
+	discoveryWork := 0
+	nInline := 0
+	spilled := false
+	p.forgetWalk() // a local reparse balances parts of its tree first
+	p.multi, p.older = nil, p.older[:0]
 	stack := p.scratch[:0]
+	if ledActive {
+		defer func() { p.scratch = stack[:0] }()
+	}
+	if p.fresh {
+		defer p.clearReached()
+	}
 	if len(stack) == cap(stack) {
 		stack = grow(&p.led, stack, 1)
 	}
 	stack = append(stack, p.finished)
-	if p.logging {
-		// Every new record of an incremental parse is tracked in the allocation
-		// log (spans + taken), so we clear heapMark from the log instead of
-		// building a per-record seen slice.
-		collectRepeats := p.progress == nil
-		ledActive := p.led.Active()
-		// discoveryWork bounds this Go-only walk's ledger polls; it is not
-		// parser progress (C/parser.c:1933 counts the balance visit once).
-		discoveryWork := 0
-		nInline := 0
-		spilled := false
-		if ledActive {
-			defer func() {
-				p.scratch = stack[:0]
-				p.clearNewMarks()
-			}()
-		}
-		for len(stack) > 0 {
-			entry := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			h := Handle(uint32(entry))
-			if h == 0 || h&1 != 0 {
-				continue
-			}
-			r := p.rec(h)
-			if r.flags&heapNew == 0 {
-				continue
-			}
-			if r.flags&heapMark != 0 {
-				p.addMulti(h)
-				continue
-			}
-			r.flags |= heapMark
-			if ledActive && r.childCount > 0 {
-				discoveryWork++
-				if discoveryWork >= operationsPerCheck {
-					discoveryWork = 0
-					if !p.led.Check(false) {
-						p.stop = stopProgress
-						return nil, false, false
-					}
-				}
-			}
-			var tag Handle
-			if collectRepeats && r.repeatDepth > 0 {
-				if Symbol(entry>>32) != r.symbol {
-					if !spilled && nInline < len(p.repeatInline) {
-						p.repeatInline[nInline] = h
-						nInline++
-					} else {
-						if !spilled {
-							spilled = true
-							s := p.seen[:0]
-							values := p.repeatInline[:nInline]
-							if len(values) > cap(s)-len(s) {
-								s = grow(&p.led, s, len(values))
-							}
-							s = append(s, values...)
-							p.seen = s
-						}
-						if len(p.seen) == cap(p.seen) {
-							p.seen = grow(&p.led, p.seen, 1)
-						}
-						p.seen = append(p.seen, h)
-					}
-				}
-				tag = Handle(r.symbol) << 32
-			}
-			if r.childCount > 0 {
-				for _, k := range p.kidSpan(r.childrenStart, r.childCount) {
-					if k&1 == 0 && k != 0 {
-						if len(stack) == cap(stack) {
-							stack = grow(&p.led, stack, 1)
-						}
-						stack = append(stack, k|tag)
-					}
-				}
-			}
-		}
-		if !ledActive {
-			p.clearNewMarks()
-		}
-		p.scratch = stack[:0]
-		if spilled {
-			return p.seen, collectRepeats, true
-		}
-		return p.repeatInline[:nInline], collectRepeats, true
-	}
-	seen := p.seen[:0]
-	ledActive := p.led.Active()
-	// discoveryWork: ledger-only polls, as in the logging walk above.
-	discoveryWork := 0
-	if ledActive {
-		defer func() {
-			for _, h := range seen {
-				p.rec(h).flags &^= heapMark
-			}
-			p.scratch, p.seen = stack[:0], seen[:0]
-		}()
-	}
 	for len(stack) > 0 {
-		h := stack[len(stack)-1]
+		entry := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if h == 0 || h&1 != 0 || !p.isNew(h) {
+		h := Handle(uint32(entry))
+		if h == 0 || h&1 != 0 {
 			continue
 		}
-		r := p.rec(h)
-		if r.flags&heapMark != 0 {
+		m, bit := p.marksOf(h)
+		if m.made&bit == 0 && !p.fresh {
+			if len(p.older) == cap(p.older) {
+				p.older = grow(&p.led, p.older, 1)
+			}
+			p.older = append(p.older, h)
+			continue
+		}
+		if m.reached&bit != 0 {
 			p.addMulti(h)
 			continue
 		}
-		if len(seen) == cap(seen) {
-			seen = grow(&p.led, seen, 1)
-		}
-		seen = append(seen, h)
-		r.flags |= heapMark
+		m.reached |= bit
+		r := p.rec(h)
 		if ledActive && r.childCount > 0 {
 			discoveryWork++
 			if discoveryWork >= operationsPerCheck {
@@ -1478,22 +1373,71 @@ func (p *Parser) findMultiWalkInto() ([]Handle, bool, bool) {
 				}
 			}
 		}
+		var tag Handle
+		if collectRepeats && r.repeatDepth > 0 {
+			if Symbol(entry>>32) != r.symbol {
+				if !spilled && nInline < len(p.repeatInline) {
+					p.repeatInline[nInline] = h
+					nInline++
+				} else {
+					if !spilled {
+						spilled = true
+						s := p.seen[:0]
+						values := p.repeatInline[:nInline]
+						if len(values) > cap(s)-len(s) {
+							s = grow(&p.led, s, len(values))
+						}
+						s = append(s, values...)
+						p.seen = s
+					}
+					if len(p.seen) == cap(p.seen) {
+						p.seen = grow(&p.led, p.seen, 1)
+					}
+					p.seen = append(p.seen, h)
+				}
+			}
+			tag = Handle(r.symbol) << 32
+		}
 		if r.childCount > 0 {
 			for _, k := range p.kidSpan(r.childrenStart, r.childCount) {
 				if k&1 == 0 && k != 0 {
 					if len(stack) == cap(stack) {
 						stack = grow(&p.led, stack, 1)
 					}
-					stack = append(stack, k)
+					stack = append(stack, k|tag)
 				}
 			}
 		}
 	}
-	for _, h := range seen {
-		p.rec(h).flags &^= heapMark
+	p.scratch = stack[:0]
+	p.walked = p.finished
+	if spilled {
+		return p.seen, collectRepeats, true
 	}
-	p.scratch, p.seen = stack[:0], seen[:0]
-	return nil, false, true
+	return p.repeatInline[:nInline], collectRepeats, true
+}
+
+// clearReached clears the marks that findMultiWalk made in a fresh parse, which has no sweep.
+func (p *Parser) clearReached() {
+	for _, side := range p.refs {
+		for i := range side.marks {
+			side.marks[i].reached = 0
+		}
+	}
+}
+
+// publishRoot publishes the new tree of an incremental parse (lifetime.go, step 3).
+// The walk before the balance step has already found the owners that the tree adds,
+// unless the parse has put the balanced part into a larger tree since. It returns
+// false if the parser has to stop.
+func (p *Parser) publishRoot() bool {
+	if p.walked != p.finished {
+		if _, _, ok := p.findMultiWalkInto(); !ok {
+			return false
+		}
+	}
+	p.publish(p.older, p.multi) // a failure here poisons the store and is swallowed
+	return true
 }
 
 // addMulti accounts for map buckets before inserting a new key. The conservative
@@ -1514,16 +1458,14 @@ func (p *Parser) addMulti(h Handle) {
 
 // maxMarkIndex bounds the record index for which findMultiBits keeps its marks
 // in a bit set (one bit per slot: 2 MiB at the bound). A fresh parse that has
-// handed out more slots takes the walk with flag marks.
+// handed out more slots takes findMultiWalk.
 var maxMarkIndex uint32 = 1 << 24 // a variable so that a test can lower it
 
-// findMultiBits is findMultiWalk for a fresh parse, with the marks kept in a bit
-// set indexed by record slot instead of in the flags word of each record. It
-// visits the same records in the same order and counts the same owners, so p.multi
-// is the same map. It writes nothing in the store (the flag walk dirties the line
-// of every record twice, once to mark and once to clear) and needs no list of the
-// visited records. Every record of a fresh parse is new. It reports false, having
-// changed nothing, when the slot count is over maxMarkIndex.
+// findMultiBits is findMultiWalk for a fresh parse, with the marks kept in one bit
+// set of the parser and not beside the records. It visits the same records in the
+// same order and counts the same owners, so p.multi is the same map. It writes
+// nothing in the store. Every record of a fresh parse is new. It reports false,
+// having changed nothing, when the slot count is over maxMarkIndex.
 func (p *Parser) findMultiBits() bool {
 	_, used, _ := p.findMultiBitsInto()
 	return used
@@ -1624,21 +1566,6 @@ func (p *Parser) findMultiBitsInto() ([]Handle, bool, bool) {
 	return p.repeatInline[:nInline], true, true
 }
 
-// countFreshShared gives the owners that findMulti found to the reference words
-// of a fresh tree, so that releasing the tree and a later tree that also owns
-// the record count it once per owner, as C does (the caller holds the lease).
-func (p *Parser) countFreshShared() {
-	c := p.core
-	for h, n := range p.multi {
-		w := &p.refs[h>>(recShift+1)].refs[(h>>1)&recMask]
-		if uint64(*w&countMask)+uint64(n) > uint64(c.countLimit.Load()) {
-			c.limitPanic("reference count limit reached")
-		}
-		*w += n
-		counters.shared.Add(int64(n))
-	}
-}
-
 // cloneState gives the heap leaf copy r its own scanner-state bytes (C/subtree.c:271-275).
 func (p *Store) cloneState(r *rec, cur *arenaCur) {
 	if r.childCount != 0 || r.flags&heapHasExternalTokens == 0 || r.namedChildCount == 0 {
@@ -1697,12 +1624,7 @@ func (p *Parser) balance() bool {
 		anyZero := false
 		trackVisited := len(repeats) > 1
 		if ledActive {
-			defer func() {
-				if anyZero && !p.fresh {
-					p.clearNewMarks()
-				}
-				p.scratch, p.compressTmp, p.seen = stack[:0], tmp[:0], p.seen[:0]
-			}()
+			defer func() { p.scratch, p.compressTmp, p.seen = stack[:0], tmp[:0], p.seen[:0] }()
 		}
 		for _, root := range repeats {
 			rr := p.rec(root)
@@ -1720,7 +1642,7 @@ func (p *Parser) balance() bool {
 					if p.reachBits[idx>>6]&(uint64(1)<<(idx&63)) == 0 {
 						continue
 					}
-				} else if rr.flags&heapMark != 0 {
+				} else if m, bit := p.marksOf(root); m.balanced&bit != 0 {
 					continue
 				}
 			}
@@ -1749,7 +1671,8 @@ func (p *Parser) balance() bool {
 						idx := uint32(tree >> 1)
 						p.reachBits[idx>>6] &^= uint64(1) << (idx & 63)
 					} else {
-						r.flags |= heapMark
+						m, bit := p.marksOf(tree)
+						m.balanced |= bit
 					}
 				}
 				k := p.kidSpan(r.childrenStart, r.childCount)
@@ -1804,13 +1727,13 @@ func (p *Parser) balance() bool {
 					}
 				}
 				if !compressed && r.repeatDepth > 0 && len(k) == 2 && r.flags&heapRepeatSpineAlias == 0 {
-					if r1 != nil && (zeroHasSymChild || r1.repeatDepth > 0) && r1.symbol == sym && r1.childCount >= 2 && (p.fresh || r1.flags&heapNew != 0) {
+					if r1 != nil && (zeroHasSymChild || r1.repeatDepth > 0) && r1.symbol == sym && r1.childCount >= 2 && p.isNew(k[0]) {
 						if len(stack) == cap(stack) {
 							stack = grow(&p.led, stack, 1)
 						}
 						stack = append(stack, k[0])
 					}
-					if r2 != nil && (zeroHasSymChild || r2.repeatDepth > 0) && r2.symbol == sym && r2.childCount >= 2 && (p.fresh || r2.flags&heapNew != 0) {
+					if r2 != nil && (zeroHasSymChild || r2.repeatDepth > 0) && r2.symbol == sym && r2.childCount >= 2 && p.isNew(k[1]) {
 						if len(stack) == cap(stack) {
 							stack = grow(&p.led, stack, 1)
 						}
@@ -1821,7 +1744,7 @@ func (p *Parser) balance() bool {
 				for _, child := range k {
 					if child&1 == 0 {
 						cr := p.rec(child)
-						if (zeroHasSymChild || cr.repeatDepth > 0) && cr.symbol == sym && cr.childCount >= 2 && (p.fresh || cr.flags&heapNew != 0) {
+						if (zeroHasSymChild || cr.repeatDepth > 0) && cr.symbol == sym && cr.childCount >= 2 && p.isNew(child) {
 							if len(stack) == cap(stack) {
 								stack = grow(&p.led, stack, 1)
 							}
@@ -1832,9 +1755,6 @@ func (p *Parser) balance() bool {
 			}
 		}
 		if !ledActive {
-			if anyZero && !p.fresh {
-				p.clearNewMarks()
-			}
 			p.scratch, p.compressTmp, p.seen = stack[:0], tmp[:0], p.seen[:0]
 		}
 		return true
@@ -1929,7 +1849,6 @@ func (p *Parser) balance() bool {
 // its own copy of the scanner-state bytes (C/subtree.c:271-275).
 func (p *Store) copyHeapLeaf(h Handle) Handle {
 	r := *p.rec(h)
-	r.flags &^= heapNew | heapMark
 	nh := p.claim()
 	p.cloneState(&r, &p.core.pc)
 	p.nCopy++
