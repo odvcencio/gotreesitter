@@ -353,9 +353,9 @@ func publishTree(s *Store, root Handle) {
 
 // releaseTree gives up one owner of root, as a drain does.
 func releaseTree(s *Store, root Handle) {
-	was := s.core.freeCounts()
+	s.core.beginFree()
 	s.releaseWalk(root)
-	s.flushFree(was)
+	s.flushFree()
 }
 
 // marksLeft counts the groups of 64 records that carry a mark of an incremental parse.

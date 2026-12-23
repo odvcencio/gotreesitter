@@ -62,7 +62,7 @@ func ownersAreExact(t *testing.T, name string, local bool) {
 			from := rng.Intn(len(text))
 			add = slices.Clone(text[from:min(len(text), from+rng.Intn(400))])
 		case 2, 3: // go back to the first text
-			at, end = 0, len(text)
+			at = 0
 			for at < min(len(text), len(src)) && text[at] == src[at] {
 				at++
 			}

@@ -130,13 +130,13 @@ type Parser struct {
 	cacheStreamCursor uint32             // streamCursor at which cacheTok was lexed
 	repeatInline      [32]Handle         // inline scratch for top-level repeat roots in findMulti
 
-	local localRun  // local.go
-	notes noteTaker // local_notes.go
-
 	// What the last findMultiWalk found, for the publication: the root it began at (0 for
 	// none), and the older records that the new ones hold, one entry for each slot.
 	walked Handle
 	older  []Handle
+
+	local localRun  // local.go
+	notes noteTaker // local_notes.go
 }
 
 // NewParser returns a parser for the language described by c, or an error
