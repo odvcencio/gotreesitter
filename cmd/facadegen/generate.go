@@ -83,8 +83,8 @@ var engineInternalExports = map[string]bool{
 	"RegisterMaxDecompressedBlobSize":    true,
 	"RegisterMemoryEnvProviders":         true,
 	"SetParserAmbiguityProfile":          true,
+	"StoredSymbolNames":                  true,
 	"TokenSourceCapabilities":            true,
-	"UnescapePunctuationSymbolName":      true,
 	"UnwrapHostLanguage":                 true,
 	"UnwrapHostScanner":                  true,
 	"UnwrapLanguageBlobV3":               true,
@@ -2134,12 +2134,12 @@ func sliceCast[Src, Dst any](s []Src) []Dst {
 }
 
 func encodeHostLanguageGob(host unsafe.Pointer, w io.Writer, stripLargeStateGotos bool) error {
-	l := (*Language)(host)
+	l := shallowCopyExportedLanguageFields((*Language)(host))
 	if stripLargeStateGotos {
-		clone := shallowCopyExportedLanguageFields(l)
-		clone.LargeStateGotos = nil
-		l = clone
+		l.LargeStateGotos = nil
 	}
+	names, metadata := engine.StoredSymbolNames(l.SymbolNames, sliceCast[SymbolMetadata, engine.SymbolMetadata](l.SymbolMetadata))
+	l.SymbolNames, l.SymbolMetadata = names, sliceCast[engine.SymbolMetadata, SymbolMetadata](metadata)
 	return gob.NewEncoder(w).Encode(l)
 }
 

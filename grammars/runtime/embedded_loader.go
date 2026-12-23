@@ -107,10 +107,8 @@ func loadEmbeddedLanguage(blobName string) *gotreesitter.Language {
 // when loading blobs that came from BlobByName, grammar_subset, or a remote
 // WASM bundle and the caller knows the language name.
 func LoadLanguage(name string, data []byte) (*gotreesitter.Language, error) {
-	// Decode through the same post-decode repairs as the embedded cache
-	// (decodeLanguageBlobData): the no-lookahead lex-mode repair, which does
-	// not depend on the name, and the JS/TS and Dart symbol repairs, which
-	// return early for a name they do not recognise.
+	// Decode through the same post-decode repair as the embedded cache
+	// (decodeLanguageBlobData).
 	lang, err := decodeLanguageBlobData(canonicalLanguageName(name), data)
 	if err != nil {
 		return nil, err
@@ -479,7 +477,7 @@ func decodeEmbeddedLanguage(blobName string) (*gotreesitter.Language, [32]byte, 
 }
 
 // DecodeAndCertifyLanguageBlob decodes a raw grammar blob and reproduces
-// every step of the embedded loader: the post-decode table repairs
+// every step of the embedded loader: the post-decode table repair
 // (decodeLanguageBlobData), then the registered scanner.
 //
 // name is both the scanner registry key and lang.Name; the two stay one value
@@ -507,78 +505,7 @@ func decodeLanguageBlobData(blobName string, data []byte) (*gotreesitter.Languag
 		return nil, fmt.Errorf("decode grammar blob %q: %w", blobName, err)
 	}
 	repairNoLookaheadLexModes(lang)
-	repairJavaScriptTypeScriptOptionalChainTokenSymbol(blobName, lang)
-	repairDartCollapsedLeafTokenSymbols(blobName, lang)
 	return lang, nil
-}
-
-func repairJavaScriptTypeScriptOptionalChainTokenSymbol(blobName string, lang *gotreesitter.Language) {
-	if lang == nil {
-		return
-	}
-	name := strings.TrimSuffix(blobName, ".bin")
-	if slash := strings.LastIndexAny(name, "/\\"); slash >= 0 {
-		name = name[slash+1:]
-	}
-	switch name {
-	case "javascript", "typescript", "tsx":
-	default:
-		return
-	}
-	if !embeddedLanguageHasSymbolName(lang, "optional_chain") || embeddedLanguageHasSymbolName(lang, "?.") {
-		return
-	}
-	for len(lang.SymbolMetadata) < len(lang.SymbolNames) {
-		lang.SymbolMetadata = append(lang.SymbolMetadata, gotreesitter.SymbolMetadata{})
-	}
-	lang.SymbolNames = append(lang.SymbolNames, "?.")
-	lang.SymbolMetadata = append(lang.SymbolMetadata, gotreesitter.SymbolMetadata{
-		Name:    "?.",
-		Visible: true,
-		Named:   false,
-	})
-}
-
-func repairDartCollapsedLeafTokenSymbols(blobName string, lang *gotreesitter.Language) {
-	if lang == nil {
-		return
-	}
-	name := strings.TrimSuffix(blobName, ".bin")
-	if slash := strings.LastIndexAny(name, "/\\"); slash >= 0 {
-		name = name[slash+1:]
-	}
-	if name != "dart" {
-		return
-	}
-	repairCollapsedLeafTokenSymbol(lang, "nullable_type", "?")
-	repairCollapsedLeafTokenSymbol(lang, "null_literal", "null")
-}
-
-func repairCollapsedLeafTokenSymbol(lang *gotreesitter.Language, parentName, childName string) {
-	if !embeddedLanguageHasSymbolName(lang, parentName) || embeddedLanguageHasSymbolName(lang, childName) {
-		return
-	}
-	for len(lang.SymbolMetadata) < len(lang.SymbolNames) {
-		lang.SymbolMetadata = append(lang.SymbolMetadata, gotreesitter.SymbolMetadata{})
-	}
-	lang.SymbolNames = append(lang.SymbolNames, childName)
-	lang.SymbolMetadata = append(lang.SymbolMetadata, gotreesitter.SymbolMetadata{
-		Name:    childName,
-		Visible: true,
-		Named:   false,
-	})
-}
-
-func embeddedLanguageHasSymbolName(lang *gotreesitter.Language, name string) bool {
-	if lang == nil {
-		return false
-	}
-	for _, symbolName := range lang.SymbolNames {
-		if symbolName == name {
-			return true
-		}
-	}
-	return false
 }
 
 // repairNoLookaheadLexModes reconstructs C's END_OF_NON_TERMINAL_EXTRA

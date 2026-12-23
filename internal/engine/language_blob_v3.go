@@ -2400,7 +2400,8 @@ func encodeLanguageFieldsV3(l *LanguageFields) []byte {
 
 	// 2. Strings & SymbolMetadata
 	var strSB v3Writer
-	strSB.bytes(encodeStringsBlockV3(l.SymbolNames))
+	storedNames, _ := StoredSymbolNames(l.SymbolNames, nil)
+	strSB.bytes(encodeStringsBlockV3(storedNames))
 	strSB.bytes(encodeStringsBlockV3(l.FieldNames))
 	strSB.u(sliceNilTag(l.SymbolMetadata == nil, len(l.SymbolMetadata)))
 	if l.SymbolMetadata != nil {
@@ -2412,7 +2413,7 @@ func encodeLanguageFieldsV3(l *LanguageFields) []byte {
 				f |= 16
 			} else {
 				metaCustomIdxS.u(uint64(i))
-				customNames = append(customNames, sm.SymbolName)
+				customNames = append(customNames, storedSymbolName(sm.SymbolName))
 			}
 			metaFlagS.byte(f)
 		}
@@ -2651,6 +2652,7 @@ func DecodeLanguageBlobV3Payload(raw []byte) (*LanguageFields, error) {
 	if err != nil {
 		return nil, err
 	}
+	restoreSymbolNames(l.SymbolNames, nil)
 	l.FieldNames, err = decodeStringsBlockV3(strSR.slice(), budget)
 	if err != nil {
 		return nil, err
@@ -2679,7 +2681,7 @@ func DecodeLanguageBlobV3Payload(raw []byte) (*LanguageFields, error) {
 			if customIdxS.err != nil {
 				return nil, customIdxS.err
 			}
-			customMap[idx] = customNames[k]
+			customMap[idx] = loadedSymbolName(customNames[k])
 		}
 		if err := customIdxS.done("v3 symbol_metadata customIdx"); err != nil {
 			return nil, err

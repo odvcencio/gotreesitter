@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"sort"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -20,22 +21,38 @@ var L6Ignored = map[string]string{
 // l6Skipped holds the struct indices of the Language fields that L6Ignored
 // names, so the records skip a field by its index.
 var l6Skipped = func() map[int]bool {
-	t := reflect.TypeOf((*gts.Language)(nil)).Elem()
 	skipped := map[int]bool{}
 	for field := range L6Ignored {
-		sf, ok := t.FieldByName(field)
-		if !ok {
-			panic("ref: L6Ignored names no Language field " + field)
-		}
-		skipped[sf.Index[0]] = true
+		skipped[languageField(field)] = true
 	}
 	return skipped
 }()
 
+// languageField is the struct index of a field of the Language.
+func languageField(name string) int {
+	sf, ok := reflect.TypeOf((*gts.Language)(nil)).Elem().FieldByName(name)
+	if !ok {
+		panic("ref: no Language field " + name)
+	}
+	return sf.Index[0]
+}
+
 // languageRecords writes one L6 record per exported field of the Language, in
 // struct order: the field name and the digest of a canonical text of its
-// value (see writeValue).
+// value (see writeValue). The text spells symbol names as a grammar file does
+// (see fileName).
 func languageRecords(lang *gts.Language) []string {
+	names, metadata := slices.Clone(lang.SymbolNames), slices.Clone(lang.SymbolMetadata)
+	for i := range names {
+		names[i] = fileName(names[i])
+	}
+	for i := range metadata {
+		metadata[i].Name = fileName(metadata[i].Name)
+	}
+	spelled := map[int]reflect.Value{
+		languageField("SymbolNames"):    reflect.ValueOf(names),
+		languageField("SymbolMetadata"): reflect.ValueOf(metadata),
+	}
 	v := reflect.ValueOf(lang).Elem()
 	t := v.Type()
 	var out []string
@@ -44,8 +61,12 @@ func languageRecords(lang *gts.Language) []string {
 		if !f.IsExported() || l6Skipped[i] {
 			continue
 		}
+		value, ok := spelled[i]
+		if !ok {
+			value = v.Field(i)
+		}
 		h := sha256.New()
-		writeValue(h, v.Field(i))
+		writeValue(h, value)
 		out = append(out, line("L6", "field", f.Name, hex.EncodeToString(h.Sum(nil)[:8])))
 	}
 	return out

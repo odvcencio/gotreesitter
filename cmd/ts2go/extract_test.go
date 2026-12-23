@@ -1236,9 +1236,9 @@ func TestUnescapeCStringFullEscapeSet(t *testing.T) {
 		name, input, want string
 	}{
 		// Trigraph-avoidance escape: C writes anonymous "?" tokens as "\?".
-		{"question mark uses internal escape", `\?`, `\?`},
-		{"keyword token keeps internal escape", `defined\?`, `defined\?`},
-		{"nullish coalescing assign keeps internal escapes", `\?\?=`, `\?\?=`},
+		{"question mark", `\?`, `?`},
+		{"keyword token with a question mark", `defined\?`, `defined?`},
+		{"nullish coalescing assignment", `\?\?=`, `??=`},
 		// \uXXXX universal-character-name — the actual form tree-sitter's C
 		// generator emits for non-ASCII symbol spellings (agda's "∀").
 		{"already-decoded unicode passes through", "∀", "∀"},
@@ -1247,7 +1247,7 @@ func TestUnescapeCStringFullEscapeSet(t *testing.T) {
 		// text. Must decode to exactly one backslash, and the following
 		// character must NOT be reinterpreted as part of another escape.
 		{"doubled backslash then paren stays literal", `\\(`, `\(`},
-		{"literal backslash question keeps two internal layers", `\\\?`, `\\?`},
+		{"literal backslash question", `\\\?`, `\?`},
 		{"doubled backslash then hash-paren (cue/pkl)", `\\#(`, `\#(`},
 		// New escape kinds added alongside \?.
 		{"alert", `bell\a`, "bell\a"},

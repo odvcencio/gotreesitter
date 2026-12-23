@@ -3,6 +3,7 @@ package grammargen
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/engine"
@@ -141,38 +142,13 @@ func decodeLanguageBlob(data []byte) (*gotreesitter.Language, error) {
 	return (*gotreesitter.Language)(ptr), nil
 }
 
-func repairGeneratedCompatibilitySymbols(lang *gotreesitter.Language) {
-	if lang == nil {
-		return
+// restoreAnonymousNames undoes escapeAnonymousName, so that the names of a
+// finished Language are the ones that C reports.
+func restoreAnonymousNames(lang *gotreesitter.Language) {
+	for i, name := range lang.SymbolNames {
+		lang.SymbolNames[i] = strings.ReplaceAll(name, `\?`, "?")
 	}
-	switch lang.Name {
-	case "dart":
-		repairGeneratedCollapsedLeafTokenSymbol(lang, "nullable_type", "?")
-		repairGeneratedCollapsedLeafTokenSymbol(lang, "null_literal", "null")
+	for i := range lang.SymbolMetadata {
+		lang.SymbolMetadata[i].Name = strings.ReplaceAll(lang.SymbolMetadata[i].Name, `\?`, "?")
 	}
-}
-
-func repairGeneratedCollapsedLeafTokenSymbol(lang *gotreesitter.Language, parentName, childName string) {
-	if !generatedLanguageHasSymbolName(lang, parentName) || generatedLanguageHasSymbolName(lang, childName) {
-		return
-	}
-	for len(lang.SymbolMetadata) < len(lang.SymbolNames) {
-		lang.SymbolMetadata = append(lang.SymbolMetadata, gotreesitter.SymbolMetadata{})
-	}
-	lang.SymbolNames = append(lang.SymbolNames, childName)
-	lang.SymbolMetadata = append(lang.SymbolMetadata, gotreesitter.SymbolMetadata{
-		Name:    childName,
-		Visible: true,
-		Named:   false,
-	})
-	lang.SymbolCount = uint32(len(lang.SymbolNames))
-}
-
-func generatedLanguageHasSymbolName(lang *gotreesitter.Language, name string) bool {
-	for _, symbolName := range lang.SymbolNames {
-		if symbolName == name {
-			return true
-		}
-	}
-	return false
 }

@@ -1610,8 +1610,7 @@ func generateWithReportCtx(bgCtx context.Context, g *Grammar, opts reportBuildOp
 		}
 	}
 	lang.Name = g.Name
-
-	repairGeneratedCompatibilitySymbols(lang)
+	restoreAnonymousNames(lang)
 
 	if len(keywordLexStates) > 0 {
 		lang.KeywordLexStates = keywordLexStates

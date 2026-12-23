@@ -7,11 +7,10 @@ import (
 	"testing"
 )
 
-// LoadLanguage must apply the same post-decode repairs as the embedded
-// cache (decodeLanguageBlobData), not just gotreesitter.LoadLanguage plus
-// scanner attachment. Each test below compares LoadLanguage against the
-// cached embedded language for a repair that only the embedded path used
-// to apply, so each fails without that fix.
+// LoadLanguage must apply the same post-decode repair as the embedded cache
+// (decodeLanguageBlobData), not just gotreesitter.LoadLanguage plus scanner
+// attachment. The test below compares it with the cached embedded language, so
+// it fails when only the embedded path applies the repair.
 
 func loadBlobForRepairTest(t *testing.T, name string) []byte {
 	t.Helper()
@@ -20,27 +19,6 @@ func loadBlobForRepairTest(t *testing.T, name string) []byte {
 		t.Fatalf("BlobByName(%q) returned no data", name)
 	}
 	return blob
-}
-
-func TestLoadLanguageAppliesJavaScriptSymbolRepair(t *testing.T) {
-	t.Cleanup(func() { PurgeEmbeddedLanguageCache() })
-
-	cached := JavascriptLanguage()
-	if !slices.Contains(cached.SymbolNames, "?.") {
-		t.Fatal("cached javascript has no repaired \"?.\" symbol; fixture does not exercise the repair")
-	}
-
-	lang, err := LoadLanguage("javascript", loadBlobForRepairTest(t, "javascript"))
-	if err != nil {
-		t.Fatalf("LoadLanguage(javascript): %v", err)
-	}
-	if !slices.Equal(lang.SymbolNames, cached.SymbolNames) {
-		t.Fatalf("SymbolNames differ from cached javascript: got len=%d, want len=%d",
-			len(lang.SymbolNames), len(cached.SymbolNames))
-	}
-	if !slices.Contains(lang.SymbolNames, "?.") {
-		t.Fatal("LoadLanguage(javascript) did not append the repaired \"?.\" symbol")
-	}
 }
 
 func TestLoadLanguageAppliesNoLookaheadLexModeRepair(t *testing.T) {

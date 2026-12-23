@@ -10,11 +10,9 @@ package querylangtest
 
 import (
 	"slices"
-	"strings"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/ccore"
-	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/query"
 )
 
@@ -86,24 +84,13 @@ func ForLanguage(lang *gotreesitter.Language, tables *ccore.Tables) *query.Langu
 			superEntries[i] = uint16(s)
 		}
 	}
-	symbolNames := lang.SymbolNames
-	for i, name := range lang.SymbolNames {
-		if strings.Contains(name, `\?`) {
-			symbolNames = make([]string, len(lang.SymbolNames))
-			copy(symbolNames, lang.SymbolNames[:i])
-			for j := i; j < len(lang.SymbolNames); j++ {
-				symbolNames[j] = engine.UnescapePunctuationSymbolName(lang.SymbolNames[j])
-			}
-			break
-		}
-	}
 	return &query.Language{
 		ABIVersion:          lang.LanguageVersion,
 		SymbolCount:         lang.SymbolCount,
 		TokenCount:          lang.TokenCount,
 		StateCount:          lang.StateCount,
 		FieldCount:          lang.FieldCount,
-		SymbolNames:         symbolNames,
+		SymbolNames:         lang.SymbolNames,
 		SymbolMetadata:      meta,
 		FieldNames:          lang.FieldNames,
 		NonTerminalAliasMap: ntAlias,

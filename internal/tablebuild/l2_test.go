@@ -110,7 +110,7 @@ func (b *l2Build) records() []string {
 	l := b.layout
 	var out []string
 	for i, name := range l.SymbolNames {
-		out = append(out, l2Line("L2", "symbol", strconv.Itoa(i), strconv.Quote(AtRestSymbolName(name))))
+		out = append(out, l2Line("L2", "symbol", strconv.Itoa(i), ref.QuoteName(name)))
 	}
 	out = append(out, l2Line("L2", "max-alias-sequence-length", strconv.Itoa(l.MaxAliasSequenceLength)))
 	for id := 0; id < l.ProductionIDCount; id++ {
