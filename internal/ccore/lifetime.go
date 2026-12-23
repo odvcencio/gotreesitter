@@ -177,7 +177,8 @@ func (s *Store) drain() {
 		c.mu.Unlock()
 		return
 	}
-	done, was := 0, c.freeCounts()
+	done := 0
+	c.beginFree()
 	defer func() {
 		if done < len(ops) {
 			c.mu.Lock()
@@ -199,7 +200,7 @@ func (s *Store) drain() {
 			s.releaseWalk(o.h)
 		}
 	}
-	s.flushFree(was)
+	s.flushFree()
 	c.mu.Lock()
 	c.spare = ops[:0]
 	c.mu.Unlock()

@@ -151,6 +151,7 @@ type storeCore struct {
 	freeRec []uint32
 	freeKid [numKidClasses][]uint32
 	freeSt  [numStClasses][]uint32
+	batch   freeCounts // see beginFree
 	sortTmp []uint32
 
 	// The same for what the edit allocator made. These free lists do run through the
@@ -831,9 +832,11 @@ func (s *Store) allocKids(cur *arenaCur, n uint32, takeFree bool) uint32 {
 		return largeBit | idx
 	}
 	class, size := kidClass(n)
-	if free := c.freeKid[class]; takeFree && len(free) > 0 {
-		c.freeKid[class] = free[:len(free)-1]
-		return free[len(free)-1]
+	if takeFree { // an edit must not even look: the list belongs to the parse that runs beside it
+		if free := c.freeKid[class]; len(free) > 0 {
+			c.freeKid[class] = free[:len(free)-1]
+			return free[len(free)-1]
+		}
 	}
 	if cur.kidPage < 0 || cur.kidOff+int(size) > kidPageLen {
 		s.growKids(cur)
@@ -859,9 +862,11 @@ func (s *Store) kidSpan(start, n uint32) []Handle {
 func (s *Store) allocState(cur *arenaCur, n uint32, takeFree bool) uint32 {
 	c := s.core
 	class, size := stClass(n)
-	if free := c.freeSt[class]; takeFree && len(free) > 0 {
-		c.freeSt[class] = free[:len(free)-1]
-		return free[len(free)-1]
+	if takeFree { // see allocKids
+		if free := c.freeSt[class]; len(free) > 0 {
+			c.freeSt[class] = free[:len(free)-1]
+			return free[len(free)-1]
+		}
 	}
 	if cur.stPage < 0 || cur.stOff+int(size) > stPageLen {
 		s.growState(cur)
@@ -1066,7 +1071,7 @@ func (s *Store) sweep(all bool) {
 	}
 	c.fire("sweep")
 	hk := c.hook.Load()
-	was := c.freeCounts()
+	c.beginFree()
 	for i := len(c.touched) - 1; i >= 0; i-- { // about from the highest record to the lowest: see flushFree
 		page := c.touched[i]
 		side := s.refs[page]
@@ -1090,7 +1095,7 @@ func (s *Store) sweep(all bool) {
 		side.logged = false
 	}
 	c.touched = c.touched[:0]
-	s.flushFree(was)
+	s.flushFree()
 }
 
 // forgetWalk clears the marks of the last findMulti, so that another one can start.
@@ -1174,29 +1179,30 @@ type freeCounts struct {
 	st  [numStClasses]int
 }
 
-func (c *storeCore) freeCounts() (n freeCounts) {
-	n.rec = len(c.freeRec)
+// beginFree begins a batch of frees, and flushFree ends it.
+func (c *storeCore) beginFree() {
+	c.batch.rec = len(c.freeRec)
 	for i := range c.freeKid {
-		n.kid[i] = len(c.freeKid[i])
+		c.batch.kid[i] = len(c.freeKid[i])
 	}
 	for i := range c.freeSt {
-		n.st[i] = len(c.freeSt[i])
+		c.batch.st[i] = len(c.freeSt[i])
 	}
-	return n
 }
 
-// flushFree ends a batch that began when the free lists had the lengths was: it puts
-// what the batch freed in descending order of address, so that the parse takes the
-// lowest first. A tree that a parse builds from freed memory then lies in memory in
-// the order in which it was built, like a tree in new pages.
-func (s *Store) flushFree(was freeCounts) {
-	c := s.core
-	s.sortFree(c.freeRec, was.rec)
-	for i := range c.freeKid {
-		s.sortFree(c.freeKid[i], was.kid[i])
-	}
-	for i := range c.freeSt {
-		s.sortFree(c.freeSt[i], was.st[i])
+// flushFree puts what the batch freed in descending order of address, so that the parse
+// takes the lowest first. A tree that a parse builds from freed memory then lies in memory
+// in the order in which it was built, like a tree in new pages. The order of a few records,
+// which is what a small edit frees, makes no difference.
+func (s *Store) flushFree() {
+	if c := s.core; len(c.freeRec)-c.batch.rec > 32 {
+		s.sortFree(c.freeRec, c.batch.rec)
+		for i := range c.freeKid {
+			s.sortFree(c.freeKid[i], c.batch.kid[i])
+		}
+		for i := range c.freeSt {
+			s.sortFree(c.freeSt[i], c.batch.st[i])
+		}
 	}
 	s.flushFreeEdit()
 }
