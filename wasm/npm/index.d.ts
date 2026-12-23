@@ -69,6 +69,7 @@ export interface WasmDocumentHighlightRange {
   startPoint: WasmPoint;
   endPoint: WasmPoint;
   capture: string;
+  /** Index of the pattern in the highlight query that gave the range its capture. */
   patternIndex: number;
 }
 

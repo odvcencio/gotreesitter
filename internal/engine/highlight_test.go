@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1034,7 +1035,8 @@ func TestHighlighterCapturePolicyPainter(t *testing.T) {
 		})
 		r.Shuffle(len(added), func(i, j int) { added[i], added[j] = added[j], added[i] })
 
-		// Model: pick the winner of every byte, then join equal neighbors.
+		// Model: pick the winner of every byte, then join neighbors with the same
+		// capture and pattern.
 		var want []HighlightRange
 		for b := uint32(0); b < size; b++ {
 			winner := -1
@@ -1056,7 +1058,12 @@ func TestHighlighterCapturePolicyPainter(t *testing.T) {
 			if winner < 0 {
 				continue
 			}
-			want = appendHighlightSegment(want, HighlightRange{StartByte: b, EndByte: b + 1, Capture: added[winner].Capture})
+			w := added[winner]
+			if n := len(want); n > 0 && want[n-1].EndByte == b && want[n-1].Capture == w.Capture && want[n-1].PatternIndex == w.PatternIndex {
+				want[n-1].EndByte++
+				continue
+			}
+			want = append(want, HighlightRange{StartByte: b, EndByte: b + 1, Capture: w.Capture, PatternIndex: w.PatternIndex})
 		}
 
 		tiers := highlightTiers{base: base[:0]}
@@ -1067,8 +1074,8 @@ func TestHighlighterCapturePolicyPainter(t *testing.T) {
 		resolved := tiers.resolve(scratch[:0])
 		scratch = resolved[:0]
 		got := visibleHighlights(resolved, wholeDocument)
-		if gotText, wantText := formatHighlightRanges(got), formatHighlightRanges(want); gotText != wantText {
-			t.Fatalf("round %d\nadded: %+v\ngot  %s\nwant %s", round, added, gotText, wantText)
+		if !slices.Equal(got, want) {
+			t.Fatalf("round %d\nadded: %+v\ngot  %+v\nwant %+v", round, added, got, want)
 		}
 	}
 }

@@ -26,6 +26,10 @@ const (
 // HighlightRange represents a styled range of source code, mapping a byte span
 // to a capture name from a highlight query. The editor maps capture names
 // (e.g., "keyword", "string", "function") to FSS style classes.
+//
+// PatternIndex is the pattern of the highlight query that gave the range its
+// capture. For the same span, a later pattern wins over an earlier one. The
+// patterns of an injected language count on from the query's PatternCount.
 type HighlightRange struct {
 	StartByte    uint32
 	EndByte      uint32
@@ -617,7 +621,7 @@ func (tg *Tagger) TagUTF16Bytes(source []byte, order UTF16ByteOrder) ([]UTF16Tag
 type TaggerOption func(*Tagger)
 
 // UTF16HighlightRange is a styled source range in UTF-16 code-unit
-// coordinates.
+// coordinates. PatternIndex means the same as in HighlightRange.
 type UTF16HighlightRange struct {
 	StartCodeUnit uint32
 	EndCodeUnit   uint32
