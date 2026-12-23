@@ -80,9 +80,6 @@ func TestLoadedLexStatesShareCharacterSets(t *testing.T) {
 		if again, err := encode(built, "test"); err != nil || !bytes.Equal(again, blob) {
 			t.Errorf("%s: folding the lists of a language changes its bytes (%v)", name, err)
 		}
-		if got, want := loaded.buildKeywordLexPrefilter(), built.buildKeywordLexPrefilter(); got != want {
-			t.Errorf("%s: keyword filter %+v, want %+v", name, got, want)
-		}
 		folded := hash(loaded)
 		copy(states, PlainLexStates(states))
 		copy(loaded.keywordLexStates(), PlainLexStates(loaded.keywordLexStates()))

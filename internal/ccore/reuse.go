@@ -20,13 +20,6 @@ func (p *Parser) rnTree() Handle {
 	return 0
 }
 
-func (p *Parser) rnByteOffset() uint32 {
-	if len(p.rn) > 0 {
-		return p.rn[len(p.rn)-1].byteOffset
-	}
-	return ^uint32(0)
-}
-
 // SetReuseCheck switches the cross-check of the reuse cursor's external-token
 // shortcut (rnAdvanceAfterShift) on or off for this parser. Set it before
 // parsing; it is off in normal use. While it is on, each use of the shortcut

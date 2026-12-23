@@ -22,23 +22,12 @@ const (
 	ErrReuse                   // reuse of an old tree that has an error, and an incremental result that has one
 )
 
-// ShortcutPolicy controls the token-stable incremental shortcut.
-type ShortcutPolicy uint8
-
-const (
-	ShortcutDefault           ShortcutPolicy = iota // the historical policy for this set of modes
-	ShortcutOrdinary                                // use ordinary native incremental reuse
-	ShortcutTokenStable                             // the certificate covers the token-stable shortcut
-	ShortcutTokenStableLength                       // the certificate covers same-length and single-line length-changing leaf shortcuts
-)
-
 // Cert is one certificate of the generated list (gen.go).
 type Cert struct {
-	Shortcut ShortcutPolicy
-	Modes    uint8    // bits of Fresh, Recover, Scan, Incr, Ranges
-	Scanner  string   // %T of the external scanner the blob was checked with ("" for none)
-	Checked  []string // root-only fields compared with pinned C
-	Config   [32]byte // the effective-configuration hash of the blob's loaded language
+	Modes   uint8    // bits of Fresh, Recover, Scan, Incr, Ranges
+	Scanner string   // %T of the external scanner the blob was checked with ("" for none)
+	Checked []string // root-only fields compared with pinned C
+	Config  [32]byte // the effective-configuration hash of the blob's loaded language
 	// Providers lists the scan providers whose answers were compared with pinned C
 	// for this blob, by identity. Empty means none.
 	Providers []string
@@ -96,25 +85,9 @@ func (t *Test) HasProvider(id string) bool {
 
 var current atomic.Pointer[Test]
 
-// everActive is set once a certificate can have applied in this process: the
-// generated list is not empty, or a test certification was installed. It is
-// never cleared.
-var everActive atomic.Bool
-
 // everTest is set once a test certification was installed in this process. It
 // is never cleared.
 var everTest atomic.Bool
-
-func init() {
-	if len(Blobs) != 0 {
-		everActive.Store(true)
-	}
-}
-
-// EverActive reports whether any certificate has existed in this process. While
-// it is false no parse was served by the core and no tree has a core link, so
-// the hot paths of the root package ask this one flag and nothing else.
-func EverActive() bool { return everActive.Load() }
 
 // EverTest reports whether a test certification was ever installed in this
 // process. It is false in production. While it is false the core serves only
@@ -129,7 +102,6 @@ func Current() *Test { return current.Load() }
 // for package certifiedtest only; production code does not call it.
 func Swap(t *Test) *Test {
 	if t != nil {
-		everActive.Store(true)
 		everTest.Store(true)
 	}
 	return current.Swap(t)

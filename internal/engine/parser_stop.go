@@ -20,10 +20,3 @@ func (p *Parser) endParseOperationBudget(state parseOperationBudgetState) {
 		state.endBudget()
 	}
 }
-
-func (p *Parser) parseStopReasonNow() ParseStopReason {
-	if p == nil || (p.parseBudgetDepth == 0 && p.cancellationFlag == nil) {
-		return ParseStopNone
-	}
-	return p.activeParseStopReason()
-}

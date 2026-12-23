@@ -64,7 +64,7 @@ func TestCcoreIncrementalIncludedRangesJSONMatchesPinnedC(t *testing.T) {
 				t.Fatal(err)
 			}
 			core.SetStopAfter(1024, false)
-			core.SetShortcut(true)
+			core.SetLocal(true)
 			cp := sitter.NewParser()
 			defer cp.Close()
 			if err := cp.SetLanguage(cLanguage); err != nil {
@@ -134,8 +134,8 @@ func TestCcoreIncrementalIncludedRangesJSONMatchesPinnedC(t *testing.T) {
 			defer next.Release()
 			assertIncludedTreeMatchesC(t, core, next, newC)
 			goReuse, _, _ := core.ReuseStats()
-			if core.ShortcutTaken() {
-				t.Fatal("ranged parse unexpectedly used the contiguous shortcut")
+			if local, _ := core.LocalReparse(); local {
+				t.Fatal("a parse with included ranges was local")
 			}
 			if test.mustReuse && goReuse == 0 {
 				t.Fatalf("expected nonzero reuse, trace=%q", goTrace)
