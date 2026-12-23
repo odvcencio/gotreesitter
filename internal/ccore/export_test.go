@@ -330,7 +330,7 @@ func StoreInlinePages(t *Tree) int {
 }
 
 // StoreRetained is the capacity of what the store core of t holds after the store ended and is not a page
-// table: the pending and spare queues, the release stack, the log of touched pages and the free lists.
+// table: the pending and spare queues, the release stack, the log of touched groups and the free lists.
 func StoreRetained(t *Tree) (pending, spare, rel, touched, free int) {
 	c := t.c.store
 	c.mu.Lock()

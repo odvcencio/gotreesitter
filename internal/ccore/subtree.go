@@ -74,16 +74,16 @@ func (s *Store) claim() Handle {
 		c.limitPanic("record index limit reached")
 	}
 	side := s.refs[idx>>recShift]
-	if !side.logged {
-		// The page is logged before the record is taken. A refused reservation of
+	m := &side.marks[(idx&recMask)>>6]
+	if m.made == 0 {
+		// The group is logged before the record is taken. A refused reservation of
 		// room in the log then leaves the allocator as it was, and the abort sweep,
 		// which finds the record only through the log, cannot lose the slot.
 		// Nothing between the log entry and the mark can fail.
 		if len(c.touched) == cap(c.touched) {
 			c.touched = grow(s.lg(), c.touched, 1)
 		}
-		c.touched = append(c.touched, idx>>recShift)
-		side.logged = true
+		c.touched = append(c.touched, idx>>6)
 	}
 	if free > 0 {
 		c.freeRec = c.freeRec[:free-1]
@@ -91,7 +91,7 @@ func (s *Store) claim() Handle {
 	} else {
 		c.pc.recSlot++
 	}
-	side.marks[(idx&recMask)>>6].made |= 1 << (idx & 63)
+	m.made |= 1 << (idx & 63)
 	side.meta[idx&recMask] = recMeta{}
 	r := s.recAt(idx)
 	r.childCount, r.flags = 0, 0 // it owns no storage; the caller sets the rest

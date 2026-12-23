@@ -23,7 +23,7 @@ func TestStackLayoutCompact(t *testing.T) {
 	if got := unsafe.Sizeof(recMeta{}); got != 6 {
 		t.Fatalf("unsafe.Sizeof(recMeta{}) = %d, want 6", got)
 	}
-	if got, want := unsafe.Sizeof(recSidePage{}), uintptr(recPageLen*(4+6)+recPageLen/64*24+8); got != want {
+	if got, want := unsafe.Sizeof(recSidePage{}), uintptr(recPageLen*(4+6)+recPageLen/64*24); got != want {
 		t.Fatalf("unsafe.Sizeof(recSidePage{}) = %d, want %d", got, want)
 	}
 	if got := unsafe.Sizeof(lexState{}); got != 20 {

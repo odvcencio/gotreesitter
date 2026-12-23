@@ -2,8 +2,8 @@ package ccore
 
 import "testing"
 
-// A record leaves the free list only after its page is in the log of touched pages.
-// When the ledger refuses room for the page, the free list must be as it was:
+// A record leaves the free list only after its group of 64 is in the log of touched groups.
+// When the ledger refuses room for the group, the free list must be as it was:
 // the sweep after a stopped parse finds new records only through the log, so
 // a record taken before the refusal would be lost to the store.
 func TestClaimRefusedKeepsTheFreeList(t *testing.T) {
@@ -51,7 +51,7 @@ func TestClaimRefusedKeepsTheFreeList(t *testing.T) {
 	if len(c.freeRec) != 1 || c.freeRec[0] != idx || side.refs[idx&recMask] != flagFree {
 		t.Fatalf("the free list is %v after the refusal, want %d: the record was taken before the log had room", c.freeRec, idx)
 	}
-	if got := len(c.touched); got != LedgerGranularity/4 || side.logged || marksLeft(c) != 0 {
+	if got := len(c.touched); got != LedgerGranularity/4 || marksLeft(c) != 0 {
 		t.Fatalf("the log has %d entries after the refusal, want %d", got, LedgerGranularity/4)
 	}
 }
