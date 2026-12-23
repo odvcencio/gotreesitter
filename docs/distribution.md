@@ -53,6 +53,8 @@ v0.59.0, and it has no archives.
 
 - **Go toolchain:** `go install github.com/odvcencio/gotreesitter/cmd/gotreesitter@v1.0.0-rc.4` (see [cmd/gotreesitter/README.md](../cmd/gotreesitter/README.md); `@latest` is v0.59.0, which has no `serve`).
 - **Manual download:** the [release page](https://github.com/odvcencio/gotreesitter/releases/tag/v1.0.0-rc.4) has a `.tar.gz` or `.zip` archive for each platform and their `SHA256SUMS`.
+  The programs need macOS 12, Windows 10, Windows Server 2016 or Linux 3.2, or a newer version of these, because they are built with Go 1.26.
+  `gotreesitter version` prints the release, the commit and the Go version. The programs up to v1.0.0-rc.4 do not have this command.
 - **Linux / macOS one-line installer** (verifies `SHA256SUMS`, installs to `~/.local/bin` or to `GOTREESITTER_INSTALL_DIR`):
   ```sh
   curl -fsSL https://raw.githubusercontent.com/odvcencio/gotreesitter/main/scripts/install.sh | GOTREESITTER_VERSION=v1.0.0-rc.4 sh

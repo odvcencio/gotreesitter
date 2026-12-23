@@ -26,12 +26,14 @@ from typing import Dict, List, Tuple
 
 TARGETS: List[Tuple[str, str, str, str, Dict[str, str]]] = [
     # (id, wheel_platform_tag, goos, goarch, extra_env)
+    # The macOS tags name the oldest macOS that a program built with Go 1.26
+    # runs on. Raise them together with the Go version of package-artifacts.yml.
     ("manylinux_x64", "manylinux2014_x86_64", "linux", "amd64", {"GOAMD64": "v1"}),
     ("musllinux_x64", "musllinux_1_1_x86_64", "linux", "amd64", {"GOAMD64": "v1"}),
     ("manylinux_arm64", "manylinux2014_aarch64", "linux", "arm64", {}),
     ("musllinux_arm64", "musllinux_1_1_aarch64", "linux", "arm64", {}),
-    ("darwin_arm64", "macosx_11_0_arm64", "darwin", "arm64", {}),
-    ("darwin_x64", "macosx_10_9_x86_64", "darwin", "amd64", {"GOAMD64": "v1"}),
+    ("darwin_arm64", "macosx_12_0_arm64", "darwin", "arm64", {}),
+    ("darwin_x64", "macosx_12_0_x86_64", "darwin", "amd64", {"GOAMD64": "v1"}),
     ("win_x64", "win_amd64", "windows", "amd64", {"GOAMD64": "v1"}),
     ("win_arm64", "win_arm64", "windows", "arm64", {}),
 ]
@@ -43,6 +45,11 @@ def pep440_version(version: str) -> str:
     if m:
         return f"{m.group(1)}rc{m.group(2)}"
     return version
+
+
+def release_tag(version: str) -> str:
+    """Name the release tag of a SemVer or PEP 440 version: v1.0.0-rc.3 for 1.0.0rc3."""
+    return "v" + re.sub(r"(?<=\d)rc(\d+)$", r"-rc.\1", version)
 
 
 def sha256_record(data: bytes) -> str:
@@ -59,7 +66,9 @@ def write_zip_bytes(zf: zipfile.ZipFile, arcname: str, data: bytes, *, executabl
     return arcname, sha256_record(data), len(data)
 
 
-def build_go_binary(repo_root: Path, goos: str, goarch: str, extra_env: Dict[str, str], out_path: Path) -> None:
+def build_go_binary(
+    repo_root: Path, tag: str, goos: str, goarch: str, extra_env: Dict[str, str], out_path: Path
+) -> None:
     env = os.environ.copy()
     env.update({"GOWORK": "off", "CGO_ENABLED": "0", "GOOS": goos, "GOARCH": goarch})
     env.update(extra_env)
@@ -69,7 +78,7 @@ def build_go_binary(repo_root: Path, goos: str, goarch: str, extra_env: Dict[str
             "build",
             "-mod=readonly",
             "-trimpath",
-            "-ldflags=-s -w",
+            f"-ldflags=-s -w -X main.version={tag}",
             "-tags=gotreesitter_no_copyleft",
             "-o",
             str(out_path),
@@ -199,7 +208,7 @@ def main() -> int:
                 ext = ".exe" if goos == "windows" else ""
                 bin_path = tmp_path / f"gotreesitter-{goos}-{goarch}{ext}"
                 print(f"Building Go binary for {goos}/{goarch}...")
-                build_go_binary(repo_root, goos, goarch, extra_env, bin_path)
+                build_go_binary(repo_root, release_tag(args.version), goos, goarch, extra_env, bin_path)
                 built_bins[key] = bin_path
             whl = pack_wheel(
                 repo_root=repo_root,

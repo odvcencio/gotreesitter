@@ -25,6 +25,7 @@ gotreesitter grep -r 'log.Print($X)' 'fmt.Println($X)' main.go   # rewrite (add 
 gotreesitter serve                              # persistent NDJSON stdio worker (protocol v1)
 gotreesitter test --root ~/gts-corpora/grammar_parity --langs json,go
 gotreesitter languages
+gotreesitter version                            # release, commit, Go version, platform
 ```
 
 - The language comes from the file name or shebang. Pass `-l <name>` to choose a built-in language, or `-blob <file.bin>` on `parse`, `query`, and `grep` to load a custom compiled grammar blob. Use `-` as the file to read standard input. Then pass `-l` (or `-blob` on `parse`, `query` and `grep`), unless the first line is a shebang.

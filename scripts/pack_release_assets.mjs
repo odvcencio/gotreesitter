@@ -32,6 +32,11 @@ const commands = [
   { name: 'tsquery', pkg: './cmd/tsquery' },
 ];
 
+const host = {
+  goos: process.platform === 'win32' ? 'windows' : process.platform,
+  goarch: process.arch === 'x64' ? 'amd64' : process.arch,
+};
+
 const argv = process.argv.slice(2);
 const rawVersion = argv[0];
 const destination = argv[1];
@@ -57,6 +62,8 @@ const tag = `v${version}`;
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) {
   throw new Error(`Invalid version: ${rawVersion}`);
 }
+
+const ldflags = `-ldflags=-s -w -X main.version=${tag}`;
 
 const targets = targetFilter ? allTargets.filter((t) => targetFilter.has(t.id)) : allTargets;
 if (targets.length === 0) {
@@ -120,13 +127,23 @@ try {
     for (const cmd of commands) {
       const binPath = join(bundleDir, `${cmd.name}${target.ext}`);
       execFileSync('go', [
-        'build', '-mod=readonly', '-trimpath', '-ldflags=-s -w', '-tags=gotreesitter_no_copyleft',
+        'build', '-mod=readonly', '-trimpath', ldflags, '-tags=gotreesitter_no_copyleft',
         '-o', binPath, cmd.pkg,
       ], {
         cwd: repoRoot,
         env: { ...process.env, GOWORK: 'off', CGO_ENABLED: '0', GOOS: target.goos, GOARCH: target.goarch, ...target.extraEnv },
         stdio: 'inherit',
       });
+    }
+
+    // Start the program for this machine once, so that no archive ships a
+    // program that does not run or names another version.
+    if (target.goos === host.goos && target.goarch === host.goarch) {
+      const line = execFileSync(join(bundleDir, `gotreesitter${target.ext}`), ['version'], { encoding: 'utf8' });
+      if (!line.startsWith(`gotreesitter ${tag} (`)) {
+        throw new Error(`The program for ${target.id} names another version than ${tag}: ${line}`);
+      }
+      process.stdout.write(line);
     }
 
     copyFileSync(join(repoRoot, 'LICENSE'), join(bundleDir, 'LICENSE'));
@@ -148,7 +165,7 @@ try {
     const wasiDir = join(staging, wasiName);
     mkdirSync(wasiDir, { recursive: true });
     execFileSync('go', [
-      'build', '-mod=readonly', '-trimpath', '-ldflags=-s -w', '-tags=gotreesitter_no_copyleft',
+      'build', '-mod=readonly', '-trimpath', ldflags, '-tags=gotreesitter_no_copyleft',
       '-o', join(wasiDir, 'gotreesitter.wasm'), './cmd/gotreesitter',
     ], {
       cwd: repoRoot,
@@ -212,7 +229,7 @@ try {
   end
 
   test do
-    assert_match "go", shell_output("#{bin}/gotreesitter languages")
+    assert_match "gotreesitter ${tag}", shell_output("#{bin}/gotreesitter version")
   end
 end
 `;
