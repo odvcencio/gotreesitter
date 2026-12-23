@@ -252,6 +252,6 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `wgsl` | top-100 (#65) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `989ebfd229b8` |
 | `wolfram` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `c5ea31e54bbc` |
 | `xml` | top-50 (#23) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `f8efedd7d81a` |
-| `yaml` | top-50 (#22) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `6bc2d2be8c77` |
+| `yaml` | top-50 (#22) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `db5670775a21` |
 | `yuck` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `c59eabce7d1d` |
 | `zig` | top-50 (#45) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `02ae2f46c611` |

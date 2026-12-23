@@ -130,13 +130,9 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 		lrSplit:  false,
 	},
 	{
-		// yaml.bin is the yaml-core recipe: the authored DSL with the
-		// settings that reproduce pinned tree-sitter-yaml's external
-		// scanner rows and production metadata (YAMLCoreGrammar).
 		name:     "yaml",
 		blobPath: "../grammars/grammar_blobs/yaml.bin",
 		lrSplit:  false,
-		recipe:   "yaml-core",
 	},
 	{
 		name:     "hurl",
@@ -206,9 +202,7 @@ var blobReproducibilityCases = []blobReproducibilityCase{
 // before this test changes go.bin's regenerated SHA-256, but every decoded
 // field, including ParseTable, SmallParseTable, ParseActions, and LexStates,
 // stays identical). A raw byte comparison would make this test's pass/fail
-// depend on unrelated test execution order; TestYAMLOwnedGrammarGeneratesCompactBlob
-// had that exposure until 2026-09-20, when it moved to the same decoded
-// comparison this test uses.
+// depend on unrelated test execution order.
 func TestGrammargenOwnedBlobsAreReproducible(t *testing.T) {
 	for _, tc := range blobReproducibilityCases {
 		tc := tc
@@ -327,8 +321,6 @@ func builtinGrammarByName(name string) (func() *Grammar, bool) {
 		return TypeScriptGrammar, true
 	case "yaml":
 		return YAMLGrammar, true
-	case "yaml-core":
-		return YAMLCoreGrammar, true
 	case "hurl":
 		return HurlGrammar, true
 	case "fsharp":

@@ -114,10 +114,10 @@ func encodeLanguageBlob(lang *gotreesitter.Language) ([]byte, error) {
 // and header detection are cheap no-ops for a legacy blob that has neither.
 //
 // This intentionally does not delegate to gotreesitter.LoadLanguage: this
-// package's reproducibility tests (TestGrammargenOwnedBlobsAreReproducible,
-// TestYAMLOwnedGrammarGeneratesCompactBlob) compare two independently
-// decoded *gotreesitter.Language values field-for-field to prove a
-// regenerated blob's *content* matches a checked-in one. LoadLanguage stamps
+// package's reproducibility test (TestGrammargenOwnedBlobsAreReproducible)
+// compares two independently decoded *gotreesitter.Language values
+// field-for-field to prove a regenerated blob's *content* matches a
+// checked-in one. LoadLanguage stamps
 // each decode with per-blob identity (GrammarBlobSHA256, BlobInfo) that
 // legitimately differs between two separately encoded blobs of identical
 // content -- gob's process-global type-ID counter alone can change a

@@ -6,10 +6,10 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 )
 
-// The authored YAML root's alias and inherited key/value rows distinguish
-// completion order from declaration order. Both preserve the visible tree.
-func TestEffectiveProductionMetadataYAML(t *testing.T) {
-	b, err := Generate(YAMLCoreGrammar())
+// The rows of YAML's aliases and inherited fields are in the order of the
+// pinned parser.c.
+func TestYAMLProductionMetadata(t *testing.T) {
+	b, err := Generate(YAMLGrammar())
 	if err != nil {
 		t.Fatal(err)
 	}

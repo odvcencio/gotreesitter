@@ -9,12 +9,8 @@ import (
 
 // After "- &a !t", an implicit key may continue with a colon. Same-indent
 // property and mapping-key starts belong to other scanner contexts.
-func TestYAMLCoreAnchorThenTagLookaheads(t *testing.T) {
-	grammar := YAMLCoreGrammar()
-	normalized, err := Normalize(grammar)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestYAMLAnchorThenTagLookaheads(t *testing.T) {
+	grammar := YAMLGrammar()
 	lang, err := GenerateLanguage(grammar)
 	if err != nil {
 		t.Fatal(err)
@@ -39,17 +35,18 @@ func TestYAMLCoreAnchorThenTagLookaheads(t *testing.T) {
 		return actions[0].State
 	}
 	start := shift(lang.InitialState, "_r_blk_seq_bgn")
-	for _, anchor := range []string{"_r_acr", "_br_acr"} {
+	// The symbols of these rules have the name of their only alias, "anchor".
+	// They follow each other in the order of the rules.
+	first := slices.Index(lang.SymbolNames, "anchor")
+	if first < 0 {
+		t.Fatal(`unknown symbol "anchor"`)
+	}
+	for i, anchor := range []string{"_r_acr", "_br_acr"} {
 		t.Run(anchor, func(t *testing.T) {
-			// Default display aliases rename these generated symbols to
-			// "anchor". Use the normalized grammar's pre-display identities.
-			i := slices.IndexFunc(normalized.Symbols, func(symbol SymbolInfo) bool {
-				return symbol.Name == anchor
-			})
-			if i < 0 {
-				t.Fatalf("unknown symbol %q", anchor)
+			if name := lang.SymbolNames[first+i]; name != "anchor" {
+				t.Fatalf("symbol %d is %q, want the anchor of %s", first+i, name, anchor)
 			}
-			gotoState := lookupActionIndexForLanguage(lang, start, gts.Symbol(i))
+			gotoState := lookupActionIndexForLanguage(lang, start, gts.Symbol(first+i))
 			if gotoState == 0 {
 				t.Fatalf("missing goto on %s", anchor)
 			}

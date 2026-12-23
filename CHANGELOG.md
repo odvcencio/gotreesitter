@@ -25,6 +25,7 @@ versioning.
 - The checked-in build-time profile for Go's profile-guided optimization, `cmd/parity_report/parity_report.pgo`, and the tool that made it, `cmd/pgo_repdriver`, are gone. The profile is of July 2026 and of the old parser. Of the 1,316 functions of this module that it names, 26 still exist, and they had 1% of its time, so a build with it gained nothing. If you pass this file to `-pgo`, drop the flag or use a CPU profile of your own program.
 - **`QueryCapture.TextOverride` is gone.** Call `capture.Text(source)`: it returns the text that a `#strip!` or `#offset!` directive left, and the text of the node if there is no directive, as before.
 - **`Language.SymbolNames` and `SymbolMetadata[i].Name` hold the names that C reports.** They used to spell a question mark as `\?`, so a node of the type `?` had the name `\?` in them. If your code removes that backslash, it no longer has to. If you fill in a `Language` yourself, write the plain name. Grammar files keep their format: this version reads files of older versions, and older versions read files of this one.
+- **YAML has new symbol numbers.** Its tables now equal those of the pinned `parser.c`: they come from the upstream grammar and from the table builder that all other generated grammars use. Trees, node names and fields stay the same, so nothing changes for code that looks symbols up by name. `grammargen.YAMLCoreGrammar` is deprecated and returns `YAMLGrammar`. A grammar that extends `YAMLGrammar` now gets an error for a conflict that it does not declare.
 
 ### Performance
 

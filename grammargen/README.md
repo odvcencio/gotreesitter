@@ -156,10 +156,10 @@ and `TestGoCoreBlobEqualsPinnedTables` compare the unmodified baseline
 `GoGrammar()` applies the same overlays to the older recipe with the external
 `_automatic_semicolon` token for grammars that extend it.
 
-Regenerate the shipped YAML blob from the owned DSL (`yaml-core` recipe):
+YAML's blob comes from the same builder:
 
 ```sh
-go run ./cmd/grammargen emit yaml-core -bin grammars/grammar_blobs/yaml.bin
+go run ./cmd/grammargen emit yaml -bin grammars/grammar_blobs/yaml.bin
 ```
 
 ## Go DSL
@@ -365,7 +365,7 @@ repository's parity container, use the generated blob for all three runs.
 
 ~~~
 blob=$(mktemp)
-go run ./cmd/grammargen emit yaml-core -bin "$blob"
+go run ./cmd/grammargen emit yaml -bin "$blob"
 export SCANDIFF_GENERATED_YAML_BLOB="$blob"
 export YAML_GENERATED_TEST_SHA=$(sha256sum "$blob" | cut -d' ' -f1)
 SCANDIFF_HOSTILE=off bash cgo_harness/docker/scandiff.sh yaml 200000 1

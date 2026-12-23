@@ -10,7 +10,7 @@ import (
 // Pinned tree-sitter-yaml a1c4812a reduces _bgn_imp_doc after the initial
 // _exp_doc_tal goto, before consuming the document-end marker.
 func TestYAMLDocumentTailReducesBeforeEnd(t *testing.T) {
-	grammar := YAMLCoreGrammar()
+	grammar := YAMLGrammar()
 	externals := grammar.Externals
 	lang, err := GenerateLanguage(grammar)
 	if err != nil {
