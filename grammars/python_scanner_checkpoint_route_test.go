@@ -9,6 +9,9 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 )
 
+// The Python scanner saves 511 indentation levels. With one more, C goes on without the
+// deepest level and returns a tree with an error, and so does the core. The parser is as
+// good as new afterwards.
 func TestPythonScannerCheckpointBoundary(t *testing.T) {
 	var source strings.Builder
 	for indent := 0; indent < 511; indent++ {
@@ -30,37 +33,29 @@ func TestPythonScannerCheckpointBoundary(t *testing.T) {
 	}
 
 	parser := gts.NewParser(PythonLanguage())
-	assertClean := func(tree *gts.Tree, err error, size int) {
+	check := func(tree *gts.Tree, err error, size int, wantError bool) {
 		t.Helper()
 		if err != nil || tree == nil {
 			t.Fatalf("parse failed: %v", err)
 		}
 		root := tree.RootNode()
-		if root.HasError() || root.StartByte() != 0 || root.EndByte() != uint32(size) {
-			t.Fatalf("want a clean tree covering %d bytes, got [%d,%d) hasError=%t", size, root.StartByte(), root.EndByte(), root.HasError())
+		if root.HasError() != wantError || root.StartByte() != 0 || root.EndByte() != uint32(size) {
+			t.Fatalf("got [%d,%d) hasError=%t, want [0,%d) hasError=%t", root.StartByte(), root.EndByte(), root.HasError(), size, wantError)
 		}
 	}
 
 	base, err := parser.Parse(valid)
-	assertClean(base, err, len(valid))
+	check(base, err, len(valid), false)
 	defer base.Release()
-	assertIncomplete := func(tree *gts.Tree, err error) {
-		t.Helper()
-		if tree != nil {
-			if tree != base {
-				tree.Release()
-			}
-			t.Fatal("incomplete checkpoint unexpectedly returned a tree")
-		}
-		if err == nil || !strings.Contains(err.Error(), "external scanner checkpoint incomplete") {
-			t.Fatalf("want an incomplete checkpoint error, got %v", err)
-		}
-	}
-	assertIncomplete(parser.Parse(incomplete))
+	fresh, err := parser.Parse(incomplete)
+	check(fresh, err, len(incomplete), true)
+	fresh.Release()
 	base.Edit(edit)
-	assertIncomplete(parser.ParseIncremental(incomplete, base))
+	incremental, err := parser.ParseIncremental(incomplete, base)
+	check(incremental, err, len(incomplete), true)
+	incremental.Release()
 
 	short, err := parser.Parse([]byte("if True:\n pass"))
-	assertClean(short, err, len("if True:\n pass"))
+	check(short, err, len("if True:\n pass"), false)
 	short.Release()
 }
