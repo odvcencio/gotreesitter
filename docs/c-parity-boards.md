@@ -20,7 +20,7 @@ compiler rejects a supertype pattern on ABI 15 grammars because `identifier` is
 not a listed subtype of `expression` while Go compiles it, tracked in
 [issue #1545](https://github.com/odvcencio/gotreesitter/issues/1545); on ABI 14
 grammars such as `luau`, `(expression (identifier) @i)` compiles and agrees on
-both sides).
+both sides). `WithStrictPatternValidation` makes Go refuse such a pattern too.
 
 | Case | Owner board | Cause |
 | --- | --- | --- |
@@ -41,6 +41,34 @@ Semantics shared with the C reference query cursor:
 - An anchor before a child pattern ignores anonymous siblings, except after an
   unnamed wildcard.
 
+`NewQuery` compiles with a port of C's `ts_query_new` and differs from it on
+purpose in these cases:
+
+- A pattern that no tree can match compiles. C refuses it (`Impossible pattern`),
+  and so does `NewQueryWithOptions` with `WithStrictPatternValidation()`. The check
+  reads the parse tables and takes up to 0.5 seconds for one query.
+- A predicate behind the parentheses of its pattern is an error, as in
+  `(identifier) @id (#eq? @id "x")`. C takes it for a pattern of its own, so it has
+  no effect on the pattern before it.
+- A predicate in one branch of an alternation is an error if its capture also
+  occurs outside this branch, as in
+  `[((a) @x (#eq? @x "1")) ((b) @x (#eq? @x "2"))]`. C applies both predicates to
+  either branch, so this query would match nothing.
+- An alternation that starts a branch of another one keeps all its branches. In
+  `[[(a) (b)] (c)]`, C forgets `(b)`.
+- With `SetMaxStartDepth`, a pattern with a wildcard root, such as
+  `(_ (number) @n)`, also matches at the deepest node that the limit allows. C does
+  not go to the children of that node, so it misses the match.
+
+`TestParityQueryAPI` (`cgo_harness/parity_query_api_test.go`) compares `Query` with
+C for every highlight and tags query that gotreesitter ships: 290 queries with 7,160
+patterns in 206 languages. The compiled steps, the names and positions, and the answers
+of `IsPatternRooted` and `IsPatternNonLocal` are equal. So are the matches and the
+captures in a sample of each language, for the patterns whose predicates the C binding
+evaluates.
+`IsPatternGuaranteedAtStep` is false for 23 patterns for which C says true, because
+grammar files do not hold the list of primary states that C's analysis reads.
+
 Generated exact queries: `TestParityQueryExactTop50Generated`
 (`cgo_harness/parity_query_top50_test.go`; requires `GTS_PARITY_MODE=top50` or
 `exhaustive`) builds queries from each top-50 language's smoke sample and
@@ -56,17 +84,9 @@ Test: `cgo_harness/parity_highlight_test.go` (`TestParityHighlight`,
 `GTS_PARITY_MODE=exhaustive`). Capture-level comparison of every bundled
 highlight query.
 
-Count: 206 languages, 200 agree, 6 skipped, 0 tolerance entries. The test skips a
-language when the C query compiler rejects its bundled highlight query:
-
-| Language | C query-compiler error |
-| --- | --- |
-| `hurl` | `Invalid field name key` at `72:12` |
-| `kotlin` | `Invalid node type $` at `373:3` |
-| `mojo` | `Invalid node type break` at `99:4` |
-| `scala` | `Invalid node type end` at `164:4` |
-| `swift` | `Invalid node type nil` at `117:2` |
-| `solidity` | `Invalid syntax` at `90:58` (trailing anchor in `(struct_expression type: ((expression(identifier)) @type .))`) |
+Count: 206 languages, 206 agree, 0 skipped, 0 tolerance entries. The test skips a
+language when the C query compiler rejects its bundled highlight query; C accepts
+all of them.
 
 ## Supertype map
 

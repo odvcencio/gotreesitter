@@ -3336,7 +3336,7 @@ func TestCcoreViewsQueryOracle(t *testing.T) {
 			continue
 		}
 		for _, field := range lang.FieldNames {
-			if field == "" {
+			if field == "" || field[0] == '_' { // C reads "_x: (_)" as "_" and "x: (_)"
 				continue
 			}
 			for _, pattern := range []string{fmt.Sprintf("(_ %s: (_) @c)", field), fmt.Sprintf("(_ !%s) @n", field)} {
@@ -8281,14 +8281,13 @@ func helper(a, b int) int { return a + b }
   (#has-parent? @name "method_declaration")
   (#offset! @name 0 1 0 -1))
 
-[
-  ((function_declaration name: (identifier) @name) @definition.function
-    (#eq? @name "Top")
-    (#has-parent? @name "function_declaration"))
-  ((method_declaration name: (field_identifier) @name) @definition.method
-    (#eq? @name "Get")
-    (#has-parent? @name "method_declaration"))
-]
+((function_declaration name: (identifier) @name) @definition.function
+  (#eq? @name "Top")
+  (#has-parent? @name "function_declaration"))
+
+((method_declaration name: (field_identifier) @name) @definition.method
+  (#eq? @name "Get")
+  (#has-parent? @name "method_declaration"))
 
 (call_expression function: (identifier) @name) @reference.call
 `

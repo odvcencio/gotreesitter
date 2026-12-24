@@ -253,6 +253,18 @@ for {
 
 The query engine supports the full S-expression pattern language: structural quantifiers (`?`, `*`, `+`), alternation (`[...]`), field constraints, negated fields (`!field`), the anchor operator (`.`), and all standard predicates. See the [query API table](languages.md#query-api).
 
+A query means what it means in tree-sitter. Two rules are easy to miss:
+
+- A predicate stands inside the parentheses of its pattern:
+  `((identifier) @name (#eq? @name "main"))`.
+- A predicate in one branch of an alternation applies to the whole pattern, so use a
+  capture name there that no other branch uses.
+
+`NewQuery` returns an error if a query breaks one of them. It does not look for
+patterns that can never match, such as a node inside a parent that never has one.
+`NewQueryWithOptions` with `WithStrictPatternValidation()` reports those too, as
+tree-sitter does; the check takes up to 0.5 seconds for a bundled query.
+
 ### Search a part of a file
 
 `SetByteRange` and `SetPointRange` find the matches that touch a range. Such a match can be
@@ -320,7 +332,7 @@ for {
 }
 ```
 
-Multi-pattern queries generate one struct per pattern with `MatchPatternN` conversion helpers.
+A capture that one match can hold several times, such as one behind `+` or `*`, becomes a field of the type `[]*gotreesitter.Node`. Multi-pattern queries generate one struct per pattern with `MatchPatternN` conversion helpers.
 
 ## Multi-language documents (injection parsing)
 

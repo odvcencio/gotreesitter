@@ -257,9 +257,7 @@ type Language struct {
 	cacheMu sync.RWMutex
 
 	ccoreTables *ccoreLanguageTables
-
-	childAnalysisOnce sync.Once
-	childAnalysis     *languageChildAnalysis
+	queryView   *ccoreQueryView
 
 	lexerTables atomic.Pointer[[]languageLexerTableEntry]
 }
@@ -659,20 +657,6 @@ func (l *Language) querySymbolByName(name string) (Symbol, bool) {
 	return sym, ok
 }
 
-// symbolIsSupertype reports whether sym is a supertype in the sense the C
-// query compiler uses: the symbol metadata carries the supertype flag. The
-// ABI 15 supertype list is a subset of those symbols; grammars generated at
-// an older ABI carry the flag without the list.
-func (l *Language) symbolIsSupertype(sym Symbol) bool {
-	if l == nil {
-		return false
-	}
-	if int(sym) < len(l.symbolMetadata()) && l.symbolMetadata()[sym].Supertype {
-		return true
-	}
-	return l.IsSupertype(sym)
-}
-
 // buildSupertypeBits assigns one mask bit per supertype symbol, in symbol
 // order. A grammar with more than 32 supertypes (none shipped today; the
 // largest has 28) records no provenance for the excess.
@@ -698,21 +682,6 @@ func (l *Language) IsSupertype(sym Symbol) bool {
 		return false
 	}
 	return slices.Contains(l.supertypeSymbols(), sym)
-}
-
-// supertypeHasSubtype reports whether sub is listed in the ABI 15 supertype
-// map of super, comparing canonical public symbols as the query compiler
-// resolves them.
-func (l *Language) supertypeHasSubtype(super, sub Symbol) bool {
-	for _, candidate := range l.SupertypeChildren(super) {
-		if candidate == sub {
-			return true
-		}
-		if int(candidate) < len(l.publicNamedSymbolMap) && l.publicNamedSymbolMap[candidate] == sub {
-			return true
-		}
-	}
-	return false
 }
 
 // SupertypeChildren returns the subtype symbols for a given supertype.

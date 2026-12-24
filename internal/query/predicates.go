@@ -132,7 +132,11 @@ func (q *Query) compileTextPredicates() {
 // (#eq?, #not-eq?, #any-eq?, #any-not-eq?, #match?, #not-match?, #any-match?,
 // #any-not-match?, #any-of?, #not-any-of?) on m against src without allocating.
 func (c *GenericCursor[N, TC]) SatisfiesTextPredicates(m GenericMatch[N], src []byte) bool {
-	if c.query == nil || int(m.PatternIndex) >= len(c.query.textPredicates) {
+	if c.query == nil {
+		return true
+	}
+	c.query.textPredicatesOnce.Do(c.query.compileTextPredicates)
+	if int(m.PatternIndex) >= len(c.query.textPredicates) {
 		return true
 	}
 	preds := c.query.textPredicates[m.PatternIndex]

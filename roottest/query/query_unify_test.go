@@ -83,12 +83,10 @@ func itoa(v int) string {
 	return string(buf[i:])
 }
 
-// TestUnifiedQueryArmLocalPredicatesAndDirectives verifies arm-local predicates
-// (overlapping arms with identical captures and opposite predicates, suffixes
-// rebinding the same capture, optional child predicates, ancestor predicates,
-// and non-promoted arm-local directives) on real ccore-backed JS trees across
-// Execute, ExecuteInto, Exec/NextMatch, and Highlighter.
-func TestUnifiedQueryArmLocalPredicatesAndDirectives(t *testing.T) {
+// TestUnifiedQueryBranchPredicatesAndDirectives checks predicates and directives in a branch
+// of an alternation, for captures of that branch, on real JavaScript trees across Execute,
+// ExecuteInto, Exec/NextMatch, and Highlighter.
+func TestUnifiedQueryBranchPredicatesAndDirectives(t *testing.T) {
 	lang := grammars.JavascriptLanguage()
 	src := []byte("foo(1); bar(2); baz(3);\n")
 	tree, err := gotreesitter.NewParser(lang).Parse(src)
@@ -97,30 +95,8 @@ func TestUnifiedQueryArmLocalPredicatesAndDirectives(t *testing.T) {
 	}
 	defer tree.Release()
 
-	t.Run("overlapping_arms_opposite_predicates_with_suffix", func(t *testing.T) {
-		q, err := gotreesitter.NewQuery(`
-(call_expression
-  function: [
-    ((identifier) @fn (#eq? @fn "foo"))
-    ((identifier) @fn (#eq? @fn "bar"))
-  ]
-  arguments: (arguments (number) @arg))
-`, lang)
-		if err != nil {
-			t.Fatalf("NewQuery: %v", err)
-		}
-		got, _, _ := collectAllRoutes(t, q, tree, tree.RootNode(), lang, src)
-		want := []string{
-			"p0[fn=foo@0-3 arg=1@4-5]",
-			"p0[fn=bar@8-11 arg=2@12-13]",
-		}
-		if !slices.Equal(got, want) {
-			t.Fatalf("got %v, want %v", got, want)
-		}
-	})
-
-	t.Run("arm_capture_scope_excludes_later_sibling_rebind", func(t *testing.T) {
-		src2 := []byte("f(foo, baz); f(bar, baz);\n")
+	t.Run("predicate_of_one_branch", func(t *testing.T) {
+		src2 := []byte("foo(1); bar(2); a.b(3);\n")
 		t2, err := gotreesitter.NewParser(lang).Parse(src2)
 		if err != nil {
 			t.Fatalf("parse: %v", err)
@@ -128,27 +104,27 @@ func TestUnifiedQueryArmLocalPredicatesAndDirectives(t *testing.T) {
 		defer t2.Release()
 
 		q, err := gotreesitter.NewQuery(`
-(arguments
-  [
-    ((identifier) @x (#eq? @x "foo"))
-    ((identifier) @x (#eq? @x "bar"))
+(call_expression
+  function: [
+    ((identifier) @fn (#eq? @fn "foo"))
+    (member_expression) @member
   ]
-  (identifier) @x)
+  arguments: (arguments (number) @arg))
 `, lang)
 		if err != nil {
 			t.Fatalf("NewQuery: %v", err)
 		}
 		got, _, _ := collectAllRoutes(t, q, t2, t2.RootNode(), lang, src2)
 		want := []string{
-			"p0[x=foo@2-5 x=baz@7-10]",
-			"p0[x=bar@15-18 x=baz@20-23]",
+			"p0[fn=foo@0-3 arg=1@4-5]",
+			"p0[member=a.b@16-19 arg=3@20-21]",
 		}
 		if !slices.Equal(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
 	})
 
-	t.Run("arm_local_ancestor_predicate_on_subnode", func(t *testing.T) {
+	t.Run("ancestor_predicate_on_subnode", func(t *testing.T) {
 		src3 := []byte("function f() { return foo(); }\n")
 		t3, err := gotreesitter.NewParser(lang).Parse(src3)
 		if err != nil {
@@ -171,42 +147,41 @@ func TestUnifiedQueryArmLocalPredicatesAndDirectives(t *testing.T) {
 
 		q, err := gotreesitter.NewQuery(`
 [
-  ((identifier) @hit (#has-ancestor? @hit class_declaration))
-  ((identifier) @hit (#has-ancestor? @hit function_declaration))
+  ((identifier) @class (#has-ancestor? @class class_declaration))
+  ((identifier) @function (#has-ancestor? @function function_declaration))
 ]
 `, lang)
 		if err != nil {
 			t.Fatalf("NewQuery: %v", err)
 		}
 		got, _, _ := collectAllRoutes(t, q, t3, callNode, lang, src3)
-		want := []string{"p0[hit=foo@22-25]"}
+		want := []string{"p0[function=foo@22-25]"}
 		if !slices.Equal(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
 	})
 
-	t.Run("arm_local_directive_not_promoted_to_pattern", func(t *testing.T) {
+	t.Run("directive_of_one_branch", func(t *testing.T) {
 		q, err := gotreesitter.NewQuery(`
 [
   ((identifier) @id (#eq? @id "foo") (#strip! @id "^f"))
-  ((identifier) @id (#eq? @id "bar"))
+  ((number) @n (#eq? @n "2"))
 ]
 `, lang)
 		if err != nil {
 			t.Fatalf("NewQuery: %v", err)
 		}
 		got, _, _ := collectAllRoutes(t, q, tree, tree.RootNode(), lang, src)
-		// Arm-local directives pass through the predicate check without modifying capture text.
 		want := []string{
-			"p0[id=foo@0-3]",
-			"p0[id=bar@8-11]",
+			"p0[id=oo@0-3]",
+			"p0[n=2@12-13]",
 		}
 		if !slices.Equal(got, want) {
 			t.Fatalf("got %v, want %v", got, want)
 		}
 	})
 
-	t.Run("highlighter_supports_arm_local_predicates", func(t *testing.T) {
+	t.Run("highlighter", func(t *testing.T) {
 		hl, err := gotreesitter.NewHighlighter(lang, `
 [
   ((identifier) @function (#eq? @function "foo"))
@@ -229,12 +204,10 @@ func TestUnifiedQueryArmLocalPredicatesAndDirectives(t *testing.T) {
 	})
 }
 
-// TestUnifiedQueryPublicDialectAndShortSource verifies public dialect features
-// that internal/query.Compile rejects (standalone trailing predicates, bare
-// child identifiers, skipped dots in alternations, unknown anonymous literals,
-// empty queries), public #any-eq? CLI fallthrough on no satisfying node, and short
-// caller-supplied source matching Node.Text semantics.
-func TestUnifiedQueryPublicDialectAndShortSource(t *testing.T) {
+// TestUnifiedQueryRefusedFormsAndShortSource checks that NewQuery refuses what C refuses, the
+// empty query, #any-eq? without a satisfying node as in the CLI, and that a short
+// caller-supplied source matches as in Node.Text.
+func TestUnifiedQueryRefusedFormsAndShortSource(t *testing.T) {
 	lang := grammars.JavascriptLanguage()
 	src := []byte("const alpha = 1;\nconst beta = 2;\n")
 	tree, err := gotreesitter.NewParser(lang).Parse(src)
@@ -243,36 +216,16 @@ func TestUnifiedQueryPublicDialectAndShortSource(t *testing.T) {
 	}
 	defer tree.Release()
 
-	t.Run("standalone_trailing_predicate", func(t *testing.T) {
-		q, err := gotreesitter.NewQuery("(identifier) @id\n(#eq? @id \"beta\")\n", lang)
-		if err != nil {
-			t.Fatalf("NewQuery: %v", err)
-		}
-		got, _, _ := collectAllRoutes(t, q, tree, tree.RootNode(), lang, src)
-		want := []string{"p0[id=beta@23-27]"}
-		if !slices.Equal(got, want) {
-			t.Fatalf("got %v, want %v", got, want)
-		}
-	})
-
-	t.Run("bare_child_identifier_and_skipped_alt_dots_and_unknown_literal", func(t *testing.T) {
-		q, err := gotreesitter.NewQuery(`
-(variable_declarator name: identifier @n)
-[. "const" . "nonexistent_keyword_xyz" .] @kw
-"nonexistent_keyword_xyz" @never
-`, lang)
-		if err != nil {
-			t.Fatalf("NewQuery: %v", err)
-		}
-		got, _, _ := collectAllRoutes(t, q, tree, tree.RootNode(), lang, src)
-		want := []string{
-			"p1[kw=const@0-5]",
-			"p0[n=alpha@6-11]",
-			"p1[kw=const@17-22]",
-			"p0[n=beta@23-27]",
-		}
-		if !slices.Equal(got, want) {
-			t.Fatalf("got %v, want %v", got, want)
+	t.Run("refused_forms", func(t *testing.T) {
+		for _, source := range []string{
+			"(identifier) @id\n(#eq? @id \"beta\")\n",   // a predicate after its pattern
+			`(variable_declarator name: identifier @n)`, // a node type without parentheses
+			`[. "const" . "let" .] @kw`,
+			`"nonexistent_keyword_xyz" @never`,
+		} {
+			if _, err := gotreesitter.NewQuery(source, lang); err == nil {
+				t.Errorf("%s compiles", source)
+			}
 		}
 	})
 
@@ -517,7 +470,7 @@ func TestUnifiedQueryNestedAlternativesArmCaptureOrderAndMaxStartDepthZero(t *te
 		t.Fatalf("parsed nested alt = %v, want %v", gotAlt, wantAlt)
 	}
 
-	// 2. Arm-local capture order: outer precedes inner in NextMatch and NextCapture.
+	// 2. The captures of one node come in the order in which the query names them, as in C.
 	srcOrder := []byte("x; y;")
 	treeOrder, err := gotreesitter.NewParser(lang).Parse(srcOrder)
 	if err != nil {
@@ -538,7 +491,7 @@ func TestUnifiedQueryNestedAlternativesArmCaptureOrderAndMaxStartDepthZero(t *te
 		}
 		gotCaps = append(gotCaps, cap.Name+":"+cap.Text(srcOrder))
 	}
-	wantCaps := []string{"outer:x", "inner:x"}
+	wantCaps := []string{"inner:x", "outer:x"}
 	if !slices.Equal(gotCaps, wantCaps) {
 		t.Fatalf("NextCapture order = %v, want %v", gotCaps, wantCaps)
 	}

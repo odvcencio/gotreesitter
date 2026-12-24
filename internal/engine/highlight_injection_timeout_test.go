@@ -31,7 +31,7 @@ func TestHighlighterInjectedParseRespectsTimeout(t *testing.T) {
 	const parentName = "gts_offset_test_container_hl_timeout"
 	parentLang.StandaloneFields().LanguageName = parentName
 	RegisterHighlighterInjection(parentName, HighlighterInjectionSpec{
-		Query: `(content) @injection.content (#set! injection.language "child") (#set! injection.include-children)`,
+		Query: `((content) @injection.content (#set! injection.language "child") (#set! injection.include-children))`,
 		ResolveLanguage: func(hint string) (*Language, string, func([]byte) TokenSource, bool) {
 			if hint != "child" {
 				return nil, "", nil, false
