@@ -31,9 +31,8 @@ func TestSymbolNamesAreNodeTypes(t *testing.T) {
 			if got := lang.SymbolMetadata[i].Name; got != name {
 				t.Errorf("%s: symbol %d is %q in SymbolNames and %q in SymbolMetadata", entry.Name, i, name, got)
 			}
-			sym, ok := lang.SymbolByName(name)
-			if !ok || lang.PublicSymbol(gotreesitter.Symbol(i)) != sym {
-				t.Errorf("%s: SymbolByName(%q) = %d, %v; the public symbol of %d is %d", entry.Name, name, sym, ok, i, lang.PublicSymbol(gotreesitter.Symbol(i)))
+			if sym, ok := lang.SymbolByName(name); !ok || lang.SymbolNames[sym] != name {
+				t.Errorf("%s: SymbolByName(%q) = %d, %v", entry.Name, name, sym, ok)
 			}
 		}
 	}
@@ -71,7 +70,7 @@ func TestSymbolByNameFindsParsedTokens(t *testing.T) {
 				if got := lang.SymbolNames[node.Symbol()]; got != tc.name {
 					t.Errorf("SymbolNames[%d] = %q, but the type of the node is %q", node.Symbol(), got, tc.name)
 				}
-				if sym, ok := lang.SymbolByName(tc.name); !ok || sym != lang.PublicSymbol(node.Symbol()) {
+				if sym, ok := lang.SymbolByName(tc.name); !ok || sym != node.Symbol() {
 					t.Errorf("SymbolByName(%q) = %d, %v; the node has symbol %d", tc.name, sym, ok, node.Symbol())
 				}
 				return gotreesitter.WalkContinue
@@ -80,6 +79,40 @@ func TestSymbolByNameFindsParsedTokens(t *testing.T) {
 				t.Fatalf("no node of type %q in %s", tc.name, tree.RootNode().SExpr(lang))
 			}
 		})
+	}
+}
+
+// TestNodeSymbolIsTheSymbolOfItsType checks in every grammar that the nodes of one type have
+// one symbol, the one that a lookup of the type finds. Several rules of a grammar can share
+// a type: the names of start and end tags in HTML are both a tag_name.
+func TestNodeSymbolIsTheSymbolOfItsType(t *testing.T) {
+	shared := 0
+	for _, entry := range AllLanguages() {
+		lang := entry.Language()
+		tree, err := gotreesitter.NewParser(lang).Parse([]byte(ParseSmokeSample(entry.Name)))
+		if err != nil {
+			t.Fatalf("%s: %v", entry.Name, err)
+		}
+		gotreesitter.Walk(tree.RootNode(), func(node *gotreesitter.Node, depth int) gotreesitter.WalkAction {
+			name := node.Type(lang)
+			want, ok := lang.SymbolForName(name, node.IsNamed())
+			if got := node.Symbol(); !ok || got != want {
+				t.Errorf("%s: the symbol of a node %q is %d, SymbolForName gives %d, %v", entry.Name, name, got, want, ok)
+			}
+			if node.IsNamed() {
+				if sym, ok := lang.SymbolByName(name); !ok || sym != want {
+					t.Errorf("%s: SymbolByName(%q) = %d, %v, the node has symbol %d", entry.Name, name, sym, ok, want)
+				}
+			}
+			if sym := node.GrammarSymbol(); sym != want && int(sym) < len(lang.SymbolNames) && lang.SymbolNames[sym] == name {
+				shared++
+			}
+			return gotreesitter.WalkContinue
+		})
+		tree.Release()
+	}
+	if shared < 100 {
+		t.Fatalf("%d nodes of a type that several symbols share, want at least 100", shared)
 	}
 }
 

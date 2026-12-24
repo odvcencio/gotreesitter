@@ -350,35 +350,6 @@ func (l *Language) LexerStateAcceptsEndBeforeEOF(index int) bool {
 	return r0
 }
 
-// PublicSymbol maps an internal symbol to its canonical public form.
-// Multiple internal symbols may share the same visible name (e.g.
-// HTML's _start_tag_name and _end_tag_name both display as "tag_name").
-// PublicSymbol returns the first symbol with that name, matching what
-// SymbolByName returns. This ensures query patterns compiled with
-// SymbolByName match nodes regardless of which alias produced them.
-func (l *Language) PublicSymbol(sym Symbol) Symbol {
-	r0 := l.engine().PublicSymbol(engine.Symbol(sym))
-	return Symbol(r0)
-}
-
-// PublicSymbolForNamedness maps an internal symbol to the canonical public
-// symbol with the same display name and requested namedness. This lets query
-// matching distinguish named nodes from anonymous tokens that share text.
-func (l *Language) PublicSymbolForNamedness(sym Symbol, named bool) Symbol {
-	r0 := l.engine().PublicSymbolForNamedness(engine.Symbol(sym), named)
-	return Symbol(r0)
-}
-
-// QuerySymbolByName resolves a node type the way a query pattern does. It
-// follows ts_language_symbol_for_name for a named lookup: the first symbol,
-// in symbol order, that is visible or a supertype, is named, and has that
-// name. Hidden non-supertype rules and anonymous tokens are not query node
-// types. The result is the canonical public symbol for that name.
-func (l *Language) QuerySymbolByName(name string) (Symbol, bool) {
-	r0, r1 := l.engine().QuerySymbolByName(name)
-	return Symbol(r0), r1
-}
-
 // SetLexerEndStates sets unconditional builtin end acceptance for the given
 // main lexer states. Call it before the language is used to parse.
 func (l *Language) SetLexerEndStates(indices []uint32) error {
@@ -401,11 +372,22 @@ func (l *Language) SupertypeChildren(sym Symbol) []Symbol {
 	return sliceCast[engine.Symbol, Symbol](r0)
 }
 
-// SymbolByName returns the symbol ID for a given name, or (0, false) if not found.
-// The "_" wildcard returns (0, true) as a special case.
-// Builds an internal map on first call for O(1) subsequent lookups.
+// SymbolByName returns the symbol with a name: SymbolForName(name, true) if there is a named
+// node type of that name, else SymbolForName(name, false). It finds hidden symbols too, such
+// as rules that start with an underscore, but only if no node type has the name.
 func (l *Language) SymbolByName(name string) (Symbol, bool) {
 	r0, r1 := l.engine().SymbolByName(name)
+	return Symbol(r0), r1
+}
+
+// SymbolForName returns the symbol of the nodes with a type: Node.Symbol of such a node is
+// equal to it. named says whether it is a named node type, such as identifier, or a token,
+// such as "if". The named type ERROR is the symbol of the nodes for syntax errors. If no node
+// can have the type, SymbolForName returns 0 and false.
+//
+// It gives the answers of C's ts_language_symbol_for_name (C/language.c:278).
+func (l *Language) SymbolForName(name string, named bool) (Symbol, bool) {
+	r0, r1 := l.engine().SymbolForName(name, named)
 	return Symbol(r0), r1
 }
 

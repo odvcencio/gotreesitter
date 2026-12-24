@@ -286,8 +286,8 @@ var (
 	_ [unsafe.Alignof(QueryCursor{})]struct{} = [unsafe.Alignof(engine.QueryCursor{})]struct{}{}
 )
 
-// DidExceedMatchLimit reports whether query execution had additional matches
-// beyond the configured match limit.
+// DidExceedMatchLimit reports whether matches can be missing: the tree has more
+// than SetMaxMatches allows, or the work budget ran out.
 func (c *QueryCursor) DidExceedMatchLimit() bool {
 	r0 := (*engine.QueryCursor)(unsafe.Pointer(c)).DidExceedMatchLimit()
 	return r0
@@ -307,7 +307,7 @@ func (c *QueryCursor) DidExceedMatchLimit() bool {
 // node can also come back fewer times than NextMatch matches hold it.
 // A call to NextMatch after NextCapture skips the matches NextCapture
 // started. This differs from C.
-// SetMatchLimit counts each match once, on its first capture that passes
+// SetMaxMatches counts each match once, on its first capture that passes
 // the predicates. This count happens even if that capture is then dropped
 // by a directive or disabled. The stream ends at the first capture of the
 // match after the limit.
@@ -345,12 +345,6 @@ func (c *QueryCursor) SetContainingPointRange(startPoint Point, endPoint Point) 
 	return r0
 }
 
-// SetMatchLimit sets the maximum number of matches this cursor can return.
-// A limit of 0 means unlimited.
-func (c *QueryCursor) SetMatchLimit(limit uint32) {
-	(*engine.QueryCursor)(unsafe.Pointer(c)).SetMatchLimit(limit)
-}
-
 // SetMatchWorkBudget bounds the number of enumeration steps the matcher may
 // take per (pattern,node) attempt, guarding against pathological O(2^n)
 // queries. A limit of 0 means unlimited. The default is defaultQueryMatchWorkBudget.
@@ -358,6 +352,16 @@ func (c *QueryCursor) SetMatchLimit(limit uint32) {
 // reports true, mirroring C tree-sitter's over-limit behavior.
 func (c *QueryCursor) SetMatchWorkBudget(limit int) {
 	(*engine.QueryCursor)(unsafe.Pointer(c)).SetMatchWorkBudget(limit)
+}
+
+// SetMaxMatches sets the maximum number of matches this cursor returns.
+// A limit of 0 means unlimited.
+//
+// It is not C's ts_query_cursor_set_match_limit, which limits the matches in
+// progress and drops the earliest one when there are more. This cursor has no
+// such limit; SetMatchWorkBudget bounds its work.
+func (c *QueryCursor) SetMaxMatches(limit uint32) {
+	(*engine.QueryCursor)(unsafe.Pointer(c)).SetMaxMatches(limit)
 }
 
 // SetMaxStartDepth limits the depth at which new matches can begin.

@@ -258,6 +258,14 @@ func (n *Node) FirstNamedChildForByte(offset uint32) *Node {
 	return (*Node)(unsafe.Pointer(r0))
 }
 
+// GrammarSymbol returns the symbol of the grammar rule or token that made the node, without
+// the alias that can give the node another type. It is C's ts_node_grammar_symbol
+// (C/node.c:473). Returns 0 for a nil node.
+func (n *Node) GrammarSymbol() Symbol {
+	r0 := (*engine.Node)(unsafe.Pointer(n)).GrammarSymbol()
+	return Symbol(r0)
+}
+
 // HasChanges reports whether this node was marked dirty by Tree.Edit.
 func (n *Node) HasChanges() bool {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).HasChanges()
@@ -338,6 +346,14 @@ func (n *Node) NextNamedSibling() *Node {
 	return (*Node)(unsafe.Pointer(r0))
 }
 
+// NextParseState returns the state of the parser after it read the node, as C's
+// ts_node_next_parse_state does (C/node.c:537). A LookaheadIterator lists the symbols that
+// can follow the node. The state is 65535 if ParseState is.
+func (n *Node) NextParseState() StateID {
+	r0 := (*engine.Node)(unsafe.Pointer(n)).NextParseState()
+	return StateID(r0)
+}
+
 // NextSibling returns the next sibling node, or nil when this is the last child
 // or has no parent.
 func (n *Node) NextSibling() *Node {
@@ -357,17 +373,12 @@ func (n *Node) Parent() *Node {
 	return (*Node)(unsafe.Pointer(r0))
 }
 
-// ParseState returns the parser state associated with this node. Returns 0
-// for a nil node.
+// ParseState returns the state of the parser before it read the node, as C's
+// ts_node_parse_state does (C/node.c:533). A LookaheadIterator lists the symbols that the
+// grammar allows there. The state is 65535 if the tree does not hold it, for example because
+// the parser followed several interpretations at that place, and for a nil node.
 func (n *Node) ParseState() StateID {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).ParseState()
-	return StateID(r0)
-}
-
-// PreGotoState returns the parse state recorded for this node. Returns 0 for
-// a nil node or a fragile node without a state.
-func (n *Node) PreGotoState() StateID {
-	r0 := (*engine.Node)(unsafe.Pointer(n)).PreGotoState()
 	return StateID(r0)
 }
 
@@ -409,7 +420,9 @@ func (n *Node) StartPoint() Point {
 	return valueCast[engine.Point, Point](r0)
 }
 
-// Symbol returns the node's grammar symbol. Returns 0 for a nil node.
+// Symbol returns the symbol of the node's type, as C's ts_node_symbol does (C/node.c:457).
+// Nodes with the same Type and the same IsNamed have the same symbol, also if several rules of
+// the grammar make them, and Language.SymbolForName finds it. Returns 0 for a nil node.
 func (n *Node) Symbol() Symbol {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).Symbol()
 	return Symbol(r0)

@@ -1346,6 +1346,9 @@ func TestSnapshotAndClonePreserveFieldLookup(t *testing.T) {
 		gotCloned.StartByte() != want.StartByte()+5 || gotCloned.EndByte() != want.EndByte()+5 {
 		t.Fatalf("cloneSyntheticSubtree dropped/mis-remapped fieldLookup: got %v", gotCloned)
 	}
+	if snap.owner.lang != lang || cloned.owner.lang != lang {
+		t.Fatal("a snapshot lost its language, which Node.Symbol needs")
+	}
 }
 
 // TestTreeEditAtChildBoundary: an edit where a child ends. Only an insertion belongs to the

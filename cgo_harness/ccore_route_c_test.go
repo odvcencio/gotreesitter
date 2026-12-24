@@ -655,10 +655,12 @@ func ccoreJSFixture(n int) []byte {
 	return b.Bytes()
 }
 
-// TestCcoreRouteStates compares Node.PreGotoState, Node.ParseState and Node.Symbol of a
-// tree built by the core with pinned C's ts_node_parse_state, ts_node_next_parse_state
-// and ts_node_symbol, on every node of the R4 sample (CCORE_LANG=<name>), where the
-// route's tree equals C.
+// TestCcoreRouteStates compares Node.ParseState, Node.NextParseState, Node.GrammarSymbol and
+// Node.Symbol of a tree built by the core with pinned C's ts_node_parse_state,
+// ts_node_next_parse_state, ts_node_grammar_symbol and ts_node_symbol, on every node of the
+// R4 sample (CCORE_LANG=<name>), where the route's tree equals C. If a grammar has several
+// symbols for one type of node, ts_node_symbol can return another one of them than
+// Node.Symbol; so that comparison looks the symbol up by the name that C gives.
 //
 // A different tree, numbering, state or symbol makes the comparison fail.
 func TestCcoreRouteStates(t *testing.T) {
@@ -720,42 +722,33 @@ func TestCcoreRouteStates(t *testing.T) {
 		ccoreCount("TestCcoreRouteStates", name, 0)
 		return
 	}
-	// C's "none" state (65535) against the package's "no state" (0): counted, not hidden.
-	total, nonePre, noneNext, otherPre, otherNext, symbolIDs := 0, 0, 0, 0, 0, 0
+	total, stateIDs, nextIDs, grammarIDs, symbolIDs := 0, 0, 0, 0, 0
 	var first []string
 	var walkC func(a *g.Node, c *sitter.Node, path string)
 	walkC = func(a *g.Node, c *sitter.Node, path string) {
 		total++
-		switch cs := c.ParseState(); {
-		case uint16(a.PreGotoState()) == cs:
-		case cs == 65535 && a.PreGotoState() == 0:
-			nonePre++
+		if got, want := uint16(a.ParseState()), c.ParseState(); got != want {
+			stateIDs++
 			if len(first) < 3 {
-				first = append(first, fmt.Sprintf("path=%s pre route=%d C=%d", path, a.PreGotoState(), cs))
-			}
-		default:
-			otherPre++
-			if len(first) < 3 {
-				first = append(first, fmt.Sprintf("path=%s %s[%d,%d) pre route %d C %d", path, a.Type(lang), a.StartByte(), a.EndByte(), a.PreGotoState(), cs))
+				first = append(first, fmt.Sprintf("path=%s %s[%d,%d) state route %d C %d", path, a.Type(lang), a.StartByte(), a.EndByte(), got, want))
 			}
 		}
-		switch cs := c.NextParseState(); {
-		case uint16(a.ParseState()) == cs:
-		case cs == 65535 && a.ParseState() == 0:
-			noneNext++
+		if got, want := uint16(a.NextParseState()), c.NextParseState(); got != want {
+			nextIDs++
 			if len(first) < 3 {
-				first = append(first, fmt.Sprintf("path=%s next route=%d C=%d", path, a.ParseState(), cs))
-			}
-		default:
-			otherNext++
-			if len(first) < 3 {
-				first = append(first, fmt.Sprintf("path=%s %s[%d,%d) next route %d C %d", path, a.Type(lang), a.StartByte(), a.EndByte(), a.ParseState(), cs))
+				first = append(first, fmt.Sprintf("path=%s %s[%d,%d) next state route %d C %d", path, a.Type(lang), a.StartByte(), a.EndByte(), got, want))
 			}
 		}
-		if uint16(a.Symbol()) != c.KindId() {
+		if got, want := uint16(a.GrammarSymbol()), c.GrammarId(); got != want {
+			grammarIDs++
+			if len(first) < 3 {
+				first = append(first, fmt.Sprintf("path=%s %s[%d,%d) grammar symbol route %d C %d", path, a.Type(lang), a.StartByte(), a.EndByte(), got, want))
+			}
+		}
+		if want, ok := lang.SymbolForName(c.Kind(), c.IsNamed()); !ok || a.Symbol() != want {
 			symbolIDs++
 			if len(first) < 3 {
-				first = append(first, fmt.Sprintf("path=%s symbol route=%d C=%d", path, a.Symbol(), c.KindId()))
+				first = append(first, fmt.Sprintf("path=%s symbol route %d, but C's %s has %d", path, a.Symbol(), c.Kind(), want))
 			}
 		}
 		for i := 0; i < a.ChildCount(); i++ {
@@ -770,7 +763,7 @@ func TestCcoreRouteStates(t *testing.T) {
 			presentCompared, presentDiff = true, 0
 			var walk func(a, b *g.Node)
 			walk = func(a, b *g.Node) {
-				if a.ParseState() != b.ParseState() || a.PreGotoState() != b.PreGotoState() {
+				if a.ParseState() != b.ParseState() || a.NextParseState() != b.NextParseState() {
 					presentDiff++
 				}
 				for i := 0; i < a.ChildCount() && i < b.ChildCount(); i++ {
@@ -781,12 +774,11 @@ func TestCcoreRouteStates(t *testing.T) {
 		}
 		lt.Release()
 	}
-	fmt.Printf("CCSTATES lang=%s input=%s compared=true served=%t nodes=%d none_pre=%d none_next=%d other_pre=%d other_next=%d symbol_ids=%d present_engine_compared=%t present_engine_differs=%d first=%v\n",
-		name, kind, f1 > f0, total, nonePre, noneNext, otherPre, otherNext, symbolIDs, presentCompared, presentDiff, first)
-	fmt.Printf("CCSTATESLINE @states %s none_pre=%d none_next=%d symbol_ids=%d\n", name, nonePre, noneNext, symbolIDs)
+	fmt.Printf("CCSTATES lang=%s input=%s compared=true served=%t nodes=%d parse_states=%d next_parse_states=%d grammar_symbols=%d symbols=%d present_engine_compared=%t present_engine_differs=%d first=%v\n",
+		name, kind, f1 > f0, total, stateIDs, nextIDs, grammarIDs, symbolIDs, presentCompared, presentDiff, first)
+	fmt.Printf("CCSTATESLINE @states %s parse_states=%d next_parse_states=%d grammar_symbols=%d symbols=%d\n", name, stateIDs, nextIDs, grammarIDs, symbolIDs)
 	ccoreRequirePositive(t, name+" states (nodes)", total)
-	ccoreExpect(t, otherPre == 0 && otherNext == 0, "%s: %d nodes differ from C in ParseState/PreGotoState beyond the documented none mapping (%d pre, %d next) of %d; first %v", name, otherPre+otherNext, otherPre, otherNext, total, first)
-	for k, got := range map[string]int{"none_pre": nonePre, "none_next": noneNext, "symbol_ids": symbolIDs} {
+	for k, got := range map[string]int{"ParseState": stateIDs, "NextParseState": nextIDs, "GrammarSymbol": grammarIDs, "Symbol": symbolIDs} {
 		ccoreExpect(t, got == 0, "%s input=%s: %s differs from C on %d nodes; first %v", name, kind, k, got, first)
 	}
 	if as := os.Getenv("CCORE_COUNT_AS"); as != "" {
@@ -794,7 +786,7 @@ func TestCcoreRouteStates(t *testing.T) {
 	}
 }
 
-// TestCcoreRouteLookahead: NewLookaheadIterator(lang, node.ParseState()) on a
+// TestCcoreRouteLookahead: NewLookaheadIterator(lang, node.NextParseState()) on a
 // core tree lists the symbols that C's lookahead iterator lists for
 // ts_node_next_parse_state (CCORE_ROUTE_LOOKAHEAD=1).
 func TestCcoreRouteLookahead(t *testing.T) {
@@ -832,14 +824,14 @@ func TestCcoreRouteLookahead(t *testing.T) {
 		checked, equal := 0, 0
 		var walk func(a *g.Node, c *sitter.Node, path string)
 		walk = func(a *g.Node, c *sitter.Node, path string) {
-			if checked < 400 && a.ParseState() != 0 && checked%1 == 0 {
+			if state := a.NextParseState(); checked < 400 && state != 65535 {
 				ci := cLang.LookaheadIterator(c.NextParseState())
 				want := map[string]bool{}
 				for _, n := range ci.IterNames() {
 					want[n] = true
 				}
 				ci.Close()
-				it, err := g.NewLookaheadIterator(lang, a.ParseState())
+				it, err := g.NewLookaheadIterator(lang, state)
 				got := map[string]bool{}
 				if err == nil {
 					for it.Next() {
@@ -854,7 +846,7 @@ func TestCcoreRouteLookahead(t *testing.T) {
 				if same {
 					equal++
 				} else if checked-equal <= 3 {
-					fmt.Printf("CCLOOKAHEADDIFF lang=%s input=sample path=%s node=%s[%d,%d) state=%d route=%v C=%v err=%v\n", name, path, a.Type(lang), a.StartByte(), a.EndByte(), a.ParseState(), got, want, err)
+					fmt.Printf("CCLOOKAHEADDIFF lang=%s input=sample path=%s node=%s[%d,%d) state=%d route=%v C=%v err=%v\n", name, path, a.Type(lang), a.StartByte(), a.EndByte(), state, got, want, err)
 				}
 			}
 			for i := 0; i < a.ChildCount(); i++ {
@@ -874,7 +866,7 @@ func TestCcoreRouteLookahead(t *testing.T) {
 
 // TestCcoreRouteStatesMinimize shrinks the R4 sample of a language (by lines,
 // then by single bytes) to a small input on which the route and the present
-// engine both equal pinned C and Node.ParseState or Node.PreGotoState still
+// engine both equal pinned C and Node.ParseState or Node.NextParseState still
 // differ (with CCORE_STATES_MIN_SKIPROOT=1 the root is left out) (CCORE_LANG=<name>, CCORE_STATES_MIN=1).
 func TestCcoreRouteStatesMinimize(t *testing.T) {
 	name := os.Getenv("CCORE_LANG")
@@ -912,8 +904,8 @@ func TestCcoreRouteStatesMinimize(t *testing.T) {
 		found := ""
 		var walk func(a, b *g.Node)
 		walk = func(a, b *g.Node) {
-			if found == "" && (a.ParseState() != b.ParseState() || a.PreGotoState() != b.PreGotoState()) {
-				found = fmt.Sprintf("%s[%d,%d) leaf=%t extra=%t present %d/%d route %d/%d", a.Type(lang), a.StartByte(), a.EndByte(), a.ChildCount() == 0, a.IsExtra(), a.PreGotoState(), a.ParseState(), b.PreGotoState(), b.ParseState())
+			if found == "" && (a.ParseState() != b.ParseState() || a.NextParseState() != b.NextParseState()) {
+				found = fmt.Sprintf("%s[%d,%d) leaf=%t extra=%t present %d/%d route %d/%d", a.Type(lang), a.StartByte(), a.EndByte(), a.ChildCount() == 0, a.IsExtra(), a.ParseState(), a.NextParseState(), b.ParseState(), b.NextParseState())
 			}
 			for i := 0; i < a.ChildCount() && i < b.ChildCount(); i++ {
 				walk(a.Child(i), b.Child(i))

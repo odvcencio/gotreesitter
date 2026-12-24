@@ -862,7 +862,7 @@ func inferredTagsQuery(entry LangEntry) string {
 	}
 
 	hasSymbol := func(symbol string) bool {
-		_, ok := lang.QuerySymbolByName(symbol)
+		_, ok := lang.SymbolForName(symbol, true)
 		return ok
 	}
 
