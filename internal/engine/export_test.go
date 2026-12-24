@@ -839,7 +839,7 @@ func (p *cursorProbe) ScanIncluded(_ []byte, cursor ccore.ScannerCursor, _ []byt
 	return false
 }
 
-func (*cursorProbe) Close() {}
+func (*cursorProbe) Close() bool { return false }
 
 // CcoreTestScanIncludedExternalScannerAllocs captures a real multi-range
 // ccore.ScannerCursor from ccore.Parser.ParseIncluded and drives a real

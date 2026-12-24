@@ -42,7 +42,7 @@ type ExtScan struct {
 	StateLen             int    // bytes of the serialized scanner state written to buf
 	LookaheadEnd         uint32 // C ts_lexer_finish lookahead end, set even when no token was found
 	DidGetColumn         bool   // the scanner read the column (C Lexer.did_get_column)
-	CheckpointIncomplete bool   // the scanner did not save all of its state (Tree.ScannerStateLost)
+	CheckpointIncomplete bool   // the scanner did not save all of its state with this token (Tree.ScannerStateLost)
 }
 
 // ExtScanner runs a language's external scanner.
@@ -54,10 +54,12 @@ type ExtScan struct {
 // ts_parser__external_scanner_serialize). out.LookaheadEnd and
 // out.DidGetColumn are set in every case. The scanner payload is created on
 // the first Scan after construction or Close (C external_scanner_create).
-// Close destroys the payload if one exists (C external_scanner_destroy).
+// Close destroys the payload if one exists (C external_scanner_destroy). It
+// reports whether that payload had state that was not saved, also from a scan
+// that found no token (Tree.ScannerStateLost).
 type ExtScanner interface {
 	Scan(src []byte, pos int, row, col uint32, prev []byte, valid []bool, buf []byte, out *ExtScan) bool
-	Close()
+	Close() (stateLost bool)
 }
 
 // RangedExtScanner accepts a cursor already placed in the included ranges.
@@ -86,7 +88,7 @@ type scannerState struct {
 	rowsDone  bool
 	active    bool // some lex mode has an external lex state; false: every hook returns at once
 	inited    bool
-	stateLost bool    // a scanner did not save all of its state since extReset
+	stateLost bool    // the scanner did not save all of its state since extReset
 	res       ExtScan // scratch for one scan
 	scans     int     // callbacks since the last forced limit check
 	every     int     // callbacks between two forced checks (SetScanCheckEvery); 0 means defaultScanCheckEvery
@@ -186,8 +188,8 @@ func (p *Parser) extRows() [][]bool {
 
 // extFinish is ts_parser__external_scanner_destroy.
 func (p *Parser) extFinish() {
-	if p.scanner != nil {
-		p.scanner.Close()
+	if p.scanner != nil && p.scanner.Close() {
+		p.ext.stateLost = true
 	}
 }
 

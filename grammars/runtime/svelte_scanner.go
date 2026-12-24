@@ -112,11 +112,11 @@ func registerSvelteScanner() {
 }
 
 type svelteState struct {
-	ctags              []htmlCTag
-	checkpointComplete bool
+	ctags                []htmlCTag
+	checkpointIncomplete bool
 }
 
-func (s *svelteState) CheckpointIncomplete() bool { return !s.checkpointComplete }
+func (s *svelteState) CheckpointIncomplete() bool { return s.checkpointIncomplete }
 
 // svelteExternalScanner handles HTML tag tracking plus Svelte-specific
 // raw text scanning (for expression blocks like {#each}, {@html}, etc.)
@@ -159,7 +159,7 @@ func (svelteExternalScanner) Destroy(any) {}
 func (svelteExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*svelteState)
 	n, complete := htmlSerializeC(s.ctags, buf)
-	s.checkpointComplete = complete
+	s.checkpointIncomplete = !complete
 	return n
 }
 

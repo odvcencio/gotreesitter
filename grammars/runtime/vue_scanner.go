@@ -90,11 +90,11 @@ func registerVueScanner() {
 }
 
 type vueState struct {
-	ctags              []htmlCTag
-	checkpointComplete bool
+	ctags                []htmlCTag
+	checkpointIncomplete bool
 }
 
-func (s *vueState) CheckpointIncomplete() bool { return !s.checkpointComplete }
+func (s *vueState) CheckpointIncomplete() bool { return s.checkpointIncomplete }
 
 // vueExternalScanner handles HTML tag tracking plus Vue-specific text fragments and interpolation.
 //
@@ -135,7 +135,7 @@ func (vueExternalScanner) Destroy(payload any) {}
 func (vueExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*vueState)
 	n, complete := htmlSerializeC(s.ctags, buf)
-	s.checkpointComplete = complete
+	s.checkpointIncomplete = !complete
 	return n
 }
 

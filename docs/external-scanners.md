@@ -119,13 +119,17 @@ Here is the lifecycle, as the runtime actually drives it
   size as C's `TREE_SITTER_SERIALIZATION_BUFFER_SIZE`. Keep `Serialize`
   allocation-free and cheap.
   If the snapshot loses state, implement `CheckpointIncomplete() bool` on
-  the payload returned by `Create`. Report the status of the most recent
-  serialization. The core goes on with what was saved, as C does, so the
-  tree is the one that C gives. The tree also remembers that state was lost:
-  if neither the old tree nor the new one has an error, `ParseIncremental`
-  parses the text afresh. For example, the Python scanner can save 511
+  the payload returned by `Create`. The core calls it after each
+  `Serialize` and once at the end of the parse. Report the status of the
+  most recent serialization, or true once a failed scan has left state
+  behind that no snapshot will hold and that later scans depend on. A new
+  payload must report false. The core goes on with what was saved, as C
+  does, so the tree is the one that C gives. The tree also remembers that
+  state was lost: if neither the old tree nor the new one has an error,
+  `ParseIncremental` parses the text afresh. For example, the Python scanner can save 511
   non-root indentation levels with no open string delimiters. A 512th level
-  is lost even though the byte count is still 1024.
+  is lost even though the byte count is still 1024. The templ scanner notes
+  in a failed scan that it has seen an `@`, and never saves that.
   `Deserialize` restores from a snapshot, which may be empty; treat an
   empty snapshot as a reset to initial state.
 - `Scan` returns true if it recognized a token. On true, the runtime reads
@@ -133,7 +137,8 @@ Here is the lifecycle, as the runtime actually drives it
   discards position effects. Like C, the core calls `Deserialize` with
   the state of the last external token before every `Scan`, and calls
   `Serialize` only after a `Scan` that returns true. A failed scan
-  therefore never carries state into the next scan.
+  therefore carries no state into the next scan, except what
+  `Deserialize` leaves as it is.
 
 ### The dual numbering contract (differs from C!)
 

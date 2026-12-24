@@ -16,7 +16,7 @@ func (b bigState) Scan(_ []byte, _ int, _, _ uint32, _ []byte, _ []bool, _ []byt
 	out.Token = ccore.Token{Symbol: 1}
 	return true
 }
-func (bigState) Close() {}
+func (bigState) Close() bool { return false }
 
 // TestScannerStateAboveBufferStopsParse: a state length above the buffer (or
 // below zero) stops the parse with a clear text; it neither panics nor

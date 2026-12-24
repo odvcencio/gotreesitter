@@ -369,7 +369,7 @@ func (h ccoreScannerHook) ScanIncluded(src []byte, cursor ccore.ScannerCursor, p
 }
 
 // Close is ccore.ExtScanner.Close.
-func (h ccoreScannerHook) Close() { h.a.close() }
+func (h ccoreScannerHook) Close() (stateLost bool) { return h.a.close() }
 
 // scan runs C's deserialize, scan and serialize in that order, from the position of the lexer
 // (ts_parser__external_scanner_deserialize, _scan, _serialize).
@@ -396,7 +396,7 @@ func (a *ccoreExtScanner) scan(prev []byte, valid []bool, buf []byte, out *ccore
 		return false
 	}
 	out.StateLen = a.sc.Serialize(a.payload, buf)
-	out.CheckpointIncomplete = a.checkpoint != nil && a.checkpoint.CheckpointIncomplete()
+	out.CheckpointIncomplete = a.stateIncomplete()
 	out.Token = ccore.Token{
 		Symbol:       ccore.Symbol(res.Symbol),
 		StartByte:    res.StartByte,
@@ -428,17 +428,24 @@ func (a *ccoreExtScanner) create() {
 // any early return or release call so a pooled parser never retains the last
 // document slice. The payload is detached and live is cleared before anything of
 // the scanner runs, so a panic in Destroy leaves one destruction attempt only:
-// a second close does nothing.
-func (a *ccoreExtScanner) close() {
+// a second close does nothing. It reports whether the payload says that it has not
+// saved all of its state.
+func (a *ccoreExtScanner) close() (stateLost bool) {
 	a.el.ClearSource()
 	a.rangeCursor.Clear()
 	if !a.live {
-		return
+		return false
 	}
+	stateLost = a.stateIncomplete()
 	p := a.payload
 	a.payload, a.live = nil, false
 	a.checkpoint = nil
 	ccoreRelease(a.sc, p, a.layers)
+	return stateLost
+}
+
+func (a *ccoreExtScanner) stateIncomplete() bool {
+	return a.checkpoint != nil && a.checkpoint.CheckpointIncomplete()
 }
 
 // hook returns the ccore.ExtScanner for this scanner.
@@ -458,4 +465,4 @@ func (ccoreNoScanner) ScanIncluded([]byte, ccore.ScannerCursor, []byte, []bool, 
 	return false
 }
 
-func (ccoreNoScanner) Close() {}
+func (ccoreNoScanner) Close() (stateLost bool) { return false }

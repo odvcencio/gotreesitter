@@ -13,7 +13,7 @@ type scanStub struct{}
 func (scanStub) Scan([]byte, int, uint32, uint32, []byte, []bool, []byte, *ccore.ExtScan) bool {
 	return false
 }
-func (scanStub) Close() {}
+func (scanStub) Close() bool { return false }
 
 // TestNewParserAcceptsGoldens: the tables the goldens carry pass the checks.
 func TestNewParserAcceptsGoldens(t *testing.T) {

@@ -65,16 +65,17 @@ var templSwitchKeywords = []string{
 	"case ", "default:",
 }
 
-// templState tracks whether we've seen an @ symbol for component expressions.
+// templState tracks whether we've seen an @ symbol for component expressions. The
+// pinned C scanner never saves that: its serialize returns a length of zero.
 type templState struct {
-	sawAtSymbol             bool
-	serializationIncomplete bool
+	sawAtSymbol bool
+	unsaved     bool // sawAtSymbol has been set since Create
 }
 
-// CheckpointIncomplete reports whether the last Serialize call could not retain
-// state in the pinned C zero-byte wire format.
+// CheckpointIncomplete reports whether the scanner has seen an @ symbol. The scan
+// that sees it finds no token, and later scans in the same parse depend on it.
 func (s *templState) CheckpointIncomplete() bool {
-	return s != nil && s.serializationIncomplete
+	return s != nil && s.unsaved
 }
 
 // templExternalScanner handles CSS property values, script blocks, and element text for templ.
@@ -114,14 +115,11 @@ func (templExternalScanner) Create() any         { return &templState{} }
 func (templExternalScanner) Destroy(payload any) {}
 
 func (templExternalScanner) Serialize(payload any, buf []byte) int {
-	s := payload.(*templState)
-	s.serializationIncomplete = s.sawAtSymbol
-	return 0 // minimal state
+	return 0 // as in C, see templState
 }
 
 func (templExternalScanner) Deserialize(payload any, buf []byte) {
 	s := payload.(*templState)
-	s.serializationIncomplete = false
 	// The C scanner writes its state byte but returns a serialized length of zero,
 	// so tree-sitter calls its deserializer with no state and leaves the existing
 	// scanner state untouched. Clearing it here loses the component-import context
@@ -238,7 +236,7 @@ func templScanElementTextC(s *templState, lexer *gotreesitter.ExternalLexer, sym
 		}
 	}
 	if !done && templFindKeywordC(&buf, lexer, "@") {
-		s.sawAtSymbol = true
+		s.sawAtSymbol, s.unsaved = true, true
 		done = true
 	}
 	if !done {

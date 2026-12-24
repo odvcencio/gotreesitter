@@ -83,7 +83,8 @@ type agdaState struct {
 }
 
 // CheckpointIncomplete reports whether the last Serialize call omitted state or
-// exceeded the pinned C serialization limit or output buffer.
+// exceeded the pinned C serialization limit or output buffer. C never saves queued
+// tokens: the second of two that one scan has found, such as a dedent and a newline.
 func (s *agdaState) CheckpointIncomplete() bool {
 	return s != nil && s.serializationIncomplete
 }
@@ -138,9 +139,7 @@ func (agdaExternalScanner) Serialize(payload any, buf []byte) int {
 		s.serializationIncomplete = true
 		return 0
 	}
-	if s.queuedDedentCount > 0xFF {
-		s.serializationIncomplete = true
-	}
+	s.serializationIncomplete = s.queuedDedentCount > 0xFF || len(s.tokens) > 0
 	buf[0] = byte(s.queuedDedentCount)
 	off := 1
 	for _, v := range s.indents {

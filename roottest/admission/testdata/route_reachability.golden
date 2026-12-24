@@ -61,8 +61,8 @@ agda	parser_parse_work_limits_set	core:fresh
 agda	parser_parse_logger_set	core:fresh
 agda	parser_parse_progress_callback_set	core:fresh
 agda	parser_parse_cancelled_before_start	core:fresh
-agda	parser_incremental_clean_edit	core:incr
-agda	parser_incremental_with_old_tree_option	core:incr
+agda	parser_incremental_clean_edit	core:fresh<scanner_checkpoint_incomplete
+agda	parser_incremental_with_old_tree_option	core:fresh<scanner_checkpoint_incomplete
 agda	parser_incremental_token_source	core:fresh
 agda	parser_incremental_edit_to_error	core:incr
 agda	parser_incremental_edit_from_error	core:incr
@@ -71,7 +71,7 @@ agda	parser_included_ranges_incremental	core:incr
 agda	lang_entry_parse	core:fresh
 agda	lang_entry_parse_context	core:fresh
 agda	highlighter_highlight	core:fresh
-agda	highlighter_incremental	core:incr
+agda	highlighter_incremental	core:fresh<scanner_checkpoint_incomplete
 angular	parser_parse	core:fresh
 angular	parser_parse_strict	core:fresh
 angular	parser_parse_utf16	core:fresh
@@ -4201,8 +4201,8 @@ templ	parser_parse_work_limits_set	core:fresh
 templ	parser_parse_logger_set	core:fresh
 templ	parser_parse_progress_callback_set	core:fresh
 templ	parser_parse_cancelled_before_start	core:fresh
-templ	parser_incremental_clean_edit	core:incr
-templ	parser_incremental_with_old_tree_option	core:incr
+templ	parser_incremental_clean_edit	core:fresh<scanner_checkpoint_incomplete
+templ	parser_incremental_with_old_tree_option	core:fresh<scanner_checkpoint_incomplete
 templ	parser_incremental_token_source	core:fresh
 templ	parser_incremental_edit_to_error	core:incr
 templ	parser_incremental_edit_from_error	core:incr
@@ -4211,7 +4211,7 @@ templ	parser_included_ranges_incremental	core:incr
 templ	lang_entry_parse	core:fresh
 templ	lang_entry_parse_context	core:fresh
 templ	highlighter_highlight	core:fresh
-templ	highlighter_incremental	core:incr
+templ	highlighter_incremental	core:fresh<scanner_checkpoint_incomplete
 textproto	parser_parse	core:fresh
 textproto	parser_parse_strict	core:fresh
 textproto	parser_parse_utf16	core:fresh
