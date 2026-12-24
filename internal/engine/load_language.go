@@ -104,26 +104,12 @@ func decodeLanguageBlob(data []byte) (*LanguageFields, LanguageBlobInfo, error) 
 	return f, info, nil
 }
 
-// MaxDecompressedBlobSize is the hard ceiling readAllGzipWithSizeHint (and
-// therefore LoadLanguage) enforces on the decompressed size of a gzip
-// grammar blob, regardless of what the ISIZE trailer claims or how much data
-// the gzip stream actually contains. It guards against a decompression bomb:
-// a small compressed blob that decodes to an unbounded stream, whether
-// because ISIZE lies (ISIZE is only the true size mod 2^32) or because the
-// stream really is that large.
+// MaxDecompressedBlobSize limits how many bytes a grammar file can unpack to in LoadLanguage.
+// It protects a program against a small file that unpacks to a very large one. The size that
+// the file gives for itself does not count.
 //
-// The default is set to roughly 4x the largest legitimate shipped grammar
-// blob's decompressed size (Swift, ~16.1 MiB as of v0.43.1, after
-// grammargen's lex-state minimization brought its LexStates table down from
-// 63,150 to 2,067 entries — see grammars/language_memory_ceiling_test.go for
-// the retained-heap figure and grammargen/dfa_minimize.go for the fix). That
-// leaves headroom for grammar growth while still catching a bogus or
-// adversarial stream long before it could exhaust available memory.
-//
-// This is a package-level variable, not a constant, so an embedder that
-// legitimately ships a larger grammar can raise it before calling
-// LoadLanguage. Lowering it below the largest blob actually loaded turns
-// that blob's LoadLanguage call into an error.
+// The largest grammar that gotreesitter ships unpacks to 3.2 MiB. A program that loads a grammar
+// above the limit can raise it before the call.
 var MaxDecompressedBlobSize int64 = 64 * 1024 * 1024 // 64 MiB
 
 // gzipSizeHintCap bounds the ISIZE-derived pre-allocation in
@@ -132,10 +118,9 @@ var MaxDecompressedBlobSize int64 = 64 * 1024 * 1024 // 64 MiB
 // by MaxDecompressedBlobSize either way, via the LimitReader below).
 const gzipSizeHintCap = 512 * 1024 * 1024 // 512 MB
 
-// ErrDecompressedBlobTooLarge is returned (wrapped, with the offending size
-// and the active limit) by readAllGzipWithSizeHint, and so by LoadLanguage,
-// when a gzip stream's decompressed content would exceed
-// MaxDecompressedBlobSize. Test for this condition with errors.Is.
+// ErrDecompressedBlobTooLarge says that a grammar file unpacks to more than
+// MaxDecompressedBlobSize. LoadLanguage returns it wrapped, with the limit, so test for it with
+// errors.Is.
 var ErrDecompressedBlobTooLarge = errors.New("gzip stream exceeds the decompressed-size limit")
 
 // readAllGzipWithSizeHint reads all of r — an open gzip.Reader positioned at

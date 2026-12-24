@@ -22,8 +22,8 @@ the [grammar status dashboard](grammar-dashboard.md).
 | Legacy route reachability cells | 0 (4,430 core, 0 legacy, 308 skip across 23 entry points) | 0 | [Route reachability table](../roottest/admission/testdata/route_reachability.golden) |
 | Root Go files | 12 (budget 12) | at most 25 | [`cmd/v1layout/root_files.txt`](../cmd/v1layout/root_files.txt); `rootBudget` in [`cmd/v1layout/main.go`](../cmd/v1layout/main.go) |
 | Stale grammar blobs | 0 (178 fresh `ts2go`, 28 own, 0 stale) | 0 | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
-| Graduation known differences | 0 fresh-tree differences; 148 owner-approved `c_incremental_vs_fresh` witnesses across 5 grammars | 0 unexplained | [`cgo_harness/testdata/graduation_known_differences.txt`](../cgo_harness/testdata/graduation_known_differences.txt) |
-| Language-name comparisons in engine files (D6) | 0 rows (0 uses, 1 through parameters; 28 env reads) | 0 | [`cmd/v1guard/language_allowlist.txt`](../cmd/v1guard/language_allowlist.txt) and `go run ./cmd/v1guard` |
+| Graduation known differences | 0, for fresh trees and for trees after an edit | 0 unexplained | [`cgo_harness/testdata/graduation_known_differences.txt`](../cgo_harness/testdata/graduation_known_differences.txt) |
+| Language-name comparisons in engine files (D6) | 0 rows (0 uses, 1 through parameters; 15 env reads) | 0 | [`cmd/v1guard/language_allowlist.txt`](../cmd/v1guard/language_allowlist.txt) and `go run ./cmd/v1guard` |
 | W5 transient-error work exemptions | 0 | 0 at v1.0 | [`internal/benchfixtures/w5_work_exemptions.json`](../internal/benchfixtures/w5_work_exemptions.json) |
 | Recovery parity board | 79 of 79 (`HasError`: 79 of 79) | at least 60 of 79, 100% `HasError` | [C parity boards](c-parity-boards.md#recovery) (`TestParityRecoveryBoard`) |
 

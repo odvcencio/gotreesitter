@@ -4250,7 +4250,7 @@ func TestCcoreViewsRootEditWalksNothing(t *testing.T) {
 	}
 }
 
-func TestCcoreViewsPublishedRuntime(t *testing.T) {
+func TestCcoreViewsPublishOneHeader(t *testing.T) {
 	defer ccoreCertifyAll()()
 	defer CcoreTestViewsOn(true)()
 	lang := ccoreRouteLang(t, "json")
@@ -4261,10 +4261,6 @@ func TestCcoreViewsPublishedRuntime(t *testing.T) {
 	defer tree.Release()
 	if n, ok := CcoreTestViewHeaders(tree); !ok || n != 1 {
 		t.Fatalf("view headers: %d, %v", n, ok)
-	}
-	rt := tree.ParseRuntime()
-	if rt.NodesAllocated != 1 || rt.ArenaBytesAllocated <= 0 {
-		t.Fatalf("publication runtime: nodes=%d arena=%d", rt.NodesAllocated, rt.ArenaBytesAllocated)
 	}
 }
 

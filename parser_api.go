@@ -35,29 +35,37 @@ var (
 	// ErrNoTokenSourceFactory is returned when a factory-based parse is called
 	// without a token source factory.
 	ErrNoTokenSourceFactory = engine.ErrNoTokenSourceFactory
-	// ErrParseStoppedEarly is matched by ParseStoppedEarlyError when a strict parse
-	// returns a partial tree.
+	// ErrParseStoppedEarly is matched by the ParseStoppedEarlyError of a strict parse.
 	ErrParseStoppedEarly = engine.ErrParseStoppedEarly
 )
 
-// IncrementalParseProfile reports runtime attribution for an incremental parse.
+// IncrementalParseProfile tells what an incremental parse took from the old tree and how much work
+// was left. A field that ParseRuntime has too means the same there. The profile is empty if there
+// was no edit: the parser then returns the old tree.
 type IncrementalParseProfile struct {
-	ReparseNanos           int64
-	ReusedSubtrees         uint64
-	ReusedBytes            uint64
-	NewNodesAllocated      uint64
+	// ReparseNanos is the time of the parse in nanoseconds.
+	ReparseNanos int64
+	// ReusedSubtrees is the number of nodes taken from the old tree, each with everything below it.
+	// ReusedBytes is the length of their text.
+	ReusedSubtrees uint64
+	ReusedBytes    uint64
+	// NewNodesAllocated is ParseRuntime.NodesAllocated.
+	NewNodesAllocated uint64
+	// ReuseUnsupported reports whether the whole text was parsed again instead.
+	// ReuseUnsupportedReason is a short name for the reason, such as "included_ranges_changed".
 	ReuseUnsupported       bool
 	ReuseUnsupportedReason string
-	OldTreeReuseRoute      bool
-	MaxStacksSeen          int
-	StopReason             ParseStopReason
-	TokensConsumed         uint64
-	LastTokenEndByte       uint32
-	ExpectedEOFByte        uint32
-	ArenaBytesAllocated    int64
-	SingleStackTokens      uint64
-	MultiStackTokens       uint64
-	MultiStackIterations   int
+	// OldTreeReuseRoute is ParseRuntime.IncrementalOldTreeReuseRoute.
+	OldTreeReuseRoute    bool
+	MaxStacksSeen        int
+	StopReason           ParseStopReason
+	TokensConsumed       uint64
+	LastTokenEndByte     uint32
+	ExpectedEOFByte      uint32
+	ArenaBytesAllocated  int64
+	SingleStackTokens    uint64
+	MultiStackTokens     uint64
+	MultiStackIterations int
 }
 
 var (
@@ -86,8 +94,12 @@ type ParseOption func(*parseConfig)
 
 // ParseResult is returned by ParseWith.
 type ParseResult struct {
-	Tree             *Tree
-	Profile          IncrementalParseProfile
+	// Tree is the tree of the source. The caller releases it.
+	Tree *Tree
+	// Profile is populated only when ParseWith uses WithProfiling for
+	// incremental parsing.
+	Profile IncrementalParseProfile
+	// ProfileAvailable reports whether Profile contains attribution data.
 	ProfileAvailable bool
 }
 
@@ -99,32 +111,62 @@ var (
 	_ [unsafe.Offsetof(ParseResult{}.ProfileAvailable)]struct{} = [unsafe.Offsetof(engine.ParseResult{}.ProfileAvailable)]struct{}{}
 )
 
-// ParseRuntime captures parser-loop diagnostics for a completed tree.
+// ParseRuntime tells how a parse went: why it ended, what it read, and how much work it was.
 type ParseRuntime struct {
-	StopReason                   ParseStopReason
+	// StopReason is why the parse ended. ParseStopAccepted is the normal end.
+	StopReason ParseStopReason
+	// IncrementalOldTreeReuseRoute reports whether the parse could take nodes from an old tree.
 	IncrementalOldTreeReuseRoute bool
-	SourceLen                    uint32
-	ExpectedEOFByte              uint32
-	RootEndByte                  uint32
-	Truncated                    bool
-	TokenSourceEOFEarly          bool
-	TokensConsumed               uint64
-	LastTokenEndByte             uint32
-	LastTokenSymbol              Symbol
-	LastTokenWasEOF              bool
-	IterationLimit               int
-	NodeLimit                    int
-	MemoryBudgetBytes            int64
-	MemoryBudgetStopSource       string
-	RuntimeHeapGrowthBytes       uint64
-	RuntimeSysGrowthBytes        uint64
-	Iterations                   int
-	NodesAllocated               int
-	ArenaBytesAllocated          int64
-	MaxStacksSeen                int
-	SingleStackTokens            uint64
-	MultiStackTokens             uint64
-	MultiStackIterations         int
+	// SourceLen is the length of the source in bytes.
+	SourceLen uint32
+	// ExpectedEOFByte is where the text ends for the parser: SourceLen, or the end of the last
+	// included range.
+	ExpectedEOFByte uint32
+	// RootEndByte is where the root node ends.
+	RootEndByte uint32
+	// Truncated reports whether the root node ends before ExpectedEOFByte and leaves out more than
+	// white space.
+	Truncated bool
+	// TokenSourceEOFEarly reports whether a TokenSource ended before ExpectedEOFByte.
+	TokenSourceEOFEarly bool
+	// TokensConsumed is the number of tokens that were read. The tokens of a node from an old tree
+	// are not read again.
+	TokensConsumed uint64
+	// LastTokenEndByte, LastTokenSymbol and LastTokenWasEOF describe the last token of a
+	// TokenSource. They stay zero in a parse without one.
+	LastTokenEndByte uint32
+	LastTokenSymbol  Symbol
+	LastTokenWasEOF  bool
+	// IterationLimit and NodeLimit are the limits set with Parser.SetParseWorkLimits, or 0.
+	IterationLimit int
+	NodeLimit      int
+	// MemoryBudgetBytes is the memory budget of the parse, or 0 without one.
+	MemoryBudgetBytes int64
+	// MemoryBudgetStopSource tells which limit ended a parse with ParseStopMemoryBudget: "arena" is
+	// the budget, "hard_ceiling" the limit for the growth of the process heap.
+	MemoryBudgetStopSource string
+	// RuntimeHeapGrowthBytes and RuntimeSysGrowthBytes tell how much the heap of the process, and
+	// the memory it got from the system, had grown when the hard ceiling ended the parse.
+	RuntimeHeapGrowthBytes uint64
+	RuntimeSysGrowthBytes  uint64
+	// Iterations is the number of steps of the parser: one for each token and each stack that takes
+	// it. With an IterationLimit or a NodeLimit it counts the reductions too.
+	Iterations int
+	// NodesAllocated is the number of nodes that the parse made, also hidden ones and ones that it
+	// dropped again. Most short tokens need no node of their own. NodeLimit limits it.
+	NodesAllocated int
+	// ArenaBytesAllocated is the memory that counts against MemoryBudgetBytes: the old tree, the
+	// buffers of the parser, and what the parse allocated. It is 0 when nothing limits the parse.
+	ArenaBytesAllocated int64
+	// MaxStacksSeen is the largest number of parse stacks that were alive at the same time. A parse
+	// has more than one where the grammar is ambiguous or the text has an error.
+	MaxStacksSeen int
+	// SingleStackTokens and MultiStackTokens split TokensConsumed: tokens read with one stack alive,
+	// and with more than one.
+	SingleStackTokens uint64
+	MultiStackTokens  uint64
+	// MultiStackIterations is the part of Iterations with more than one stack alive.
+	MultiStackIterations int
 }
 
 var (
@@ -170,8 +212,10 @@ func (rt ParseRuntime) Summary() string {
 // ParseState is what the progress callback receives, as C's TSParseState
 // (C/api.h:96-100).
 type ParseState struct {
+	// CurrentByteOffset is the byte offset of the stack version being advanced.
 	CurrentByteOffset uint32
-	HasError          bool
+	// HasError reports that every stack version is in error (C/parser.c:1481).
+	HasError bool
 }
 
 var (
@@ -190,10 +234,13 @@ var (
 )
 
 // ParseStoppedEarlyError reports a parse that returned a tree but stopped
-// before accepting the input. The returned tree is still available to callers
-// that want diagnostics or partial output.
+// before accepting the input. With ParseStopTokenSourceEOF and
+// ParseStopAcceptedPrefix the tree has the syntax up to the stop. For every
+// other reason its root is an empty ERROR node.
 type ParseStoppedEarlyError struct {
-	Reason  ParseStopReason
+	// Reason is why the parse ended.
+	Reason ParseStopReason
+	// Runtime is what Tree.ParseRuntime returns for the tree.
 	Runtime ParseRuntime
 }
 
@@ -232,8 +279,11 @@ func (e *ParseStoppedEarlyError) Is(target error) bool {
 // timeout, cancellation request, memory budget, or invariant failure can still
 // stop a parse before a configured work limit.
 type ParseWorkLimits struct {
+	// IterationLimit bounds the number of steps and reductions of the parser. ParseRuntime.Iterations
+	// is this number if a limit is set. Without one it does not count the reductions.
 	IterationLimit int
-	NodeLimit      int
+	// NodeLimit bounds subtree records allocated during a parse.
+	NodeLimit int
 }
 
 var (
@@ -328,8 +378,8 @@ func (p *Parser) ParseIncrementalWithTokenSource(source []byte, oldTree *Tree, t
 	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
-// ParseStrict is like Parse, but returns ErrParseStoppedEarly when parsing
-// returns a partial tree.
+// ParseStrict is like Parse, but returns a ParseStoppedEarlyError with the tree
+// when the parse stopped early.
 func (p *Parser) ParseStrict(source []byte) (*Tree, error) {
 	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseStrict(source)
 	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
@@ -354,8 +404,8 @@ func (p *Parser) ParseWith(source []byte, opts ...ParseOption) (ParseResult, err
 	return valueCast[engine.ParseResult, ParseResult](r0), wrapEngineError(r1)
 }
 
-// ParseWithStrict is like ParseWith, but returns ErrParseStoppedEarly when
-// parsing returns a partial tree. The ParseResult still carries that tree.
+// ParseWithStrict is like ParseWith, but returns a ParseStoppedEarlyError when the
+// parse stopped early. The ParseResult still carries the tree.
 func (p *Parser) ParseWithStrict(source []byte, opts ...ParseOption) (ParseResult, error) {
 	var cfg parseConfig
 	for _, opt := range opts {
@@ -380,15 +430,15 @@ func (p *Parser) ParseWithTokenSourceFactory(source []byte, factory TokenSourceF
 	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
-// ParseWithTokenSourceFactoryStrict is like ParseWithTokenSourceFactory, but
-// returns ErrParseStoppedEarly when parsing returns a partial tree.
+// ParseWithTokenSourceFactoryStrict is like ParseWithTokenSourceFactory, but returns a
+// ParseStoppedEarlyError with the tree when the parse stopped early.
 func (p *Parser) ParseWithTokenSourceFactoryStrict(source []byte, factory TokenSourceFactory) (*Tree, error) {
 	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseWithTokenSourceFactoryStrict(source, wrapTokenSourceFactory(factory))
 	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
-// ParseWithTokenSourceStrict is like ParseWithTokenSource, but returns
-// ErrParseStoppedEarly when parsing returns a partial tree.
+// ParseWithTokenSourceStrict is like ParseWithTokenSource, but returns a
+// ParseStoppedEarlyError with the tree when the parse stopped early.
 func (p *Parser) ParseWithTokenSourceStrict(source []byte, ts TokenSource) (*Tree, error) {
 	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseWithTokenSourceStrict(source, wrapTokenSource(ts))
 	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)

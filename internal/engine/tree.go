@@ -14,7 +14,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 )
 
-// Range is a span of source text.
+// Range is a span of source text. EndByte is the byte after the span, and EndPoint is its position.
 type Range struct {
 	StartByte  uint32
 	EndByte    uint32
@@ -34,10 +34,10 @@ const (
 	nodeFlagHasOffset
 )
 
-// Node is a syntax tree node representing one visible occurrence in one tree owner.
-// Layout is performance-sensitive. Keep TestNodeLayoutSizeBudget updated
-// when changing field order or adding fields.
+// Node is a node of a syntax tree. A tree always returns the same pointer for the same node, so
+// == compares two nodes.
 type Node struct {
+	// The layout matters for speed and memory: TestNodeLayoutSizeBudget limits the size.
 	_     [0]func()  // preserves value non-comparability while *Node stays comparable
 	owner *treeOwner // owning tree backing (nil for zero-value Node)
 	// val is what the core says about the node. Tree.Edit leaves H and Start out of date,
@@ -370,32 +370,62 @@ const (
 	ParseStopMemoryBudget   ParseStopReason = "memory_budget"
 )
 
-// ParseRuntime captures parser-loop diagnostics for a completed tree.
+// ParseRuntime tells how a parse went: why it ended, what it read, and how much work it was.
 type ParseRuntime struct {
-	StopReason                   ParseStopReason
+	// StopReason is why the parse ended. ParseStopAccepted is the normal end.
+	StopReason ParseStopReason
+	// IncrementalOldTreeReuseRoute reports whether the parse could take nodes from an old tree.
 	IncrementalOldTreeReuseRoute bool
-	SourceLen                    uint32
-	ExpectedEOFByte              uint32
-	RootEndByte                  uint32
-	Truncated                    bool
-	TokenSourceEOFEarly          bool
-	TokensConsumed               uint64
-	LastTokenEndByte             uint32
-	LastTokenSymbol              Symbol
-	LastTokenWasEOF              bool
-	IterationLimit               int
-	NodeLimit                    int
-	MemoryBudgetBytes            int64
-	MemoryBudgetStopSource       string
-	RuntimeHeapGrowthBytes       uint64
-	RuntimeSysGrowthBytes        uint64
-	Iterations                   int
-	NodesAllocated               int
-	ArenaBytesAllocated          int64
-	MaxStacksSeen                int
-	SingleStackTokens            uint64
-	MultiStackTokens             uint64
-	MultiStackIterations         int
+	// SourceLen is the length of the source in bytes.
+	SourceLen uint32
+	// ExpectedEOFByte is where the text ends for the parser: SourceLen, or the end of the last
+	// included range.
+	ExpectedEOFByte uint32
+	// RootEndByte is where the root node ends.
+	RootEndByte uint32
+	// Truncated reports whether the root node ends before ExpectedEOFByte and leaves out more than
+	// white space.
+	Truncated bool
+	// TokenSourceEOFEarly reports whether a TokenSource ended before ExpectedEOFByte.
+	TokenSourceEOFEarly bool
+	// TokensConsumed is the number of tokens that were read. The tokens of a node from an old tree
+	// are not read again.
+	TokensConsumed uint64
+	// LastTokenEndByte, LastTokenSymbol and LastTokenWasEOF describe the last token of a
+	// TokenSource. They stay zero in a parse without one.
+	LastTokenEndByte uint32
+	LastTokenSymbol  Symbol
+	LastTokenWasEOF  bool
+	// IterationLimit and NodeLimit are the limits set with Parser.SetParseWorkLimits, or 0.
+	IterationLimit int
+	NodeLimit      int
+	// MemoryBudgetBytes is the memory budget of the parse, or 0 without one.
+	MemoryBudgetBytes int64
+	// MemoryBudgetStopSource tells which limit ended a parse with ParseStopMemoryBudget: "arena" is
+	// the budget, "hard_ceiling" the limit for the growth of the process heap.
+	MemoryBudgetStopSource string
+	// RuntimeHeapGrowthBytes and RuntimeSysGrowthBytes tell how much the heap of the process, and
+	// the memory it got from the system, had grown when the hard ceiling ended the parse.
+	RuntimeHeapGrowthBytes uint64
+	RuntimeSysGrowthBytes  uint64
+	// Iterations is the number of steps of the parser: one for each token and each stack that takes
+	// it. With an IterationLimit or a NodeLimit it counts the reductions too.
+	Iterations int
+	// NodesAllocated is the number of nodes that the parse made, also hidden ones and ones that it
+	// dropped again. Most short tokens need no node of their own. NodeLimit limits it.
+	NodesAllocated int
+	// ArenaBytesAllocated is the memory that counts against MemoryBudgetBytes: the old tree, the
+	// buffers of the parser, and what the parse allocated. It is 0 when nothing limits the parse.
+	ArenaBytesAllocated int64
+	// MaxStacksSeen is the largest number of parse stacks that were alive at the same time. A parse
+	// has more than one where the grammar is ambiguous or the text has an error.
+	MaxStacksSeen int
+	// SingleStackTokens and MultiStackTokens split TokensConsumed: tokens read with one stack alive,
+	// and with more than one.
+	SingleStackTokens uint64
+	MultiStackTokens  uint64
+	// MultiStackIterations is the part of Iterations with more than one stack alive.
+	MultiStackIterations int
 }
 
 var parseRuntimePool = sync.Pool{
@@ -2011,7 +2041,9 @@ func (t *Tree) setParseStopReason(reason ParseStopReason) {
 	t.setParseRuntime(rt)
 }
 
-// InputEdit describes a single edit to the source text.
+// InputEdit describes one edit: new text replaced the bytes from StartByte to OldEndByte of the old
+// source, and it goes from StartByte to NewEndByte in the new source. The three points are the
+// positions of the same three bytes.
 type InputEdit struct {
 	StartByte   uint32
 	OldEndByte  uint32
