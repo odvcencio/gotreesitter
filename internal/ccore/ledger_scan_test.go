@@ -23,7 +23,7 @@ func (c countScanner) Scan(src []byte, pos int, row, col uint32, _ []byte, _ []b
 	}
 	return false
 }
-func (countScanner) Close() {}
+func (countScanner) Close() bool { return false }
 
 func scanTables(t *testing.T) *ccore.Tables {
 	g := loadGoldens(t)[0]

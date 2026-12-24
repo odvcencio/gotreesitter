@@ -56,3 +56,26 @@ func TestScannerStateLost(t *testing.T) {
 	copied.Release()
 	old.Release()
 }
+
+// TestScannerStateLostWithoutToken: templ's scanner notes in a scan that finds no token that it
+// has seen an "@". That note is never saved, and the tree says so although its text has not a
+// single token of the scanner.
+func TestScannerStateLostWithoutToken(t *testing.T) {
+	p, err := bind.New(grammars.DetectLanguageByName("templ").Language())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{{"<p>text</p>", false}, {"<p>@b(c)</p>", true}, {"<p></p>", false}} {
+		tree, stop := p.ParseWith([]byte("package p\n\ntempl a() {\n\t"+tc.body+"\n}\n"), nil)
+		if tree == nil || stop != "" {
+			t.Fatalf("%s: the parse stopped: %q", tc.body, stop)
+		}
+		if got := tree.ScannerStateLost(); got != tc.want {
+			t.Errorf("%s: ScannerStateLost() = %t, want %t", tc.body, got, tc.want)
+		}
+		tree.Release()
+	}
+}

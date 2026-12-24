@@ -371,6 +371,8 @@ const (
 )
 
 // ParseRuntime tells how a parse went: why it ended, what it read, and how much work it was.
+// If the parser gives an incremental parse up and parses the whole text again, the counts are those
+// of both.
 type ParseRuntime struct {
 	// StopReason is why the parse ended. ParseStopAccepted is the normal end.
 	StopReason ParseStopReason

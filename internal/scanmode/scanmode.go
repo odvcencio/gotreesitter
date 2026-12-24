@@ -29,8 +29,10 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
-// CheckpointStatus lets a scanner payload report when its last serialization
-// omitted data. A comparison with C can still inspect the exact wire bytes.
+// CheckpointStatus lets a scanner payload report that its last serialization
+// omitted data, or that a failed scan left state behind that is never saved. The
+// core asks after each serialization and at the end of a parse. A comparison with
+// C can still inspect the exact wire bytes.
 type CheckpointStatus interface{ CheckpointIncomplete() bool }
 
 // Registered describes a scanner type that has been checked against its C scanner.

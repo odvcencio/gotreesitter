@@ -1723,11 +1723,13 @@ func (t *Tree) ccoreRoot() (root ccore.Handle, ok bool) {
 	return ct.Root(), true
 }
 
-func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (tree *Tree, ok bool, redo bool, runErr error) {
+// ccoreRun parses source with the core, from the tree old if there is one. If the parser gives such
+// a reparse up and the text needs a fresh parse, redo tells what the reparse did.
+func (p *Parser) ccoreRun(adm ccoreAdmission, source []byte, old *ccore.Tree) (tree *Tree, ok bool, redo *ParseRuntime, runErr error) {
 	return p.ccoreRunWithStream(adm, source, old, nil)
 }
 
-func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccore.Tree, stream *ccoreStreamAdapter) (tree *Tree, ok bool, redo bool, runErr error) {
+func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccore.Tree, stream *ccoreStreamAdapter) (tree *Tree, ok bool, redo *ParseRuntime, runErr error) {
 	st, blob := adm.st, adm.sha
 	lang := p.language
 	var cp *ccore.Parser
@@ -1739,14 +1741,14 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	if err != nil {
 		ccoreDecline(ccoreDeclNoBinding)
-		return nil, false, false, err
+		return nil, false, nil, err
 	}
 	keep := true // the parser may go back to the pool
 	stopped := ParseStopNone
 	converting := false
 	defer func() {
 		if r := recover(); r != nil {
-			tree, ok, redo, keep = nil, false, false, false
+			tree, ok, redo, keep = nil, false, nil, false
 			ccoreDecline(ccoreDeclPanic)
 			runErr = fmt.Errorf("gotreesitter: parse panic: %v", r)
 		}
@@ -1873,28 +1875,28 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}()
 	if stop != "" || ct == nil || ct.Root() == 0 {
 		if stopped != ParseStopNone {
-			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false, nil
+			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, nil, nil
 		} else if stop == ccore.StopIterationLimit {
-			return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, p.included, cp), true, false, nil
+			return p.ccoreStoppedTree(source, lang, st, ParseStopIterationLimit, lim, p.included, cp), true, nil, nil
 		} else if stop == ccore.StopNodeLimit {
-			return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, p.included, cp), true, false, nil
+			return p.ccoreStoppedTree(source, lang, st, ParseStopNodeLimit, lim, p.included, cp), true, nil, nil
 		}
 		ccoreDecline(ccoreDeclCoreStop)
 		if stop != "" {
-			return nil, false, false, fmt.Errorf("gotreesitter: core parse stopped: %s", stop)
+			return nil, false, nil, fmt.Errorf("gotreesitter: core parse stopped: %s", stop)
 		}
-		return nil, false, false, errors.New("gotreesitter: core parse did not complete")
+		return nil, false, nil, errors.New("gotreesitter: core parse did not complete")
 	}
 
 	if resultErr {
 		ccoreIncrFallback(ccoreIncrResultError)
-		return nil, false, true, nil
+		return nil, false, ccoreCounts(new(ParseRuntime), cp), nil
 	}
 	if old != nil && ct.ScannerStateLost() && !ccoreHasError(ct) && !ccoreHasError(old) {
 		// Rule D8: without an error the result must be the tree of a fresh parse, and
 		// here reuse does not guarantee it. With an error it must be C's result, and is.
 		ccoreIncrFallback(ccoreIncrScannerState)
-		return nil, false, true, nil
+		return nil, false, ccoreCounts(new(ParseRuntime), cp), nil
 	}
 
 	// The parser's arena and buffers stay live while the public tree is built; the
@@ -1907,10 +1909,10 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		included, ok = ccore.Make[Range](cp.Ledger(), len(p.included))
 		if !ok {
 			if stopped != ParseStopNone {
-				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false, nil
+				return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, nil, nil
 			}
 			ccoreStopDecline(stopped)
-			return nil, false, false, errors.New("gotreesitter: core parse did not complete")
+			return nil, false, nil, errors.New("gotreesitter: core parse did not complete")
 		}
 		copy(included, p.included)
 	}
@@ -1922,10 +1924,10 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	if built == nil {
 		if stopped != ParseStopNone {
-			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, false, nil
+			return p.ccoreStoppedTree(source, lang, st, stopped, lim, p.included, cp), true, nil, nil
 		}
 		ccoreStopDecline(stopped)
-		return nil, false, false, errors.New("gotreesitter: core parse did not complete")
+		return nil, false, nil, errors.New("gotreesitter: core parse did not complete")
 	}
 	retained = true
 	built.includedRanges = included
@@ -1949,17 +1951,11 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	rt.IncrementalOldTreeReuseRoute = old != nil
 	rt.MemoryBudgetBytes = lim.budget
 	rt.ArenaBytesAllocated = ccoreChargedBytes(cp)
-	rt.Iterations = cp.Operations()
-	rt.NodesAllocated = cp.CreatedRecords()
 	if p.parseWorkLimits.configured() {
 		rt.IterationLimit = p.parseWorkLimits.IterationLimit
 		rt.NodeLimit = p.parseWorkLimits.NodeLimit
 	}
-	rt.MaxStacksSeen = cp.MaxVersions()
-	rt.TokensConsumed = uint64(cp.Tokens())
-	rt.MultiStackTokens = uint64(cp.MultiTokens())
-	rt.MultiStackIterations = cp.MultiOperations()
-	rt.SingleStackTokens = rt.TokensConsumed - rt.MultiStackTokens
+	ccoreCounts(rt, cp)
 	if stream != nil {
 		rt.LastTokenEndByte = stream.lastEndByte
 		rt.LastTokenSymbol = stream.lastSymbol
@@ -1988,7 +1984,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		}
 		markTruncatedTreeHasError(*rt, built.root)
 	}
-	return built, true, false, nil
+	return built, true, nil, nil
 }
 
 // ccoreChargedBytes is the memory that counts against the budget of the last parse: what the
@@ -2073,15 +2069,32 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 		rt.NodeLimit = p.parseWorkLimits.NodeLimit
 	}
 	if cp != nil {
-		rt.Iterations = cp.Operations()
-		rt.NodesAllocated = cp.CreatedRecords()
-		rt.MaxStacksSeen = cp.MaxVersions()
-		rt.TokensConsumed = uint64(cp.Tokens())
-		rt.MultiStackTokens = uint64(cp.MultiTokens())
-		rt.MultiStackIterations = cp.MultiOperations()
-		rt.SingleStackTokens = rt.TokensConsumed - rt.MultiStackTokens
+		ccoreCounts(rt, cp)
 	}
 	return t
+}
+
+// ccoreCounts writes into rt what the last run of cp did.
+func ccoreCounts(rt *ParseRuntime, cp *ccore.Parser) *ParseRuntime {
+	rt.Iterations = cp.Operations()
+	rt.NodesAllocated = cp.CreatedRecords()
+	rt.MaxStacksSeen = cp.MaxVersions()
+	rt.TokensConsumed = uint64(cp.Tokens())
+	rt.MultiStackTokens = uint64(cp.MultiTokens())
+	rt.MultiStackIterations = cp.MultiOperations()
+	rt.SingleStackTokens = rt.TokensConsumed - rt.MultiStackTokens
+	return rt
+}
+
+// addRun adds what another run did for the same request.
+func (rt *ParseRuntime) addRun(run *ParseRuntime) {
+	rt.Iterations += run.Iterations
+	rt.NodesAllocated += run.NodesAllocated
+	rt.MaxStacksSeen = max(rt.MaxStacksSeen, run.MaxStacksSeen)
+	rt.TokensConsumed += run.TokensConsumed
+	rt.MultiStackTokens += run.MultiStackTokens
+	rt.MultiStackIterations += run.MultiStackIterations
+	rt.SingleStackTokens += run.SingleStackTokens
 }
 
 // ccoreFullParseErr serves a fresh DFA parse through internal/ccore.
@@ -2554,6 +2567,7 @@ func (p *Parser) ccoreReparseProviderErr(source []byte, old *Tree, provider stri
 	checkStart := nowNanos()
 	oldCT, reason := p.ccoreOldFor(adm, old, source)
 	ccoreCheckNanos.Add(nowNanos() - checkStart)
+	var givenUp *ParseRuntime
 	if oldCT != nil {
 		tree, ok, redo, runErr := p.ccoreRun(adm, source, oldCT)
 		if ok {
@@ -2564,18 +2578,22 @@ func (p *Parser) ccoreReparseProviderErr(source []byte, old *Tree, provider stri
 			ccoreServedIncr.Add(1)
 			return tree, true, nil
 		}
-		if !redo {
+		if redo == nil {
 			if runErr != nil {
 				return nil, false, runErr
 			}
 			return nil, false, errors.New("gotreesitter: core reparse did not complete")
 		}
+		givenUp = redo
 	} else {
 		ccoreIncrFallback(reason)
 	}
 	var runErr error
 	tree, ok, _, runErr = p.ccoreRun(adm, source, nil)
 	if ok {
+		if givenUp != nil {
+			tree.ensureParseRuntime().addRun(givenUp)
+		}
 		ccoreServedFresh.Add(1)
 		return tree, true, nil
 	}

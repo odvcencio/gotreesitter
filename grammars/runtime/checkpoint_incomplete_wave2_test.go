@@ -96,14 +96,28 @@ func TestWave2ScannerCheckpointIncompleteAndShortBuffers(t *testing.T) {
 		}
 	})
 
-	t.Run("templ_nonzero_state_incomplete", func(t *testing.T) {
-		s := &templState{sawAtSymbol: true}
-		if n := (templExternalScanner{}).Serialize(s, make([]byte, 8)); n != 0 || !s.CheckpointIncomplete() {
-			t.Fatalf("templ sawAtSymbol: n=%d incomplete=%v, want (0, true)", n, s.CheckpointIncomplete())
-		}
-		sClean := &templState{sawAtSymbol: false}
-		if n := (templExternalScanner{}).Serialize(sClean, make([]byte, 8)); n != 0 || sClean.CheckpointIncomplete() {
-			t.Fatalf("templ clean: n=%d incomplete=%v, want (0, false)", n, sClean.CheckpointIncomplete())
+	// The scan that sees an "@" finds no token, so no Serialize follows it. What it has
+	// noted decides where the next element text ends, and stays unsaved after that.
+	t.Run("templ_at_symbol", func(t *testing.T) {
+		scanner := templExternalScanner{}
+		s := scanner.Create().(*templState)
+		for _, step := range []struct {
+			text       string
+			end        rune // the character that ends the element text, 0 if there is no text
+			incomplete bool
+		}{{"a.b<", '<', false}, {"@a", 0, true}, {"a.b<", '.', true}, {"a.b<", '<', true}} {
+			lexer := newSQLExternalLexer([]byte(step.text), 0, 0, 0)
+			found := scanner.Scan(s, lexer, []bool{false, false, false, true})
+			if found != (step.end != 0) || found && lexer.Lookahead() != step.end {
+				t.Fatalf("%q: found %t, stopped at %q, want %q", step.text, found, lexer.Lookahead(), step.end)
+			}
+			if n := scanner.Serialize(s, make([]byte, 8)); n != 0 {
+				t.Fatalf("%q: Serialize = %d, want 0 as in C", step.text, n)
+			}
+			scanner.Deserialize(s, nil)
+			if s.CheckpointIncomplete() != step.incomplete {
+				t.Fatalf("%q: CheckpointIncomplete() = %t, want %t", step.text, !step.incomplete, step.incomplete)
+			}
 		}
 	})
 
