@@ -32,9 +32,12 @@ package cgoharness
 //        -run TestIncludedRangesGo -v
 
 import (
+	"fmt"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
@@ -178,19 +181,50 @@ func measureIncludedRangesRoots(
 
 	var armRewrites uint64
 
-	return includedRangesRootObservation{
-			Kind:       cRoot.Kind(),
-			StartByte:  uint32(cRoot.StartByte()),
-			EndByte:    uint32(cRoot.EndByte()),
-			ChildCount: int(cRoot.ChildCount()),
-			HasError:   cRoot.HasError(),
-		}, includedRangesRootObservation{
-			Kind:       goRoot.Type(goLang),
-			StartByte:  goRoot.StartByte(),
-			EndByte:    goRoot.EndByte(),
-			ChildCount: goRoot.ChildCount(),
-			HasError:   goRoot.HasError(),
-		}, armRewrites
+	cObservation := includedRangesRootObservation{
+		Kind:       cRoot.Kind(),
+		StartByte:  uint32(cRoot.StartByte()),
+		EndByte:    uint32(cRoot.EndByte()),
+		ChildCount: int(cRoot.ChildCount()),
+		HasError:   cRoot.HasError(),
+	}
+	goObservation := includedRangesRootObservation{
+		Kind:       goRoot.Type(goLang),
+		StartByte:  goRoot.StartByte(),
+		EndByte:    goRoot.EndByte(),
+		ChildCount: goRoot.ChildCount(),
+		HasError:   goRoot.HasError(),
+	}
+	compareIncludedRangesOfTrees(t, goTree, cTree, src)
+	return cObservation, goObservation, armRewrites
+}
+
+// compareIncludedRangesOfTrees compares the ranges that both trees keep, also in copies with
+// up to three small edits, each at the start or the end of a range.
+func compareIncludedRangesOfTrees(t *testing.T, goTree *gts.Tree, cTree *sitter.Tree, src []byte) {
+	t.Helper()
+	random := rand.New(rand.NewSource(1))
+	for range 100 {
+		goTree, cTree := goTree.Copy(), cTree.Clone()
+		edits := ""
+		for range 4 {
+			var want []gts.Range
+			var edges []uint32
+			for _, r := range cTree.IncludedRanges() {
+				want = append(want, goRange(r))
+				edges = append(edges, uint32(r.StartByte), uint32(r.EndByte))
+			}
+			if got := goTree.IncludedRanges(); !slices.Equal(got, want) {
+				t.Fatalf("included ranges after the edits%s: got %v, C %v", edits, got, want)
+			}
+			start := min(max(0, int(edges[random.Intn(len(edges))])-random.Intn(4)), len(src))
+			end, size := start+random.Intn(6), random.Intn(6)
+			replaceInBoth(goTree, cTree, src, start, end, size)
+			edits += fmt.Sprintf(" [%d:%d] to %d bytes", start, end, size)
+		}
+		goTree.Release()
+		cTree.Close()
+	}
 }
 
 func loadIncludedRangesGoFixture(t *testing.T) []byte {

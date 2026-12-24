@@ -319,6 +319,11 @@ type QueryCursor struct {
 	startPoint    Point
 	endPoint      Point
 
+	// What SetContainingByteRange and SetContainingPointRange got: start and end. The zero
+	// value is the whole text.
+	containingBytes  [2]uint32
+	containingPoints [2]query.Point
+
 	// captureStarted is true once NextCapture has run since the last
 	// NextMatch; NextMatch then removes the matches it started.
 	captureStarted bool
@@ -546,6 +551,41 @@ func (c *QueryCursor) SetUTF16Range(tree *Tree, startCodeUnit, endCodeUnit uint3
 // As in tree-sitter C, an all-zero end point is the unbounded-end sentinel.
 func (c *QueryCursor) SetPointRange(startPoint, endPoint Point) {
 	c.setPointRangeExact(startPoint, pointRangeEndSentinel(endPoint))
+}
+
+// SetContainingByteRange restricts matches to those that lie in [startByte, endByte) with all
+// their nodes. SetByteRange only asks that a match touches its range. The two work together: to
+// find what touches line 5000 without looking at a match that is longer than some hundred lines,
+// set lines 4500 to 5500 here. An endByte of 0 stands for the end of the text. If the range ends
+// before it starts, SetContainingByteRange returns false and changes nothing.
+func (c *QueryCursor) SetContainingByteRange(startByte, endByte uint32) bool {
+	if c == nil || endByte != 0 && endByte < startByte {
+		return false
+	}
+	c.containingBytes = [2]uint32{startByte, endByte}
+	if c.coreCursor != nil {
+		c.coreCursor.SetContainingByteRange(startByte, endByte)
+	}
+	if c.coreNodeCursor != nil {
+		c.coreNodeCursor.SetContainingByteRange(startByte, endByte)
+	}
+	return true
+}
+
+// SetContainingPointRange is SetContainingByteRange for the range [startPoint, endPoint). An
+// endPoint of row 0 and column 0 stands for the end of the text.
+func (c *QueryCursor) SetContainingPointRange(startPoint, endPoint Point) bool {
+	if c == nil || endPoint != (Point{}) && pointLessThan(endPoint, startPoint) {
+		return false
+	}
+	c.containingPoints = [2]query.Point{{Row: startPoint.Row, Column: startPoint.Column}, {Row: endPoint.Row, Column: endPoint.Column}}
+	if c.coreCursor != nil {
+		c.coreCursor.SetContainingPointRange(c.containingPoints[0], c.containingPoints[1])
+	}
+	if c.coreNodeCursor != nil {
+		c.coreNodeCursor.SetContainingPointRange(c.containingPoints[0], c.containingPoints[1])
+	}
+	return true
 }
 
 // SetMatchLimit sets the maximum number of matches this cursor can return.

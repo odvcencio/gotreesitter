@@ -2010,7 +2010,16 @@ func (n *Node) ChildByFieldName(name string, lang *Language) *Node {
 		return nil
 	}
 	fid, ok := lang.FieldByName(name)
-	if !ok || fid == 0 {
+	if !ok {
+		return nil
+	}
+	return n.ChildByFieldID(fid)
+}
+
+// ChildByFieldID returns the first child assigned to the field with the given
+// number, or nil if no child has that field. Language.FieldByName gives the number.
+func (n *Node) ChildByFieldID(fid FieldID) *Node {
+	if n == nil || n.owner == nil || fid == 0 {
 		return nil
 	}
 	o := n.owner

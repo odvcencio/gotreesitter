@@ -3,8 +3,11 @@
 package cgoharness
 
 import (
+	"fmt"
 	"math"
+	"math/rand"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -526,7 +529,8 @@ func TestQueryEngineParitySchemeHighlight(t *testing.T) {
 }
 
 // TestQueryEngineParityLimits verifies L5 cursor controls (byte range, point
-// range, max start depth, match limit + DidExceedMatchLimit) against pinned C.
+// range, containing ranges, max start depth, match limit + DidExceedMatchLimit)
+// against pinned C.
 func TestQueryEngineParityLimits(t *testing.T) {
 	type limitCase struct {
 		name       string
@@ -539,6 +543,10 @@ func TestQueryEngineParityLimits(t *testing.T) {
 		matchLimit uint32
 		edits      []ccore.Edit
 		want       int // matches, if not 0
+
+		// The ranges that a match must lie in as a whole.
+		containingBytes  *[2]uint32
+		containingPoints *[2]query.Point
 	}
 	u32 := func(v uint32) *uint32 { return &v }
 
@@ -588,67 +596,139 @@ func TestQueryEngineParityLimits(t *testing.T) {
 			edits:  []ccore.Edit{{StartByte: 2, OldEndByte: 3, NewEndByte: 4}},
 			want:   6,
 		},
+		// The outer list touches the range and does not lie in it, so it is no match, and nor is
+		// a pattern that begins with it.
+		{
+			name:            "json_containing_byte_range",
+			lang:            "json",
+			source:          `[1, [2, 3], 4, [5]]`,
+			query:           `(array (number) @n) (number) @m`,
+			containingBytes: &[2]uint32{3, 14},
+			want:            5, // [2 and [3, and 2, 3 and 4
+		},
+		{
+			name:             "python_containing_point_range",
+			lang:             "python",
+			source:           "def f(a):\n    return a + 1\ndef g(b):\n    return b + 2\n",
+			query:            `(identifier) @id (function_definition) @f`,
+			containingPoints: &[2]query.Point{{Row: 1, Column: 0}, {Row: 3, Column: 12}},
+			want:             4, // a, g, b and b
+		},
+		{
+			name:            "json_containing_reversed",
+			lang:            "json",
+			source:          `[1, 2, 3]`,
+			query:           `(number) @n`,
+			containingBytes: &[2]uint32{5, 4},
+			want:            3,
+		},
 	}
 
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			src := []byte(tc.source)
-			_, cQuery, wantL3, wantL4, wantExceeded, cErr := runPinnedCQueryRecords(t, tc.lang, tc.query, src, func(cur *sitter.QueryCursor) {
-				if tc.byteRange != nil {
-					cur.SetByteRange(uint(tc.byteRange[0]), uint(tc.byteRange[1]))
-				}
-				if tc.pointRange != nil {
-					cur.SetPointRange(
-						sitter.Point{Row: uint(tc.pointRange[0].Row), Column: uint(tc.pointRange[0].Column)},
-						sitter.Point{Row: uint(tc.pointRange[1].Row), Column: uint(tc.pointRange[1].Column)},
-					)
-				}
-				if tc.maxDepth != nil {
-					d := uint(*tc.maxDepth)
-					cur.SetMaxStartDepth(&d)
-				}
-				if tc.matchLimit != 0 {
-					cur.SetMatchLimit(uint(tc.matchLimit))
-				}
-			}, tc.edits...)
-			if cErr != nil {
-				t.Fatalf("C rejected: %v", cErr)
+	check := func(t *testing.T, tc limitCase) {
+		src := []byte(tc.source)
+		var accepted, cAccepted []bool // whether the cursor takes a containing range
+		_, cQuery, wantL3, wantL4, wantExceeded, cErr := runPinnedCQueryRecords(t, tc.lang, tc.query, src, func(cur *sitter.QueryCursor) {
+			if tc.byteRange != nil {
+				cur.SetByteRange(uint(tc.byteRange[0]), uint(tc.byteRange[1]))
 			}
-			cQuery.Close()
+			if tc.pointRange != nil {
+				cur.SetPointRange(
+					sitter.Point{Row: uint(tc.pointRange[0].Row), Column: uint(tc.pointRange[0].Column)},
+					sitter.Point{Row: uint(tc.pointRange[1].Row), Column: uint(tc.pointRange[1].Column)},
+				)
+			}
+			if tc.maxDepth != nil {
+				d := uint(*tc.maxDepth)
+				cur.SetMaxStartDepth(&d)
+			}
+			if tc.matchLimit != 0 {
+				cur.SetMatchLimit(uint(tc.matchLimit))
+			}
+			if r := tc.containingBytes; r != nil {
+				cAccepted = append(cAccepted, cur.SetContainingByteRange(uint(r[0]), uint(r[1])))
+			}
+			if r := tc.containingPoints; r != nil {
+				cAccepted = append(cAccepted, cur.SetContainingPointRange(
+					sitter.Point{Row: uint(r[0].Row), Column: uint(r[0].Column)}, sitter.Point{Row: uint(r[1].Row), Column: uint(r[1].Column)}))
+			}
+		}, tc.edits...)
+		if cErr != nil {
+			t.Fatalf("C rejected: %v", cErr)
+		}
+		cQuery.Close()
 
-			_, gotL3, gotL4, gotExceeded, goErr := runInternalQueryOverCcore(t, tc.lang, tc.query, src, query.CompileOptions{}, func(cur *query.Cursor) {
-				if tc.byteRange != nil {
-					cur.SetByteRange(tc.byteRange[0], tc.byteRange[1])
+		_, gotL3, gotL4, gotExceeded, goErr := runInternalQueryOverCcore(t, tc.lang, tc.query, src, query.CompileOptions{}, func(cur *query.Cursor) {
+			if tc.byteRange != nil {
+				cur.SetByteRange(tc.byteRange[0], tc.byteRange[1])
+			}
+			if tc.pointRange != nil {
+				cur.SetPointRange(tc.pointRange[0], tc.pointRange[1])
+			}
+			if tc.maxDepth != nil {
+				cur.SetMaxStartDepth(*tc.maxDepth)
+			} else {
+				cur.SetMaxStartDepth(math.MaxUint32)
+			}
+			if tc.matchLimit != 0 {
+				cur.SetMatchLimit(tc.matchLimit)
+			}
+			if r := tc.containingBytes; r != nil {
+				accepted = append(accepted, cur.SetContainingByteRange(r[0], r[1]))
+			}
+			if r := tc.containingPoints; r != nil {
+				accepted = append(accepted, cur.SetContainingPointRange(r[0], r[1]))
+			}
+		}, tc.edits...)
+		if goErr != nil {
+			t.Fatalf("internal/query rejected: %v", goErr)
+		}
+		if tc.want != 0 && len(wantL3) != tc.want {
+			t.Errorf("C has %d matches, want %d: the case does not test what it says", len(wantL3), tc.want)
+		}
+		if gotExceeded != wantExceeded {
+			t.Fatalf("DidExceedMatchLimit: got %v, want %v", gotExceeded, wantExceeded)
+		}
+		if !slices.Equal(accepted, cAccepted) {
+			t.Fatalf("%s: containing ranges accepted: %v, by C: %v", tc.name, accepted, cAccepted)
+		}
+		if d, ok := query.FirstDifference(query.LayerMatches, wantL3, gotL3); ok {
+			t.Fatalf("%s: L3 diff: %s", tc.name, d)
+		}
+		if d, ok := query.FirstDifference(query.LayerCaptures, wantL4, gotL4); ok {
+			t.Fatalf("%s: L4 diff: %s", tc.name, d)
+		}
+		t.Logf("%s: L3=%d L4=%d exceeded=%v — exact match with pinned C", tc.name, len(gotL3), len(gotL4), gotExceeded)
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { check(t, tc) })
+	}
+
+	// Random ranges of all four kinds, alone and together. Some end before they start.
+	for _, lang := range descendantLookupLanguages {
+		t.Run("random_ranges_"+lang, func(t *testing.T) {
+			random := rand.New(rand.NewSource(1))
+			src := grammars.ParseSmokeSample(lang)
+			place := func() int { return max(0, random.Intn(len(src)+len(src)/4+2)-len(src)/4) }
+			bytes := func() *[2]uint32 {
+				if random.Intn(2) == 0 {
+					return nil
 				}
-				if tc.pointRange != nil {
-					cur.SetPointRange(tc.pointRange[0], tc.pointRange[1])
+				return &[2]uint32{uint32(place()), uint32(place())}
+			}
+			points := func() *[2]query.Point {
+				if random.Intn(2) == 0 {
+					return nil
 				}
-				if tc.maxDepth != nil {
-					cur.SetMaxStartDepth(*tc.maxDepth)
-				} else {
-					cur.SetMaxStartDepth(math.MaxUint32)
-				}
-				if tc.matchLimit != 0 {
-					cur.SetMatchLimit(tc.matchLimit)
-				}
-			}, tc.edits...)
-			if goErr != nil {
-				t.Fatalf("internal/query rejected: %v", goErr)
+				from, to := pointAt([]byte(src), place()), pointAt([]byte(src), place())
+				return &[2]query.Point{{Row: from.Row, Column: from.Column}, {Row: to.Row, Column: to.Column}}
 			}
-			if tc.want != 0 && len(wantL3) != tc.want {
-				t.Errorf("C has %d matches, want %d: the case does not test what it says", len(wantL3), tc.want)
+			for range 40 {
+				tc := limitCase{lang: lang, source: src, query: "(_) @n (_ (_) @child) @parent",
+					byteRange: bytes(), pointRange: points(), containingBytes: bytes(), containingPoints: points()}
+				tc.name = fmt.Sprintf("bytes %v, points %v, containing bytes %v, containing points %v",
+					tc.byteRange, tc.pointRange, tc.containingBytes, tc.containingPoints)
+				check(t, tc)
 			}
-			if gotExceeded != wantExceeded {
-				t.Fatalf("DidExceedMatchLimit: got %v, want %v", gotExceeded, wantExceeded)
-			}
-			if d, ok := query.FirstDifference(query.LayerMatches, wantL3, gotL3); ok {
-				t.Fatalf("L3 diff: %s", d)
-			}
-			if d, ok := query.FirstDifference(query.LayerCaptures, wantL4, gotL4); ok {
-				t.Fatalf("L4 diff: %s", d)
-			}
-			t.Logf("%s: L3=%d L4=%d exceeded=%v — exact match with pinned C", tc.name, len(gotL3), len(gotL4), gotExceeded)
 		})
 	}
 }

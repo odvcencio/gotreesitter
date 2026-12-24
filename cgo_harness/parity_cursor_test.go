@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"math/rand"
+	"sort"
 	"strings"
 	"testing"
 
@@ -44,14 +45,16 @@ func TestParityTreeCursor(t *testing.T) {
 	}
 }
 
-// cursorPlace is a node of C's tree with its field and its place among the children of up.
+// cursorPlace is a node of C's tree with its field.
 type cursorPlace struct {
-	node  *sitter.Node
-	field uint16
-	up    *cursorPlace
-	index int
-	kids  []*cursorPlace // see children
-	read  bool
+	node   *sitter.Node
+	field  uint16
+	up     *cursorPlace
+	index  int            // among the children of up
+	depth  int            // below the node that the cursor started at
+	number int            // among the nodes from there down
+	kids   []*cursorPlace // see children
+	read   bool
 }
 
 func (p *cursorPlace) children() []*cursorPlace {
@@ -60,10 +63,24 @@ func (p *cursorPlace) children() []*cursorPlace {
 		c := p.node.Walk()
 		defer c.Close()
 		for ok := c.GotoFirstChild(); ok; ok = c.GotoNextSibling() {
-			p.kids = append(p.kids, &cursorPlace{node: c.Node(), field: c.FieldId(), up: p, index: len(p.kids)})
+			p.kids = append(p.kids, &cursorPlace{node: c.Node(), field: c.FieldId(), up: p,
+				index: len(p.kids), depth: p.depth + 1, number: p.number + int(c.DescendantIndex())})
 		}
 	}
 	return p.kids
+}
+
+// descendant returns the place with a number at or below p, or nil.
+func (p *cursorPlace) descendant(number int) *cursorPlace {
+	for p.number != number {
+		kids := p.children()
+		after := sort.Search(len(kids), func(i int) bool { return kids[i].number > number })
+		if after == 0 {
+			return nil
+		}
+		p = kids[after-1]
+	}
+	return p
 }
 
 func compareCursor(t *testing.T, name, kind string, cLang *sitter.Language, src []byte, random *rand.Rand) {
@@ -72,15 +89,6 @@ func compareCursor(t *testing.T, name, kind string, cLang *sitter.Language, src 
 	defer cTree.Close()
 	if strings.HasSuffix(kind, "edited") {
 		editBoth(goTree, cTree, src, random)
-	}
-	describe := func(n *gotreesitter.Node) string {
-		return fmt.Sprint(n.Type(goLang), n.Range(), n.IsNamed(), n.IsMissing(), n.IsExtra())
-	}
-	describeC := func(n *sitter.Node) string {
-		r := n.Range()
-		return fmt.Sprint(n.Kind(), gotreesitter.Range{StartByte: uint32(r.StartByte), EndByte: uint32(r.EndByte),
-			StartPoint: gotreesitter.Point{Row: uint32(r.StartPoint.Row), Column: uint32(r.StartPoint.Column)},
-			EndPoint:   gotreesitter.Point{Row: uint32(r.EndPoint.Row), Column: uint32(r.EndPoint.Column)}}, n.IsNamed(), n.IsMissing(), n.IsExtra())
 	}
 	first := func(list []*cursorPlace, ok func(*cursorPlace) bool) *cursorPlace {
 		for _, p := range list {
@@ -113,7 +121,8 @@ func compareCursor(t *testing.T, name, kind string, cLang *sitter.Language, src 
 			goFrom, cFrom = goFrom.Child(i), cFrom.Child(uint(i))
 		}
 		c := gotreesitter.NewTreeCursor(goFrom, goTree)
-		at, depth, moves := &cursorPlace{node: cFrom}, 0, ""
+		start, moves := &cursorPlace{node: cFrom}, ""
+		at := start
 		for step := 0; step < 200; step++ {
 			var before, after []*cursorPlace
 			if at.up != nil {
@@ -123,7 +132,6 @@ func compareCursor(t *testing.T, name, kind string, cLang *sitter.Language, src 
 				move  string
 				moved bool
 				to    *cursorPlace // where the move must lead, nil for nowhere
-				down  int          // by how much it changes the depth
 				index = int64(-2)  // what a move to a byte or point returns
 			)
 			// The place that a move to a byte or point looks for: any, or where a child ends.
@@ -134,30 +142,30 @@ func compareCursor(t *testing.T, name, kind string, cLang *sitter.Language, src 
 				end := kid.EndPosition()
 				offset, point = uint32(kid.EndByte()), gotreesitter.Point{Row: uint32(end.Row), Column: uint32(end.Column)}
 			}
-			switch random.Intn(16) {
+			switch random.Intn(18) {
 			case 0, 1, 2:
-				move, moved, to, down = "GotoFirstChild", c.GotoFirstChild(), first(at.children(), always), 1
+				move, moved, to = "GotoFirstChild", c.GotoFirstChild(), first(at.children(), always)
 			case 3:
-				move, moved, to, down = "GotoLastChild", c.GotoLastChild(), last(at.children(), always), 1
+				move, moved, to = "GotoLastChild", c.GotoLastChild(), last(at.children(), always)
 			case 4, 5:
 				move, moved, to = "GotoNextSibling", c.GotoNextSibling(), first(after, always)
 			case 6, 7:
 				move, moved, to = "GotoPrevSibling", c.GotoPrevSibling(), last(before, always)
 			case 8:
-				move, moved, to, down = "GotoParent", c.GotoParent(), at.up, -1
+				move, moved, to = "GotoParent", c.GotoParent(), at.up
 			case 9:
-				move, index, down = fmt.Sprint("GotoFirstChildForByte ", offset), c.GotoFirstChildForByte(offset), 1
+				move, index = fmt.Sprint("GotoFirstChildForByte ", offset), c.GotoFirstChildForByte(offset)
 				to = first(at.children(), func(p *cursorPlace) bool { return uint32(p.node.EndByte()) > offset })
 			case 10:
-				move, index, down = fmt.Sprint("GotoFirstChildForPoint ", point), c.GotoFirstChildForPoint(point), 1
+				move, index = fmt.Sprint("GotoFirstChildForPoint ", point), c.GotoFirstChildForPoint(point)
 				to = first(at.children(), func(p *cursorPlace) bool {
 					end := p.node.EndPosition()
 					return uint32(end.Row) > point.Row || uint32(end.Row) == point.Row && uint32(end.Column) > point.Column
 				})
 			case 11:
-				move, moved, to, down = "GotoFirstNamedChild", c.GotoFirstNamedChild(), first(at.children(), named), 1
+				move, moved, to = "GotoFirstNamedChild", c.GotoFirstNamedChild(), first(at.children(), named)
 			case 12:
-				move, moved, to, down = "GotoLastNamedChild", c.GotoLastNamedChild(), last(at.children(), named), 1
+				move, moved, to = "GotoLastNamedChild", c.GotoLastNamedChild(), last(at.children(), named)
 			case 13:
 				move, moved, to = "GotoNextNamedSibling", c.GotoNextNamedSibling(), first(after, named)
 			case 14:
@@ -167,8 +175,14 @@ func compareCursor(t *testing.T, name, kind string, cLang *sitter.Language, src 
 				if kids := at.children(); len(kids) > 0 && random.Intn(4) > 0 {
 					field = max(kids[random.Intn(len(kids))].field, 1)
 				}
-				move, moved, down = fmt.Sprint("GotoChildByFieldID ", field), c.GotoChildByFieldID(gotreesitter.FieldID(field)), 1
+				move, moved = fmt.Sprint("GotoChildByFieldID ", field), c.GotoChildByFieldID(gotreesitter.FieldID(field))
 				to = first(at.children(), func(p *cursorPlace) bool { return p.field == field })
+			case 16, 17: // to any node, or to one near by; some numbers belong to no node
+				number := random.Intn(int(cFrom.DescendantCount())+2) - 1
+				if random.Intn(2) == 0 {
+					number = at.number + random.Intn(20) - 10
+				}
+				move, moved, to = fmt.Sprint("GotoDescendant ", number), c.GotoDescendant(number), start.descendant(number)
 			}
 			moves += move + "; "
 			wantIndex := index
@@ -178,16 +192,16 @@ func compareCursor(t *testing.T, name, kind string, cLang *sitter.Language, src 
 				}
 			}
 			if to != nil {
-				at, depth = to, depth+down
+				at = to
 			}
 			fieldName := ""
 			if at.field != 0 {
 				fieldName = goLang.FieldNames[at.field]
 			}
-			got := fmt.Sprintf("%t %d at %s field %d %q depth %d", moved, index, describe(c.CurrentNode()), c.CurrentFieldID(), c.CurrentFieldName(), c.Depth())
-			want := fmt.Sprintf("%t %d at %s field %d %q depth %d", to != nil, wantIndex, describeC(at.node), at.field, fieldName, depth)
+			got := fmt.Sprintf("%t %d at %s field %d %q depth %d number %d", moved, index, nodeKey(c.CurrentNode(), goLang), c.CurrentFieldID(), c.CurrentFieldName(), c.Depth(), c.CurrentDescendantIndex())
+			want := fmt.Sprintf("%t %d at %s field %d %q depth %d number %d", to != nil, wantIndex, cNodeKey(at.node), at.field, fieldName, at.depth, at.number)
 			if got != want {
-				t.Fatalf("%s, from %s, after %s\ngot  %s\nwant %s", kind, describe(goFrom), moves[max(0, len(moves)-300):], got, want)
+				t.Fatalf("%s, from %s, after %s\ngot  %s\nwant %s", kind, nodeKey(goFrom, goLang), moves[max(0, len(moves)-300):], got, want)
 			}
 		}
 	}

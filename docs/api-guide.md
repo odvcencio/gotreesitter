@@ -144,6 +144,21 @@ The helpers return the smallest matching descendant and handle exact end-byte
 boundaries, so callers do not need to hand-roll a tree walk. Their cost depends
 on the depth of the tree and not on the number of siblings.
 
+These methods of `Node` go from one node to another near it:
+
+| To find | Use |
+| --- | --- |
+| the next or the previous sibling that is named | `NextNamedSibling`, `PrevNamedSibling` |
+| the first child that ends after a byte | `FirstChildForByte`, `FirstNamedChildForByte` |
+| the child that a deeper node lies in | `ChildWithDescendant` |
+| the child with a field, by the number of the field | `ChildByFieldID` |
+| the field name of a named child | `FieldNameForNamedChild` |
+| the number of nodes from a node down | `DescendantCount` |
+
+They do what the header of tree-sitter's C library says. C's own functions leave
+out a sibling without text that comes right after the node, and sometimes find no
+first child for a byte.
+
 `DescendantForByteRange`, `DescendantForPointRange` and their named variants
 return the node that C's functions of the same name return. For an empty range
 that can be a larger node than `NodeAtByte` gives.
@@ -219,6 +234,19 @@ for {
 ```
 
 The query engine supports the full S-expression pattern language: structural quantifiers (`?`, `*`, `+`), alternation (`[...]`), field constraints, negated fields (`!field`), the anchor operator (`.`), and all standard predicates. See the [query API table](languages.md#query-api).
+
+### Search a part of a file
+
+`SetByteRange` and `SetPointRange` find the matches that touch a range. Such a match can be
+much longer than the range, for example a class around the lines on the screen. To leave
+those out, set a wider range that must contain the whole match:
+
+```go
+cursor.SetPointRange(gotreesitter.Point{Row: 5000}, gotreesitter.Point{Row: 5050})
+cursor.SetContainingPointRange(gotreesitter.Point{Row: 4500}, gotreesitter.Point{Row: 5550})
+```
+
+`SetContainingByteRange` does the same with bytes.
 
 ### `NextMatch` vs `NextCapture`
 
@@ -741,6 +769,8 @@ idx := c.GotoFirstChildForByte(128)
 ```
 
 Movement methods: `GotoFirstChild`, `GotoLastChild`, `GotoNextSibling`, `GotoPrevSibling`, `GotoParent`, named-only variants (for example, `GotoFirstNamedChild`), field-based (`GotoChildByFieldName`, `GotoChildByFieldID`), and position-based (`GotoFirstChildForByte`, `GotoFirstChildForPoint`).
+
+`CurrentDescendantIndex` gives the place of the cursor as a number: 0 for the node that the cursor started at, and one more for each node after it in document order. `GotoDescendant` goes to the node with a number.
 
 Cursors hold direct pointers into tree nodes. Recreate the cursor after `Tree.Release()`, `Tree.Edit(...)`, or an incremental reparse.
 

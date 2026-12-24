@@ -164,6 +164,13 @@ func (n *Node) Child(i int) *Node {
 	return (*Node)(unsafe.Pointer(r0))
 }
 
+// ChildByFieldID returns the first child assigned to the field with the given
+// number, or nil if no child has that field. Language.FieldByName gives the number.
+func (n *Node) ChildByFieldID(fid FieldID) *Node {
+	r0 := (*engine.Node)(unsafe.Pointer(n)).ChildByFieldID(engine.FieldID(fid))
+	return (*Node)(unsafe.Pointer(r0))
+}
+
 // ChildByFieldName returns the first child assigned to the given field name,
 // or nil if no child has that field.
 func (n *Node) ChildByFieldName(name string, lang *Language) *Node {
@@ -177,10 +184,25 @@ func (n *Node) ChildCount() int {
 	return r0
 }
 
+// ChildWithDescendant returns the child of n that descendant lies in, or descendant itself if
+// that is a child of n. It returns nil when descendant does not lie below n
+// (C ts_node_child_with_descendant, C/node.c:560).
+func (n *Node) ChildWithDescendant(descendant *Node) *Node {
+	r0 := (*engine.Node)(unsafe.Pointer(n)).ChildWithDescendant((*engine.Node)(unsafe.Pointer(descendant)))
+	return (*Node)(unsafe.Pointer(r0))
+}
+
 // Children returns a slice of all children.
 func (n *Node) Children() []*Node {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).Children()
 	return sliceCast[*engine.Node, *Node](r0)
+}
+
+// DescendantCount returns the number of nodes from n down, n among them
+// (C ts_node_descendant_count, C/node.c:529).
+func (n *Node) DescendantCount() int {
+	r0 := (*engine.Node)(unsafe.Pointer(n)).DescendantCount()
+	return r0
 }
 
 // DescendantForByteRange returns the smallest descendant covering [startByte, endByte], as
@@ -221,6 +243,26 @@ func (n *Node) EndPoint() Point {
 func (n *Node) FieldNameForChild(i int, lang *Language) string {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).FieldNameForChild(i, lang.engine())
 	return r0
+}
+
+// FieldNameForNamedChild returns the field name of the i-th named child, or an empty string when
+// it has none (C ts_node_field_name_for_named_child, C/node.c:731).
+func (n *Node) FieldNameForNamedChild(i int, lang *Language) string {
+	r0 := (*engine.Node)(unsafe.Pointer(n)).FieldNameForNamedChild(i, lang.engine())
+	return r0
+}
+
+// FirstChildForByte returns the first child that ends after offset: the child that contains
+// the byte there, or else the first one behind it. It returns nil when all children end before.
+func (n *Node) FirstChildForByte(offset uint32) *Node {
+	r0 := (*engine.Node)(unsafe.Pointer(n)).FirstChildForByte(offset)
+	return (*Node)(unsafe.Pointer(r0))
+}
+
+// FirstNamedChildForByte is FirstChildForByte for the children that are named.
+func (n *Node) FirstNamedChildForByte(offset uint32) *Node {
+	r0 := (*engine.Node)(unsafe.Pointer(n)).FirstNamedChildForByte(offset)
+	return (*Node)(unsafe.Pointer(r0))
 }
 
 // HasChanges reports whether this node was marked dirty by Tree.Edit.
@@ -297,6 +339,12 @@ func (n *Node) NamedNodeAtByte(byteOffset uint32) *Node {
 	return (*Node)(unsafe.Pointer(r0))
 }
 
+// NextNamedSibling returns the next sibling that is named, or nil when none follows.
+func (n *Node) NextNamedSibling() *Node {
+	r0 := (*engine.Node)(unsafe.Pointer(n)).NextNamedSibling()
+	return (*Node)(unsafe.Pointer(r0))
+}
+
 // NextSibling returns the next sibling node, or nil when this is the last child
 // or has no parent.
 func (n *Node) NextSibling() *Node {
@@ -328,6 +376,13 @@ func (n *Node) ParseState() StateID {
 func (n *Node) PreGotoState() StateID {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).PreGotoState()
 	return StateID(r0)
+}
+
+// PrevNamedSibling returns the previous sibling that is named, or nil when there is none
+// (C ts_node_prev_named_sibling, C/node.c:190).
+func (n *Node) PrevNamedSibling() *Node {
+	r0 := (*engine.Node)(unsafe.Pointer(n)).PrevNamedSibling()
+	return (*Node)(unsafe.Pointer(r0))
 }
 
 // PrevSibling returns the previous sibling node, or nil when this is the first
@@ -488,6 +543,14 @@ func (t *Tree) EditUTF16(edit UTF16Edit, newSource []uint16) bool {
 func (t *Tree) Edits() []InputEdit {
 	r0 := (*engine.Tree)(unsafe.Pointer(t)).Edits()
 	return sliceCast[engine.InputEdit, InputEdit](r0)
+}
+
+// IncludedRanges returns the parts of the text that the tree was parsed from, each at the place
+// where Edit moved it (C ts_tree_included_ranges, C/tree.c:107). It returns nil when the parser
+// had no included ranges, where C returns one range over everything.
+func (t *Tree) IncludedRanges() []Range {
+	r0 := (*engine.Tree)(unsafe.Pointer(t)).IncludedRanges()
+	return sliceCast[engine.Range, Range](r0)
 }
 
 // InputEditForUTF16 converts a UTF-16 code-unit edit into the parser's internal
@@ -659,6 +722,14 @@ func (c *TreeCursor) Copy() *TreeCursor {
 	return (*TreeCursor)(unsafe.Pointer(r0))
 }
 
+// CurrentDescendantIndex returns the number of the current node among the nodes from the start
+// of the cursor down, as GotoDescendant takes it
+// (C ts_tree_cursor_current_descendant_index, C/tree_cursor.c:471).
+func (c *TreeCursor) CurrentDescendantIndex() int {
+	r0 := (*engine.TreeCursor)(unsafe.Pointer(c)).CurrentDescendantIndex()
+	return r0
+}
+
 // CurrentFieldID returns the field ID of the current node within its parent.
 // Returns 0 if the cursor is nil, is at the root, or the node has no field
 // assignment.
@@ -723,6 +794,15 @@ func (c *TreeCursor) GotoChildByFieldID(fid FieldID) bool {
 // name is unknown, or no child has that field.
 func (c *TreeCursor) GotoChildByFieldName(name string) bool {
 	r0 := (*engine.TreeCursor)(unsafe.Pointer(c)).GotoChildByFieldName(name)
+	return r0
+}
+
+// GotoDescendant moves the cursor to the node that is number index of the nodes from the start
+// of the cursor down, in document order; 0 is the start itself. It returns false, and leaves the
+// cursor where it is, when there is no such node
+// (C ts_tree_cursor_goto_descendant, C/tree_cursor.c:426).
+func (c *TreeCursor) GotoDescendant(index int) bool {
+	r0 := (*engine.TreeCursor)(unsafe.Pointer(c)).GotoDescendant(index)
 	return r0
 }
 
