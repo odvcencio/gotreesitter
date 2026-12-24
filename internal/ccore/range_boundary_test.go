@@ -47,7 +47,7 @@ func (s *rangeBoundaryScanner) ScanIncluded(src []byte, cursor ScannerCursor, pr
 	return true
 }
 
-func (*rangeBoundaryScanner) Close() {}
+func (*rangeBoundaryScanner) Close() bool { return false }
 
 func rangeBoundaryTables() *Tables {
 	tbl := &Tables{

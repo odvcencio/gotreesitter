@@ -90,11 +90,11 @@ func registerBladeScanner() {
 }
 
 type bladeState struct {
-	ctags              []htmlCTag
-	checkpointComplete bool
+	ctags                []htmlCTag
+	checkpointIncomplete bool
 }
 
-func (s *bladeState) CheckpointIncomplete() bool { return !s.checkpointComplete }
+func (s *bladeState) CheckpointIncomplete() bool { return s.checkpointIncomplete }
 
 // bladeExternalScanner handles HTML tag tracking for Blade templates.
 type bladeExternalScanner struct {
@@ -120,7 +120,7 @@ func (bladeExternalScanner) Destroy(payload any) {}
 func (bladeExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*bladeState)
 	n, complete := bladeSerializeC(s.ctags, buf)
-	s.checkpointComplete = complete
+	s.checkpointIncomplete = !complete
 	return n
 }
 

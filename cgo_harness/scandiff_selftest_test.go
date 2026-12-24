@@ -142,7 +142,10 @@ func (f *fakeScan) ScanIncluded(src []byte, cursor ccore.ScannerCursor, prev []b
 	return f.Scan(src, int(at.Bytes()), at.Row(), at.Col(), prev, valid, buf, out)
 }
 
-func (f *fakeScan) Close() { f.count = 0 }
+func (f *fakeScan) Close() bool {
+	f.count = 0
+	return false
+}
 
 func mkGoSide(f *fakeScan) *goSide { return &goSide{sc: f, buf: make([]byte, sdMaxState)} }
 
@@ -227,7 +230,7 @@ func (s *scanTwoBytes) Scan(src []byte, pos int, row, col uint32, prev []byte, v
 	out.Token = ccore.Token{Symbol: 1}
 	return true
 }
-func (s *scanTwoBytes) Close() {}
+func (s *scanTwoBytes) Close() bool { return false }
 
 func TestScandiffSelfBufferKept(t *testing.T) {
 	src := newSdSource(1, "s", []byte("abc"))
@@ -798,7 +801,7 @@ func TestScandiffSelfMutantsGated(t *testing.T) {
 
 type panicClose struct{ fakeScan }
 
-func (p *panicClose) Close() { panic("destroy failed") }
+func (p *panicClose) Close() bool { panic("destroy failed") }
 
 func TestScandiffSelfResetFails(t *testing.T) {
 	r, _, _ := newFakeRunner(t, "", false)

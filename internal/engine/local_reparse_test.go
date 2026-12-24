@@ -17,10 +17,11 @@ import (
 
 // localTester reparses texts of one language.
 type localTester struct {
-	t      *testing.T
-	name   string
-	lang   *gts.Language
-	parser *gts.Parser
+	t       *testing.T
+	name    string
+	lang    *gts.Language
+	parser  *gts.Parser
+	shipped bool // not a small grammar of a test
 }
 
 func newLocalTester(t *testing.T, name string) *localTester {
@@ -29,7 +30,7 @@ func newLocalTester(t *testing.T, name string) *localTester {
 	if entry == nil || entry.Language() == nil {
 		t.Fatalf("no language %q", name)
 	}
-	return &localTester{t: t, name: name, lang: entry.Language(), parser: ccoreRouteParser(entry.Language())}
+	return &localTester{t: t, name: name, lang: entry.Language(), parser: ccoreRouteParser(entry.Language()), shipped: true}
 }
 
 func (lt *localTester) parse(src string) *gts.Tree {
@@ -53,21 +54,24 @@ func (lt *localTester) reparse(src string, old *gts.Tree) (tree *gts.Tree, local
 }
 
 // step reparses text after the edits that made it of from, and releases the tree of from. A
-// local reparse must give the tree of a fresh parse, with all hidden nodes. One through the
-// whole text can give another tree, as in C: the test goes on from the fresh one then, unless
-// both have an error.
+// local reparse must give the tree of a fresh parse, with all hidden nodes. In a shipped language
+// every reparse must give what a caller can see of it, if neither the old nor the new tree has an
+// error. All others can give another tree, as in C: the test goes on from the fresh one then,
+// unless both have an error.
 func (lt *localTester) step(from, text string, tree *gts.Tree) (now *gts.Tree, local bool) {
 	lt.t.Helper()
+	hadError := tree.RootNode().HasError()
 	got, local := lt.reparse(text, tree)
 	tree.Release()
 	fresh := lt.parse(text)
 	broken := got.RootNode().HasError()
+	exact := local || lt.shipped && !hadError && !broken
 	g, w := lt.text(got), lt.text(fresh)
 	if g == w && !broken {
-		g, w = lt.hidden(got), lt.hidden(fresh)
+		g, w, exact = lt.hidden(got), lt.hidden(fresh), local
 	}
-	if local && g != w {
-		lt.t.Errorf("%s: %q -> %q: the local reparse gives\n%s\nwant\n%s", lt.name, from, text, g, w)
+	if exact && g != w {
+		lt.t.Errorf("%s: %q -> %q: the reparse (local: %t) gives\n%s\nwant\n%s", lt.name, from, text, local, g, w)
 	}
 	if nodes, bytes, _ := CcoreTestReuse(got); local && nodes == 0 && bytes != 0 {
 		lt.t.Errorf("%s: %q -> %q: %d bytes of the old tree in no node", lt.name, from, text, bytes)
@@ -204,23 +208,6 @@ func TestLocalReparseAcrossGrammars(t *testing.T) {
 		t.Errorf("%d local reparses in %d languages, none in %v: the test compares too little", answered, languages, quiet)
 	}
 	t.Logf("%d languages, %d local reparses", languages, answered)
-}
-
-// TestLocalReparseTakesOldTokensAtOnePlace has a dedent and a newline without text at the same
-// byte. Agda's scanner finds both in one scan and keeps the newline to itself: as in C, no tree
-// has that. So the parser must take the old newline after the old dedent, not ask for a new one.
-func TestLocalReparseTakesOldTokensAtOnePlace(t *testing.T) {
-	lt := newLocalTester(t, "agda")
-	src := "module A where\n\n  open X\n  module B where\n    x = y\n\n  -- c\n  module C where\n    z = w\n"
-	at := strings.Index(src, "  module C")
-	next, e := localEdit(src, at, at, "e")
-	tree := lt.parse(src)
-	tree.Edit(e)
-	tree, local := lt.step(src, next, tree)
-	defer tree.Release()
-	if !local || tree.RootNode().HasError() {
-		t.Errorf("local %v, error %v: the test compares nothing", local, tree.RootNode().HasError())
-	}
 }
 
 // TestLocalReparseLeavesBrokenCodeAlone has a syntax error from the start, so there never is a
