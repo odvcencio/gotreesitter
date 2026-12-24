@@ -30,7 +30,8 @@ static volatile int sd_test_last_deser_null;
 static volatile int sd_test_active;
 static volatile int sd_test_max_active;
 static volatile int sd_test_handler_seen;
-static volatile int sd_test_mode; // 0 normal, 1 crash in scan, 2 crash in deserialize, 3 wait for a partner
+static volatile int sd_test_mode; // 0 normal, 1 crash in scan, 2 crash in deserialize, 3 wait for a partner,
+                                  // 4 find a token when the entry behind the mask is set
 static volatile int sd_test_wait_ms;
 
 static void sd_test_dummy_handler(int sig) { (void)sig; }
@@ -67,9 +68,10 @@ static int sd_test_segv_guarded(void) {
          cur.sa_handler != sd_test_dummy_handler;
 }
 
+#define SD_TEST_TOKENS 2
+
 static bool sd_test_scan(void *p, TSLexer *lexer, const bool *valid) {
   (void)p;
-  (void)valid;
   __sync_fetch_and_add(&sd_test_scan_calls, 1);
   int a = __sync_fetch_and_add(&sd_test_active, 1) + 1;
   int m;
@@ -87,20 +89,22 @@ static bool sd_test_scan(void *p, TSLexer *lexer, const bool *valid) {
   }
   __sync_fetch_and_sub(&sd_test_active, 1);
   lexer->result_symbol = 0;
-  return true;
+  return sd_test_mode == 4 ? valid[SD_TEST_TOKENS] : true;
 }
 
-static const bool sd_test_states[1] = {true};
-static const TSSymbol sd_test_symbol_map[1] = {0};
+static const bool sd_test_states[3][SD_TEST_TOKENS] = {{false, false}, {true, true}, {true, false}};
+static const TSLexMode sd_test_lex_modes[3] = {{0, 0}, {0, 1}, {0, 2}};
+static const TSSymbol sd_test_symbol_map[SD_TEST_TOKENS] = {0, 0};
 static TSLanguage sd_test_lang;
 static int sd_test_lang_ready;
 
 static const TSLanguage *sd_test_language(void) {
   if (!sd_test_lang_ready) {
     memset(&sd_test_lang, 0, sizeof sd_test_lang);
-    sd_test_lang.external_token_count = 1;
-    sd_test_lang.state_count = 1;
-    sd_test_lang.external_scanner.states = sd_test_states;
+    sd_test_lang.external_token_count = SD_TEST_TOKENS;
+    sd_test_lang.state_count = 3;
+    sd_test_lang.lex_modes = (const TSLexerMode *)sd_test_lex_modes; // the layout before ABI 15
+    sd_test_lang.external_scanner.states = &sd_test_states[0][0];
     sd_test_lang.external_scanner.symbol_map = sd_test_symbol_map;
     sd_test_lang.external_scanner.create = sd_test_create;
     sd_test_lang.external_scanner.destroy = sd_test_destroy;
@@ -171,7 +175,8 @@ func fakeResetCountersForTest() { C.sd_test_reset_counters() }
 
 // fakeSetModeForTest selects the fake scanner's behaviour: 0 normal,
 // 1 crash in scan, 2 crash in deserialize, 3 linger in scan waiting for a
-// partner (waitMS bounds the linger).
+// partner (waitMS bounds the linger), 4 find a token when the entry behind
+// the mask is set.
 func fakeSetModeForTest(mode, waitMS int) { C.sd_test_set_mode(C.int(mode), C.int(waitMS)) }
 
 type fakeCountsForTest struct {
