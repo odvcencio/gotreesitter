@@ -286,6 +286,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	if !p.notes.on {
 		p.notes.was = nil
 	}
+	p.notes.left = minNoteWork + noteWork*int64(len(src))
 	p.beginParse(old == nil)
 	p.ops = 0
 	p.multiOps = 0

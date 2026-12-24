@@ -118,6 +118,16 @@ func EndedFunc(t *Tree) func() bool {
 	return func() bool { return c.ended.Load() }
 }
 
+// HasNotes reports whether t has notes, so that a local reparse can start from it.
+func HasNotes(t *Tree) bool { return t.c.notes != nil }
+
+// NoteSteps returns the steps that the notes of the last parse, of a text of n bytes, took,
+// and how many they may take.
+func NoteSteps(p *Parser, n int) (took, limit int64) {
+	limit = minNoteWork + noteWork*int64(n)
+	return limit - p.notes.left, limit
+}
+
 // Pending is the number of queued operations of t's store.
 func Pending(t *Tree) int {
 	c := t.c.store

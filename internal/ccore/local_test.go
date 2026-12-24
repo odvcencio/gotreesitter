@@ -63,6 +63,22 @@ func someSpans(t *testing.T, rng *rand.Rand, p *Parser, n int) ([]placeSpan, pla
 	return spans, want
 }
 
+// A note costs more if it lies far behind the last ones (minNoteWork).
+func TestNoteStepsGrowWithTheWayBack(t *testing.T) {
+	p := &Parser{}
+	var spans []placeSpan
+	for i := place(0); i < 1600; i++ {
+		before := p.notes.left
+		if spans = p.addSpan(spans, 4*i, 4*i+1); before-p.notes.left != 1 {
+			t.Fatalf("a note at the end took %d steps, want 1", before-p.notes.left)
+		}
+	}
+	before := p.notes.left
+	if p.addSpan(spans, 0, 1); before-p.notes.left != 101 {
+		t.Errorf("a note 1600 spans back took %d steps, want 101", before-p.notes.left)
+	}
+}
+
 func TestNotesFollowAnEdit(t *testing.T) {
 	rng := rand.New(rand.NewSource(1))
 	p := &Parser{}
