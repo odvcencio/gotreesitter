@@ -239,7 +239,6 @@ type GenericCursor[N comparable, TC TreeCursor[N]] struct {
 	containingRange        NodeRange
 	nextStateID            uint32
 	nextFinishedStateID    uint32
-	armPredFilter          func(armPredID uint16, captures []GenericCapture[N]) bool
 	workBudget             uint64
 	workUsed               uint64
 	attemptWorkBudget      uint64
@@ -354,7 +353,6 @@ func (c *Cursor) ClearTree() {
 		return
 	}
 	c.query = nil
-	c.armPredFilter = nil
 	c.workBudget = 0
 	c.workUsed = 0
 	c.attemptWorkBudget = 0
@@ -527,13 +525,6 @@ func (c *GenericCursor[N, TC]) SetMaxStartDepth(maxStartDepth uint32) {
 	c.maxStartDepth = maxStartDepth
 }
 
-// SetArmPredicateFilter installs an optional callback evaluated when a lowered
-// alternation arm with arm-local predicates finishes, before competing states
-// can merge. Reset to nil on every Exec call.
-func (c *GenericCursor[N, TC]) SetArmPredicateFilter(fn func(armPredID uint16, captures []GenericCapture[N]) bool) {
-	c.armPredFilter = fn
-}
-
 // SetByteRange is C ts_query_cursor_set_byte_range (C/query.c:3545-3559).
 func (c *GenericCursor[N, TC]) SetByteRange(startByte, endByte uint32) bool {
 	if endByte == 0 {
@@ -626,7 +617,6 @@ func (c *GenericCursor[N, TC]) Exec(q *Query, tc TC, empty bool) {
 	c.didExceedMatchLimit = false
 	c.workUsed = 0
 	c.initPatternAttemptBuffers()
-	c.armPredFilter = nil
 	c.hasStatus = false
 	c.ranged = false
 	c.updateRanged()
@@ -1069,6 +1059,8 @@ func (c *GenericCursor[N, TC]) shouldDescend(nodeIntersectsRange bool) bool {
 	if nodeIntersectsRange && c.depth < c.maxStartDepth {
 		return true
 	}
+	// C does not go to these children, where a pattern with a wildcard root starts, although
+	// it lets such a pattern start at the deepest start node (C/query.c:4220).
 	if nodeIntersectsRange && c.depth == c.maxStartDepth && c.query.hasSkippedWildcardRoot {
 		return true
 	}
@@ -1402,17 +1394,6 @@ func (c *GenericCursor[N, TC]) testStep(state *queryState, step *queryStep) (mat
 	return matches, laterCanMatch
 }
 
-// armMatches runs the predicates of an alternation arm on the captures of a state
-// that finished the arm. It drops the captures if they fail.
-func (c *GenericCursor[N, TC]) armMatches(state *queryState, armPredID uint16) bool {
-	if c.armPredFilter == nil || c.armPredFilter(armPredID, c.pool.get(state.captureListID)) {
-		return true
-	}
-	c.pool.release(state.captureListID)
-	state.captureListID = captureListNone
-	return false
-}
-
 // advanceStates advances the states that wait at the depth of the current node
 // (C/query.c:4256-4510). If the caller wants to stop when a match became certain, it
 // reports whether one did.
@@ -1421,34 +1402,6 @@ func (c *GenericCursor[N, TC]) advanceStates(stopOnDefiniteStep bool) (didMatch 
 	for j := 0; j < len(c.states) && !c.halted; {
 		state := &c.states[j]
 		step := &q.steps[state.stepIndex]
-
-		if step.armPredID != 0 {
-			c.unsettled = true
-			if !c.armMatches(state, step.armPredID) {
-				c.eraseState(j)
-				continue
-			}
-			state.stepIndex++
-			for {
-				next := &q.steps[state.stepIndex]
-				if next.armPredID != 0 {
-					if !c.armMatches(state, next.armPredID) {
-						state.dead = true
-						break
-					}
-					state.stepIndex++
-					continue
-				}
-				if next.isDeadEnd && next.alternativeIndex != NoStep {
-					state.stepIndex = next.alternativeIndex
-					continue
-				}
-				break
-			}
-			j++
-			continue
-		}
-
 		if uint32(state.startDepth)+uint32(step.depth) != c.depth {
 			j++
 			continue
@@ -1510,7 +1463,7 @@ func (c *GenericCursor[N, TC]) captureSkippedParent(j int) {
 	skipped := int(c.states[j].stepIndex) - 1
 	for {
 		step := &c.query.steps[skipped]
-		if !step.isDeadEnd && !step.isPassThrough && step.armPredID == 0 && step.depth == 0 {
+		if !step.isDeadEnd && !step.isPassThrough && step.depth == 0 {
 			if step.captureIDs[0] != NoStep {
 				var parent GenericCapture[N]
 				parent.Node, parent.StartByte, parent.EndByte = c.treeCursor.CaptureParent()
@@ -1531,14 +1484,6 @@ func (c *GenericCursor[N, TC]) expandAlternatives(j int) (copyCount int) {
 		for {
 			state := &c.states[k]
 			step := &q.steps[state.stepIndex]
-			if step.armPredID != 0 {
-				if !c.armMatches(state, step.armPredID) {
-					state.dead = true
-					break
-				}
-				state.stepIndex++
-				continue
-			}
 			if step.alternativeIndex == NoStep {
 				break
 			}

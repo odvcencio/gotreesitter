@@ -8,7 +8,7 @@ import "testing"
 
 func TestParsePredicateCount(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#count? @name ">=" "2")`, lang)
+	q, err := NewQuery(`((identifier) @name (#count? @name ">=" "2"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -30,10 +30,13 @@ func TestParsePredicateCount(t *testing.T) {
 	}
 }
 
-func TestParsePredicateCountBareOperator(t *testing.T) {
+func TestParsePredicateCountBareValue(t *testing.T) {
 	lang := queryTestLanguage()
-	// Operator and value as bare atoms (not quoted strings)
-	q, err := NewQuery(`(identifier) @name (#count? @name > 1)`, lang)
+	// A number is a word of the query language, an operator is not.
+	if _, err := NewQuery(`((identifier) @name (#count? @name > 1))`, lang); err == nil {
+		t.Error("an operator without quotes compiles")
+	}
+	q, err := NewQuery(`((identifier) @name (#count? @name ">" 1))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -51,7 +54,7 @@ func TestParsePredicateCountBareOperator(t *testing.T) {
 
 func TestParsePredicateCountInvalidOp(t *testing.T) {
 	lang := queryTestLanguage()
-	_, err := NewQuery(`(identifier) @name (#count? @name "~" "2")`, lang)
+	_, err := NewQuery(`((identifier) @name (#count? @name "~" "2"))`, lang)
 	if err == nil {
 		t.Fatal("expected error for invalid operator, got nil")
 	}
@@ -59,7 +62,7 @@ func TestParsePredicateCountInvalidOp(t *testing.T) {
 
 func TestParsePredicateCountInvalidValue(t *testing.T) {
 	lang := queryTestLanguage()
-	_, err := NewQuery(`(identifier) @name (#count? @name ">=" "abc")`, lang)
+	_, err := NewQuery(`((identifier) @name (#count? @name ">=" "abc"))`, lang)
 	if err == nil {
 		t.Fatal("expected error for non-integer value, got nil")
 	}
@@ -67,7 +70,7 @@ func TestParsePredicateCountInvalidValue(t *testing.T) {
 
 func TestParsePredicateCountFirstArgNotCapture(t *testing.T) {
 	lang := queryTestLanguage()
-	_, err := NewQuery(`(identifier) @name (#count? "name" ">=" "2")`, lang)
+	_, err := NewQuery(`((identifier) @name (#count? "name" ">=" "2"))`, lang)
 	if err == nil {
 		t.Fatal("expected error when first arg is not a capture, got nil")
 	}
@@ -98,7 +101,7 @@ func TestMatchPredicateCount(t *testing.T) {
 	tree := buildSimpleTree(lang)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			q, err := NewQuery(`(identifier) @name (#count? @name "`+tt.op+`" "`+tt.value+`")`, lang)
+			q, err := NewQuery(`((identifier) @name (#count? @name "`+tt.op+`" "`+tt.value+`"))`, lang)
 			if err != nil {
 				t.Fatalf("parse error: %v", err)
 			}
@@ -116,7 +119,7 @@ func TestMatchPredicateCount(t *testing.T) {
 
 func TestParsePredicateIsExported(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#is-exported? @name)`, lang)
+	q, err := NewQuery(`((identifier) @name (#is-exported? @name))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -134,7 +137,7 @@ func TestParsePredicateIsExported(t *testing.T) {
 
 func TestParsePredicateIsExportedFirstArgNotCapture(t *testing.T) {
 	lang := queryTestLanguage()
-	_, err := NewQuery(`(identifier) @name (#is-exported? "name")`, lang)
+	_, err := NewQuery(`((identifier) @name (#is-exported? "name"))`, lang)
 	if err == nil {
 		t.Fatal("expected error when first arg is not a capture, got nil")
 	}
@@ -164,7 +167,7 @@ func TestMatchPredicateIsExportedUppercase(t *testing.T) {
 		[]FieldID{0})
 	tree := NewTree(program, source, lang)
 
-	q, err := NewQuery(`(identifier) @name (#is-exported? @name)`, lang)
+	q, err := NewQuery(`((identifier) @name (#is-exported? @name))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -181,7 +184,7 @@ func TestMatchPredicateIsExportedLowercase(t *testing.T) {
 	lang := queryTestLanguage()
 	tree := buildSimpleTree(lang) // identifier is "main" (lowercase)
 
-	q, err := NewQuery(`(identifier) @name (#is-exported? @name)`, lang)
+	q, err := NewQuery(`((identifier) @name (#is-exported? @name))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -215,7 +218,7 @@ func TestMatchPredicateIsExportedEmptyText(t *testing.T) {
 		[]FieldID{0})
 	tree := NewTree(program, source, lang)
 
-	q, err := NewQuery(`(identifier) @name (#is-exported? @name)`, lang)
+	q, err := NewQuery(`((identifier) @name (#is-exported? @name))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -249,7 +252,7 @@ func TestMatchPredicateIsExportedUnicode(t *testing.T) {
 		[]FieldID{0})
 	tree := NewTree(program, source, lang)
 
-	q, err := NewQuery(`(identifier) @name (#is-exported? @name)`, lang)
+	q, err := NewQuery(`((identifier) @name (#is-exported? @name))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}

@@ -100,12 +100,20 @@ func TestTagStrictReportsTimeout(t *testing.T) {
 }
 
 func TestTagStrictPropagatesParserError(t *testing.T) {
-	tagger, err := NewTagger(nil, "")
+	if _, err := NewTagger(nil, ""); err == nil {
+		t.Error("NewTagger works without a language")
+	}
+	lang := queryTestLanguage() // has no parse table
+	_, want := NewParser(lang).Parse([]byte("1"))
+	if want == nil {
+		t.Fatal("a language without a parse table parses")
+	}
+	tagger, err := NewTagger(lang, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tags, err := tagger.TagStrict([]byte("1")); !errors.Is(err, ErrNoLanguage) || tags != nil {
-		t.Fatalf("TagStrict = tags %#v, err %v; want nil tags and ErrNoLanguage", tags, err)
+	if tags, err := tagger.TagStrict([]byte("1")); err == nil || err.Error() != want.Error() || tags != nil {
+		t.Fatalf("TagStrict = tags %#v, err %v; want nil tags and %v", tags, err, want)
 	}
 }
 

@@ -385,7 +385,8 @@ that compare query results with pinned C:
 |---|---|
 | `TestQueryCorpus` | Every record of `internal/query/testdata/cases.jsonl` (258 cases in 8 languages) against pinned C. It also checks that the corpus holds every guard case and every semantics case. |
 | `TestParityQueryMatchOrderGuard` | The ordered matches of the 31 guard cases equal pinned C (0 known differences). |
-| `TestParityQueryNextCaptureOrder` | The public `NextCapture` stream equals pinned C's `ts_query_cursor_next_capture` stream, unsorted, on 11 cases. |
+| `TestParityQueryNextCaptureOrder` | The public `NextCapture` stream equals pinned C's `ts_query_cursor_next_capture` stream, unsorted, on 12 cases. |
+| `TestParityQueryAPI` | `Query` equals pinned C for the highlight and tags queries that gotreesitter ships, from the compiled steps to the matches and captures: 16 languages here, all 206 in the highlight step of `parity-cgo-exhaustive`. |
 | `TestParityQueryPointRangeEmptyNodeBoundaries` | Capture streams and match sets at empty-node range boundaries equal pinned C. |
 | `TestParityQuerySemantics` | The 107 query-semantics cases (104 agree, 3 known differences skip). |
 | `TestParityQueryExactKeywordStringPatterns`, `TestParityQueryExactAlternationResults`, `TestParityQueryExactJavaScriptEcosystemPatterns`, `TestParityQueryExactMissing`, `TestParityQueryQuoteLedSiblings` | The captures of single patterns equal pinned C: quoted tokens, alternations, `MISSING`, anchored siblings. |

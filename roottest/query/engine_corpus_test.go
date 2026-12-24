@@ -744,10 +744,10 @@ func internalFn() {}
 		// #offset! + #count? + #not-has-parent?
 		q2, err := gotreesitter.NewQuery(`
 (source_file (comment)+ @c
-  (#count? @c == 2))
-(identifier) @ident
+  (#count? @c "==" 2))
+((identifier) @ident
   (#not-has-parent? @ident function_declaration)
-  (#offset! @ident 0 1 0 0)
+  (#offset! @ident 0 1 0 0))
 `, goLang)
 		if err != nil {
 			t.Fatal(err)

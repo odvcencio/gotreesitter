@@ -39,11 +39,10 @@ func TestTreeCursorCoreInheritedFieldUnderExtra(t *testing.T) {
 	if !c.GotoChildByFieldName("name") || c.CurrentNode() != second || c.CurrentFieldID() != 1 {
 		t.Fatalf("field-name lookup landed on %p with field %d", c.CurrentNode(), c.CurrentFieldID())
 	}
-	reader := publicQueryReader{}
-	if reader.ChildHasField(root, 0, 1, tree.language) {
+	if nodeCursorFieldAt(root, 0) == 1 {
 		t.Error("cursor field under extra must be absent")
 	}
-	if !reader.ChildHasField(root, 1, 1, tree.language) {
+	if nodeCursorFieldAt(root, 1) != 1 {
 		t.Error("cursor field on second child must be present")
 	}
 	for _, pattern := range []string{"(_ name: (_) @c)", "(_ !name) @n"} {

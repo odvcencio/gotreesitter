@@ -267,6 +267,9 @@ type languageAnalysisCache struct {
 
 func (l *Language) getAnalysisCache() *languageAnalysisCache {
 	l.analysisCacheOnce.Do(func() {
+		if l.Tables == nil && l.LoadTables != nil {
+			l.Tables = l.LoadTables()
+		}
 		l.analysisCache = buildLanguageAnalysisCache(l)
 	})
 	return l.analysisCache
@@ -364,6 +367,7 @@ func buildLanguageAnalysisCache(l *Language) *languageAnalysisCache {
 						}
 						aliases := l.aliasesForSymbol(uint16(action.Symbol), &aliasFallback)
 						for _, target := range aliases {
+							target = l.publicSymbol(target)
 							if int(target) >= totalSyms {
 								continue
 							}
@@ -388,6 +392,7 @@ func buildLanguageAnalysisCache(l *Language) *languageAnalysisCache {
 				if isPrimary {
 					aliases := l.aliasesForSymbol(sym, &aliasFallback)
 					for _, target := range aliases {
+						target = l.publicSymbol(target)
 						if int(target) >= totalSyms {
 							continue
 						}
@@ -946,7 +951,7 @@ func (q *Query) performAnalysis(cache *languageAnalysisCache, analysis *queryAna
 					}
 
 					for {
-						if nextStep.isPassThrough || nextStep.armPredID != 0 {
+						if nextStep.isPassThrough {
 							nextState.stepIndex++
 							nextStep = &q.steps[nextState.stepIndex]
 							continue
@@ -1150,11 +1155,6 @@ func (q *Query) prepareAnalysis(allowImpossible bool) (uint32, bool) {
 		}
 		for j := pat.stepsOffset; j < pat.stepsOffset+pat.stepsLength; j++ {
 			step := &q.steps[j]
-			if step.armPredID != 0 {
-				step.parentPatternGuaranteed = false
-				step.rootPatternGuaranteed = false
-				continue
-			}
 			for _, id := range step.captureIDs {
 				if id == NoStep {
 					break
@@ -1179,7 +1179,7 @@ func (q *Query) checkSubtypes(parent int) (uint32, bool) {
 		if child.depth == DoneDepth || child.depth <= step.depth {
 			break
 		}
-		if child.armPredID != 0 || child.depth != step.depth+1 || child.symbol == wildcardSymbol || slices.Contains(subtypes, child.symbol) {
+		if child.depth != step.depth+1 || child.symbol == wildcardSymbol || slices.Contains(subtypes, child.symbol) {
 			continue
 		}
 		for _, so := range q.stepOffsets {
@@ -1338,7 +1338,7 @@ func (q *Query) propagateFallibility(from, to int) {
 			// guaranteed; it cannot change the result of any walk
 			// that terminates in C, and should never fire on a
 			// compiled query because Compile rejects patterns with a
-			// zero-consumption cycle and BuildFromAST disables them.
+			// zero-consumption cycle.
 			for visited := 0; visited < len(q.steps); visited++ {
 				if cur.rootPatternGuaranteed {
 					guaranteed = true
@@ -1379,9 +1379,6 @@ func (q *Query) stepIsFallible(pattern, stepIndex uint16) bool {
 		if !nextStep.isPassThrough {
 			break
 		}
-	}
-	if nextStep.armPredID != 0 {
-		return true
 	}
 	if nextStep.depth == DoneDepth || nextStep.depth < step.depth || nextStep.depth == step.depth && !nextStep.isImmediate {
 		return false
