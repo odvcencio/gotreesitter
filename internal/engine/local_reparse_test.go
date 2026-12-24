@@ -53,21 +53,26 @@ func (lt *localTester) reparse(src string, old *gts.Tree) (tree *gts.Tree, local
 }
 
 // step reparses text after the edits that made it of from, and releases the tree of from. A
-// local reparse must give the tree of a fresh parse. One through the whole text can be wrong,
-// as in C, so the test goes on from the fresh tree then. But it keeps a tree with an error.
+// local reparse must give the tree of a fresh parse, with all hidden nodes. One through the
+// whole text can give another tree, as in C: the test goes on from the fresh one then, unless
+// both have an error.
 func (lt *localTester) step(from, text string, tree *gts.Tree) (now *gts.Tree, local bool) {
 	lt.t.Helper()
 	got, local := lt.reparse(text, tree)
 	tree.Release()
 	fresh := lt.parse(text)
+	broken := got.RootNode().HasError()
 	g, w := lt.text(got), lt.text(fresh)
+	if g == w && !broken {
+		g, w = lt.hidden(got), lt.hidden(fresh)
+	}
 	if local && g != w {
 		lt.t.Errorf("%s: %q -> %q: the local reparse gives\n%s\nwant\n%s", lt.name, from, text, g, w)
 	}
 	if nodes, bytes, _ := CcoreTestReuse(got); local && nodes == 0 && bytes != 0 {
 		lt.t.Errorf("%s: %q -> %q: %d bytes of the old tree in no node", lt.name, from, text, bytes)
 	}
-	if g == w || fresh.RootNode().HasError() {
+	if g == w || broken && fresh.RootNode().HasError() {
 		fresh.Release()
 		return got, local
 	}
@@ -105,6 +110,23 @@ func (lt *localTester) text(tree *gts.Tree) string {
 	}
 	visit(tree.RootNode(), "", 0)
 	return b.String()
+}
+
+var onTheWay = regexp.MustCompile(` (chg|kw|fl|fr|st|la|n|rd|fls|flst)=\S+`)
+
+// hidden is every node of a tree, the hidden ones too, but not those of lists, which have no
+// name: a local reparse can join their parts in another order. It leaves out what can depend on
+// the way to the tree, such as the state in which a token was read.
+func (lt *localTester) hidden(tree *gts.Tree) string {
+	var records, nodes strings.Builder
+	bind.CompactRecords(tree, &records)
+	for _, line := range strings.Split(records.String(), "\n") {
+		_, node, _ := strings.Cut(line, " sym=")
+		if list := strings.Contains(node, " vis=0 named=0 ") && strings.Contains(node, " vc="); !list {
+			nodes.WriteString(onTheWay.ReplaceAllString(node, "") + "\n")
+		}
+	}
+	return nodes.String()
 }
 
 // localEdit replaces src[start:end] by text.

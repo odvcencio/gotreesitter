@@ -652,6 +652,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				p.shift(version, next, lookahead, a.Extra)
 				if didReuse {
 					p.rnAdvanceAfterShift(version, lookahead)
+					p.takeExtras(version, lookahead)
 				}
 				return true
 			}
@@ -767,6 +768,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				p.shift(version, next, lookahead, action.Extra)
 				if didReuse {
 					p.rnAdvanceAfterShift(version, lookahead)
+					p.takeExtras(version, lookahead)
 				}
 				return true
 			case ActionReduce:

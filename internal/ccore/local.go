@@ -24,8 +24,9 @@ import "unsafe"
 //   - Where versions of the old parser had met, the old tree has only one of the ways to
 //     that place. If the stack has to grow past it, the parser starts again before it.
 //   - The parser takes an inner node only if a parse without an old tree makes it
-//     (takesWhole). C takes more.
-//   - The parser takes a token only if the lexer would read it in the same mode.
+//     (takesWhole). C takes more. The extras after that node come with it (takeExtras).
+//   - The parser takes a token only if the lexer would read it in the same mode, or if a parse
+//     without an old tree reads it in the state in which the old parser did.
 //   - The parser stops only at a place that one way leads to, for it and for the old parser.
 //     If it has met an extra, such as a comment, it does not stop where one had a say.
 //   - A list can be split and joined again only if all its folds come from one production,
@@ -35,11 +36,16 @@ import "unsafe"
 // tree or the new text has an error, if there are included ranges, a logger or a source of
 // tokens, and if the change needs more than localWork steps.
 //
-// One fault of C stays. After an old node that it takes whole, C reads the next token in the
+// Two faults of C stay. After an old node that it takes whole, C reads the next token in the
 // state after that node. A parse without an old tree reads it in the state before the last
 // reductions, and the lexer may look further there. Then the token does not know all the text
 // that it depends on, and a later edit of that text does not mark it. The next reparse makes a
 // wrong tree, on C's way and here.
+//
+// And when the old tree has an error and the new text has none, C can take nodes that a parse
+// without an old tree does not make. A local reparse of that tree keeps them. The notes of that
+// tree can also lack a place where a parse without an old tree has several versions, and then
+// a local reparse can go wrong there.
 
 const (
 	localWork = 512 // the parser steps after which a local reparse gives up
@@ -82,6 +88,7 @@ func (l *localRun) bytes() int {
 type localStep struct {
 	h     Handle
 	at    Length     // where h starts
+	nodes uint32     // the nodes before h, as the stack counts them
 	ext   Handle     // the last external token before h
 	slot  uint32     // the child on the way down
 	state uint16     // the parser state before h
@@ -175,7 +182,7 @@ func (p *Parser) clearCounts() {
 // in it where the stack had what the tree has. The step into it is late. The same goes for a
 // part of a list if the parser has not folded the parts before it yet.
 func (p *Parser) enter(st *localStep, slot int) (kid localStep, ok bool) {
-	kid.at, kid.ext, kid.state, kid.late = st.at, st.ext, st.state, st.late
+	kid.at, kid.nodes, kid.ext, kid.state, kid.late = st.at, st.nodes, st.ext, st.state, st.late
 	st.last = tokenPlace{}
 	left, ext := Handle(0), Handle(0) // left is the last child that is not an extra
 	for i, h := range p.children(st.h) {
@@ -192,6 +199,7 @@ func (p *Parser) enter(st *localStep, slot int) (kid localStep, ok bool) {
 			return kid, true
 		}
 		kid.at = lenAdd(kid.at, p.totalSize(h))
+		kid.nodes += p.subtreeNodeCount(h)
 		if p.ext.active && p.hasExternalTokens(h) {
 			ext = h
 		}
@@ -355,6 +363,10 @@ func (p *Parser) sureStep(steps []localStep, i int) bool {
 func (p *Parser) sureSteps(steps []localStep) []localStep {
 	for n := 0; len(steps) > 1 && !p.sureStep(steps, len(steps)-1); n++ {
 		if n < localLook {
+			for i := len(steps) - 2; steps[i].late; i-- {
+				steps = steps[:i+1] // no place in a late step is sure
+				steps[i].last = tokenPlace{}
+			}
 			steps = p.stepsBefore(steps)
 		} else {
 			steps = steps[:len(steps)-1]
@@ -515,10 +527,11 @@ func (p *Parser) runLocal(steps []localStep, tok Handle) bool {
 	}
 }
 
-// bottomNode makes the lowest node of the stack, at the start of the step st.
+// bottomNode makes the lowest node of the stack, at the start of the step st. The more nodes a
+// version has, the sooner the parser drops another one that has an error.
 func (p *Parser) bottomNode(st *localStep) int32 {
 	n := p.nodeNew(-1, 0, false, st.state)
-	p.nodes[n].position = st.at
+	p.nodes[n].position, p.nodes[n].nodeCount = st.at, st.nodes
 	p.nodes[n].refCount++
 	return n
 }
@@ -604,6 +617,26 @@ func (p *Parser) takesWhole() bool {
 	return !hasSpan(t.was[unsurePlaces], placeAt(last.byteOffset)+1-shift, placeAt(end)+1-shift) && p.nextKept()
 }
 
+// takeExtras puts the extras after h on the stack, if h is an old node that version has taken
+// whole. A parse without an old tree reads them before it ends that node. In the state after the
+// node, they could be something else, and so could the token after them. nextKept has seen that
+// none of them has changed.
+func (p *Parser) takeExtras(version int, h Handle) {
+	if !p.local.on || p.childCount(h) == 0 {
+		return
+	}
+	for len(p.rn) != 0 {
+		next := p.rn[len(p.rn)-1]
+		if !p.extra(next.tree) || p.symbol(next.tree) == 0 { // the end of the text is an extra too
+			p.local.known = next.byteOffset
+			return
+		}
+		p.ops++
+		p.shift(version, p.nodes[p.heads[version].node].state, next.tree, true)
+		p.rnAdvanceAfterShift(version, next.tree)
+	}
+}
+
 // nextKept reports whether the first token after the node that the reuse cursor is at has
 // not changed, and neither have the extras before that token.
 func (p *Parser) nextKept() bool {
@@ -617,13 +650,13 @@ func (p *Parser) nextKept() bool {
 	return true
 }
 
-// firstKept is nextKept for the tokens in h. last tells that there is a changed token in h,
-// or one that is not an extra.
+// firstKept is nextKept for the tokens in h. last tells that there is a changed token or extra
+// in h, or a token that is not an extra.
 func (p *Parser) firstKept(h Handle) (kept, last bool) {
 	switch {
 	case !p.hasChanges(h):
 		return true, !p.extra(h) && p.holdsToken(h)
-	case p.childCount(h) == 0:
+	case p.extra(h) || p.childCount(h) == 0:
 		return false, true
 	}
 	for _, kid := range p.children(h) {
@@ -631,5 +664,5 @@ func (p *Parser) firstKept(h Handle) (kept, last bool) {
 			break
 		}
 	}
-	return kept, last && !(kept && p.extra(h))
+	return kept, last
 }
