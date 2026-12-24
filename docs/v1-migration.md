@@ -103,19 +103,11 @@ the fields when you build one. `tree.EnclosingDefinition(offset)` is now
     a capture is returned. A match that fails is dropped, and captures
     of that match already returned stay returned, so `NextCapture` can
     return nothing for a match that `NextMatch` returns. For example, on
-    Python input:
-
-    ```python
-    def f(a, b):
-        pass
-    ```
-
-    with query
-    `((function_definition name: (identifier) @n parameters: (parameters (identifier)? @p)) (#has-parent? @p parameters))`,
-    `NextMatch` returns two matches and `NextCapture` returns no
-    capture, because `@n` is returned first, before `@p` exists, and the
-    predicate fails on the missing capture. Text predicates follow the
-    C bindings here.
+    JavaScript `a + b;` with the query
+    `((binary_expression left: (_) right: [(identifier) @r (_)]) @x (#not-eq? @x @r))`,
+    `NextMatch` returns one match and `NextCapture` returns no capture,
+    because `@x` is returned first, before `@r` exists, and the predicate
+    needs both. The C bindings do the same.
   - Captures outside the cursor's byte or point range are skipped;
     `NextMatch` is unchanged.
   - One node can be returned more than once: each match that captures
@@ -135,6 +127,9 @@ the fields when you build one. `tree.EnclosingDefinition(offset)` is now
     without directives, it allocates nothing per capture.
   - To keep the old order, call `NextMatch` and loop over each match's
     captures.
+- **Queries compile as in C (after `v1.0.0-rc.4`)**: `NewQuery` accepts the
+  queries that tree-sitter accepts, and some forms that only this module knew are
+  errors now. See [Adapting queries](#adapting-queries-after-v100-rc4).
 
 ## Breaking API removals (v0.59.0 → v1.0.0-rc.1)
 
@@ -430,6 +425,50 @@ tree. A tree without a root, for a test, is a released one: `tree.Release()` lea
 `tree.RootNode()` nil.
 
 ## Before and after examples
+
+### Adapting queries (after `v1.0.0-rc.4`)
+
+A query that works in tree-sitter needs no change. `NewQuery` returns an error for
+these forms, which it used to accept. The error names the line and the column.
+
+| Before | After |
+| --- | --- |
+| `(identifier) @id (#eq? @id "x")` | `((identifier) @id (#eq? @id "x"))` |
+| `((identifier) @id (#count? @id > 2))` | `((identifier) @id (#count? @id ">" 2))` |
+| `(variable_declarator name: identifier @n)` | `(variable_declarator name: (identifier) @n)` |
+| `[. (identifier) . (number)]` | `[(identifier) (number)]` |
+| `(identifier) @a/b` | `(identifier) @a.b` |
+| a token that the grammar does not have, such as `"no_such_token"` | leave it out |
+
+An alternation cannot test the same capture in two of its branches. Tree-sitter
+applies each predicate of an alternation to the whole pattern, so the first query
+below would find nothing there. Write a pattern for each branch, or give each branch
+a capture name of its own:
+
+```scheme
+; Before
+[((identifier) @x (#eq? @x "a")) ((number) @x (#eq? @x "1"))]
+; After
+((identifier) @x (#eq? @x "a"))
+((number) @x (#eq? @x "1"))
+```
+
+These results changed:
+
+- `#has-ancestor?`, `#has-parent?`, their `#not-` forms and `#is-exported?` pass if
+  the match has no node for the capture, as the text predicates did already. Only
+  `#count?` can fail there, because it counts zero nodes.
+- In `[(identifier) @inner] @outer`, `@inner` now comes before `@outer`.
+- `Query.IsPatternRooted` and `IsPatternNonLocal` answer as C does.
+  `IsPatternGuaranteedAtStep` does too, and takes a byte offset in the query instead
+  of a pattern and a step.
+- `NewQuery` returns an error if the language is nil.
+
+`Pattern`, `QueryStep` and `Query.StepIsDefinite` are gone. So are
+`ValidateQueryPatterns`, `PatternIssue`, `PatternIssueKind` and
+`PatternIssueImpossibleChild`: to find patterns that can never match, compile with
+`NewQueryWithOptions(source, lang, WithStrictPatternValidation())`, which reports the
+first one as an error.
 
 ### Removing route switches and forest opt-ins
 

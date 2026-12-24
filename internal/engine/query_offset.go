@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-// applyOffsetWithReader implements the #offset! directive:
+// applyOffset implements the #offset! directive:
 //
 //	(#offset! @capture start_row start_col end_row end_col)
 //
@@ -16,28 +16,28 @@ import (
 // Columns are byte columns, matching this package's Point convention.
 //
 // Node spans are immutable, so the adjusted range is recorded on the
-// capture itself (see QueryCapture.hasRangeOverride) rather than on the
+// capture itself (see captureOverride) rather than on the
 // node. A capture that already carries an override (from an earlier
 // #offset! directive on the same capture name) is adjusted relative to that
 // override, matching nvim-treesitter's cumulative behavior.
-func applyOffsetWithReader[N comparable, C any, R queryNodeReader[N, C]](pred QueryPredicate, captures []C, source []byte, reader R) []C {
+func applyOffset(pred QueryPredicate, captures []QueryCapture, source []byte) []QueryCapture {
 	for i := range captures {
-		if reader.CaptureName(captures[i]) != pred.leftCapture {
+		c := &captures[i]
+		if c.CaptureName != pred.leftCapture {
 			continue
 		}
 
 		// The new range comes from the adjusted points, so only the points
 		// of the current range are needed here.
 		var startPoint, endPoint Point
-		if _, _, sp, ep, ok := reader.CaptureRangeOverride(captures[i]); ok {
-			startPoint, endPoint = sp, ep
+		if o := c.override; o != nil && o.hasRange {
+			startPoint, endPoint = o.startPoint, o.endPoint
 		} else {
-			node := reader.CaptureNode(captures[i])
-			if reader.IsNil(node) {
+			if c.Node == nil {
 				continue
 			}
-			startPoint = pointForByte(source, reader.StartByte(node))
-			endPoint = pointForByte(source, reader.EndByte(node))
+			startPoint = pointForByte(source, c.Node.StartByte())
+			endPoint = pointForByte(source, c.Node.EndByte())
 		}
 
 		newStartPoint := Point{
@@ -55,7 +55,11 @@ func applyOffsetWithReader[N comparable, C any, R queryNodeReader[N, C]](pred Qu
 			newEndByte = newStartByte
 		}
 
-		reader.SetCaptureRangeOverride(&captures[i], newStartByte, newEndByte, newStartPoint, newEndPoint)
+		o := captureOverride{hasRange: true, startByte: newStartByte, endByte: newEndByte, startPoint: newStartPoint, endPoint: newEndPoint}
+		if c.override != nil {
+			o.text = c.override.text
+		}
+		c.override = &o
 	}
 	return captures
 }

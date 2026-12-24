@@ -116,7 +116,7 @@ func prefixInjectionParser(t *testing.T, parentLang, childLang *Language) *Injec
 	ip := NewInjectionParser()
 	ip.RegisterLanguage("prefixcontainer", parentLang)
 	ip.RegisterLanguage("arithmetic", childLang)
-	if err := ip.RegisterInjectionQuery("prefixcontainer", `(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`); err != nil {
+	if err := ip.RegisterInjectionQuery("prefixcontainer", `((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`); err != nil {
 		t.Fatal(err)
 	}
 	return ip
@@ -358,7 +358,7 @@ func TestInjectionFindAndReuseAllocationsGrowLinearly(t *testing.T) {
 		ip := NewInjectionParser()
 		ip.RegisterLanguage("arithmetic", arith)
 		ip.SetMaxDepth(depth)
-		if err := ip.RegisterInjectionQuery("arithmetic", `(NUMBER) @injection.content (#set! injection.language "arithmetic")`); err != nil {
+		if err := ip.RegisterInjectionQuery("arithmetic", `((NUMBER) @injection.content (#set! injection.language "arithmetic"))`); err != nil {
 			t.Fatal(err)
 		}
 		source := []byte("1+2")
@@ -843,7 +843,7 @@ func multiGroupInjectionParser(t *testing.T, parentLang, childLang *Language) *I
 	ip := NewInjectionParser()
 	ip.RegisterLanguage("multigroupcontainer", parentLang)
 	ip.RegisterLanguage("arithmetic", childLang)
-	if err := ip.RegisterInjectionQuery("multigroupcontainer", `(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`); err != nil {
+	if err := ip.RegisterInjectionQuery("multigroupcontainer", `((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`); err != nil {
 		t.Fatal(err)
 	}
 	return ip
@@ -854,7 +854,7 @@ func newlinePrefixInjectionParser(t *testing.T, parentLang, childLang *Language)
 	ip := NewInjectionParser()
 	ip.RegisterLanguage("newlineprefixcontainer", parentLang)
 	ip.RegisterLanguage("arithmetic", childLang)
-	if err := ip.RegisterInjectionQuery("newlineprefixcontainer", `(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`); err != nil {
+	if err := ip.RegisterInjectionQuery("newlineprefixcontainer", `((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`); err != nil {
 		t.Fatal(err)
 	}
 	return ip

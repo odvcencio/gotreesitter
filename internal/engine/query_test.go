@@ -144,239 +144,9 @@ func parent(sym Symbol, named bool, children []*Node, fields []FieldID) *Node {
 	return newTestParentNode(sym, named, children, fields, 0)
 }
 
-func requireStepCapture(t *testing.T, q *Query, step QueryStep, want string) {
-	t.Helper()
-	if len(step.captureIDs) == 0 {
-		t.Fatal("captureIDs: expected at least one capture")
-	}
-	got := q.captures[step.captureIDs[0]]
-	if got != want {
-		t.Errorf("capture name: got %q, want %q", got, want)
-	}
-}
-
-func requireStepHasCapture(t *testing.T, step QueryStep) {
-	t.Helper()
-	if len(step.captureIDs) == 0 {
-		t.Fatal("captureIDs: expected at least one capture")
-	}
-}
-
-func requireAltHasCapture(t *testing.T, alt alternativeSymbol) {
-	t.Helper()
-	if len(alt.captureIDs) == 0 {
-		t.Fatal("captureIDs: expected at least one alternation branch capture")
-	}
-}
-
 // --------------------------------------------------------------------------
 // S-expression parser tests
 // --------------------------------------------------------------------------
-
-func TestParseSimpleNodeType(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @ident`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	if len(q.patterns[0].steps) != 1 {
-		t.Fatalf("steps: got %d, want 1", len(q.patterns[0].steps))
-	}
-	step := q.patterns[0].steps[0]
-	if step.symbol != Symbol(1) {
-		t.Errorf("symbol: got %d, want 1", step.symbol)
-	}
-	if !step.isNamed {
-		t.Error("isNamed: got false, want true")
-	}
-	requireStepCapture(t, q, step, "ident")
-}
-
-func TestParseWildcard(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`( _ ) @any`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	step := q.patterns[0].steps[0]
-	if step.symbol != 0 {
-		t.Fatalf("symbol: got %d, want 0 for wildcard", step.symbol)
-	}
-	if !step.isNamed {
-		t.Fatalf("isNamed: got false, want true for parenthesized named wildcard")
-	}
-	requireStepCapture(t, q, step, "any")
-}
-
-func TestParseNestedPattern(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(function_declaration name: (identifier) @func.name)`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 2 {
-		t.Fatalf("steps: got %d, want 2", len(steps))
-	}
-
-	// Step 0: function_declaration at depth 0.
-	if steps[0].symbol != Symbol(5) {
-		t.Errorf("step[0] symbol: got %d, want 5", steps[0].symbol)
-	}
-	if steps[0].depth != 0 {
-		t.Errorf("step[0] depth: got %d, want 0", steps[0].depth)
-	}
-	if len(steps[0].captureIDs) != 0 {
-		t.Errorf("step[0] captureIDs: got %d, want 0", len(steps[0].captureIDs))
-	}
-
-	// Step 1: identifier at depth 1 with field "name".
-	if steps[1].symbol != Symbol(1) {
-		t.Errorf("step[1] symbol: got %d, want 1", steps[1].symbol)
-	}
-	if steps[1].depth != 1 {
-		t.Errorf("step[1] depth: got %d, want 1", steps[1].depth)
-	}
-	if steps[1].field != FieldID(1) {
-		t.Errorf("step[1] field: got %d, want 1 (name)", steps[1].field)
-	}
-	requireStepCapture(t, q, steps[1], "func.name")
-}
-
-func TestParseAlternation(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`[(true) (false)] @bool`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 1 {
-		t.Fatalf("steps: got %d, want 1", len(steps))
-	}
-	step := steps[0]
-	if len(step.alternatives) != 2 {
-		t.Fatalf("alternatives: got %d, want 2", len(step.alternatives))
-	}
-	if step.alternatives[0].symbol != Symbol(3) {
-		t.Errorf("alt[0] symbol: got %d, want 3 (true)", step.alternatives[0].symbol)
-	}
-	if step.alternatives[1].symbol != Symbol(4) {
-		t.Errorf("alt[1] symbol: got %d, want 4 (false)", step.alternatives[1].symbol)
-	}
-	requireStepCapture(t, q, step, "bool")
-}
-
-func TestParseStringMatch(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`"func" @keyword`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	step := q.patterns[0].steps[0]
-	if step.textMatch != "func" {
-		t.Errorf("textMatch: got %q, want %q", step.textMatch, "func")
-	}
-	requireStepCapture(t, q, step, "keyword")
-}
-
-func TestParseQuantifiers(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(program (identifier)? @maybe (number)* @nums (true)+ @truthy)`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 4 {
-		t.Fatalf("steps: got %d, want 4", len(steps))
-	}
-	if steps[1].quantifier != queryQuantifierZeroOrOne {
-		t.Fatalf("step[1] quantifier: got %d, want %d", steps[1].quantifier, queryQuantifierZeroOrOne)
-	}
-	if steps[2].quantifier != queryQuantifierZeroOrMore {
-		t.Fatalf("step[2] quantifier: got %d, want %d", steps[2].quantifier, queryQuantifierZeroOrMore)
-	}
-	if steps[3].quantifier != queryQuantifierOneOrMore {
-		t.Fatalf("step[3] quantifier: got %d, want %d", steps[3].quantifier, queryQuantifierOneOrMore)
-	}
-}
-
-func TestParseStringAlternation(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`["func" "return" "if"] @keyword`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	step := q.patterns[0].steps[0]
-	if len(step.alternatives) != 3 {
-		t.Fatalf("alternatives: got %d, want 3", len(step.alternatives))
-	}
-	if step.alternatives[0].textMatch != "func" {
-		t.Errorf("alt[0] textMatch: got %q, want %q", step.alternatives[0].textMatch, "func")
-	}
-	if step.alternatives[1].textMatch != "return" {
-		t.Errorf("alt[1] textMatch: got %q, want %q", step.alternatives[1].textMatch, "return")
-	}
-	if step.alternatives[2].textMatch != "if" {
-		t.Errorf("alt[2] textMatch: got %q, want %q", step.alternatives[2].textMatch, "if")
-	}
-}
-
-func TestParseMixedAlternation(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`[(true) "func"] @mixed`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	step := q.patterns[0].steps[0]
-	if len(step.alternatives) != 2 {
-		t.Fatalf("alternatives: got %d, want 2", len(step.alternatives))
-	}
-	if step.alternatives[0].symbol != Symbol(3) {
-		t.Errorf("alt[0] symbol: got %d, want 3", step.alternatives[0].symbol)
-	}
-	if step.alternatives[1].textMatch != "func" {
-		t.Errorf("alt[1] textMatch: got %q, want %q", step.alternatives[1].textMatch, "func")
-	}
-}
-
-func TestParseAlternationWildcard(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`[(true) ( _ )] @mixed`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	step := q.patterns[0].steps[0]
-	if len(step.alternatives) != 2 {
-		t.Fatalf("alternatives: got %d, want 2", len(step.alternatives))
-	}
-	if step.alternatives[0].symbol != Symbol(3) {
-		t.Errorf("alt[0] symbol: got %d, want 3", step.alternatives[0].symbol)
-	}
-	if step.alternatives[1].symbol != 0 {
-		t.Errorf("alt[1] symbol: got %d, want 0 (wildcard)", step.alternatives[1].symbol)
-	}
-}
 
 func TestParseMultiplePatterns(t *testing.T) {
 	lang := queryTestLanguage()
@@ -438,30 +208,9 @@ func TestParseErrorUnterminatedString(t *testing.T) {
 	}
 }
 
-func TestReadStringDecodesTreeSitterEscapes(t *testing.T) {
-	cases := map[string]string{
-		`"\n"`:    "\n",
-		`"\t\r"`:  "\t\r",
-		`"a\\b"`:  "a\\b",
-		`"q\"q"`:  "q\"q",
-		`"\0"`:    "\x00",
-		`"plain"`: "plain",
-	}
-	for input, want := range cases {
-		p := &queryParser{input: input, q: &Query{}}
-		got, err := p.readString()
-		if err != nil {
-			t.Fatalf("readString(%q): %v", input, err)
-		}
-		if got != want {
-			t.Errorf("readString(%q) = %q, want %q", input, got, want)
-		}
-	}
-}
-
 func TestQueryStringRejectsUnescapedNewline(t *testing.T) {
 	lang := queryTestLanguage()
-	if _, err := NewQuery("(identifier) @value (#eq? @value \"a\nb\")", lang); err == nil {
+	if _, err := NewQuery("((identifier) @value (#eq? @value \"a\nb\"))", lang); err == nil {
 		t.Fatal("NewQuery accepted an unescaped newline in a string literal")
 	}
 }
@@ -473,9 +222,11 @@ func TestQueryEscapesSurviveCompilationAndExecution(t *testing.T) {
 		source string
 		query  string
 	}{
-		{name: "newline", source: "a\nb", query: `(identifier) @value (#eq? @value "a\nb")`},
-		{name: "quote", source: `q"q`, query: `(identifier) @value (#eq? @value "q\"q")`},
-		{name: "backslash", source: `a\b`, query: `(identifier) @value (#eq? @value "a\\b")`},
+		{name: "newline", source: "a\nb", query: `((identifier) @value (#eq? @value "a\nb"))`},
+		{name: "quote", source: `q"q`, query: `((identifier) @value (#eq? @value "q\"q"))`},
+		{name: "backslash", source: `a\b`, query: `((identifier) @value (#eq? @value "a\\b"))`},
+		{name: "tab and return", source: "a\t\rb", query: `((identifier) @value (#eq? @value "a\t\rb"))`},
+		{name: "NUL", source: "a\x00", query: `((identifier) @value (#eq? @value "a\0"))`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -514,24 +265,17 @@ func TestParseErrorUnmatchedParen(t *testing.T) {
 	}
 }
 
-func TestParsePatternWithCaptureInsideParen(t *testing.T) {
-	// Capture can also appear inside the parens before closing:
-	// (identifier @ident)
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier @ident)`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
+// A capture follows the pattern that it names, as in C.
+func TestNewQueryRefusesCaptureInsideParen(t *testing.T) {
+	_, err := NewQuery(`(identifier @ident)`, queryTestLanguage())
+	if want := "query: syntax error at line 1, column 13: @ident)"; err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %s", err, want)
 	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	step := q.patterns[0].steps[0]
-	requireStepCapture(t, q, step, "ident")
 }
 
 func TestParsePredicateEq(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#eq? @name "main")`, lang)
+	q, err := NewQuery(`((identifier) @name (#eq? @name "main"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -555,7 +299,7 @@ func TestParsePredicateEq(t *testing.T) {
 
 func TestParsePredicateMatch(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#match? @name "^ma")`, lang)
+	q, err := NewQuery(`((identifier) @name (#match? @name "^ma"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -573,7 +317,7 @@ func TestParsePredicateMatch(t *testing.T) {
 
 func TestParsePredicateNotEq(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#not-eq? @name "main")`, lang)
+	q, err := NewQuery(`((identifier) @name (#not-eq? @name "main"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -594,7 +338,7 @@ func TestParsePredicateNotEq(t *testing.T) {
 
 func TestParsePredicateAnyOf(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#any-of? @name "main" "root")`, lang)
+	q, err := NewQuery(`((identifier) @name (#any-of? @name "main" "root"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -619,7 +363,7 @@ func TestParsePredicateAnyOf(t *testing.T) {
 // can never be satisfied.
 func TestParsePredicateUnknownCapture(t *testing.T) {
 	lang := queryTestLanguage()
-	_, err := NewQuery(`(identifier) @name (#eq? @missing "main")`, lang)
+	_, err := NewQuery(`((identifier) @name (#eq? @missing "main"))`, lang)
 	if err == nil {
 		t.Fatal("expected a compile error for a predicate referencing an undefined capture")
 	}
@@ -653,23 +397,27 @@ func TestQuantifiedChildPredicateAllowsMissingCaptureWhenSkipped(t *testing.T) {
 
 func TestParsePredicateInvalidRegex(t *testing.T) {
 	lang := queryTestLanguage()
-	_, err := NewQuery(`(identifier) @name (#match? @name "[")`, lang)
+	_, err := NewQuery(`((identifier) @name (#match? @name "["))`, lang)
 	if err == nil {
 		t.Fatal("expected error for invalid regex")
 	}
 }
 
-func TestParsePredicateAnyOfRejectsCaptureArg(t *testing.T) {
-	lang := queryTestLanguage()
-	_, err := NewQuery(`(identifier) @a (identifier) @b (#any-of? @a @b)`, lang)
-	if err == nil {
-		t.Fatal("expected error for capture argument in #any-of?")
+func TestParsePredicateWrongArguments(t *testing.T) {
+	for _, form := range []string{
+		`#any-of? @a @b`, `#any-of? @a "x" @b`, `#not-any-of? @a @b "x"`, `#has-parent? @a "x" @b`,
+		`#is?`, `#is? @a`, `#is-not? @a @b "x"`, `#is-exported? "x"`, `#is-exported? @a "x"`, `#is-exported? @a @b`,
+	} {
+		source := `(call_expression (identifier) @a (identifier) @b (` + form + `))`
+		if _, err := NewQuery(source, queryTestLanguage()); err == nil || !strings.Contains(err.Error(), "wrong arguments") {
+			t.Errorf("%s: error %v, want wrong arguments", source, err)
+		}
 	}
 }
 
 func TestParsePredicateNotMatch(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#not-match? @name "^z")`, lang)
+	q, err := NewQuery(`((identifier) @name (#not-match? @name "^z"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -683,7 +431,7 @@ func TestParsePredicateNotMatch(t *testing.T) {
 
 func TestParsePredicateNotAnyOf(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#not-any-of? @name "foo" "bar")`, lang)
+	q, err := NewQuery(`((identifier) @name (#not-any-of? @name "foo" "bar"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -697,7 +445,7 @@ func TestParsePredicateNotAnyOf(t *testing.T) {
 
 func TestParsePredicateLuaMatch(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#lua-match? @name "^[%l]+$")`, lang)
+	q, err := NewQuery(`((identifier) @name (#lua-match? @name "^[%l]+$"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -711,7 +459,7 @@ func TestParsePredicateLuaMatch(t *testing.T) {
 
 func TestParsePredicateAncestorPredicates(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#has-ancestor? @name function_declaration)`, lang)
+	q, err := NewQuery(`((identifier) @name (#has-ancestor? @name function_declaration))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -725,7 +473,7 @@ func TestParsePredicateAncestorPredicates(t *testing.T) {
 
 func TestParsePredicateHasParent(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#has-parent? @name function_declaration)`, lang)
+	q, err := NewQuery(`((identifier) @name (#has-parent? @name function_declaration))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -739,151 +487,77 @@ func TestParsePredicateHasParent(t *testing.T) {
 
 func TestParsePredicateUnsupportedErrors(t *testing.T) {
 	lang := queryTestLanguage()
-	if _, err := NewQuery(`(identifier) @name (#does-not-exist? @name)`, lang); err == nil {
+	if _, err := NewQuery(`((identifier) @name (#does-not-exist? @name))`, lang); err == nil {
 		t.Fatal("expected error for unsupported predicate")
-	}
-	// A group that starts with a predicate may hold only predicates in
-	// this engine, even though C accepts a following node pattern; the
-	// message must say so rather than ask for a predicate.
-	_, err := NewQuery(`((#is? local) (number) @a)`, lang)
-	if err == nil || !strings.Contains(err.Error(), "a group that starts with a predicate may hold only predicates") {
-		t.Fatalf("((#is? local) (number) @a): err = %v, want group-starts-with-predicate message", err)
 	}
 }
 
-// TestNewQueryAcceptsBarePredicateOnlyPattern covers Finding 12: pinned C
-// accepts a top-level pattern holding only a predicate (the predicate
-// branch returns from ts_query__parse_pattern with no step emitted,
-// C/query.c:2537-2540; the grouped form recurses the same way,
-// C/query.c:2491-2529), as does internal/query. #is? is used because it
-// is a supported no-capture engine predicate; unknown predicate names
-// stay rejected everywhere (TestParsePredicateUnsupportedErrors).
-func TestNewQueryAcceptsBarePredicateOnlyPattern(t *testing.T) {
-	lang := queryTestLanguage()
-	for _, source := range []string{`(#is? local)`, `((#is? local))`} {
-		q, err := NewQuery(source, lang)
-		if err != nil {
-			t.Fatalf("NewQuery(%q): %v", source, err)
-		}
-		if q.PatternCount() != 1 {
-			t.Fatalf("NewQuery(%q) PatternCount: got %d, want 1", source, q.PatternCount())
-		}
-		if len(q.patterns[0].steps) != 0 {
-			t.Fatalf("NewQuery(%q) steps: got %d, want 0", source, len(q.patterns[0].steps))
-		}
-		if len(q.patterns[0].predicates) != 1 || q.patterns[0].predicates[0].kind != predicateIs {
-			t.Fatalf("NewQuery(%q) predicates: got %+v, want one predicateIs", source, q.patterns[0].predicates)
-		}
-	}
-	// Consecutive bare predicates each start their own zero-step
-	// pattern, as in C's ts_query_new loop (C/query.c:3061-3075);
-	// the grouped form does the same.
-	for _, source := range []string{
-		`(#is? local) (#is? local)`,
-		`(#is? local) (#is-not? local)`,
-		`((#is? local)) ((#is? local))`,
-	} {
-		q, err := NewQuery(source, lang)
-		if err != nil {
-			t.Fatalf("NewQuery(%q): %v", source, err)
-		}
-		if q.PatternCount() != 2 {
-			t.Fatalf("NewQuery(%q) PatternCount: got %d, want 2", source, q.PatternCount())
-		}
-		for i := range q.patterns {
-			if len(q.patterns[i].steps) != 0 || len(q.patterns[i].predicates) != 1 {
-				t.Fatalf("NewQuery(%q) patterns[%d]: steps=%d predicates=%d, want 0 steps and 1 predicate",
-					source, i, len(q.patterns[i].steps), len(q.patterns[i].predicates))
-			}
-		}
-	}
-
-	// Executing two predicate-only patterns on a small JSON tree gives
-	// twice the matches of the single-predicate query (the review
-	// measured 42 against 21 on this source).
+func jsonTestLanguage(t *testing.T) *Language {
+	t.Helper()
 	blob, err := os.ReadFile("../../grammars/grammar_blobs/json.bin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	jsonLang, err := LoadLanguage(blob)
+	lang, err := LoadLanguage(blob)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree, err := NewParser(jsonLang).Parse([]byte(`[1, "x", {"a": 2}]`))
+	return lang
+}
+
+// TestPatternOfPredicatesOnly checks the patterns that hold only a predicate. C accepts them,
+// also in parentheses (C/query.c:2491-2540), and each matches every node.
+func TestPatternOfPredicatesOnly(t *testing.T) {
+	lang := jsonTestLanguage(t)
+	tree, err := NewParser(lang).Parse([]byte(`[1, "x", {"a": 2}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tree.Release()
-	countMatches := func(source string) int {
-		q, err := NewQuery(source, jsonLang)
+	const nodes = 21
+	for _, tc := range []struct {
+		source            string
+		patterns, matches int
+	}{
+		{`(#is? local)`, 1, nodes},
+		{`((#is? local))`, 1, nodes},
+		{`(#is? local) (#is-not? local)`, 2, 2 * nodes},
+		{`((#is? local)) ((#is? local))`, 2, 2 * nodes},
+		{`((#is? local) (number) @n)`, 1, 2},
+		{`((number) @n (#eq? @n "1"))`, 1, 1},
+	} {
+		q, err := NewQuery(tc.source, lang)
 		if err != nil {
-			t.Fatalf("NewQuery(%q): %v", source, err)
+			t.Errorf("NewQuery(%s): %v", tc.source, err)
+			continue
 		}
-		cursor := q.Exec(tree.RootNode(), tree.Language(), tree.Source())
-		count := 0
-		for {
+		matches := 0
+		for cursor := q.Exec(tree.RootNode(), lang, tree.Source()); ; matches++ {
 			if _, ok := cursor.NextMatch(); !ok {
 				break
 			}
-			count++
 		}
-		return count
-	}
-	single := countMatches(`(#is? local)`)
-	if single == 0 {
-		t.Fatal("single predicate-only query produced no matches")
-	}
-	for _, source := range []string{`(#is? local) (#is? local)`, `(#is? local) (#is-not? local)`, `((#is? local)) ((#is? local))`} {
-		if got := countMatches(source); got != 2*single {
-			t.Errorf("matches for %q: got %d, want %d (2x single %d)", source, got, 2*single, single)
+		if q.PatternCount() != tc.patterns || matches != tc.matches {
+			t.Errorf("%s: %d patterns and %d matches, want %d and %d", tc.source, q.PatternCount(), matches, tc.patterns, tc.matches)
 		}
 	}
-
-	// Regression guard: an ungrouped (or grouped) predicate after a
-	// pattern WITH steps still attaches to that pattern.
-	for _, source := range []string{`(identifier) @a (#eq? @a "x")`, `((identifier) @a (#eq? @a "x"))`} {
-		q, err := NewQuery(source, lang)
-		if err != nil {
-			t.Fatalf("NewQuery(%q): %v", source, err)
-		}
-		if q.PatternCount() != 1 || len(q.patterns[0].predicates) != 1 || q.patterns[0].predicates[0].kind != predicateEq {
-			t.Fatalf("NewQuery(%q): patterns=%d predicates=%+v, want 1 pattern with the predicate attached",
-				source, q.PatternCount(), q.patterns[0].predicates)
-		}
-	}
-
-	// Pinned divergence from C: C gives 3 patterns for this query
-	// (every top-level item is its own pattern), but here the older
-	// attach rule gives 2, because the ungrouped trailing predicate
-	// attaches to the preceding pattern when that pattern has steps.
-	q, err := NewQuery(`(#is? local) (number) @a (#eq? @a "1")`, lang)
-	if err != nil {
-		t.Fatalf("NewQuery pin: %v", err)
-	}
-	if q.PatternCount() != 2 {
-		t.Fatalf("pin: PatternCount: got %d, want 2 (C gives 3; trailing predicate attaches to the (number) pattern)", q.PatternCount())
-	}
-
-	// A quantifier or capture suffix would have no step to attach to.
 	for _, source := range []string{`((#is? local)) @c`, `((#is? local))+`, `(#is? local)?`} {
 		if _, err := NewQuery(source, lang); err == nil {
-			t.Errorf("NewQuery(%q): expected error for suffix on predicate-only pattern", source)
+			t.Errorf("NewQuery(%s) accepted a predicate with a capture or a quantifier", source)
 		}
 	}
 }
 
-func TestParseParenthesizedStringPattern(t *testing.T) {
+// A predicate that does not filter the pattern it seems to belong to is an error.
+func TestNewQueryRefusesMisplacedPredicates(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`("(") @punctuation.bracket`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	step := q.patterns[0].steps[0]
-	if step.textMatch != "(" {
-		t.Fatalf("textMatch: got %q, want %q", step.textMatch, "(")
+	for source, want := range map[string]string{
+		"(number)\n(identifier) @a (#eq? @a \"x\")": `query: #eq? must be inside the parentheses of its pattern: ((pattern) (#eq? ...)) at line 2, column 17: (#eq? @a "x")`,
+		`[((number) @a (#eq? @a "1")) (string) @a]`: `query: #eq? in this branch would also apply to the @a outside it; write one pattern for each branch, or use another capture name at line 1, column 2: ((number) @a (#eq? @a "1")) (string) @a]`,
+	} {
+		if _, err := NewQuery(source, lang); err == nil || err.Error() != want {
+			t.Errorf("NewQuery(%s):\n got %v\nwant %s", source, err, want)
+		}
 	}
 }
 
@@ -901,107 +575,6 @@ func TestParseGroupWrapperWithDirectivePredicate(t *testing.T) {
 	}
 	if q.patterns[0].predicates[0].kind != predicateSet {
 		t.Fatalf("predicate kind: got %d, want %d", q.patterns[0].predicates[0].kind, predicateSet)
-	}
-}
-
-func TestParseTopLevelFieldShorthand(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`name: (identifier) @name`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 2 {
-		t.Fatalf("steps: got %d, want 2", len(steps))
-	}
-	if steps[1].field != FieldID(1) {
-		t.Fatalf("field: got %d, want 1", steps[1].field)
-	}
-}
-
-func TestParseFieldWildcardShorthand(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(call_expression function: _ @fn)`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 2 {
-		t.Fatalf("steps: got %d, want 2", len(steps))
-	}
-	if steps[1].symbol != 0 {
-		t.Fatalf("symbol: got %d, want wildcard 0", steps[1].symbol)
-	}
-	requireStepHasCapture(t, steps[1])
-}
-
-func TestParseAlternationBranchCaptures(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`[(identifier) @name (number) @name]`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	step := q.patterns[0].steps[0]
-	if len(step.alternatives) != 2 {
-		t.Fatalf("alternatives: got %d, want 2", len(step.alternatives))
-	}
-	requireAltHasCapture(t, step.alternatives[0])
-	requireAltHasCapture(t, step.alternatives[1])
-}
-
-func TestParseAlternationComplexBranchPreserved(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`[(function_declaration name: (identifier) @fname) (number) @num]`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	step := q.patterns[0].steps[0]
-	if len(step.alternatives) != 2 {
-		t.Fatalf("alternatives: got %d, want 2", len(step.alternatives))
-	}
-	if len(step.alternatives[0].steps) == 0 {
-		t.Fatal("expected first alternation branch to preserve nested steps")
-	}
-	if len(step.alternatives[0].steps) != 2 {
-		t.Fatalf("branch steps: got %d, want 2", len(step.alternatives[0].steps))
-	}
-	requireAltHasCapture(t, step.alternatives[1])
-}
-
-func TestParseAlternationFieldShorthandPreserved(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(function_declaration [name: (_) @x body: (_) @x])`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 2 {
-		t.Fatalf("steps: got %d, want 2", len(steps))
-	}
-	step := steps[1]
-	if len(step.alternatives) != 2 {
-		t.Fatalf("alternatives: got %d, want 2", len(step.alternatives))
-	}
-	if step.alternatives[0].field == 0 {
-		t.Fatal("first alternation branch lost field constraint")
-	}
-	if step.alternatives[1].field == 0 {
-		t.Fatal("second alternation branch lost field constraint")
 	}
 }
 
@@ -1026,171 +599,10 @@ func TestParseTopLevelAnchorErrors(t *testing.T) {
 	}
 }
 
-func TestParseFieldFallbackParentPrefixedName(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		LanguageName: "test_field_fallback",
-		SymbolNames: []string{
-			"",
-			"option",
-		},
-		SymbolMetadata: []SymbolMetadata{
-			{SymbolName: "", Visible: false, Named: false},
-			{SymbolName: "option", Visible: true, Named: true},
-		},
-		FieldNames: []string{
-			"",
-			"option_key",
-		},
-		FieldCount: 1,
-	})
-
-	q, err := NewQuery(`(option (_ key: _ @k))`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 3 {
-		t.Fatalf("steps: got %d, want 3", len(steps))
-	}
-	if steps[2].field != FieldID(1) {
-		t.Fatalf("field: got %d, want %d", steps[2].field, FieldID(1))
-	}
-}
-
-func TestParseNestedWithMultipleChildren(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(function_declaration
-  name: (identifier) @func.name
-  parameters: (parameter_list) @func.params
-  body: (block) @func.body)`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	steps := q.patterns[0].steps
-	// Should have 4 steps: function_declaration + 3 children.
-	if len(steps) != 4 {
-		t.Fatalf("steps: got %d, want 4", len(steps))
-	}
-	// Verify fields.
-	if steps[1].field != FieldID(1) { // name
-		t.Errorf("step[1] field: got %d, want 1", steps[1].field)
-	}
-	if steps[2].field != FieldID(5) { // parameters
-		t.Errorf("step[2] field: got %d, want 5", steps[2].field)
-	}
-	if steps[3].field != FieldID(2) { // body
-		t.Errorf("step[3] field: got %d, want 2", steps[3].field)
-	}
-}
-
-func TestParseAnchorBeforeFirstChild(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(program . (identifier) @first)`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 2 {
-		t.Fatalf("steps: got %d, want 2", len(steps))
-	}
-	if !steps[1].anchorBefore {
-		t.Fatal("expected anchorBefore on first child step")
-	}
-}
-
-func TestParseAnchorAfterChild(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(program (number) @num .)`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 2 {
-		t.Fatalf("steps: got %d, want 2", len(steps))
-	}
-	if !steps[1].anchorAfter {
-		t.Fatal("expected anchorAfter on child step")
-	}
-}
-
-func TestParseAnchorBetweenChildren(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(program (identifier) @a . (number) @b)`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 3 {
-		t.Fatalf("steps: got %d, want 3", len(steps))
-	}
-	if !steps[2].anchorBefore {
-		t.Fatal("expected anchorBefore on second sibling")
-	}
-	if steps[1].anchorAfter {
-		t.Fatal("did not expect anchorAfter on first sibling for between-child anchor")
-	}
-}
-
-func TestParseFieldNegationConstraint(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(function_declaration !parameters name: (identifier) @name)`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 2 {
-		t.Fatalf("steps: got %d, want 2", len(steps))
-	}
-	if len(steps[0].absentFields) != 1 {
-		t.Fatalf("absentFields: got %d, want 1", len(steps[0].absentFields))
-	}
-	if steps[0].absentFields[0] != FieldID(5) {
-		t.Fatalf("absentFields[0]: got %d, want 5 (parameters)", steps[0].absentFields[0])
-	}
-}
-
 func TestParseFieldNegationUnknownFieldErrors(t *testing.T) {
 	lang := queryTestLanguage()
 	if _, err := NewQuery(`(function_declaration !does_not_exist)`, lang); err == nil {
 		t.Fatal("expected parse error for unknown negated field")
-	}
-}
-
-func TestParseCaptureOutsideParen(t *testing.T) {
-	// Capture after closing paren: (identifier) @name
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(function_declaration) @func`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	step := q.patterns[0].steps[0]
-	requireStepCapture(t, q, step, "func")
-}
-
-func TestParseMultipleCapturesOnSingleStep(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @symbol @spell`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	step := q.patterns[0].steps[0]
-	if len(step.captureIDs) != 2 {
-		t.Fatalf("captureIDs: got %d, want 2", len(step.captureIDs))
-	}
-	if q.captures[step.captureIDs[0]] != "symbol" {
-		t.Fatalf("capture[0]: got %q, want %q", q.captures[step.captureIDs[0]], "symbol")
-	}
-	if q.captures[step.captureIDs[1]] != "spell" {
-		t.Fatalf("capture[1]: got %q, want %q", q.captures[step.captureIDs[1]], "spell")
 	}
 }
 
@@ -1276,8 +688,8 @@ func TestCaptureDeduplicated(t *testing.T) {
 
 func TestQueryMetadataAccessors(t *testing.T) {
 	lang := queryTestLanguage()
-	src := `(identifier) @id
-(#eq? @id "main")
+	src := `((identifier) @id
+ (#eq? @id "main"))
 `
 	q, err := NewQuery(src, lang)
 	if err != nil {
@@ -1294,11 +706,13 @@ func TestQueryMetadataAccessors(t *testing.T) {
 		t.Fatal("CaptureNameForID(99): ok=true, want false")
 	}
 
-	if got, want := q.StringCount(), uint32(1); got != want {
+	if got, want := q.StringCount(), uint32(2); got != want { // C counts the names of predicates too
 		t.Fatalf("StringCount: got %d want %d", got, want)
 	}
-	if s, ok := q.StringValueForID(0); !ok || s != "main" {
-		t.Fatalf("StringValueForID(0): got (%q,%v), want (%q,true)", s, ok, "main")
+	for id, want := range []string{"eq?", "main"} {
+		if s, ok := q.StringValueForID(uint32(id)); !ok || s != want {
+			t.Fatalf("StringValueForID(%d): got (%q,%v), want (%q,true)", id, s, ok, want)
+		}
 	}
 	if _, ok := q.StringValueForID(99); ok {
 		t.Fatal("StringValueForID(99): ok=true, want false")
@@ -1326,33 +740,38 @@ func TestQueryMetadataAccessors(t *testing.T) {
 
 func TestQueryPatternMetadata(t *testing.T) {
 	lang := queryTestLanguage()
-
-	q, err := NewQuery(`(identifier) @id`, lang)
+	const source = `(identifier) @id
+(_) @any
+((identifier) (number))
+`
+	q, err := NewQuery(source, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
-	if !q.IsPatternRooted(0) {
-		t.Fatal("IsPatternRooted(0) = false, want true")
+	for pattern, rooted := range []bool{true, true, false} {
+		if got := q.IsPatternRooted(uint32(pattern)); got != rooted {
+			t.Errorf("IsPatternRooted(%d) = %v, want %v", pattern, got, rooted)
+		}
+		if q.IsPatternNonLocal(uint32(pattern)) {
+			t.Errorf("IsPatternNonLocal(%d) = true, want false", pattern)
+		}
 	}
-	if q.IsPatternNonLocal(0) {
-		t.Fatal("IsPatternNonLocal(0) = true, want false")
+	if q.IsPatternRooted(3) || q.IsPatternNonLocal(3) {
+		t.Error("a pattern that does not exist is rooted or not local")
 	}
-	if !q.StepIsDefinite(0, 0) {
-		t.Fatal("StepIsDefinite(0,0) = false, want true")
-	}
-	if !q.IsPatternGuaranteedAtStep(0, 0) {
-		t.Fatal("IsPatternGuaranteedAtStep(0,0) = false, want true")
-	}
+}
 
-	wild, err := NewQuery(`(_) @any`, lang)
+// A pair in JSON has a key and a value for certain, an array does not always hold a number.
+func TestIsPatternGuaranteedAtStep(t *testing.T) {
+	const source = `(pair key: (_) @k value: (_) @v) (array (number) @n)`
+	q, err := NewQuery(source, jsonTestLanguage(t))
 	if err != nil {
-		t.Fatalf("wildcard parse error: %v", err)
+		t.Fatal(err)
 	}
-	if wild.StepIsDefinite(0, 0) {
-		t.Fatal("wildcard StepIsDefinite(0,0) = true, want false")
-	}
-	if wild.IsPatternGuaranteedAtStep(0, 0) {
-		t.Fatal("wildcard IsPatternGuaranteedAtStep(0,0) = true, want false")
+	for at, want := range map[string]bool{"(pair": false, "key:": true, "value:": true, "(array": false, "(number": false} {
+		if got := q.IsPatternGuaranteedAtStep(uint32(strings.Index(source, at))); got != want {
+			t.Errorf("IsPatternGuaranteedAtStep at %s = %v, want %v", at, got, want)
+		}
 	}
 }
 
@@ -1393,6 +812,58 @@ func buildSimpleTree(lang *Language) *Tree {
 		[]FieldID{0})
 
 	return NewTree(program, source, lang)
+}
+
+// capturesOf returns the captures of each match of a query.
+func capturesOf(q *Query, tree *Tree) string {
+	var matches []string
+	for _, match := range q.Execute(tree) {
+		var captures []string
+		for _, c := range match.Captures {
+			captures = append(captures, c.CaptureName+":"+c.Node.Text(tree.Source()))
+		}
+		matches = append(matches, strings.Join(captures, " "))
+	}
+	return strings.Join(matches, " | ")
+}
+
+func TestMatchQuerySyntax(t *testing.T) {
+	lang := queryTestLanguage()
+	tree := buildSimpleTree(lang) // func main() { 42 }
+	for _, tc := range []struct{ source, want string }{
+		{`(identifier) @a @b`, "a:main b:main"},
+		{`"func" @k`, "k:func"},
+		{`("func") @k`, "k:func"},
+		{`("func" @k)`, "k:func"},
+		{`["func" "("] @k`, "k:func | k:("},
+		{`[(number) "("] @x`, "x:( | x:42"},
+		{`[(identifier) @i (block (number) @n) (_ ")" @p)]`, "i:main | p:) | n:42"},
+		{`(function_declaration (_) @c)`, "c:main | c:() | c:42"},
+		{`(function_declaration _ @c)`, "c:func | c:main | c:() | c:42"},
+		{`(function_declaration name: (identifier) @n)`, "n:main"},
+		{`(function_declaration name: _ @n)`, "n:main"},
+		{`(function_declaration body: (identifier) @n)`, ""},
+		{`name: (identifier) @n`, "n:main"},
+		{`(function_declaration [name: (identifier) @n body: (block) @b])`, "n:main | b:42"},
+		{`(function_declaration !arguments name: (_) @n)`, "n:main"},
+		{`(function_declaration !name) @f`, ""},
+		{`(function_declaration . (_) @c)`, "c:main"},
+		{`(function_declaration (_) @c .)`, "c:42"},
+		{`(function_declaration (identifier) @a . (parameter_list) @b)`, "a:main b:()"},
+		{`(function_declaration (identifier) @a . (block) @b)`, ""},
+		{`(function_declaration (string)? @s (block) @b)`, "b:42"},
+		{`(function_declaration (string)+ @s (block) @b)`, ""},
+		{`(parameter_list "("* @p ")" @q)`, "p:( q:)"},
+	} {
+		q, err := NewQuery(tc.source, lang)
+		if err != nil {
+			t.Errorf("NewQuery(%s): %v", tc.source, err)
+			continue
+		}
+		if got := capturesOf(q, tree); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.source, got, tc.want)
+		}
+	}
 }
 
 func TestMatchSimpleNodeType(t *testing.T) {
@@ -1540,28 +1011,28 @@ func TestMatchPredicate(t *testing.T) {
 		wantMatches     int
 		wantCaptureText string // checked on the first capture when non-empty
 	}{
-		{name: "Eq", query: `(identifier) @name (#eq? @name "main")`, wantMatches: 1, wantCaptureText: "main"},
-		{name: "EqNoMatch", query: `(identifier) @name (#eq? @name "other")`, wantMatches: 0},
-		{name: "Match", query: `(identifier) @name (#match? @name "^ma")`, wantMatches: 1},
-		{name: "NotEq", query: `(identifier) @name (#not-eq? @name "other")`, wantMatches: 1, wantCaptureText: "main"},
-		{name: "NotEqNoMatch", query: `(identifier) @name (#not-eq? @name "main")`, wantMatches: 0},
-		{name: "AnyOf", query: `(identifier) @name (#any-of? @name "root" "main" "entry")`, wantMatches: 1, wantCaptureText: "main"},
-		{name: "AnyOfNoMatch", query: `(identifier) @name (#any-of? @name "root" "entry")`, wantMatches: 0},
-		{name: "NotMatch", query: `(identifier) @name (#not-match? @name "^zz")`, wantMatches: 1},
-		{name: "NotAnyOf", query: `(identifier) @name (#not-any-of? @name "root" "entry")`, wantMatches: 1},
-		{name: "LuaMatch", query: `(identifier) @name (#lua-match? @name "^[%l]+$")`, wantMatches: 1},
-		{name: "NotLuaMatch", query: `(identifier) @name (#not-lua-match? @name "^%d")`, wantMatches: 1},
-		{name: "NotLuaMatchNoMatch", query: `(identifier) @name (#not-lua-match? @name "^[%l]+$")`, wantMatches: 0},
-		{name: "Contains", query: `(identifier) @name (#contains? @name "ai")`, wantMatches: 1},
-		{name: "ContainsTakesPlainText", query: `(identifier) @name (#contains? @name "m.in")`, wantMatches: 0},
-		{name: "NotContains", query: `(identifier) @name (#not-contains? @name "m.in")`, wantMatches: 1},
-		{name: "NotContainsNoMatch", query: `(identifier) @name (#not-contains? @name "ai")`, wantMatches: 0},
-		{name: "HasAncestor", query: `(identifier) @name (#has-ancestor? @name function_declaration)`, wantMatches: 1},
-		{name: "HasAncestorViaSupertype", supertypes: true, query: `(identifier) @name (#has-ancestor? @name declaration)`, wantMatches: 1},
-		{name: "NotHasAncestor", query: `(identifier) @name (#not-has-ancestor? @name function_declaration)`, wantMatches: 0},
-		{name: "HasParent", query: `(identifier) @name (#has-parent? @name function_declaration)`, wantMatches: 1},
-		{name: "HasParentDoesNotMatchAncestor", query: `(identifier) @name (#has-parent? @name program)`, wantMatches: 0},
-		{name: "NotHasParent", query: `(identifier) @name (#not-has-parent? @name parameter_list)`, wantMatches: 1},
+		{name: "Eq", query: `((identifier) @name (#eq? @name "main"))`, wantMatches: 1, wantCaptureText: "main"},
+		{name: "EqNoMatch", query: `((identifier) @name (#eq? @name "other"))`, wantMatches: 0},
+		{name: "Match", query: `((identifier) @name (#match? @name "^ma"))`, wantMatches: 1},
+		{name: "NotEq", query: `((identifier) @name (#not-eq? @name "other"))`, wantMatches: 1, wantCaptureText: "main"},
+		{name: "NotEqNoMatch", query: `((identifier) @name (#not-eq? @name "main"))`, wantMatches: 0},
+		{name: "AnyOf", query: `((identifier) @name (#any-of? @name "root" "main" "entry"))`, wantMatches: 1, wantCaptureText: "main"},
+		{name: "AnyOfNoMatch", query: `((identifier) @name (#any-of? @name "root" "entry"))`, wantMatches: 0},
+		{name: "NotMatch", query: `((identifier) @name (#not-match? @name "^zz"))`, wantMatches: 1},
+		{name: "NotAnyOf", query: `((identifier) @name (#not-any-of? @name "root" "entry"))`, wantMatches: 1},
+		{name: "LuaMatch", query: `((identifier) @name (#lua-match? @name "^[%l]+$"))`, wantMatches: 1},
+		{name: "NotLuaMatch", query: `((identifier) @name (#not-lua-match? @name "^%d"))`, wantMatches: 1},
+		{name: "NotLuaMatchNoMatch", query: `((identifier) @name (#not-lua-match? @name "^[%l]+$"))`, wantMatches: 0},
+		{name: "Contains", query: `((identifier) @name (#contains? @name "ai"))`, wantMatches: 1},
+		{name: "ContainsTakesPlainText", query: `((identifier) @name (#contains? @name "m.in"))`, wantMatches: 0},
+		{name: "NotContains", query: `((identifier) @name (#not-contains? @name "m.in"))`, wantMatches: 1},
+		{name: "NotContainsNoMatch", query: `((identifier) @name (#not-contains? @name "ai"))`, wantMatches: 0},
+		{name: "HasAncestor", query: `((identifier) @name (#has-ancestor? @name function_declaration))`, wantMatches: 1},
+		{name: "HasAncestorViaSupertype", supertypes: true, query: `((identifier) @name (#has-ancestor? @name declaration))`, wantMatches: 1},
+		{name: "NotHasAncestor", query: `((identifier) @name (#not-has-ancestor? @name function_declaration))`, wantMatches: 0},
+		{name: "HasParent", query: `((identifier) @name (#has-parent? @name function_declaration))`, wantMatches: 1},
+		{name: "HasParentDoesNotMatchAncestor", query: `((identifier) @name (#has-parent? @name program))`, wantMatches: 0},
+		{name: "NotHasParent", query: `((identifier) @name (#not-has-parent? @name parameter_list))`, wantMatches: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1624,7 +1095,7 @@ func TestMatchPredicateIsAndIsNot(t *testing.T) {
 	lang := queryTestLanguage()
 	tree := buildSimpleTree(lang)
 
-	q1, err := NewQuery(`(identifier) @variable.parameter (#is? @variable.parameter parameter)`, lang)
+	q1, err := NewQuery(`((identifier) @variable.parameter (#is? @variable.parameter parameter))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -1632,7 +1103,7 @@ func TestMatchPredicateIsAndIsNot(t *testing.T) {
 		t.Fatalf("matches (#is?): got %d, want 1", got)
 	}
 
-	q2, err := NewQuery(`(identifier) @variable.parameter (#is-not? local)`, lang)
+	q2, err := NewQuery(`((identifier) @variable.parameter (#is-not? local))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -2044,30 +1515,6 @@ func TestMatchNamedWildcardSkipsAnonymousNodes(t *testing.T) {
 	}
 }
 
-func TestParseBareWildcardChildRemainsUnnamed(t *testing.T) {
-	lang := queryTestLanguage()
-
-	q, err := NewQuery(`(function_declaration _ @child)`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-
-	if got := len(q.patterns); got != 1 {
-		t.Fatalf("patterns: got %d, want 1", got)
-	}
-	steps := q.patterns[0].steps
-	if got := len(steps); got != 2 {
-		t.Fatalf("steps: got %d, want 2", got)
-	}
-	child := steps[1]
-	if child.symbol != 0 {
-		t.Fatalf("child symbol: got %d, want 0", child.symbol)
-	}
-	if child.isNamed {
-		t.Fatalf("child isNamed: got true, want false for bare wildcard")
-	}
-}
-
 func TestMatchMultiplePatterns(t *testing.T) {
 	lang := queryTestLanguage()
 	tree := buildSimpleTree(lang)
@@ -2457,7 +1904,7 @@ func TestMatchQuantifierFailedBranchRollsBackCaptures(t *testing.T) {
 	lang := queryTestLanguage()
 	tree := buildProgramTreeWithIdentifiers(lang)
 
-	q, err := NewQuery(`(program (identifier @bad (number))? (number) @num)`, lang)
+	q, err := NewQuery(`(program (identifier (number))? @bad (number) @num)`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -2566,13 +2013,19 @@ func TestMatchStringDoesNotMatchNamed(t *testing.T) {
 	program := parent(Symbol(7), true, []*Node{trueNode}, []FieldID{0})
 	tree := NewTree(program, []byte("true"), lang)
 
-	q, err := NewQuery(`"true" @keyword`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
+	if _, err := NewQuery(`"true" @keyword`, lang); err == nil || err.Error() != `query: unknown node type "true"` {
+		t.Fatalf("NewQuery = %v; no keyword is called true", err)
 	}
-
-	matches := q.Execute(tree)
-	if len(matches) != 0 {
+	// Of a language with that keyword, the query runs on this tree and finds nothing.
+	withKeyword := NewLanguage(&LanguageFields{
+		SymbolNames:    []string{"end", "true"},
+		SymbolMetadata: []SymbolMetadata{{SymbolName: "end"}, {SymbolName: "true", Visible: true}},
+	})
+	q, err := NewQuery(`"true" @keyword`, withKeyword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matches := q.Execute(tree); len(matches) != 0 {
 		t.Fatalf("matches: got %d, want 0 (string match should not match named nodes)", len(matches))
 	}
 }
@@ -2643,7 +2096,7 @@ func TestExecuteNodePredicateUsesSource(t *testing.T) {
 	lang := queryTestLanguage()
 	tree := buildSimpleTree(lang)
 
-	q, err := NewQuery(`(identifier) @name (#eq? @name "main")`, lang)
+	q, err := NewQuery(`((identifier) @name (#eq? @name "main"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -3085,18 +2538,6 @@ func TestMatchPatternWithNoCaptureStillMatches(t *testing.T) {
 	}
 }
 
-func TestParseEscapedString(t *testing.T) {
-	lang := queryTestLanguage()
-	// Test that escaped quotes in strings work.
-	q, err := NewQuery(`"func" @kw`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.patterns[0].steps[0].textMatch != "func" {
-		t.Errorf("textMatch: got %q, want %q", q.patterns[0].steps[0].textMatch, "func")
-	}
-}
-
 func TestMatchEmptyQuery(t *testing.T) {
 	lang := queryTestLanguage()
 	q, err := NewQuery(`; just a comment`, lang)
@@ -3196,7 +2637,7 @@ func buildRepeatedFieldTree(lang *Language) *Tree {
 
 func TestParsePredicateAnyEq(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#any-eq? @name "main")`, lang)
+	q, err := NewQuery(`((identifier) @name (#any-eq? @name "main"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -3235,7 +2676,7 @@ func TestParsePredicateAnyEqCapture(t *testing.T) {
 
 func TestParsePredicateAnyNotEq(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#any-not-eq? @name "main")`, lang)
+	q, err := NewQuery(`((identifier) @name (#any-not-eq? @name "main"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -3247,7 +2688,7 @@ func TestParsePredicateAnyNotEq(t *testing.T) {
 
 func TestParsePredicateAnyMatch(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#any-match? @name "^ma")`, lang)
+	q, err := NewQuery(`((identifier) @name (#any-match? @name "^ma"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -3262,7 +2703,7 @@ func TestParsePredicateAnyMatch(t *testing.T) {
 
 func TestParsePredicateAnyNotMatch(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#any-not-match? @name "^z")`, lang)
+	q, err := NewQuery(`((identifier) @name (#any-not-match? @name "^z"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -3562,12 +3003,12 @@ func TestSelectAdjacentParse(t *testing.T) {
 func TestSelectAdjacentParseErrors(t *testing.T) {
 	lang := queryTestLanguage()
 	// First argument must be a capture
-	_, err := NewQuery(`(identifier) @x (#select-adjacent! "foo" @y)`, lang)
+	_, err := NewQuery(`((identifier) @x (#select-adjacent! "foo" @y))`, lang)
 	if err == nil {
 		t.Fatal("expected error for non-capture first argument")
 	}
 	// Second argument must be a capture
-	_, err = NewQuery(`(identifier) @x (#select-adjacent! @x "bar")`, lang)
+	_, err = NewQuery(`((identifier) @x (#select-adjacent! @x "bar"))`, lang)
 	if err == nil {
 		t.Fatal("expected error for non-capture second argument")
 	}
@@ -3740,7 +3181,7 @@ func TestSelectAdjacentMultipleAnchors(t *testing.T) {
 
 func TestStripParse(t *testing.T) {
 	lang := queryTestLanguage()
-	q, err := NewQuery(`(identifier) @name (#strip! @name "^_+")`, lang)
+	q, err := NewQuery(`((identifier) @name (#strip! @name "^_+"))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
@@ -3768,24 +3209,29 @@ func TestStripParse(t *testing.T) {
 func TestStripParseErrors(t *testing.T) {
 	lang := queryTestLanguage()
 	// First argument must be a capture
-	_, err := NewQuery(`(identifier) @x (#strip! "foo" "bar")`, lang)
+	_, err := NewQuery(`((identifier) @x (#strip! "foo" "bar"))`, lang)
 	if err == nil {
 		t.Fatal("expected error for non-capture first argument")
 	}
 	// Second argument must be a string, not a capture
-	_, err = NewQuery(`(identifier) @x (#strip! @x @y)`, lang)
+	_, err = NewQuery(`((identifier) @x (#strip! @x @y))`, lang)
 	if err == nil {
 		t.Fatal("expected error for capture second argument")
 	}
 	// Invalid regex
-	_, err = NewQuery(`(identifier) @x (#strip! @x "[invalid")`, lang)
+	_, err = NewQuery(`((identifier) @x (#strip! @x "[invalid"))`, lang)
 	if err == nil {
 		t.Fatal("expected error for invalid regex")
 	}
 }
 
 // overrideText returns the text that #strip! gave a capture, or "".
-func overrideText(c QueryCapture) string { return publicQueryReader{}.CaptureTextOverride(c) }
+func overrideText(c QueryCapture) string {
+	if c.override == nil {
+		return ""
+	}
+	return c.override.text
+}
 
 func TestStripApply(t *testing.T) {
 	source := []byte("__hello__world")
@@ -3893,7 +3339,7 @@ func TestQueryCaptureText(t *testing.T) {
 	}
 
 	// With a text override, Text() returns the override.
-	publicQueryReader{}.SetCaptureTextOverride(&c, "stripped")
+	c.setText("stripped")
 	if got := c.Text(source); got != "stripped" {
 		t.Errorf("Text() with override: got %q, want %q", got, "stripped")
 	}
@@ -3953,101 +3399,12 @@ func TestSelectAdjacentDoesNotFilterMatch(t *testing.T) {
 // Multi-sibling grouping pattern tests
 // --------------------------------------------------------------------------
 
-func TestGroupingSingleElementUnchanged(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`((identifier) @name)`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	steps := q.patterns[0].steps
-	// Single-element group should NOT insert wildcard root.
-	if len(steps) != 1 {
-		t.Fatalf("steps: got %d, want 1 (no wildcard root for single element)", len(steps))
-	}
-	if steps[0].symbol != Symbol(1) {
-		t.Fatalf("symbol: got %d, want 1 (identifier)", steps[0].symbol)
-	}
-	if steps[0].depth != 0 {
-		t.Fatalf("depth: got %d, want 0", steps[0].depth)
-	}
-}
-
-func TestGroupingMultiSiblingInsertsWildcard(t *testing.T) {
-	lang := queryTestLanguage()
-	// Two siblings in a group — should insert wildcard root.
-	q, err := NewQuery(`((identifier) (number))`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 3 {
-		t.Fatalf("steps: got %d, want 3 (wildcard + identifier + number)", len(steps))
-	}
-	// Step 0: wildcard root at depth 0.
-	if steps[0].symbol != 0 || steps[0].isNamed {
-		t.Fatalf("step 0: got symbol=%d isNamed=%v, want wildcard (0, false)", steps[0].symbol, steps[0].isNamed)
-	}
-	if steps[0].depth != 0 {
-		t.Fatalf("step 0 depth: got %d, want 0", steps[0].depth)
-	}
-	// Step 1: identifier at depth 1.
-	if steps[1].symbol != Symbol(1) {
-		t.Fatalf("step 1 symbol: got %d, want 1 (identifier)", steps[1].symbol)
-	}
-	if steps[1].depth != 1 {
-		t.Fatalf("step 1 depth: got %d, want 1", steps[1].depth)
-	}
-	// Step 2: number at depth 1.
-	if steps[2].symbol != Symbol(2) {
-		t.Fatalf("step 2 symbol: got %d, want 2 (number)", steps[2].symbol)
-	}
-	if steps[2].depth != 1 {
-		t.Fatalf("step 2 depth: got %d, want 1", steps[2].depth)
-	}
-}
-
-func TestGroupingMultiSiblingWithCaptures(t *testing.T) {
-	lang := queryTestLanguage()
-	q, err := NewQuery(`((identifier) @id (number) @num)`, lang)
-	if err != nil {
-		t.Fatalf("parse error: %v", err)
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 3 {
-		t.Fatalf("steps: got %d, want 3", len(steps))
-	}
-	// Verify wildcard root.
-	if steps[0].symbol != 0 {
-		t.Fatalf("step 0 symbol: got %d, want 0 (wildcard)", steps[0].symbol)
-	}
-	// Verify captures.
-	requireStepHasCapture(t, steps[1])
-	requireStepHasCapture(t, steps[2])
-}
-
 func TestGroupingMultiSiblingOuterCaptureDoesNotEmitSyntheticRoot(t *testing.T) {
 	lang := queryTestLanguage()
 	tree := buildSimpleTree(lang)
 	q, err := NewQuery(`(((identifier) @id) . (parameter_list)) @pair`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
-	}
-
-	steps := q.patterns[0].steps
-	if len(steps) != 3 {
-		t.Fatalf("steps: got %d, want 3", len(steps))
-	}
-	if !steps[0].synthetic {
-		t.Fatal("expected grouped sibling pattern to use a synthetic root step")
-	}
-	if len(steps[0].captureIDs) != 0 {
-		t.Fatalf("synthetic root captureIDs: got %d, want 0", len(steps[0].captureIDs))
 	}
 
 	matches := q.Execute(tree)
@@ -4074,20 +3431,6 @@ func TestGroupingMultiSiblingNestedUnderParentMatchesSiblings(t *testing.T) {
 		t.Fatalf("parse error: %v", err)
 	}
 
-	steps := q.patterns[0].steps
-	if len(steps) != 4 {
-		t.Fatalf("steps: got %d, want 4", len(steps))
-	}
-	if steps[2].synthetic {
-		t.Fatal("nested grouped siblings should be inlined under their parent")
-	}
-	if steps[2].depth != 1 || steps[3].depth != 1 {
-		t.Fatalf("grouped sibling depths: got %d/%d, want 1/1", steps[2].depth, steps[3].depth)
-	}
-	if !steps[3].anchorBefore {
-		t.Fatal("expected internal group anchor before second sibling")
-	}
-
 	matches := q.Execute(tree)
 	if len(matches) != 1 {
 		t.Fatalf("matches: got %d, want 1", len(matches))
@@ -4105,42 +3448,50 @@ func TestGroupingMultiSiblingNestedUnderParentMatchesSiblings(t *testing.T) {
 func TestGroupingTripleParens(t *testing.T) {
 	lang := queryTestLanguage()
 	// Triple parens like git_rebase uses: (((a) @cap (b) @cap2) (#set! ...))
-	q, err := NewQuery(`(((identifier) @id (number) @num) (#set! "priority" 100))`, lang)
+	q, err := NewQuery(`(((identifier) @id (block) @body) (#set! "priority" 100))`, lang)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
 	}
-	if q.PatternCount() != 1 {
-		t.Fatalf("PatternCount: got %d, want 1", q.PatternCount())
+	if q.PatternCount() != 1 || len(q.patterns[0].predicates) != 1 {
+		t.Fatalf("got %d patterns, want 1 with one predicate", q.PatternCount())
 	}
-	steps := q.patterns[0].steps
-	if len(steps) != 3 {
-		t.Fatalf("steps: got %d, want 3", len(steps))
-	}
-	// Wildcard root at depth 0.
-	if steps[0].symbol != 0 {
-		t.Fatalf("step 0 symbol: got %d, want 0 (wildcard)", steps[0].symbol)
-	}
-	if steps[0].depth != 0 {
-		t.Fatalf("step 0 depth: got %d, want 0", steps[0].depth)
-	}
-	// Captures present.
-	requireStepHasCapture(t, steps[1])
-	requireStepHasCapture(t, steps[2])
-	// Predicate present.
-	if len(q.patterns[0].predicates) != 1 {
-		t.Fatalf("predicates: got %d, want 1", len(q.patterns[0].predicates))
+	if got, want := capturesOf(q, buildSimpleTree(lang)), "id:main body:42"; got != want {
+		t.Fatalf("captures: got %s, want %s", got, want)
 	}
 }
 
+// A program that compiles queries and parses nothing does not pay for the parse tables.
+func TestQueryLoadsParseTablesOnlyForItsAnalysis(t *testing.T) {
+	lang := jsonTestLanguage(t)
+	q, err := NewQuery(`(pair key: (string) @key value: (_) @value)`, lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lang.ccoreTables != nil {
+		t.Error("NewQuery built the parse tables")
+	}
+	if !q.IsPatternRooted(0) || q.IsPatternGuaranteedAtStep(0) {
+		t.Error("the pattern is not rooted, or is certain to match any pair")
+	}
+	if lang.ccoreTables == nil {
+		t.Error("IsPatternGuaranteedAtStep did not read the parse tables")
+	}
+}
+
+// A pattern with a quantified root can match several siblings. It is non-local if the grammar
+// repeats such siblings.
 func TestQuantifiedRootMetadata(t *testing.T) {
-	lang := queryTestLanguage()
-	for _, source := range []string{"(identifier)+ @id", "(identifier)* @id", "(identifier)? @id"} {
+	lang := jsonTestLanguage(t)
+	for source, nonLocal := range map[string]bool{
+		"(number)+ @n": true, "(number)* @n": true, "(number)? @n": false,
+		"((number) (string))": true, "((string) (pair))": false,
+	} {
 		q, err := NewQuery(source, lang)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if q.IsPatternRooted(0) || !q.IsPatternNonLocal(0) {
-			t.Fatalf("quantified root %q reported local", source)
+		if q.IsPatternRooted(0) || q.IsPatternNonLocal(0) != nonLocal {
+			t.Errorf("%s: rooted %v, non-local %v; want false, %v", source, q.IsPatternRooted(0), q.IsPatternNonLocal(0), nonLocal)
 		}
 	}
 }
@@ -4519,43 +3870,17 @@ func TestQuoteLedGroupInsideOuterPatternVue(t *testing.T) {
 	requireAlternationResults(t, got, []string{"p0[v=key@2]"})
 }
 
-func TestQuoteLedGroupCompiledShape(t *testing.T) {
-	lang := alternationResultsLanguage()
-	q, err := NewQuery(`(":" . (directive_value) @v)`, lang)
-	if err != nil {
-		t.Fatal(err)
-	}
-	steps := q.patterns[0].steps
-	if len(steps) != 3 {
-		t.Fatalf("steps: got %d, want 3 (group root, colon, value)", len(steps))
-	}
-	if !steps[0].synthetic || steps[0].depth != 0 {
-		t.Errorf("step 0: got synthetic=%v depth=%d, want the synthetic group root at depth 0", steps[0].synthetic, steps[0].depth)
-	}
-	if steps[1].textMatch != ":" || steps[1].depth != 1 {
-		t.Errorf("step 1: got %q at depth %d, want the colon at depth 1", steps[1].textMatch, steps[1].depth)
-	}
-	if steps[2].depth != 1 || !steps[2].anchorBefore {
-		t.Errorf("step 2: got depth %d anchorBefore=%v, want a sibling of the colon with an anchor before it", steps[2].depth, steps[2].anchorBefore)
-	}
-}
-
 // A string with nothing after it, a capture or a predicate stays one literal.
 func TestQuoteLedSingleLiteralStaysOneNode(t *testing.T) {
-	lang := alternationResultsLanguage()
-	for _, pattern := range []string{`(":")`, `(":" @c)`, `(":" @c (#eq? @c ":"))`} {
-		q, err := NewQuery(pattern, lang)
-		if err != nil {
-			t.Fatalf("NewQuery(%q): %v", pattern, err)
-		}
-		steps := q.patterns[0].steps
-		if len(steps) != 1 || steps[0].synthetic || steps[0].textMatch != ":" || steps[0].depth != 0 {
-			t.Errorf("%s: got %+v, want one literal step at depth 0", pattern, steps)
-		}
-	}
 	tree := arTree(arElement, arLeaf(arColon, ":"), arLeaf(arDirectiveValue, "key"))
-	got := alternationResults(t, `(":" @c (#eq? @c ":"))`, tree)
-	requireAlternationResults(t, got, []string{"p0[c=:@0]"})
+	for pattern, want := range map[string]string{
+		`(":")`:                       "p0[]",
+		`(":" @c)`:                    "p0[c=:@0]",
+		`(":" @c (#eq? @c ":"))`:      "p0[c=:@0]",
+		`((":" @c) (#not-eq? @c ""))`: "p0[c=:@0]",
+	} {
+		requireAlternationResults(t, alternationResults(t, pattern, tree), []string{want})
+	}
 }
 
 // A structured arm spends the caller's work budget, not a fresh default one.
@@ -4925,53 +4250,20 @@ func TestQueryPerStepLimitsMatchC(t *testing.T) {
 	}
 }
 
-func TestQueryFieldFallbackExecutionAndOptionalArmPredicate(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		LanguageName: "test_field_fallback_exec",
-		SymbolNames: []string{
-			"", "option", "identifier", "string", "block", "call_expression",
-		},
-		SymbolMetadata: []SymbolMetadata{
-			{SymbolName: "", Visible: false, Named: false},
-			{SymbolName: "option", Visible: true, Named: true},
-			{SymbolName: "identifier", Visible: true, Named: true},
-			{SymbolName: "string", Visible: true, Named: true},
-			{SymbolName: "block", Visible: true, Named: true},
-			{SymbolName: "call_expression", Visible: true, Named: true},
-		},
-		FieldNames: []string{"", "option_key"},
-		FieldCount: 1,
-	})
-
-	src := []byte("alpha")
-	id := leaf(2, true, 0, 5)
-	opt := parent(1, true, []*Node{id}, []FieldID{1})
-	qField, err := NewQuery(`(option key: (identifier) @k)`, lang)
+func TestQueryOptionalArmPredicate(t *testing.T) {
+	lang := queryTestLanguage()
+	// The predicate passes if the optional child is absent.
+	q, err := NewQuery(`[(block (identifier) @a ((string) @b (#eq? @b "hi"))?) (call_expression) @a]`, lang)
 	if err != nil {
-		t.Fatalf("NewQuery field fallback: %v", err)
+		t.Fatal(err)
 	}
-	ms := qField.Execute(NewTree(opt, src, lang))
-	if len(ms) != 1 || len(ms[0].Captures) != 1 || ms[0].Captures[0].Node.Text(src) != "alpha" {
-		t.Fatalf("field fallback matches = %+v, want alpha", ms)
-	}
-
-	// Optional child predicate inside alternation arm allows missing capture when child is absent.
-	qOpt, err := NewQuery(`[(block (identifier) @a ((string) @b (#eq? @b "hi"))?) (call_expression) @a]`, lang)
-	if err != nil {
-		t.Fatalf("NewQuery optional arm pred: %v", err)
-	}
-	srcNoStr := []byte("x")
-	blkNoStr := parent(4, true, []*Node{leaf(2, true, 0, 1)}, []FieldID{0})
-	msNoStr := qOpt.Execute(NewTree(blkNoStr, srcNoStr, lang))
-	if len(msNoStr) != 1 || len(msNoStr[0].Captures) != 1 || msNoStr[0].Captures[0].Node.Text(srcNoStr) != "x" {
-		t.Fatalf("optional absent matches = %+v, want [a=x]", msNoStr)
-	}
-
-	srcWithStr := []byte("x hi")
-	blkWithStr := parent(4, true, []*Node{leaf(2, true, 0, 1), leaf(3, true, 2, 4)}, []FieldID{0, 0})
-	msWithStr := qOpt.Execute(NewTree(blkWithStr, srcWithStr, lang))
-	if len(msWithStr) != 1 || len(msWithStr[0].Captures) != 2 || msWithStr[0].Captures[1].Node.Text(srcWithStr) != "hi" {
-		t.Fatalf("optional present matches = %+v, want [a=x b=hi]", msWithStr)
+	src := []byte("x hi")
+	without := parent(14, true, []*Node{leaf(1, true, 0, 1)}, []FieldID{0})
+	with := parent(14, true, []*Node{leaf(1, true, 0, 1), leaf(15, true, 2, 4)}, []FieldID{0, 0})
+	for root, want := range map[*Node]string{without: "a:x", with: "a:x b:hi"} {
+		if got := capturesOf(q, NewTree(root, src, lang)); got != want {
+			t.Errorf("captures = %s, want %s", got, want)
+		}
 	}
 }
 
@@ -5003,20 +4295,10 @@ func TestQuerySubnodeSupertypeAndClonedLanguageAndNestedGroupCapture(t *testing.
 		t.Fatalf("cloned lang matches = %+v, want fn", clonedMatches)
 	}
 
-	// Nested grouped child with outer capture attaches outer capture to group's first step
-	// without shifting public step indices (StepIsDefinite(0, 1) stays true).
+	// The capture after a group names the first node of the group.
 	qGrp, err := NewQuery(`(function_declaration ((identifier) @id (parameter_list) @params) @grp)`, lang)
 	if err != nil {
 		t.Fatalf("NewQuery nested group capture: %v", err)
-	}
-	if len(qGrp.patterns[0].steps) != 3 {
-		t.Fatalf("nested group step count = %d, want 3 (inlined)", len(qGrp.patterns[0].steps))
-	}
-	if !qGrp.StepIsDefinite(0, 1) {
-		t.Fatal("StepIsDefinite(0, 1) = false, want true (identifier step must not shift behind synthetic wildcard)")
-	}
-	if !qGrp.IsPatternGuaranteedAtStep(0, 1) {
-		t.Fatal("IsPatternGuaranteedAtStep(0, 1) = false, want true")
 	}
 	grpMatches := qGrp.Execute(tree)
 	if len(grpMatches) != 1 {
@@ -5218,6 +4500,37 @@ func TestQueryDefaultWorkBudgetAndLimitProbePreservesExhaustion(t *testing.T) {
 	}
 }
 
+// A query runs on a tree of another language by name: what that language does not know matches
+// nothing, and all else, also a disabled pattern, is as in the language of the query.
+func TestQueryOnTreeOfAnotherLanguage(t *testing.T) {
+	language := func(names ...string) *Language {
+		fields := &LanguageFields{SymbolNames: names, SymbolMetadata: make([]SymbolMetadata, len(names))}
+		for i, name := range names[1:] {
+			fields.SymbolMetadata[i+1] = SymbolMetadata{SymbolName: name, Visible: true, Named: true}
+		}
+		return NewLanguage(fields)
+	}
+	q, err := NewQuery(`(number) @n [[(number) (identifier)] (program)] @x (identifier) @id`, language("", "identifier", "number", "program"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := []byte("a")
+	tree := NewTree(parent(1, true, []*Node{leaf(2, true, 0, 1)}, []FieldID{0}), src, language("", "program", "identifier"))
+	check := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, m := range q.Execute(tree) {
+			got = append(got, fmt.Sprintf("%d %s:%s", m.PatternIndex, m.Captures[0].CaptureName, m.Captures[0].Node.Type(tree.Language())))
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("matches = %q, want %q", got, want)
+		}
+	}
+	check("1 x:program", "1 x:identifier", "2 id:identifier")
+	q.DisablePattern(2)
+	check("1 x:program", "1 x:identifier")
+}
+
 func TestQueryNineSupertypesAndMismatchedLanguageNamedness(t *testing.T) {
 	// 1. Subnode Exec with >=9 active supertype bits must not truncate the 9th/10th bit.
 	superLang := NewLanguage(&LanguageFields{
@@ -5311,10 +4624,9 @@ func TestQueryNineSupertypesAndMismatchedLanguageNamedness(t *testing.T) {
 		t.Fatalf("anonymous synthetic node carrying named symbol ID matched (identifier): %+v", msBad)
 	}
 
-	// Unknown anonymous literals lower to SymNeverMatch and must NEVER match
-	// a contradictory-namedness node (sentinel must not equal sentinel).
-	for _, pat := range []string{`"nonexistent_literal" @x`, `(program "nonexistent_literal" @x)`} {
-		qUnk, err := NewQuery(pat, langA)
+	// langA has no "+". Its step must not match a node of contradictory namedness either.
+	for _, pat := range []string{`"+" @x`, `(program "+" @x)`} {
+		qUnk, err := NewQuery(pat, langB)
 		if err != nil {
 			t.Fatalf("NewQuery(%q): %v", pat, err)
 		}

@@ -44,7 +44,7 @@ For structural moves:
 | Parser core | `internal/ccore/`, `internal/ccore/bind/`, `internal/ccore/certified/` | Pure-stdlib GLR parser core, subtree slab store, DFA lexer walk, recovery, included ranges, incremental reuse, and blob certificates (source records in `testdata/ccore_certificates.json`; the generated map in `internal/ccore/certified/gen.go` is written by `go run ./cmd/ccorecert`) |
 | Scanner leaf | `internal/scanner/` | Pure-stdlib `Lexer` and `Symbol` types shared across root, `internal/engine`, `internal/ccore/bind`, and external scanners without `go:linkname` |
 | Engine coordinator | `internal/engine/` | `Parser`, `ParserPool`, `Tree`, `Node`, `TreeCursor`, `Language`, Grammar Format v1 / GTSV3 blob encode/decode/validation (`language_blob_v3.go`), `Highlighter`, `Tagger`, `Outliner`, `InjectionParser`, `Rewriter`, UTF-16 support, and `internal/ccore` bindings |
-| Query engine | `internal/query/` | Unified S-expression pattern compiler and flat-bytecode cursor over `ccore.NodeReader` |
+| Query engine | `internal/query/` | Query compiler, a port of C's `ts_query_new`, and the query cursor over `ccore.NodeReader` |
 | Diagnostics | `internal/diag/` | Internal ambiguity profiling and parser diagnostics (importable by `cgo_harness`, excluded from the public root API) |
 | Grammar loading & lex helpers | `internal/lexrun/`, `internal/lexexact/`, `internal/tablebuild/`, `internal/scanmode/` | Built-in lexer end-state framing (`GTSLEX\x01\x00`), a reader of the lexer in a generated `parser.c` (used by tests), `grammargen` table builder, and scanner registry |
 
@@ -65,7 +65,7 @@ The root `gotreesitter` package holds 12 Go files:
 | `load_language.go` | `cmd/facadegen` | `LoadLanguage` (decodes GTSV3 structured blobs and legacy gob blobs), `EncodeLanguageBlob*`, `BlobRuntimeVersion`, `MaxDecompressedBlobSize`, `ErrDecompressedBlobTooLarge`, `LanguageBlobInfo`, version-header/envelope/trailer helpers |
 | `parser_api.go` | `cmd/facadegen` | `Parser`, `ParserPool`, parser configuration setters/getters (`SetLogger`, `SetProgressCallback`, `SetIncludedRanges`, `SetMemoryBudgetBytes`, `SetTimeoutMicros`, `SetParseWorkLimits`, `SetCancellationFlag`), `ParseRuntime`, `IncrementalParseProfile`, `ParseWorkLimits`, `ParseStopReason`, `ParseState`, `ParseResult`, and parse options |
 | `parser_config.go` | `cmd/facadegen` | `GOT_PARSE_MEMORY_BUDGET_MB` and `GOT_PARSE_MEMORY_HARD_CEILING_MB` environment-provider registration and Go markdown-fence highlight wrapper registration for `internal/engine` |
-| `query.go` | `cmd/facadegen` | `Query`, `QueryCursor`, `QueryMatch`, `QueryCapture`, `Pattern`, `QueryStep`, `QueryPredicate`, `LookaheadIterator`, and query validation helpers |
+| `query.go` | `cmd/facadegen` | `Query`, `QueryCursor`, `QueryMatch`, `QueryCapture`, `QueryPredicate`, `QueryOption`, and `LookaheadIterator` |
 | `tree.go` | `cmd/facadegen` | `Tree`, `Node`, `BoundTree`, `TreeCursor`, `InputEdit`, `InputEncoding`, `UTF16Edit`, `UTF16Range`, `UTF16ByteOrder`, UTF-16 helpers, `Walk`, `DiffChangedRanges`, and `Rewriter` |
 | `parser_test.go`, `race_disabled_test.go`, `race_enabled_test.go` | Handwritten | Root facade contract tests and `race` build-tag detection |
 
@@ -85,7 +85,7 @@ go run ./cmd/facadegen -check  # verify; also the default
 | `internal/ccore/` | Pure-stdlib GLR parser core, with `bind/` for runtime hooks and `certified/` for generated blob certificates |
 | `internal/engine/` | Language-agnostic runtime implementation and white-box engine tests |
 | `internal/scanner/` | Pure-stdlib `Lexer` / `Symbol` leaf package behind the root `ExternalLexer` |
-| `internal/query/` | Unified flat-bytecode query compiler and cursor |
+| `internal/query/` | Query compiler, a port of C's `ts_query_new`, and the query cursor |
 | `internal/diag/` | Internal ambiguity profiling and parser diagnostic helpers |
 | `internal/d8replay/` | Shared D8 error-tree split replay driver used by invariant tests and pinned-C harness |
 | `internal/benchfixtures/` | Deterministic benchmark corpora, counter ledger (`counter_ledger.json`), and W5 work-exemption gate |

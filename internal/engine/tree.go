@@ -320,23 +320,10 @@ const (
 	materializeForEdit
 )
 
-type stackEntry struct {
-	node *Node
-}
-
-func stackEntryNode(entry stackEntry) *Node   { return entry.node }
 func nodeChildCountNoMaterialize(n *Node) int { return n.ChildCount() }
 
 func nodeChildAtForReason(n *Node, i int, _ materializeReason) *Node {
 	return n.Child(i)
-}
-
-func nodeChildEntryAtNoMaterialize(n *Node, i int) (stackEntry, bool) {
-	child := n.Child(i)
-	if child == nil {
-		return stackEntry{}, false
-	}
-	return stackEntry{node: child}, true
 }
 
 func nodeFieldIDAt(n *Node, i int) FieldID {

@@ -90,12 +90,13 @@ lazily per tree. Hot read-only consumers (`Tagger.TagTree` and
 `Outliner.OutlineTree`) traverse parsed core trees directly through
 `ccore.NodeReader` without allocating public `*Node` headers.
 
-**Query engine (`internal/engine` and `internal/query`)** — `internal/engine`
-parses S-expression queries, checks predicates, and lowers each pattern to
-`internal/query` (`query.BuildFromAST`), whose flat-bytecode cursor runs
-directly on `ccore.NodeReader` (and on `*Node` views when needed).
-`internal/query` also holds a function-by-function port of C's query compiler
-that the parity tests compare with pinned C. Cursor construction allocates small state slices; traversal over
+**Query engine (`internal/query` and `internal/engine`)** — `internal/query`
+compiles S-expression queries. It is a function-by-function port of C's
+`ts_query_new`, and the parity tests compare the steps that it makes with pinned
+C. `internal/engine` reads the predicates of each pattern from those steps, as
+the language bindings of tree-sitter do, and checks them on each match. The
+cursor of `internal/query` runs directly on `ccore.NodeReader` (and on `*Node`
+views when needed). Cursor construction allocates small state slices; traversal over
 core trees avoids per-node `*Node` header interning. Supports structural
 quantifiers, alternations, fields, negated fields, supertypes, anchors, and
 standard predicates/directives (`#eq?`, `#match?`, `#any-of?`,

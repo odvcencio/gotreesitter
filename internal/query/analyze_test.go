@@ -183,3 +183,23 @@ func TestAnalysisSkipsCacheWhenUnneeded(t *testing.T) {
 		t.Errorf("parent-child pattern mismatch:\ngot  %v\nwant %v", got, want)
 	}
 }
+
+// Two symbols can have the same name, and an alias can stand for the second of them. A query
+// names the first, so the analysis has to know the alias by that one.
+func TestAnalysisOfAliasForSecondSymbolOfName(t *testing.T) {
+	lang := analysisTestLanguageWithTables()
+	document, alias := uint16(6), uint16(len(lang.SymbolNames)+1)
+	lang.SymbolNames = append(slices.Clone(lang.SymbolNames), "copy", "copy")
+	lang.SymbolMetadata = append(slices.Clone(lang.SymbolMetadata),
+		SymbolMetadata{Visible: true, Named: true}, SymbolMetadata{Visible: true, Named: true})
+	lang.NonTerminalAliasMap = make([][]uint16, len(lang.SymbolNames))
+	lang.NonTerminalAliasMap[document] = []uint16{document, alias}
+	for _, source := range []string{`(document (number) @n)`, `(copy (number) @n)`} {
+		if _, err := Compile(lang, source); err != nil {
+			t.Errorf("%s: %v", source, err)
+		}
+	}
+	if _, err := Compile(lang, `(copy (string) @s)`); err == nil {
+		t.Error("the analysis accepts a child that no production has")
+	}
+}

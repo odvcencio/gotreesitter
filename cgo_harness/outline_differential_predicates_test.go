@@ -89,7 +89,7 @@ func TestOutlineLuaMatchPredicateUsesSharedCompiler(t *testing.T) {
 	if !ok {
 		t.Fatal("thrift is not registered")
 	}
-	query := `((identifier) @type) (#lua-match? @type "^%u")`
+	query := `(((identifier) @type) (#lua-match? @type "^%u"))`
 	result := runOutlineDifferentialLanguageWithQuery(entry, query)
 	if result.status != outlineDiffEqual {
 		t.Fatalf("thrift Lua predicate differential status=%s detail=%s first_diff=%s", result.status, result.detail, result.firstDiff)
@@ -246,10 +246,9 @@ func outlineCMatchSatisfiesPredicates(q *sitter.Query, group outlineCPredicateGr
 // outlineCGeneralPredicateSatisfied evaluates one predicate the C binding
 // did not classify as a TextPredicate (Query.GeneralPredicates), matching
 // query_predicates.go's matchesPredicateWithReader case for the same
-// predicate kind. gotreesitter's own compiler (query_compile_predicates.go)
-// already rejects any query using a predicate name outside this set before
-// this differential ever reaches C-side comparison, so this switch is
-// exhaustive over what can arrive here.
+// predicate kind. NewQuery already rejects any query using a predicate name
+// outside this set before this differential ever reaches C-side comparison,
+// so this switch is exhaustive over what can arrive here.
 func outlineCGeneralPredicateSatisfied(gp sitter.QueryPredicate, m *sitter.QueryMatch, source []byte) (bool, error) {
 	switch gp.Operator {
 	case "has-ancestor?", "not-has-ancestor?", "has-parent?", "not-has-parent?":
@@ -259,12 +258,11 @@ func outlineCGeneralPredicateSatisfied(gp sitter.QueryPredicate, m *sitter.Query
 	case "is-exported?":
 		return outlineCIsExportedPredicateSatisfied(gp, m, source), nil
 	case "offset!", "select-adjacent!", "strip!":
-		// Directives, not filters: query_predicates.go's
-		// predicatesCanRejectMatch excludes exactly these (plus #set!/#is?/
-		// #is-not?, which the C binding classifies as property
-		// predicates/settings and never surfaces as a GeneralPredicate at
-		// all). #strip! rewrites captured TEXT after a match already
-		// survives filtering; see outlineCApplyStripDirectives.
+		// Directives, not filters (as are #set!/#is?/#is-not?, which the C
+		// binding classifies as property predicates/settings and never
+		// surfaces as a GeneralPredicate at all). #strip! rewrites captured
+		// TEXT after a match already survives filtering; see
+		// outlineCApplyStripDirectives.
 		// #select-adjacent! narrows the captures a match reports but never
 		// rejects the match itself; no resolved tags query uses it today,
 		// so it is intentionally not reproduced beyond "never reject."
@@ -296,15 +294,14 @@ func outlineCLuaMatchPredicateSatisfied(gp sitter.QueryPredicate, m *sitter.Quer
 		}
 		return rx.Match(source[start:end]), nil
 	}
-	return false, nil
+	return true, nil
 }
 
 // outlineCAncestorOrParentPredicateSatisfied ports
 // query_predicates.go's ancestorPredicateMatchesWithReader /
 // parentPredicateMatchesWithReader / captureNodePredicateMatchesWithReader:
-// the predicate FAILS outright if its capture never occurs in the match
-// (not merely "allowMissing" the way the text-equality predicates behave),
-// otherwise it succeeds once ANY occurrence's parent chain (has-ancestor?)
+// the predicate succeeds if its capture never occurs in the match, as the
+// text predicates do, or once ANY occurrence's parent chain (has-ancestor?)
 // or immediate parent (has-parent?) contains a listed type name, XORed with
 // negation for the not-* forms. Node-type matching here is a direct Kind()
 // string comparison; gotreesitter's supertype-aware match
@@ -341,7 +338,7 @@ func outlineCAncestorOrParentPredicateSatisfied(gp sitter.QueryPredicate, m *sit
 			break
 		}
 	}
-	return found && (matched != negated)
+	return !found || matched != negated
 }
 
 // outlineCCountPredicateSatisfied ports countPredicateMatchesWithReader:
@@ -383,9 +380,8 @@ func outlineCCountPredicateSatisfied(gp sitter.QueryPredicate, m *sitter.QueryMa
 }
 
 // outlineCIsExportedPredicateSatisfied ports query_predicates.go's
-// #is-exported? handling: fails if the capture is absent (no allowMissing),
-// otherwise true iff the FIRST capture's raw source text starts with an
-// upper-case rune (textIsExported).
+// #is-exported? handling: true if the capture is absent or the FIRST
+// capture's raw source text starts with an upper-case rune (textIsExported).
 func outlineCIsExportedPredicateSatisfied(gp sitter.QueryPredicate, m *sitter.QueryMatch, source []byte) bool {
 	if len(gp.Args) != 1 || gp.Args[0].CaptureId == nil {
 		return true
@@ -398,7 +394,7 @@ func outlineCIsExportedPredicateSatisfied(gp sitter.QueryPredicate, m *sitter.Qu
 		text := string(source[c.Node.StartByte():c.Node.EndByte()])
 		return outlineCTextIsExported(text)
 	}
-	return false
+	return true
 }
 
 func outlineCTextIsExported(text string) bool {
