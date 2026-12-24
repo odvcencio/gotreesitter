@@ -1444,7 +1444,7 @@ func ccoreViewsMadeNow() int64 { _, made, _ := CcoreTestViewCounters(); return m
 func ccoreConversionsNow() int64 {
 	_, _, conv := CcoreTestViewCounters()
 	// Only the reasons listed next to ccoreViewConversions in ccore_bind.go are
-	// whole-tree conversions. Root-only edits, shortcut reparses, sparse edits,
+	// whole-tree conversions. Root-only edits, local reparses, sparse edits,
 	// refreshed headers, and sparse stops are other counters in the same map.
 	var n int64
 	for _, k := range []string{"tree_edit_with_views", "node_edit", "adopt", "offset_root", "test", "other"} {
@@ -1747,7 +1747,7 @@ func ccoreSparseCountsNow() ccoreSparseCounts {
 	c := ccoreSparseCounts{made: made, sparse: m["sparse_edits"], rootly: m["root_only_edits"]}
 	for k, v := range m {
 		switch k {
-		case "sparse_edits", "sparse_refreshed", "root_only_edits", "shortcut_reparses":
+		case "sparse_edits", "sparse_refreshed", "root_only_edits", "local_reparses":
 		default:
 			c.convert += v
 		}

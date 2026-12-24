@@ -29,10 +29,6 @@ func catchLimit(f func()) (le *limitError) {
 	return nil
 }
 
-func zeroLeaf(p *Parser, sym Symbol) Handle {
-	return p.newLeaf(sym, Length{}, Length{}, 0, 0, false, false, false)
-}
-
 // A record that is refused by the record-index limit strands no child list: the
 // node reserves its record before it allocates the list it will own.
 func TestRefusedRecordStrandsNoChildList(t *testing.T) {

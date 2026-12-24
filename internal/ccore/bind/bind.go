@@ -34,9 +34,9 @@ type Adapter struct {
 	CheckTables func(lang any) (checked, differ int, err error)
 	// ViewsOn switches lazy public nodes and returns the previous setting.
 	ViewsOn func(bool) bool
-	// ShortcutOff sends every reparse through the whole text, as in C, and returns the
+	// WholeText sends every reparse through the whole text, as in C, and returns the
 	// previous setting. Test programs use it to compare counters with C.
-	ShortcutOff func(bool) bool
+	WholeText func(bool) bool
 	// Local reports whether a local reparse had a part in a public tree (ccore.Tree.Local).
 	Local func(tree any) bool
 	// ViewCounters reports trees and conversions since startup, and nodes made since the
@@ -105,14 +105,14 @@ func ViewsOn(on bool) bool {
 	return a.ViewsOn(on)
 }
 
-// ShortcutOff sends every reparse through the whole text, as in C, if off is true. It returns
-// the previous setting.
-func ShortcutOff(off bool) bool {
+// WholeText sends every reparse through the whole text, as in C, if on is true. Otherwise a
+// reparse can be local. It returns the previous setting.
+func WholeText(on bool) bool {
 	a, err := registered()
-	if err != nil || a.ShortcutOff == nil {
+	if err != nil || a.WholeText == nil {
 		return false
 	}
-	return a.ShortcutOff(off)
+	return a.WholeText(on)
 }
 
 // Local reports whether a local reparse had a part in a public tree. Its hidden nodes need

@@ -1300,17 +1300,6 @@ func (n *Node) supertypeMask() uint32 {
 	return n.core().Mask
 }
 
-func (n *Node) hasSupertype(lang *Language, supertype Symbol) bool {
-	bit := lang.supertypeBit(supertype)
-	return bit != 0 && n.supertypeMask()&bit != 0
-}
-
-func (n *Node) isNamed() bool   { return n.IsNamed() }
-func (n *Node) isExtra() bool   { return n.IsExtra() }
-func (n *Node) isMissing() bool { return n.IsMissing() }
-func (n *Node) hasError() bool  { return n.HasError() }
-func (n *Node) dirty() bool     { return n.HasChanges() }
-
 func (n *Node) setSyntheticFlag(flag nodeFlags, enabled bool) {
 	if n == nil {
 		return
@@ -1379,9 +1368,8 @@ type stackEntry struct {
 	node *Node
 }
 
-func stackEntryNode(entry stackEntry) *Node       { return entry.node }
-func stackEntryNodeIsNamed(entry stackEntry) bool { return entry.node.IsNamed() }
-func nodeChildCountNoMaterialize(n *Node) int     { return n.ChildCount() }
+func stackEntryNode(entry stackEntry) *Node   { return entry.node }
+func nodeChildCountNoMaterialize(n *Node) int { return n.ChildCount() }
 
 func nodeChildAtForReason(n *Node, i int, _ materializeReason) *Node {
 	return n.Child(i)
@@ -2223,13 +2211,6 @@ func pointLessThan(a, b Point) bool {
 		return a.Row < b.Row
 	}
 	return a.Column < b.Column
-}
-
-func pointLessOrEqual(a, b Point) bool {
-	if a.Row != b.Row {
-		return a.Row < b.Row
-	}
-	return a.Column <= b.Column
 }
 
 // nodePlace is the range that a lookup is for: two bytes, or two points as pointKey

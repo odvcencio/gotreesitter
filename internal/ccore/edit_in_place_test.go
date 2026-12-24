@@ -316,36 +316,27 @@ func TestEditAppliesTheQueueFirst(t *testing.T) {
 	const src = `{"a":[1,2,3],"b":[4,5,6]}`
 	g := goldenNamed(t, "json-object")
 	_, insert := textEdit(src, 6, 6, "7")
-	_, same := textEdit(src, 6, 7, "7")
 	for _, tc := range []struct {
-		name     string
-		shortcut bool
-		first    ccore.Edit
-		others   func(tr *ccore.Tree) (release func())
-		copied   []bool
+		name   string
+		others func(tr *ccore.Tree) (release func())
+		copied []bool
 	}{
-		{"a copy of the tree", false, insert, func(tr *ccore.Tree) func() { return tr.Copy().Release }, []bool{true, false, false}},
-		{"a copy that was released during a parse", false, insert, func(tr *ccore.Tree) func() {
+		{"a copy of the tree", func(tr *ccore.Tree) func() { return tr.Copy().Release }, []bool{true, false, false}},
+		{"a copy that was released during a parse", func(tr *ccore.Tree) func() {
 			other := tr.Copy()
 			ccore.LockLease(tr) // as a running parse does
 			other.Release()
 			ccore.UnlockLease(tr)
 			return func() {}
 		}, []bool{false, false, false}},
-		{"a tree kept for the shortcut", true, same, func(tr *ccore.Tree) func() { return func() {} }, []bool{true, true, false}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := mustParser(t, ccore.Config{Tables: g.Tables})
-			p.SetShortcut(tc.shortcut)
 			double, bad := p.DoubleFree(), p.BadRetain()
 			tr := mustParse(t, p, src, nil)
 			release := tc.others(tr)
 			for i, want := range tc.copied {
-				if i == 0 {
-					tr.Edit(tc.first)
-				} else {
-					tr.Edit(insert)
-				}
+				tr.Edit(insert)
 				if copied := tr.LastEditRecords() != 0; copied != want {
 					t.Errorf("edit %d copied the path: %t, want %t", i+1, copied, want)
 				}
@@ -387,62 +378,13 @@ func TestCopyDuringAnEditInPlaceIsWhole(t *testing.T) {
 	}
 }
 
-// The shortcut returns the tree from before the edit, so an edit that it can
-// serve keeps that tree. Any other edit is made in place.
-func TestEditKeepsTheTreeThatAShortcutNeeds(t *testing.T) {
-	const src = `[123,456,"abc"]`
-	g := goldenNamed(t, "json-object")
-	for _, tc := range []struct {
-		name         string
-		same, length bool // the shortcuts that are on
-		start, end   int
-		text         string
-		kept, taken  bool
-		why          string
-	}{
-		{name: "no shortcut", start: 2, end: 3, text: "8"},
-		{name: "same length", same: true, start: 2, end: 3, text: "8", kept: true, taken: true},
-		{name: "insertion", same: true, start: 2, end: 2, text: "8", why: "not-same-length"},
-		{name: "deletion", same: true, start: 2, end: 3, why: "not-same-length"},
-		{name: "insertion of a line", same: true, length: true, start: 1, end: 1, text: "\n", why: "not-same-length"},
-		{name: "insertion, length shortcut", same: true, length: true, start: 2, end: 2, text: "8", kept: true, taken: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			p := mustParser(t, ccore.Config{Tables: g.Tables})
-			p.SetShortcut(tc.same)
-			p.SetLengthShortcut(tc.length)
-			tr := mustParse(t, p, src, nil)
-			next, e := textEdit(src, tc.start, tc.end, tc.text)
-			tr.Edit(e)
-			if kept := tr.LastEditRecords() != 0; kept != tc.kept {
-				t.Errorf("the tree from before the edit was kept: %t, want %t", kept, tc.kept)
-			}
-			nt := mustParse(t, p, next, tr)
-			if p.ShortcutTaken() != tc.taken || p.ShortcutWhy() != tc.why {
-				t.Errorf("shortcut taken %t (%q), want %t (%q)", p.ShortcutTaken(), p.ShortcutWhy(), tc.taken, tc.why)
-			}
-			plain := mustParser(t, ccore.Config{Tables: g.Tables})
-			fresh := mustParse(t, plain, next, nil)
-			if got, want := p.Digest(nt), plain.Digest(fresh); got != want {
-				t.Errorf("the reparse gives %s, a fresh parse %s", got, want)
-			}
-			fresh.Release()
-			tr.Release()
-			nt.Release()
-			if !ccore.Ended(tr) {
-				t.Error("the store did not end after the last tree")
-			}
-		})
-	}
-}
-
 // Several edits before one reparse, as an editor with many cursors makes them.
 func TestManyEditsInPlaceThenAReparse(t *testing.T) {
 	g := goldenNamed(t, "json-object")
-	for _, shortcut := range []bool{false, true} {
-		t.Run(fmt.Sprintf("shortcut=%t", shortcut), func(t *testing.T) {
+	for _, local := range []bool{false, true} {
+		t.Run(fmt.Sprintf("local=%t", local), func(t *testing.T) {
 			p := mustParser(t, ccore.Config{Tables: g.Tables})
-			p.SetShortcut(shortcut)
+			p.SetLocal(local)
 			text := `{"a":[1,2,3],"b":[4,5,6],"c":[7,8,9]}`
 			tr := mustParse(t, p, text, nil)
 			for i := len(text) - 1; i > 0; i-- {

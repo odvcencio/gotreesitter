@@ -145,7 +145,7 @@ type lsSinceCase struct {
 // The trees differ only if the parser goes through the whole text on each edit, as C does. A
 // local reparse gives the tree of a fresh parse here, so this test switches it off.
 func TestLineageSoundMakeWitnessChain(t *testing.T) {
-	defer bind.ShortcutOff(bind.ShortcutOff(true))
+	defer bind.WholeText(bind.WholeText(true))
 	mk := grammars.MakeLanguage()
 	farEdit := lsMakeFinal[:len(lsMakeFinal)-len(".PHONY: all\n")] + ".PHONY: allx\n"
 	cases := []struct {
@@ -208,7 +208,7 @@ func TestLineageSoundMakeWitnessChain(t *testing.T) {
 // depends only on bytes and language, so it returns nil. As in the
 // test above, the trees are equal with local reparses.
 func TestLineageSoundJSEqualBytesChain(t *testing.T) {
-	defer bind.ShortcutOff(bind.ShortcutOff(true))
+	defer bind.WholeText(bind.WholeText(true))
 	js := grammars.JavascriptLanguage()
 	cases := []struct {
 		name         string

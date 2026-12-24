@@ -348,7 +348,7 @@ func TestCcoreIncrementalFreshWitnessMatchesC(t *testing.T) {
 			name = "whole text"
 		}
 		t.Run(name, func(t *testing.T) {
-			defer bind.ShortcutOff(bind.ShortcutOff(wholeText))
+			defer bind.WholeText(bind.WholeText(wholeText))
 			ccoreIncFreshCheck(t, witnesses, wholeText)
 		})
 	}

@@ -1005,15 +1005,15 @@ func TestCcoreSupportedViewSelection(t *testing.T) {
 		}
 	}
 	restore := CcoreTestViewsOn(true, true)
-	if !CcoreTestShortcutOffForTest() {
-		t.Fatal("shortcut disable must remain independently controllable")
+	if !CcoreTestWholeText() {
+		t.Fatal("the switch for whole-text reparses must work on its own")
 	}
 	if !CcoreTestViewsEnabled() {
-		t.Fatal("disabling shortcuts must not disable unified views")
+		t.Fatal("whole-text reparses must not disable unified views")
 	}
 	restore()
-	if CcoreTestShortcutOffForTest() {
-		t.Fatal("shortcut disable must be restored")
+	if CcoreTestWholeText() {
+		t.Fatal("the switch for whole-text reparses must be restored")
 	}
 }
 
@@ -1571,9 +1571,7 @@ func TestCcoreRoutePeakHeapIsAtMostThePresentEnginesPlusG(t *testing.T) {
 }
 
 func TestCcoreLedgerEqualsTheRealAllocationOnAReparse(t *testing.T) {
-	// Disable the single-token shortcut so the reparse exercises the full
-	// incremental core reuse path without charging pre-existing retained source
-	// bytes (oldShortcutBytes) into Ledger.Alloc.
+	// Without a local reparse, so that the reparse goes the whole incremental path.
 	defer CcoreTestViewsOn(true, true)()
 	ccoreSkipUnderRace(t, "the race detector adds allocations of its own to the TotalAlloc bound")
 	defer ccoreCertifyIncr()()
@@ -1666,7 +1664,7 @@ func TestCcoreDefaultServesJSON(t *testing.T) {
 	}
 	defer tree.Release()
 	_, _, counts := CcoreTestViewCounters()
-	before := counts["shortcut_reparses"]
+	before := counts["local_reparses"]
 	nextSrc, edit := ccoreReplace(src, 2, '4')
 	tree.Edit(edit)
 	next, err := p.ParseIncremental(nextSrc, tree)
@@ -1676,8 +1674,8 @@ func TestCcoreDefaultServesJSON(t *testing.T) {
 	defer next.Release()
 	_, incremental := CcoreTestIncr()
 	_, _, counts = CcoreTestViewCounters()
-	if incremental == 0 || counts["shortcut_reparses"] != before+1 {
-		t.Fatal("reparse did not use the incremental shortcut")
+	if incremental == 0 || counts["local_reparses"] != before+1 {
+		t.Fatal("the reparse was not local")
 	}
 	// Uncertified/custom languages are served by internal/ccore by default (Q1).
 	uncertified, err := gts.NewParser(ccoreUncertifiedJSONLanguage(t)).Parse(src)
@@ -3838,7 +3836,7 @@ func TestCcoreViewsEditChangeFlagsMatchPinnedC(t *testing.T) {
 	}
 }
 
-func TestCcoreViewsShortcut(t *testing.T) {
+func TestCcoreViewsLocalReparse(t *testing.T) {
 	defer ccoreCertifyIncr()()
 	defer CcoreTestViewsOn(true)()
 	lang := ccoreRouteLang(t, "json")
@@ -3849,8 +3847,8 @@ func TestCcoreViewsShortcut(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	defer func() { tree.Release() }()
-	shortcutReparses := func() int64 { _, _, c := CcoreTestViewCounters(); return c["shortcut_reparses"] }
-	before := shortcutReparses()
+	localReparses := func() int64 { _, _, c := CcoreTestViewCounters(); return c["local_reparses"] }
+	before := localReparses()
 	for i := 0; i < 8; i++ {
 		old := tree
 		held := old.RootNode().Child(0)
@@ -3866,8 +3864,8 @@ func TestCcoreViewsShortcut(t *testing.T) {
 		if err != nil || next == nil {
 			t.Fatalf("step %d: %v", i, err)
 		}
-		if shortcutReparses() != before+int64(i)+1 {
-			t.Fatalf("step %d did not use shortcut", i)
+		if localReparses() != before+int64(i)+1 {
+			t.Fatalf("the reparse of step %d was not local", i)
 		}
 		fresh, err := ccoreRouteParser(lang).Parse(nextSrc)
 		if err != nil || fresh == nil {
@@ -3906,22 +3904,22 @@ func TestCcoreViewsShortcut(t *testing.T) {
 	defer restore()
 	nextSrc, edit := ccoreReplace(src, 2, '9')
 	tree.Edit(edit)
-	count := shortcutReparses()
+	count := localReparses()
 	_, normalBefore := CcoreTestIncr()
 	next, err := p.ParseIncremental(nextSrc, tree)
 	if err != nil || next == nil {
-		t.Fatalf("shortcut off: %v", err)
+		t.Fatalf("whole-text reparse: %v", err)
 	}
 	defer next.Release()
-	if shortcutReparses() != count {
-		t.Fatal("shortcut ran while disabled")
+	if localReparses() != count {
+		t.Fatal("a reparse was local although that is off")
 	}
 	if _, normalAfter := CcoreTestIncr(); normalAfter != normalBefore+1 {
-		t.Fatal("disabled shortcut did not run the normal incremental route")
+		t.Fatal("the whole-text reparse was not incremental")
 	}
 	fresh, err := ccoreRouteParser(lang).Parse(nextSrc)
 	if err != nil || fresh == nil {
-		t.Fatalf("fresh with shortcut off: %v", err)
+		t.Fatalf("fresh: %v", err)
 	}
 	defer fresh.Release()
 	if ccoreWalkDigest(next, lang) != ccoreWalkDigest(fresh, lang) {
@@ -5793,7 +5791,9 @@ func TestCoreScanTokenSourceIncludedRanges(t *testing.T) {
 	}
 }
 
-func TestCcoreShortcutPolicyKeepsFirstForestEditNative(t *testing.T) {
+// The first edit of a tree of a grammar that is certified for forests reuses the tree: the
+// reparse is local, and its records equal those of a fresh parse.
+func TestCcoreFirstForestEditIsLocal(t *testing.T) {
 	defer CcoreTestViewsOn(true, false)()
 	lang := grammars.DetectLanguageByName("nix").Language()
 	blob, ok := lang.GrammarBlobSHA256()
@@ -5812,66 +5812,51 @@ func TestCcoreShortcutPolicyKeepsFirstForestEditNative(t *testing.T) {
 			delete(certified.Blobs, blob)
 		}
 	})
-	base := certified.Cert{
+	certified.Blobs[blob] = certified.Cert{
 		Modes:   certified.Fresh | certified.Recover | certified.Scan | certified.Incr | certified.Forest,
 		Scanner: fmt.Sprintf("%T", lang.ExternalScanner),
 		Config:  config,
 		Checked: []string{"ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState"},
 	}
-	shortcutReparses := func() int64 {
+	localReparses := func() int64 {
 		_, _, counters := CcoreTestViewCounters()
-		return counters["shortcut_reparses"]
+		return counters["local_reparses"]
 	}
 	src := []byte("{ a = 42; }")
 	const at = 7
 	edited, edit := ccoreReplace(src, at, '3')
-	for _, test := range []struct {
-		name      string
-		policy    certified.ShortcutPolicy
-		shortcuts int64
-	}{
-		{"historical forest policy", certified.ShortcutDefault, 1},
-		{"explicit ordinary policy", certified.ShortcutOrdinary, 1},
-		{"explicit token-stable policy", certified.ShortcutTokenStable, 1},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			cert := base
-			cert.Shortcut = test.policy
-			certified.Blobs[blob] = cert
-			// Other tests may have cached the miss before this temporary certificate.
-			parser := ccoreRouteParser(lang)
-			old, err := parser.Parse(src)
-			if old != nil {
-				defer old.Release()
-			}
-			if err != nil || old == nil || !CcoreTestFromCore(old) {
-				t.Fatalf("fresh input did not produce a core tree: %v", err)
-			}
-			old.Edit(edit)
-			_, _, previousIncremental := bind.RouteCounters()
-			previousShortcuts := shortcutReparses()
-			updated, err := parser.ParseIncremental(edited, old)
-			if updated != nil && updated != old {
-				defer updated.Release()
-			}
-			_, _, incremental := bind.RouteCounters()
-			if err != nil || updated == nil || !CcoreTestFromCore(updated) || incremental-previousIncremental != 1 {
-				t.Fatalf("first edit did not reuse native forest backing: %v", err)
-			}
-			if got := shortcutReparses() - previousShortcuts; got != test.shortcuts {
-				t.Fatalf("first edit used %d shortcuts, want %d", got, test.shortcuts)
-			}
-			fresh, err := parser.ParseStrict(edited)
-			if err != nil || fresh == nil {
-				t.Fatalf("fresh edit control: %v", err)
-			}
-			defer fresh.Release()
-			hash, count := bind.CompactRecords(updated, nil)
-			freshHash, freshCount := bind.CompactRecords(fresh, nil)
-			if count == 0 || count != freshCount || hash != freshHash {
-				t.Fatalf("first edit raw records: got %x/%d, want %x/%d", hash, count, freshHash, freshCount)
-			}
-		})
+	// Other tests may have cached the miss before this temporary certificate.
+	parser := ccoreRouteParser(lang)
+	old, err := parser.Parse(src)
+	if old != nil {
+		defer old.Release()
+	}
+	if err != nil || old == nil || !CcoreTestFromCore(old) {
+		t.Fatalf("fresh input did not produce a core tree: %v", err)
+	}
+	old.Edit(edit)
+	_, _, previousIncremental := bind.RouteCounters()
+	previousLocal := localReparses()
+	updated, err := parser.ParseIncremental(edited, old)
+	if updated != nil && updated != old {
+		defer updated.Release()
+	}
+	_, _, incremental := bind.RouteCounters()
+	if err != nil || updated == nil || !CcoreTestFromCore(updated) || incremental-previousIncremental != 1 {
+		t.Fatalf("first edit did not reuse native forest backing: %v", err)
+	}
+	if got := localReparses() - previousLocal; got != 1 {
+		t.Fatalf("first edit used %d local reparses, want 1", got)
+	}
+	fresh, err := parser.ParseStrict(edited)
+	if err != nil || fresh == nil {
+		t.Fatalf("fresh edit control: %v", err)
+	}
+	defer fresh.Release()
+	hash, count := bind.CompactRecords(updated, nil)
+	freshHash, freshCount := bind.CompactRecords(fresh, nil)
+	if count == 0 || count != freshCount || hash != freshHash {
+		t.Fatalf("first edit raw records: got %x/%d, want %x/%d", hash, count, freshHash, freshCount)
 	}
 }
 

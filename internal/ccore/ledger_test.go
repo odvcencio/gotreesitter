@@ -207,7 +207,7 @@ func TestLedgerForcedCleanupSizing(t *testing.T) {
 	l := &Ledger{}
 	l.SetPoll(func(int64, bool) bool { return true })
 	l.Begin(0)
-	got := fpush(l, []uint64{1}, 2, 3)
+	got := append(fgrow(l, []uint64{1}, 2), 2, 3)
 	if len(got) != 3 || got[2] != 3 || l.Total() != 64 {
 		t.Fatalf("growth: %v charged=%d", got, l.Total())
 	}

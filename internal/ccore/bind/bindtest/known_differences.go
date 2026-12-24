@@ -81,19 +81,3 @@ func ReadKnownDifferences(path string) ([]KnownDifference, error) {
 	}
 	return out, nil
 }
-
-// KnownDifferenceBlobs returns the blob hashes of the "tree" lines of the
-// known-differences file. The route-on test runs do not certify them.
-func KnownDifferenceBlobs(path string) ([][32]byte, error) {
-	all, err := ReadKnownDifferences(path)
-	if err != nil {
-		return nil, err
-	}
-	var out [][32]byte
-	for _, kd := range all {
-		if kd.Kind == "tree" {
-			out = append(out, kd.Hash)
-		}
-	}
-	return out, nil
-}

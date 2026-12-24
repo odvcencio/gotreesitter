@@ -367,38 +367,6 @@ func deleteAt[T any](s []T, i int) []T {
 	return s[:len(s)-1]
 }
 
-// fpush charges growth as mandatory cleanup. If the required capacity or byte
-// count cannot be represented, it marks the ledger overflowed and panics: an
-// impossible Go slice cannot be allocated to finish cleanup. No invalid make is
-// attempted. A nil ledger means no request is being accounted.
-//
-// fpush is on the release path of every record, so its common case must inline:
-// with spare capacity it is a plain append.
-func fpush[T any](l *Ledger, s []T, v ...T) []T {
-	if len(v) <= cap(s)-len(s) {
-		return append(s, v...)
-	}
-	return fpushGrow(l, s, v)
-}
-
-// fpushGrow is fpush when the slice must grow.
-func fpushGrow[T any](l *Ledger, s []T, v []T) []T {
-	n, ok := GrowSize(s, len(v))
-	if !ok {
-		l.Force(-1)
-		panic("ccore: forced cleanup size is unrepresentable")
-	}
-	bytes, ok := sliceBytes[T](n)
-	if !ok {
-		l.Force(-1)
-		panic("ccore: forced cleanup size is unrepresentable")
-	}
-	l.Force(bytes)
-	t := make([]T, len(s), n)
-	copy(t, s)
-	return append(t, v...)
-}
-
 // fmake charges mandatory cleanup. Unrepresentable sizes mark overflow and
 // panic before make; Go cannot allocate such a slice to complete cleanup.
 func fmake[T any](l *Ledger, n int) []T {
