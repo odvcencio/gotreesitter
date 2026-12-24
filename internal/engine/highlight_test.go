@@ -764,7 +764,7 @@ func TestHighlighterCapturePolicyInjected(t *testing.T) {
 			parentLang.StandaloneFields().LanguageName = fmt.Sprintf("gts_capture_policy_container_%d", i)
 			childQuery := tc.childQuery
 			RegisterHighlighterInjection(parentLang.langName(), HighlighterInjectionSpec{
-				Query: `(content) @injection.content (#set! injection.language "child")`,
+				Query: `(content) @injection.content (#set! injection.language "child") (#set! injection.include-children)`,
 				ResolveLanguage: func(hint string) (*Language, string, func([]byte) TokenSource, bool) {
 					if hint != "child" {
 						return nil, "", nil, false

@@ -103,9 +103,9 @@ standard predicates/directives (`#eq?`, `#match?`, `#any-of?`,
 
 **Injection parser and Rewriter** — `InjectionParser` runs injection queries to
 find embedded language regions and reuses unchanged child trees across
-incremental reparses. Single-range injections normally parse a slice of the
-source and rebase the resulting tree into document coordinates, falling back to
-full-source `SetIncludedRanges` for multi-range injections or early stops.
+incremental reparses. It parses the slice of the source from an injection's
+first range to its last and rebases the resulting tree into document
+coordinates, falling back to full-source `SetIncludedRanges` after an early stop.
 `Rewriter` collects non-overlapping byte-range edits, applies them in a single
 pass, and emits `InputEdit` records ready for `ParseIncremental`.
 

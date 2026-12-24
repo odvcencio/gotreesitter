@@ -1053,13 +1053,20 @@ func (q *Query) isPatternDisabled(patternIndex int) bool {
 // (#set! @capture key value), sets nothing for the match. This is used by
 // InjectionParser to read injection.language metadata.
 func (m QueryMatch) SetValues(q *Query, key string) []string {
+	if set := m.setDirective(q, key); set != nil {
+		return set.values
+	}
+	return nil
+}
+
+func (m QueryMatch) setDirective(q *Query, key string) *QueryPredicate {
 	if q == nil || m.PatternIndex < 0 || m.PatternIndex >= len(q.patterns) {
 		return nil
 	}
 	preds := q.patterns[m.PatternIndex].predicates
 	for i := len(preds) - 1; i >= 0; i-- {
 		if preds[i].kind == predicateSet && preds[i].leftCapture == "" && preds[i].literal == key {
-			return preds[i].values
+			return &preds[i]
 		}
 	}
 	return nil

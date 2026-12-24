@@ -293,6 +293,34 @@ for _, inj := range result.Injections {
 
 It supports static (`#set! injection.language "javascript"`) and dynamic (`@injection.language` capture) language detection, recursive nested injections, and incremental reparse with child tree reuse.
 
+The text of the content node's named children is left out, because it belongs to the outer document. In this Markdown file, the list and the quote own the indentation and the `> `, and the YAML code is `a: 1`, `b:`, `  c: 2`:
+
+````markdown
+1. In a list:
+
+   ```yaml
+   a: 1
+   b:
+     c: 2
+   ```
+
+> ```yaml
+> a: 1
+> b:
+>   c: 2
+> ```
+````
+
+`inj.Ranges` then has one range for each piece of the code. If the children belong to the embedded code, say so in the pattern:
+
+```scheme
+((shell_command) @injection.content
+ (#set! injection.language "bash")
+ (#set! injection.include-children))
+```
+
+Neovim reads these queries in the same way. tree-sitter's own highlighter leaves out the anonymous children too.
+
 ## Source rewriting
 
 Collect source-level edits and apply them atomically, producing `InputEdit` records for incremental reparse:

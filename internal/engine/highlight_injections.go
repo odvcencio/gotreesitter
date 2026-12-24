@@ -11,7 +11,8 @@ type HighlighterInjectionResolver func(languageHint string) (lang *Language, hig
 
 // HighlighterInjectionSpec configures nested highlighting for a parent
 // language. Query must emit @injection.content and either @injection.language
-// or #set! injection.language metadata.
+// or #set! injection.language metadata. The text of the named children of the
+// content is left out, unless the pattern has (#set! injection.include-children).
 type HighlighterInjectionSpec struct {
 	Query           string
 	ResolveLanguage HighlighterInjectionResolver

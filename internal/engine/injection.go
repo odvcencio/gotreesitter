@@ -32,7 +32,8 @@ type Injection struct {
 	// Tree is the parse tree for this region, or nil if the language
 	// was not registered.
 	Tree *Tree
-	// Ranges are the source ranges this tree covers.
+	// Ranges are the source ranges this tree covers. There is more than one if the
+	// content node has named children, whose text the injection leaves out.
 	Ranges []Range
 	// Node is the parent tree node that triggered the injection.
 	Node *Node
@@ -136,7 +137,9 @@ func (ip *InjectionParser) SetCancellationFlag(flag *uint32) {
 
 // RegisterInjectionQuery sets the injection query for a parent language.
 // The query should use @injection.content and #set! injection.language
-// conventions. It is compiled against the registered parent language.
+// conventions. The text of the named children of the content is left out, unless the
+// pattern has (#set! injection.include-children). The query is compiled against the
+// registered parent language.
 func (ip *InjectionParser) RegisterInjectionQuery(parentLang string, query string) error {
 	lang, ok := ip.languages[parentLang]
 	if !ok {
@@ -534,34 +537,104 @@ func (ip *InjectionParser) reusedInjectionTree(source []byte, det Injection, lan
 }
 
 // parseInjectionRegion parses one detected injection's byte ranges with
-// childParser. For a single-range injection (the common case), it parses
-// only the range bytes via ParseIncremental(rangeBytes, nil). This lets the
-// parser use an incremental-class arena (16 KB slab vs 2 MB for full parse),
-// which is orders of magnitude cheaper when there are many small
-// injections. It rebases the resulting tree back into document coordinates
-// so callers still see the same byte/point space as the included-range
-// path. A multi-range injection, or a single-range parse that fails or
-// stops early, falls back to the full-source path with SetIncludedRanges,
-// since the lexer needs non-contiguous byte ranges.
+// childParser. It parses only the text from the first range to the last, which
+// is cheap when there are many small injections in a large document, and
+// rebases the resulting tree back into document coordinates. A parse that
+// fails or stops early is tried again with the full source.
 func (ip *InjectionParser) parseInjectionRegion(source []byte, childParser *Parser, ranges []Range) (*Tree, error) {
-	if len(ranges) == 1 {
-		r := ranges[0]
-		if r.StartByte <= r.EndByte && uint64(r.EndByte) <= uint64(len(source)) {
-			rangeSource := source[r.StartByte:r.EndByte]
-			childTree, err := childParser.ParseIncremental(rangeSource, nil)
-			if err == nil && childTree != nil && !childTree.ParseStoppedEarly() {
-				rebaseInjectionTree(childTree, source, r)
-				return childTree, nil
-			}
-			if childTree != nil {
-				// Abandoned slice result (stopped early, or returned with
-				// an error) before the included-range retry below.
-				childTree.Release()
-			}
+	span, parts := injectionSpan(ranges)
+	if span.StartByte <= span.EndByte && uint64(span.EndByte) <= uint64(len(source)) {
+		childParser.SetIncludedRanges(parts)
+		childTree, err := childParser.ParseIncremental(source[span.StartByte:span.EndByte], nil)
+		if err == nil && childTree != nil && !childTree.ParseStoppedEarly() {
+			rebaseInjectionTree(childTree, source, span)
+			childTree.setIncludedRanges(ranges)
+			return childTree, nil
+		}
+		if childTree != nil {
+			// Abandoned slice result (stopped early, or returned with
+			// an error) before the included-range retry below.
+			childTree.Release()
 		}
 	}
 	childParser.SetIncludedRanges(ranges)
 	return childParser.Parse(source)
+}
+
+// injectionRanges returns the parts of the text that an injected document consists of: the
+// content without the named children of its node. The text of a child belongs to the outer
+// document, such as the indentation of code in a Markdown list. A pattern with
+// (#set! injection.include-children) takes in the whole content. If the outer document is
+// itself made of ranges, only the text in these counts.
+//
+// This is what Neovim does. tree-sitter-highlight leaves out the anonymous children too, but
+// then the text of a Markdown file has no punctuation, which is an anonymous child there.
+func (m QueryMatch) injectionRanges(q *Query, content Range, node *Node, outer []Range) []Range {
+	count := node.NamedChildCount()
+	if count == 0 || m.setDirective(q, "injection.include-children") != nil {
+		return rangesWithin([]Range{content}, outer)
+	}
+	var ranges []Range
+	for i := range count {
+		child := node.NamedChild(i).Range()
+		if child.StartByte == child.EndByte || child.EndByte <= content.StartByte {
+			continue
+		}
+		if child.StartByte >= content.EndByte {
+			break
+		}
+		if child.StartByte > content.StartByte {
+			ranges = append(ranges, Range{StartByte: content.StartByte, EndByte: child.StartByte, StartPoint: content.StartPoint, EndPoint: child.StartPoint})
+		}
+		content.StartByte, content.StartPoint = child.EndByte, child.EndPoint
+	}
+	if content.StartByte < content.EndByte {
+		ranges = append(ranges, content)
+	}
+	return rangesWithin(ranges, outer)
+}
+
+// rangesWithin returns the parts of ranges that are also in outer. Both are in the order of
+// the text. No outer ranges stand for the whole text.
+func rangesWithin(ranges, outer []Range) []Range {
+	if len(outer) == 0 {
+		return ranges
+	}
+	var both []Range
+	for len(ranges) > 0 && len(outer) > 0 {
+		part, limit := ranges[0], outer[0]
+		if limit.EndByte < part.EndByte {
+			outer = outer[1:]
+			part.EndByte, part.EndPoint = limit.EndByte, limit.EndPoint
+		} else {
+			ranges = ranges[1:]
+		}
+		if limit.StartByte > part.StartByte {
+			part.StartByte, part.StartPoint = limit.StartByte, limit.StartPoint
+		}
+		if part.StartByte < part.EndByte {
+			both = append(both, part)
+		}
+	}
+	return both
+}
+
+// injectionSpan returns the span from the first range to the last. If there is more than
+// one, it also returns them as ranges of the text of the span.
+func injectionSpan(ranges []Range) (span Range, parts []Range) {
+	last := ranges[len(ranges)-1]
+	span = Range{StartByte: ranges[0].StartByte, EndByte: last.EndByte, StartPoint: ranges[0].StartPoint, EndPoint: last.EndPoint}
+	if len(ranges) == 1 {
+		return span, nil
+	}
+	parts = make([]Range, len(ranges))
+	for i, r := range ranges {
+		parts[i] = Range{
+			StartByte: r.StartByte - span.StartByte, StartPoint: subtractPointDelta(r.StartPoint, span.StartPoint),
+			EndByte: r.EndByte - span.StartByte, EndPoint: subtractPointDelta(r.EndPoint, span.StartPoint),
+		}
+	}
+	return span, parts
 }
 
 // injectionRangesOverlapChanged reports whether any of ranges overlaps any
@@ -644,9 +717,13 @@ func (ip *InjectionParser) detectInjections(source []byte, parentLang string,
 			continue
 		}
 
+		ranges := match.injectionRanges(q, effectiveRange, contentNode, tree.includedRanges)
+		if len(ranges) == 0 {
+			continue
+		}
 		entries = append(entries, injectionEntry{
 			language: langName,
-			ranges:   []Range{effectiveRange},
+			ranges:   ranges,
 			node:     contentNode,
 		})
 	}

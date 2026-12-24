@@ -1,6 +1,9 @@
 package engine
 
-import "strings"
+import (
+	"encoding/binary"
+	"strings"
+)
 
 // appendInjectedRanges adds the highlights of the injected documents that touch span to tiers.
 func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, span highlightSpan, tiers *highlightTiers, strict bool) error {
@@ -32,7 +35,7 @@ func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, span highl
 			continue
 		}
 		var layer *injectedLayer
-		key := injectedLayerKey{ctx.lang, ctx.cacheKey, ctx.querySource, string(ctx.source)}
+		key := injectedLayerKey{ctx.lang, ctx.cacheKey, ctx.querySource, string(ctx.source), partsKey(ctx.parts)}
 		if ctx.tokenSourceFactory == nil {
 			layer = h.injectedLayers[key]
 		}
@@ -61,6 +64,19 @@ type injectedLayerKey struct {
 	cacheKey    string
 	querySource string
 	text        string
+	parts       string // the places of the parts of text that count, if not all of it does
+}
+
+func partsKey(parts []Range) string {
+	if parts == nil {
+		return ""
+	}
+	key := make([]byte, 0, 8*len(parts))
+	for _, r := range parts {
+		key = binary.LittleEndian.AppendUint32(key, r.StartByte)
+		key = binary.LittleEndian.AppendUint32(key, r.EndByte)
+	}
+	return string(key)
 }
 
 // injectedLayer holds all highlights of an injected document, and the number of the last
@@ -93,6 +109,7 @@ type injectedHighlightContext struct {
 	cacheKey           string
 	source             []byte
 	start              uint32
+	parts              []Range // of source that belong to the document; nil for all of it
 }
 
 func (h *Highlighter) injectedHighlightContext(match QueryMatch, source []byte) (injectedHighlightContext, bool) {
@@ -110,18 +127,24 @@ func (h *Highlighter) injectedHighlightContext(match QueryMatch, source []byte) 
 		return injectedHighlightContext{}, false
 	}
 
-	start, end, ok := injectedContentByteRange(captures.contentCapture, captures.startCapture, captures.hasStart, len(source))
+	content, ok := injectedContentRange(captures.contentCapture, captures.startCapture, captures.hasStart, len(source))
 	if !ok {
 		return injectedHighlightContext{}, false
 	}
+	ranges := match.injectionRanges(h.injectionQuery, content, captures.contentNode, nil)
+	if len(ranges) == 0 {
+		return injectedHighlightContext{}, false
+	}
+	span, parts := injectionSpan(ranges)
 
 	return injectedHighlightContext{
 		lang:               childLang,
 		querySource:        childQueryStr,
 		tokenSourceFactory: childTSFactory,
 		cacheKey:           injectedHighlightCacheKey(childLang, normalizedHint),
-		source:             source[start:end],
-		start:              start,
+		source:             source[span.StartByte:span.EndByte],
+		start:              span.StartByte,
+		parts:              parts,
 	}, true
 }
 
@@ -149,19 +172,19 @@ func (h *Highlighter) collectInjectionCaptures(match QueryMatch, source []byte) 
 	return captures
 }
 
-// injectedContentByteRange returns the effective (directive-adjusted)
-// content byte range. The optional injection.start capture retains its
+// injectedContentRange returns the effective (directive-adjusted)
+// content range. The optional injection.start capture retains its
 // existing semantics: when its effective start precedes the content start,
 // the range is extended back to it. The effective range is validated with
 // unsigned comparisons before any slicing of source.
-func injectedContentByteRange(content, start QueryCapture, hasStart bool, sourceLen int) (uint32, uint32, bool) {
-	startByte, endByte := content.ByteRange()
+func injectedContentRange(content, start QueryCapture, hasStart bool, sourceLen int) (Range, bool) {
+	r := content.Range()
 	if hasStart && start.Node != nil {
-		if s, _ := start.ByteRange(); s < startByte {
-			startByte = s
+		if s := start.Range(); s.StartByte < r.StartByte {
+			r.StartByte, r.StartPoint = s.StartByte, s.StartPoint
 		}
 	}
-	return startByte, endByte, endByte > startByte && uint64(endByte) <= uint64(sourceLen)
+	return r, r.EndByte > r.StartByte && uint64(r.EndByte) <= uint64(sourceLen)
 }
 
 func injectedHighlightCacheKey(lang *Language, fallback string) string {
@@ -175,7 +198,7 @@ func injectedHighlightCacheKey(lang *Language, fallback string) string {
 // touch span, and possibly others. It reports whether they are the highlights of the whole
 // text, and a later parse of the same text can only find the same.
 func (h *Highlighter) collectInjectedHighlightRanges(ctx injectedHighlightContext, span highlightSpan, strict bool) (highlightTiers, bool, error) {
-	childTree, err := h.parseHighlightInjection(ctx, ctx.source, strict)
+	childTree, err := h.parseHighlightInjection(ctx, ctx.source, ctx.parts, strict)
 	if childTree == nil {
 		return highlightTiers{}, false, err
 	}
@@ -227,20 +250,31 @@ func (h *Highlighter) collectWrappedHighlightRanges(ctx injectedHighlightContext
 	wrapped = append(wrapped, ctx.source...)
 	wrapped = append(wrapped, []byte(suffix)...)
 
-	wrappedTree, err := h.parseHighlightInjection(ctx, wrapped, strict)
+	offset := uint32(len(prefix))
+	var parts []Range
+	if ctx.parts != nil {
+		at := pointForByte(wrapped, offset)
+		for _, r := range ctx.parts {
+			parts = append(parts, Range{StartByte: offset + r.StartByte, EndByte: offset + r.EndByte,
+				StartPoint: addPointDelta(at, r.StartPoint), EndPoint: addPointDelta(at, r.EndPoint)})
+		}
+		first, last := &parts[0], &parts[len(parts)-1]
+		first.StartByte, first.StartPoint = 0, Point{}
+		last.EndByte, last.EndPoint = uint32(len(wrapped)), pointForByte(wrapped, uint32(len(wrapped)))
+	}
+	wrappedTree, err := h.parseHighlightInjection(ctx, wrapped, parts, strict)
 	if wrappedTree == nil {
 		return highlightTiers{}, false, err
 	}
 	defer wrappedTree.Release()
 
-	offset := uint32(len(prefix))
 	layer := collectHighlightTiers(childQuery, wrappedTree, wholeDocument)
 	layer.clip(offset, offset+uint32(len(ctx.source)))
 	return layer, !wrappedTree.ParseStoppedEarly(), nil
 }
 
-func (h *Highlighter) parseHighlightInjection(ctx injectedHighlightContext, source []byte, strict bool) (*Tree, error) {
-	tree, err := h.parseInjectedTree(ctx.lang, ctx.tokenSourceFactory, source)
+func (h *Highlighter) parseHighlightInjection(ctx injectedHighlightContext, source []byte, parts []Range, strict bool) (*Tree, error) {
+	tree, err := h.parseInjectedTree(ctx.lang, ctx.tokenSourceFactory, source, parts)
 	if strict && err == nil {
 		err = parseStoppedEarlyError(tree)
 	}
@@ -254,8 +288,9 @@ func (h *Highlighter) parseHighlightInjection(ctx injectedHighlightContext, sour
 	return tree, nil
 }
 
-func (h *Highlighter) parseInjectedTree(lang *Language, tokenSourceFactory func(source []byte) TokenSource, source []byte) (*Tree, error) {
+func (h *Highlighter) parseInjectedTree(lang *Language, tokenSourceFactory func(source []byte) TokenSource, source []byte, parts []Range) (*Tree, error) {
 	childParser := h.newInjectedParser(lang)
+	childParser.SetIncludedRanges(parts)
 	if tokenSourceFactory != nil {
 		return childParser.ParseWithTokenSource(source, tokenSourceFactory(source))
 	}
