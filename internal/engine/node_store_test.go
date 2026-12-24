@@ -772,17 +772,11 @@ func TestTreeEditThenConcurrentReads(t *testing.T) {
 	}
 }
 
-// publicMethods returns the exported methods of typ but the ones in skip. The
-// tests below go through all of them, so a new method is covered from the start.
-func publicMethods(typ reflect.Type, skip ...string) []reflect.Method {
+// publicMethods returns the exported methods of typ. The tests below go through all of
+// them, so a new method is covered from the start.
+func publicMethods(typ reflect.Type) []reflect.Method {
 	var out []reflect.Method
-next:
 	for i := range typ.NumMethod() {
-		for _, name := range skip {
-			if typ.Method(i).Name == name {
-				continue next
-			}
-		}
 		out = append(out, typ.Method(i))
 	}
 	return out
@@ -857,7 +851,7 @@ func TestEveryReaderOfAnOutOfDateNode(t *testing.T) {
 		on func(n *gts.Node, tree *gts.Tree) any
 	}
 	var readers []reader
-	for _, m := range publicMethods(reflect.TypeFor[*gts.Node](), "Edit") {
+	for _, m := range publicMethods(reflect.TypeFor[*gts.Node]()) {
 		readers = append(readers, reader{m, func(n *gts.Node, _ *gts.Tree) any { return n }})
 	}
 	for _, m := range publicMethods(reflect.TypeFor[*gts.TreeCursor]()) {
@@ -870,8 +864,8 @@ func TestEveryReaderOfAnOutOfDateNode(t *testing.T) {
 		name string
 		edit func(tree *gts.Tree)
 	}{
-		{"Tree.Edit", func(tree *gts.Tree) { tree.Edit(edit) }},
-		{"Tree.Edit and Node.Edit", func(tree *gts.Tree) { tree.Edit(edit); tree.RootNode().Edit(edit) }},
+		{"one edit", func(tree *gts.Tree) { tree.Edit(edit) }},
+		{"two edits", func(tree *gts.Tree) { tree.Edit(edit); tree.Edit(edit) }},
 	} {
 		tree, err := ccoreRouteParser(lang).Parse(src)
 		if err != nil || tree == nil {

@@ -176,10 +176,6 @@ func CcoreTestStripCore(t *gts.Tree) {
 	engine.CcoreTestStripCore(engTree(t))
 }
 
-func CcoreTestOwnerOverlayActive(t *gts.Tree) bool {
-	return engine.CcoreTestOwnerOverlayActive(engTree(t))
-}
-
 func CcoreTestEditsDescribe(oldSrc, newSrc []byte, edits []gts.InputEdit) bool {
 	var engEdits []engine.InputEdit
 	if edits != nil {
@@ -198,10 +194,6 @@ func CcoreTestStoreLiveSlots(t *gts.Tree) int {
 
 func CcoreTestCoreWalk(ct *ccore.Tree) int {
 	return engine.CcoreTestCoreWalk(ct)
-}
-
-func CcoreTestSeamEdit(t *gts.Tree, e gts.InputEdit) bool {
-	return engine.CcoreTestSeamEdit(engTree(t), *(*engine.InputEdit)(unsafe.Pointer(&e)))
 }
 
 func CcoreTestSeamRoot(t *gts.Tree) (root uint32, ok bool) {
@@ -268,10 +260,6 @@ func HighlighterTestTree(h *gts.Highlighter, tree *gts.Tree) []gts.HighlightRang
 		return nil
 	}
 	return unsafe.Slice((*gts.HighlightRange)(unsafe.Pointer(unsafe.SliceData(r))), len(r))
-}
-
-func CcoreTestSparseOff() func() {
-	return engine.CcoreTestSparseOff()
 }
 
 func CcoreTestViewTable(t *gts.Tree) (nodes int) {

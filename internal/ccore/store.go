@@ -105,8 +105,8 @@ const (
 )
 
 // chargePage reserves n bytes on the ledger of this view before the page is
-// taken or made. A refusal unwinds by ledgerStop (parseWith and EditWithin turn
-// it into a stop); nothing was claimed then.
+// taken or made. A refusal unwinds by ledgerStop (parseWith turns it into a
+// stop); nothing was claimed then.
 func (s *Store) chargePage(n int64) {
 	if s.led != nil {
 		if reason := s.led.reserveClassified(n); reason != reservationOK {
@@ -357,7 +357,7 @@ type Store struct {
 
 	nLeaf, nNode, nCopy int // records the running parse allocated, by source (statistics)
 	nKids               int // handles in the child lists the running parse made (statistics)
-	// led is the request account, nil outside a limited parse or EditWithin.
+	// led is the request account, nil outside a limited parse.
 	led *Ledger
 }
 

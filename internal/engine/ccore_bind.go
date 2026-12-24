@@ -1665,7 +1665,7 @@ type ccoreConvEnd struct {
 // ccoreStateNone is C's TS_TREE_STATE_NONE sentinel for a fragile node without a parse state.
 const ccoreStateNone = StateID(65535)
 
-// ccoreOwnerOf returns the core treeOwner of t, or nil for non-core/borrowed trees.
+// ccoreOwnerOf returns the core treeOwner of t, or nil for a tree without one.
 func (t *Tree) ccoreOwnerOf() *treeOwner {
 	if t == nil || t.owner == nil || t.owner.synthetic != nil {
 		return nil
@@ -1686,8 +1686,7 @@ func (t *Tree) ccoreLink() *ccore.Tree {
 func ccoreDiffChangedRanges(oldTree, newTree *Tree) ([]Range, bool) {
 	old, next := oldTree.ccoreOwnerOf(), newTree.ccoreOwnerOf()
 	if old == nil || next == nil || old.tables == nil || old.tables != next.tables ||
-		old.broken || next.broken || old.overlay != nil || next.overlay != nil ||
-		old.offset != nil || next.offset != nil ||
+		old.broken || next.broken ||
 		old.edits != len(oldTree.edits) || next.edits != len(newTree.edits) {
 		return nil, false
 	}
@@ -2175,7 +2174,7 @@ func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) (
 		return false, nil
 	}
 	st := oldTree.ccoreOwnerOf()
-	if st == nil || st.fromStream || st.broken || st.subtreeRooted || st.overlay != nil || st.offset != nil {
+	if st == nil || st.fromStream || st.broken {
 		return false, nil
 	}
 	adm, reason, ok, err := p.ccoreAdmitQuietForErr(false)
@@ -2217,10 +2216,9 @@ func ccoreParseCore(cp *ccore.Parser, old *ccore.Tree, source []byte, scan ccore
 // ccoreEditsDescribe reports whether the edits, applied in order to oldSrc,
 // can give newSrc: the final length matches, and every stretch of the old text
 // that no edit replaced is equal, byte for byte, in the new text (the prefix,
-// each gap between two edits, and the suffix). It keeps a wrong edit list (or an
-// edit that never reached the tree, such as Node.Edit) from reaching the core,
-// which trusts the caller as C does, and a change between two edits from hiding
-// behind the outer window of the list.
+// each gap between two edits, and the suffix). It keeps a wrong edit list from
+// reaching the core, which trusts the caller as C does, and a change between two
+// edits from hiding behind the outer window of the list.
 //
 // The edits are in the order they were made, each in the coordinates of the text
 // the earlier ones left. The text is kept as a list of segments, each either a
@@ -2375,7 +2373,7 @@ func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*cco
 		return nil, ccoreIncrOtherBinding
 	case st.ct.Released():
 		return nil, ccoreIncrReleased
-	case st.broken || st.subtreeRooted || st.edits != len(old.edits):
+	case st.broken || st.edits != len(old.edits):
 		return nil, ccoreIncrEditsNotCarried
 	case !ccoreEditsDescribe(old.source, source, old.edits):
 		return nil, ccoreIncrEditMismatch
@@ -2491,60 +2489,46 @@ func ccoreEditOf(edit InputEdit) ccore.Edit {
 	}
 }
 
-// ccoreEditRepresentable reports whether edit is valid against curLen and
-// leaves a resulting byte length representable as a core uint32 span.
-func ccoreEditRepresentable(edit InputEdit, curLen int64) (int64, bool) {
-	if edit.StartByte > edit.OldEndByte || edit.StartByte > edit.NewEndByte || int64(edit.OldEndByte) > curLen {
-		return 0, false
-	}
-	nextLen := curLen + int64(edit.NewEndByte) - int64(edit.OldEndByte)
-	if nextLen < 0 || nextLen > math.MaxUint32 {
-		return 0, false
-	}
-	return nextLen, true
-}
-
-// ccoreEdit forwards a public edit to its linked core tree.
-func (t *Tree) ccoreEdit(edit InputEdit) bool {
-	st := t.ccoreOwnerOf()
-	if st == nil || st.ct == nil || st.broken || st.subtreeRooted {
-		return false
+// edit makes an edit in the core tree. The nodes below the root are brought up to date when
+// they are read.
+func (o *treeOwner) edit(edit InputEdit) {
+	if !o.isLiveCore() {
+		return
 	}
 	started := nowNanos()
 	defer func() { ccoreEditNanos.Add(nowNanos() - started) }()
-	nextLen, ok := ccoreEditRepresentable(edit, st.curLen)
-	if !ok {
-		st.broken = true
-		return false
+	var begin uint32 // of the tree in the text
+	if o.offset != nil {
+		begin = o.offset.byteDelta
+	}
+	end := int64(edit.NewEndByte) + max(int64(begin)+o.curLen-int64(edit.OldEndByte), 0)
+	if edit.OldEndByte < edit.StartByte || edit.NewEndByte < edit.StartByte || end > math.MaxUint32 {
+		return // the count of edits now differs from the tree's, so the next parse is a fresh one
+	}
+	if o.offset != nil {
+		at, inTree := o.offset.edit(edit)
+		o.offset, edit, begin = &at, inTree, at.byteDelta
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			st.broken = true
+			o.broken = true
 		}
 	}()
-	ce := ccoreEditOf(edit)
-	if !st.ct.EditInPlace(ce) {
-		// The edit copies the path to the changed text. The pages it claims are charged
-		// against the budget of the request that built the tree, before they are claimed.
-		// A refusal poisons the core tree's store (the store's rule for a failed edit: its
-		// next parse is a fresh parse in a new store) and leaves its root as it was; the
-		// link is marked broken, so the next reparse of the public tree is a fresh parse by
-		// the core (edits_not_carried), not an incremental one. The public tree stays
-		// readable.
-		var led *ccore.Ledger
-		if budget := st.budget; budget > 0 {
-			led = new(ccore.Ledger)
-			led.SetPoll(func(total int64, _ bool) bool { return total < budget })
-			ok = led.Begin(int64(st.ct.PageBytes()))
-		}
-		if !ok || !st.ct.EditWithin(ce, led) {
-			st.broken = true
-			return false
-		}
+	if ce := ccoreEditOf(edit); !o.ct.EditInPlace(ce) {
+		// The edit copies the path to the changed text, as in C without a limit. If the
+		// pages of the store are over the budget of a parse now, the next one starts a new store.
+		o.ct.Edit(ce)
+		o.broken = o.broken || o.budget > 0 && int64(o.ct.PageBytes()) >= o.budget
 	}
-	st.edits++
-	st.curLen = nextLen
-	return true
+	o.edits++
+	o.curLen = end - int64(begin)
+	if o.onlyRoot() {
+		ccoreViewRootEdits.Add(1)
+	} else {
+		o.nodeEdits++
+		ccoreViewSparseEdits.Add(1)
+	}
+	o.refreshRoot()
 }
 
 // ccoreReparseErr serves a reparse request for oldTree through internal/ccore.
@@ -2619,16 +2603,11 @@ var ccoreLocalReparses atomic.Int64
 
 // Reasons for a whole-tree conversion of a view tree, counted in ccoreViewConversions.
 const (
-	ccoreViewConvEditWithViews = iota // Tree.Edit with a view below the root
-	ccoreViewConvNodeEdit             // Node.Edit
-	ccoreViewConvAdopt                // a view adopted into a hand-built tree
-	ccoreViewConvOffsetRoot           // RootNodeWithOffset
-	ccoreViewConvTest                 // asked by a test
-	ccoreViewConvOther                // any other caller of materialize
+	ccoreViewConvOffsetRoot = iota // RootNodeWithOffset
 	ccoreViewConvCount
 )
 
-var ccoreViewConvNames = [ccoreViewConvCount]string{"tree_edit_with_views", "node_edit", "adopt", "offset_root", "test", "other"}
+var ccoreViewConvNames = [ccoreViewConvCount]string{"offset_root"}
 
 var (
 	ccoreViewConversions [ccoreViewConvCount]atomic.Int64
@@ -2637,7 +2616,6 @@ var (
 	ccoreViewRootEdits   atomic.Int64 // Tree.Edit calls served by the root header alone
 	ccoreViewSparseEdits atomic.Int64 // Tree.Edit calls that left nodes below the root stale
 	ccoreViewSparseMoved atomic.Int64 // stale nodes that a read brought up to date
-	ccoreTestSparseOff   atomic.Bool  // tests: Tree.Edit with nodes below the root takes the overlay
 
 	// ccoreCountNodes turns ccoreViewsMade and ccoreViewSparseMoved on. They change with every
 	// few nodes that a program reads, and all trees share them: programs that read trees on
@@ -2706,363 +2684,8 @@ func ccorePublishTree(ct *ccore.Tree, src []byte, lang *Language, st *ccoreLangu
 	return t
 }
 
-// copyForTree implements Tree.Copy for an owned core-backed tree: one retain of
-// the core tree cell and a new root Node with an independent occurrence cache.
-func (o *treeOwner) copyForTree(t *Tree) *Tree {
-	if !o.isLiveCore() || t.released {
-		return nil
-	}
-	ct := o.ct.Copy()
-	if ct == nil {
-		return nil
-	}
-	rd := ccore.NewNodeReader(ct.Reader(), o.rd.T)
-	newOwner := &treeOwner{
-		ct:            ct,
-		rd:            rd,
-		tables:        o.tables,
-		binding:       o.binding,
-		lang:          o.lang,
-		edits:         o.edits,
-		curLen:        o.curLen,
-		budget:        o.budget,
-		subtreeRooted: o.subtreeRooted || (t.root != nil && t.root != o.root),
-		broken:        o.broken,
-		fromStream:    o.fromStream,
-		offset:        o.offset,
-	}
-	if o.rootForceHasError.Load() && (t.root == nil || t.root == o.root) {
-		newOwner.rootForceHasError.Store(true)
-	}
-	var rootVal ccore.Node
-	if !newOwner.subtreeRooted {
-		rootVal = rd.RootNode(ct.Root())
-	} else if t.root != nil {
-		rootVal = *t.root.core()
-		rootVal.Ordinal, rootVal.Index = 0, 0
-	}
-	newRoot := &Node{
-		owner: newOwner,
-		val:   rootVal,
-	}
-	newOwner.root = newRoot
-	if o.overlay != nil {
-		o.overlay.mu.RLock()
-		ops := append([]overlayOp(nil), o.overlay.ops...)
-		hadOff := o.overlay.hasOffset
-		o.overlay.mu.RUnlock()
-		ov := newOwner.ensureOverlay()
-		ov.hasOffset = hadOff
-		ov.ops = make([]overlayOp, 0, len(ops))
-		for _, op := range ops {
-			ov.ops = append(ov.ops, op)
-			applyOverlayOpToRoot(ov.root, op, ov.extendAtEndBoundary)
-		}
-	}
-	markPublishedRootError(newRoot)
-	out := &Tree{
-		root:           newRoot,
-		owner:          newOwner,
-		source:         t.source,
-		sourceEncoding: t.sourceEncoding,
-		utf16Map:       t.utf16Map,
-		language:       t.language,
-		parseRuntime:   acquireParseRuntime(),
-	}
-	*out.parseRuntime = *t.rawParseRuntime()
-	out.setIncludedRanges(t.includedRanges)
-	if len(t.edits) > 0 {
-		out.edits = make([]InputEdit, len(t.edits))
-		copy(out.edits, t.edits)
-	}
-	ccoreViewTrees.Add(1)
-	ccoreCount(&ccoreViewsMade, 1)
-	return out
-}
-
-// copyForBorrowedTree implements Tree.Copy for a NewTree wrapper borrowing a
-// core-backed node (either root or subtree). The copy owns its retained cell.
-func (o *treeOwner) copyForBorrowedTree(t *Tree) *Tree {
-	if !o.isLiveCore() || t.root == nil || t.root.core().H == 0 {
-		return nil
-	}
-	if o.overlay != nil && t.root != o.root {
-		// Subtree borrowed from an overlay-edited tree: snapshot effective spans.
-		out := &Tree{
-			source:         t.source,
-			sourceEncoding: t.sourceEncoding,
-			utf16Map:       t.utf16Map,
-			language:       t.language,
-			parseRuntime:   acquireParseRuntime(),
-		}
-		*out.parseRuntime = *t.rawParseRuntime()
-		out.setIncludedRanges(t.includedRanges)
-		if len(t.edits) > 0 {
-			out.edits = make([]InputEdit, len(t.edits))
-			copy(out.edits, t.edits)
-		}
-		out.root = snapshotNodeToSynthetic(t.root)
-		return out
-	}
-	ct := o.ct.Copy()
-	if ct == nil {
-		return nil
-	}
-	rd := ccore.NewNodeReader(ct.Reader(), o.rd.T)
-	subtreeRooted := o.subtreeRooted || t.root != o.root
-	newOwner := &treeOwner{
-		ct:            ct,
-		rd:            rd,
-		tables:        o.tables,
-		binding:       o.binding,
-		lang:          o.lang,
-		curLen:        o.curLen,
-		budget:        o.budget,
-		subtreeRooted: subtreeRooted,
-		broken:        true,
-		offset:        o.offset,
-	}
-	if t.root == o.root && o.rootForceHasError.Load() {
-		newOwner.rootForceHasError.Store(true)
-	}
-	rootVal := *t.root.core()
-	if !subtreeRooted {
-		rootVal = rd.RootNode(ct.Root())
-	} else {
-		rootVal.Ordinal, rootVal.Index = 0, 0
-	}
-	newRoot := &Node{
-		owner: newOwner,
-		val:   rootVal,
-	}
-	newOwner.root = newRoot
-	if o.overlay != nil {
-		o.overlay.mu.RLock()
-		ops := append([]overlayOp(nil), o.overlay.ops...)
-		hadOff := o.overlay.hasOffset
-		o.overlay.mu.RUnlock()
-		ov := newOwner.ensureOverlay()
-		ov.hasOffset = hadOff
-		ov.ops = make([]overlayOp, 0, len(ops))
-		for _, op := range ops {
-			ov.ops = append(ov.ops, op)
-			applyOverlayOpToRoot(ov.root, op, ov.extendAtEndBoundary)
-		}
-	}
-	markPublishedRootError(newRoot)
-	out := &Tree{
-		root:           newRoot,
-		owner:          newOwner,
-		source:         t.source,
-		sourceEncoding: t.sourceEncoding,
-		utf16Map:       t.utf16Map,
-		language:       t.language,
-		parseRuntime:   acquireParseRuntime(),
-	}
-	*out.parseRuntime = *t.rawParseRuntime()
-	out.setIncludedRanges(t.includedRanges)
-	if len(t.edits) > 0 {
-		out.edits = make([]InputEdit, len(t.edits))
-		copy(out.edits, t.edits)
-	}
-	ccoreViewTrees.Add(1)
-	ccoreCount(&ccoreViewsMade, 1)
-	return out
-}
-
-type syntheticFieldWork struct {
-	val ccore.Node
-	n   *Node
-}
-
-// populateSyntheticFieldLookups computes FieldPath overrides bottom-up where C
-// ts_node_child_by_field_id differs from direct-child fieldIDs (inherited fields
-// into visible/hidden subtrees).
-func populateSyntheticFieldLookups(rd ccore.NodeReader, post []syntheticFieldWork) {
-	if rd.S == nil || rd.T == nil {
-		return
-	}
-	for i := len(post) - 1; i >= 0; i-- {
-		cur := post[i]
-		s := cur.n.owner.synthetic
-		prod := rd.S.ProductionID(cur.val.H)
-		var cand [16]FieldID
-		cands := cand[:0]
-		addCand := func(f FieldID) {
-			if f == 0 {
-				return
-			}
-			for _, x := range cands {
-				if x == f {
-					return
-				}
-			}
-			cands = append(cands, f)
-		}
-		if int(prod) < len(rd.T.FieldSlices) {
-			sl := rd.T.FieldSlices[prod]
-			if end := int(sl[0]) + int(sl[1]); end <= len(rd.T.FieldEntries) {
-				for _, e := range rd.T.FieldEntries[sl[0]:end] {
-					addCand(FieldID(e.FieldID))
-				}
-			}
-		}
-		for _, f := range s.fieldIDs {
-			addCand(f)
-		}
-		for _, fid := range cands {
-			var direct *Node
-			for ci, f := range s.fieldIDs {
-				if f == fid && ci < len(s.children) {
-					direct = s.children[ci]
-					break
-				}
-			}
-			var want *Node
-			if path, ok := rd.FieldPath(cur.val, uint16(fid)); ok {
-				target := cur.n
-				for _, step := range path {
-					target = target.Child(int(step))
-					if target == nil {
-						break
-					}
-				}
-				want = target
-			}
-			if want != direct {
-				if s.fieldLookup == nil {
-					s.fieldLookup = make(map[FieldID]*Node, 2)
-				}
-				s.fieldLookup[fid] = want
-			}
-		}
-	}
-}
-
-func snapshotNodeToSynthetic(root *Node) *Node {
-	if root == nil {
-		return nil
-	}
-	srcOwner := root.owner
-	liveCore := srcOwner != nil && srcOwner.isLiveCore()
-	hasOff := liveCore && (srcOwner.offset != nil || (srcOwner.overlay != nil && srcOwner.overlay.hasOffset))
-	makeOne := func(src *Node) *Node {
-		rng := src.Range()
-		s := &syntheticNode{
-			symbol:       src.Symbol(),
-			startByte:    rng.StartByte,
-			endByte:      rng.EndByte,
-			startPoint:   rng.StartPoint,
-			endPoint:     rng.EndPoint,
-			parseState:   src.ParseState(),
-			preGotoState: src.PreGotoState(),
-			supertype:    src.supertypeMask(),
-			childIndex:   -1,
-		}
-		if src.IsNamed() {
-			s.flags |= nodeFlagNamed
-		}
-		if src.IsExtra() {
-			s.flags |= nodeFlagExtra
-		}
-		if src.IsMissing() {
-			s.flags |= nodeFlagMissing
-		}
-		if src.HasError() {
-			s.flags |= nodeFlagHasError
-		}
-		if src.HasChanges() {
-			s.flags |= nodeFlagDirty
-		}
-		if liveCore && src.core().H != 0 {
-			s.flags |= nodeFlagExtendAtEndBoundary
-			if srcOwner.rd.S.DependsOnColumn(src.core().H) {
-				s.flags |= nodeFlagDependsOnColumn
-			}
-		}
-		if hasOff {
-			s.flags |= nodeFlagHasOffset
-		}
-		return &Node{owner: newSyntheticOwner(s)}
-	}
-	type pair struct{ old, nw *Node }
-	newRoot := makeOne(root)
-	stack := []pair{{old: root, nw: newRoot}}
-	var post []syntheticFieldWork
-	for len(stack) > 0 {
-		last := len(stack) - 1
-		p := stack[last]
-		stack = stack[:last]
-		count := p.old.ChildCount()
-		if count == 0 {
-			continue
-		}
-		if liveCore && p.old.core().H != 0 {
-			post = append(post, syntheticFieldWork{val: *p.old.core(), n: p.nw})
-		}
-		kids := make([]*Node, count)
-		var fids []FieldID
-		var cfids []FieldID
-		var stops []uint32
-		anyField := false
-		anyCursorDiff := false
-		for i := 0; i < count; i++ {
-			oc := p.old.Child(i)
-			nc := makeOne(oc)
-			nc.owner.synthetic.parent = p.nw
-			nc.val.Ordinal = uint32(i)
-			nc.owner.synthetic.childIndex = int32(i)
-			kids[i] = nc
-			f := nodeFieldIDAt(p.old, i)
-			cf := nodeCursorFieldAt(p.old, i)
-			if f != 0 {
-				anyField = true
-			}
-			if cf != f {
-				anyCursorDiff = true
-			}
-			if anyField {
-				if fids == nil {
-					fids = make([]FieldID, count)
-				}
-				fids[i] = f
-			}
-			if anyCursorDiff {
-				if cfids == nil {
-					cfids = make([]FieldID, count)
-					if fids != nil {
-						copy(cfids, fids[:i])
-					}
-				}
-				cfids[i] = cf
-			}
-			if liveCore && p.old.core().H != 0 {
-				if later, ok := srcOwner.rd.CanHaveLaterSiblingsWithThisField(*p.old.core(), uint32(i)); ok && !later {
-					stops = append(stops, uint32(i))
-				}
-			}
-		}
-		if anyCursorDiff {
-			for i := 0; i < count; i++ {
-				cfids[i] = nodeCursorFieldAt(p.old, i)
-			}
-		}
-		p.nw.owner.synthetic.children = kids
-		p.nw.owner.synthetic.fieldIDs = fids
-		p.nw.owner.synthetic.cursorFields = cfids
-		p.nw.owner.synthetic.queryStops = stops
-		for i := count - 1; i >= 0; i-- {
-			stack = append(stack, pair{old: p.old.Child(i), nw: kids[i]})
-		}
-	}
-	if liveCore && len(post) > 0 {
-		populateSyntheticFieldLookups(srcOwner.rd, post)
-	}
-	return newRoot
-}
-
 func (o *treeOwner) refreshRoot() {
-	if o == nil || o.root == nil || o.ct == nil || o.rd.S == nil || o.subtreeRooted {
+	if o == nil || o.root == nil || o.ct == nil || o.rd.S == nil {
 		return
 	}
 	c := o.rd.RootNode(o.ct.Root())
@@ -3073,7 +2696,7 @@ func (o *treeOwner) refreshRoot() {
 }
 
 // ccoreDirectOwnerOf returns n's owner when direct core reads (ccore.NodeReader)
-// are valid without an edit overlay or coordinate offset.
+// are valid without a coordinate offset.
 func ccoreDirectOwnerOf(n *Node) *treeOwner {
 	if n == nil || n.owner == nil || !n.owner.canUseDirectCore() {
 		return nil
@@ -3713,7 +3336,7 @@ func ccoreCompactRecords(value any, w io.Writer) (hash, rows uint64) {
 		return 0, 0
 	}
 	o := t.ccoreOwnerOf()
-	if o == nil || !o.canUseDirectCore() || o.subtreeRooted {
+	if o == nil || !o.canUseDirectCore() {
 		return 0, 0
 	}
 	ct := o.ct
@@ -4699,7 +4322,8 @@ func (o *treeOwner) highlightMatches(
 }
 
 // ---------------------------------------------------------------------------
-// Generic internal/query TreeCursor[*Node] adapter for overlay/offset/synthetic trees
+// Generic internal/query TreeCursor[*Node] adapter for trees made by hand and for
+// the root of RootNodeWithOffset
 // ---------------------------------------------------------------------------
 
 type rootNodeCursorFrame struct {
@@ -4750,7 +4374,7 @@ func (tc *rootNodeTreeCursor) Start(v *query.NodeView) {
 	*v = query.NodeView{
 		StartByte: n.StartByte(), EndByte: n.EndByte(), Symbol: ccore.Symbol(tc.symbol(n)),
 		Named: n.IsNamed(), Missing: n.IsMissing(), Children: n.ChildCount() != 0,
-		Odd: true, // an overlay or a caller can give a node any extent
+		Odd: true, // a caller can give a node any extent
 	}
 }
 
@@ -5477,8 +5101,8 @@ func (c *QueryCursor) nextCaptureCoreNode() (QueryCapture, uint32, bool, bool) {
 // ---------------------------------------------------------------------------
 
 // directCoreTreeRoot returns the live core reader, root header, and start
-// occurrence value for tree when it is eligible for direct core reads (no
-// overlay, offset, synthetic backing, release, or language mismatch).
+// occurrence value for tree when it is eligible for direct core reads (not made
+// by hand, not released, and of this language).
 func directCoreTreeRoot(tree *Tree) (ccore.NodeReader, *Node, ccore.Node, bool) {
 	if tree == nil {
 		return ccore.NodeReader{}, nil, ccore.Node{}, false

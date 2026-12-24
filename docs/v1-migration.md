@@ -88,8 +88,7 @@ the fields when you build one. `tree.EnclosingDefinition(offset)` is now
 - **Zero-`*Node`-header consumer fast paths**: `Tagger.TagTree` and
   `Outliner.OutlineTree` traverse parsed `internal/ccore` trees directly
   through `ccore.NodeReader` without interning public `*Node` headers. Trees
-  with refused-edit overlays, offset roots, or synthetic views fall back
-  transparently to the `*Node` path.
+  with an offset fall back transparently to the `*Node` path.
 - **Preserved public lexer APIs**: `Lexer`, `NewLexer`, `Token`, `TokenSource`,
   and `TokenSourceFactory` remain exported and supported.
 - **Query capture order (`QueryCursor.NextCapture`)**: On JavaScript `f(x)`
@@ -409,6 +408,26 @@ Also gone or changed:
   `GOT_DEBUG_LALR_LOOKAHEADS`, `GOT_LALR_LR0_STATE_BUDGET`, `GOT_LALR_LR0_CORE_BUDGET`,
   `GOT_LR_EXTRA_CHAIN_STATE_BUDGET` and `GOT_LR_PRECISE_EXTERNAL_STATE_BUDGET` have no
   effect.
+
+### 11. `Node.Edit` and `NewTree` (after `v1.0.0-rc.4`)
+
+**`Node.Edit`**: delete the call. `Tree.Edit` also moves the nodes that you hold:
+
+```go
+fn := tree.RootNode().Child(0)
+tree.Edit(edit)
+start := fn.StartByte() // after the edit
+```
+
+In C you call `ts_node_edit` for each node that you keep. Here such a call after
+`Tree.Edit` moved every node of the tree a second time, and the next `ParseIncremental`
+then reused nothing. If you called `Node.Edit` without `Tree.Edit`, call `Tree.Edit`
+instead.
+
+**`NewTree`** made a tree from a node. With `NewLeafNode` and `NewParentNode` gone, that
+could only be a node of a parsed tree. Parse the text instead, or keep the node and its
+tree. A tree without a root, for a test, is a released one: `tree.Release()` leaves
+`tree.RootNode()` nil.
 
 ## Before and after examples
 

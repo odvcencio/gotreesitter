@@ -76,6 +76,8 @@ var exempt = map[string]string{
 	"store.go:growState":  "page and its table entry; chargePage reserves the page first",
 	"store.go:allocKids":  "a list longer than a page: chargePage reserves its array first",
 	"store.go:presize":    "the page tables of a new store: presizeTables (api.go) reserves their bytes first (presizeBytes) and makes the request stop when refused",
+
+	"included_lexer.go:editIncludedRanges": "Tree.Edit is no parse request",
 	// notes of a tree (local_notes.go)
 	"local_notes.go:edited":   "Tree.Edit is no parse request; the next parse charges the notes of its old tree (api.go)",
 	"local_notes.go:joinSpan": "appends to a list that its callers have made long enough",
