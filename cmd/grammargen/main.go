@@ -63,7 +63,7 @@ var builtinGrammars = map[string]func() *grammargen.Grammar{
 	"python":             grammargen.PythonGrammar,
 	"swift":              grammargen.SwiftGrammar,
 	"yaml":               grammargen.YAMLGrammar,
-	"yaml-core":          grammargen.YAMLCoreGrammar,
+	"yaml-core":          grammargen.YAMLGrammar, // former name of the shipped grammar
 	"swift-abi-mangling": grammargen.SwiftABIManglingGrammar,
 	"lean":               grammargen.LeanGrammar,
 	"heex":               grammargen.HeexGrammar,

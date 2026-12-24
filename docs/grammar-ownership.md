@@ -79,12 +79,14 @@ An Own row cannot go stale against a registry entry that stops advertising
 ## YAML ownership
 
 YAML is Tier 1 and Own. Its canonical grammar source is
-[yaml_grammar.go](../grammargen/yaml_grammar.go). Its canonical external scanner
-is [yaml_scanner.go](../grammars/runtime/yaml_scanner.go).
+[yaml_grammar.go](../grammargen/yaml_grammar.go) (`yamlUpstreamGrammar`, emitted
+from the pinned `src/grammar.json`), wrapped by `YAMLGrammar()` in
+[yaml_tablebuild.go](../grammargen/yaml_tablebuild.go) (`TableBuilderTreeSitter`).
+Its canonical external scanner is
+[yaml_scanner.go](../grammars/runtime/yaml_scanner.go).
 
 The source is tree-sitter-yaml commit
-`a1c4812a73ec5e089de8e441fdea3a921e8d5079`, under the MIT license. The Go DSL
-is the release source. The checked-in blob is an output, not an editable input.
+`a1c4812a73ec5e089de8e441fdea3a921e8d5079`, under the MIT license.
 
 `yamlExternalScannerSpec` in
 [yaml_scanner.go](../grammars/runtime/yaml_scanner.go) pins that commit and the
@@ -98,14 +100,21 @@ after a line break. The equivalent pinned C overlay is
 The C overlay exists only for differential testing. `cmd/ts2go` does not
 generate YAML artifacts. Grammargen owns the YAML release artifact.
 
-YAML has 113 external scanner tokens. `YAMLGrammar` requires precise external
-lexer states. The old reduced state builder lost required context in a
-Kubernetes multi-document stream.
+All 113 tokens of YAML come from its external scanner. The lexer therefore
+starts in a state that accepts the end of the text at any place, as the pinned
+`parser.c` does. That state decides what a syntax error becomes.
 
-Regenerate the shipped blob (`yaml-core` recipe, `YAMLCoreGrammar`) with:
+To take a new version of the grammar, write the Go source from its
+`src/grammar.json`, and set the commit and the version in `yaml_tablebuild.go`:
 
 ```sh
-go run ./cmd/grammargen emit yaml-core -bin grammars/grammar_blobs/yaml.bin
+go run ./cmd/grammargen -json <path>/src/grammar.json -func yamlUpstreamGrammar -go grammargen/yaml_grammar.go
+```
+
+Regenerate the blob with:
+
+```sh
+go run ./cmd/grammargen emit yaml -bin grammars/grammar_blobs/yaml.bin
 ```
 
 Run the focused evidence with:
@@ -356,8 +365,7 @@ verified by `TestGrammargenOwnedBlobsAreReproducible` in
 (and [blob_reproducibility_disassembly_test.go](../grammargen/blob_reproducibility_disassembly_test.go)
 when not building with `-tags gotreesitter_no_copyleft`).
 
-Except for `yaml` (`yaml-core` DSL recipe, legacy table passes), all owned
-grammars build tables with `internal/tablebuild`
+All owned grammars build tables with `internal/tablebuild`
 (`TableBuilderTreeSitter`); `regex` reaches it by importing its pinned
 `grammar.json` with `ImportGrammarJSON` and `-table-builder tree-sitter`;
 `earthfile` additionally sets
@@ -392,7 +400,7 @@ grammars build tables with `internal/tablebuild`
 | `tsx` | 1 | MIT | `75b3874e` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit tsx -bin grammars/grammar_blobs/tsx.bin` |
 | `typescript` | 1 | MIT | `75b3874e` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit typescript -bin grammars/grammar_blobs/typescript.bin` |
 | `uxntal` | 2 | MIT | `ad9b638b` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit uxntal -bin grammars/grammar_blobs/uxntal.bin` |
-| `yaml` | 1 | MIT | `a1c4812a` | `yaml-core` (`YAMLCoreGrammar`) | `go run ./cmd/grammargen emit yaml-core -bin grammars/grammar_blobs/yaml.bin` |
+| `yaml` | 1 | MIT | `a1c4812a` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit yaml -bin grammars/grammar_blobs/yaml.bin` |
 
 Verify reproducibility and provenance for any owned grammar with:
 
