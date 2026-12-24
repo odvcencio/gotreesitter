@@ -304,17 +304,6 @@ func (l *Language) subtypes(supertype uint16) []uint16 {
 	return l.SupertypeMapEntries[sl[0]:end]
 }
 
-// stateIsPrimary is C ts_language_state_is_primary (C/language.h:202).
-func (l *Language) stateIsPrimary(state uint32) bool {
-	if l.ABIVersion != 0 && l.ABIVersion < languageVersionWithPrimaryStates {
-		return true
-	}
-	if int(state) < len(l.PrimaryStateIDs) {
-		return state == l.PrimaryStateIDs[state]
-	}
-	return true
-}
-
 // aliasAt is C ts_language_alias_at (C/language.h:233).
 func (l *Language) aliasAt(prodID uint16, childIndex uint32) uint16 {
 	if prodID == 0 || int(prodID) >= len(l.AliasSequences) {

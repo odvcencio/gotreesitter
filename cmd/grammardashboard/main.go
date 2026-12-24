@@ -61,7 +61,6 @@ const knownModesMask = certified.Fresh | certified.Recover | certified.Scan |
 type certRecord struct {
 	BlobSHA256 string   `json:"BlobSHA256"`
 	Modes      uint8    `json:"Modes"`
-	Shortcut   string   `json:"Shortcut"`
 	Digest     string   `json:"Digest"`
 	Scanner    string   `json:"Scanner"`
 	Checked    []string `json:"Checked"`
@@ -95,7 +94,6 @@ type GrammarStatus struct {
 	Modes            []string    `json:"modes,omitempty"`
 	ModesMask        uint8       `json:"modes_mask,omitempty"`
 	Scanner          string      `json:"scanner,omitempty"`
-	Shortcut         string      `json:"shortcut,omitempty"`
 	Providers        []string    `json:"providers,omitempty"`
 	RouteCells       *RouteCells `json:"route_cells,omitempty"`
 	Freshness        string      `json:"freshness"`
@@ -124,7 +122,6 @@ type Summary struct {
 	OwnedGrammargenBlobs int            `json:"owned_grammargen_blobs"`
 	StaleBlobs           int            `json:"stale_blobs"`
 	ModeCounts           map[string]int `json:"mode_counts"`
-	ShortcutCounts       map[string]int `json:"shortcut_counts"`
 	ProviderCounts       map[string]int `json:"provider_counts"`
 	RouteEntryPoints     int            `json:"route_entry_points"`
 	RouteCellsCore       int            `json:"route_cells_core"`
@@ -375,7 +372,6 @@ func Build(repoRoot string) (*Dashboard, error) {
 		Top50Uncertified:  []string{},
 		Top100Uncertified: []string{},
 		ModeCounts:        make(map[string]int, len(modeSpecs)),
-		ShortcutCounts:    map[string]int{"default": 0, "ordinary": 0, "token-stable": 0},
 		ProviderCounts:    map[string]int{},
 		RouteEntryPoints:  routeEntryPoints,
 	}
@@ -426,12 +422,6 @@ func Build(repoRoot string) (*Dashboard, error) {
 			st.ModesMask = rec.Modes
 			st.Modes = decodeModes(rec.Modes)
 			st.Scanner = rec.Scanner
-			sc := rec.Shortcut
-			if sc == "" {
-				sc = "default"
-			}
-			st.Shortcut = sc
-			summary.ShortcutCounts[sc]++
 			if len(rec.Providers) > 0 {
 				provs := append([]string(nil), rec.Providers...)
 				sort.Strings(provs)
@@ -978,30 +968,12 @@ func RenderMarkdown(dash *Dashboard) string {
 	fmt.Fprintf(&b, "| Certified route reachability (%d entry points) | %d core, %d legacy, %d skip | %s core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |\n",
 		s.RouteEntryPoints, s.RouteCellsCore, s.RouteCellsLegacy, s.RouteCellsSkip, pct(s.RouteCellsCore, s.RouteCellsTotal))
 
-	b.WriteString("\n## Certified modes, shortcuts, and providers\n\n")
+	b.WriteString("\n## Certified modes and providers\n\n")
 	b.WriteString("| Capability | Certified grammars | Share of certified |\n")
 	b.WriteString("| --- | --- | --- |\n")
 	for _, spec := range modeSpecs {
 		n := s.ModeCounts[spec.name]
 		fmt.Fprintf(&b, "| Mode `%s` | %d | %s |\n", spec.name, n, pct(n, s.CertifiedGrammars))
-	}
-	seenShortcuts := make(map[string]bool, len(s.ShortcutCounts))
-	shortcuts := []string{"default", "ordinary", "token-stable"}
-	var extraShortcuts []string
-	for sc := range s.ShortcutCounts {
-		if sc != "default" && sc != "ordinary" && sc != "token-stable" {
-			extraShortcuts = append(extraShortcuts, sc)
-		}
-	}
-	sort.Strings(extraShortcuts)
-	shortcuts = append(shortcuts, extraShortcuts...)
-	for _, sc := range shortcuts {
-		if seenShortcuts[sc] {
-			continue
-		}
-		seenShortcuts[sc] = true
-		n := s.ShortcutCounts[sc]
-		fmt.Fprintf(&b, "| Shortcut `%s` | %d | %s |\n", sc, n, pct(n, s.CertifiedGrammars))
 	}
 	provNames := make([]string, 0, len(s.ProviderCounts))
 	for p := range s.ProviderCounts {
@@ -1029,8 +1001,8 @@ func RenderMarkdown(dash *Dashboard) string {
 
 	fmt.Fprintf(&b, "\n## All %d grammars\n\n", s.TotalGrammars)
 	b.WriteString("Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability.golden` (`-` for legacy-only grammars). `Blob SHA-256` shows the first 12 hex characters (full hashes are in the `-write-json` manifest).\n\n")
-	b.WriteString("| Grammar | Cohort | Custody | Engine | Modes | Shortcut | Providers | Route cells | Freshness | Blob SHA-256 |\n")
-	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	b.WriteString("| Grammar | Cohort | Custody | Engine | Modes | Providers | Route cells | Freshness | Blob SHA-256 |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, g := range dash.Grammars {
 		cohort := "tail"
 		switch g.Cohort {
@@ -1045,12 +1017,10 @@ func RenderMarkdown(dash *Dashboard) string {
 		}
 		engine := "legacy"
 		modes := "-"
-		shortcut := "-"
 		providers := "-"
 		if g.Certified {
 			engine = "ccore"
 			modes = strings.Join(g.Modes, ", ")
-			shortcut = g.Shortcut
 			if len(g.Providers) > 0 {
 				providers = strings.Join(g.Providers, ", ")
 			}
@@ -1067,8 +1037,8 @@ func RenderMarkdown(dash *Dashboard) string {
 		if len(shortSHA) > 12 {
 			shortSHA = shortSHA[:12]
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s | %s | %s | %s | %s | `%s` |\n",
-			g.Name, cohort, custody, engine, modes, shortcut, providers, route, fresh, shortSHA)
+		fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s | %s | %s | %s | `%s` |\n",
+			g.Name, cohort, custody, engine, modes, providers, route, fresh, shortSHA)
 	}
 
 	return b.String()

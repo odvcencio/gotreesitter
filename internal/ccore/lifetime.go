@@ -131,13 +131,6 @@ type op struct {
 	gen  uint64 // the generation of the store the operation was made for
 }
 
-// appendOps queues operations in order (guarded by the short mutex).
-func (c *storeCore) appendOps(ops ...op) {
-	c.mu.Lock()
-	c.pending = append(c.pending, ops...)
-	c.mu.Unlock()
-}
-
 func (c *storeCore) hasPending() bool {
 	c.mu.Lock()
 	n := len(c.pending)
@@ -272,12 +265,10 @@ func (s *Store) releaseWalk(root Handle) {
 // drainRound is one hold of the lease without waiting (lifetime.go, step 8): it
 // ends the store if no tree and no parse is left, else it applies one snapshot
 // of the queue. It reports whether it got the lease. The lease is released
-// under defer, so a panic inside the drain does not keep it.
-func (c *storeCore) drainRound() bool { return c.drainRoundLed(nil) }
-
-// drainRoundLed is drainRound with the ledger of a request attached to the view that drains: the
-// growth of the reclamation arrays is counted (Force) on that request.
-func (c *storeCore) drainRoundLed(led *Ledger) bool {
+// under defer, so a panic inside the drain does not keep it. led is the ledger
+// of the request that drains, or nil: the growth of the reclamation arrays is
+// counted (Force) on it.
+func (c *storeCore) drainRound(led *Ledger) bool {
 	if !c.lease.TryLock() {
 		return false
 	}
@@ -312,7 +303,7 @@ func (c *storeCore) more() bool {
 func (c *storeCore) tryDrain() { c.tryDrainLed(nil) }
 
 func (c *storeCore) tryDrainLed(led *Ledger) {
-	for c.drainRoundLed(led) && c.more() {
+	for c.drainRound(led) && c.more() {
 	}
 }
 

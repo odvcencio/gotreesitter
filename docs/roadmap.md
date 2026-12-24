@@ -18,7 +18,7 @@ the [grammar status dashboard](grammar-dashboard.md).
 | Certified grammars | 206 of 206 | 206, less any owner-approved known differences | [Grammar status dashboard](grammar-dashboard.md), [certificates by blob hash](../testdata/ccore_certificates.json), and the [route reachability table](../roottest/admission/testdata/route_reachability.golden) |
 | Certified top-50 grammars | 50 of 50 | 50 | the same files and the [top-50 membership](v1-design.md#top-50-membership) |
 | Certified top-100 grammars | 100 of 100 | 100 (done) | the same files and the [minor-release cohort](#the-top-100-for-the-next-minor-release) |
-| Certified included ranges (`Ranges`) | 206 of 206 | 206 | [Grammar status dashboard](grammar-dashboard.md#certified-modes-shortcuts-and-providers) |
+| Certified included ranges (`Ranges`) | 206 of 206 | 206 | [Grammar status dashboard](grammar-dashboard.md#certified-modes-and-providers) |
 | Legacy route reachability cells | 0 (4,430 core, 0 legacy, 308 skip across 23 entry points) | 0 | [Route reachability table](../roottest/admission/testdata/route_reachability.golden) |
 | Root Go files | 12 (budget 12) | at most 25 | [`cmd/v1layout/root_files.txt`](../cmd/v1layout/root_files.txt); `rootBudget` in [`cmd/v1layout/main.go`](../cmd/v1layout/main.go) |
 | Stale grammar blobs | 0 (178 fresh `ts2go`, 28 own, 0 stale) | 0 | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |

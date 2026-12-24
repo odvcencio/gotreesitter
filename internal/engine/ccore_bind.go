@@ -1066,36 +1066,9 @@ const (
 // panic and reset the parser afterwards.
 var ccoreTestParserHook atomic.Pointer[func(cp *ccore.Parser, before bool)]
 
-// ccoreUnset reports whether the core currently has no certificates.
-func ccoreUnset() bool {
-	return !certified.EverActive() || (len(certified.Blobs) == 0 && certified.Current() == nil)
-}
-
 // ccoreRouteEnabled reports whether p can serve parses through internal/ccore.
 func (p *Parser) ccoreRouteEnabled() bool {
 	return p != nil && p.language != nil
-}
-
-// ccoreBlobCertified reports whether the language's blob is in the generated
-// certificate list. The list does not change after start, so the answer is kept
-// on the language and a later call is one atomic load.
-func (l *Language) ccoreBlobCertified() bool {
-	switch atomic.LoadUint32(&l.ccoreCertState) {
-	case 1:
-		return false
-	case 2:
-		return true
-	}
-	state := uint32(1)
-	if len(certified.Blobs) != 0 {
-		if sha, ok := l.GrammarBlobSHA256(); ok {
-			if _, ok := certified.Blobs[sha]; ok {
-				state = 2
-			}
-		}
-	}
-	atomic.StoreUint32(&l.ccoreCertState, state)
-	return state == 2
 }
 
 // ccoreSource says what produces the tokens of a request: the lexer the core
@@ -1207,11 +1180,10 @@ func nowNanos() int64 { return time.Now().UnixNano() }
 // ccoreAdmission is the answer of ccoreAdmitProvider: the language state, the blob hash
 // and the modes the blob is certified for.
 type ccoreAdmission struct {
-	shortcut certified.ShortcutPolicy
-	st       *ccoreLanguageTables
-	sha      [32]byte
-	modes    uint8
-	binding  *ccoreBinding // the identity of the binding this request qualified with
+	st      *ccoreLanguageTables
+	sha     [32]byte
+	modes   uint8
+	binding *ccoreBinding // the identity of the binding this request qualified with
 	// providers are the scan providers the blob's certificates grant, by identity;
 	// provider is the one this request asks the core to use ("" for the core's own walk).
 	providers []string
@@ -1348,7 +1320,6 @@ func (p *Parser) ccoreAdmitQuietForErr(forStream bool) (ccoreAdmission, int, boo
 		default:
 			have = cert.Modes
 			a.providers = cert.Providers
-			a.shortcut = cert.Shortcut
 		}
 	}
 	if tcert != nil {
@@ -1367,7 +1338,6 @@ func (p *Parser) ccoreAdmitQuietForErr(forStream bool) (ccoreAdmission, int, boo
 		// incremental reuse invariant (D8), Incr and ErrReuse stay off so
 		// incremental edits fall back safely to core:fresh (incr_not_certified).
 		have = ccoreModeFresh | ccoreModeRecover | ccoreModeScan | ccoreModeRanges
-		a.shortcut = certified.ShortcutOrdinary
 	}
 	if have == 0 {
 		switch {
@@ -1393,12 +1363,6 @@ func (p *Parser) ccoreAdmitQuietForErr(forStream bool) (ccoreAdmission, int, boo
 	a.modes = have
 	a.binding = st.token
 	return a, 0, true, nil
-}
-
-// ccoreAdmitProvider is ccoreAdmitQuiet that counts the decline reason.
-func (p *Parser) ccoreAdmitProvider(id string) (ccoreAdmission, bool) {
-	a, ok, _ := p.ccoreAdmitProviderForErr(id, false)
-	return a, ok
 }
 
 func (p *Parser) ccoreAdmitProviderForErr(id string, forStream bool) (ccoreAdmission, bool, error) {
@@ -1436,16 +1400,6 @@ func (p *Parser) ccoreTableProviderQualifiedErr() (bool, error) {
 		return false, nil
 	}
 	return a.grants(ccoreTableProvider), nil
-}
-
-// ccoreProviderQualified reports whether the core would serve a request that
-// carries the scan provider id.
-func (p *Parser) ccoreProviderQualified(id string) bool {
-	if !p.ccoreRouteEnabled() {
-		return false
-	}
-	a, _, ok := p.ccoreAdmitQuiet()
-	return ok && a.grants(id)
 }
 
 // ccoreCountProviderDecline counts why a marked table-backed provider source
@@ -1719,14 +1673,6 @@ func (t *Tree) ccoreOwnerOf() *treeOwner {
 	return t.owner
 }
 
-// ccoreTablesOf returns the core tables of t, or nil for a non-core tree.
-func (t *Tree) ccoreTablesOf() *ccore.Tables {
-	if o := t.ccoreOwnerOf(); o != nil {
-		return o.tables
-	}
-	return nil
-}
-
 // ccoreLink returns the core tree owned by t, or nil when t has none.
 func (t *Tree) ccoreLink() *ccore.Tree {
 	if o := t.ccoreOwnerOf(); o != nil {
@@ -1863,17 +1809,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		defer cp.SetWorkLimits(ccore.WorkLimits{})
 	}
 	cp.SetReduceCheck(ccoreTestReduceCheck.Load())
-	// An explicit certificate can cover shortcut reuse independently of
-	// the fresh forest route. Historical certificates retain their route.
-	shortcutQualified := adm.modes&certified.Incr != 0 &&
-		(adm.shortcut == certified.ShortcutTokenStable ||
-			adm.shortcut == certified.ShortcutTokenStableLength ||
-			adm.shortcut == certified.ShortcutDefault && adm.modes&certified.Forest == 0)
-	lengthShortcutQualified := adm.modes&certified.Incr != 0 && adm.shortcut == certified.ShortcutTokenStableLength
-	shortcutEnabled := !ccoreTestShortcutOff.Load()
-	cp.SetShortcut(stream == nil && shortcutEnabled && shortcutQualified)
-	cp.SetLengthShortcut(stream == nil && shortcutEnabled && lengthShortcutQualified)
-	cp.SetLocal(stream == nil && shortcutEnabled && adm.modes&certified.Incr != 0)
+	cp.SetLocal(stream == nil && adm.modes&certified.Incr != 0 && !ccoreTestWholeText.Load())
 	if h := ccoreTestParserHook.Load(); h != nil {
 		(*h)(cp, true)
 	}
@@ -2002,8 +1938,8 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	retained = true
 	built.includedRanges = included
-	if local, _ := cp.LocalReparse(); local || cp.ShortcutTaken() {
-		ccoreShortcutReparses.Add(1)
+	if local, _ := cp.LocalReparse(); local {
+		ccoreLocalReparses.Add(1)
 	}
 	built.owner.budget = lim.budget
 	built.owner.incremental = old != nil
@@ -2676,10 +2612,10 @@ func (p *Parser) ccoreReparseProviderErr(source []byte, old *Tree, provider stri
 // ccoreViewsOn controls lazy node views; tests can turn them off.
 var ccoreViewsOn atomic.Bool
 
-// ccoreTestShortcutOff sends every reparse through the whole text, as in C. Only tests set it.
-var ccoreTestShortcutOff atomic.Bool
+// ccoreTestWholeText sends every reparse through the whole text, as in C. Only tests set it.
+var ccoreTestWholeText atomic.Bool
 
-var ccoreShortcutReparses atomic.Int64
+var ccoreLocalReparses atomic.Int64
 
 // Reasons for a whole-tree conversion of a view tree, counted in ccoreViewConversions.
 const (
@@ -3162,8 +3098,8 @@ func ccoreViewCounters() (trees, made int64, conversions map[string]int64) {
 	if v := ccoreViewRootEdits.Load(); v != 0 {
 		conversions["root_only_edits"] = v // not a conversion: the edits that needed none
 	}
-	if v := ccoreShortcutReparses.Load(); v != 0 {
-		conversions["shortcut_reparses"] = v
+	if v := ccoreLocalReparses.Load(); v != 0 {
+		conversions["local_reparses"] = v
 	}
 	if v := ccoreViewSparseEdits.Load(); v != 0 {
 		conversions["sparse_edits"] = v // not a conversion: the edits that left existing nodes to be refreshed

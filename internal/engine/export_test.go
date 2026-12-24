@@ -425,12 +425,12 @@ func CcoreTestSupportedViewSelection(selection string) (bool, error) {
 	}
 }
 
-// CcoreTestShortcutOffForTest reports the test-only shortcut disable switch,
-// which CcoreTestViewsOn's variadic argument controls independently of views.
-func CcoreTestShortcutOffForTest() bool { return ccoreTestShortcutOff.Load() }
+// CcoreTestWholeText reports the test-only switch that sends every reparse through the whole
+// text. The variadic argument of CcoreTestViewsOn sets it.
+func CcoreTestWholeText() bool { return ccoreTestWholeText.Load() }
 
 // CcoreTestQuickReparses counts the reparses that did not go through the whole text.
-func CcoreTestQuickReparses() int64 { return ccoreShortcutReparses.Load() }
+func CcoreTestQuickReparses() int64 { return ccoreLocalReparses.Load() }
 
 // CcoreTestNodeCoreHandle returns the core handle behind a public node and
 // whether it names a heap record (an even handle) rather than an inline leaf.
@@ -442,12 +442,12 @@ func CcoreTestNodeCoreHandle(n *Node) (handle uint64, heap bool, ok bool) {
 	return h, h&1 == 0 && h != 0, h != 0
 }
 
-func CcoreTestViewsOn(_ bool, shortcutOff ...bool) func() {
-	if len(shortcutOff) == 0 {
+func CcoreTestViewsOn(_ bool, wholeText ...bool) func() {
+	if len(wholeText) == 0 {
 		return func() {}
 	}
-	prevShortcut := ccoreTestShortcutOff.Swap(shortcutOff[0])
-	return func() { ccoreTestShortcutOff.Store(prevShortcut) }
+	previous := ccoreTestWholeText.Swap(wholeText[0])
+	return func() { ccoreTestWholeText.Store(previous) }
 }
 func CcoreTestViewCounters() (int64, int64, map[string]int64) { return ccoreViewCounters() }
 func CcoreTestViewsEnabled() bool                             { return true }

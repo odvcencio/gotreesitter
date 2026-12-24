@@ -9,10 +9,6 @@ func (q *Query) matchesPredicates(predicates []QueryPredicate, captures []QueryC
 	return matchesPredicatesWithReader(q, predicates, captures, lang, source, publicQueryReader{})
 }
 
-func (q *Query) predicatesStillViable(predicates []QueryPredicate, captures []QueryCapture, source []byte) bool {
-	return predicatesStillViableWithReader(q, predicates, captures, source, publicQueryReader{})
-}
-
 func (q *Query) applyDirectives(predicates []QueryPredicate, captures []QueryCapture, source []byte) []QueryCapture {
 	return applyDirectivesWithReader(q, predicates, captures, source, publicQueryReader{})
 }
@@ -68,38 +64,6 @@ func matchesPredicateWithReader[N comparable, C any, R queryNodeReader[N, C]](q 
 	default:
 		return false
 	}
-}
-
-func predicatesStillViableWithReader[N comparable, C any, R queryNodeReader[N, C]](q *Query, predicates []QueryPredicate, captures []C, source []byte, reader R) bool {
-	for _, pred := range predicates {
-		switch pred.kind {
-		case predicateEq, predicateNotEq:
-			left, leftOK := captureTextWithReader(pred.leftCapture, captures, source, reader)
-			right, rightOK := predicateRightTextWithReader(pred, captures, source, reader)
-			if leftOK && rightOK && ((left == right) != (pred.kind == predicateEq)) {
-				return false
-			}
-		case predicateMatch, predicateLuaMatch, predicateNotMatch:
-			left, ok := captureTextWithReader(pred.leftCapture, captures, source, reader)
-			if ok {
-				matched := pred.regex != nil && pred.regex.MatchString(left)
-				if matched != (pred.kind != predicateNotMatch) {
-					return false
-				}
-			}
-		case predicateAnyOf, predicateNotAnyOf:
-			left, ok := captureTextWithReader(pred.leftCapture, captures, source, reader)
-			if ok && (stringInList(left, pred.values) != (pred.kind == predicateAnyOf)) {
-				return false
-			}
-		case predicateIsExported:
-			text, ok := captureTextWithReader(pred.leftCapture, captures, source, reader)
-			if ok && !textIsExported(text) {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func predicatesCanRejectMatch(predicates []QueryPredicate) bool {
@@ -519,17 +483,6 @@ func captureTextWithReader[N comparable, C any, R queryNodeReader[N, C]](name st
 		return reader.Text(node, source), true
 	}
 	return "", false
-}
-
-// predicateRightTextWithReader returns pred's right-hand comparison text:
-// the literal argument, or the first node bound to the right capture. It
-// backs predicatesStillViable's early-pruning check, which only needs a
-// sound (not necessarily complete) partial-match test.
-func predicateRightTextWithReader[N comparable, C any, R queryNodeReader[N, C]](pred QueryPredicate, captures []C, source []byte, reader R) (string, bool) {
-	if pred.rightCapture == "" {
-		return pred.literal, true
-	}
-	return captureTextWithReader(pred.rightCapture, captures, source, reader)
 }
 
 // captureAllTextsWithReader returns the text of every node bound to name, in

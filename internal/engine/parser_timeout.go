@@ -5,8 +5,6 @@ import (
 	"time"
 )
 
-type parseStopCheck func() ParseStopReason
-
 func parseStopReasonIsActive(reason ParseStopReason) bool {
 	switch reason {
 	case ParseStopTimeout, ParseStopCancelled:
@@ -53,16 +51,6 @@ func (p *Parser) enterParseBudgetAt(start time.Time) func() {
 
 func (p *Parser) needsParseBudget() bool {
 	return p != nil && (p.parseBudgetDepth > 0 || p.timeoutMicros > 0 || p.cancellationFlag != nil || p.progressCallback() != nil)
-}
-
-func (p *Parser) activeParseStopCheck() parseStopCheck {
-	if p == nil || !p.needsParseBudget() {
-		return nil
-	}
-	if p.activeParseStopCheckFn == nil {
-		p.activeParseStopCheckFn = p.activeParseStopReason
-	}
-	return p.activeParseStopCheckFn
 }
 
 func (p *Parser) activeParseStopReason() ParseStopReason {

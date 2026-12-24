@@ -512,6 +512,39 @@ func TestReleaseRacesEditAndCopy(t *testing.T) {
 	}
 }
 
+// The tables of the record pages and of their side pages grow together. If the growth of the
+// second one fails, neither has the new page, and the next try adds it to both.
+func TestFailedTableGrowthAddsNoPage(t *testing.T) {
+	c := newStoreCore()
+	c.cells.Store(1)
+	s := c.view()
+	for i := 0; i < inlinePages; i++ {
+		s.growRec(&c.pc)
+	}
+	h := hookFn(func(point string) {
+		if point == "record-table-grown" {
+			panic("injected")
+		}
+	})
+	c.hook.Store(&h)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("expected panic")
+			}
+		}()
+		s.growRec(&c.pc)
+	}()
+	c.hook.Store(nil)
+	if len(c.recs) != inlinePages || len(c.refs) != inlinePages || len(s.recs) != inlinePages || len(s.refs) != inlinePages {
+		t.Fatalf("the tables have %d and %d pages, the view %d and %d, want %d", len(c.recs), len(c.refs), len(s.recs), len(s.refs), inlinePages)
+	}
+	s.growRec(&c.pc)
+	if len(c.recs) != inlinePages+1 || len(c.refs) != inlinePages+1 {
+		t.Fatalf("the next try left %d and %d pages, want %d", len(c.recs), len(c.refs), inlinePages+1)
+	}
+}
+
 // A drain applies one snapshot per lease hold. An entry that arrives
 // while it runs stays queued for the next hold. This test detects a drain that
 // loops over new entries; TestParseStartsUnderCopyEditReleaseTraffic does not
@@ -524,7 +557,9 @@ func TestDrainAppliesOneSnapshot(t *testing.T) {
 	h := hookFn(func(point string) {
 		if point == "drain" && !fired {
 			fired = true
-			c.appendOps(op{kind: opRetain, h: x.Root(), gen: c.gen}) // arrives during the drain
+			c.mu.Lock()
+			c.pending = append(c.pending, op{kind: opRetain, h: x.Root(), gen: c.gen}) // arrives during the drain
+			c.mu.Unlock()
 		}
 	})
 	c.hook.Store(&h)

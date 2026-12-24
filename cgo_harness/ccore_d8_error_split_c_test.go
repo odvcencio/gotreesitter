@@ -163,7 +163,7 @@ func TestCcoreD8BashCleanOldPos2113MatchesPinnedC(t *testing.T) {
 			name += "_as_shipped"
 		}
 		t.Run(name, func(t *testing.T) {
-			defer bind.ShortcutOff(bind.ShortcutOff(run.wholeText))
+			defer bind.WholeText(bind.WholeText(run.wholeText))
 			edited, ge := d8BuildSingleByteEdit(src, pos, run.cls)
 			se := gradSitterEdit(ge)
 

@@ -43,7 +43,7 @@ func TestParityEditSession(t *testing.T) {
 }
 
 func runEditSession(t *testing.T, name string, source []byte, wholeText bool) {
-	defer bind.ShortcutOff(bind.ShortcutOff(wholeText))
+	defer bind.WholeText(bind.WholeText(wholeText))
 	s := newEditSession(t, name, source)
 	s.wholeText = wholeText
 	for _, at := range []int{min(1, len(source)), len(source) / 3, len(source) / 2, len(source)} {

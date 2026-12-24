@@ -876,11 +876,10 @@ func TestGraduationInvariants(t *testing.T) {
 // core's own parse against C's records (kind, range, flags, token lookahead bytes).
 //
 // The record comparison follows C's own chain: a core parser that the test drives
-// beside the route applies every edit and reparses incrementally, as C does, with
-// the shortcut off. The route's tree for a step can have another history (a fresh
-// parse on a step with an error, an old tree returned by the shortcut), and its
-// records then differ from C's by design; the route's tree is compared with C's
-// tree, not record by record.
+// beside the route applies every edit and reparses incrementally, as C does, and
+// never locally. The route's tree for a step can have another history (a fresh
+// parse on a step with an error), and its records then differ from C's by design;
+// the route's tree is compared with C's tree, not record by record.
 type gradIncrementalCounts struct {
 	steps, edits, recordSteps, equalTrees, equalRecords, invalidService, cDifferences, unapproved int
 	coreEdits, coreRecordSteps, coreEqualRecords                                                  int
@@ -1349,7 +1348,7 @@ func TestGradRecordMatcherChainStartKeepsBijection(t *testing.T) {
 
 func TestGraduationIncremental(t *testing.T) {
 	c := gradLoad(t)
-	defer bind.ShortcutOff(bind.ShortcutOff(true)) // TestGraduationReuse replays the sessions as shipped
+	defer bind.WholeText(bind.WholeText(true)) // TestGraduationReuse replays the sessions as shipped
 	base, f0, i0 := bind.RouteCounters()
 	base = gradCopyMap(base)
 	sample, _ := gradSample(t, c.name)
@@ -1431,8 +1430,8 @@ func TestGraduationIncremental(t *testing.T) {
 				_, _, v0 := bind.ViewCounters()
 				next, err = p.ParseIncremental(st.src, tree)
 				_, _, v1 := bind.ViewCounters()
-				if n := v1["shortcut_reparses"] - v0["shortcut_reparses"]; n != 0 {
-					note(st.id, fmt.Sprintf("%d shortcuts although they are off", n))
+				if n := v1["local_reparses"] - v0["local_reparses"]; n != 0 {
+					note(st.id, fmt.Sprintf("%d local reparses although they are off", n))
 				}
 				incr := service.end(st.id, before, f0, i0, oldError, next)
 				edits++
@@ -1659,7 +1658,7 @@ type gradShippedRun struct {
 // answers for the tree of a fresh parse (rule D8), so a clean step may also have the tree of
 // C's fresh parse where C's incremental one is another.
 func (r *gradShippedRun) gradShipped(t *testing.T, c *gradCtx, steps []gradStep) {
-	defer bind.ShortcutOff(bind.ShortcutOff(false))
+	defer bind.WholeText(bind.WholeText(false))
 	var log []string
 	cp := gradCParser(t, c, &log)
 	defer cp.Close()
@@ -1687,7 +1686,7 @@ func (r *gradShippedRun) gradShipped(t *testing.T, c *gradCtx, steps []gradStep)
 				cTree = cp.Parse(st.src, nil)
 			}
 			r.steps++
-			r.local += int(v1["shortcut_reparses"] - v0["shortcut_reparses"])
+			r.local += int(v1["local_reparses"] - v0["local_reparses"])
 		}
 		if err != nil || tree == nil || cTree == nil {
 			t.Fatalf("item 5 input=%s: parse as shipped: %v, C tree %t", st.id, err, cTree != nil)
@@ -1725,7 +1724,7 @@ func (r *gradShippedRun) gradShipped(t *testing.T, c *gradCtx, steps []gradStep)
 
 func TestGraduationReuse(t *testing.T) {
 	c := gradLoad(t)
-	defer bind.ShortcutOff(bind.ShortcutOff(true))
+	defer bind.WholeText(bind.WholeText(true))
 	sample, _ := gradSample(t, c.name)
 	chain := gradChain(sample)
 	rp := gradRoute(c.lang)
@@ -1756,7 +1755,7 @@ func TestGraduationReuse(t *testing.T) {
 			_, _, v0 := bind.ViewCounters()
 			rn, rprof, err := rp.ParseIncrementalProfiled(st.src, rt)
 			_, _, v1 := bind.ViewCounters()
-			shortcuts := v1["shortcut_reparses"] - v0["shortcut_reparses"]
+			local := v1["local_reparses"] - v0["local_reparses"]
 			incr := service.end(st.id, before, f0, i0, oldError, rn)
 			if err != nil {
 				t.Fatal(err)
@@ -1775,7 +1774,7 @@ func TestGraduationReuse(t *testing.T) {
 			if mirrorTree = next; mirrorTree == nil {
 				t.Fatalf("item 5 input=%s: C parse with matching history failed", st.id)
 			}
-			if incr || shortcuts != 0 {
+			if incr || local != 0 {
 				compared++
 				reused, reusedC := rprof.ReusedSubtrees, uint64(gradCount(mirrorLog, "reuse_node "))
 				rSum, rNodes, cNodes = rSum+rprof.ReusedBytes, rNodes+reused, cNodes+reusedC
@@ -1787,8 +1786,8 @@ func TestGraduationReuse(t *testing.T) {
 					reusedC = reused + 1
 				}
 				problem := gradReuseStepRule(cleanStep, reused, reusedC)
-				if shortcuts != 0 {
-					problem = fmt.Sprintf("%d shortcuts although they are off", shortcuts)
+				if local != 0 {
+					problem = fmt.Sprintf("%d local reparses although they are off", local)
 				}
 				if problem != "" {
 					differ++
