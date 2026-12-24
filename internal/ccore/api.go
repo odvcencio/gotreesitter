@@ -436,18 +436,19 @@ func rangeTouchingBoundariesChanged(oldR, newR []Range, src []byte) (changed, in
 
 // pageHint is the number of record pages and child pages to reserve in the
 // tables of a new store: what the last fresh parse of this parser took, or a
-// guess from the source length (a page per 4 KiB of source; a count that is too
-// high costs 8 bytes a slot, one that is too low costs the doubling it saves).
+// guess from the source length (a record for every 4 bytes and a child slot for every
+// byte; a count that is too high costs 8 bytes a slot, one that is too low costs the
+// doubling it saves).
 // Both are capped. While a limit is active the earlier parse's count is not used.
 func (p *Parser) pageHint(srcLen int) (recPages, kidPages int) {
-	const capPages = 1 << 14
+	const capPages = 1 << 16
 	if !p.led.Active() { // a request with a limit sizes its tables from its own source only: a hint from a large earlier parse must not make a small request hold tables its budget did not allow for
 		recPages, kidPages = p.hintRec, p.hintKid
 	}
-	if g := srcLen >> 12; recPages < g {
+	if g := srcLen >> (recShift + 2); recPages < g {
 		recPages = g
 	}
-	if g := srcLen >> 12; kidPages < g {
+	if g := srcLen >> kidShift; kidPages < g {
 		kidPages = g
 	}
 	return min(recPages, capPages), min(kidPages, capPages)

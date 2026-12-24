@@ -81,8 +81,8 @@ func TestStatePageLimit(t *testing.T) {
 	s := c.view()
 	c.statePageLimit.Store(1)
 	var refused *limitError
-	for i := 0; i < 40 && refused == nil; i++ { // a few blocks of 4,096 fill one page
-		refused = catchLimit(func() { s.allocState(&c.pc, 4096, false) })
+	for i := 0; i < 40 && refused == nil; i++ { // a few blocks of the largest size fill one page
+		refused = catchLimit(func() { s.allocState(&c.pc, extSerializationBufferSize, false) })
 	}
 	if refused == nil || !strings.Contains(refused.Error(), "state page limit") {
 		t.Fatalf("limit error %v", refused)

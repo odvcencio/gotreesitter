@@ -3,6 +3,7 @@ package ccore_test
 import (
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -103,14 +104,26 @@ func TestChildPageLimitOfZeroStopsAParse(t *testing.T) {
 	}
 }
 
-// A parse and an edit of separate trees in one store, with the child-page limit
-// two pages above what the store holds: the edits are refused cleanly (a limit
-// error to the caller) while parses run on; under -race the page-table reads of
-// the limit checks are checked against the appends of the other allocator.
+// A parse and an edit of separate trees in one store that may take one child page
+// more: the edits are refused cleanly (a limit error to the caller, the tree as it
+// was) while parses run on; under -race the page-table reads of the limit checks are
+// checked against the appends of the other allocator.
 func TestParseAndEditAtTheChildPageLimitRace(t *testing.T) {
 	g := goldenNamed(t, "json-object")
 	p := mustParser(t, ccore.Config{Tables: g.Tables})
 	q := mustParser(t, ccore.Config{Tables: g.Tables})
+	var refused atomic.Int64
+	edit := func(tree *ccore.Tree, at int) {
+		defer func() {
+			if r := recover(); r != nil {
+				if err, ok := r.(error); !ok || !strings.Contains(err.Error(), "limit") {
+					t.Errorf("unexpected panic from Edit: %v", r)
+				}
+				refused.Add(1)
+			}
+		}()
+		tree.Edit(selfEdit(g.Src, at))
+	}
 	for round := 0; round < 30; round++ {
 		base, stop := p.Parse(g.Src)
 		if stop != "" {
@@ -118,30 +131,22 @@ func TestParseAndEditAtTheChildPageLimitRace(t *testing.T) {
 		}
 		_, _, kidPages, _, _, _, _, _ := ccore.PagesHeld(base)
 		ccore.SetKidPageLimit(base, uint32(kidPages)+1)
+		kept := make([]*ccore.Tree, 0, 120)
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 40; i++ {
+			for i := 0; i < 120; i++ {
 				cp := base.Copy()
-				func() {
-					defer func() {
-						if r := recover(); r != nil {
-							if err, ok := r.(error); !ok || !strings.Contains(err.Error(), "limit") {
-								t.Errorf("unexpected panic from Edit: %v", r)
-							}
-						}
-					}()
-					cp.Edit(selfEdit(g.Src, 6+i%4))
-				}()
-				cp.Release()
+				edit(cp, 6+i%4)
+				kept = append(kept, cp)
 			}
 		}()
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 40; i++ {
 				cp := base.Copy()
-				cp.Edit(selfEdit(g.Src, 7)) // an edit of this tree may meet the limit: a quiet panic is allowed
+				edit(cp, 7)
 				nt, stop, pan := parseCatch(q, g.Src, cp)
 				if pan != nil {
 					if err, ok := pan.(error); !ok || !strings.Contains(err.Error(), "limit") {
@@ -156,7 +161,13 @@ func TestParseAndEditAtTheChildPageLimitRace(t *testing.T) {
 			}
 		}()
 		wg.Wait()
+		for _, cp := range kept {
+			cp.Release()
+		}
 		base.Release()
+	}
+	if refused.Load() == 0 {
+		t.Error("no edit met the limit")
 	}
 }
 
@@ -199,7 +210,7 @@ func TestSmallTreeHoldsSmallPages(t *testing.T) {
 		t.Fatal(stop)
 	}
 	defer tree.Release()
-	if got := tree.PageBytes(); got > 112<<10 {
-		t.Errorf("the tree of %d bytes of source holds %d KB of pages, want at most 112", len(g.Src), got>>10)
+	if got := tree.PageBytes(); got > 24<<10 {
+		t.Errorf("the tree of %d bytes of source holds %d KB of pages, want at most 24", len(g.Src), got>>10)
 	}
 }
