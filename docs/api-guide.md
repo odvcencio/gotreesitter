@@ -370,7 +370,15 @@ for _, inj := range result.Injections {
 }
 ```
 
-It supports static (`#set! injection.language "javascript"`) and dynamic (`@injection.language` capture) language detection, recursive nested injections, and incremental reparse with child tree reuse.
+A pattern captures the embedded text as `@injection.content`. The capture `@injection.language` names its language, such as the word after a Markdown fence. A pattern without that capture sets the name:
+
+- `(#set! injection.language "javascript")`;
+- `(#set! injection.self)`: the language of the document that the pattern searches;
+- `(#set! injection.parent)`: the language around that document.
+
+If a pattern has several of these, the first that gives a name counts.
+
+Embedded text can have injections too. `ParseIncremental` keeps the tree of an embedded text if neither the text nor its place has changed. If you type a character, it parses each embedded text behind that character again.
 
 The text of the content node's named children is left out, because it belongs to the outer document. In this Markdown file, the list and the quote own the indentation and the `> `, and the YAML code is `a: 1`, `b:`, `  c: 2`:
 
@@ -399,6 +407,16 @@ The text of the content node's named children is left out, because it belongs to
 ```
 
 Neovim reads these queries in the same way. tree-sitter's own highlighter leaves out the anonymous children too.
+
+In a template, the pieces of HTML between the code belong together: an element can start in one piece and end in another. With `injection.combined`, all matches of a pattern that name the same language are one document:
+
+```scheme
+((content) @injection.content
+ (#set! injection.language "html")
+ (#set! injection.combined))
+```
+
+`inj.Ranges` then has the pieces in the order of the text, and `inj.Tree` is one tree for all of them.
 
 ## Source rewriting
 
@@ -857,7 +875,7 @@ if err != nil {
 visible := hl.HighlightTreeRange(tree, firstByte, endByte)
 ```
 
-`HighlightTreeRange` returns what `Highlight` returns for the whole source, cut at both ends of the range. The query goes only through the nodes that touch the range, and only the injected documents that touch it are parsed, so the time depends on the size of the range and not on the size of the file. After an edit, update the tree as [Incremental reparsing](#incremental-reparsing) shows and ask again. `HighlightTreeRangeUTF16` takes and returns offsets in UTF-16 code units.
+`HighlightTreeRange` returns what `Highlight` returns for the whole source, cut at both ends of the range. The query goes only through the nodes that touch the range, and only the injected documents that touch it are parsed, so the time depends on the size of the range and not on the size of the file. Some templates put the parts of one language together into one document: the HTML of a template, the Ruby code of an ERB file. The first call for a part of such a document parses all of it. The highlighter keeps the tree for the next call, until the text changes. After an edit, update the tree as [Incremental reparsing](#incremental-reparsing) shows and ask again. `HighlightTreeRangeUTF16` takes and returns offsets in UTF-16 code units.
 
 Code inside a document gets the colors of its own language if the program imports the aggregate `grammars` package:
 
@@ -870,6 +888,14 @@ Code inside a document gets the colors of its own language if the program import
 | Earthfile | `RUN` shell commands |
 | justfile | Recipe bodies (using `#!` interpreter or Bash) |
 | YAML | `run`, `script`, `before_script`, and `after_script` shell values |
+| ERB | The HTML, and the Ruby code between `<%` and `%>` |
+| PHP | The HTML around the code, and heredocs and nowdocs whose end mark names a language, such as `SQL` |
+| Twig | The HTML |
+| Liquid | The HTML, the contents of `style`, `stylesheet`, `javascript` and `schema`, and YAML frontmatter |
+| EEx, HEEx | The Elixir code |
+| templ | `<script>`, `<style>`, and the bodies of script templates |
+
+This goes on inside the embedded code, down to ten levels: a `<script>` in the HTML of an ERB file has colors, and so has one in the HTML of a Markdown fence.
 
 The language comes from the fence, or from the `lang` or `type` attribute of the element. It can be a language name (`kotlin`), an alias (`c++`), or a file extension (`kt`). Code in a language without a grammar stays plain. Builds with the `grammar_subset` tag and the standalone grammar packages do not do this by themselves. To add it there, or to change what a language does, call `RegisterHighlighterInjection`.
 

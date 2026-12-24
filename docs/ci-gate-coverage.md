@@ -428,6 +428,11 @@ language it compares `Node.Symbol`, `Node.GrammarSymbol`, `Node.ParseState` and
 `Node.NextParseState` with C's functions, and it looks up every name of a grammar with
 `Language.SymbolForName`.
 
+`TestParityInjections` runs in the same two steps. It compares embedded documents that consist
+of many ranges, such as the HTML of an ERB file, with those of C: for a template of ERB, PHP,
+Liquid and EEx each, and for random changes to them (40 in the smoke step, 600 in the exhaustive
+one).
+
 `TestParityQueryExactTop50Generated` needs the C grammars of the top 50
 languages. It runs in the highlight step of `parity-cgo-exhaustive`, which
 builds all grammars.
