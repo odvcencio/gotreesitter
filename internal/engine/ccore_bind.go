@@ -590,7 +590,7 @@ func ccoreNodeTablesForLocked(lang *Language, c *ccoreLanguageTables) *ccore.Nod
 
 // ccoreWithScanner returns cfg with a fresh per-parser scanner hook. When its
 // tables declare external symbols without an attached scanner, it installs
-// ccoreNoopScannerHook matching C tree-sitter (C/parser.c:653).
+// ccoreNoScanner.
 func ccoreWithScanner(cfg ccore.Config, scanner ExternalScanner) (ccore.Config, error) {
 	if scanner != nil {
 		sc, err := newCcoreExtScanner(scanner)
@@ -599,7 +599,7 @@ func ccoreWithScanner(cfg ccore.Config, scanner ExternalScanner) (ccore.Config, 
 		}
 		cfg.Scanner = sc.hook()
 	} else if cfg.Tables != nil && len(cfg.Tables.ExternalSymbols) > 0 {
-		cfg.Scanner = ccoreNoopScannerHook()
+		cfg.Scanner = ccoreNoScanner{}
 	}
 	return cfg, nil
 }

@@ -9,7 +9,6 @@ import (
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
-	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
 )
@@ -762,16 +761,35 @@ func CcoreTestScanExternalScannerAllocs(t *testing.T, sc ExternalScanner, doc []
 	defer a.close()
 	buf := make([]byte, 32)
 	var out ccore.ExtScan
-	if !a.scan(doc, 0, 0, 0, nil, valid, buf, &out) {
+	if !a.hook().Scan(doc, 0, 0, 0, nil, valid, buf, &out) {
 		t.Fatal("warmup scan returned false")
 	}
 	allocs := testing.AllocsPerRun(200, func() {
-		if !a.scan(doc, 0, 0, 0, nil, valid, buf, &out) {
+		if !a.hook().Scan(doc, 0, 0, 0, nil, valid, buf, &out) {
 			t.Fatal("steady-state scan returned false")
 		}
 	})
 	return out, allocs
 }
+
+// cursorProbe is a scanner hook that finds nothing. It keeps the first cursor that the core gives it.
+type cursorProbe struct {
+	cursor ccore.ScannerCursor
+	called bool
+}
+
+func (*cursorProbe) Scan([]byte, int, uint32, uint32, []byte, []bool, []byte, *ccore.ExtScan) bool {
+	return false
+}
+
+func (p *cursorProbe) ScanIncluded(_ []byte, cursor ccore.ScannerCursor, _ []byte, _ []bool, _ []byte, _ *ccore.ExtScan) bool {
+	if !p.called {
+		p.cursor, p.called = cursor, true
+	}
+	return false
+}
+
+func (*cursorProbe) Close() {}
 
 // CcoreTestScanIncludedExternalScannerAllocs captures a real multi-range
 // ccore.ScannerCursor from ccore.Parser.ParseIncluded and drives a real
@@ -783,19 +801,8 @@ func CcoreTestScanIncludedExternalScannerAllocs(t *testing.T, lang *Language, sr
 	if err != nil {
 		t.Fatalf("ccoreConfig: %v", err)
 	}
-	var captured ccore.ScannerCursor
-	var gotCursor bool
-	cfg.Scanner = bind.NewRangedFuncScanner(
-		func([]byte, int, uint32, uint32, []byte, []bool, []byte, *ccore.ExtScan) bool { return false },
-		func(_ []byte, cursor ccore.ScannerCursor, _ []byte, _ []bool, _ []byte, _ *ccore.ExtScan) bool {
-			if !gotCursor {
-				captured = cursor
-				gotCursor = true
-			}
-			return false
-		},
-		func() {},
-	)
+	var probe cursorProbe
+	cfg.Scanner = &probe
 	cp, err := ccore.NewParser(cfg)
 	if err != nil {
 		t.Fatalf("ccore.NewParser: %v", err)
@@ -803,7 +810,7 @@ func CcoreTestScanIncludedExternalScannerAllocs(t *testing.T, lang *Language, sr
 	if tree, _ := cp.ParseIncluded(src, ranges); tree != nil {
 		tree.Release()
 	}
-	if !gotCursor {
+	if !probe.called {
 		t.Fatal("ccore.Parser did not invoke ScanIncluded to supply a ScannerCursor")
 	}
 
@@ -814,11 +821,11 @@ func CcoreTestScanIncludedExternalScannerAllocs(t *testing.T, lang *Language, sr
 	defer a.close()
 	buf := make([]byte, 32)
 	var out ccore.ExtScan
-	if !a.scanIncluded(src, captured, nil, valid, buf, &out) {
+	if !a.hook().ScanIncluded(src, probe.cursor, nil, valid, buf, &out) {
 		t.Fatal("warmup scanIncluded returned false")
 	}
 	allocs := testing.AllocsPerRun(200, func() {
-		if !a.scanIncluded(src, captured, nil, valid, buf, &out) {
+		if !a.hook().ScanIncluded(src, probe.cursor, nil, valid, buf, &out) {
 			t.Fatal("steady-state scanIncluded returned false")
 		}
 	})

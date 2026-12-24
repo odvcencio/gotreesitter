@@ -264,6 +264,10 @@ func (xMLExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure holds because the tag stack changes only right before Scan
+// returns true.
+func (xMLExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (s xMLExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*xmlScannerState)
 

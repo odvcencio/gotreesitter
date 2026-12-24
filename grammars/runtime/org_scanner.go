@@ -250,6 +250,10 @@ func (orgExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure holds because the stacks of indents, bullets and sections
+// change only right before Scan returns true.
+func (orgExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (sc orgExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	syms := sc.symbolTable()
 
