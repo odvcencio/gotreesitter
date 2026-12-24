@@ -171,6 +171,8 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	}
 	p.Store = c.view()
 	p.fresh, p.logging = false, false
+	p.clearCounts() // here, because a request can end before its first step
+	p.ops, p.multiOps, p.tokens, p.lexCalls = 0, 0, 0, 0
 	published := false
 	// The one exit path (lifetime.go, step 5), directly after the lease is taken. The request's
 	// ledger stays attached through endParse: its abort sweep and its drain (queued releases that
@@ -272,8 +274,6 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	}
 	p.notes.left = minNoteWork + noteWork*int64(len(src))
 	p.beginParse(old == nil)
-	p.ops = 0
-	p.multiOps = 0
 	p.zeroNodes, p.balanceChecks, p.balanceRefusals, p.multi = 0, 0, 0, nil
 	stop, done := p.parseAndPublish(src, reuseRoot)
 	if !done {
