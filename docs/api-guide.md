@@ -67,6 +67,10 @@ The environment variables `GOT_PARSE_MEMORY_BUDGET_MB` and
 `GOT_PARSE_MEMORY_HARD_CEILING_MB` set a fixed budget and a fixed ceiling in MiB;
 see [build-tags.md](build-tags.md#parse-memory-limits).
 
+When a tree is released or garbage collected, the library keeps its memory for the next
+parse: at most 128 MiB for the whole process. Memory that no parse has used for 30 seconds
+goes back to the garbage collector.
+
 A work-limit stop returns an empty stopped `ERROR` tree with one of these reasons:
 
 - `ParseStopIterationLimit`
