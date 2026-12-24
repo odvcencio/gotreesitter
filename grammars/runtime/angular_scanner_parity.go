@@ -198,65 +198,6 @@ func (a *angularExactScan) scanTagName() []byte {
 	return name
 }
 
-// scanComment ports scan_comment (C/src/scanner.c:133-163).
-func (a *angularExactScan) scanComment() bool {
-	if a.la() != '-' {
-		return false
-	}
-	a.adv()
-	if a.la() != '-' {
-		return false
-	}
-	a.adv()
-	dashes := 0
-	for a.la() != 0 {
-		switch a.la() {
-		case '-':
-			dashes++
-		case '>':
-			if dashes >= 2 {
-				a.res(angularTokComment)
-				a.adv()
-				a.mark()
-				return true
-			}
-			dashes = 0
-		default:
-			dashes = 0
-		}
-		a.adv()
-	}
-	return false
-}
-
-// scanRawText ports scan_raw_text (C/src/scanner.c:165-191).
-func (a *angularExactScan) scanRawText() bool {
-	if len(*a.tags) == 0 {
-		return false
-	}
-	a.mark()
-	endDelim := "</STYLE"
-	if (*a.tags)[len(*a.tags)-1].typ == htmlCScript {
-		endDelim = "</SCRIPT"
-	}
-	idx := 0
-	for a.la() != 0 {
-		if angularUpperExact(a.la()) == int32(endDelim[idx]) {
-			idx++
-			if idx == len(endDelim) {
-				break
-			}
-			a.adv()
-		} else {
-			idx = 0
-			a.adv()
-			a.mark()
-		}
-	}
-	a.res(angularTokRawText)
-	return true
-}
-
 // scanImplicitEndTag ports scan_implicit_end_tag (C/src/scanner.c:198-253).
 func (a *angularExactScan) scanImplicitEndTag() bool {
 	var parent *angularExactTag
@@ -357,7 +298,11 @@ func angularScanExact(tags *[]angularExactTag, lexer *gotreesitter.ExternalLexer
 	a := &angularExactScan{lx: lexer, vs: validSymbols, syms: syms, tags: tags}
 
 	if a.valid(angularTokRawText) && !a.valid(angularTokStartTagName) && !a.valid(angularTokEndTagName) {
-		return a.scanRawText()
+		if !htmlCRawText(a.lx, *a.tags, htmlCUpper, htmlRawTextStops) { // C/src/scanner.c:165-191
+			return false
+		}
+		a.res(angularTokRawText)
+		return true
 	}
 
 	for cIsSpace(rune(a.la())) {
@@ -370,7 +315,11 @@ func angularScanExact(tags *[]angularExactTag, lexer *gotreesitter.ExternalLexer
 		a.adv()
 		if a.la() == '!' {
 			a.adv()
-			return a.scanComment()
+			if !htmlCComment(a.lx) { // C/src/scanner.c:133-163
+				return false
+			}
+			a.res(angularTokComment)
+			return true
 		}
 		if a.valid(angularTokImplicitEndTag) {
 			return a.scanImplicitEndTag()

@@ -43,65 +43,6 @@ func (c *vueC) scanTagName() []byte {
 	return name
 }
 
-// scanComment is scan_comment (scanner.c:127-156).
-func (c *vueC) scanComment() bool {
-	if c.la() != '-' {
-		return false
-	}
-	c.adv()
-	if c.la() != '-' {
-		return false
-	}
-	c.adv()
-	dashes := 0
-	for c.la() != 0 {
-		switch c.la() {
-		case '-':
-			dashes++
-		case '>':
-			if dashes >= 2 {
-				c.res(vueTokComment)
-				c.adv()
-				c.mark()
-				return true
-			}
-			dashes = 0
-		default:
-			dashes = 0
-		}
-		c.adv()
-	}
-	return false
-}
-
-// scanRawText is scan_raw_text (scanner.c:158-184).
-func (c *vueC) scanRawText() bool {
-	if len(*c.tags) == 0 {
-		return false
-	}
-	c.mark()
-	end := "</STYLE"
-	if (*c.tags)[len(*c.tags)-1].typ == htmlCScript {
-		end = "</SCRIPT"
-	}
-	idx := 0
-	for c.la() != 0 {
-		if htmlCUpper(c.la()) == int32(end[idx]) {
-			idx++
-			if idx == len(end) {
-				break
-			}
-			c.adv()
-		} else {
-			idx = 0
-			c.adv()
-			c.mark()
-		}
-	}
-	c.res(vueTokRawText)
-	return true
-}
-
 // scanImplicitEndTag is scan_implicit_end_tag (scanner.c:191-242).
 func (c *vueC) scanImplicitEndTag() bool {
 	var parent *htmlCTag
@@ -286,7 +227,11 @@ func vueScanC(tags *[]htmlCTag, lexer *gotreesitter.ExternalLexer, validSymbols 
 		}
 	}
 	if c.valid(vueTokRawText) && !c.valid(vueTokStartTagName) && !c.valid(vueTokEndTagName) {
-		return c.scanRawText()
+		if !htmlCRawText(c.lx, *c.tags, htmlCUpper, htmlRawTextStops) { // scanner.c:158-184
+			return false
+		}
+		c.res(vueTokRawText)
+		return true
 	}
 	for cIsSpace(rune(c.la())) {
 		c.skip()
@@ -297,7 +242,11 @@ func vueScanC(tags *[]htmlCTag, lexer *gotreesitter.ExternalLexer, validSymbols 
 		c.adv()
 		if c.la() == '!' {
 			c.adv()
-			return c.scanComment()
+			if !htmlCComment(c.lx) { // scanner.c:127-156
+				return false
+			}
+			c.res(vueTokComment)
+			return true
 		}
 		if c.valid(vueTokImplicitEndTag) {
 			return c.scanImplicitEndTag()
