@@ -115,10 +115,10 @@ func (s *LexState) PlainTransitions() []LexTransition {
 	return plain
 }
 
-// PlainLexStates returns the states with their PlainTransitions, as a grammar
+// plainLexStates returns the states with their PlainTransitions, as a grammar
 // file holds them. The argument stays as it is. States that share a list share
 // its plain form.
-func PlainLexStates(states []LexState) []LexState {
+func plainLexStates(states []LexState) []LexState {
 	out := slices.Clone(states)
 	lists := make(map[lexListKey][]LexTransition)
 	for i := range out {

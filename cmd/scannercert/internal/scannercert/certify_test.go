@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // hashScanner turns "#" into the external PLUS token, but only for its first
@@ -73,30 +75,30 @@ func (panickingScanner) Scan(any, *gts.ExternalLexer, []bool) bool { panic("scan
 // miniLanguage is the smallest grammar the parser can run an external scanner
 // in: expression -> NUMBER | expression PLUS NUMBER, with PLUS external.
 func miniLanguage(scanner gts.ExternalScanner) *gts.Language {
-	return &gts.Language{
-		Name:              "mini",
+	return langtables.New(&engine.LanguageFields{
+		LanguageName:       "mini",
 		SymbolCount:        4,
 		TokenCount:         3,
 		ExternalTokenCount: 1,
 		StateCount:         6,
 		InitialState:       1,
 		ProductionIDCount:  2,
-		SymbolNames:       []string{"EOF", "NUMBER", "+", "expression"},
-		SymbolMetadata: []gts.SymbolMetadata{
-			{Name: "EOF"},
-			{Name: "NUMBER", Visible: true, Named: true},
-			{Name: "+", Visible: true},
-			{Name: "expression", Visible: true, Named: true},
+		SymbolNames:        []string{"EOF", "NUMBER", "+", "expression"},
+		SymbolMetadata: []engine.SymbolMetadata{
+			{SymbolName: "EOF"},
+			{SymbolName: "NUMBER", Visible: true, Named: true},
+			{SymbolName: "+", Visible: true},
+			{SymbolName: "expression", Visible: true, Named: true},
 		},
 		FieldNames: []string{""},
-		ParseActions: []gts.ParseActionEntry{
+		ParseActions: []engine.ParseActionEntry{
 			{},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 5}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 3, ProductionID: 1}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 4}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 5}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 3, ChildCount: 3, ProductionID: 1}}},
 		},
 		ParseTable: [][]uint16{
 			{0, 0, 0, 0},
@@ -106,7 +108,7 @@ func miniLanguage(scanner gts.ExternalScanner) *gts.Language {
 			{0, 5, 0, 0},
 			{6, 6, 6, 0},
 		},
-		LexModes: []gts.LexMode{
+		LexModes: []engine.LexMode{
 			{},
 			{},
 			{ExternalLexState: 1},
@@ -115,17 +117,17 @@ func miniLanguage(scanner gts.ExternalScanner) *gts.Language {
 			{ExternalLexState: 1},
 		},
 		ExternalLexStates: [][]bool{nil, {true}},
-		LexStates: []gts.LexState{
-			{Default: -1, EOF: -1, Transitions: []gts.LexTransition{
+		LexStates: []engine.LexState{
+			{Default: -1, EOF: -1, Transitions: []engine.LexTransition{
 				{Lo: '0', Hi: '9', NextState: 1},
 				{Lo: ' ', Hi: ' ', NextState: 2},
 			}},
-			{AcceptToken: 1, Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: '0', Hi: '9', NextState: 1}}},
-			{Skip: true, Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2}}},
+			{AcceptToken: 1, Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: '0', Hi: '9', NextState: 1}}},
+			{Skip: true, Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2}}},
 		},
-		ExternalScanner: scanner,
-		ExternalSymbols: []gts.Symbol{2},
-	}
+		ExternalScanner: engine.WrapHostScanner(scanner),
+		ExternalSymbols: []engine.Symbol{2},
+	})
 }
 
 func miniCorpus() *Corpus {

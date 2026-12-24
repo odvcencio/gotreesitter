@@ -478,7 +478,7 @@ func (p *Parser) checkLanguageCompatible() error {
 
 func (p *Parser) checkDFALexer() error {
 	if p == nil || p.language == nil || len(p.language.lexStates()) == 0 {
-		return fmt.Errorf("no DFA lexer available for language (use ParseWithTokenSource instead)")
+		return errors.New("the language has no lexer tables: load its grammar file with LoadLanguage, or parse with ParseWithTokenSource")
 	}
 	return nil
 }

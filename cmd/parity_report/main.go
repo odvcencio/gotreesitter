@@ -10,6 +10,7 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func parseSmokeDegradedReason(report grammars.ParseSupport) string {
@@ -98,7 +99,7 @@ func main() {
 		lang := entry.Language()
 		src := []byte(sample)
 
-		st := runStatus{name: report.Name, backend: report.Backend, quality: entry.Quality, fieldMapCount: len(lang.FieldMapEntries)}
+		st := runStatus{name: report.Name, backend: report.Backend, quality: entry.Quality, fieldMapCount: len(langtables.Fields(lang).FieldMapEntries)}
 		if report.Backend == grammars.ParseBackendDFAPartial {
 			st.reason = report.Reason
 		}

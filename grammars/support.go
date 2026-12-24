@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // ParseQuality summarizes how trustworthy a grammar's parse output is.
@@ -57,7 +58,7 @@ func EvaluateParseSupport(entry LangEntry, lang *gotreesitter.Language) ParseSup
 		LanguageVersion:         lang.Version(),
 		VersionCompatible:       lang.CompatibleWithRuntime(),
 		HasTokenSourceFactory:   entry.TokenSourceFactory != nil,
-		HasDFALexer:             len(lang.LexStates) > 0,
+		HasDFALexer:             len(langtables.Fields(lang).LexStates) > 0,
 		RequiresExternalScanner: lang.ExternalTokenCount > 0,
 		HasExternalScanner:      lang.ExternalScanner != nil,
 		Backend:                 ParseBackendUnsupported,

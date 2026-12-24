@@ -280,10 +280,10 @@ func TestExternalScannerOrderAdapterPreservesGeneratedExternalLexStateRows(t *te
 		{false, true},
 	}
 	targetLang := NewLanguage(&LanguageFields{
-		GeneratedByGrammargen:           true,
-		SymbolNames:                     targetNames,
-		ExternalSymbols:                 []Symbol{100, 200},
-		ExternalLexStates:               targetRows,
+		GeneratedByGrammargen: true,
+		SymbolNames:           targetNames,
+		ExternalSymbols:       []Symbol{100, 200},
+		ExternalLexStates:     targetRows,
 	})
 	_, ok := AdaptExternalScannerByExternalOrder(sourceLang, targetLang)
 	if !ok {
@@ -301,7 +301,6 @@ func TestExternalScannerOrderAdapterPreservesGeneratedExternalLexStateRows(t *te
 		}
 	}
 }
-
 
 // --- scanner mode: probes, delivery, wrappers, pass-through ---
 
@@ -366,10 +365,10 @@ func (s modeProbeScanner) Create() any {
 	}
 	return s.payload
 }
-func (modeProbeScanner) Destroy(any)                           {}
+func (modeProbeScanner) Destroy(any)                              {}
 func (modeProbeScanner) Scan(any, *extscanner.Lexer, []bool) bool { return false }
-func (modeProbeScanner) Serialize(any, []byte) int             { return 0 }
-func (modeProbeScanner) Deserialize(any, []byte)               {}
+func (modeProbeScanner) Serialize(any, []byte) int                { return 0 }
+func (modeProbeScanner) Deserialize(any, []byte)                  {}
 
 // scanThroughCore binds sc as the core does and runs one scan with the valid mask.
 func scanThroughCore(t *testing.T, sc ExternalScanner, valid []bool) (*ccoreExtScanner, ccore.ExtScan, bool) {
@@ -407,11 +406,11 @@ type opaquePayload struct {
 	inner any
 }
 
-func (lyingScanner) Create() any                           { return &opaquePayload{inner: &modeProbe{}} }
-func (lyingScanner) Destroy(any)                           {}
+func (lyingScanner) Create() any                              { return &opaquePayload{inner: &modeProbe{}} }
+func (lyingScanner) Destroy(any)                              {}
 func (lyingScanner) Scan(any, *extscanner.Lexer, []bool) bool { return false }
-func (lyingScanner) Serialize(any, []byte) int             { return 0 }
-func (lyingScanner) Deserialize(any, []byte)               {}
+func (lyingScanner) Serialize(any, []byte) int                { return 0 }
+func (lyingScanner) Deserialize(any, []byte)                  {}
 
 // unregisteredScanner is not on the list.
 type unregisteredScanner struct{ modeProbeScanner }
@@ -668,11 +667,11 @@ type pointerScanner struct{}
 
 var pointerScannerCreates int
 
-func (*pointerScanner) Create() any                           { pointerScannerCreates++; return nil }
-func (*pointerScanner) Destroy(any)                           {}
+func (*pointerScanner) Create() any                              { pointerScannerCreates++; return nil }
+func (*pointerScanner) Destroy(any)                              {}
 func (*pointerScanner) Scan(any, *extscanner.Lexer, []bool) bool { return false }
-func (*pointerScanner) Serialize(any, []byte) int             { return 0 }
-func (*pointerScanner) Deserialize(any, []byte)               {}
+func (*pointerScanner) Serialize(any, []byte) int                { return 0 }
+func (*pointerScanner) Deserialize(any, []byte)                  {}
 
 // TestBindingRefusesANilScannerValueBeforeCreate: a nil interface, a typed nil
 // scanner and an adapter without an inner scanner are refused with the named
@@ -717,8 +716,8 @@ func (s destroyPanicScanner) Destroy(any) {
 	}
 }
 func (destroyPanicScanner) Scan(any, *extscanner.Lexer, []bool) bool { panic("scanner failure") }
-func (destroyPanicScanner) Serialize(any, []byte) int             { return 0 }
-func (destroyPanicScanner) Deserialize(any, []byte)               {}
+func (destroyPanicScanner) Serialize(any, []byte) int                { return 0 }
+func (destroyPanicScanner) Deserialize(any, []byte)                  {}
 
 // TestScanPanicThenDestroyPanicDestroysTheRuntimePayloadOnce: a scan panics, the end of the parse
 // releases the payload, and Destroy panics too. Another release must not destroy the payload again.
@@ -1025,7 +1024,7 @@ func TestCcoreCustomScannerEqualAndTablesMuPanicSafety(t *testing.T) {
 	}
 
 	lang := NewLanguage(&LanguageFields{
-		LanguageName:               "embedded_noncomparable_scanner_test",
+		LanguageName:       "embedded_noncomparable_scanner_test",
 		SymbolCount:        3,
 		TokenCount:         2,
 		StateCount:         4,
@@ -1357,7 +1356,7 @@ func TestCcoreExtScannerSteadyStateZeroAllocs(t *testing.T) {
 // ranges.
 func TestExternalScannerConsumerCompatibility(t *testing.T) {
 	lang := NewLanguage(&LanguageFields{
-		LanguageName:               "consumer_compat_scanner_test",
+		LanguageName:       "consumer_compat_scanner_test",
 		SymbolCount:        3,
 		TokenCount:         2,
 		StateCount:         4,
@@ -1466,7 +1465,7 @@ func (s twoRangeRestoreScanner) Scan(_ any, l *extscanner.Lexer, valid []bool) b
 // oneTokenLanguage returns a language whose only token comes from sc: a root with one tok, symbol 1.
 func oneTokenLanguage(sc ExternalScanner) *Language {
 	return NewLanguage(&LanguageFields{
-		LanguageName:               "one_token_scanner_test",
+		LanguageName:       "one_token_scanner_test",
 		SymbolCount:        3,
 		TokenCount:         2,
 		StateCount:         4,

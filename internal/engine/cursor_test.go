@@ -1403,13 +1403,20 @@ func TestTreeEditInLookaheadOfHeapLeaf(t *testing.T) {
 			t.Fatal(err)
 		}
 		ts := &nextOnlyTokenSource{tokens: []Token{
-			{Symbol: 1, EndByte: 1, ExternalScannerToken: true, lexerLookaheadEndByte: 1 + look},
+			{Symbol: 1, EndByte: 1, ExternalScannerToken: true},
 			{Symbol: 2, StartByte: 1, EndByte: 2},
 			{Symbol: 1, StartByte: 2, EndByte: 5},
 			{StartByte: 5, EndByte: 5},
 		}}
 		stream := newCcoreStreamAdapter(ts, src, nil)
-		ct, stop := p.ParseWithStream(src, ccore.TokenStreamFunc(stream.nextToken))
+		next := func(state uint16, states []uint16, start ccore.Length, cursor uint32, out *ccore.StreamToken) bool {
+			ok := stream.nextToken(state, states, start, cursor, out)
+			if ok && out.StartByte == 0 {
+				out.LookaheadEnd = 1 + look // a token source does not say what it has read
+			}
+			return ok
+		}
+		ct, stop := p.ParseWithStream(src, ccore.TokenStreamFunc(next))
 		if stop != "" || ct == nil || ct.Root() == 0 {
 			t.Fatalf("stream parse failed: %s", stop)
 		}

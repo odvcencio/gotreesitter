@@ -1263,7 +1263,7 @@ func TestInjectionRegisteredChildErrorsPropagate(t *testing.T) {
 			lang *Language
 			want string
 		}{
-			{"no DFA", a2BadChildNoDFA(), "no DFA"},
+			{"no lexer tables", a2BadChildNoDFA(), "no lexer tables"},
 			{"incompatible version", a2BadChildVersion(), "incompatible"},
 		}
 		for _, tc := range cases {
@@ -1320,7 +1320,7 @@ func TestInjectionRegisteredChildErrorsPropagate(t *testing.T) {
 		if err == nil {
 			t.Fatalf("ParseIncremental succeeded with %+v, want registered-child error", result)
 		}
-		if !strings.Contains(err.Error(), "arithmetic") || !strings.Contains(err.Error(), "no DFA") {
+		if !strings.Contains(err.Error(), "arithmetic") || !strings.Contains(err.Error(), "no lexer tables") {
 			t.Fatalf("error %q does not identify language and cause", err)
 		}
 		if ip.prevResult != nil {
@@ -1345,7 +1345,7 @@ func TestInjectionRegisteredChildErrorsPropagate(t *testing.T) {
 		if err == nil {
 			t.Fatalf("Parse succeeded with %+v, want nested registered-child error", result)
 		}
-		if !strings.Contains(err.Error(), "badlang") || !strings.Contains(err.Error(), "no DFA") {
+		if !strings.Contains(err.Error(), "badlang") || !strings.Contains(err.Error(), "no lexer tables") {
 			t.Fatalf("error %q does not identify nested language and cause", err)
 		}
 		if ip.prevResult != nil {

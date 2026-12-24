@@ -8,10 +8,6 @@ const OutlineDeclineNilOutliner = "nil_outliner"
 const OutlineDeclineNilRootNode = "nil_root_node"
 const OutlineDeclineNilTree = "nil_tree"
 const OutlineDeclineQueryEmpty = "query_empty"
-const ParseActionAccept ParseActionType = 2
-const ParseActionRecover ParseActionType = 3
-const ParseActionReduce ParseActionType = 1
-const ParseActionShift ParseActionType = 0
 const ParseStopAccepted ParseStopReason = "accepted"
 const ParseStopAcceptedPrefix ParseStopReason = "accepted_prefix"
 const ParseStopCancelled ParseStopReason = "cancelled"
@@ -78,19 +74,12 @@ func *Language.CompatibleWithRuntime() bool
 func *Language.FieldByName(name string) (FieldID, bool)
 func *Language.GrammarBlobSHA256() ([32]byte, bool)
 func *Language.IsSupertype(sym Symbol) bool
-func *Language.LexerStateAcceptsEndBeforeEOF(index int) bool
-func *Language.SetLexerEndStates(indices []uint32) error
 func *Language.Size() int64
 func *Language.SupertypeChildren(sym Symbol) []Symbol
 func *Language.SymbolByName(name string) (Symbol, bool)
 func *Language.SymbolForName(name string, named bool) (Symbol, bool)
 func *Language.TokenSymbolsByName(name string) []Symbol
 func *Language.Version() uint32
-func *LexMode.SetAfterWhitespaceLexStateIndex(idx uint32)
-func *LexMode.SetLexStateIndex(idx uint32)
-func *LexState.PlainTransitions() []LexTransition
-func *Lexer.Next(startState uint32) Token
-func *Lexer.NextWithErrorRuns(startState uint32) Token
 func *LookaheadIterator.CurrentSymbol() Symbol
 func *LookaheadIterator.CurrentSymbolName() string
 func *LookaheadIterator.Language() *Language
@@ -296,21 +285,15 @@ func *coreScanTokenSourceAdapter.SkipToByte(offset uint32) Token
 func *coreScanTokenSourceAdapter.SupportsIncrementalReuse() bool
 func AdaptExternalScannerByExternalOrder(sourceLang *Language, targetLang *Language) (ExternalScanner, bool)
 func Bind(tree *Tree) *BoundTree
-func DecodeLargeStateGotosTrailer(r *bytes.Reader) (map[uint64]StateID, error)
 func DecodeUTF16Bytes(source []byte, order UTF16ByteOrder) ([]uint16, error)
 func DiffChangedRanges(oldTree *Tree, newTree *Tree) []Range
 func EncodeLanguageBlob(lang *Language) ([]byte, error)
 func EncodeLanguageBlobWithGenerator(lang *Language, generatorVersion string) ([]byte, error)
-func EncodeLargeStateGotosTrailer(m map[uint64]StateID) ([]byte, error)
 func IncludedRangesForUTF16(source []uint16, ranges []UTF16Range) ([]Range, bool)
-func InferGeneratedRepeatAuxMetadata(lang *Language)
 func InputEncoding.String() string
-func LexMode.AfterWhitespaceLexStateIndex() uint32
-func LexMode.LexStateIndex() uint32
 func LoadLanguage(data []byte) (*Language, error)
 func NewHighlighter(lang *Language, highlightQuery string, opts ...HighlighterOption) (*Highlighter, error)
 func NewInjectionParser() *InjectionParser
-func NewLexer(states []LexState, source []byte) *Lexer
 func NewLookaheadIterator(lang *Language, state StateID) (*LookaheadIterator, error)
 func NewOutliner(lang *Language, tagsQuery string, opts ...OutlinerOption) (*Outliner, error)
 func NewParser(lang *Language) *Parser
@@ -332,12 +315,8 @@ func QueryCapture.Text(source []byte) string
 func QueryCapture.UTF16Range(tree *Tree) (UTF16Range, bool)
 func QueryMatch.SetValues(q *Query, key string) []string
 func QueryPredicate.PropertyPredicate() (property QueryPropertyPredicate, ok bool)
-func ReadAllGzipWithSizeHint(r io.Reader, compressed []byte) ([]byte, error)
 func RegisterHighlighterInjection(parentLanguage string, spec HighlighterInjectionSpec)
-func RepairNoLookaheadLexModes(lang *Language)
 func UTF16ByteOrder.String() string
-func UnwrapLanguageBlobEnvelope(data []byte) (compressed []byte, expectsTrailer bool, err error)
-func UnwrapLanguageBlobVersionHeader(data []byte) (payload []byte, info LanguageBlobInfo, err error)
 func Walk(node *Node, fn func(node *Node, depth int) WalkAction)
 func WithHighlighterTimeoutMicros(timeoutMicros uint64) HighlighterOption
 func WithOldTree(oldTree *Tree) ParseOption
@@ -355,8 +334,6 @@ func WithTaggerTimeoutMicros(timeoutMicros uint64) TaggerOption
 func WithTaggerTokenSourceFactory(factory func(source []byte) TokenSource) TaggerOption
 func WithTokenSource(ts TokenSource) ParseOption
 func WithTokenSourceFactory(factory func(source []byte) TokenSource) HighlighterOption
-func WrapLanguageBlobEnvelope(compressed []byte) ([]byte, error)
-func WrapLanguageBlobVersionHeader(payload []byte, minRuntimeVersion uint32, generatorVersion string) ([]byte, error)
 func engineExternalScanner.Create() any
 func engineExternalScanner.Deserialize(payload any, b []byte)
 func engineExternalScanner.Destroy(payload any)
@@ -390,7 +367,6 @@ type ByteSkippableTokenSource interface { TokenSource SkipToByte(offset uint32) 
 type ExternalLexer struct { raw scanner.Lexer }
 type ExternalScanner interface { Create() any Deserialize(payload any, buf []byte) Destroy(payload any) Scan(payload any, lexer *ExternalLexer, validSymbols []bool) bool Serialize(payload any, buf []byte) int }
 type FieldID uint16
-type FieldMapEntry struct { FieldID FieldID ChildIndex uint8 Inherited bool }
 type HighlightRange struct { StartByte uint32 EndByte uint32 Capture string PatternIndex int }
 type Highlighter struct { raw engine.Highlighter }
 type HighlighterInjectionResolver func(languageHint string) (lang *Language, highlightQuery string, tokenSourceFactory func(source []byte) TokenSource, ok bool)
@@ -403,13 +379,9 @@ type InjectionParser struct { raw engine.InjectionParser }
 type InjectionResult struct { Tree *Tree Injections []Injection }
 type InputEdit struct { StartByte uint32 OldEndByte uint32 NewEndByte uint32 StartPoint Point OldEndPoint Point NewEndPoint Point }
 type InputEncoding uint8
-type Language struct { eng engine.Language Name string GeneratedByGrammargen bool LanguageVersion uint32 SymbolCount uint32 TokenCount uint32 ExternalTokenCount uint32 StateCount uint32 LargeStateCount uint32 FieldCount uint32 ProductionIDCount uint32 SymbolNames []string SymbolMetadata []SymbolMetadata FieldNames []string ParseTable [][]uint16 SmallParseTable []uint16 SmallParseTableMap []uint32 ParseActions []ParseActionEntry LargeStateGotos map[uint64]StateID LexModes []LexMode LexStates []LexState KeywordLexStates []LexState KeywordCaptureToken Symbol LayoutFallbackLexState uint16 HasLayoutFallbackLexState bool FieldMapSlices [][2]uint16 FieldMapEntries []FieldMapEntry AliasSequences [][]Symbol ProductionSignatures []ProductionSignature PrimaryStateIDs []StateID ReservedWords []Symbol MaxReservedWordSetSize uint16 SupertypeSymbols []Symbol SupertypeMapSlices [][2]uint16 SupertypeMapEntries []Symbol HiddenChoicePassthroughSymbols []bool Metadata LanguageMetadata ExternalScanner ExternalScanner ExternalSymbols []Symbol ImmediateTokens []bool ZeroWidthTokens []bool ExternalLexStates [][]bool InitialState StateID NonTerminalAliasMap [][]Symbol }
+type Language struct { eng engine.Language Name string LanguageVersion uint32 SymbolCount uint32 TokenCount uint32 ExternalTokenCount uint32 StateCount uint32 FieldCount uint32 SymbolNames []string SymbolMetadata []SymbolMetadata FieldNames []string SupertypeSymbols []Symbol Metadata LanguageMetadata ExternalScanner ExternalScanner ExternalSymbols []Symbol ExternalLexStates [][]bool }
 type LanguageBlobInfo struct { HasHeader bool SchemaVersion uint16 GeneratorVersion string MinRuntimeVersion uint32 }
 type LanguageMetadata struct { MajorVersion uint8 MinorVersion uint8 PatchVersion uint8 }
-type LexMode struct { LexState uint16 ExternalLexState uint16 ReservedWordSetID uint16 AfterWhitespaceLexState uint16 LexStateID uint32 AfterWhitespaceLexStateID uint32 }
-type LexState struct { AcceptToken Symbol AcceptPriority int16 Skip bool AcceptEOF bool Default int EOF int Transitions []LexTransition }
-type LexTransition struct { Lo rune Hi rune NextState int Skip bool set *[]struct { Lo rune Hi rune } }
-type Lexer struct { raw engine.Lexer }
 type LookaheadIterator struct { raw engine.LookaheadIterator }
 type Node struct { raw engine.Node }
 type OutlineOwnerRule struct { NodeType string OwnerField string Unwrap []string NameTypes []string }
@@ -417,9 +389,6 @@ type OutlineReport struct { Symbols int OmittedNoName int OmittedDuplicate int O
 type OutlineSymbol struct { Kind string Name string NodeType string Range Range NameRange Range Owner string Children []OutlineSymbol }
 type Outliner struct { raw engine.Outliner }
 type OutlinerOption func(*Outliner)
-type ParseAction struct { Type ParseActionType State StateID Symbol Symbol ChildCount uint8 DynamicPrecedence int16 ProductionID uint16 Extra bool ExtraChain bool Repetition bool }
-type ParseActionEntry struct { Reusable bool Actions []ParseAction }
-type ParseActionType uint8
 type ParseOption func(*parseConfig)
 type ParseResult struct { Tree *Tree Profile IncrementalParseProfile ProfileAvailable bool }
 type ParseRuntime struct { StopReason ParseStopReason RetryStopReason ParseStopReason IncrementalOldTreeReuseRoute bool SourceLen uint32 ExpectedEOFByte uint32 RootEndByte uint32 Truncated bool TokenSourceEOFEarly bool TokensConsumed uint64 LastTokenEndByte uint32 LastTokenSymbol Symbol LastTokenWasEOF bool IterationLimit int NodeLimit int MemoryBudgetBytes int64 MemoryBudgetStopSource string RuntimeHeapGrowthBytes uint64 RuntimeSysGrowthBytes uint64 Iterations int NodesAllocated int ArenaBytesAllocated int64 MaxStacksSeen int SingleStackTokens uint64 MultiStackTokens uint64 MultiStackIterations int }
@@ -434,7 +403,6 @@ type ParserPool struct { raw engine.ParserPool }
 type ParserPoolOption func(*parserPoolConfig)
 type Point struct { Row uint32 Column uint32 }
 type PointSkippableTokenSource interface { ByteSkippableTokenSource SkipToByteWithPoint(offset uint32, pt Point) Token }
-type ProductionSignature struct { LHS Symbol ProductionID uint16 RHS []Symbol }
 type Query struct { raw engine.Query }
 type QueryCapture struct { Name string Node *Node override unsafe.Pointer }
 type QueryCursor struct { raw engine.QueryCursor }
@@ -450,7 +418,7 @@ type SymbolMetadata struct { Name string Visible bool Named bool Supertype bool 
 type Tag struct { Kind string Name string Range Range NameRange Range }
 type Tagger struct { raw engine.Tagger }
 type TaggerOption func(*Tagger)
-type Token struct { Text string StartByte uint32 EndByte uint32 StartPoint Point EndPoint Point lexerLookaheadEndByte uint32 missingStackRef uint32 lexerSkippedPrefixStart uint32 Symbol Symbol Missing bool NoLookahead bool ExternalScannerToken bool lexFlags uint8 }
+type Token struct { Text string StartByte uint32 EndByte uint32 StartPoint Point EndPoint Point Symbol Symbol Missing bool NoLookahead bool ExternalScannerToken bool }
 type TokenSource interface { Next() Token }
 type TokenSourceFactory func(source []byte) (TokenSource, error)
 type TokenSourceRebuilder interface { RebuildTokenSource(source []byte, lang *Language) (TokenSource, error) }

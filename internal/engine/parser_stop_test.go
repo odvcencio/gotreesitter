@@ -31,7 +31,7 @@ func (s *goDotTokenSource) Next() Token {
 
 func buildGoDotLeafLanguage() *Language {
 	return NewLanguage(&LanguageFields{
-		LanguageName:               "go",
+		LanguageName:       "go",
 		SymbolCount:        3,
 		TokenCount:         2,
 		ExternalTokenCount: 0,

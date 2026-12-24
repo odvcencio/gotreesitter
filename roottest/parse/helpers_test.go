@@ -6,7 +6,6 @@ package parse_test
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -15,6 +14,7 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // from roottest/bench/benchmark_test.go
@@ -241,14 +241,7 @@ func (s issue454UncertifiedReadScanner) ExternalScannerForLanguage(lang *gts.Lan
 
 // moved from roottest/parse/issue454_incremental_repro_test.go
 func issue454UncertifiedLanguage(original *gts.Language) *gts.Language {
-	source := reflect.ValueOf(original).Elem()
-	clone := reflect.New(source.Type()).Elem()
-	for i := 0; i < source.NumField(); i++ {
-		if source.Type().Field(i).IsExported() {
-			clone.Field(i).Set(source.Field(i))
-		}
-	}
-	language := clone.Addr().Interface().(*gts.Language)
+	language := langtables.New(langtables.Fields(original))
 	if original.ExternalScanner != nil {
 		language.ExternalScanner = issue454UncertifiedReadScanner{original.ExternalScanner}
 	}

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // All tokens of YAML come from its external scanner. The lexer of the pinned
@@ -20,9 +22,9 @@ func TestYAMLLexerAcceptsEndAnywhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, obj := range []*gts.Language{lang, loaded} {
-		if len(obj.LexStates) != 2 || !obj.LexerStateAcceptsEndBeforeEOF(0) || obj.LexStates[0].EOF != 1 || len(obj.LexStates[0].Transitions) != 0 {
-			t.Fatalf("lex states %+v, want a start state that accepts the end anywhere and reads nothing", obj.LexStates)
+	for _, f := range []*engine.LanguageFields{langtables.Fields(lang), langtables.Fields(loaded)} {
+		if len(f.LexStates) != 2 || !f.LexerStateAcceptsEndBeforeEOF(0) || f.LexStates[0].EOF != 1 || len(f.LexStates[0].Transitions) != 0 {
+			t.Fatalf("lex states %+v, want a start state that accepts the end anywhere and reads nothing", f.LexStates)
 		}
 	}
 	c, err := GenerateC(g)

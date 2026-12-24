@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter/grammargen"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 const emitcQueryMainC = `#include <stdio.h>
@@ -87,7 +88,7 @@ func TestEmitCSingletonAliasQueryPinned(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EmitC: %v", err)
 		}
-		t.Logf("alias sequences=%v nonterm alias map=%v", lang.AliasSequences, lang.NonTerminalAliasMap)
+		t.Logf("alias sequences=%v nonterm alias map=%v", langtables.Fields(lang).AliasSequences, langtables.Fields(lang).NonTerminalAliasMap)
 		main := strings.ReplaceAll(emitcQueryMainC, "LANG_FN", "tree_sitter_singleton_alias_test")
 		artifact := emitcOracleCompile(t, code, main, nil, false)
 		qpath := emitcWriteInput(t, query)

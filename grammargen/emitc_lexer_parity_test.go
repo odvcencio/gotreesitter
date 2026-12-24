@@ -60,6 +60,8 @@ import (
 	"time"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 const emitcWalkerMainC = `#include <stdio.h>
@@ -541,20 +543,22 @@ func TestEmitCAliasSequencesGateMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateLanguage: %v", err)
 	}
-	if len(lang.FieldMapEntries) == 0 {
+	f := langtables.Fields(lang)
+	if len(f.FieldMapEntries) == 0 {
 		t.Fatal("test grammar must produce a non-empty field map")
 	}
-	if len(lang.AliasSequences) != 0 {
-		t.Fatalf("test grammar must naturally have zero AliasSequences, got %d rows", len(lang.AliasSequences))
+	if len(f.AliasSequences) != 0 {
+		t.Fatalf("test grammar must naturally have zero AliasSequences, got %d rows", len(f.AliasSequences))
 	}
 
 	// Force the exact gate-mismatch shape: a non-empty outer table (matching
 	// production_id_count) whose every row is empty.
-	n := int(lang.ProductionIDCount)
+	n := int(f.ProductionIDCount)
 	if n == 0 {
 		n = 1
 	}
-	lang.AliasSequences = make([][]gotreesitter.Symbol, n)
+	f.AliasSequences = make([][]engine.Symbol, n)
+	lang = langtables.New(f)
 
 	code, err := EmitC("emitc_aliasgate", lang)
 	if err != nil {

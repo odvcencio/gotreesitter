@@ -202,7 +202,7 @@ func (p *Parser) streamLex(version int, parseState uint16) (Handle, bool) {
 	case st.Missing:
 		result = p.newMissingLeaf(sym, parseState, padding, lookahead)
 	default:
-		result = p.newLeaf(sym, padding, size, lookahead, parseState, st.Keyword, st.External, st.DependsOnColumn)
+		result = p.newLeaf(sym, padding, size, lookahead, parseState, false, st.External, false)
 	}
 	p.cacheStreamCursor = cursor
 	if p.logf != nil {

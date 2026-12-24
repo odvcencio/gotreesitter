@@ -7,6 +7,8 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestPythonGeneratedSoftKeywordCallParsesAsCall(t *testing.T) {
@@ -47,12 +49,12 @@ func TestPythonGenerateLanguageEmitsReservedWords(t *testing.T) {
 	if lang.LanguageVersion < 15 {
 		t.Fatalf("LanguageVersion = %d, want >= 15", lang.LanguageVersion)
 	}
-	if lang.MaxReservedWordSetSize == 0 || len(lang.ReservedWords) == 0 {
-		t.Fatalf("reserved words missing from generated language: stride=%d len=%d", lang.MaxReservedWordSetSize, len(lang.ReservedWords))
+	if langtables.Fields(lang).MaxReservedWordSetSize == 0 || len(langtables.Fields(lang).ReservedWords) == 0 {
+		t.Fatalf("reserved words missing from generated language: stride=%d len=%d", langtables.Fields(lang).MaxReservedWordSetSize, len(langtables.Fields(lang).ReservedWords))
 	}
 
 	nonZeroSetIDs := 0
-	for _, mode := range lang.LexModes {
+	for _, mode := range langtables.Fields(lang).LexModes {
 		if mode.ReservedWordSetID > 0 {
 			nonZeroSetIDs++
 		}
@@ -112,18 +114,18 @@ func hasGeneratedRepeatBoundaryConflictForTest(lang *gotreesitter.Language) bool
 	if lang == nil {
 		return false
 	}
-	for _, entry := range lang.ParseActions {
+	for _, entry := range langtables.Fields(lang).ParseActions {
 		shiftFound := false
 		reduceFound := false
 		ok := len(entry.Actions) >= 2
 		for _, act := range entry.Actions {
 			switch act.Type {
-			case gotreesitter.ParseActionShift:
+			case engine.ParseActionShift:
 				if !act.Repetition || act.Extra || shiftFound {
 					ok = false
 				}
 				shiftFound = true
-			case gotreesitter.ParseActionReduce:
+			case engine.ParseActionReduce:
 				if int(act.Symbol) >= len(lang.SymbolMetadata) || !lang.SymbolMetadata[act.Symbol].GeneratedRepeatAux {
 					ok = false
 				}

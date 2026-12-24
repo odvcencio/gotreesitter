@@ -89,7 +89,7 @@ func TestParserPoolParseWithTokenSource(t *testing.T) {
 	pool := NewParserPool(lang)
 	src := []byte("1+2+3")
 
-	ts := &testLexerTokenSource{lexer: NewLexer(lang.lexStates(), src)}
+	ts := &arithmeticTokens{src: src}
 
 	tree, err := pool.ParseWithTokenSource(src, ts)
 	if err != nil {

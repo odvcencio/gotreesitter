@@ -2057,6 +2057,50 @@ jobs:
           tinygo version
           tinygo build -tags grammar_subset,grammar_subset_go -target wasm -no-debug -opt=z -o /tmp/gotreesitter-tinygo.wasm ./wasm/runtime
 
+      # The builds above run nothing. TinyGo lacks parts of the reflect package, and code
+      # that needs them compiles, but panics when it loads a grammar file.
+      - name: TinyGo loads a grammar file of each format
+        run: |
+          set -euo pipefail
+          trap 'rm -rf .tmp_tinygo_load' EXIT
+          mkdir -p .tmp_tinygo_load
+          cat > .tmp_tinygo_load/main.go <<'EOF'
+          package main
+
+          import (
+          	"os"
+
+          	"github.com/odvcencio/gotreesitter"
+          )
+
+          func main() {
+          	for _, name := range os.Args[1:] {
+          		data, err := os.ReadFile(name)
+          		if err != nil {
+          			println(err.Error())
+          			os.Exit(1)
+          		}
+          		lang, err := gotreesitter.LoadLanguage(data)
+          		if err != nil {
+          			println(name, err.Error())
+          			os.Exit(1)
+          		}
+          		tree, err := gotreesitter.NewParser(lang).Parse([]byte("[1, true]"))
+          		if err != nil {
+          			println(name, err.Error())
+          			os.Exit(1)
+          		}
+          		if got := tree.RootNode().SExpr(lang); got != "(document (array (number) (true)))" {
+          			println(name, got)
+          			os.Exit(1)
+          		}
+          		println(name, "ok")
+          	}
+          }
+          EOF
+          tinygo build -opt=1 -o .tmp_tinygo_load/load ./.tmp_tinygo_load
+          timeout 60 .tmp_tinygo_load/load internal/engine/testdata/old_format/json_v0.50.0.bin grammars/grammar_blobs/json.bin
+
       - name: TinyGo build (-target=wasm-unknown -scheduler=none, go grammar subset)
         run: |
           set -euo pipefail

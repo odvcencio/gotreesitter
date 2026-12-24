@@ -29,6 +29,7 @@ These are the removed names that we found in use in public code.
 | `NewLeafNode`, `NewParentNode` | Parse a short text, see [the example](#replacing-newleafnode--newparentnode-in-tests). |
 | `ParseRuntime.StackDepthLimit` | Delete the line. The limit no longer exists. |
 | `ResetParseEnvConfigCacheForTests` | Delete the call. Every parse reads the environment variables again. |
+| A table of `Language`, such as `ParseTable` or `LexStates`, and `RepairNoLookaheadLexModes` | See [section 12](#12-the-tables-of-language-after-v100-rc4). |
 | `grammars.LookupExternalLexStates` | Load the grammar file with `grammars.LoadLanguage(name, data)`. It attaches the scanner and needs no such table. If your project holds copies of our grammar files, copy them again from the new version: with older copies, every edit parses the whole text. |
 | `grammars/runtime.TokenSourceFactory`, `grammars.NewJSONTokenSourceOrEOF` | Call `Parser.Parse`. No built-in language needs a lexer of its own, see [section 9](#9-hand-written-lexers-after-v100-rc4). |
 
@@ -37,8 +38,7 @@ These are the removed names that we found in use in public code.
 The functions that list definitions, calls, imports and heritage are now in the package
 `m31labs.dev/canopy/pkg/facts`.
 
-1. Run `go get m31labs.dev/canopy@main`. The package is newer than canopy v0.19.0, and
-   canopy needs Go 1.26.
+1. Run `go get m31labs.dev/canopy@v0.20.0`. Canopy needs Go 1.26.
 2. Write `facts.` instead of `gotreesitter.` before these names:
 
 ```go
@@ -89,8 +89,8 @@ the fields when you build one. `tree.EnclosingDefinition(offset)` is now
   `Outliner.OutlineTree` traverse parsed `internal/ccore` trees directly
   through `ccore.NodeReader` without interning public `*Node` headers. Trees
   with an offset fall back transparently to the `*Node` path.
-- **Preserved public lexer APIs**: `Lexer`, `NewLexer`, `Token`, `TokenSource`,
-  and `TokenSourceFactory` remain exported and supported.
+- **Preserved public lexer APIs**: `Token`, `TokenSource` and `TokenSourceFactory`
+  remain exported and supported.
 - **Query capture order (`QueryCursor.NextCapture`)**: On JavaScript `f(x)`
   with the two-pattern query
   `(call_expression function: (identifier) @fn arguments: (arguments (identifier) @arg))`
@@ -424,6 +424,48 @@ could only be a node of a parsed tree. Parse the text instead, or keep the node 
 tree. A tree without a root, for a test, is a released one: `tree.Release()` leaves
 `tree.RootNode()` nil.
 
+### 12. The tables of `Language` (after `v1.0.0-rc.4`)
+
+`Language` still has the names, the counts and the scanner of a grammar. Its parse and
+lexer tables are private now, as in C, so that a later version can store them in another
+way. These fields stay: `Name`, `LanguageVersion`, `Metadata`, `SymbolCount`,
+`TokenCount`, `ExternalTokenCount`, `StateCount`, `FieldCount`, `SymbolNames`,
+`SymbolMetadata`, `FieldNames`, `SupertypeSymbols`, `ExternalScanner`, `ExternalSymbols`
+and `ExternalLexStates`.
+
+**Look for one thing that the compiler cannot find:** code that reads or writes a
+`Language` with `encoding/gob` or `encoding/json`. It still compiles and runs without an
+error, but the tables are missing. `Parse` fails with a language that was read this way,
+and `LoadLanguage` refuses a file that was written this way. Call
+`gotreesitter.LoadLanguage(data)` and `gotreesitter.EncodeLanguageBlob(lang)` instead.
+
+`LoadLanguage` reads the files of all earlier versions. Only the Swift files of `v0.16.0`
+to `v0.43.1` are larger than its limit when they are unpacked. Copy that file again from
+the new version, or set `gotreesitter.MaxDecompressedBlobSize = 320 << 20` before you
+load it.
+
+| Before | After |
+| --- | --- |
+| `gob.NewDecoder(r).Decode(&lang)` | `lang, err := gotreesitter.LoadLanguage(data)` |
+| `gob.NewEncoder(w).Encode(lang)` | `data, err := gotreesitter.EncodeLanguageBlob(lang)` |
+| `RepairNoLookaheadLexModes(lang)` | Delete the call. `LoadLanguage` marks the states that need it. The call marked more of them, and correct files of Haskell, Swift, reStructuredText, Org, PureScript and Norg then had errors that they do not have in C. |
+| `InferGeneratedRepeatAuxMetadata(lang)` | Delete the call. `LoadLanguage` does this. |
+| `UnwrapLanguageBlobVersionHeader(data)` | `LoadLanguage(data)`, then `lang.BlobInfo()` |
+| `ReadAllGzipWithSizeHint`, `Wrap…` and `Unwrap…` of the version header and the envelope, `EncodeLargeStateGotosTrailer`, `DecodeLargeStateGotosTrailer` | `LoadLanguage` and `EncodeLanguageBlob` read and write the whole file. |
+| the sum of the table sizes | `lang.Size()` |
+| `len(lang.LexStates) > 0` | Delete the check. Every built-in language has its lexer tables, and `Parse` returns an error for a language without them. |
+| a copy of a language with another scanner | Load the file again, for example with `data := grammars.BlobByName("python")`, and set `ExternalScanner`. |
+| a `Language` with tables of your own | Write the grammar with `grammargen` and call `GenerateLanguage`. |
+| `NewLexer(lang.LexStates, source)` | Parse the text and read the leaves of the tree. |
+
+The types `Lexer`, `LexState`, `LexMode`, `LexTransition`, `ParseAction`,
+`ParseActionEntry`, `ParseActionType`, `FieldMapEntry` and `ProductionSignature` are gone
+too.
+
+`EncodeLanguageBlob`, `grammargen` and `ts2go` write grammar files in the format that the
+built-in grammars have had since `v1.0.0-rc.3`. The files are about half as large and
+load faster. Versions before `v1.0.0-rc.3` cannot read them.
+
 ## Before and after examples
 
 ### Adapting queries (after `v1.0.0-rc.4`)
@@ -655,10 +697,13 @@ and call `ParseWithTokenSourceFactory`.
 
 ## Custom grammar blobs
 
-If your project embeds pre-generated grammar blobs produced with `0.x`
-`grammargen` or `ts2go`, regenerate them with the `v1.0` toolchain and re-run
-your corpus checks. `LoadLanguage` decodes legacy headerless blobs, headered
-`encoding/gob` blobs (still emitted by `EncodeLanguageBlob`), and the compact
-**GTSV3** structured binary format (`GTSV3\x00\x00\x01`, used by all 206 shipped
-blobs, **-51.5%** size; see `cmd/repack_blobs`). See
-[grammar-format-v1.md](grammar-format-v1.md) for the complete specification.
+If your project embeds grammar blobs that an earlier version of `grammargen` or
+`ts2go` wrote, generate them again with the new version and run your corpus checks
+again. Your old blobs still load with `LoadLanguage`. The new ones have a smaller
+format, which versions before `v1.0.0-rc.3` cannot read; see
+[grammar-format-v1.md](grammar-format-v1.md) for the specification.
+
+A blob that `grammargen` made before `v0.58.0` can hold two tokens for one word, such as
+`on`. The `v1.0` runtime takes one of them for a word, as C does, and a rule that needs
+the other one then ends in an `ERROR`. If a text that used to parse has errors now,
+generate the blob again.

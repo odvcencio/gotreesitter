@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -13,46 +14,14 @@ import (
 )
 
 func TestRepackFileRoundTripPreservesTablesAndIdentity(t *testing.T) {
-	lang := &gotreesitter.Language{
-		Name:            "repack_test",
-		LanguageVersion: 15,
-		SymbolCount:     3,
-		TokenCount:      2,
-		StateCount:      2,
-		LargeStateCount: 2,
-		SymbolNames:     []string{"end", "ident", "expr"},
-		SymbolMetadata: []gotreesitter.SymbolMetadata{
-			{Name: "end", Visible: false, Named: false},
-			{Name: "ident", Visible: true, Named: true},
-			{Name: "expr", Visible: true, Named: true},
-		},
-		ParseTable: [][]uint16{
-			{0, 1},
-			{1, 0},
-		},
-		ParseActions: []gotreesitter.ParseActionEntry{
-			{},
-			{Reusable: true, Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionShift, State: 1}}},
-		},
-		LexModes: []gotreesitter.LexMode{
-			{LexState: 0},
-			{LexState: 0},
-		},
-		LexStates: []gotreesitter.LexState{
-			{
-				Default: -1,
-				EOF:     -1,
-				Transitions: []gotreesitter.LexTransition{
-					{Lo: 'a', Hi: 'z', NextState: 0},
-				},
-			},
-		},
-		InitialState: 1,
-	}
-
-	legacyBlob, err := gotreesitter.EncodeLanguageBlobWithGenerator(lang, "repack-test/1.0")
+	// v1.0.0-rc.4 wrote this file in the old format.
+	legacyBlob, err := os.ReadFile("../../internal/engine/testdata/old_format/all_fields_v1.0.0-rc.4.bin")
 	if err != nil {
-		t.Fatalf("EncodeLanguageBlobWithGenerator: %v", err)
+		t.Fatal(err)
+	}
+	newFormat := []byte("GTSV3")
+	if bytes.Contains(legacyBlob, newFormat) {
+		t.Fatal("the file is in the new format already")
 	}
 
 	tmpDir := t.TempDir()
@@ -76,6 +45,9 @@ func TestRepackFileRoundTripPreservesTablesAndIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
+	if !bytes.Contains(repacked[:64], newFormat) {
+		t.Fatalf("the repacked file starts with %q, want the new format", repacked[:16])
+	}
 	if entry.NewSHA256 != fmt.Sprintf("%x", sha256.Sum256(repacked)) {
 		t.Fatalf("NewSHA256 mismatch: %s", entry.NewSHA256)
 	}
@@ -84,19 +56,19 @@ func TestRepackFileRoundTripPreservesTablesAndIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadLanguage(repacked): %v", err)
 	}
-	if got.BlobInfo().GeneratorVersion != "repack-test/1.0" {
-		t.Fatalf("GeneratorVersion = %q, want %q", got.BlobInfo().GeneratorVersion, "repack-test/1.0")
+	if got.BlobInfo().GeneratorVersion != "v1.0.0-rc.4" {
+		t.Fatalf("GeneratorVersion = %q, want %q", got.BlobInfo().GeneratorVersion, "v1.0.0-rc.4")
 	}
 
-	origEng, err := engine.DecodeLanguageBlobContent(legacyBlob)
+	orig, err := engine.DecodeLanguageBlobContent(legacyBlob)
 	if err != nil {
 		t.Fatalf("DecodeLanguageBlobContent(legacy): %v", err)
 	}
-	gotEng, err := engine.DecodeLanguageBlobContent(repacked)
+	repackedFields, err := engine.DecodeLanguageBlobContent(repacked)
 	if err != nil {
 		t.Fatalf("DecodeLanguageBlobContent(repacked): %v", err)
 	}
-	if !reflect.DeepEqual((*gotreesitter.Language)(origEng.HostPtr()), (*gotreesitter.Language)(gotEng.HostPtr())) {
+	if !reflect.DeepEqual(orig, repackedFields) {
 		t.Fatal("decoded content differs after repack")
 	}
 }
