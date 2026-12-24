@@ -129,6 +129,10 @@ func (bladeExternalScanner) Deserialize(payload any, buf []byte) {
 	s.ctags = bladeDeserializeC(s.ctags, buf)
 }
 
+// PreservesStateOnScanFailure holds because the tag stack changes only right before Scan
+// returns true.
+func (bladeExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (s bladeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	st := payload.(*bladeState)
 

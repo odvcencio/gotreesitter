@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"maps"
@@ -33,21 +34,31 @@ func unwrapAnyScanner(v any) any {
 	return v
 }
 
-// ccoreExtScanner serves ccore.ExtScanner (through bind.NewFuncScanner, so that no
-// exported method lands on a root type and in the API snapshots) over a language's
-// ExternalScanner. The payload is created on the first Scan and destroyed by
-// Close.
+// ccoreExtScanner runs a language's ExternalScanner for one parser. The payload is created on the
+// first scan. Every parse ends with close, also after a panic (ccore.Parser.extFinish); until then
+// the lexer holds the text of the parse.
 type ccoreExtScanner struct {
-	sc          ExternalScanner
-	payload     any
-	checkpoint  scanmode.CheckpointStatus
-	live        bool
-	el          scanner.Lexer
-	rangeCursor bind.ScannerRangeCursor
+	sc           ExternalScanner
+	payload      any
+	checkpoint   scanmode.CheckpointStatus
+	live         bool
+	el           scanner.Lexer
+	rangeCursor  bind.ScannerRangeCursor
 	reg          scanmode.Registered
 	unregistered bool
 	layers       int
+
+	// preserves says that the scanner declares PreservesStateOnScanFailure. preserved says that the
+	// last scan was such a failed one, so that the payload is still in the state that it was
+	// restored to; restored is a copy of the bytes of that state.
+	preserves bool
+	preserved bool
+	restored  []byte
 }
+
+// ccoreScannerHook is the ccore.ExtScanner over a ccoreExtScanner. Its only field is not exported, so
+// that nobody who holds the hook can replace what it calls.
+type ccoreScannerHook struct{ a *ccoreExtScanner }
 
 // ccoreValueComparable reports whether v can be compared with == at runtime
 // without panicking. Go's reflect.Type.Comparable returns true for interface
@@ -334,51 +345,47 @@ func newCcoreExtScanner(sc ExternalScanner) (*ccoreExtScanner, error) {
 	if err := ccoreEnter(p, reg, unregistered, layers); err != nil {
 		return nil, err
 	}
-	return &ccoreExtScanner{sc: sc, reg: reg, unregistered: unregistered, layers: layers}, nil
+	a := &ccoreExtScanner{sc: sc, reg: reg, unregistered: unregistered, layers: layers}
+	// An order adapter does not have this method: it can turn a token of its scanner into a failed scan.
+	if s, ok := unwrapAnyScanner(sc).(interface{ PreservesStateOnScanFailure() bool }); ok {
+		a.preserves = s.PreservesStateOnScanFailure()
+	}
+	return a, nil
 }
 
-// scan runs C's deserialize, scan and serialize in that order
-// (ts_parser__external_scanner_deserialize, _scan, _serialize).
-func (a *ccoreExtScanner) scan(src []byte, pos int, row, col uint32, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool {
-	return a.scanWithCursor(src, pos, row, col, nil, prev, valid, buf, out)
+// Scan is ccore.ExtScanner.Scan.
+func (h ccoreScannerHook) Scan(src []byte, pos int, row, col uint32, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool {
+	h.a.el.Reset(src, pos, row, col) // ts_lexer_start
+	return h.a.scan(prev, valid, buf, out)
 }
 
-func (a *ccoreExtScanner) scanIncluded(src []byte, cursor ccore.ScannerCursor, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool {
+// ScanIncluded is ccore.RangedExtScanner.ScanIncluded.
+func (h ccoreScannerHook) ScanIncluded(src []byte, cursor ccore.ScannerCursor, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool {
+	a := h.a
 	a.rangeCursor.Reset(cursor)
 	at := cursor.Position()
-	return a.scanWithCursor(src, int(at.Bytes()), at.Row(), at.Col(), &a.rangeCursor, prev, valid, buf, out)
+	a.el.ResetIncluded(src, int(at.Bytes()), at.Row(), at.Col(), &a.rangeCursor)
+	return a.scan(prev, valid, buf, out)
 }
 
-func (a *ccoreExtScanner) scanWithCursor(src []byte, pos int, row, col uint32, cursor scanner.RangeCursor, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool {
-	defer func() {
-		a.el.ClearSource()
-		if cursor != nil {
-			a.rangeCursor.Clear()
+// Close is ccore.ExtScanner.Close.
+func (h ccoreScannerHook) Close() { h.a.close() }
+
+// scan runs C's deserialize, scan and serialize in that order, from the position of the lexer
+// (ts_parser__external_scanner_deserialize, _scan, _serialize).
+func (a *ccoreExtScanner) scan(prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool {
+	if !a.live {
+		a.create()
+	}
+	if !a.preserved || !bytes.Equal(prev, a.restored) {
+		a.sc.Deserialize(a.payload, prev)
+		if a.preserves {
+			a.restored = append(a.restored[:0], prev...)
 		}
-		if r := recover(); r != nil { // a panic ends the parse: release the payload
-			a.close()
-			panic(r)
-		}
-	}()
-	if !a.live { // ts_parser__external_scanner_create
-		a.payload, a.live = a.sc.Create(), true
-		if err := ccoreEnter(a.payload, a.reg, a.unregistered, a.layers); err != nil {
-			panic(err.Error())
-		}
-		inner := a.payload
-		for range a.layers {
-			inner = inner.(*externalScannerOrderAdapterPayload).inner
-		}
-		a.checkpoint, _ = inner.(scanmode.CheckpointStatus)
 	}
 	el := &a.el
-	if cursor != nil {
-		el.ResetIncluded(src, pos, row, col, cursor)
-	} else {
-		el.Reset(src, pos, row, col) // ts_lexer_start
-	}
-	a.sc.Deserialize(a.payload, prev)
 	found := a.sc.Scan(a.payload, el, valid)
+	a.preserved = a.preserves && !found
 	out.DidGetColumn = el.DidGetColumn()
 	out.LookaheadEnd = el.LookaheadEndByte() // ts_lexer_finish
 	if !found {
@@ -403,6 +410,19 @@ func (a *ccoreExtScanner) scanWithCursor(src []byte, pos int, row, col uint32, c
 	return true
 }
 
+// create is ts_parser__external_scanner_create.
+func (a *ccoreExtScanner) create() {
+	a.payload, a.live, a.preserved = a.sc.Create(), true, false
+	if err := ccoreEnter(a.payload, a.reg, a.unregistered, a.layers); err != nil {
+		panic(err.Error())
+	}
+	inner := a.payload
+	for range a.layers {
+		inner = inner.(*externalScannerOrderAdapterPayload).inner
+	}
+	a.checkpoint, _ = inner.(scanmode.CheckpointStatus)
+}
+
 // close clears the embedded lexer and destroys the scanner payload if one exists
 // (ts_parser__external_scanner_destroy). The lexer and cursor are cleared before
 // any early return or release call so a pooled parser never retains the last
@@ -422,24 +442,20 @@ func (a *ccoreExtScanner) close() {
 }
 
 // hook returns the ccore.ExtScanner for this scanner.
-func (a *ccoreExtScanner) hook() ccore.ExtScanner {
-	return bind.NewRangedFuncScanner(a.scan, a.scanIncluded, a.close)
+func (a *ccoreExtScanner) hook() ccoreScannerHook { return ccoreScannerHook{a} }
+
+// ccoreNoScanner is the hook of a language that declares external symbols but has no external
+// scanner, such as one that grammargen.GenerateLanguage made without a Go scanner. It finds nothing
+// and does not move the lookahead frontier, as in C (C/parser.c:653, external_scanner.scan ==
+// NULL), so that the language parses with its internal lexer.
+type ccoreNoScanner struct{}
+
+func (ccoreNoScanner) Scan([]byte, int, uint32, uint32, []byte, []bool, []byte, *ccore.ExtScan) bool {
+	return false
 }
 
-// ccoreNoopScannerHook returns a stateless external scanner hook that always
-// reports no match without advancing the lookahead frontier. It matches C
-// tree-sitter's behavior when a Language declares external symbols without an
-// attached external scanner (C/parser.c:653, external_scanner.scan == NULL),
-// allowing grammars generated without a Go scanner (for example via
-// grammargen.GenerateLanguage) to parse with their internal DFA lexer.
-func ccoreNoopScannerHook() ccore.ExtScanner {
-	return bind.NewRangedFuncScanner(
-		func([]byte, int, uint32, uint32, []byte, []bool, []byte, *ccore.ExtScan) bool {
-			return false
-		},
-		func([]byte, ccore.ScannerCursor, []byte, []bool, []byte, *ccore.ExtScan) bool {
-			return false
-		},
-		func() {},
-	)
+func (ccoreNoScanner) ScanIncluded([]byte, ccore.ScannerCursor, []byte, []bool, []byte, *ccore.ExtScan) bool {
+	return false
 }
+
+func (ccoreNoScanner) Close() {}

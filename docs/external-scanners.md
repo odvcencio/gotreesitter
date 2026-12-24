@@ -320,10 +320,19 @@ There are no named interface types declaring these methods for external
 scanners today. (The `SupportsIncrementalReuse` interfaces in
 `internal/engine/parser_api.go` and `internal/engine/token_source_host.go`
 are for token sources, not external scanners; see
-[Token-source behavior](#token-source-behavior) below.) The parse runtime
-does not read any of these methods on an external scanner, so defining or
-not defining one neither enables nor disables incremental reuse,
-checkpointing, or failure-state handling at parse time.
+[Token-source behavior](#token-source-behavior) below.)
+
+The parse runtime reads one of them, `PreservesStateOnScanFailure`. As in C, it
+restores the saved state before each scan. After a failed scan, the next scan
+often starts from the same state, and then the runtime does not restore it again
+for a scanner that declares this method as true. So declare it only if each path
+of `Scan` that returns `false` leaves all fields of the payload as they were. With
+a wrong declaration, the scan after a failed one starts from a wrong state. For
+the shipped scanners, `TestFailedScansPreserveTheStateWhereDeclared` in `grammars`
+checks the declaration.
+
+The runtime does not read the other four, so defining or not defining one
+neither enables nor disables incremental reuse or checkpointing at parse time.
 
 `cmd/scannercert` reads these five declarations. Its certification code
 (`cmd/scannercert/internal/scannercert/certify.go`, in `declared`) records

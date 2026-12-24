@@ -140,6 +140,11 @@ func (starlarkExternalScanner) SupportsIncrementalReuse() bool { return false }
 
 func (starlarkExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
+// PreservesStateOnScanFailure holds because the indents, the string delimiters and the flag
+// for interpolated strings change only right before Scan returns true. A restored state always has an
+// indent, so Scan does not add the first one.
+func (starlarkExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (sc starlarkExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, slTokenCount)
 	syms := sc.symbolTable()
