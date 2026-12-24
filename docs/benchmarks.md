@@ -188,6 +188,30 @@ closure findings, and the combined oracle-language manifest omits them.
 Certification still rejects them; both modes reject missing, generic,
 contradictory, or mixed identity evidence.
 
+## Memory of a parsed tree
+
+A finished tree takes about as much memory as plain C's: 1.04 times as much for
+2,227 real files together, and 1.01 times for the 1,703 of them without a syntax
+error. A small file takes more.
+
+| File size | Files | gotreesitter, mean per tree | Plain C | Ratio |
+|---|---:|---:|---:|---:|
+| Under 2 KB | 801 | 58 KB | 42 KB | 1.38 |
+| 2 to 8 KB | 936 | 135 KB | 124 KB | 1.09 |
+| 8 to 32 KB | 437 | 573 KB | 567 KB | 1.01 |
+| 32 to 90 KB | 36 | 1,710 KB | 1,712 KB | 1.00 |
+| Over 90 KB | 17 | 3,837 KB | 4,012 KB | 0.96 |
+
+The nodes are in pages of 256, and a tree has at least one page, so the smallest
+tree holds about 26 KB. That is why small files take more than in C, which
+allocates each node on its own.
+
+The files are in 186 languages. For gotreesitter the table shows how much the heap
+grew, after a garbage collection. For plain C it shows the memory that `malloc`
+gave out, with its overhead. Neither side counts the source text.
+[Numbers for each file, and the two programs](https://github.com/odvcencio/gotreesitter/releases/download/evidence/tree-memory-2026-12-23.tar.gz)
+(23 December 2026, linux/amd64, Go 1.25.1).
+
 ## Methodology
 
 1. **Correctness and performance are separate gates.** Before timing, every

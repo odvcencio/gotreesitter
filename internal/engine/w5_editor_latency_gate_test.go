@@ -2156,10 +2156,9 @@ func TestCcoreSparseRebindSessions(t *testing.T) {
 }
 
 // TestCcoreSparseRebindLargeList: a record with more children than a child page
-// holds (4,096 handles) has a list of its own. Recovery makes such a record from
+// holds (512 handles) has a list of its own. Recovery makes such a record from
 // thousands of unclosed brackets. The edit copies the record with a new list;
-// every node must move to it. The test parses once: a parse of this input takes
-// seconds.
+// every node must move to it.
 func TestCcoreSparseRebindLargeList(t *testing.T) {
 	defer ccoreCertifyAll()()
 	defer CcoreTestViewsOn(true)()

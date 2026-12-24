@@ -189,7 +189,7 @@ func TestResetZeroesStaleHeaders(t *testing.T) {
 }
 
 // A fresh parse in a new store has no page in the base of its account, so the first record page
-// and the first child page (32,768 bytes plus its table entry) are both reserved on the request's
+// and the first child page (4,096 bytes plus its table entry) are both reserved on the request's
 // ledger. The first child page used to be taken with the ledger detached.
 func TestFreshRequestChargesTheFirstChildPage(t *testing.T) {
 	g := loadGoldens(t)[0]
@@ -203,8 +203,8 @@ func TestFreshRequestChargesTheFirstChildPage(t *testing.T) {
 	recPage, kidPage := ccore.FirstPageCharges()
 	rest := p.Ledger().Alloc - recPage - kidPage
 	t.Logf("Alloc %d = record page %d + child page %d + %d", p.Ledger().Alloc, recPage, kidPage, rest)
-	if kidPage != 32768+8 {
-		t.Fatalf("the child page charge is %d, want 32768 plus its table entry (8)", kidPage)
+	if kidPage != 4096+8 {
+		t.Fatalf("the child page charge is %d, want 4096 plus its table entry (8)", kidPage)
 	}
 	if rest < 0 || rest > 16<<10 {
 		t.Fatalf("Alloc %d: after the two first pages (%d and %d) %d bytes remain; want 0 to 16 KiB (a child page taken without the ledger leaves a negative remainder)", p.Ledger().Alloc, recPage, kidPage, rest)

@@ -17,14 +17,14 @@ function run(args) {
   return result;
 }
 
-const source = 'value = 1\n'.repeat(1024);
+const source = 'value = 1\n'.repeat(4096);
 writeFileSync('large.py', source);
 writeFileSync('identifiers.scm', '(identifier) @name\n');
 const parsed = run(['parse', '-json', 'large.py']);
 assert.equal(JSON.parse(parsed.stdout).stopped_early, true);
 assert.match(parsed.stderr, /parse stopped early \(memory_budget\)/);
 
-const injected = '```python\n' + 'value = 1; '.repeat(1023) + 'value = 1\n```\n';
+const injected = '```python\n' + 'value = 1; '.repeat(4095) + 'value = 1\n```\n';
 writeFileSync('fenced.md', injected);
 for (const args of [
   ['query', '-json', '-f', 'identifiers.scm', 'large.py'],

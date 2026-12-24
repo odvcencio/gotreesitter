@@ -39,7 +39,7 @@ func TestSizeClasses(t *testing.T) {
 		}
 		prevClass, prevSize = class, size
 	}
-	for n := uint32(1); n <= 4096; n++ {
+	for n := uint32(1); n <= extSerializationBufferSize; n++ {
 		class, size := stClass(n)
 		if size < n || size < 8 || class < 0 || class >= numStClasses || size != 8<<class {
 			t.Fatalf("stClass(%d) = %d, %d", n, class, size)

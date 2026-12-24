@@ -23,22 +23,24 @@ import (
 )
 
 const (
-	recShift   = 10 // records per page: 1,024
+	// The page sizes. A tree holds at least one page of each kind that it uses, so they
+	// are the smallest for which a large parse is as fast as with larger pages.
+	recShift   = 8 // records per page: 256
 	recPageLen = 1 << recShift
 	recMask    = recPageLen - 1
-	kidShift   = 12 // handles per child page: 4,096
+	kidShift   = 9 // handles per child page: 512
 	kidPageLen = 1 << kidShift
 	kidMask    = kidPageLen - 1
-	stShift    = 13 // bytes per state page: 8,192
+	stShift    = 12 // bytes per state page: 4,096
 	stPageLen  = 1 << stShift
 	stMask     = stPageLen - 1
 
 	largeBit uint32 = 1 << 31 // childrenStart of a list that has a page of its own
 
-	inlinePages = 16 // page-table slots kept inside the store (see storeCore.recsIn)
+	inlinePages = 32 // page-table slots kept inside the store (see storeCore.recsIn)
 
-	numKidClasses = 17 // exact sizes 1 to 8, then 16 to 4,096
-	numStClasses  = 10 // 8, 16, ... 4,096 bytes
+	numKidClasses = 14 // exact sizes 1 to 8, then 16 to 512
+	numStClasses  = 8  // 8, 16, ... 1,024 bytes, the most that a scanner saves (extSerializationBufferSize)
 )
 
 // Bits of a word of the side array refs. The low bits count the owners of a
@@ -62,7 +64,7 @@ const (
 // for one record page, and the marks of a running incremental parse. Keeping them
 // in one page allocation avoids adding a third page table to storeCore/Store or an
 // extra presize allocation while letting [recPageLen]rec remain an exact
-// 64-byte-aligned 64 KiB array.
+// 64-byte-aligned 16 KiB array.
 type recSidePage struct {
 	refs  [recPageLen]uint32
 	meta  [recPageLen]recMeta

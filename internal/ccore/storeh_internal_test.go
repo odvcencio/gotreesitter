@@ -69,7 +69,7 @@ func TestConcurrentStatePageLimit(t *testing.T) {
 		c.statePageLimit.Store(3)
 		alloc := func(cur *arenaCur) func(s *Store) (uint32, *limitError) {
 			return func(s *Store) (off uint32, le *limitError) {
-				le = catchLimit(func() { off = s.allocState(cur, 4096, false) })
+				le = catchLimit(func() { off = s.allocState(cur, extSerializationBufferSize, false) })
 				return
 			}
 		}
