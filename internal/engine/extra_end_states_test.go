@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	"github.com/odvcencio/gotreesitter/internal/tablebuild"
 )
 
@@ -41,8 +43,8 @@ func TestLoadLanguageFindsTheEndsOfExtras(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		load := func() []gotreesitter.LexMode {
-			file, err := gotreesitter.EncodeLanguageBlob(lang)
+		load := func() []engine.LexMode {
+			file, err := gotreesitter.EncodeLanguageBlob(langtables.New(lang))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -50,7 +52,7 @@ func TestLoadLanguageFindsTheEndsOfExtras(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			return loaded.LexModes
+			return langtables.Fields(loaded).LexModes
 		}
 		if !slices.Equal(load(), lang.LexModes) {
 			t.Errorf("%s: loading changes a file that has the marks", tc.name)

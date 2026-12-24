@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestGeneratedErrorModeRecognizesNonInitialPunctuation(t *testing.T) {
@@ -14,13 +15,20 @@ func TestGeneratedErrorModeRecognizesNonInitialPunctuation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok := gotreesitter.NewLexer(lang.LexStates, []byte("=")).Next(lang.LexModes[0].LexStateIndex())
-	if tok.Symbol == 0 || lang.SymbolNames[tok.Symbol] != "=" || tok.StartByte != 0 || tok.EndByte != 1 {
-		t.Fatalf("error mode lost a non-initial terminal: %+v", tok)
+	f := langtables.Fields(lang)
+	readsEquals := func(parseState int) bool {
+		for _, tr := range f.LexStates[f.LexModes[parseState].LexStateIndex()].PlainTransitions() {
+			if tr.Lo <= '=' && '=' <= tr.Hi {
+				return f.SymbolNames[f.LexStates[tr.NextState].AcceptToken] == "="
+			}
+		}
+		return false
 	}
-	initial := gotreesitter.NewLexer(lang.LexStates, []byte("=")).Next(lang.LexModes[1].LexStateIndex())
-	if initial.Symbol != 0 {
-		t.Fatalf("recovery punctuation widened the initial mode: %+v", initial)
+	if !readsEquals(0) {
+		t.Error(`the lexer does not know "=" in state 0, where the parser recovers from errors`)
+	}
+	if readsEquals(1) {
+		t.Error(`the lexer reads "=" in state 1, at the start of the text`)
 	}
 }
 

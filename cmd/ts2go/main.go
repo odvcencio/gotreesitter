@@ -1,6 +1,6 @@
-// Command ts2go reads a tree-sitter generated parser.c file and outputs
-// a Go source file containing a function that returns a populated
-// *gotreesitter.Language with all extracted parse tables.
+// Command ts2go reads a tree-sitter generated parser.c file. It writes its tables
+// to a grammar file, and a Go source file with a function that loads them as a
+// *gotreesitter.Language.
 package main
 
 import (
@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 func main() {
@@ -111,7 +111,7 @@ func main() {
 	blobName := blobBase + ".bin"
 	blobPath := filepath.Join(blobDir, blobName)
 
-	var compactLang func(*gotreesitter.Language)
+	var compactLang func(*engine.LanguageFields)
 	if *compact {
 		compactLang = NewLanguageCompactor().CompactLanguage
 	}

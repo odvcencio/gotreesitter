@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/tablebuild/ref"
 )
 
@@ -203,7 +203,7 @@ func TestTablebuildJSONBlobAgainstPinned(t *testing.T) {
 		t.Logf("not compared: %s (%s)", s, why)
 	}
 	want := ref.Without(pinned, omitted)
-	lang, err := gotreesitter.LoadLanguage(tablebuildRead(t, filepath.Join("..", "grammars", "grammar_blobs", "json.bin")))
+	lang, err := engine.DecodeLanguageBlobContent(tablebuildRead(t, filepath.Join("..", "grammars", "grammar_blobs", "json.bin")))
 	if err != nil {
 		t.Fatal(err)
 	}

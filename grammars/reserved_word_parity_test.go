@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // reservedWordParityLanguages are languages whose parser.c has an ABI 15
@@ -75,9 +76,9 @@ func TestGrammarsHoldTheirReservedWords(t *testing.T) {
 				t.Fatalf("language %q not registered", name)
 			}
 			lang := entry.Language()
-			if len(lang.ReservedWords) == 0 || lang.MaxReservedWordSetSize == 0 {
+			if len(langtables.Fields(lang).ReservedWords) == 0 || langtables.Fields(lang).MaxReservedWordSetSize == 0 {
 				t.Fatalf("%s: no reserved words (ReservedWords=%d, MaxReservedWordSetSize=%d)",
-					name, len(lang.ReservedWords), lang.MaxReservedWordSetSize)
+					name, len(langtables.Fields(lang).ReservedWords), langtables.Fields(lang).MaxReservedWordSetSize)
 			}
 		})
 	}

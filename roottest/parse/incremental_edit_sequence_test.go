@@ -9,6 +9,8 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
@@ -359,8 +361,8 @@ func (s rangeBoundaryPublicScanner) Scan(_ any, lexer *gts.ExternalLexer, valid 
 }
 
 func rangeBoundaryPublicLanguage(sc gts.ExternalScanner) *gts.Language {
-	return &gts.Language{
-		Name:               "range_boundary_test",
+	return langtables.New(&engine.LanguageFields{
+		LanguageName:       "range_boundary_test",
 		SymbolCount:        4,
 		TokenCount:         3,
 		ExternalTokenCount: 2,
@@ -369,11 +371,11 @@ func rangeBoundaryPublicLanguage(sc gts.ExternalScanner) *gts.Language {
 		InitialState:       1,
 		ProductionIDCount:  1,
 		SymbolNames:        []string{"EOF", "a_tok", "b_tok", "root"},
-		SymbolMetadata: []gts.SymbolMetadata{
-			{Name: "EOF", Visible: false, Named: false},
-			{Name: "a_tok", Visible: true, Named: true},
-			{Name: "b_tok", Visible: true, Named: true},
-			{Name: "root", Visible: true, Named: true},
+		SymbolMetadata: []engine.SymbolMetadata{
+			{SymbolName: "EOF", Visible: false, Named: false},
+			{SymbolName: "a_tok", Visible: true, Named: true},
+			{SymbolName: "b_tok", Visible: true, Named: true},
+			{SymbolName: "root", Visible: true, Named: true},
 		},
 		FieldNames: []string{""},
 		ParseTable: [][]uint16{
@@ -382,27 +384,27 @@ func rangeBoundaryPublicLanguage(sc gts.ExternalScanner) *gts.Language {
 			{2, 0, 0, 0},
 			{3, 0, 0, 0},
 		},
-		ParseActions: []gts.ParseActionEntry{
+		ParseActions: []engine.ParseActionEntry{
 			{},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionRecover}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionRecover}}},
 		},
-		LexModes: []gts.LexMode{
+		LexModes: []engine.LexMode{
 			{LexState: 0, ExternalLexState: 0},
 			{LexState: 0, ExternalLexState: 1},
 			{LexState: 0, ExternalLexState: 0},
 			{LexState: 0, ExternalLexState: 0},
 		},
-		LexStates: []gts.LexState{
-			{AcceptEOF: true, Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 1}}},
+		LexStates: []engine.LexState{
+			{AcceptEOF: true, Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 1}}},
 			{Skip: true, AcceptEOF: true, Default: -1, EOF: -1},
 		},
-		ExternalScanner:   sc,
-		ExternalSymbols:   []gts.Symbol{1, 2},
+		ExternalScanner:   engine.WrapHostScanner(sc),
+		ExternalSymbols:   []engine.Symbol{1, 2},
 		ExternalLexStates: [][]bool{{false, false}, {true, true}},
-	}
+	})
 }
 
 // A1-02 (public route): splitting a range at a touching boundary changes no
@@ -529,12 +531,12 @@ func TestParseIncrementalContiguousBoundaryChangesExternalToken(t *testing.T) {
 // single ill-formed byte, and the root accepts tok alone or followed by
 // inv_tok. There is no external scanner.
 func interiorRuneBoundaryPublicLanguage() *gts.Language {
-	valid := []gts.LexTransition{
+	valid := []engine.LexTransition{
 		{Lo: 'a', Hi: 'a', NextState: 1},
 		{Lo: 'é', Hi: 'é', NextState: 1},
 	}
-	return &gts.Language{
-		Name:               "interior_rune_boundary_builtin_test",
+	return langtables.New(&engine.LanguageFields{
+		LanguageName:       "interior_rune_boundary_builtin_test",
 		SymbolCount:        4,
 		TokenCount:         3,
 		ExternalTokenCount: 0,
@@ -543,11 +545,11 @@ func interiorRuneBoundaryPublicLanguage() *gts.Language {
 		InitialState:       1,
 		ProductionIDCount:  1,
 		SymbolNames:        []string{"EOF", "tok", "inv_tok", "root"},
-		SymbolMetadata: []gts.SymbolMetadata{
-			{Name: "EOF", Visible: false, Named: false},
-			{Name: "tok", Visible: true, Named: true},
-			{Name: "inv_tok", Visible: true, Named: true},
-			{Name: "root", Visible: true, Named: true},
+		SymbolMetadata: []engine.SymbolMetadata{
+			{SymbolName: "EOF", Visible: false, Named: false},
+			{SymbolName: "tok", Visible: true, Named: true},
+			{SymbolName: "inv_tok", Visible: true, Named: true},
+			{SymbolName: "root", Visible: true, Named: true},
 		},
 		FieldNames: []string{""},
 		ParseTable: [][]uint16{
@@ -557,32 +559,32 @@ func interiorRuneBoundaryPublicLanguage() *gts.Language {
 			{3, 0, 0, 0},
 			{6, 0, 0, 0},
 		},
-		ParseActions: []gts.ParseActionEntry{
+		ParseActions: []engine.ParseActionEntry{
 			{},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionRecover}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 2, ProductionID: 0}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionRecover}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 4}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 3, ChildCount: 2, ProductionID: 0}}},
 		},
-		LexModes: []gts.LexMode{
+		LexModes: []engine.LexMode{
 			{LexState: 0, ExternalLexState: 0},
 			{LexState: 0, ExternalLexState: 0},
 			{LexState: 0, ExternalLexState: 0},
 			{LexState: 0, ExternalLexState: 0},
 			{LexState: 0, ExternalLexState: 0},
 		},
-		LexStates: []gts.LexState{
+		LexStates: []engine.LexState{
 			{AcceptEOF: true, Default: -1, EOF: -1, Transitions: append(
-				append([]gts.LexTransition(nil), valid...),
+				append([]engine.LexTransition(nil), valid...),
 				// The ill-formed-byte step (lookahead -1) is the
 				// broad target, as in the core test.
-				gts.LexTransition{Lo: 1, Hi: 0x10FFFF, NextState: 2})},
+				engine.LexTransition{Lo: 1, Hi: 0x10FFFF, NextState: 2})},
 			{AcceptToken: 1, Default: -1, EOF: -1, Transitions: valid},
 			{AcceptToken: 2, Default: -1, EOF: -1},
 		},
-	}
+	})
 }
 
 // RF-2021-1 (public route): the touching-boundary sequences [1,2] and []

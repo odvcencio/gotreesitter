@@ -6,8 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammargen"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestEmitCConflictActionsPinned(t *testing.T) {
@@ -26,28 +27,29 @@ func TestEmitCConflictActionsPinned(t *testing.T) {
 	// Put a real conflict group shift-first (the defect ordering), as a
 	// caller-supplied language might arrive.
 	flipped := false
-	for gi := range lang.ParseActions {
-		acts := lang.ParseActions[gi].Actions
+	f := langtables.Fields(lang)
+	for gi := range f.ParseActions {
+		acts := f.ParseActions[gi].Actions
 		hasShift, hasReduce := false, false
 		for _, a := range acts {
-			if a.Type == gotreesitter.ParseActionShift && !a.Repetition {
+			if a.Type == engine.ParseActionShift && !a.Repetition {
 				hasShift = true
 			}
-			if a.Type == gotreesitter.ParseActionReduce {
+			if a.Type == engine.ParseActionReduce {
 				hasReduce = true
 			}
 		}
 		if hasShift && hasReduce && len(acts) > 1 {
 			// Move first terminating shift to front.
-			out := []gotreesitter.ParseAction{}
+			out := []engine.ParseAction{}
 			for _, a := range acts {
-				if a.Type == gotreesitter.ParseActionShift && !a.Repetition {
-					out = append([]gotreesitter.ParseAction{a}, out...)
+				if a.Type == engine.ParseActionShift && !a.Repetition {
+					out = append([]engine.ParseAction{a}, out...)
 				} else {
 					out = append(out, a)
 				}
 			}
-			lang.ParseActions[gi].Actions = out
+			f.ParseActions[gi].Actions = out
 			flipped = true
 			t.Logf("flipped group %d to shift-first: %v", gi, out)
 			break
@@ -56,7 +58,7 @@ func TestEmitCConflictActionsPinned(t *testing.T) {
 	if !flipped {
 		t.Fatal("fixture lost its shift/reduce conflict group; choose another grammar")
 	}
-	code, err := grammargen.EmitC("expr_test", lang)
+	code, err := grammargen.EmitC("expr_test", langtables.New(f))
 	if err != nil {
 		t.Fatalf("EmitC: %v", err)
 	}

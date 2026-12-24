@@ -13,6 +13,7 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/coresource"
 	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
@@ -311,23 +312,23 @@ func TaggerCoreCapsDirtyCountForTest(tg *gts.Tagger) int {
 // precedence over engine.MaxDecompressedBlobSize in both directions (raising
 // and lowering).
 func TestPublicMaxDecompressedBlobSizeAuthoritativeOverEngineVar(t *testing.T) {
-	lang := &gts.Language{
-		Name:            "blob_precedence_test",
+	lang := langtables.New(&engine.LanguageFields{
+		LanguageName:    "blob_precedence_test",
 		SymbolCount:     2,
 		TokenCount:      1,
 		StateCount:      2,
 		LargeStateCount: 2,
 		InitialState:    1,
 		SymbolNames:     []string{"EOF", "root"},
-		SymbolMetadata: []gts.SymbolMetadata{
-			{Name: "EOF"},
-			{Name: "root", Visible: true, Named: true},
+		SymbolMetadata: []engine.SymbolMetadata{
+			{SymbolName: "EOF"},
+			{SymbolName: "root", Visible: true, Named: true},
 		},
 		ParseTable:   [][]uint16{{0, 0}, {1, 0}},
-		ParseActions: []gts.ParseActionEntry{{}, {Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}}},
-		LexModes:     []gts.LexMode{{}, {}},
-		LexStates:    []gts.LexState{{Default: -1, EOF: -1}},
-	}
+		ParseActions: []engine.ParseActionEntry{{}, {Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}}},
+		LexModes:     []engine.LexMode{{}, {}},
+		LexStates:    []engine.LexState{{Default: -1, EOF: -1}},
+	})
 	blob, err := gts.EncodeLanguageBlob(lang)
 	if err != nil {
 		t.Fatalf("EncodeLanguageBlob: %v", err)
@@ -438,27 +439,27 @@ func TestHostExternalScannerBridgeZeroAllocsAndIdentity(t *testing.T) {
 	}
 
 	// Two-range scanIncluded across hostExternalScanner.
-	rangedLang := &gts.Language{
-		Name:               "host_bridge_two_range_test",
+	rangedLang := langtables.New(&engine.LanguageFields{
+		LanguageName:       "host_bridge_two_range_test",
 		SymbolCount:        3,
 		TokenCount:         2,
 		StateCount:         4,
 		InitialState:       1,
 		ExternalTokenCount: 1,
-		ExternalSymbols:    []gts.Symbol{1},
+		ExternalSymbols:    []engine.Symbol{1},
 		ExternalLexStates:  [][]bool{{false}, {true}},
-		ExternalScanner:    hostBridgeTwoRangeScanner{sym: 1},
+		ExternalScanner:    engine.WrapHostScanner(hostBridgeTwoRangeScanner{sym: 1}),
 		SymbolNames:        []string{"end", "tok", "root"},
-		SymbolMetadata: []gts.SymbolMetadata{
-			{Name: "end"},
-			{Name: "tok", Visible: true, Named: true},
-			{Name: "root", Visible: true, Named: true},
+		SymbolMetadata: []engine.SymbolMetadata{
+			{SymbolName: "end"},
+			{SymbolName: "tok", Visible: true, Named: true},
+			{SymbolName: "root", Visible: true, Named: true},
 		},
-		ParseActions: []gts.ParseActionEntry{
+		ParseActions: []engine.ParseActionEntry{
 			{},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
 		},
 		ParseTable: [][]uint16{
 			{0, 0, 0},
@@ -466,14 +467,14 @@ func TestHostExternalScannerBridgeZeroAllocsAndIdentity(t *testing.T) {
 			{2, 0, 0},
 			{3, 0, 0},
 		},
-		LexModes: []gts.LexMode{
+		LexModes: []engine.LexMode{
 			{},
 			{ExternalLexState: 1},
 			{ExternalLexState: 1},
 			{ExternalLexState: 1},
 		},
-		LexStates: []gts.LexState{{Default: -1, EOF: -1}},
-	}
+		LexStates: []engine.LexState{{Default: -1, EOF: -1}},
+	})
 	incOut, incAllocs := engine.CcoreTestScanIncludedExternalScannerAllocs(
 		t,
 		engLang(rangedLang),
@@ -534,10 +535,9 @@ func TestHostExternalScannerBridgeZeroAllocsAndIdentity(t *testing.T) {
 	}
 }
 
-// TestTokenFullFieldLayoutParity compares the full field layout (including
-// unexported fields such as lexerLookaheadEndByte, missingStackRef,
-// lexerSkippedPrefixStart and lexFlags) of the public gts.Token facade type
-// against engine.Token, since the two types are aliased via unsafe.Pointer.
+// TestTokenFullFieldLayoutParity compares the field layout of the public
+// gts.Token with that of engine.Token, because the facade converts one into the
+// other through an unsafe.Pointer.
 func TestTokenFullFieldLayoutParity(t *testing.T) {
 	pub := reflect.TypeOf(gts.Token{})
 	eng := reflect.TypeOf(engine.Token{})

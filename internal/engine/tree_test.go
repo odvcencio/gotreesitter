@@ -1314,59 +1314,11 @@ func loadBlobForDecode(t *testing.T, name string) *Language {
 	if err != nil {
 		t.Fatalf("%s: load language: %v", name, err)
 	}
-	// Detach to a standalone LanguageFields copy so white-box package engine
-	// tests can safely mutate StandaloneFields() even when package engine_test
-	// links root's LanguageHost.
-	lf, hasLF := lang.layoutFallbackLexState()
-	cp := NewLanguage(&LanguageFields{
-		LanguageName:                   lang.langName(),
-		GeneratedByGrammargen:          lang.generatedByGrammargen(),
-		LanguageVersion:                lang.languageVersion(),
-		SymbolCount:                    lang.symbolCount(),
-		TokenCount:                     lang.tokenCount(),
-		ExternalTokenCount:             lang.externalTokenCount(),
-		StateCount:                     lang.stateCount(),
-		LargeStateCount:                lang.largeStateCount(),
-		FieldCount:                     lang.fieldCount(),
-		ProductionIDCount:              lang.productionIDCount(),
-		SymbolNames:                    lang.symbolNames(),
-		SymbolMetadata:                 lang.symbolMetadata(),
-		FieldNames:                     lang.fieldNames(),
-		ParseTable:                     lang.parseTable(),
-		SmallParseTable:                lang.smallParseTable(),
-		SmallParseTableMap:             lang.smallParseTableMap(),
-		ParseActions:                   lang.parseActions(),
-		LargeStateGotos:                lang.copyLargeStateGotos(),
-		LexModes:                       lang.lexModes(),
-		LexStates:                      lang.lexStates(),
-		KeywordLexStates:               lang.keywordLexStates(),
-		KeywordCaptureToken:            lang.keywordCaptureToken(),
-		LayoutFallbackLexState:         lf,
-		HasLayoutFallbackLexState:      hasLF,
-		FieldMapSlices:                 lang.fieldMapSlices(),
-		FieldMapEntries:                lang.fieldMapEntries(),
-		AliasSequences:                 lang.aliasSequences(),
-		ProductionSignatures:           lang.productionSignatures(),
-		PrimaryStateIDs:                lang.primaryStateIDs(),
-		ReservedWords:                  lang.reservedWords(),
-		MaxReservedWordSetSize:         lang.maxReservedWordSetSize(),
-		SupertypeSymbols:               lang.supertypeSymbols(),
-		SupertypeMapSlices:             lang.supertypeMapSlices(),
-		SupertypeMapEntries:            lang.supertypeMapEntries(),
-		HiddenChoicePassthroughSymbols: lang.hiddenChoicePassthroughSymbols(),
-		Metadata:                       lang.metadata(),
-		ExternalScanner:                lang.externalScanner(),
-		ExternalSymbols:                lang.externalSymbols(),
-		ImmediateTokens:                lang.immediateTokens(),
-		ZeroWidthTokens:                lang.zeroWidthTokens(),
-		ExternalLexStates:              lang.externalLexStates(),
-		InitialState:                   lang.initialState(),
-		NonTerminalAliasMap:            lang.nonTerminalAliasMap(),
-	})
+	// A test may change the fields of this copy.
+	cp := NewLanguage(lang.Fields())
 	cp.grammarBlobSHA256 = lang.grammarBlobSHA256
 	cp.grammarBlobSHA256Valid = lang.grammarBlobSHA256Valid
 	cp.blobInfo = lang.blobInfo
-	cp.lexerEndStates = lang.lexerEndStates
 	return cp
 }
 

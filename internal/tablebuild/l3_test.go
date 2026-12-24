@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/tablebuild/ref"
 )
 
@@ -57,7 +57,7 @@ var l3Grammars = []struct {
 type l3Build struct {
 	tables *Tables
 	layout *Layout
-	lang   *gts.Language
+	lang   *engine.LanguageFields
 	// search is the time of Prepare through BuildRawTables; passes the time
 	// of the passes after it, Render and Layout.Language.
 	search, passes time.Duration
@@ -107,11 +107,11 @@ func isNumbering(section string) bool {
 // that hold them are dropped.
 func (b *l3Build) numberingRecords(t testing.TB) []string {
 	t.Helper()
-	lang, err := b.layout.Language(b.lang.Name)
+	lang, err := b.layout.Language(b.lang.LanguageName)
 	if err != nil {
 		t.Fatalf("language: %v", err)
 	}
-	lang.LexModes = make([]gts.LexMode, lang.StateCount)
+	lang.LexModes = make([]engine.LexMode, lang.StateCount)
 	symbolMap := make([]int, len(b.layout.SymbolMap))
 	for i, s := range b.layout.SymbolMap {
 		symbolMap[i] = int(s)

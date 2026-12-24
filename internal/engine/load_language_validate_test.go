@@ -14,21 +14,6 @@ import (
 	"testing/fstest"
 )
 
-// gobGzipBlob gob-encodes v and gzip-compresses the result, mirroring the
-// legacy (unenveloped) blob format LoadLanguage must keep accepting.
-func gobGzipBlob(t *testing.T, v any) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	gzw := gzip.NewWriter(&buf)
-	if err := encodeGobTestValue(gzw, v); err != nil {
-		t.Fatalf("gob encode: %v", err)
-	}
-	if err := gzw.Close(); err != nil {
-		t.Fatalf("gzip close: %v", err)
-	}
-	return buf.Bytes()
-}
-
 const (
 	shippedLockPath = "grammars/languages.lock"
 	shippedBlobDir  = "grammars/grammar_blobs"
@@ -225,137 +210,67 @@ func TestShippedBlobInventoryCompleteness(t *testing.T) {
 	})
 }
 
-func TestValidateDecodedLanguageRejectsOutOfRangeReduceSymbol(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		LanguageName: "evil_reduce_symbol",
-		SymbolCount:  3,
-		TokenCount:   1,
-		SymbolNames:  []string{"end", "a", "b"},
-		ParseActions: []ParseActionEntry{
-			{Actions: []ParseAction{{Type: ParseActionReduce, Symbol: 99}}},
-		},
-	})
-	blob := gobGzipBlob(t, lang)
-	if _, err := LoadLanguage(blob); err == nil {
-		t.Fatal("LoadLanguage accepted a reduce action whose symbol is outside SymbolCount")
+// A table that points outside another one is refused when it is loaded, not when
+// a parse gets there.
+func TestLoadLanguageRefusesBadTables(t *testing.T) {
+	names := []string{"end", "a"}
+	action := func(a ParseAction) []ParseActionEntry { return []ParseActionEntry{{Actions: []ParseAction{a}}} }
+	good := func() *LanguageFields {
+		return &LanguageFields{SymbolCount: 2, TokenCount: 1, StateCount: 2, SymbolNames: names, LexModes: make([]LexMode, 2),
+			ParseTable: [][]uint16{{0}, {0}}}
 	}
-}
-
-func TestValidateDecodedLanguageRejectsOutOfRangeShiftState(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		LanguageName: "evil_shift_state",
-		SymbolCount:  2,
-		TokenCount:   1,
-		StateCount:   2,
-		SymbolNames:  []string{"end", "a"},
-		ParseActions: []ParseActionEntry{
-			{Actions: []ParseAction{{Type: ParseActionShift, State: 999}}},
-		},
-	})
-	blob := gobGzipBlob(t, lang)
-	if _, err := LoadLanguage(blob); err == nil {
-		t.Fatal("LoadLanguage accepted a shift action whose target state is outside StateCount")
+	load := func(f *LanguageFields) error {
+		blob, err := EncodeLanguageBlob(NewLanguage(f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = LoadLanguage(blob)
+		return err
 	}
-}
-
-func TestValidateDecodedLanguageRejectsOutOfRangeParseTableCell(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		LanguageName: "evil_parse_table_cell",
-		SymbolCount:  2,
-		TokenCount:   1,
-		StateCount:   1,
-		SymbolNames:  []string{"end", "a"},
-		// Column 0 is the terminal "end"; the value 1 must index into
-		// ParseActions, which is empty here.
-		ParseTable: [][]uint16{{1}},
-	})
-	blob := gobGzipBlob(t, lang)
-	if _, err := LoadLanguage(blob); err == nil {
-		t.Fatal("LoadLanguage accepted a parse table cell whose action index is outside ParseActions")
+	if err := load(good()); err != nil {
+		t.Fatalf("the language without a bad table: %v", err)
 	}
-}
-
-func TestValidateDecodedLanguageRejectsTruncatedSmallParseTable(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		LanguageName:       "evil_small_parse_table",
-		SymbolCount:        2,
-		TokenCount:         1,
-		StateCount:         1,
-		SymbolNames:        []string{"end", "a"},
-		SmallParseTableMap: []uint32{0},
-		// A group header claims 5 group entries but the table is empty
-		// after the header, so decoding it would run off the end.
-		SmallParseTable: []uint16{5},
-	})
-	blob := gobGzipBlob(t, lang)
-	if _, err := LoadLanguage(blob); err == nil {
-		t.Fatal("LoadLanguage accepted a truncated SmallParseTable group")
-	}
-}
-
-func TestValidateDecodedLanguageRejectsOutOfRangeLexTransition(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		LanguageName: "evil_lex_transition",
-		SymbolCount:  1,
-		SymbolNames:  []string{"end"},
-		LexStates: []LexState{
-			{Default: -1, EOF: -1, Transitions: []LexTransition{{Lo: 'a', Hi: 'a', NextState: 42}}},
-		},
-	})
-	blob := gobGzipBlob(t, lang)
-	if _, err := LoadLanguage(blob); err == nil {
-		t.Fatal("LoadLanguage accepted a lex transition whose NextState is outside LexStates")
-	}
-}
-
-func TestValidateDecodedLanguageRejectsInsaneCount(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		LanguageName: "evil_symbol_count",
-		SymbolCount:  maxSaneLanguageTableCount + 1,
-	})
-	blob := gobGzipBlob(t, lang)
-	if _, err := LoadLanguage(blob); err == nil {
-		t.Fatal("LoadLanguage accepted a SymbolCount far beyond any real grammar")
-	}
-}
-
-func TestValidateDecodedLanguageRejectsShortSymbolNames(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		LanguageName: "evil_short_symbol_names",
-		SymbolCount:  10,
-		SymbolNames:  []string{"end", "a"},
-	})
-	blob := gobGzipBlob(t, lang)
-	if _, err := LoadLanguage(blob); err == nil {
-		t.Fatal("LoadLanguage accepted SymbolNames shorter than SymbolCount")
-	}
-}
-
-// TestValidateDecodedLanguageRejectsOutOfRangeLargeStateGoto covers a blob
-// whose LargeStateGotos trailer (see large_state_gotos_trailer.go) restores
-// an entry outside StateCount. Unlike the other validation tests in this
-// file, this one must go through EncodeLanguageBlob rather than
-// gobGzipBlob: LargeStateGotos is only ever carried through the trailer
-// mechanism when non-empty (see EncodeLanguageBlobWithGenerator), so a plain
-// gob-encoded blob would never exercise the code path where LoadLanguage
-// restores the trailer before validating it.
-func TestValidateDecodedLanguageRejectsOutOfRangeLargeStateGoto(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		LanguageName: "evil_large_state_goto",
-		SymbolCount:  2,
-		TokenCount:   1,
-		StateCount:   2,
-		SymbolNames:  []string{"end", "a"},
-		LargeStateGotos: map[uint64]StateID{
-			(uint64(99) << 32): 0, // source state 99 is outside StateCount (2)
-		},
-	})
-	blob, err := EncodeLanguageBlob(lang)
-	if err != nil {
-		t.Fatalf("EncodeLanguageBlob: %v", err)
-	}
-	if _, err := LoadLanguage(blob); err == nil {
-		t.Fatal("LoadLanguage accepted a LargeStateGotos trailer entry whose source state is outside StateCount")
+	for _, tc := range []struct {
+		want  string
+		spoil func(f *LanguageFields)
+	}{
+		{"reduce symbol 99 is outside SymbolCount 2", func(f *LanguageFields) {
+			f.ParseActions = action(ParseAction{Type: ParseActionReduce, Symbol: 99})
+		}},
+		{"target state 999 is outside StateCount 2", func(f *LanguageFields) {
+			f.ParseActions = action(ParseAction{Type: ParseActionShift, State: 999})
+		}},
+		{"action index 1 is outside ParseActions (len 0)", func(f *LanguageFields) { f.ParseTable[0][0] = 1 }},
+		// The state has five groups, and the table ends after that number.
+		{"SmallParseTable group header at offset 1 is truncated", func(f *LanguageFields) {
+			f.ParseTable, f.SmallParseTableMap, f.SmallParseTable = f.ParseTable[:1], []uint32{0}, []uint16{5}
+		}},
+		// A program that writes a Language with encoding/gob or encoding/json leaves out the tables.
+		{"0 rows of parse tables for 2 states", func(f *LanguageFields) { f.ParseTable = nil }},
+		{"3 rows of parse tables for 2 states", func(f *LanguageFields) { f.ParseTable = make([][]uint16, 3) }},
+		// Many states with one long row. A few hundred bytes of file would take gigabytes.
+		{"the rows of the states hold more than 4000000 entries", func(f *LanguageFields) {
+			f.StateCount, f.LexModes = 102, make([]LexMode, 102)
+			f.SmallParseTableMap, f.SmallParseTable = make([]uint32, 100), append([]uint16{1, 0, 60000}, make([]uint16, 60000)...)
+		}},
+		{"the rows of the states hold more than 4000000 entries", func(f *LanguageFields) { // groups without a symbol
+			f.StateCount, f.LexModes = 102, make([]LexMode, 102)
+			f.SmallParseTableMap, f.SmallParseTable = make([]uint32, 100), append([]uint16{60000}, make([]uint16, 120000)...)
+		}},
+		{"NextState 42 is outside LexStates (len 1)", func(f *LanguageFields) {
+			f.LexStates = []LexState{{Default: -1, EOF: -1, Transitions: []LexTransition{{Lo: 'a', Hi: 'a', NextState: 42}}}}
+		}},
+		{"exceeds the maximum ordinary symbol count", func(f *LanguageFields) { f.SymbolCount = maxSaneLanguageTableCount + 1 }},
+		{"SymbolNames has 2 entries, shorter than SymbolCount 10", func(f *LanguageFields) { f.SymbolCount = 10 }},
+		{"LargeStateGotos source state 99 is outside StateCount 2", func(f *LanguageFields) {
+			f.LargeStateGotos = map[uint64]StateID{99 << 32: 0}
+		}},
+	} {
+		f := good()
+		tc.spoil(f)
+		if err := load(f); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("LoadLanguage: %v, want an error with %q", err, tc.want)
+		}
 	}
 }
 
@@ -385,8 +300,8 @@ func TestReadAllGzipWithSizeHintEnforcesMaxDecompressedBlobSize(t *testing.T) {
 	}
 	defer gzr.Close()
 
-	if _, err := ReadAllGzipWithSizeHint(gzr, compressed); !errors.Is(err, ErrDecompressedBlobTooLarge) {
-		t.Fatalf("ReadAllGzipWithSizeHint error = %v, want ErrDecompressedBlobTooLarge", err)
+	if _, err := readAllGzipWithSizeHint(gzr, compressed); !errors.Is(err, ErrDecompressedBlobTooLarge) {
+		t.Fatalf("readAllGzipWithSizeHint error = %v, want ErrDecompressedBlobTooLarge", err)
 	}
 }
 
@@ -421,8 +336,8 @@ func TestReadAllGzipWithSizeHintEnforcesLimitWithoutTrustworthyHint(t *testing.T
 	}
 	defer gzr.Close()
 
-	if _, err := ReadAllGzipWithSizeHint(gzr, compressed); !errors.Is(err, ErrDecompressedBlobTooLarge) {
-		t.Fatalf("ReadAllGzipWithSizeHint error = %v, want ErrDecompressedBlobTooLarge", err)
+	if _, err := readAllGzipWithSizeHint(gzr, compressed); !errors.Is(err, ErrDecompressedBlobTooLarge) {
+		t.Fatalf("readAllGzipWithSizeHint error = %v, want ErrDecompressedBlobTooLarge", err)
 	}
 }
 
@@ -446,11 +361,11 @@ func TestReadAllGzipWithSizeHintAllowsUnderLimit(t *testing.T) {
 	}
 	defer gzr.Close()
 
-	got, err := ReadAllGzipWithSizeHint(gzr, compressed)
+	got, err := readAllGzipWithSizeHint(gzr, compressed)
 	if err != nil {
-		t.Fatalf("ReadAllGzipWithSizeHint: %v", err)
+		t.Fatalf("readAllGzipWithSizeHint: %v", err)
 	}
 	if !bytes.Equal(got, payload) {
-		t.Fatalf("ReadAllGzipWithSizeHint = %q, want %q", got, payload)
+		t.Fatalf("readAllGzipWithSizeHint = %q, want %q", got, payload)
 	}
 }
