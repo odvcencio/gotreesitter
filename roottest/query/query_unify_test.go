@@ -333,7 +333,7 @@ func TestUnifiedQueryLimitsMixedCaptureAndDisablePattern(t *testing.T) {
 
 	// Limit = 2 with 3 passing matches (interleaved with rejected matches): exceeded = true.
 	c2 := q.Exec(tree.RootNode(), lang, src)
-	c2.SetMatchLimit(2)
+	c2.SetMaxMatches(2)
 	var got2 []string
 	for {
 		m, ok := c2.NextMatch()
@@ -351,7 +351,7 @@ func TestUnifiedQueryLimitsMixedCaptureAndDisablePattern(t *testing.T) {
 
 	// Limit = 3 with exact 3 passing matches: exceeded = false.
 	c3 := q.Exec(tree.RootNode(), lang, src)
-	c3.SetMatchLimit(3)
+	c3.SetMaxMatches(3)
 	var got3 []string
 	for {
 		m, ok := c3.NextMatch()

@@ -17,21 +17,6 @@ func TestSymbolByNameReturnsFirstDuplicate(t *testing.T) {
 	}
 }
 
-func TestSymbolByNameWildcardReturnsZero(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		TokenCount:  2,
-		SymbolNames: []string{"end", "identifier"},
-	})
-
-	sym, ok := lang.SymbolByName("_")
-	if !ok {
-		t.Fatal("expected wildcard symbol")
-	}
-	if sym != 0 {
-		t.Fatalf("wildcard symbol = %d, want 0", sym)
-	}
-}
-
 func TestTokenSymbolsByNameFiltersTerminals(t *testing.T) {
 	lang := NewLanguage(&LanguageFields{
 		TokenCount:  3,
@@ -62,70 +47,83 @@ func TestTokenSymbolsByNameDoesNotTreatUnderscoreAsWildcard(t *testing.T) {
 	}
 }
 
-// A query names nodes, so a hidden rule with the same name must not hide the node.
-func TestQuerySymbolByNameSkipsHiddenRule(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		TokenCount:  2,
-		SymbolNames: []string{"end", "word", "_expression", "end", "_expression", "end", "_hidden"},
-		SymbolMetadata: []SymbolMetadata{
-			{SymbolName: "end", Named: true},
-			{SymbolName: "word", Visible: true, Named: true},
-			{SymbolName: "_expression", Named: true},
-			{SymbolName: "end", Visible: true, Named: true},
-			{SymbolName: "_expression", Visible: true, Named: true},
-			{SymbolName: "end", Visible: true, Named: true},
-			{SymbolName: "_hidden", Named: true},
-		},
-	})
-	for name, want := range map[string]Symbol{"end": 3, "_expression": 4, "word": 1} {
-		if got, ok := lang.QuerySymbolByName(name); !ok || got != want {
-			t.Errorf("QuerySymbolByName(%q) = (%d, %v), want (%d, true)", name, got, ok, want)
+// lookupLanguage has names that several symbols share: a hidden rule and two nodes ("end"), a
+// token and a node ("type"), two tokens ("<") and two hidden rules. It has a token "_", which
+// is a wildcard in a query and an ordinary name here.
+var lookupLanguage = NewLanguage(&LanguageFields{
+	TokenCount:  5,
+	SymbolNames: []string{"end", "word", "type", "<", "<", "_expression", "end", "_expression", "end", "type", "_hidden", "_hidden", "_"},
+	SymbolMetadata: []SymbolMetadata{
+		{SymbolName: "end", Named: true},
+		{SymbolName: "word", Visible: true, Named: true},
+		{SymbolName: "type", Visible: true},
+		{SymbolName: "<", Visible: true},
+		{SymbolName: "<", Visible: true},
+		{SymbolName: "_expression", Named: true},
+		{SymbolName: "end", Visible: true, Named: true},
+		{SymbolName: "_expression", Named: true, Supertype: true},
+		{SymbolName: "end", Visible: true, Named: true},
+		{SymbolName: "type", Visible: true, Named: true},
+		{SymbolName: "_hidden", Named: true},
+		{SymbolName: "_hidden", Named: true},
+		{SymbolName: "_", Visible: true},
+	},
+})
+
+// TestSymbolForName wants the answers of ts_language_symbol_for_name (C/language.c:278).
+func TestSymbolForName(t *testing.T) {
+	type key struct {
+		name  string
+		named bool
+	}
+	for in, want := range map[key]Symbol{
+		{"end", true}: 6, {"word", true}: 1, {"_expression", true}: 7, {"ERROR", true}: errorSymbol,
+		{"type", true}: 9, {"type", false}: 2, {"<", false}: 3, {"_", false}: 12,
+	} {
+		if got, ok := lookupLanguage.SymbolForName(in.name, in.named); !ok || got != want {
+			t.Errorf("SymbolForName(%q, %v) = %d, %v, want %d", in.name, in.named, got, ok, want)
 		}
 	}
-	if got, ok := lang.QuerySymbolByName("_hidden"); ok {
-		t.Errorf("QuerySymbolByName found the hidden rule %d", got)
+	for _, in := range []key{
+		{"end", false}, {"word", false}, {"<", true}, {"_hidden", true}, {"_hidden", false},
+		{"ERROR", false}, {"ERR", true}, {"missing", true}, {"_", true}, {"", true},
+	} {
+		if got, ok := lookupLanguage.SymbolForName(in.name, in.named); ok || got != 0 {
+			t.Errorf("SymbolForName(%q, %v) = %d, %v, want none", in.name, in.named, got, ok)
+		}
 	}
-	// Two nodes of one name share a public symbol. A hidden rule keeps its own.
-	for sym, want := range map[Symbol]Symbol{0: 0, 2: 2, 3: 3, 4: 4, 5: 3} {
-		if got := lang.PublicSymbolForNamedness(sym, true); got != want {
-			t.Errorf("PublicSymbolForNamedness(%d, true) = %d, want %d", sym, got, want)
+	var none *Language
+	if got, ok := none.SymbolForName("ERROR", true); ok || got != 0 {
+		t.Errorf("SymbolForName of no language = %d, %v", got, ok)
+	}
+}
+
+// TestSymbolByName wants the symbol of the nodes with a name: of the named ones, else of the
+// tokens. Only a name that no node has gives a hidden symbol.
+func TestSymbolByName(t *testing.T) {
+	for name, want := range map[string]Symbol{
+		"end": 6, "word": 1, "_expression": 7, "type": 9, "<": 3, "_hidden": 10, "_": 12, "ERROR": errorSymbol,
+	} {
+		if got, ok := lookupLanguage.SymbolByName(name); !ok || got != want {
+			t.Errorf("SymbolByName(%q) = %d, %v, want %d", name, got, ok, want)
+		}
+	}
+	for _, name := range []string{"missing", ""} {
+		if got, ok := lookupLanguage.SymbolByName(name); ok || got != 0 {
+			t.Errorf("SymbolByName(%q) = %d, %v, want none", name, got, ok)
 		}
 	}
 }
 
-func TestQuerySymbolByNameBuiltinError(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		TokenCount:  4,
-		SymbolNames: []string{"end", "identifier", "+", "ERROR"},
-		SymbolMetadata: []SymbolMetadata{
-			{SymbolName: "end", Visible: true},
-			{SymbolName: "identifier", Visible: true, Named: true},
-			{SymbolName: "+", Visible: true},
-			{SymbolName: "ERROR", Visible: true, Named: true},
-		},
-	})
-	// The built-in takes precedence even over a genuine symbol named ERROR.
-	if sym, ok := lang.QuerySymbolByName("ERROR"); !ok || sym != errorSymbol {
-		t.Fatalf("QuerySymbolByName(ERROR) = (%d, %v), want (%d, true)", sym, ok, errorSymbol)
-	}
-	if sym, ok := lang.QuerySymbolByName("identifier"); !ok || sym != 1 {
-		t.Fatalf("QuerySymbolByName(identifier) = (%d, %v), want (1, true)", sym, ok)
-	}
-	if _, ok := lang.QuerySymbolByName("+"); ok {
-		t.Fatal("QuerySymbolByName(+) resolved an anonymous token as a named node type")
-	}
-	for _, name := range []string{"ERR", "ERRORS", "error", "missing"} {
-		if _, ok := lang.QuerySymbolByName(name); ok {
-			t.Fatalf("QuerySymbolByName(%q) resolved, want not found", name)
+// Two nodes of one name share a public symbol. A hidden rule keeps its own.
+func TestPublicSymbol(t *testing.T) {
+	want := []Symbol{0, 1, 2, 3, 3, 5, 6, 7, 6, 9, 10, 11, 12}
+	for sym, want := range want {
+		if got := lookupLanguage.PublicSymbol(Symbol(sym)); got != want {
+			t.Errorf("PublicSymbol(%d) = %d, want %d", sym, got, want)
 		}
 	}
-	var nilLang *Language
-	if sym, ok := nilLang.QuerySymbolByName("ERROR"); ok || sym != 0 {
-		t.Fatalf("nil language QuerySymbolByName(ERROR) = (%d, %v), want (0, false)", sym, ok)
-	}
-	// Generic SymbolByName semantics are unchanged: it finds the genuine
-	// ERROR-named symbol by ordinary map lookup.
-	if sym, ok := lang.SymbolByName("ERROR"); !ok || sym != 3 {
-		t.Fatalf("SymbolByName(ERROR) = (%d, %v), want genuine symbol (3, true)", sym, ok)
+	if got := lookupLanguage.PublicSymbol(errorSymbol); got != errorSymbol {
+		t.Errorf("PublicSymbol of an error = %d", got)
 	}
 }

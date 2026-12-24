@@ -825,8 +825,8 @@ func TestCcoreTSXOrdinaryEditPreservesParseState(t *testing.T) {
 	if op == nil || opC == nil || op.Type(lang) != "<" || opC.Kind() != "<" {
 		t.Fatal("incremental tree lacks the less-than token")
 	}
-	if want := opC.ParseState(); want == initialState || uint16(op.PreGotoState()) != want {
-		t.Fatalf("less-than pre-goto state %d, pinned incremental C %d, initial C %d",
-			op.PreGotoState(), want, initialState)
+	if want := opC.ParseState(); want == initialState || uint16(op.ParseState()) != want {
+		t.Fatalf("less-than parse state %d, pinned incremental C %d, initial C %d",
+			op.ParseState(), want, initialState)
 	}
 }

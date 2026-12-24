@@ -686,13 +686,17 @@ func emitAliasSequences(b *strings.Builder, lang *gotreesitter.Language, cNames 
 // emitSymbolMap writes ts_symbol_map, the public symbol of each symbol. The
 // runtime reads it without a NULL check in ts_node_symbol, in
 // ts_language_symbol_for_name (which every query compilation calls), and in
-// query analysis. A symbol maps to the first symbol with the same name and
-// namedness, which is the mapping gotreesitter's own query engine uses.
+// query analysis. A symbol that nodes can have maps to the first such symbol
+// with the same name and namedness, as Node.Symbol does.
 func emitSymbolMap(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
 	fmt.Fprintf(b, "static const TSSymbol ts_symbol_map[] = {\n")
-	for i := range lang.SymbolNames {
-		named := i < len(lang.SymbolMetadata) && lang.SymbolMetadata[i].Named
-		public := lang.PublicSymbolForNamedness(gotreesitter.Symbol(i), named)
+	for i, name := range lang.SymbolNames {
+		public := gotreesitter.Symbol(i)
+		if i < len(lang.SymbolMetadata) && (lang.SymbolMetadata[i].Visible || lang.SymbolMetadata[i].Supertype) {
+			if sym, ok := lang.SymbolForName(name, lang.SymbolMetadata[i].Named); ok && int(sym) < len(cNames) {
+				public = sym
+			}
+		}
 		fmt.Fprintf(b, "  [%s] = %s,\n", cNames[i], cNames[public])
 	}
 	fmt.Fprintf(b, "};\n\n")

@@ -4097,7 +4097,7 @@ func (tc *rootNodeTreeCursor) symbol(n *Node) uint16 {
 	if n.IsError() {
 		return uint16(errorSymbol)
 	}
-	sym := n.Symbol()
+	sym := n.typeSymbol()
 	if int(sym) < len(tc.lang.symbolMetadata()) && tc.lang.symbolMetadata()[sym].Named != n.IsNamed() {
 		if pub := tc.lang.PublicSymbolForNamedness(sym, n.IsNamed()); int(pub) < len(tc.lang.symbolMetadata()) && tc.lang.symbolMetadata()[pub].Named == n.IsNamed() {
 			return uint16(pub)

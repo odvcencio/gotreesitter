@@ -86,7 +86,7 @@ func TestFinishedQueryCursorIsCutOff(t *testing.T) {
 		"SetPointRange":      func(c *gts.QueryCursor) { c.SetPointRange(gts.Point{}, gts.Point{Column: 1}) },
 		"SetMaxStartDepth":   func(c *gts.QueryCursor) { c.SetMaxStartDepth(0) },
 		"SetMatchWorkBudget": func(c *gts.QueryCursor) { c.SetMatchWorkBudget(1) },
-		"SetMatchLimit":      func(c *gts.QueryCursor) { c.SetMatchLimit(1) },
+		"SetMaxMatches":      func(c *gts.QueryCursor) { c.SetMaxMatches(1) },
 		"NextMatch":          func(c *gts.QueryCursor) { c.NextMatch() },
 		"NextCapture":        func(c *gts.QueryCursor) { c.NextCapture() },
 	} {
@@ -113,7 +113,7 @@ func TestLimitedQueryDoesNotLimitTheNext(t *testing.T) {
 		"SetPointRange":      func(c *gts.QueryCursor) { c.SetPointRange(gts.Point{}, gts.Point{Row: 1}) },
 		"SetMaxStartDepth":   func(c *gts.QueryCursor) { c.SetMaxStartDepth(0) },
 		"SetMatchWorkBudget": func(c *gts.QueryCursor) { c.SetMatchWorkBudget(1) },
-		"SetMatchLimit":      func(c *gts.QueryCursor) { c.SetMatchLimit(1) },
+		"SetMaxMatches":      func(c *gts.QueryCursor) { c.SetMaxMatches(1) },
 	} {
 		limited := execOn(q, tree)
 		limit(limited)
