@@ -162,65 +162,6 @@ func (c *bladeC) scanTagName() []byte {
 	return name
 }
 
-// scanComment matches scan_comment (C/src/scanner.c:117-146).
-func (c *bladeC) scanComment() bool {
-	if c.la() != '-' {
-		return false
-	}
-	c.adv()
-	if c.la() != '-' {
-		return false
-	}
-	c.adv()
-	dashes := 0
-	for c.la() != 0 {
-		switch c.la() {
-		case '-':
-			dashes++
-		case '>':
-			if dashes >= 2 {
-				c.res(bladeTokComment)
-				c.adv()
-				c.mark()
-				return true
-			}
-			dashes = 0
-		default:
-			dashes = 0
-		}
-		c.adv()
-	}
-	return false
-}
-
-// scanRawText matches scan_raw_text (C/src/scanner.c:148-174).
-func (c *bladeC) scanRawText() bool {
-	if len(c.s.ctags) == 0 {
-		return false
-	}
-	c.mark()
-	end := "</STYLE"
-	if c.s.ctags[len(c.s.ctags)-1].typ == htmlCScript {
-		end = "</SCRIPT"
-	}
-	idx := 0
-	for c.la() != 0 {
-		if htmlCUpper(c.la()) == int32(end[idx]) {
-			idx++
-			if idx == len(end) {
-				break
-			}
-			c.adv()
-		} else {
-			idx = 0
-			c.adv()
-			c.mark()
-		}
-	}
-	c.res(bladeTokRawText)
-	return true
-}
-
 // scanImplicitEndTag matches scan_implicit_end_tag (C/src/scanner.c:181-236).
 func (c *bladeC) scanImplicitEndTag() bool {
 	var parent *htmlCTag
@@ -317,7 +258,11 @@ func (c *bladeC) scanSelfClosing() bool {
 func bladeScanC(s *bladeState, lexer *gotreesitter.ExternalLexer, validSymbols []bool, syms *[bladeTokenCount]gotreesitter.Symbol) bool {
 	c := &bladeC{lx: lexer, vs: validSymbols, syms: syms, s: s}
 	if c.valid(bladeTokRawText) && !c.valid(bladeTokStartTagName) && !c.valid(bladeTokEndTagName) {
-		return c.scanRawText()
+		if !htmlCRawText(c.lx, c.s.ctags, htmlCUpper, htmlRawTextStops) { // C/src/scanner.c:148-174
+			return false
+		}
+		c.res(bladeTokRawText)
+		return true
 	}
 	for cIsSpace(rune(c.la())) {
 		c.skip()
@@ -328,7 +273,11 @@ func bladeScanC(s *bladeState, lexer *gotreesitter.ExternalLexer, validSymbols [
 		c.adv()
 		if c.la() == '!' {
 			c.adv()
-			return c.scanComment()
+			if !htmlCComment(c.lx) { // C/src/scanner.c:117-146
+				return false
+			}
+			c.res(bladeTokComment)
+			return true
 		}
 		if c.valid(bladeTokImplicitEndTag) {
 			return c.scanImplicitEndTag()

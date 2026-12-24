@@ -1,6 +1,9 @@
 package scanner
 
-import "unicode/utf8"
+import (
+	"bytes"
+	"unicode/utf8"
+)
 
 // byteOrderMarkRune is the decoded rune value of a UTF-8 byte order mark
 // (the bytes 0xEF 0xBB 0xBF). C tree-sitter excludes it from the column
@@ -418,6 +421,52 @@ func (l *Lexer) AdvanceUntilNewline(skip bool) int {
 		l.advancedContent = true
 	}
 	return n
+}
+
+// ByteSet is a set of bytes.
+type ByteSet [256]bool
+
+// NewByteSet returns the set of the bytes in s.
+func NewByteSet(s string) *ByteSet {
+	set := new(ByteSet)
+	for i := range len(s) {
+		set[s[i]] = true
+	}
+	return set
+}
+
+// AdvanceUntil consumes the characters before the next byte of stop, or all that are left, and
+// reports whether there were any. It does what Advance(false) does for each of them. If stop has a
+// byte that is not ASCII, it must have all of them, so that the run cannot end inside a character. In
+// included ranges it consumes nothing, so the caller must be able to go on with Advance.
+func (l *Lexer) AdvanceUntil(stop *ByteSet) bool {
+	if l.rangeCursor != nil {
+		return false
+	}
+	start, end := l.pos, l.pos
+	for end < len(l.source) && !stop[l.source[end]] {
+		end++
+	}
+	if start == end {
+		return false
+	}
+	l.pos = end
+	l.readLookahead()
+	run := l.source[start:end]
+	if n := bytes.LastIndexByte(run, '\n') + 1; n > 0 {
+		l.point = Point{Row: l.point.Row + uint32(bytes.Count(run[:n], []byte{'\n'}))}
+		l.columnData, l.columnDataValid = 0, true
+		start, run = start+n, run[n:]
+	}
+	l.point.Column += uint32(len(run))
+	if l.columnDataValid {
+		if start == 0 && hasBOMPrefix(run) {
+			run = run[3:]
+		}
+		l.columnData += uint32(utf8.RuneCount(run))
+	}
+	l.advancedContent = true
+	return true
 }
 
 // AdvanceLineContent consumes valid UTF-8 before CR, LF, NUL, an invalid

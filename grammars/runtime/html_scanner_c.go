@@ -35,65 +35,6 @@ func (c *htmlC) scanTagName() []byte {
 	return name
 }
 
-// scanComment is scan_comment (scanner.c:112-141).
-func (c *htmlC) scanComment() bool {
-	if c.la() != '-' {
-		return false
-	}
-	c.adv()
-	if c.la() != '-' {
-		return false
-	}
-	c.adv()
-	dashes := 0
-	for c.la() != 0 {
-		switch c.la() {
-		case '-':
-			dashes++
-		case '>':
-			if dashes >= 2 {
-				c.res(htmlTokComment)
-				c.adv()
-				c.mark()
-				return true
-			}
-			dashes = 0
-		default:
-			dashes = 0
-		}
-		c.adv()
-	}
-	return false
-}
-
-// scanRawText is scan_raw_text (scanner.c:143-169).
-func (c *htmlC) scanRawText() bool {
-	if len(c.s.ctags) == 0 {
-		return false
-	}
-	c.mark()
-	end := "</STYLE"
-	if c.s.ctags[len(c.s.ctags)-1].typ == htmlCScript {
-		end = "</SCRIPT"
-	}
-	idx := 0
-	for c.la() != 0 {
-		if htmlCUpper(c.la()) == int32(end[idx]) {
-			idx++
-			if idx == len(end) {
-				break
-			}
-			c.adv()
-		} else {
-			idx = 0
-			c.adv()
-			c.mark()
-		}
-	}
-	c.res(htmlTokRawText)
-	return true
-}
-
 // scanImplicitEndTag is scan_implicit_end_tag (scanner.c:176-231).
 func (c *htmlC) scanImplicitEndTag() bool {
 	var parent *htmlCTag
@@ -195,7 +136,11 @@ func (c *htmlC) scanSelfClosing() bool {
 func htmlScanC(s *htmlScannerState, lexer *gotreesitter.ExternalLexer, validSymbols []bool, syms *[htmlTokenCount]gotreesitter.Symbol) bool {
 	c := &htmlC{lx: lexer, vs: validSymbols, syms: syms, s: s}
 	if c.valid(htmlTokRawText) && !c.valid(htmlTokStartTagName) && !c.valid(htmlTokEndTagName) {
-		return c.scanRawText()
+		if !htmlCRawText(c.lx, c.s.ctags, htmlCUpper, htmlRawTextStops) { // scanner.c:143-169
+			return false
+		}
+		c.res(htmlTokRawText)
+		return true
 	}
 	for cIsSpace(rune(c.la())) {
 		c.skip()
@@ -206,7 +151,11 @@ func htmlScanC(s *htmlScannerState, lexer *gotreesitter.ExternalLexer, validSymb
 		c.adv()
 		if c.la() == '!' {
 			c.adv()
-			return c.scanComment()
+			if !htmlCComment(c.lx) { // scanner.c:112-141
+				return false
+			}
+			c.res(htmlTokComment)
+			return true
 		}
 		if c.valid(htmlTokImplicitEndTag) {
 			return c.scanImplicitEndTag()

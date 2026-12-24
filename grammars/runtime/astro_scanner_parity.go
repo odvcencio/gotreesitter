@@ -283,37 +283,6 @@ func (a *astroExactScan) scanTagName() []byte {
 	return name
 }
 
-// scanComment ports scan_comment (C/src/scanner.c:123-152).
-func (a *astroExactScan) scanComment() bool {
-	if a.la() != '-' {
-		return false
-	}
-	a.adv()
-	if a.la() != '-' {
-		return false
-	}
-	a.adv()
-	dashes := 0
-	for a.la() != 0 {
-		switch a.la() {
-		case '-':
-			dashes++
-		case '>':
-			if dashes >= 2 {
-				a.res(astroTokComment)
-				a.adv()
-				a.mark()
-				return true
-			}
-			dashes = 0
-		default:
-			dashes = 0
-		}
-		a.adv()
-	}
-	return false
-}
-
 const (
 	astroRawEndFrontmatter = 0
 	astroRawEndCurly       = 1
@@ -523,25 +492,12 @@ func (a *astroExactScan) scanRawText() bool {
 	if len(*a.tags) == 0 {
 		return false
 	}
-	a.mark()
-	endDelim := "</style"
+	end := "</style"
 	if (*a.tags)[len(*a.tags)-1].typ == astroExactScript {
-		endDelim = "</script"
+		end = "</script"
 	}
-	idx := 0
-	for a.la() != 0 {
-		if a.la() == int32(endDelim[idx]) {
-			idx++
-			if idx == len(endDelim) {
-				break
-			}
-			a.adv()
-		} else {
-			idx = 0
-			a.adv()
-			a.mark()
-		}
-	}
+	asItIs := func(ch int32) int32 { return ch }
+	htmlCTextBefore(a.lx, end, asItIs, htmlRawTextStops)
 	a.res(astroTokRawText)
 	return true
 }
@@ -749,7 +705,11 @@ func astroScanExact(tags *[]astroExactTag, lexer *gotreesitter.ExternalLexer, va
 		a.adv()
 		if a.la() == '!' {
 			a.adv()
-			return a.scanComment()
+			if !htmlCComment(a.lx) { // C/src/scanner.c:123-152
+				return false
+			}
+			a.res(astroTokComment)
+			return true
 		}
 		if a.valid(astroTokImplicitEndTag) {
 			return a.scanImplicitEndTag()

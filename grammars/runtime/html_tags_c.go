@@ -7,6 +7,9 @@ import (
 	"encoding/binary"
 	"slices"
 	"sync"
+
+	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // Line-by-line port of the pinned C HTML tag table and state serializer
@@ -254,4 +257,71 @@ func htmlCUpper(ch int32) int32 {
 		return ch - 'a' + 'A'
 	}
 	return ch
+}
+
+var (
+	htmlCommentStops = scanner.NewByteSet("-\x00")
+	htmlRawTextStops = scanner.NewByteSet("<\x00")
+)
+
+// htmlCComment is scan_comment (scanner.c:112-141) without the result symbol.
+func htmlCComment(lexer *gotreesitter.ExternalLexer) bool {
+	l := coreLexer(lexer)
+	for range 2 {
+		if l.CLookahead() != '-' {
+			return false
+		}
+		l.Advance(false)
+	}
+	for dashes := 0; ; l.Advance(false) {
+		if dashes == 0 {
+			l.AdvanceUntil(htmlCommentStops)
+		}
+		switch ch := l.CLookahead(); {
+		case ch == 0:
+			return false
+		case ch == '-':
+			dashes++
+		case ch == '>' && dashes >= 2:
+			l.Advance(false)
+			l.MarkEnd()
+			return true
+		default:
+			dashes = 0
+		}
+	}
+}
+
+// htmlCRawText is scan_raw_text (scanner.c:143-169) without the result symbol. fold is what the port
+// does to a character before it compares it with the end tag. stops has NUL and each byte that begins
+// a character that fits <.
+func htmlCRawText(lexer *gotreesitter.ExternalLexer, tags []htmlCTag, fold func(int32) int32, stops *scanner.ByteSet) bool {
+	if len(tags) == 0 {
+		return false
+	}
+	end := "</STYLE"
+	if tags[len(tags)-1].typ == htmlCScript {
+		end = "</SCRIPT"
+	}
+	htmlCTextBefore(lexer, end, fold, stops)
+	return true
+}
+
+// htmlCTextBefore is the loop of scan_raw_text (scanner.c:148-166). It stops at the last character of
+// end, which begins the end tag, and marks the end of the text before the tag.
+func htmlCTextBefore(lexer *gotreesitter.ExternalLexer, end string, fold func(int32) int32, stops *scanner.ByteSet) {
+	l := coreLexer(lexer)
+	for {
+		l.AdvanceUntil(stops)
+		l.MarkEnd()
+		for i := 0; fold(l.CLookahead()) == int32(end[i]); l.Advance(false) {
+			if i++; i == len(end) {
+				return
+			}
+		}
+		if l.CLookahead() == 0 {
+			return
+		}
+		l.Advance(false) // a character that does not fit is text, also a second <
+	}
 }
