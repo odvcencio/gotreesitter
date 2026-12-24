@@ -156,3 +156,27 @@ func loadGeneratedYAMLLanguagesForParity(t *testing.T) (*gotreesitter.Language, 
 	adaptExternalScanner(refLang, yamlOwnedGrammarCache.lang)
 	return yamlOwnedGrammarCache.lang, refLang
 }
+
+func assertGeneratedAndReferenceDeepParity(t *testing.T, genLang, refLang *gotreesitter.Language, src string) {
+	t.Helper()
+
+	data := []byte(src)
+	genTree, err := gotreesitter.NewParser(genLang).Parse(data)
+	if err != nil {
+		t.Fatalf("generated parse: %v", err)
+	}
+	refTree, err := gotreesitter.NewParser(refLang).Parse(data)
+	if err != nil {
+		t.Fatalf("reference parse: %v", err)
+	}
+
+	genRoot := genTree.RootNode()
+	refRoot := refTree.RootNode()
+	if genRoot.HasError() != refRoot.HasError() {
+		t.Fatalf("error mismatch: gen=%v ref=%v\nGEN: %s\nREF: %s", genRoot.HasError(), refRoot.HasError(), safeSExpr(genRoot, genLang, 256), safeSExpr(refRoot, refLang, 256))
+	}
+	divs := compareTreesDeep(genRoot, genLang, refRoot, refLang, "root", 10)
+	if len(divs) > 0 {
+		t.Fatalf("deep mismatch\nGEN: %s\nREF: %s\nDIVS: %v", safeSExpr(genRoot, genLang, 256), safeSExpr(refRoot, refLang, 256), divs)
+	}
+}

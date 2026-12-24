@@ -30,22 +30,12 @@ func TestYAMLRecoveredMappingQuotesLockedC(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			ct := cp.Parse([]byte(source), nil)
 			defer ct.Close()
-			// The default and candidate routes are the certified core. The present
-			// engine (SetAdmissionCandidateRoute(false)) with the yaml-core tables
-			// ends its recovered stream at the unclosed flow sequence (bytes 0..8)
-			// on these inputs, where C's root covers the next line; that known
-			// difference is not compared here.
-			for _, route := range []string{"default", "candidate"} {
-				p := gts.NewParser(lang)
-				if route == "candidate" {
-				}
-				gt, err := p.Parse([]byte(source))
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer gt.Release()
-				assertLockedCTreeExactWithErrors(t, "recovered mapping", gt, lang, ct)
+			gt, err := gts.NewParser(lang).Parse([]byte(source))
+			if err != nil {
+				t.Fatal(err)
 			}
+			defer gt.Release()
+			assertLockedCTreeExactWithErrors(t, "recovered mapping", gt, lang, ct)
 		})
 	}
 }

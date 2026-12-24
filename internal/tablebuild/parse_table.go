@@ -254,7 +254,7 @@ func (e *StateCountError) Error() string {
 type GeneratorPanicError struct{ What string }
 
 func (e *GeneratorPanicError) Error() string {
-	return "tablebuild: the generator panics here: " + e.What
+	return "the generator panics here: " + e.What
 }
 
 type generatorPanic struct{ err *GeneratorPanicError }
@@ -630,10 +630,10 @@ func (b *parseTableBuilder) addActions(precedingSymbols []Symbol, precedingAuxil
 		} else {
 			productionID := b.getProductionID(item)
 			if item.StepIndex > math.MaxUint16 {
-				return fmt.Errorf("tablebuild: reduce of symbol %d has child count %d exceeding uint16 limit", symbol.Index, item.StepIndex)
+				return fmt.Errorf("reduce of symbol %d has child count %d exceeding uint16 limit", symbol.Index, item.StepIndex)
 			}
 			if productionID > math.MaxUint16 {
-				return fmt.Errorf("tablebuild: production id %d exceeds uint16 limit", productionID)
+				return fmt.Errorf("production id %d exceeds uint16 limit", productionID)
 			}
 			action = ParseAction{
 				Kind:              ActionReduce,

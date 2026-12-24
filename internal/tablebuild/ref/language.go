@@ -9,7 +9,7 @@ import (
 	"slices"
 	"sort"
 
-	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // L6Ignored lists the exported Language fields that the L6 records leave out,
@@ -30,7 +30,7 @@ var l6Skipped = func() map[int]bool {
 
 // languageField is the struct index of a field of the Language.
 func languageField(name string) int {
-	sf, ok := reflect.TypeOf((*gts.Language)(nil)).Elem().FieldByName(name)
+	sf, ok := reflect.TypeOf((*engine.LanguageFields)(nil)).Elem().FieldByName(name)
 	if !ok {
 		panic("ref: no Language field " + name)
 	}
@@ -40,16 +40,18 @@ func languageField(name string) int {
 // languageRecords writes one L6 record per exported field of the Language, in
 // struct order: the field name and the digest of a canonical text of its
 // value (see writeValue). The text has symbol names and lexer transitions as a
-// grammar file does (see fileName and gts.LexState.PlainTransitions).
-func languageRecords(lang *gts.Language) []string {
+// grammar file does (see fileName and engine.LexState.PlainTransitions). The
+// stored references name the language's name Name and have no LexerEndStates,
+// so that field has a record only in a language with such states.
+func languageRecords(lang *engine.LanguageFields) []string {
 	names, metadata := slices.Clone(lang.SymbolNames), slices.Clone(lang.SymbolMetadata)
 	for i := range names {
 		names[i] = fileName(names[i])
 	}
 	for i := range metadata {
-		metadata[i].Name = fileName(metadata[i].Name)
+		metadata[i].SymbolName = fileName(metadata[i].SymbolName)
 	}
-	plain := func(states []gts.LexState) reflect.Value {
+	plain := func(states []engine.LexState) reflect.Value {
 		states = slices.Clone(states)
 		for i := range states {
 			states[i].Transitions = states[i].PlainTransitions()
@@ -74,9 +76,16 @@ func languageRecords(lang *gts.Language) []string {
 		if !ok {
 			value = v.Field(i)
 		}
+		name := f.Name
+		if i == languageField("LanguageName") {
+			name = "Name"
+		}
+		if i == languageField("LexerEndStates") && value.Len() == 0 {
+			continue
+		}
 		h := sha256.New()
 		writeValue(h, value)
-		out = append(out, line("L6", "field", f.Name, hex.EncodeToString(h.Sum(nil)[:8])))
+		out = append(out, line("L6", "field", name, hex.EncodeToString(h.Sum(nil)[:8])))
 	}
 	return out
 }

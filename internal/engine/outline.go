@@ -63,8 +63,7 @@ var outlineRefinableKinds = map[string]bool{
 //
 // An Outliner is safe for concurrent use by several goroutines. OutlineTree
 // writes no Outliner field, and every call takes its own query cursor and its
-// own working slices. TestOutlineTreeIsSafeForConcurrentUse runs the shared
-// path under the race detector and compares every result.
+// own working slices.
 type Outliner struct {
 	lang       *Language
 	query      *Query
@@ -197,15 +196,13 @@ func (o *Outliner) QueryEmpty() bool {
 // sorted order. It is derived from the query's capture names, so it states
 // what the tags DATA can express for this language.
 //
-// Use it to read an outline honestly. A Go outline, for example, reports only
-// "function" and "method", because the Go tags override carries no pattern for
-// a type, a constant, or a variable. Those definitions never become candidates
-// and never reach an omission counter, so an all-zero receipt does not mean the
-// file held nothing else.
+// Use it to read an outline honestly. A Go outline, for example, has no
+// constants and no variables, because the tags query for Go has no pattern for
+// them. Those definitions never become candidates and never reach an omission
+// counter, so an all-zero receipt does not mean the file held nothing else.
 //
 // The list is an upper bound on Kind values, not a promise that each appears.
-// A node-type refinement can also map a capture to a kind outside this list;
-// the refinement rows are documented on outlineKindRefinement.
+// The node type can also turn a capture into a kind outside this list.
 func (o *Outliner) DefinitionKinds() []string {
 	if o == nil || o.query == nil {
 		return nil
@@ -267,8 +264,8 @@ func (o *Outliner) OutlineTree(tree *Tree) ([]OutlineSymbol, OutlineReport) {
 
 	source := tree.Source()
 	if owner := ccoreDirectOwnerOf(root); owner != nil && owner.lang == o.lang && root.core().H != 0 {
-		if cq, metaList, armPreds, ok := o.query.ensureCorePlan(o.lang); ok {
-			candidates, truncated := o.collectOutlineCandidatesCore(owner.rd, cq, metaList, armPreds, root, *root.core(), source, &report)
+		if cq := o.query.coreFor(o.lang); cq != nil {
+			candidates, truncated := o.collectOutlineCandidatesCore(owner.rd, cq, root, *root.core(), source, &report)
 			report.Truncated = truncated
 
 			kept := filterOutlineCandidates(candidates, &report)
@@ -366,7 +363,7 @@ func (o *Outliner) collectOutlineCandidates(root *Node, source []byte, report *O
 		return nil, false
 	}
 	if o.hasMatchLimit {
-		cursor.SetMatchLimit(o.matchLimit)
+		cursor.SetMaxMatches(o.matchLimit)
 	}
 	if o.hasWorkBudget {
 		cursor.SetMatchWorkBudget(o.workBudget)
@@ -435,8 +432,6 @@ func (o *Outliner) collectOutlineCandidates(root *Node, source []byte, report *O
 func (o *Outliner) collectOutlineCandidatesCore(
 	rd ccore.NodeReader,
 	cq *query.Query,
-	metaList []corePatternMeta,
-	armPreds []coreArmPredGroup,
 	startNode *Node,
 	startVal ccore.Node,
 	source []byte,
@@ -451,13 +446,10 @@ func (o *Outliner) collectOutlineCandidatesCore(
 		cur.SetAttemptWorkBudget(uint64(defaultQueryMatchWorkBudget))
 	}
 	cur.Exec(cq, rd, startVal)
-	if len(armPreds) > 0 {
-		installCoreValueArmPredFilter(cur, rd, o.query, armPreds, startNode, o.lang, source)
-	}
 
 	q := o.query
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
-	var capsBuf []queryValueCapture[ccore.Node]
+	var capsBuf []queryValueCapture
 	var candidates []outlineCandidate
 	order := 0
 	matchCount := uint32(0)
@@ -471,20 +463,12 @@ func (o *Outliner) collectOutlineCandidatesCore(
 			}
 			break
 		}
-		pi := int(nm.PatternIndex)
-		if q.isPatternDisabled(pi) {
+		pattern := &q.patterns[nm.PatternIndex]
+		if pattern.hasNonNodePredicates && !pattern.passesTextPredicates(nm.Captures, source) {
 			continue
 		}
-		meta := &metaList[pi]
-		if meta.hasNonNodePredicates {
-			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, source) {
-				continue
-			}
-		}
-		if meta.hasNodePredicates {
-			if !q.coreMatchesNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, cur, rd, startNode, o.lang) {
-				continue
-			}
+		if pattern.hasNodePredicates && !pattern.passesParentPredicates(nm.Captures, cur, rd, startNode, o.lang) {
+			continue
 		}
 
 		if o.hasMatchLimit {
@@ -504,10 +488,10 @@ func (o *Outliner) collectOutlineCandidatesCore(
 			nameText   string
 			nameSpan   Range
 		)
-		if !meta.hasDirectives {
+		if !pattern.hasDirectives {
 			var nameNode ccore.Node
 			for _, c := range nm.Captures {
-				name := cq.CaptureNameForID(uint32(c.Index))
+				name := q.captures[c.Index]
 				if hasDisabledCaps && q.isCaptureDisabled(name) {
 					continue
 				}
@@ -536,12 +520,12 @@ func (o *Outliner) collectOutlineCandidatesCore(
 		} else {
 			caps := capsBuf[:0]
 			for _, c := range nm.Captures {
-				caps = append(caps, queryValueCapture[ccore.Node]{
-					captureName: cq.CaptureNameForID(uint32(c.Index)),
+				caps = append(caps, queryValueCapture{
+					captureName: q.captures[c.Index],
 					Node:        cur.Kept(c.Node).Node,
 				})
 			}
-			caps = coreApplyDirectives(q.patterns[pi].predicates, caps, rd, source)
+			caps = coreApplyDirectives(pattern.predicates, caps, rd, source)
 			capsBuf = caps
 			for _, c := range caps {
 				if c.Node.Null() {

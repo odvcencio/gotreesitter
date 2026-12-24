@@ -28,6 +28,7 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/diag"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/luapattern"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -1810,7 +1811,7 @@ func hotGLRStatesFromProfile(lang *gotreesitter.Language, stats []diag.Ambiguity
 			for _, action := range stat.Actions {
 				row.Actions = append(row.Actions, hotGLRAction{
 					Type:              action.Type,
-					TypeName:          parseActionTypeName(gotreesitter.ParseActionType(action.Type)),
+					TypeName:          parseActionTypeName(engine.ParseActionType(action.Type)),
 					State:             action.State,
 					Symbol:            uint16(action.Symbol),
 					SymbolName:        symbolName(lang, gotreesitter.Symbol(action.Symbol)),
@@ -1838,15 +1839,15 @@ func symbolName(lang *gotreesitter.Language, sym gotreesitter.Symbol) string {
 	return lang.SymbolNames[idx]
 }
 
-func parseActionTypeName(t gotreesitter.ParseActionType) string {
+func parseActionTypeName(t engine.ParseActionType) string {
 	switch t {
-	case gotreesitter.ParseActionShift:
+	case engine.ParseActionShift:
 		return "shift"
-	case gotreesitter.ParseActionReduce:
+	case engine.ParseActionReduce:
 		return "reduce"
-	case gotreesitter.ParseActionAccept:
+	case engine.ParseActionAccept:
 		return "accept"
-	case gotreesitter.ParseActionRecover:
+	case engine.ParseActionRecover:
 		return "recover"
 	default:
 		return fmt.Sprintf("action_%d", t)

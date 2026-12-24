@@ -26,9 +26,8 @@
 //
 // Other flags:
 //
-//	-lr-split      Enable LR(1) state splitting before generation
 //	-validate      Check grammar for issues without generating
-//	-report        Show generation report with conflict diagnostics
+//	-report        Show the counts, the size and the warnings of a generation
 //	-list          List available built-in grammars
 package main
 
@@ -50,10 +49,10 @@ var builtinGrammars = map[string]func() *grammargen.Grammar{
 	"glr":                grammargen.GLRGrammar,
 	"go":                 grammargen.GoCoreGrammar,
 	"javascript":         grammargen.JavaScriptGrammar,
-	"js":                 grammargen.JSGrammar,
-	"jsx":                grammargen.JSXGrammar,
+	"js":                 grammargen.JavaScriptGrammar,
+	"jsx":                grammargen.JavaScriptGrammar,
 	"typescript":         grammargen.TypeScriptGrammar,
-	"ts":                 grammargen.TSGrammar,
+	"ts":                 grammargen.TypeScriptGrammar,
 	"tsx":                grammargen.TSXGrammar,
 	"fortran":            grammargen.FortranGrammar,
 	"keyword":            grammargen.KeywordGrammar,
@@ -63,7 +62,6 @@ var builtinGrammars = map[string]func() *grammargen.Grammar{
 	"python":             grammargen.PythonGrammar,
 	"swift":              grammargen.SwiftGrammar,
 	"yaml":               grammargen.YAMLGrammar,
-	"yaml-core":          grammargen.YAMLGrammar, // former name of the shipped grammar
 	"swift-abi-mangling": grammargen.SwiftABIManglingGrammar,
 	"lean":               grammargen.LeanGrammar,
 	"heex":               grammargen.HeexGrammar,
@@ -87,22 +85,20 @@ var builtinGrammars = map[string]func() *grammargen.Grammar{
 }
 
 type cliConfig struct {
-	binOut       string
-	cOut         string
-	goOut        string
-	jsInput      string
-	jsCLIInput   string
-	jsonInput    string
-	grammarFile  string
-	pkgName      string
-	funcName     string
-	highlight    bool
-	validate     bool
-	report       bool
-	list         bool
-	lrSplit      bool
-	tableBuilder string
-	args         []string
+	binOut      string
+	cOut        string
+	goOut       string
+	jsInput     string
+	jsCLIInput  string
+	jsonInput   string
+	grammarFile string
+	pkgName     string
+	funcName    string
+	highlight   bool
+	validate    bool
+	report      bool
+	list        bool
+	args        []string
 }
 
 func main() {
@@ -118,12 +114,6 @@ func main() {
 	}
 
 	g, name := loadGrammar(cfg)
-	if cfg.lrSplit {
-		g.EnableLRSplitting = true
-	}
-	if cfg.tableBuilder != "" {
-		g.TableBuilder = cfg.tableBuilder
-	}
 
 	switch {
 	case cfg.highlight:
@@ -154,10 +144,8 @@ func parseCLIConfig() cliConfig {
 	flag.StringVar(&cfg.funcName, "func", "", "function name for -go output (default: <GrammarName>Grammar)")
 	flag.BoolVar(&cfg.highlight, "highlight", false, "generate a highlight query for the grammar")
 	flag.BoolVar(&cfg.validate, "validate", false, "validate grammar without generating")
-	flag.BoolVar(&cfg.report, "report", false, "show generation report with conflict diagnostics")
+	flag.BoolVar(&cfg.report, "report", false, "show the counts, the size and the warnings of a generation")
 	flag.BoolVar(&cfg.list, "list", false, "list available built-in grammars")
-	flag.BoolVar(&cfg.lrSplit, "lr-split", false, "enable LR(1) state splitting before generation")
-	flag.StringVar(&cfg.tableBuilder, "table-builder", "", "table builder backend (e.g. tree-sitter)")
 	flag.Parse()
 	cfg.args = flag.Args()
 	return cfg
@@ -285,16 +273,6 @@ func runReportMode(name string, g *grammargen.Grammar) {
 		for _, w := range rpt.Warnings {
 			fmt.Printf("  - %s\n", w)
 		}
-	}
-
-	if len(rpt.Conflicts) == 0 {
-		fmt.Println("\nNo conflicts")
-		return
-	}
-	ng, _ := grammargen.Normalize(g)
-	fmt.Printf("\nConflicts resolved (%d):\n", len(rpt.Conflicts))
-	for i, c := range rpt.Conflicts {
-		fmt.Printf("\n[%d] %s\n", i+1, c.String(ng))
 	}
 }
 

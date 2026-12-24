@@ -12,6 +12,7 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // extraEndStates lists the parser states that read no token, for each shipped
@@ -66,8 +67,8 @@ var extraEndStates = map[string][]int{
 // TestLoadLanguageMarksExtraEndStates: gotreesitter.LoadLanguage alone, which
 // custom grammars use too, gives every shipped grammar the marks of its C tables.
 func TestLoadLanguageMarksExtraEndStates(t *testing.T) {
-	marked := func(lang *gotreesitter.Language) (states []int) {
-		for state, mode := range lang.LexModes {
+	marked := func(f *engine.LanguageFields) (states []int) {
+		for state, mode := range f.LexModes {
 			if mode.LexStateIndex() == ^uint32(0) {
 				states = append(states, state)
 			}
@@ -90,7 +91,7 @@ func TestLoadLanguageMarksExtraEndStates(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		want := marked((*gotreesitter.Language)(content.HostPtr()))
+		want := marked(content)
 		if len(want) == 0 {
 			want = extraEndStates[name]
 		}
@@ -98,7 +99,7 @@ func TestLoadLanguageMarksExtraEndStates(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if got := marked(lang); !slices.Equal(got, want) {
+		if got := marked(langtables.Fields(lang)); !slices.Equal(got, want) {
 			t.Errorf("%s: states without a token: %v, in C: %v", name, got, want)
 		}
 	}

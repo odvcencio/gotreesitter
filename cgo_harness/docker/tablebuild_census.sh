@@ -3,7 +3,8 @@ set -euo pipefail
 
 # Census, for every grammar in a run, whether internal/tablebuild builds
 # exactly the tables that the pinned generator (tree-sitter CLI 0.27.1)
-# writes to parser.c: sections L4 and L5, and the lex functions behind them.
+# writes to parser.c: symbols, aliases and fields (L1, L2), parse tables (L4),
+# lexers (L5), and the lex functions behind them.
 # TestCensus in internal/tablebuild/census_test.go does the comparing, one
 # grammar per invocation; this script builds the reference set, runs the
 # test, and collects one tab-separated row per grammar in census.tsv:

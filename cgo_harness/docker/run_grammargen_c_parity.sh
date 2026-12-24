@@ -306,7 +306,6 @@ echo "  ratchet:    ${RATCHET_UPDATE:-no}"
 echo "  timeout:    ${TIMEOUT_MINS}m"
 echo "  gomaxprocs: ${GOMAXPROCS_VALUE:-inherit}"
 echo "  goflags:    ${GOFLAGS_VALUE:-inherit}"
-echo "  trace_phases: ${GTS_GRAMMARGEN_TRACE_PHASES:-unset}"
 echo "  glr_v2_pending_parents: ${GOT_GLR_V2_PENDING_PARENTS:-unset}"
 echo "  glr_v2_compact_full_leaves: ${GOT_GLR_V2_COMPACT_FULL_LEAVES:-unset}"
 echo "  offline:    $OFFLINE"
@@ -374,9 +373,6 @@ if [[ -n "$GOMAXPROCS_VALUE" ]]; then
 fi
 if [[ -n "$GOFLAGS_VALUE" ]]; then
     ENV_ARGS+=(-e "GOFLAGS=$GOFLAGS_VALUE")
-fi
-if [[ -n "${GTS_GRAMMARGEN_TRACE_PHASES:-}" ]]; then
-    ENV_ARGS+=(-e "GTS_GRAMMARGEN_TRACE_PHASES=$GTS_GRAMMARGEN_TRACE_PHASES")
 fi
 if [[ -n "${GOT_GLR_V2_PENDING_PARENTS:-}" ]]; then
     ENV_ARGS+=(-e "GOT_GLR_V2_PENDING_PARENTS=$GOT_GLR_V2_PENDING_PARENTS")

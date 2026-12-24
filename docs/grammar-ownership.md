@@ -81,12 +81,16 @@ An Own row cannot go stale against a registry entry that stops advertising
 YAML is Tier 1 and Own. Its canonical grammar source is
 [yaml_grammar.go](../grammargen/yaml_grammar.go) (`yamlUpstreamGrammar`, emitted
 from the pinned `src/grammar.json`), wrapped by `YAMLGrammar()` in
-[yaml_tablebuild.go](../grammargen/yaml_tablebuild.go) (`TableBuilderTreeSitter`).
+[yaml_tablebuild.go](../grammargen/yaml_tablebuild.go).
 Its canonical external scanner is
 [yaml_scanner.go](../grammars/runtime/yaml_scanner.go).
 
 The source is tree-sitter-yaml commit
 `a1c4812a73ec5e089de8e441fdea3a921e8d5079`, under the MIT license.
+`yaml_grammar.go` is generated from it, so put a change of our own to the rules
+into `YAMLGrammar()`, as `JavaScriptGrammar()` and `PythonGrammar()` do. So far
+YAML has no such change in its rules, only the one in its scanner that is
+described below.
 
 `yamlExternalScannerSpec` in
 [yaml_scanner.go](../grammars/runtime/yaml_scanner.go) pins that commit and the
@@ -128,11 +132,10 @@ bash cgo_harness/docker/run_parity_in_docker.sh --no-build -- \
   -run '^TestYAMLOwnedGrammarLockedCParity$' -count=1 -parallel 1"
 ```
 
-The reproducibility test requires the regenerated blob to decode to the same
-`*gotreesitter.Language` as the shipped blob (see
-`grammargen/blob_reproducibility_test.go` for why the check compares decoded
-tables, not raw bytes). The C test requires matching tree shape, spans,
-fields, and node names.
+The reproducibility test requires the regenerated blob to hold the same tables as
+the shipped blob (see `grammargen/blob_reproducibility_test.go` for why the check
+compares decoded tables, not raw bytes). The C test requires matching tree shape,
+spans, fields, and node names.
 
 ## Go ownership
 
@@ -155,8 +158,8 @@ mirrored in the C oracle:
   (`tree-sitter/tree-sitter-go#202`).
 
 The shipped blob is built from that text by `internal/tablebuild`, the port of
-the tree-sitter generator's table builder (release v0.27.1), through the recipe
-field `Grammar.TableBuilder`. The tables for the unmodified pinned baseline
+the tree-sitter generator's table builder (release v0.27.1). The tables for the
+unmodified pinned baseline
 (`goUpstreamCoreGrammar()`) equal the generator's `parser.c` for the pinned
 grammar commit. The scanner for the earlier recipe's
 `_automatic_semicolon` token, [go_scanner.go](../grammars/runtime/go_scanner.go),
@@ -169,9 +172,6 @@ Regenerate the blob with:
 go run ./cmd/grammargen -bin grammars/grammar_blobs/go.bin go
 ```
 
-The builder has no `-lr-split` option, and `cmd/grammargen` fails if you pass
-it for Go.
-
 Run the focused evidence with:
 
 ```sh
@@ -180,7 +180,7 @@ bash cgo_harness/docker/run_single_grammar_parity.sh go_lang --no-build
 ```
 
 `TestGrammargenOwnedBlobsAreReproducible` requires the regenerated blob to
-decode to the same `*gotreesitter.Language` as the shipped blob. The Docker
+hold the same tables as the shipped blob. The Docker
 suite requires matching tree shape, spans, fields, and node names against pinned
 C. Any blob change must also update that blob's record in
 `testdata/ccore_certificates.json` through the
@@ -194,11 +194,10 @@ sources are:
 
 - [javascript_grammar.go](../grammargen/javascript_grammar.go) (`javascriptUpstreamGrammar`, emitted verbatim from pinned `tree-sitter-javascript` 0.25.0 `src/grammar.json`),
 - [typescript_grammar.go](../grammargen/typescript_grammar.go) (`typescriptUpstreamGrammar`, emitted verbatim from pinned `tree-sitter-typescript` 0.23.2 plus the `import_type` / variance / tuple-label / generic-tagged-template overlay),
-- [javascript_tablebuild.go](../grammargen/javascript_tablebuild.go) (`JavaScriptGrammar` and `TypeScriptGrammar`, setting `TableBuilderTreeSitter`, grammar versions, and ES2018 tagged-template invalid backslash escape support via `applyES2018TaggedTemplateEscapes`), and
+- [javascript_tablebuild.go](../grammargen/javascript_tablebuild.go) (`JavaScriptGrammar` and `TypeScriptGrammar`, setting grammar versions and ES2018 tagged-template invalid backslash escape support via `applyES2018TaggedTemplateEscapes`), and
 - [tsx_grammar.go](../grammargen/tsx_grammar.go) (`TSXGrammar`, which derives TSX from `TypeScriptGrammar` with four edits so any TypeScript fix reaches TSX with no second copy of the rules: rename to `tsx`, drop `type_assertion` from `expression`, insert `_jsx_element` after `primary_expression`, and update the two JSX/type-parameter conflicts).
 
-All three build tables with `internal/tablebuild` (`TableBuilderTreeSitter`),
-matching the tree-sitter v0.27.1 generator at ABI 15 (`javascript`: 1,879
+Their tables match the tree-sitter v0.27.1 generator at ABI 15 (`javascript`: 1,879
 states, 264 symbols, 14 reserved-word sets of width 35; `typescript`: 5,984
 states, 385 symbols; `tsx`: 6,091 states, 402 symbols). Their canonical
 external scanners are [javascript_scanner.go](../grammars/runtime/javascript_scanner.go),
@@ -218,8 +217,6 @@ go run ./cmd/grammargen emit javascript -bin grammars/grammar_blobs/javascript.b
 go run ./cmd/grammargen emit typescript -bin grammars/grammar_blobs/typescript.bin
 go run ./cmd/grammargen emit tsx -bin grammars/grammar_blobs/tsx.bin
 ```
-
-None of these recipes take `-lr-split`.
 
 ## Regex ownership
 
@@ -242,29 +239,23 @@ reproducibility test does not need network access or a live checkout.
 Regenerate the blob with:
 
 ```sh
-go run ./cmd/grammargen -table-builder tree-sitter \
+go run ./cmd/grammargen \
   -json grammargen/testdata/regex_upstream_grammar.json \
   -bin grammars/grammar_blobs/regex.bin
 ```
 
-The shipped `regex.bin` is built from that pinned `grammar.json` with
-`internal/tablebuild` (`-table-builder tree-sitter`), so its tables match
-tree-sitter-regex's pinned `parser.c`. Do not pass `-lr-split`: the
-tree-sitter table builder has no LR split option. `TestRegexImportCharacterClassRangeParity`
-separately sets `BinaryRepeatMode = true` before parsing two samples — that is
-a smaller, independently-correct construction it uses for a behavioral check,
-not the recipe that reproduces the shipped blob's tables.
+The shipped `regex.bin` is built from that pinned `grammar.json`, so its tables
+match tree-sitter-regex's pinned `parser.c`.
 
 Run the focused evidence with:
 
 ```sh
 go test ./grammargen -run '^TestGrammargenOwnedBlobsAreReproducible$/^regex$' -count=1
-go test ./grammargen -run '^TestRegexImportCharacterClassRangeParity$' -count=1
 bash cgo_harness/docker/run_single_grammar_parity.sh regex
 ```
 
 `TestGrammargenOwnedBlobsAreReproducible` requires the regenerated blob to
-decode to the same `*gotreesitter.Language` as the shipped blob. The Docker
+hold the same tables as the shipped blob. The Docker
 run compares the imported grammar's real-corpus parse output against the
 tree-sitter C parser for 25 regex-pattern samples.
 
@@ -274,8 +265,8 @@ Swift is Tier 1 and Own. Its canonical grammar source is
 [swift_grammar.go](../grammargen/swift_grammar.go), the text of
 tree-sitter-swift's `grammar.json` (`swiftUpstreamGrammar()`, emitted with
 `cmd/grammargen`), with no change of its own. `SwiftGrammar()` in
-[swift_tablebuild.go](../grammargen/swift_tablebuild.go) adds only the table
-builder and the grammar version. Its canonical external scanner is
+[swift_tablebuild.go](../grammargen/swift_tablebuild.go) adds only the grammar
+version. Its canonical external scanner is
 [swift_scanner.go](../grammars/runtime/swift_scanner.go), a port of the
 pinned `src/scanner.c`.
 
@@ -295,8 +286,8 @@ only in how it merges states of a grammar with reserved words, and Swift has
 none). The parity image builds both releases from their crates.io source under
 `/opt/tree-sitter-cli/<version>`, and `cgo_harness/parity_c_loader_cgo.go`
 (`parityPinnedGenerators`) selects v0.27.2 for Swift. The shipped blob is built
-by `internal/tablebuild` (the recipe field `Grammar.TableBuilder`), the port
-of the generator's table builder, and its tables equal that `parser.c`: 11,522
+by `internal/tablebuild`, the port of the generator's table builder, and its
+tables equal that `parser.c`: 11,522
 states, 567 symbols, 222 tokens, 274 production ids, 47 fields, 34 external
 tokens.
 
@@ -305,9 +296,6 @@ Regenerate the blob with:
 ```sh
 go run ./cmd/grammargen -bin grammars/grammar_blobs/swift.bin swift
 ```
-
-The builder has no `-lr-split` option, and `cmd/grammargen` fails if you pass
-it for Swift.
 
 Regenerate the reference set that `internal/tablebuild/testdata/swift` was
 written from (inside the parity image):
@@ -335,7 +323,7 @@ tree shape, spans, fields, and node names against the tree-sitter C parser.
 ## Python ownership
 
 Python is Tier 1 and Own. Its canonical grammar source is
-[python_grammar.go](../grammargen/python_grammar.go) (`pythonUpstreamGrammar`, emitted verbatim from pinned `tree-sitter-python` 0.25.0 `src/grammar.json`), wrapped by `PythonGrammar()` in [python_tablebuild.go](../grammargen/python_tablebuild.go) (`TableBuilderTreeSitter`, version `[0,25,0]`, and `applyPythonPEP696TypeParameterDefaults` implementing PEP 696 type parameter defaults ahead of `tree-sitter/tree-sitter-python#366`). Its canonical external scanner is [python_scanner.go](../grammars/runtime/python_scanner.go).
+[python_grammar.go](../grammargen/python_grammar.go) (`pythonUpstreamGrammar`, emitted verbatim from pinned `tree-sitter-python` 0.25.0 `src/grammar.json`), wrapped by `PythonGrammar()` in [python_tablebuild.go](../grammargen/python_tablebuild.go) (version `[0,25,0]` and `applyPythonPEP696TypeParameterDefaults` implementing PEP 696 type parameter defaults ahead of `tree-sitter/tree-sitter-python#366`). Its canonical external scanner is [python_scanner.go](../grammars/runtime/python_scanner.go).
 
 The equivalent pinned C overlay for differential testing lives in [tree-sitter-python-pep696-type-parameters.patch](../grammars/patches/tree-sitter-python-pep696-type-parameters.patch).
 
@@ -365,42 +353,39 @@ verified by `TestGrammargenOwnedBlobsAreReproducible` in
 (and [blob_reproducibility_disassembly_test.go](../grammargen/blob_reproducibility_disassembly_test.go)
 when not building with `-tags gotreesitter_no_copyleft`).
 
-All owned grammars build tables with `internal/tablebuild`
-(`TableBuilderTreeSitter`); `regex` reaches it by importing its pinned
-`grammar.json` with `ImportGrammarJSON` and `-table-builder tree-sitter`;
-`earthfile` additionally sets
-`TableBuilderExactEOF` (now a no-op: the table builder always writes C's end-of-input step, including `ADVANCE_MAP(0, ...)` transitions). None of these recipes take `-lr-split`.
+All owned grammars build tables with `internal/tablebuild`; `regex` reaches it by
+importing its pinned `grammar.json` with `ImportGrammarJSON`.
 
-| Grammar | Tier | License | Pinned upstream commit | Table builder / recipe | Regenerate command |
-| --- | --- | --- | --- | --- | --- |
-| `cobol` | 2 | MIT | `e99dbdc3` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit cobol -bin grammars/grammar_blobs/cobol.bin` |
-| `disassembly` | 2 | GPL-3.0 (`!gotreesitter_no_copyleft`) | `0229c021` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit disassembly -bin grammars/grammar_blobs/disassembly.bin` |
-| `dot` | 2 | MIT | `80327abb` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit dot -bin grammars/grammar_blobs/dot.bin` |
-| `earthfile` | 2 | MIT | `5baef887` | `TableBuilderTreeSitter` + `TableBuilderExactEOF` | `go run ./cmd/grammargen emit earthfile -bin grammars/grammar_blobs/earthfile.bin` |
-| `fish` | 2 | Unlicense | `fa2143f5` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit fish -bin grammars/grammar_blobs/fish.bin` |
-| `fsharp` | 2 | MIT | `b576ecf7` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit fsharp -bin grammars/grammar_blobs/fsharp.bin` |
-| `gn` | 2 | MIT | `bc06955b` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit gn -bin grammars/grammar_blobs/gn.bin` |
-| `go` | 1 | MIT | `2346a3ab` | `TableBuilderTreeSitter` (`GoCoreGrammar`) | `go run ./cmd/grammargen emit go -bin grammars/grammar_blobs/go.bin` |
-| `heex` | 2 | MIT | `b5a7cb5f` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit heex -bin grammars/grammar_blobs/heex.bin` |
-| `http` | 2 | MIT | `db8b4398` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit http -bin grammars/grammar_blobs/http.bin` |
-| `hurl` | 2 | Apache-2.0 | `597efbd7` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit hurl -bin grammars/grammar_blobs/hurl.bin` |
-| `javascript` | 1 | MIT | `58404d8c` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit javascript -bin grammars/grammar_blobs/javascript.bin` |
-| `jq` | 2 | GPL-3.0 (`!gotreesitter_no_copyleft`) | `1e139eba` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit jq -bin grammars/grammar_blobs/jq.bin` |
-| `jsonnet` | 2 | MIT | `ddd075f1` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit jsonnet -bin grammars/grammar_blobs/jsonnet.bin` |
-| `liquid` | 2 | MIT | `fa11c7ba` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit liquid -bin grammars/grammar_blobs/liquid.bin` |
-| `nickel` | 2 | MIT | `b5b6cc3b` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit nickel -bin grammars/grammar_blobs/nickel.bin` |
-| `properties` | 2 | MIT | `6310671b` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit properties -bin grammars/grammar_blobs/properties.bin` |
-| `python` | 1 | MIT | `26855eab` | `TableBuilderTreeSitter` (`PythonGrammar`) | `go run ./cmd/grammargen emit python -bin grammars/grammar_blobs/python.bin` |
-| `regex` | 2 | MIT | `b2ac15e2` | `TableBuilderTreeSitter` (`ImportGrammarJSON`) | `go run ./cmd/grammargen -table-builder tree-sitter -json grammargen/testdata/regex_upstream_grammar.json -bin grammars/grammar_blobs/regex.bin` |
-| `requirements` | 2 | MIT | `caeb2ba8` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit requirements -bin grammars/grammar_blobs/requirements.bin` |
-| `robot` | 2 | ISC | `278958ff` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit robot -bin grammars/grammar_blobs/robot.bin` |
-| `rst` | 2 | MIT | `4e562e15` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit rst -bin grammars/grammar_blobs/rst.bin` |
-| `squirrel` | 2 | MIT | `072c9697` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit squirrel -bin grammars/grammar_blobs/squirrel.bin` |
-| `swift` | 1 | MIT | `171fa3bc` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit swift -bin grammars/grammar_blobs/swift.bin` |
-| `tsx` | 1 | MIT | `75b3874e` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit tsx -bin grammars/grammar_blobs/tsx.bin` |
-| `typescript` | 1 | MIT | `75b3874e` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit typescript -bin grammars/grammar_blobs/typescript.bin` |
-| `uxntal` | 2 | MIT | `ad9b638b` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit uxntal -bin grammars/grammar_blobs/uxntal.bin` |
-| `yaml` | 1 | MIT | `a1c4812a` | `TableBuilderTreeSitter` | `go run ./cmd/grammargen emit yaml -bin grammars/grammar_blobs/yaml.bin` |
+| Grammar | Tier | License | Pinned upstream commit | Regenerate command |
+| --- | --- | --- | --- | --- |
+| `cobol` | 2 | MIT | `e99dbdc3` | `go run ./cmd/grammargen emit cobol -bin grammars/grammar_blobs/cobol.bin` |
+| `disassembly` | 2 | GPL-3.0 (`!gotreesitter_no_copyleft`) | `0229c021` | `go run ./cmd/grammargen emit disassembly -bin grammars/grammar_blobs/disassembly.bin` |
+| `dot` | 2 | MIT | `80327abb` | `go run ./cmd/grammargen emit dot -bin grammars/grammar_blobs/dot.bin` |
+| `earthfile` | 2 | MIT | `5baef887` | `go run ./cmd/grammargen emit earthfile -bin grammars/grammar_blobs/earthfile.bin` |
+| `fish` | 2 | Unlicense | `fa2143f5` | `go run ./cmd/grammargen emit fish -bin grammars/grammar_blobs/fish.bin` |
+| `fsharp` | 2 | MIT | `b576ecf7` | `go run ./cmd/grammargen emit fsharp -bin grammars/grammar_blobs/fsharp.bin` |
+| `gn` | 2 | MIT | `bc06955b` | `go run ./cmd/grammargen emit gn -bin grammars/grammar_blobs/gn.bin` |
+| `go` | 1 | MIT | `2346a3ab` | `go run ./cmd/grammargen emit go -bin grammars/grammar_blobs/go.bin` |
+| `heex` | 2 | MIT | `b5a7cb5f` | `go run ./cmd/grammargen emit heex -bin grammars/grammar_blobs/heex.bin` |
+| `http` | 2 | MIT | `db8b4398` | `go run ./cmd/grammargen emit http -bin grammars/grammar_blobs/http.bin` |
+| `hurl` | 2 | Apache-2.0 | `597efbd7` | `go run ./cmd/grammargen emit hurl -bin grammars/grammar_blobs/hurl.bin` |
+| `javascript` | 1 | MIT | `58404d8c` | `go run ./cmd/grammargen emit javascript -bin grammars/grammar_blobs/javascript.bin` |
+| `jq` | 2 | GPL-3.0 (`!gotreesitter_no_copyleft`) | `1e139eba` | `go run ./cmd/grammargen emit jq -bin grammars/grammar_blobs/jq.bin` |
+| `jsonnet` | 2 | MIT | `ddd075f1` | `go run ./cmd/grammargen emit jsonnet -bin grammars/grammar_blobs/jsonnet.bin` |
+| `liquid` | 2 | MIT | `fa11c7ba` | `go run ./cmd/grammargen emit liquid -bin grammars/grammar_blobs/liquid.bin` |
+| `nickel` | 2 | MIT | `b5b6cc3b` | `go run ./cmd/grammargen emit nickel -bin grammars/grammar_blobs/nickel.bin` |
+| `properties` | 2 | MIT | `6310671b` | `go run ./cmd/grammargen emit properties -bin grammars/grammar_blobs/properties.bin` |
+| `python` | 1 | MIT | `26855eab` | `go run ./cmd/grammargen emit python -bin grammars/grammar_blobs/python.bin` |
+| `regex` | 2 | MIT | `b2ac15e2` | `go run ./cmd/grammargen -json grammargen/testdata/regex_upstream_grammar.json -bin grammars/grammar_blobs/regex.bin` |
+| `requirements` | 2 | MIT | `caeb2ba8` | `go run ./cmd/grammargen emit requirements -bin grammars/grammar_blobs/requirements.bin` |
+| `robot` | 2 | ISC | `278958ff` | `go run ./cmd/grammargen emit robot -bin grammars/grammar_blobs/robot.bin` |
+| `rst` | 2 | MIT | `4e562e15` | `go run ./cmd/grammargen emit rst -bin grammars/grammar_blobs/rst.bin` |
+| `squirrel` | 2 | MIT | `072c9697` | `go run ./cmd/grammargen emit squirrel -bin grammars/grammar_blobs/squirrel.bin` |
+| `swift` | 1 | MIT | `171fa3bc` | `go run ./cmd/grammargen emit swift -bin grammars/grammar_blobs/swift.bin` |
+| `tsx` | 1 | MIT | `75b3874e` | `go run ./cmd/grammargen emit tsx -bin grammars/grammar_blobs/tsx.bin` |
+| `typescript` | 1 | MIT | `75b3874e` | `go run ./cmd/grammargen emit typescript -bin grammars/grammar_blobs/typescript.bin` |
+| `uxntal` | 2 | MIT | `ad9b638b` | `go run ./cmd/grammargen emit uxntal -bin grammars/grammar_blobs/uxntal.bin` |
+| `yaml` | 1 | MIT | `a1c4812a` | `go run ./cmd/grammargen emit yaml -bin grammars/grammar_blobs/yaml.bin` |
 
 Verify reproducibility and provenance for any owned grammar with:
 
@@ -408,9 +393,6 @@ Verify reproducibility and provenance for any owned grammar with:
 go test ./grammargen -run '^TestGrammargenOwnedBlobsAreReproducible$/^<lang>$' -count=1
 go test ./grammars -run '^(TestGrammarOwnershipConsistency|TestGrammargenBlobProvenance)$' -count=1
 ```
-
-`TestGrammargenBlobProvenance` covers every owned grammar except `yaml`;
-YAML's evidence is listed under [YAML ownership](#yaml-ownership).
 
 ## Change and release gate
 

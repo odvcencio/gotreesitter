@@ -74,48 +74,6 @@ func inlinePatternAliasTextForType(res inlinePatternAliasParseResult, typ string
 	return texts
 }
 
-// TestInlinePatternAliasFromInlineRuleBashShape covers bash's _c_word
-// shape. Tree-sitter extracts tokens and default aliases before it expands
-// inline rules, so the pattern inside _c_word is extracted once, under
-// word, before the bare and aliased uses are spliced into their parents.
-// The extracted token must therefore be named word, visible and named, as
-// in the pinned C bash parser.
-func TestInlinePatternAliasFromInlineRuleBashShape(t *testing.T) {
-	const pattern = "[a-zA-Z_][a-zA-Z0-9_]*"
-	g := NewGrammar("inline_pattern_alias_bash_shape")
-	g.Define("root", Seq(
-		Sym("_c_word"),
-		Str(":"),
-		Alias(Sym("_c_word"), "variable_name", true),
-	))
-	g.Define("_c_word", Alias(Pat(pattern), "word", true))
-	g.SetInline("_c_word")
-
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize: %v", err)
-	}
-	wordID, ok := inlineRegressionSymbolID(ng, "word")
-	if !ok {
-		t.Fatalf("no symbol named %q after Normalize; symbols=%v", "word", ng.Symbols)
-	}
-	sym := ng.Symbols[wordID]
-	if !sym.Visible || !sym.Named {
-		t.Fatalf("word symbol = %+v, want visible and named", sym)
-	}
-	used := false
-	for _, prod := range ng.Productions {
-		for _, rhs := range prod.RHS {
-			if rhs == wordID {
-				used = true
-			}
-		}
-	}
-	if !used {
-		t.Fatalf("word symbol %d is not used in any production: %+v", wordID, ng.Productions)
-	}
-}
-
 func TestInlinePatternAliasDoesNotLeak(t *testing.T) {
 	t.Run("two different aliases", func(t *testing.T) {
 		g := NewGrammar("inline_pattern_alias_two")

@@ -9,6 +9,7 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -92,7 +93,7 @@ func TestCcoreIncludedRangesJSONMatchesPinnedC(t *testing.T) {
 
 func TestCcoreIncludedRangesJavaKeywordMatchesPinnedC(t *testing.T) {
 	language := grammars.JavaLanguage()
-	if len(language.KeywordLexStates) == 0 {
+	if len(langtables.Fields(language).KeywordLexStates) == 0 {
 		t.Fatal("fixture language must use keyword promotion")
 	}
 	cp := sitter.NewParser()

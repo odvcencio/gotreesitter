@@ -105,7 +105,7 @@ func TestLexAsciiTableFillsRangesPreservingFirstMatch(t *testing.T) {
 	if got, want := row['m'], int32(1); got != want {
 		t.Fatalf("overlapping first match = %d, want %d", got, want)
 	}
-	if got, want := row['0'], int32(3)|lexAsciiSkipBit; got != want {
+	if got, want := row['0'], int32(3)|ccore.LexAsciiSkipBit; got != want {
 		t.Fatalf("skip transition = %d, want %d", got, want)
 	}
 	if got, want := row['A'], int32(4); got != want {
@@ -113,8 +113,8 @@ func TestLexAsciiTableFillsRangesPreservingFirstMatch(t *testing.T) {
 	}
 }
 
-func TestInferGeneratedRepeatAuxMetadata(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
+func TestIsRepetitionSymbol(t *testing.T) {
+	lang := &LanguageFields{
 		TokenCount: 2,
 		SymbolNames: []string{
 			"end",
@@ -138,19 +138,12 @@ func TestInferGeneratedRepeatAuxMetadata(t *testing.T) {
 			{SymbolName: "_statement_repeat12"},
 			{Supertype: true},
 		},
-	})
-
-	InferGeneratedRepeatAuxMetadata(lang)
-
-	if !lang.symbolMetadata()[2].GeneratedRepeatAux {
-		t.Fatal("invisible anonymous module_repeat1 was not marked GeneratedRepeatAux")
 	}
-	if !lang.symbolMetadata()[7].GeneratedRepeatAux {
-		t.Fatal("invisible anonymous _statement_repeat12 was not marked GeneratedRepeatAux")
-	}
-	for _, idx := range []int{1, 3, 4, 5, 6, 8} {
-		if lang.symbolMetadata()[idx].GeneratedRepeatAux {
-			t.Fatalf("SymbolMetadata[%d] GeneratedRepeatAux = true, want false", idx)
+
+	for i, name := range lang.SymbolNames {
+		want := name == "module_repeat1" || name == "_statement_repeat12"
+		if got := isRepetitionSymbol(lang.SymbolMetadata, lang.SymbolNames, lang.TokenCount, i); got != want {
+			t.Errorf("isRepetitionSymbol(%s) = %t, want %t", name, got, want)
 		}
 	}
 }
@@ -714,7 +707,7 @@ func TestLanguageSizeConcurrentFirstLookup(t *testing.T) {
 			}
 		})
 		run(func() {
-			if _, ok := lang.QuerySymbolByName("s20"); ok {
+			if _, ok := lang.SymbolForName("s20", true); ok {
 				symOK.set()
 			}
 		})

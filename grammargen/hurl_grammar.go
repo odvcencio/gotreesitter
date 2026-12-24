@@ -1588,7 +1588,6 @@ func HurlGrammar() *Grammar {
 		Sym("comment"),
 	)
 
-	g.TableBuilder = TableBuilderTreeSitter
 	// tree-sitter-hurl's package.json, version 1.6.2.
 	g.Version = [3]uint8{1, 6, 2}
 

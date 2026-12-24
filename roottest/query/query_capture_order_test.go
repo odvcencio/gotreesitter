@@ -93,10 +93,10 @@ func TestQueryCursorNextCaptureCapturePaths(t *testing.T) {
 			query: `((binary_expression left: (_) right: [(identifier) @r (_)]) @x (#not-eq? @x @r))`, ops: "M",
 			want: []string{"[p0 x:a + b r:b]"}},
 		{name: "match_limit_counts_matches", src: "f(x)", query: captureOrderCallQuery, ops: "C",
-			setup: func(_ *gotreesitter.Query, c *gotreesitter.QueryCursor) { c.SetMatchLimit(2) },
+			setup: func(_ *gotreesitter.Query, c *gotreesitter.QueryCursor) { c.SetMaxMatches(2) },
 			want:  []string{"fn:f", "id:f", "arg:x"}, exceeded: true},
 		{name: "match_limit_exact", src: "bad1; ok1; ok2;", query: `((identifier) @x (#match? @x "^ok"))`, ops: "C",
-			setup: func(_ *gotreesitter.Query, c *gotreesitter.QueryCursor) { c.SetMatchLimit(2) },
+			setup: func(_ *gotreesitter.Query, c *gotreesitter.QueryCursor) { c.SetMaxMatches(2) },
 			want:  []string{"x:ok1", "x:ok2"}},
 		{name: "next_match_skips_started_matches", src: "f(x)", query: captureOrderCallQuery, ops: "cM",
 			want: []string{"fn:f", "[p1 id:f]", "[p1 id:x]"}},
@@ -133,8 +133,13 @@ func TestQueryCursorNextCaptureCapturePaths(t *testing.T) {
 			want: []string{"n:f", "p:a"}},
 		{name: "match_limit_counts_dropped_first_capture", src: "f (x)",
 			query: `((call_expression function: (identifier) @fn arguments: (arguments) @args) (#select-adjacent! @fn @args))` + "\n(identifier) @id\n", ops: "C",
-			setup: func(_ *gotreesitter.Query, c *gotreesitter.QueryCursor) { c.SetMatchLimit(2) },
+			setup: func(_ *gotreesitter.Query, c *gotreesitter.QueryCursor) { c.SetMaxMatches(2) },
 			want:  []string{"id:f", "args:(x)"}, exceeded: true},
+		// A directive can start with a matcher in place of a keyword, so @d has to wait for @k. The grammar has
+		// two symbols named "directive". C gives the same (cgo_harness/parity_query_capture_order_test.go).
+		{name: "capture_waits_for_an_uncertain_child", lang: grammars.CaddyLanguage(), src: "a.b {\n\t@m {\n\t\tpath /x\n\t}\n}\n",
+			query: `(directive (keyword) @k) @d`, ops: "C",
+			want: []string{"d:path /x\n", "k:path"}},
 		{name: "empty_input", src: "", query: captureOrderCallQuery, ops: "C", want: nil},
 	}
 	ran := 0

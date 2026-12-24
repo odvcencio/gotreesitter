@@ -41,71 +41,81 @@ var fileOrder = []string{
 // facade bridge, consumer helpers, or tests, and must NOT be re-exported in
 // package gotreesitter.
 var engineInternalExports = map[string]bool{
-	"BindAdapter":                        true,
-	"BoundTreeInner":                     true,
-	"CollectDescendantsByTypeCore":       true,
-	"CoreChildByFieldID":                 true,
-	"CoreChildByFieldName":               true,
-	"CoreNodeText":                       true,
-	"CoreNodeType":                       true,
-	"CoreScanTokenSource":                true,
-	"DecodeLanguageBlobContent":          true,
-	"DecodeLanguageBlobV3Payload":        true,
-	"DirectTreeRoot":                     true,
-	"EncodeLanguageBlobV3":               true,
-	"EncodeLanguageBlobV3Payload":        true,
-	"EncodeLanguageBlobV3WithCompressor": true,
-	"FirstDescendantByTypeCore":          true,
-	"FirstDescendantTextCore":            true,
-	"HasCoreTreeDirectCheck":             true,
-	"LanguageCacheLoad":                  true,
-	"LanguageCacheLoadOrStore":           true,
-	"LanguageFields":                     true,
-	"LanguageHost":                       true,
-	"LastDescendantByTypeCore":           true,
-	"MintCoreScanTokenSource":            true,
-	"NewHighlighterWithApply":            true,
-	"NewLanguage":                        true,
-	"NewOutlinerWithApply":               true,
-	"NewParserPoolWithConfig":            true,
-	"NewQueryWithConfig":                 true,
-	"NewTaggerWithApply":                 true,
-	"NodeChildAtForParentAPI":            true,
-	"NodeChildCountNoMaterialize":        true,
-	"NodeFieldIDAt":                      true,
-	"ParseConfig":                        true,
-	"ParserPoolConfig":                   true,
-	"PlainLexStates":                     true,
-	"PrimeStandaloneGobTypes":            true,
-	"QueryCompileOptions":                true,
-	"RegisterHighlightFragmentWrapper":   true,
-	"RegisterLanguageHost":               true,
-	"RegisterMaxDecompressedBlobSize":    true,
-	"RegisterMemoryEnvProviders":         true,
-	"SetParserAmbiguityProfile":          true,
-	"StoredSymbolNames":                  true,
-	"TokenSourceCapabilities":            true,
-	"UnwrapHostLanguage":                 true,
-	"UnwrapHostScanner":                  true,
-	"UnwrapLanguageBlobV3":               true,
-	"WalkCoreTree":                       true,
-	"WithParserPoolHostLogger":           true,
-	"WrapHostScanner":                    true,
-	"WrapLanguageBlobV3":                 true,
+	"BindAdapter":                      true,
+	"BoundTreeInner":                   true,
+	"CollectDescendantsByTypeCore":     true,
+	"CoreChildByFieldID":               true,
+	"CoreChildByFieldName":             true,
+	"CoreNodeText":                     true,
+	"CoreNodeType":                     true,
+	"CoreScanTokenSource":              true,
+	"DecodeLanguageBlobContent":        true,
+	"DirectTreeRoot":                   true,
+	"EncodeLanguageBlobWithCompressor": true,
+	"FieldMapEntry":                    true,
+	"FirstDescendantByTypeCore":        true,
+	"FirstDescendantTextCore":          true,
+	"HasCoreTreeDirectCheck":           true,
+	"LanguageCacheLoad":                true,
+	"LanguageCacheLoadOrStore":         true,
+	"LanguageFields":                   true,
+	"LanguageHost":                     true,
+	"LastDescendantByTypeCore":         true,
+	"LexMode":                          true,
+	"LexState":                         true,
+	"LexTransition":                    true,
+	"MintCoreScanTokenSource":          true,
+	"NewHighlighterWithApply":          true,
+	"NewHostedLanguage":                true,
+	"NewLanguage":                      true,
+	"NewOutlinerWithApply":             true,
+	"NewParserPoolWithConfig":          true,
+	"NewQueryWithConfig":               true,
+	"NewTaggerWithApply":               true,
+	"NewTree":                          true,
+	"NodeChildAtForParentAPI":          true,
+	"NodeChildCountNoMaterialize":      true,
+	"NodeFieldIDAt":                    true,
+	"ParseAction":                      true,
+	"ParseActionAccept":                true,
+	"ParseActionEntry":                 true,
+	"ParseActionRecover":               true,
+	"ParseActionReduce":                true,
+	"ParseActionShift":                 true,
+	"ParseActionType":                  true,
+	"ParseConfig":                      true,
+	"ParserPoolConfig":                 true,
+	"ProductionSignature":              true,
+	"QueryCompileOptions":              true,
+	"RegisterHighlightFragmentWrapper": true,
+	"RegisterLanguageHost":             true,
+	"RegisterMaxDecompressedBlobSize":  true,
+	"RegisterMemoryEnvProviders":       true,
+	"SetParserAmbiguityProfile":        true,
+	"TokenSourceCapabilities":          true,
+	"UnwrapHostLanguage":               true,
+	"UnwrapHostScanner":                true,
+	"WalkCoreTree":                     true,
+	"WithParserPoolHostLogger":         true,
+	"WrapHostScanner":                  true,
 }
 
 // engineInternalMethods are methods on exported engine types that are strictly
 // for internal/engine <-> root bridging and must NOT be emitted on root types.
 var engineInternalMethods = map[string]bool{
-	"Language.BindHost":                true,
-	"Language.HostPtr":                 true,
-	"Language.StandaloneFields":        true,
-	"Parser.HostLogger":                true,
-	"Parser.ParseWithConfig":           true,
-	"Parser.ParseWithStrictConfig":     true,
-	"Parser.SetHostLogger":             true,
-	"ParserPool.ParseWithConfig":       true,
-	"ParserPool.ParseWithStrictConfig": true,
+	"Language.BindHost":                 true,
+	"Language.Fields":                   true,
+	"Language.HostPtr":                  true,
+	"Language.PublicSymbol":             true,
+	"Language.PublicSymbolForNamedness": true,
+	"Language.SetFields":                true,
+	"Language.StandaloneFields":         true,
+	"Parser.HostLogger":                 true,
+	"Parser.ParseWithConfig":            true,
+	"Parser.ParseWithStrictConfig":      true,
+	"Parser.SetHostLogger":              true,
+	"ParserPool.ParseWithConfig":        true,
+	"ParserPool.ParseWithStrictConfig":  true,
 }
 
 // symbolFile assigns every public symbol discovered from internal/engine to
@@ -117,28 +127,14 @@ var symbolFile = map[string]string{
 	"AdaptExternalScannerByExternalOrder": "external.go",
 
 	// language.go
-	"Symbol":                          "language.go",
-	"StateID":                         "language.go",
-	"FieldID":                         "language.go",
-	"ParseActionType":                 "language.go",
-	"ParseActionShift":                "language.go",
-	"ParseActionReduce":               "language.go",
-	"ParseActionAccept":               "language.go",
-	"ParseActionRecover":              "language.go",
-	"RuntimeLanguageVersion":          "language.go",
-	"MinCompatibleLanguageVersion":    "language.go",
-	"ParseAction":                     "language.go",
-	"ParseActionEntry":                "language.go",
-	"LexState":                        "language.go",
-	"LexTransition":                   "language.go",
-	"LexMode":                         "language.go",
-	"LanguageMetadata":                "language.go",
-	"SymbolMetadata":                  "language.go",
-	"FieldMapEntry":                   "language.go",
-	"ProductionSignature":             "language.go",
-	"Language":                        "language.go",
-	"InferGeneratedRepeatAuxMetadata": "language.go",
-	"RepairNoLookaheadLexModes":       "language.go",
+	"Symbol":                       "language.go",
+	"StateID":                      "language.go",
+	"FieldID":                      "language.go",
+	"RuntimeLanguageVersion":       "language.go",
+	"MinCompatibleLanguageVersion": "language.go",
+	"LanguageMetadata":             "language.go",
+	"SymbolMetadata":               "language.go",
+	"Language":                     "language.go",
 
 	// lexer.go
 	"Point":                       "lexer.go",
@@ -150,8 +146,6 @@ var symbolFile = map[string]string{
 	"IncrementalReuseTokenSource": "lexer.go",
 	"TokenSourceRebuilder":        "lexer.go",
 	"TokenSourceFactory":          "lexer.go",
-	"Lexer":                       "lexer.go",
-	"NewLexer":                    "lexer.go",
 
 	// parser_api.go
 	"Parser":                          "parser_api.go",
@@ -170,13 +164,9 @@ var symbolFile = map[string]string{
 	"ParseStopAccepted":               "parser_api.go",
 	"ParseStopAcceptedPrefix":         "parser_api.go",
 	"ParseStopCancelled":              "parser_api.go",
-	"ParseStopInvariantViolation":     "parser_api.go",
 	"ParseStopIterationLimit":         "parser_api.go",
 	"ParseStopMemoryBudget":           "parser_api.go",
-	"ParseStopNoStacksAlive":          "parser_api.go",
 	"ParseStopNodeLimit":              "parser_api.go",
-	"ParseStopReuseBudget":            "parser_api.go",
-	"ParseStopStackDepthLimit":        "parser_api.go",
 	"ParseStopTimeout":                "parser_api.go",
 	"ParseStopTokenSourceEOF":         "parser_api.go",
 	"ParseStoppedEarlyError":          "parser_api.go",
@@ -219,7 +209,6 @@ var symbolFile = map[string]string{
 	"WalkSkipChildren":          "tree.go",
 	"WalkStop":                  "tree.go",
 	"Rewriter":                  "tree.go",
-	"NewTree":                   "tree.go",
 	"Bind":                      "tree.go",
 	"NewTreeCursor":             "tree.go",
 	"NewTreeCursorFromTree":     "tree.go",
@@ -237,16 +226,10 @@ var symbolFile = map[string]string{
 	"QueryPredicate":              "query.go",
 	"QueryPropertyPredicate":      "query.go",
 	"QueryOption":                 "query.go",
-	"Pattern":                     "query.go",
-	"QueryStep":                   "query.go",
-	"PatternIssue":                "query.go",
-	"PatternIssueKind":            "query.go",
-	"PatternIssueImpossibleChild": "query.go",
 	"LookaheadIterator":           "query.go",
 	"NewQuery":                    "query.go",
 	"NewQueryWithOptions":         "query.go",
 	"WithStrictPatternValidation": "query.go",
-	"ValidateQueryPatterns":       "query.go",
 	"NewLookaheadIterator":        "query.go",
 
 	// highlight.go
@@ -297,13 +280,6 @@ var symbolFile = map[string]string{
 	"LoadLanguage":                    "load_language.go",
 	"EncodeLanguageBlob":              "load_language.go",
 	"EncodeLanguageBlobWithGenerator": "load_language.go",
-	"ReadAllGzipWithSizeHint":         "load_language.go",
-	"WrapLanguageBlobEnvelope":        "load_language.go",
-	"UnwrapLanguageBlobEnvelope":      "load_language.go",
-	"WrapLanguageBlobVersionHeader":   "load_language.go",
-	"UnwrapLanguageBlobVersionHeader": "load_language.go",
-	"EncodeLargeStateGotosTrailer":    "load_language.go",
-	"DecodeLargeStateGotosTrailer":    "load_language.go",
 }
 
 // engineFieldRename maps internal/engine struct field names back to their
@@ -317,23 +293,41 @@ var engineFieldRename = map[string]string{
 	"OutlineSymbol.SymbolName":    "Name",
 }
 
+// publicLanguageFields are the fields of internal/engine.LanguageFields that
+// gotreesitter.Language has too. All others are the parse and lexer tables. They
+// stay in the engine, because their layout can change.
+var publicLanguageFields = map[string]bool{
+	"LanguageName":       true,
+	"LanguageVersion":    true,
+	"SymbolCount":        true,
+	"TokenCount":         true,
+	"ExternalTokenCount": true,
+	"StateCount":         true,
+	"FieldCount":         true,
+	"SymbolNames":        true,
+	"SymbolMetadata":     true,
+	"FieldNames":         true,
+	"SupertypeSymbols":   true,
+	"Metadata":           true,
+	"ExternalScanner":    true,
+	"ExternalSymbols":    true,
+	"ExternalLexStates":  true,
+}
+
 // opaqueHandles are defined root struct types wrapping `raw engine.<T>` at
 // offset 0 with zero exported fields.
 var opaqueHandles = map[string]bool{
 	"BoundTree":         true,
 	"Highlighter":       true,
 	"InjectionParser":   true,
-	"Lexer":             true,
 	"LookaheadIterator": true,
 	"Node":              true,
 	"Outliner":          true,
 	"Parser":            true,
 	"ParserPool":        true,
-	"Pattern":           true,
 	"Query":             true,
 	"QueryCursor":       true,
 	"QueryPredicate":    true,
-	"QueryStep":         true,
 	"Rewriter":          true,
 	"Tagger":            true,
 	"Tree":              true,
@@ -419,6 +413,7 @@ func collectDocs(f *ast.File, docs map[string]string) {
 					} else if d.Doc != nil && len(d.Specs) == 1 {
 						docs[s.Name.Name] = d.Doc.Text()
 					}
+					collectMemberDocs(s, docs)
 				case *ast.ValueSpec:
 					for _, id := range s.Names {
 						if !id.IsExported() {
@@ -431,6 +426,31 @@ func collectDocs(f *ast.File, docs map[string]string) {
 						}
 					}
 				}
+			}
+		}
+	}
+}
+
+// collectMemberDocs takes the comments of a struct's fields and an interface's methods, under
+// "Type.Member": the comment above a member, or the one behind it on the same line.
+func collectMemberDocs(s *ast.TypeSpec, docs map[string]string) {
+	var members *ast.FieldList
+	switch t := s.Type.(type) {
+	case *ast.StructType:
+		members = t.Fields
+	case *ast.InterfaceType:
+		members = t.Methods
+	default:
+		return
+	}
+	for _, m := range members.List {
+		doc := m.Doc
+		if doc == nil {
+			doc = m.Comment
+		}
+		for _, id := range m.Names {
+			if doc != nil && id.IsExported() {
+				docs[s.Name.Name+"."+id.Name] = doc.Text()
 			}
 		}
 	}
@@ -589,6 +609,16 @@ func writeDoc(b *bytes.Buffer, doc string) {
 	}
 }
 
+// writeMemberDoc writes the comment that a field or an interface method has in the engine. A
+// comment that starts with a name that the facade changes starts with the public name.
+func (g *generator) writeMemberDoc(b *bytes.Buffer, typeName, engName, public string) {
+	doc := g.engDocs[typeName+"."+engName]
+	if rest, ok := strings.CutPrefix(doc, engName+" "); ok {
+		doc = public + " " + rest
+	}
+	writeDoc(b, doc)
+}
+
 func (g *generator) generateFile(filename string) ([]byte, error) {
 	if filename == "parser_config.go" {
 		return []byte(parserConfigSource), nil
@@ -613,9 +643,6 @@ func (g *generator) generateFile(filename string) ([]byte, error) {
 	case "language.go":
 		needEngine = true
 		needUnsafe = true
-		imports["encoding/gob"] = true
-		imports["io"] = true
-		imports["reflect"] = true
 	case "lexer.go":
 		needEngine = true
 		needUnsafe = true
@@ -637,9 +664,6 @@ func (g *generator) generateFile(filename string) ([]byte, error) {
 		needUnsafe = true
 	case "load_language.go":
 		needEngine = true
-		imports["bytes"] = true
-		imports["encoding/gob"] = true
-		imports["io"] = true
 	}
 
 	// Emit constants
@@ -969,57 +993,39 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 		return fmt.Errorf("internal/engine.LanguageFields not found")
 	}
 	st := lfObj.Type().Underlying().(*types.Struct)
+	type field struct {
+		name, public string
+		typ          types.Type
+	}
+	var fields []field
+	for i := 0; i < st.NumFields(); i++ {
+		f := st.Field(i)
+		if !publicLanguageFields[f.Name()] {
+			continue
+		}
+		public := f.Name()
+		if renamed, ok := engineFieldRename["LanguageFields."+public]; ok {
+			public = renamed
+		}
+		fields = append(fields, field{f.Name(), public, f.Type()})
+	}
+	if len(fields) != len(publicLanguageFields) {
+		return fmt.Errorf("internal/engine.LanguageFields has %d of the %d fields of publicLanguageFields", len(fields), len(publicLanguageFields))
+	}
 
 	b.WriteString("type Language struct {\n")
 	b.WriteString("\teng engine.Language\n\n")
-	for i := 0; i < st.NumFields(); i++ {
-		f := st.Field(i)
-		pubName := f.Name()
-		if renamed, ok := engineFieldRename["LanguageFields."+pubName]; ok {
-			pubName = renamed
-		}
-		fmt.Fprintf(b, "\t%s %s\n", pubName, g.rootTypeExpr(f.Type(), imports))
+	for _, f := range fields {
+		g.writeMemberDoc(b, "LanguageFields", f.name, f.public)
+		fmt.Fprintf(b, "\t%s %s\n", f.public, g.rootTypeExpr(f.typ, imports))
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("var _ [0]struct{} = [unsafe.Offsetof(Language{}.eng)]struct{}{}\n\n")
 
-	// Emit LanguageHost registration generated directly from engine.LanguageFields!
 	b.WriteString("func init() {\n")
 	b.WriteString("\tengine.RegisterLanguageHost(engine.LanguageHost{\n")
-	for i := 0; i < st.NumFields(); i++ {
-		f := st.Field(i)
-		engField := f.Name()
-		pubField := engField
-		if renamed, ok := engineFieldRename["LanguageFields."+engField]; ok {
-			pubField = renamed
-		}
-		switch engField {
-		case "LargeStateGotos":
-			b.WriteString("\t\tLookupLargeStateGoto: func(host unsafe.Pointer, key uint64) (engine.StateID, bool) {\n")
-			b.WriteString("\t\t\tv, ok := (*Language)(host).LargeStateGotos[key]\n")
-			b.WriteString("\t\t\treturn engine.StateID(v), ok\n")
-			b.WriteString("\t\t},\n")
-			b.WriteString("\t\tLenLargeStateGotos: func(host unsafe.Pointer) int {\n")
-			b.WriteString("\t\t\treturn len((*Language)(host).LargeStateGotos)\n")
-			b.WriteString("\t\t},\n")
-			b.WriteString("\t\tIterLargeStateGotos: func(host unsafe.Pointer, fn func(uint64, engine.StateID) bool) {\n")
-			b.WriteString("\t\t\tfor k, v := range (*Language)(host).LargeStateGotos {\n")
-			b.WriteString("\t\t\t\tif !fn(k, engine.StateID(v)) {\n\t\t\t\t\treturn\n\t\t\t\t}\n")
-			b.WriteString("\t\t\t}\n")
-			b.WriteString("\t\t},\n")
-			b.WriteString("\t\tSetLargeStateGotos: func(host unsafe.Pointer, m map[uint64]engine.StateID) {\n")
-			b.WriteString("\t\t\tif m == nil {\n\t\t\t\t(*Language)(host).LargeStateGotos = nil\n\t\t\t\treturn\n\t\t\t}\n")
-			b.WriteString("\t\t\tout := make(map[uint64]StateID, len(m))\n")
-			b.WriteString("\t\t\tfor k, v := range m {\n\t\t\t\tout[k] = StateID(v)\n\t\t\t}\n")
-			b.WriteString("\t\t\t(*Language)(host).LargeStateGotos = out\n")
-			b.WriteString("\t\t},\n")
-		case "LayoutFallbackLexState":
-			b.WriteString("\t\tLayoutFallbackLexState: func(host unsafe.Pointer) (uint16, bool) {\n")
-			b.WriteString("\t\t\tl := (*Language)(host)\n")
-			b.WriteString("\t\t\treturn l.LayoutFallbackLexState, l.HasLayoutFallbackLexState\n")
-			b.WriteString("\t\t},\n")
-		case "HasLayoutFallbackLexState":
-			// Handled together with LayoutFallbackLexState
+	for _, f := range fields {
+		switch f.name {
 		case "ExternalScanner":
 			b.WriteString("\t\tExternalScannerRaw: func(host unsafe.Pointer) any {\n")
 			b.WriteString("\t\t\treturn (*Language)(host).ExternalScanner\n")
@@ -1032,12 +1038,11 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 			b.WriteString("\t\t\t(*Language)(host).ExternalLexStates = rows\n")
 			b.WriteString("\t\t},\n")
 		default:
-			engTypeStr := g.engineTypeExpr(f.Type())
-			conv, err := g.toEngineExpr("(*Language)(host)."+pubField, f.Type())
+			conv, err := g.toEngineExpr("(*Language)(host)."+f.public, f.typ)
 			if err != nil {
-				return fmt.Errorf("LanguageHost.%s: %w", engField, err)
+				return fmt.Errorf("LanguageHost.%s: %w", f.name, err)
 			}
-			fmt.Fprintf(b, "\t\t%s: func(host unsafe.Pointer) %s { return %s },\n", engField, engTypeStr, conv)
+			fmt.Fprintf(b, "\t\t%s: func(host unsafe.Pointer) %s { return %s },\n", f.name, g.engineTypeExpr(f.typ), conv)
 		}
 	}
 	b.WriteString("\t\tWrapExternalScanner: wrapExternalScannerAny,\n")
@@ -1046,48 +1051,28 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 	b.WriteString("\t\tUnwrapLanguage: func(v any) *engine.Language {\n")
 	b.WriteString("\t\t\tif l, ok := v.(*Language); ok {\n\t\t\t\treturn l.engine()\n\t\t\t}\n\t\t\treturn nil\n")
 	b.WriteString("\t\t},\n")
-	b.WriteString("\t\tEncodeGob: encodeHostLanguageGob,\n")
-	b.WriteString("\t\tEncodeFieldsGob: encodeFieldsLanguageGob,\n")
-	b.WriteString("\t\tDecodeGob: decodeHostLanguageGob,\n")
 	b.WriteString("\t\tNewHostLanguage: newHostLanguage,\n")
 	b.WriteString("\t\tHostSizeof: func() int64 { return int64(unsafe.Sizeof(Language{})) },\n")
 	b.WriteString("\t})\n")
 	b.WriteString("}\n\n")
-	// Emit languageFromFields / newHostLanguage / encodeFieldsLanguageGob from LanguageFields reflection via go/types.
-	b.WriteString("func languageFromFields(f *engine.LanguageFields) *Language {\n")
-	b.WriteString("\tif f == nil {\n\t\treturn nil\n\t}\n")
-	b.WriteString("\tvar lsg map[uint64]StateID\n")
-	b.WriteString("\tif f.LargeStateGotos != nil {\n\t\tlsg = make(map[uint64]StateID, len(f.LargeStateGotos))\n\t\tfor k, v := range f.LargeStateGotos {\n\t\t\tlsg[k] = StateID(v)\n\t\t}\n\t}\n")
-	b.WriteString("\treturn &Language{\n")
+
+	b.WriteString("func newHostLanguage(f *engine.LanguageFields) *engine.Language {\n")
+	b.WriteString("\tl := &Language{\n")
 	var unused bool
-	for i := 0; i < st.NumFields(); i++ {
-		f := st.Field(i)
-		engField := f.Name()
-		pubField := engField
-		if renamed, ok := engineFieldRename["LanguageFields."+engField]; ok {
-			pubField = renamed
-		}
-		if engField == "ExternalScanner" {
+	for _, f := range fields {
+		if f.name == "ExternalScanner" {
+			b.WriteString("\t\tExternalScanner: unwrapExternalScanner(f.ExternalScanner),\n")
 			continue
 		}
-		if engField == "LargeStateGotos" {
-			b.WriteString("\t\tLargeStateGotos: lsg,\n")
-			continue
-		}
-		conv, err := g.fromEngineExprWithUnsafe("f."+engField, f.Type(), &unused)
+		conv, err := g.fromEngineExprWithUnsafe("f."+f.name, f.typ, &unused)
 		if err != nil {
-			return fmt.Errorf("languageFromFields.%s: %w", engField, err)
+			return fmt.Errorf("newHostLanguage.%s: %w", f.name, err)
 		}
-		fmt.Fprintf(b, "\t\t%s: %s,\n", pubField, conv)
+		fmt.Fprintf(b, "\t\t%s: %s,\n", f.public, conv)
 	}
 	b.WriteString("\t}\n")
-	b.WriteString("}\n\n")
-	b.WriteString("func newHostLanguage(f *engine.LanguageFields) *engine.Language {\n")
-	b.WriteString("\treturn languageFromFields(f).engine()\n")
-	b.WriteString("}\n\n")
-	b.WriteString("func encodeFieldsLanguageGob(f *engine.LanguageFields, w io.Writer) error {\n")
-	b.WriteString("\tl := languageFromFields(f)\n")
-	b.WriteString("\treturn gob.NewEncoder(w).Encode(l)\n")
+	b.WriteString("\tl.eng.SetFields(f)\n")
+	b.WriteString("\treturn l.engine()\n")
 	b.WriteString("}\n\n")
 	return nil
 }
@@ -1100,6 +1085,7 @@ func (g *generator) emitInterfaceType(b *bytes.Buffer, name string, iface *types
 	for i := 0; i < iface.NumExplicitMethods(); i++ {
 		m := iface.ExplicitMethod(i)
 		sig := m.Type().(*types.Signature)
+		g.writeMemberDoc(b, name, m.Name(), m.Name())
 		if name == "ExternalScanner" && m.Name() == "Scan" {
 			b.WriteString("\tScan(payload any, lexer *ExternalLexer, validSymbols []bool) bool\n")
 			continue
@@ -1138,6 +1124,7 @@ func (g *generator) emitStructType(b *bytes.Buffer, name string, st *types.Struc
 		}
 		tag := st.Tag(i)
 		fieldType := g.rootTypeExpr(f.Type(), imports)
+		g.writeMemberDoc(b, name, engName, rootName)
 		// Map internal unexported field types that exist in mixed structs (e.g. tokenLexFlags)
 		if !f.Exported() {
 			if named, ok := f.Type().(*types.Named); ok && named.Obj().Pkg() == g.engPkg && !named.Obj().Exported() {
@@ -1423,18 +1410,6 @@ func (g *generator) emitFunc(b *bytes.Buffer, fn *types.Func, imports map[string
 		fmt.Fprintf(b, "\tif %s == nil {\n\t\treturn\n\t}\n", paramNames[1])
 		fmt.Fprintf(b, "\tengine.Walk((*engine.Node)(unsafe.Pointer(%s)), func(n *engine.Node, depth int) engine.WalkAction {\n", paramNames[0])
 		fmt.Fprintf(b, "\t\treturn engine.WalkAction(%s((*Node)(unsafe.Pointer(n)), depth))\n\t})\n}\n\n", paramNames[1])
-		return nil
-	case "EncodeLargeStateGotosTrailer":
-		fmt.Fprintf(b, "\tvar em map[uint64]engine.StateID\n")
-		fmt.Fprintf(b, "\tif %s != nil {\n\t\tem = make(map[uint64]engine.StateID, len(%s))\n\t\tfor k, v := range %s {\n\t\t\tem[k] = engine.StateID(v)\n\t\t}\n\t}\n", paramNames[0], paramNames[0], paramNames[0])
-		fmt.Fprintf(b, "\treturn engine.EncodeLargeStateGotosTrailer(em)\n}\n\n")
-		return nil
-	case "DecodeLargeStateGotosTrailer":
-		fmt.Fprintf(b, "\tem, err := engine.DecodeLargeStateGotosTrailer(%s)\n", paramNames[0])
-		fmt.Fprintf(b, "\tif err != nil || em == nil {\n\t\treturn nil, wrapEngineError(err)\n\t}\n")
-		fmt.Fprintf(b, "\tout := make(map[uint64]StateID, len(em))\n")
-		fmt.Fprintf(b, "\tfor k, v := range em {\n\t\tout[k] = StateID(v)\n\t}\n")
-		fmt.Fprintf(b, "\treturn out, nil\n}\n\n")
 		return nil
 	}
 
@@ -2115,42 +2090,6 @@ func sliceCast[Src, Dst any](s []Src) []Dst {
 	}
 	return unsafe.Slice((*Dst)(unsafe.Pointer(unsafe.SliceData(s))), cap(s))[:len(s)]
 }
-
-func encodeHostLanguageGob(host unsafe.Pointer, w io.Writer, stripLargeStateGotos bool) error {
-	l := shallowCopyExportedLanguageFields((*Language)(host))
-	if stripLargeStateGotos {
-		l.LargeStateGotos = nil
-	}
-	names, metadata := engine.StoredSymbolNames(l.SymbolNames, sliceCast[SymbolMetadata, engine.SymbolMetadata](l.SymbolMetadata))
-	l.SymbolNames, l.SymbolMetadata = names, sliceCast[engine.SymbolMetadata, SymbolMetadata](metadata)
-	plain := func(states []LexState) []LexState {
-		return sliceCast[engine.LexState, LexState](engine.PlainLexStates(sliceCast[LexState, engine.LexState](states)))
-	}
-	l.LexStates, l.KeywordLexStates = plain(l.LexStates), plain(l.KeywordLexStates)
-	return gob.NewEncoder(w).Encode(l)
-}
-
-func decodeHostLanguageGob(r io.Reader) (*engine.Language, error) {
-	var l Language
-	if err := gob.NewDecoder(r).Decode(&l); err != nil {
-		return nil, err
-	}
-	return l.engine(), nil
-}
-
-func shallowCopyExportedLanguageFields(lang *Language) *Language {
-	src := reflect.ValueOf(lang).Elem()
-	t := src.Type()
-	dstPtr := reflect.New(t)
-	dst := dstPtr.Elem()
-	for i := 0; i < t.NumField(); i++ {
-		if !t.Field(i).IsExported() {
-			continue
-		}
-		dst.Field(i).Set(src.Field(i))
-	}
-	return dstPtr.Interface().(*Language)
-}
 `
 
 const lexerHelpersSource = `
@@ -2450,19 +2389,7 @@ func wrapHighlighterInjectionSpec(spec HighlighterInjectionSpec) engine.Highligh
 `
 
 const loadLanguageHelpersSource = `
-type largeStateGotoPair struct {
-	Key    uint64
-	Target StateID
-}
-
 func init() {
 	engine.RegisterMaxDecompressedBlobSize(func() int64 { return MaxDecompressedBlobSize })
-	primeLanguageBlobGobTypes()
-}
-
-func primeLanguageBlobGobTypes() {
-	enc := gob.NewEncoder(io.Discard)
-	_ = enc.Encode(&Language{})
-	_ = enc.Encode([]largeStateGotoPair{})
 }
 `

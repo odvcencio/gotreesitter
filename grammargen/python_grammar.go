@@ -2545,9 +2545,5 @@ func pythonUpstreamGrammar() *Grammar {
 		},
 	}
 
-	g.BinaryRepeatMode = true
-
-	g.ExactPrefixStates = 999999
-
 	return g
 }

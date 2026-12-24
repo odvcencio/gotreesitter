@@ -35,6 +35,8 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // emitcQueryGrammar has several sibling declarations behind a hidden choice,
@@ -70,15 +72,23 @@ const emitcQuerySource = `(let_decl name: (identifier) @let.name value: (number)
 "let" @keyword
 `
 
-func TestEmitCDeclaresRuntimeTables(t *testing.T) {
-	lang, err := GenerateLanguageForC(emitcQueryGrammar())
+// tablesForC returns the tables of GenerateLanguageForC, for a test to look at or
+// to change.
+func tablesForC(t *testing.T, g *Grammar) *engine.LanguageFields {
+	t.Helper()
+	lang, err := GenerateLanguageForC(g)
 	if err != nil {
-		t.Fatalf("GenerateLanguage: %v", err)
+		t.Fatalf("GenerateLanguageForC: %v", err)
 	}
+	return langtables.Fields(lang)
+}
+
+func TestEmitCDeclaresRuntimeTables(t *testing.T) {
+	lang := tablesForC(t, emitcQueryGrammar())
 	if len(lang.AliasSequences) != 0 {
 		t.Fatalf("fixture must have no alias sequences, got %d rows", len(lang.AliasSequences))
 	}
-	code, err := EmitC("emitc_query_tables", lang)
+	code, err := emitC("emitc_query_tables", lang)
 	if err != nil {
 		t.Fatalf("EmitC: %v", err)
 	}
@@ -125,12 +135,9 @@ func TestEmitCDeclaresRuntimeTables(t *testing.T) {
 
 // TestEmitCSmallParseGroupsHoldOneSymbolKind checks the invariant directly
 // and checks that the fixture really has a terminal action index equal to a
-// goto state in one state, so the runtime test below covers the regrouping.
+// goto state in one state.
 func TestEmitCSmallParseGroupsHoldOneSymbolKind(t *testing.T) {
-	lang, err := GenerateLanguageForC(emitcQueryGrammar())
-	if err != nil {
-		t.Fatalf("GenerateLanguage: %v", err)
-	}
+	lang := tablesForC(t, CalcGrammar())
 	offsets, err := cParseActionOffsets(lang)
 	if err != nil {
 		t.Fatalf("cParseActionOffsets: %v", err)
@@ -256,7 +263,7 @@ func TestEmitCQueriesMatchGoOnCRuntime(t *testing.T) {
 	}
 	lang, err := GenerateLanguageForC(emitcQueryGrammar())
 	if err != nil {
-		t.Fatalf("GenerateLanguage: %v", err)
+		t.Fatalf("GenerateLanguageForC: %v", err)
 	}
 	code, err := EmitC("emitc_query_tables", lang)
 	if err != nil {
@@ -319,37 +326,31 @@ func TestEmitCQueriesMatchGoOnCRuntime(t *testing.T) {
 }
 
 func TestEmitCPrimaryStateIDs(t *testing.T) {
-	lang, err := GenerateLanguageForC(emitcQueryGrammar())
-	if err != nil {
-		t.Fatalf("GenerateLanguage: %v", err)
-	}
-	lang.PrimaryStateIDs = make([]gotreesitter.StateID, lang.StateCount)
+	lang := tablesForC(t, emitcQueryGrammar())
+	lang.PrimaryStateIDs = make([]engine.StateID, lang.StateCount)
 	for state := range lang.PrimaryStateIDs {
-		lang.PrimaryStateIDs[state] = gotreesitter.StateID(state)
+		lang.PrimaryStateIDs[state] = engine.StateID(state)
 	}
 	last := int(lang.StateCount) - 1
 	lang.PrimaryStateIDs[last] = 1
-	code, err := EmitC("emitc_query_tables", lang)
+	code, err := emitC("emitc_query_tables", lang)
 	if err != nil {
 		t.Fatalf("EmitC: %v", err)
 	}
 	if !strings.Contains(code, "  ["+strconv.Itoa(last)+"] = 1,\n") {
 		t.Errorf("ts_primary_state_ids does not carry the Language's primary for state %d", last)
 	}
-	lang.PrimaryStateIDs[last] = gotreesitter.StateID(lang.StateCount)
-	if _, err := EmitC("emitc_query_tables", lang); err == nil || !strings.Contains(err.Error(), "primary state") {
+	lang.PrimaryStateIDs[last] = engine.StateID(lang.StateCount)
+	if _, err := emitC("emitc_query_tables", lang); err == nil || !strings.Contains(err.Error(), "primary state") {
 		t.Errorf("EmitC accepted a primary state outside the table: %v", err)
 	}
 }
 
 func TestEmitCRejectsAliasMapSymbolsOutsideTable(t *testing.T) {
-	lang, err := GenerateLanguageForC(emitcQueryGrammar())
-	if err != nil {
-		t.Fatalf("GenerateLanguage: %v", err)
-	}
-	lang.NonTerminalAliasMap = make([][]gotreesitter.Symbol, len(lang.SymbolNames))
-	lang.NonTerminalAliasMap[len(lang.SymbolNames)-1] = []gotreesitter.Symbol{gotreesitter.Symbol(len(lang.SymbolNames))}
-	if _, err := EmitC("emitc_query_tables", lang); err == nil || !strings.Contains(err.Error(), "alias map") {
+	lang := tablesForC(t, emitcQueryGrammar())
+	lang.NonTerminalAliasMap = make([][]engine.Symbol, len(lang.SymbolNames))
+	lang.NonTerminalAliasMap[len(lang.SymbolNames)-1] = []engine.Symbol{engine.Symbol(len(lang.SymbolNames))}
+	if _, err := emitC("emitc_query_tables", lang); err == nil || !strings.Contains(err.Error(), "alias map") {
 		t.Errorf("EmitC accepted an alias map symbol outside the table: %v", err)
 	}
 }
@@ -358,51 +359,51 @@ func TestEmitCRejectsAliasMapSymbolsOutsideTable(t *testing.T) {
 // before any source is produced.
 func TestEmitCRejectsWideRuntimeTables(t *testing.T) {
 	names := []string{"", "a_tok", "root"}
-	base := func() *gotreesitter.Language {
-		return emitcMinimalLang(names, 2, []gotreesitter.LexState{
-			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+	base := func() *engine.LanguageFields {
+		return emitcMinimalLang(names, 2, []engine.LexState{
+			{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
 			{AcceptToken: 1, Default: -1, EOF: -1},
 		})
 	}
-	if _, err := EmitC("wide_test", base()); err != nil {
+	if _, err := emitC("wide_test", base()); err != nil {
 		t.Fatalf("base lang must emit: %v", err)
 	}
 	cases := []struct {
 		name   string
-		mutate func(*gotreesitter.Language)
+		mutate func(*engine.LanguageFields)
 	}{
-		{"lex index 65536", func(l *gotreesitter.Language) { l.LexModes[0].SetLexStateIndex(65536) }},
-		{"after-whitespace 65536", func(l *gotreesitter.Language) { l.LexModes[0].SetAfterWhitespaceLexStateIndex(65536) }},
-		{"256 actions", func(l *gotreesitter.Language) {
-			acts := make([]gotreesitter.ParseAction, 256)
+		{"lex index 65536", func(l *engine.LanguageFields) { l.LexModes[0].SetLexStateIndex(65536) }},
+		{"after-whitespace 65536", func(l *engine.LanguageFields) { l.LexModes[0].SetAfterWhitespaceLexStateIndex(65536) }},
+		{"256 actions", func(l *engine.LanguageFields) {
+			acts := make([]engine.ParseAction, 256)
 			for i := range acts {
-				acts[i] = gotreesitter.ParseAction{Type: gotreesitter.ParseActionReduce, Symbol: 1, ChildCount: 1}
+				acts[i] = engine.ParseAction{Type: engine.ParseActionReduce, Symbol: 1, ChildCount: 1}
 			}
-			l.ParseActions = []gotreesitter.ParseActionEntry{{Actions: acts}}
+			l.ParseActions = []engine.ParseActionEntry{{Actions: acts}}
 			l.ProductionIDCount = 1
 		}},
-		{"widened goto storage", func(l *gotreesitter.Language) {
-			l.LargeStateGotos = map[uint64]gotreesitter.StateID{1: 1}
+		{"widened goto storage", func(l *engine.LanguageFields) {
+			l.LargeStateGotos = map[uint64]engine.StateID{1: 1}
 		}},
-		{"shift out of range", func(l *gotreesitter.Language) {
-			l.ParseActions = []gotreesitter.ParseActionEntry{{Actions: []gotreesitter.ParseAction{
-				{Type: gotreesitter.ParseActionShift, State: 999},
+		{"shift out of range", func(l *engine.LanguageFields) {
+			l.ParseActions = []engine.ParseActionEntry{{Actions: []engine.ParseAction{
+				{Type: engine.ParseActionShift, State: 999},
 			}}}
 		}},
-		{"state count 65536", func(l *gotreesitter.Language) { l.StateCount = 65536 }},
-		{"invalid external mode", func(l *gotreesitter.Language) {
-			l.ExternalSymbols = []gotreesitter.Symbol{1}
+		{"state count 65536", func(l *engine.LanguageFields) { l.StateCount = 65536 }},
+		{"invalid external mode", func(l *engine.LanguageFields) {
+			l.ExternalSymbols = []engine.Symbol{1}
 			l.ExternalTokenCount = 1
 			l.ExternalLexStates = [][]bool{{true}}
 			l.LexModes[0].ExternalLexState = 5
 		}},
-		{"transition out of range", func(l *gotreesitter.Language) {
+		{"transition out of range", func(l *engine.LanguageFields) {
 			l.LexStates[0].Transitions[0].NextState = 99
 		}},
-		{"accept token out of range", func(l *gotreesitter.Language) {
+		{"accept token out of range", func(l *engine.LanguageFields) {
 			l.LexStates[1].AcceptToken = 99
 		}},
-		{"oversized alias count", func(l *gotreesitter.Language) {
+		{"oversized alias count", func(l *engine.LanguageFields) {
 			l.SymbolCount = 1
 			for len(l.SymbolNames) <= 65535 {
 				l.SymbolNames = append(l.SymbolNames, "x")
@@ -413,7 +414,7 @@ func TestEmitCRejectsWideRuntimeTables(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			lang := base()
 			tc.mutate(lang)
-			code, err := EmitC("wide_test", lang)
+			code, err := emitC("wide_test", lang)
 			if err == nil {
 				t.Fatalf("EmitC accepted %s", tc.name)
 			}
@@ -431,13 +432,13 @@ func TestEmitCRejectsWideRuntimeTables(t *testing.T) {
 		t.Errorf("StateCount 65535 rejected: %v", err)
 	}
 	lang = base()
-	acts := make([]gotreesitter.ParseAction, 255)
+	acts := make([]engine.ParseAction, 255)
 	for i := range acts {
-		acts[i] = gotreesitter.ParseAction{Type: gotreesitter.ParseActionReduce, Symbol: 1, ChildCount: 1}
+		acts[i] = engine.ParseAction{Type: engine.ParseActionReduce, Symbol: 1, ChildCount: 1}
 	}
-	lang.ParseActions = []gotreesitter.ParseActionEntry{{Actions: acts}}
+	lang.ParseActions = []engine.ParseActionEntry{{Actions: acts}}
 	lang.ProductionIDCount = 1
-	if _, err := EmitC("wide_test", lang); err != nil {
+	if _, err := emitC("wide_test", lang); err != nil {
 		t.Errorf("255-action group rejected: %v", err)
 	}
 }
@@ -445,22 +446,22 @@ func TestEmitCRejectsWideRuntimeTables(t *testing.T) {
 // Alias-sequence symbols are validated before indexing cNames.
 func TestEmitCRejectsInvalidAliasSequence(t *testing.T) {
 	names := []string{"", "tok"}
-	mk := func(rows [][]gotreesitter.Symbol, prodCount uint32) *gotreesitter.Language {
-		lang := emitcMinimalLang(names, 2, []gotreesitter.LexState{{Default: -1, EOF: -1}})
+	mk := func(rows [][]engine.Symbol, prodCount uint32) *engine.LanguageFields {
+		lang := emitcMinimalLang(names, 2, []engine.LexState{{Default: -1, EOF: -1}})
 		lang.AliasSequences = rows
 		lang.ProductionIDCount = prodCount
 		return lang
 	}
 	for _, tc := range []struct {
 		name string
-		lang *gotreesitter.Language
+		lang *engine.LanguageFields
 	}{
-		{"id 2 of 2", mk([][]gotreesitter.Symbol{{2}}, 1)},
-		{"id 65535", mk([][]gotreesitter.Symbol{{65535}}, 1)},
-		{"invalid production row", mk([][]gotreesitter.Symbol{{0}, {1}}, 1)},
+		{"id 2 of 2", mk([][]engine.Symbol{{2}}, 1)},
+		{"id 65535", mk([][]engine.Symbol{{65535}}, 1)},
+		{"invalid production row", mk([][]engine.Symbol{{0}, {1}}, 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			code, err := EmitC("alias_test", tc.lang) // must not panic
+			code, err := emitC("alias_test", tc.lang) // must not panic
 			if err == nil {
 				t.Fatalf("EmitC accepted invalid alias sequence, emitted %d bytes", len(code))
 			}
@@ -468,13 +469,13 @@ func TestEmitCRejectsInvalidAliasSequence(t *testing.T) {
 		})
 	}
 	// Stride overflow: a 65536-long row.
-	long := make([]gotreesitter.Symbol, 65536)
+	long := make([]engine.Symbol, 65536)
 	long[65535] = 1
-	if _, err := EmitC("alias_test", mk([][]gotreesitter.Symbol{long}, 1)); err == nil {
+	if _, err := emitC("alias_test", mk([][]engine.Symbol{long}, 1)); err == nil {
 		t.Error("EmitC accepted alias stride 65536")
 	}
 	// Valid: zero aliases and the final valid symbol id 1.
-	if _, err := EmitC("alias_test", mk([][]gotreesitter.Symbol{{0, 1}}, 1)); err != nil {
+	if _, err := emitC("alias_test", mk([][]engine.Symbol{{0, 1}}, 1)); err != nil {
 		t.Errorf("EmitC rejected valid alias sequence: %v", err)
 	}
 }
@@ -483,19 +484,19 @@ func TestEmitCRejectsInvalidAliasSequence(t *testing.T) {
 // mutated, and two distinct terminating shifts are rejected.
 func TestEmitCOrdersConflictActions(t *testing.T) {
 	names := []string{"", "a_tok", "b_tok", "root"}
-	lang := emitcMinimalLang(names, 3, []gotreesitter.LexState{{Default: -1, EOF: -1}})
-	acts := []gotreesitter.ParseAction{
-		{Type: gotreesitter.ParseActionShift, State: 1},
-		{Type: gotreesitter.ParseActionReduce, Symbol: 2, ChildCount: 1, DynamicPrecedence: 3, ProductionID: 0},
-		{Type: gotreesitter.ParseActionReduce, Symbol: 1, ChildCount: 2, DynamicPrecedence: 5, ProductionID: 0},
+	lang := emitcMinimalLang(names, 3, []engine.LexState{{Default: -1, EOF: -1}})
+	acts := []engine.ParseAction{
+		{Type: engine.ParseActionShift, State: 1},
+		{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 1, DynamicPrecedence: 3, ProductionID: 0},
+		{Type: engine.ParseActionReduce, Symbol: 1, ChildCount: 2, DynamicPrecedence: 5, ProductionID: 0},
 	}
-	lang.ParseActions = []gotreesitter.ParseActionEntry{{Actions: acts}}
+	lang.ParseActions = []engine.ParseActionEntry{{Actions: acts}}
 	lang.ProductionIDCount = 1
-	code, err := EmitC("conflict_test", lang)
+	code, err := emitC("conflict_test", lang)
 	if err != nil {
 		t.Fatalf("EmitC: %v", err)
 	}
-	if lang.ParseActions[0].Actions[0].Type != gotreesitter.ParseActionShift {
+	if lang.ParseActions[0].Actions[0].Type != engine.ParseActionShift {
 		t.Fatal("EmitC mutated caller's ParseActions")
 	}
 	iRedB := strings.Index(code, "REDUCE(sym_b_tok, 1, 3, 0)")
@@ -507,11 +508,11 @@ func TestEmitCOrdersConflictActions(t *testing.T) {
 	if !(iRedB < iRedA && iRedA < iShift) {
 		t.Errorf("order redB=%d redA=%d shift=%d, want reductions (stable) before shift", iRedB, iRedA, iShift)
 	}
-	lang.ParseActions = []gotreesitter.ParseActionEntry{{Actions: []gotreesitter.ParseAction{
-		{Type: gotreesitter.ParseActionShift, State: 1},
-		{Type: gotreesitter.ParseActionShift, State: 0},
+	lang.ParseActions = []engine.ParseActionEntry{{Actions: []engine.ParseAction{
+		{Type: engine.ParseActionShift, State: 1},
+		{Type: engine.ParseActionShift, State: 0},
 	}}}
-	if _, err := EmitC("conflict_test", lang); err == nil {
+	if _, err := emitC("conflict_test", lang); err == nil {
 		t.Error("EmitC accepted two distinct terminating shifts")
 	}
 }
@@ -519,9 +520,9 @@ func TestEmitCOrdersConflictActions(t *testing.T) {
 // Shared field-map runs are interned; genuine overflow is an error.
 func TestEmitCFieldMapOffsetOverflow(t *testing.T) {
 	names := []string{"", "a_tok", "root"}
-	lang := emitcMinimalLang(names, 2, []gotreesitter.LexState{{Default: -1, EOF: -1}})
+	lang := emitcMinimalLang(names, 2, []engine.LexState{{Default: -1, EOF: -1}})
 	lang.FieldNames = []string{"", "b_field", "a_field"}
-	lang.FieldMapEntries = []gotreesitter.FieldMapEntry{
+	lang.FieldMapEntries = []engine.FieldMapEntry{
 		{FieldID: 1, ChildIndex: 0},
 		{FieldID: 2, ChildIndex: 1},
 		{FieldID: 1, ChildIndex: 0},
@@ -533,7 +534,7 @@ func TestEmitCFieldMapOffsetOverflow(t *testing.T) {
 	}
 	lang.FieldMapSlices = append(lang.FieldMapSlices, [2]uint16{2, 1})
 	lang.ProductionIDCount = uint32(len(lang.FieldMapSlices))
-	code, err := EmitC("field_test", lang)
+	code, err := emitC("field_test", lang)
 	if err != nil {
 		t.Fatalf("EmitC shared runs: %v", err)
 	}
@@ -545,25 +546,25 @@ func TestEmitCFieldMapOffsetOverflow(t *testing.T) {
 	if !strings.Contains(code, wantSlice) {
 		t.Errorf("final distinct slice missing %q", wantSlice)
 	}
-	bad := emitcMinimalLang(names, 2, []gotreesitter.LexState{{Default: -1, EOF: -1}})
+	bad := emitcMinimalLang(names, 2, []engine.LexState{{Default: -1, EOF: -1}})
 	bad.FieldNames = []string{"", "f"}
-	bad.FieldMapEntries = []gotreesitter.FieldMapEntry{{FieldID: 1}}
+	bad.FieldMapEntries = []engine.FieldMapEntry{{FieldID: 1}}
 	bad.FieldMapSlices = [][2]uint16{{0, 5}}
-	if _, err := EmitC("field_test", bad); err == nil {
+	if _, err := emitC("field_test", bad); err == nil {
 		t.Error("EmitC accepted out-of-bounds field slice")
 	}
-	bad2 := emitcMinimalLang(names, 2, []gotreesitter.LexState{{Default: -1, EOF: -1}})
+	bad2 := emitcMinimalLang(names, 2, []engine.LexState{{Default: -1, EOF: -1}})
 	bad2.FieldNames = []string{"", "f"}
-	bad2.FieldMapEntries = []gotreesitter.FieldMapEntry{{FieldID: 9}}
+	bad2.FieldMapEntries = []engine.FieldMapEntry{{FieldID: 9}}
 	bad2.FieldMapSlices = [][2]uint16{{0, 1}}
-	if _, err := EmitC("field_test", bad2); err == nil {
+	if _, err := emitC("field_test", bad2); err == nil {
 		t.Error("EmitC accepted invalid field id")
 	}
-	big := emitcMinimalLang(names, 2, []gotreesitter.LexState{{Default: -1, EOF: -1}})
+	big := emitcMinimalLang(names, 2, []engine.LexState{{Default: -1, EOF: -1}})
 	big.FieldNames = []string{"", "f"}
-	big.FieldMapEntries = make([]gotreesitter.FieldMapEntry, 65536)
+	big.FieldMapEntries = make([]engine.FieldMapEntry, 65536)
 	for i := range big.FieldMapEntries {
-		big.FieldMapEntries[i] = gotreesitter.FieldMapEntry{FieldID: 1, ChildIndex: uint8(i % 251)}
+		big.FieldMapEntries[i] = engine.FieldMapEntry{FieldID: 1, ChildIndex: uint8(i % 251)}
 	}
 	big.FieldMapSlices = [][2]uint16{{65535, 1}}
 	if _, _, err := buildCFieldMaps(big); err != nil {
@@ -575,9 +576,9 @@ func TestEmitCFieldMapOffsetOverflow(t *testing.T) {
 	}
 }
 
-// Two hidden nonterminals sharing one named alias target, with no
-// dynamic alias-map rows, must still map to the alias target in the emitted
-// C public symbol map so pinned query analysis can find the parent.
+// Two hidden rules that always appear under one alias both have the alias as
+// their name. The public symbol map must send both to one symbol, so that a
+// query for the alias finds either.
 func TestEmitCSingletonAliasPublicMapping(t *testing.T) {
 	g := NewGrammar("singleton_alias_test")
 	g.Define("root", Choice(
@@ -591,14 +592,11 @@ func TestEmitCSingletonAliasPublicMapping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateLanguageForC: %v", err)
 	}
-	t.Logf("symbols=%v metadata=%+v", lang.SymbolNames, lang.SymbolMetadata)
-	t.Logf("aliasSeq=%v nontermAlias=%v sigs=%+v", lang.AliasSequences, lang.NonTerminalAliasMap, lang.ProductionSignatures)
 	code, err := EmitC("singleton_alias_test", lang)
 	if err != nil {
 		t.Fatalf("EmitC: %v", err)
 	}
-	for _, hidden := range []string{"sym__a", "sym__b"} {
-		want := "  [" + hidden + "] = sym_box,"
+	for _, want := range []string{"  [sym_box] = sym_box,", "  [sym_box2] = sym_box,"} {
 		if !strings.Contains(code, want) {
 			t.Errorf("public symbol map lacks %q", want)
 		}

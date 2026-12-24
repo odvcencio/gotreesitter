@@ -181,6 +181,22 @@ first child for a byte.
 return the node that C's functions of the same name return. For an empty range
 that can be a larger node than `NodeAtByte` gives.
 
+### Node types as numbers
+
+`node.Type(lang)` returns the type of a node as text. You can also look up the number of a
+type once and compare numbers:
+
+```go
+lambda, ok := lang.SymbolForName("lambda", true)
+// ...
+if node.Symbol() == lambda {
+```
+
+The second argument says whether you mean a named node type or a token: in Python, `lambda`
+is an expression and also the keyword at its start. All nodes of such a type have the same
+number. `SymbolForName` returns false for a name that no node can have. Several rules of a
+grammar can make nodes of one type; `node.GrammarSymbol()` is the number of the rule.
+
 ## Code-understanding helpers (moved to canopy)
 
 The compiled syntax-fact and code-understanding extractors (`FactProgram`,
@@ -253,6 +269,18 @@ for {
 
 The query engine supports the full S-expression pattern language: structural quantifiers (`?`, `*`, `+`), alternation (`[...]`), field constraints, negated fields (`!field`), the anchor operator (`.`), and all standard predicates. See the [query API table](languages.md#query-api).
 
+A query means what it means in tree-sitter. Two rules are easy to miss:
+
+- A predicate stands inside the parentheses of its pattern:
+  `((identifier) @name (#eq? @name "main"))`.
+- A predicate in one branch of an alternation applies to the whole pattern, so use a
+  capture name there that no other branch uses.
+
+`NewQuery` returns an error if a query breaks one of them. It does not look for
+patterns that can never match, such as a node inside a parent that never has one.
+`NewQueryWithOptions` with `WithStrictPatternValidation()` reports those too, as
+tree-sitter does; the check takes up to 0.5 seconds for a bundled query.
+
 ### Search a part of a file
 
 `SetByteRange` and `SetPointRange` find the matches that touch a range. Such a match can be
@@ -264,7 +292,8 @@ cursor.SetPointRange(gotreesitter.Point{Row: 5000}, gotreesitter.Point{Row: 5050
 cursor.SetContainingPointRange(gotreesitter.Point{Row: 4500}, gotreesitter.Point{Row: 5550})
 ```
 
-`SetContainingByteRange` does the same with bytes.
+`SetContainingByteRange` does the same with bytes. All four return false, and change nothing,
+when the end of the range lies before its start.
 
 ### `NextMatch` vs `NextCapture`
 
@@ -273,7 +302,7 @@ across all matches (by start byte, then pattern index — matching C's
 `ts_query_cursor_next_capture`). It checks predicates on the captures a match
 holds when each capture is emitted, skips captures outside the cursor's byte or
 point range, and allocates nothing per capture for patterns without directives.
-Under `SetMatchLimit`, `NextCapture` counts each match on its first passing
+Under `SetMaxMatches`, `NextCapture` counts each match on its first passing
 capture and stops at the first capture of the match past the limit, so
 `NextCapture` and `NextMatch` can return different sets. If you need captures
 grouped by match (the pre-`#2098` order), call `NextMatch()` and iterate
@@ -320,7 +349,7 @@ for {
 }
 ```
 
-Multi-pattern queries generate one struct per pattern with `MatchPatternN` conversion helpers.
+A capture that one match can hold several times, such as one behind `+` or `*`, becomes a field of the type `[]*gotreesitter.Node`. Multi-pattern queries generate one struct per pattern with `MatchPatternN` conversion helpers.
 
 ## Multi-language documents (injection parsing)
 
@@ -444,7 +473,8 @@ in a longer file.
 Even so, the work does not depend on the edit alone. `Tree.Edit` goes down the
 path to the change and along the child lists on that path, so it takes longer in
 a very long list. It does not visit the rest of the tree: a `*Node` that you hold
-is brought up to date when you next read it.
+is brought up to date when you next read it. There is no call like C's
+`ts_node_edit`, because a node that you hold needs none.
 
 When no edit has occurred, `ParseIncremental` detects the nil-edit on a pointer check and returns without allocating (`TestIncrementalNoEditAllocations` in `roottest/parse` checks this). It returns the old tree itself and adds a handle to it, so releasing the old tree does not invalidate the result.
 

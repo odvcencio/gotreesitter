@@ -3,28 +3,19 @@
 package gotreesitter
 
 import (
-	"bytes"
-	"encoding/gob"
-	"io"
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 const (
-	// BlobRuntimeVersion is this runtime's current blob-format compatibility
-	// version. It increments whenever a change to the Language struct's gob
-	// encoding could produce silently incorrect (not just absent) behavior if
-	// decoded by an older runtime -- for example, adding a new *Certified
-	// capability flag whose zero value is unsafe to assume, the way an older
-	// runtime decoding a newer blob would. The encoder sets a blob's required
-	// version according to the features it uses.
+	// BlobRuntimeVersion says which grammar files this version of gotreesitter can
+	// read: those whose LanguageBlobInfo.MinRuntimeVersion is not higher. It rises
+	// when a file can hold something that an older version would read wrongly. A new
+	// file asks for the lowest version that knows everything in it.
 	//
-	// This is a distinct axis from LanguageVersion (the tree-sitter grammar ABI
-	// version, 13-15): LanguageVersion says whether the grammar rules a blob was
-	// compiled from are compatible with this parser; BlobRuntimeVersion says
-	// whether this runtime's Go struct layout is new enough to decode the blob's
-	// gob stream correctly.
+	// It is not Language.LanguageVersion, the version of the tree-sitter tables
+	// (13 to 15).
 	BlobRuntimeVersion uint32 = 2
 	// DefaultBlobGeneratorVersion is the generator identity EncodeLanguageBlob
 	// stamps on every blob it writes. Callers that want their own tool identity
@@ -35,11 +26,11 @@ const (
 
 var (
 	// ErrDecompressedBlobTooLarge is returned (wrapped, with the offending size
-	// and the active limit) by ReadAllGzipWithSizeHint, and so by LoadLanguage,
+	// and the active limit) by readAllGzipWithSizeHint, and so by LoadLanguage,
 	// when a gzip stream's decompressed content would exceed
 	// MaxDecompressedBlobSize. Test for this condition with errors.Is.
 	ErrDecompressedBlobTooLarge = engine.ErrDecompressedBlobTooLarge
-	// MaxDecompressedBlobSize is the hard ceiling ReadAllGzipWithSizeHint (and
+	// MaxDecompressedBlobSize is the hard ceiling readAllGzipWithSizeHint (and
 	// therefore LoadLanguage) enforces on the decompressed size of a gzip
 	// grammar blob, regardless of what the ISIZE trailer claims or how much data
 	// the gzip stream actually contains. It guards against a decompression bomb:
@@ -66,9 +57,18 @@ var (
 // blob's header, or the fact that the blob (or the in-memory Language) has
 // none. See Language.BlobInfo.
 type LanguageBlobInfo struct {
-	HasHeader         bool
-	SchemaVersion     uint16
-	GeneratorVersion  string
+	// HasHeader is true when LoadLanguage found and validated a version
+	// header on this blob.
+	HasHeader bool
+	// SchemaVersion is the blob header's own format version. Zero when
+	// HasHeader is false.
+	SchemaVersion uint16
+	// GeneratorVersion identifies the tool and version that produced the
+	// blob, e.g. "ts2go" or "grammargen". Empty when HasHeader is false or
+	// the header did not set it.
+	GeneratorVersion string
+	// MinRuntimeVersion is the minimum BlobRuntimeVersion this runtime must
+	// implement to load the blob correctly. Zero when HasHeader is false.
 	MinRuntimeVersion uint32
 }
 
@@ -81,156 +81,30 @@ var (
 	_ [unsafe.Offsetof(LanguageBlobInfo{}.MinRuntimeVersion)]struct{} = [unsafe.Offsetof(engine.LanguageBlobInfo{}.MinRuntimeVersion)]struct{}{}
 )
 
-// DecodeLargeStateGotosTrailer reads a trailer written by
-// EncodeLargeStateGotosTrailer from r, which must be positioned immediately
-// after a Language's gob message within the same decompressed blob stream
-// (callers must gob-decode from a *bytes.Reader, not directly from a
-// gzip.Reader: gob's Decoder can read ahead past its own message boundary on
-// a streaming reader, silently discarding trailer bytes it never needed --
-// bytes.Reader has no such read-ahead and leaves r positioned exactly at the
-// end of the decoded message).
+// EncodeLanguageBlob writes lang as a grammar file, for LoadLanguage. The file
+// names DefaultBlobGeneratorVersion as the program that made it. The scanner is
+// not in it: set ExternalScanner again after loading.
 //
-// It returns (nil, nil) when r has no remaining bytes -- the common case for
-// every blob whose Language never populated LargeStateGotos, including every
-// blob encoded before this trailer mechanism existed.
-func DecodeLargeStateGotosTrailer(r *bytes.Reader) (map[uint64]StateID, error) {
-	em, err := engine.DecodeLargeStateGotosTrailer(r)
-	if err != nil || em == nil {
-		return nil, wrapEngineError(err)
-	}
-	out := make(map[uint64]StateID, len(em))
-	for k, v := range em {
-		out[k] = StateID(v)
-	}
-	return out, nil
-}
-
-// EncodeLanguageBlob serializes lang in the runtime's stable grammar-blob
-// format, stamped with DefaultBlobGeneratorVersion. See
-// EncodeLanguageBlobWithGenerator for the full format description and for
-// attaching a caller-specific generator identity.
+// Versions before v1.0.0-rc.3 cannot read the file.
 func EncodeLanguageBlob(lang *Language) ([]byte, error) {
 	r0, r1 := engine.EncodeLanguageBlob(lang.engine())
 	return r0, wrapEngineError(r1)
 }
 
-// EncodeLanguageBlobWithGenerator serializes lang in the runtime's stable
-// grammar-blob format.
+// EncodeLanguageBlobWithGenerator is EncodeLanguageBlob for a program that puts
+// its own name into the file, which Language.BlobInfo returns.
 func EncodeLanguageBlobWithGenerator(lang *Language, generatorVersion string) ([]byte, error) {
 	r0, r1 := engine.EncodeLanguageBlobWithGenerator(lang.engine(), generatorVersion)
 	return r0, wrapEngineError(r1)
 }
 
-// EncodeLargeStateGotosTrailer serializes m as a self-contained gob stream of
-// (key, target) pairs sorted by Key ascending, suitable for deterministic
-// appending after a Language's gob-encoded blob payload (see
-// DecodeLargeStateGotosTrailer). It returns (nil, nil) for an empty map so
-// callers can skip writing a trailer entirely, leaving the blob byte-for-byte
-// identical to one for a Language that never populated LargeStateGotos.
-func EncodeLargeStateGotosTrailer(m map[uint64]StateID) ([]byte, error) {
-	var em map[uint64]engine.StateID
-	if m != nil {
-		em = make(map[uint64]engine.StateID, len(m))
-		for k, v := range m {
-			em[k] = engine.StateID(v)
-		}
-	}
-	return engine.EncodeLargeStateGotosTrailer(em)
-}
-
-// LoadLanguage deserializes a compressed grammar blob into a Language.
-// Blobs are produced by EncodeLanguageBlob, grammargen.Generate, or the
-// grammar build toolchain. This is the only function needed at runtime to load
-// pre-compiled grammars — no grammargen import required. It accepts legacy
-// gzip blobs and version-enveloped trailer-bearing blobs.
+// LoadLanguage reads a grammar file, as EncodeLanguageBlob and
+// grammargen.Generate return it. It also reads the files of older versions.
 func LoadLanguage(data []byte) (*Language, error) {
 	r0, r1 := engine.LoadLanguage(data)
 	return wrapLanguage(r0), wrapEngineError(r1)
 }
 
-// ReadAllGzipWithSizeHint reads all of r — an open gzip.Reader positioned at
-// the start of the member whose raw (still-compressed) bytes are compressed
-// — into memory, pre-sizing the destination buffer from the gzip ISIZE
-// trailer (the last 4 bytes of compressed) instead of letting io.ReadAll grow
-// the buffer by repeated doubling. ISIZE is the uncompressed size mod 2^32,
-// which is exact for every blob under 4 GB; grammar blobs are always far
-// smaller. Falls back to plain buffered reads when the hint is missing,
-// zero, or exceeds gzipSizeHintCap.
-//
-// Every code path here is bounded by MaxDecompressedBlobSize: r is always
-// wrapped in an io.LimitReader before any read happens, so neither the
-// ISIZE-preallocated fast path nor the fallback path can be tricked into an
-// unbounded read by a corrupt or adversarial ISIZE trailer or an oversized
-// gzip stream. Reading more than MaxDecompressedBlobSize returns
-// ErrDecompressedBlobTooLarge.
-//
-// This matters at grammar-load time: io.ReadAll's doubling growth roughly
-// doubles peak transient allocation versus the final size, and for the
-// largest shipped grammar blobs that transient churn is measured in tens of
-// MB (observed via alloc-space pprof on Language() calls), which is what
-// actually trips container memory limits even though the final retained
-// Language is smaller.
-func ReadAllGzipWithSizeHint(r io.Reader, compressed []byte) ([]byte, error) {
-	r0, r1 := engine.ReadAllGzipWithSizeHint(r, compressed)
-	return r0, wrapEngineError(r1)
-}
-
-// UnwrapLanguageBlobEnvelope returns the gzip payload and whether its envelope
-// requires a non-empty LargeStateGotos trailer. Legacy gzip blobs are returned
-// unchanged with expectsTrailer=false, preserving the original wire format.
-func UnwrapLanguageBlobEnvelope(data []byte) (compressed []byte, expectsTrailer bool, err error) {
-	r0, r1, r2 := engine.UnwrapLanguageBlobEnvelope(data)
-	return r0, r1, wrapEngineError(r2)
-}
-
-// UnwrapLanguageBlobVersionHeader returns the inner payload and the header's
-// declared version metadata as a LanguageBlobInfo. A blob with no recognized
-// header magic is returned unchanged with info.HasHeader == false,
-// preserving every wire format that predates this header. LoadLanguage calls
-// this; a caller writing its own decoder around EncodeLanguageBlob's output
-// (instead of calling LoadLanguage directly) needs it too, to stay in sync
-// with the wire format and the runtime-version rejection.
-func UnwrapLanguageBlobVersionHeader(data []byte) (payload []byte, info LanguageBlobInfo, err error) {
-	r0, r1, r2 := engine.UnwrapLanguageBlobVersionHeader(data)
-	return r0, valueCast[engine.LanguageBlobInfo, LanguageBlobInfo](r1), wrapEngineError(r2)
-}
-
-// WrapLanguageBlobEnvelope wraps a gzip-compressed Language blob whose
-// decompressed stream contains a LargeStateGotos trailer. The outer magic is
-// deliberately not a gzip header: runtimes predating trailer support therefore
-// reject the blob at gzip.NewReader instead of successfully decoding the gob
-// payload with LargeStateGotos missing.
-//
-// The envelope is versioned and length-delimited so current runtimes also fail
-// closed on unknown versions, flags, truncation, and trailing bytes. Callers
-// must only wrap blobs that actually contain a non-empty trailer.
-func WrapLanguageBlobEnvelope(compressed []byte) ([]byte, error) {
-	r0, r1 := engine.WrapLanguageBlobEnvelope(compressed)
-	return r0, wrapEngineError(r1)
-}
-
-// WrapLanguageBlobVersionHeader prepends a version header to payload (which
-// may be a legacy gzip blob or an already-GTSBLOB-enveloped blob -- this
-// wrapper is independent of, and layered outside, that inner envelope). The
-// header records the blob schema version, the minimum runtime version
-// required to load it, and an optional generator identity string.
-func WrapLanguageBlobVersionHeader(payload []byte, minRuntimeVersion uint32, generatorVersion string) ([]byte, error) {
-	r0, r1 := engine.WrapLanguageBlobVersionHeader(payload, minRuntimeVersion, generatorVersion)
-	return r0, wrapEngineError(r1)
-}
-
-type largeStateGotoPair struct {
-	Key    uint64
-	Target StateID
-}
-
 func init() {
 	engine.RegisterMaxDecompressedBlobSize(func() int64 { return MaxDecompressedBlobSize })
-	primeLanguageBlobGobTypes()
-}
-
-func primeLanguageBlobGobTypes() {
-	enc := gob.NewEncoder(io.Discard)
-	_ = enc.Encode(&Language{})
-	_ = enc.Encode([]largeStateGotoPair{})
 }

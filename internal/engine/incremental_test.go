@@ -33,7 +33,6 @@ func TestParseIncrementalNilTreeMatchesFresh(t *testing.T) {
 	}
 }
 
-
 func TestTreeEditShiftsNodes(t *testing.T) {
 	lang := buildArithmeticLanguage()
 	parser := NewParser(lang)
@@ -151,7 +150,6 @@ func TestHighlightIncremental(t *testing.T) {
 	}
 }
 
-
 func TestParseIncrementalReusesRootWhenUnchanged(t *testing.T) {
 	lang := buildArithmeticLanguage()
 	parser := NewParser(lang)
@@ -172,7 +170,6 @@ func TestParseIncrementalReusesRootWhenUnchanged(t *testing.T) {
 		t.Fatal("expected root node to be reused when there are no edits")
 	}
 }
-
 
 func TestTreeEditNodesAfterEdit(t *testing.T) {
 	lang := buildArithmeticLanguage()
@@ -202,4 +199,3 @@ func TestTreeEditNodesAfterEdit(t *testing.T) {
 		t.Errorf("root EndByte after deletion = %d, want 3 (was %d)", root.EndByte(), origEnd)
 	}
 }
-

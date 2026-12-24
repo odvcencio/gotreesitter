@@ -17,6 +17,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 const (
@@ -238,28 +240,6 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 				"rules=%d extras=%d externals=%d conflicts=%d inline=%d supertypes=%d",
 				len(gram.Rules), len(gram.Extras), len(gram.Externals), len(gram.Conflicts), len(gram.Inline), len(gram.Supertypes))
 
-			if getenvBool("GTS_GRAMMARGEN_LR_SPLIT") {
-				// LR splitting hurts JS/TS: the split states introduce new
-				// conflicts that break parsing (JS 23→24, TS 17→24 without).
-				switch g.name {
-				case "javascript", "typescript", "tsx":
-					// skip — LR splitting harmful
-				default:
-					gram.EnableLRSplitting = true
-				}
-			}
-			// Enable binary repeat mode for validated grammars that benefit
-			// from tree-sitter's upstream repeat lowering shape.
-			switch g.name {
-			case "graphql", "json", "regex", "toml", "scheme",
-				"csv", "git_rebase", "pem", "eds", "forth",
-				"comment", "eex", "dot", "todotxt", "ssh_config",
-				"properties", "proto", "requirements", "json5",
-				"gitattributes", "git_config", "ini",
-				"python":
-				gram.BinaryRepeatMode = true
-			}
-
 			logRealCorpusDiag("before_generate", g.name, "timeout=%s", timeout)
 			genLang, err := generateWithTimeout(gram, timeout)
 			if err != nil {
@@ -267,11 +247,11 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 			}
 			logRealCorpusDiag("after_generate", g.name,
 				"symbols=%d states=%d tokens=%d externalSymbols=%d parseActions=%d",
-				genLang.SymbolCount, genLang.StateCount, genLang.TokenCount, len(genLang.ExternalSymbols), len(genLang.ParseActions))
+				genLang.SymbolCount, genLang.StateCount, genLang.TokenCount, len(genLang.ExternalSymbols), len(langtables.Fields(genLang).ParseActions))
 			refLang := g.blobFunc()
 			logRealCorpusDiag("after_ref_blob", g.name,
 				"symbols=%d states=%d tokens=%d externalSymbols=%d parseActions=%d",
-				refLang.SymbolCount, refLang.StateCount, refLang.TokenCount, len(refLang.ExternalSymbols), len(refLang.ParseActions))
+				refLang.SymbolCount, refLang.StateCount, refLang.TokenCount, len(refLang.ExternalSymbols), len(langtables.Fields(refLang).ParseActions))
 			adaptExternalScanner(refLang, genLang)
 			logRealCorpusDiag("after_adapt_scanner", g.name,
 				"genExternalScanner=%t refExternalScanner=%t genExternalLexRows=%d refExternalLexRows=%d",
@@ -1446,9 +1426,9 @@ func logReduceActionDiff(t *testing.T, grammarName string, genLang, refLang *got
 
 	// Collect gen reduce actions by symbol name.
 	genReduces := map[string][]uint8{} // symName → list of ChildCounts
-	for _, pa := range genLang.ParseActions {
+	for _, pa := range langtables.Fields(genLang).ParseActions {
 		for _, a := range pa.Actions {
-			if a.Type == gotreesitter.ParseActionReduce {
+			if a.Type == engine.ParseActionReduce {
 				name := ""
 				if int(a.Symbol) < len(genLang.SymbolNames) {
 					name = genLang.SymbolNames[a.Symbol]
@@ -1460,9 +1440,9 @@ func logReduceActionDiff(t *testing.T, grammarName string, genLang, refLang *got
 
 	// Collect ref reduce actions by symbol name.
 	refReduces := map[string][]uint8{}
-	for _, pa := range refLang.ParseActions {
+	for _, pa := range langtables.Fields(refLang).ParseActions {
 		for _, a := range pa.Actions {
-			if a.Type == gotreesitter.ParseActionReduce {
+			if a.Type == engine.ParseActionReduce {
 				name := ""
 				if int(a.Symbol) < len(refLang.SymbolNames) {
 					name = refLang.SymbolNames[a.Symbol]

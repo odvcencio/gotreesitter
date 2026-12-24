@@ -29,10 +29,9 @@ type Parser struct {
 	included      []Range
 	ccoreIncluded []ccore.Range
 
-	parseBudgetDepth       int
-	parseDeadline          time.Time
-	parseStoppedReason     ParseStopReason
-	activeParseStopCheckFn parseStopCheck
+	parseBudgetDepth   int
+	parseDeadline      time.Time
+	parseStoppedReason ParseStopReason
 
 	heap       heapWatch // of the running parse
 	memoryStop memoryStop
@@ -40,29 +39,35 @@ type Parser struct {
 
 // NewParser creates a Parser configured for lang.
 func NewParser(lang *Language) *Parser {
-	p := &Parser{language: lang}
-	p.activeParseStopCheckFn = p.activeParseStopReason
-	return p
+	return &Parser{language: lang}
 }
 
-// IncrementalParseProfile reports runtime attribution for an incremental parse.
+// IncrementalParseProfile tells what an incremental parse took from the old tree and how much work
+// was left. A field that ParseRuntime has too means the same there.
 type IncrementalParseProfile struct {
-	ReparseNanos           int64
-	ReusedSubtrees         uint64
-	ReusedBytes            uint64
-	NewNodesAllocated      uint64
+	// ReparseNanos is the time of the parse in nanoseconds.
+	ReparseNanos int64
+	// ReusedSubtrees is the number of nodes taken from the old tree, each with everything below it.
+	// ReusedBytes is the length of their text.
+	ReusedSubtrees uint64
+	ReusedBytes    uint64
+	// NewNodesAllocated is ParseRuntime.NodesAllocated.
+	NewNodesAllocated uint64
+	// ReuseUnsupported reports whether the whole text was parsed again instead.
+	// ReuseUnsupportedReason is a short name for the reason, such as "included_ranges_changed".
 	ReuseUnsupported       bool
 	ReuseUnsupportedReason string
-	OldTreeReuseRoute      bool
-	MaxStacksSeen          int
-	StopReason             ParseStopReason
-	TokensConsumed         uint64
-	LastTokenEndByte       uint32
-	ExpectedEOFByte        uint32
-	ArenaBytesAllocated    int64
-	SingleStackTokens      uint64
-	MultiStackTokens       uint64
-	MultiStackIterations   int
+	// OldTreeReuseRoute is ParseRuntime.IncrementalOldTreeReuseRoute.
+	OldTreeReuseRoute    bool
+	MaxStacksSeen        int
+	StopReason           ParseStopReason
+	TokensConsumed       uint64
+	LastTokenEndByte     uint32
+	ExpectedEOFByte      uint32
+	ArenaBytesAllocated  int64
+	SingleStackTokens    uint64
+	MultiStackTokens     uint64
+	MultiStackIterations int
 }
 
 type parseConfig struct {
@@ -75,7 +80,9 @@ type parseConfig struct {
 // before accepting the input. The returned tree is still available to callers
 // that want diagnostics or partial output.
 type ParseStoppedEarlyError struct {
-	Reason  ParseStopReason
+	// Reason is why the parse ended.
+	Reason ParseStopReason
+	// Runtime is what Tree.ParseRuntime returns for the tree.
 	Runtime ParseRuntime
 }
 
@@ -199,6 +206,7 @@ func WithProfiling() ParseOption {
 
 // ParseResult is returned by ParseWith.
 type ParseResult struct {
+	// Tree is the tree of the source. The caller releases it.
 	Tree *Tree
 	// Profile is populated only when ParseWith uses WithProfiling for
 	// incremental parsing.
@@ -439,11 +447,6 @@ type IncrementalReuseTokenSource interface {
 	SupportsIncrementalReuse() bool
 }
 
-type parserStateTokenSource interface {
-	SetParserState(state StateID)
-	SetGLRStates(states []StateID)
-}
-
 type closeableTokenSource interface {
 	Close()
 }
@@ -486,7 +489,7 @@ func (p *Parser) checkLanguageCompatible() error {
 
 func (p *Parser) checkDFALexer() error {
 	if p == nil || p.language == nil || len(p.language.lexStates()) == 0 {
-		return fmt.Errorf("no DFA lexer available for language (use ParseWithTokenSource instead)")
+		return errors.New("the language has no lexer tables: load its grammar file with LoadLanguage, or parse with ParseWithTokenSource")
 	}
 	return nil
 }

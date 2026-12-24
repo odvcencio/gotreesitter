@@ -6,7 +6,6 @@ package grammargen
 // to tree-sitter v0.27.1.
 func NickelGrammar() *Grammar {
 	g := nickelUpstreamGrammar()
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{0, 1, 0}
 	return g
 }

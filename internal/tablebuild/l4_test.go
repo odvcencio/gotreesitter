@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/tablebuild/ref"
 )
 
@@ -44,7 +44,7 @@ const l4OutEnv = "TABLEBUILD_L4_OUT"
 type l4Build struct {
 	tables *Tables
 	layout *Layout
-	lang   *gts.Language
+	lang   *engine.LanguageFields
 	// search is the time of Prepare through BuildRawTables; passes the time
 	// of the passes after it (the merge among them), Render and
 	// Layout.Language.
@@ -83,7 +83,7 @@ func isL4(section string) bool { return strings.HasPrefix(section, "L4 ") }
 // sections that hold them are dropped.
 func (b *l4Build) records(t testing.TB) []string {
 	t.Helper()
-	b.lang.LexModes = make([]gts.LexMode, b.lang.StateCount)
+	b.lang.LexModes = make([]engine.LexMode, b.lang.StateCount)
 	symbolMap := make([]int, len(b.layout.SymbolMap))
 	for i, s := range b.layout.SymbolMap {
 		symbolMap[i] = int(s)

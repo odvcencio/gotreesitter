@@ -4,7 +4,7 @@ import "fmt"
 
 // PythonGrammar returns the canonical owned Python grammar
 // (tree-sitter-python 0.25.0, grammars/languages.lock), built by
-// internal/tablebuild (TableBuilderTreeSitter) with PEP 696 type parameter
+// internal/tablebuild with PEP 696 type parameter
 // defaults (tree-sitter/tree-sitter-python#366).
 func PythonGrammar() *Grammar {
 	g := pythonUpstreamCoreGrammar()
@@ -15,7 +15,6 @@ func PythonGrammar() *Grammar {
 
 func pythonUpstreamCoreGrammar() *Grammar {
 	g := pythonUpstreamGrammar()
-	g.TableBuilder = TableBuilderTreeSitter
 	// tree-sitter-python's tree-sitter.json, version 0.25.0.
 	g.Version = [3]uint8{0, 25, 0}
 	return g

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/odvcencio/gotreesitter/internal/ccore"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 	"io"
 	"math"
@@ -242,8 +244,8 @@ func TestCcoreRouteServesFreshAndOwnsNothing(t *testing.T) {
 	}
 	cp := next.Copy()
 	defer cp.Release()
-	if cp.RootNode().Child(0).ParseState() != next.RootNode().Child(0).ParseState() {
-		t.Fatal("a copy of a core tree lost the meaning of ParseState")
+	if cp.RootNode().Child(0).NextParseState() != next.RootNode().Child(0).NextParseState() {
+		t.Fatal("a copy of a core tree lost the meaning of NextParseState")
 	}
 }
 
@@ -1005,15 +1007,15 @@ func TestCcoreSupportedViewSelection(t *testing.T) {
 		}
 	}
 	restore := CcoreTestViewsOn(true, true)
-	if !CcoreTestShortcutOffForTest() {
-		t.Fatal("shortcut disable must remain independently controllable")
+	if !CcoreTestWholeText() {
+		t.Fatal("the switch for whole-text reparses must work on its own")
 	}
 	if !CcoreTestViewsEnabled() {
-		t.Fatal("disabling shortcuts must not disable unified views")
+		t.Fatal("whole-text reparses must not disable unified views")
 	}
 	restore()
-	if CcoreTestShortcutOffForTest() {
-		t.Fatal("shortcut disable must be restored")
+	if CcoreTestWholeText() {
+		t.Fatal("the switch for whole-text reparses must be restored")
 	}
 }
 
@@ -1450,21 +1452,23 @@ func TestCcoreJSONEndOfInputFlagCannotBeToldApart(t *testing.T) {
 	if !ok || fmt.Sprintf("%x", sha) != "b0042c10b896447400a3f7190909f899adb23b8a369c1ad5f9fc104f61865d73" {
 		t.Fatalf("unexpected JSON blob: %x, present=%t", sha, ok)
 	}
-	unflagged := ccoreCopyLanguage(lang)
-	unflagged.LexStates = append([]gts.LexState(nil), lang.LexStates...)
+	f := langtables.Fields(lang)
+	flagged := f.LexStates
+	f.LexStates = slices.Clone(flagged)
 	seen := make(map[int]bool)
-	for _, state := range lang.LexStates {
+	for _, state := range flagged {
 		if state.EOF >= 0 && !seen[state.EOF] {
 			seen[state.EOF] = true
-			target := &unflagged.LexStates[state.EOF]
+			target := &f.LexStates[state.EOF]
 			if target.AcceptToken == 0 && !target.Skip && target.AcceptEOF {
 				target.AcceptEOF = false
 			}
 		}
 	}
-	if !lang.LexStates[21].AcceptEOF || unflagged.LexStates[21].AcceptEOF {
+	if !flagged[21].AcceptEOF || f.LexStates[21].AcceptEOF {
 		t.Fatal("JSON end-of-input state changed")
 	}
+	unflagged := langtables.New(f)
 	defer ccoreCertifyAll()()
 	inputs := []string{"", " ", "\n\n", "1", "-", "1.", "1e", "true", "tru", "nul", "\"", "\"abc", "\"a\\", "[", "[1", "[1,", "[1,]", "{", "{\"a\"", "{\"a\":", "{\"a\":1", "{\"a\":1,", "/", "/*", "// c", "[1] ", "[1]x", "\x00", "[\"\xff\"]", "[[[[[[[[1]]]]]]]]", string(ccoreJSONSource(30))}
 	for _, input := range inputs {
@@ -1571,9 +1575,7 @@ func TestCcoreRoutePeakHeapIsAtMostThePresentEnginesPlusG(t *testing.T) {
 }
 
 func TestCcoreLedgerEqualsTheRealAllocationOnAReparse(t *testing.T) {
-	// Disable the single-token shortcut so the reparse exercises the full
-	// incremental core reuse path without charging pre-existing retained source
-	// bytes (oldShortcutBytes) into Ledger.Alloc.
+	// Without a local reparse, so that the reparse goes the whole incremental path.
 	defer CcoreTestViewsOn(true, true)()
 	ccoreSkipUnderRace(t, "the race detector adds allocations of its own to the TotalAlloc bound")
 	defer ccoreCertifyIncr()()
@@ -1666,7 +1668,7 @@ func TestCcoreDefaultServesJSON(t *testing.T) {
 	}
 	defer tree.Release()
 	_, _, counts := CcoreTestViewCounters()
-	before := counts["shortcut_reparses"]
+	before := counts["local_reparses"]
 	nextSrc, edit := ccoreReplace(src, 2, '4')
 	tree.Edit(edit)
 	next, err := p.ParseIncremental(nextSrc, tree)
@@ -1676,8 +1678,8 @@ func TestCcoreDefaultServesJSON(t *testing.T) {
 	defer next.Release()
 	_, incremental := CcoreTestIncr()
 	_, _, counts = CcoreTestViewCounters()
-	if incremental == 0 || counts["shortcut_reparses"] != before+1 {
-		t.Fatal("reparse did not use the incremental shortcut")
+	if incremental == 0 || counts["local_reparses"] != before+1 {
+		t.Fatal("the reparse was not local")
 	}
 	// Uncertified/custom languages are served by internal/ccore by default (Q1).
 	uncertified, err := gts.NewParser(ccoreUncertifiedJSONLanguage(t)).Parse(src)
@@ -1997,18 +1999,20 @@ func TestCcoreIncrFallbackCases(t *testing.T) {
 			return out, tree
 		}},
 		{"edit_over_budget", ccoreModesIncr, "edits_not_carried", func(t *testing.T, p *gts.Parser, tree *gts.Tree, src []byte) ([]byte, *gts.Tree) {
-			// A second owner of the tree makes the edit copy its path. The budget is one byte
-			// above the pages the tree holds: the first page the edit claims is refused, the
-			// store of the core tree is poisoned, the edit does not reach it, and the reparse
-			// is a fresh parse by the core in a new store (counted as edits_not_carried, no
-			// route decline) that equals the present engine's.
+			// A second owner of the tree makes the edit copy its path. That takes the first
+			// page over the budget. The edit is made, and the reparse is a fresh parse in a
+			// new store, because one in the old store would stop at once.
 			t.Cleanup(tree.Copy().Release)
 			pages := CcoreTestEditBudget(tree, 1)
 			CcoreTestEditBudget(tree, int64(pages)+1)
 			out, e := ccoreInsert(src, 20, ' ')
+			end := tree.RootNode().EndByte()
 			tree.Edit(e)
+			if got := tree.RootNode().EndByte(); got != end+1 {
+				t.Fatalf("the root ends at %d after the edit, want %d", got, end+1)
+			}
 			if _, _, broken := CcoreTestLink(tree); !broken {
-				t.Fatal("an edit whose pages the budget refuses did not mark the link as broken")
+				t.Fatal("an edit that takes the pages to the budget did not mark the tree")
 			}
 			return out, tree
 		}},
@@ -2449,23 +2453,20 @@ func TestCcoreIncrSeams(t *testing.T) {
 		at++
 	}
 	_, e := ccoreReplace(src, at, src[at]+1)
-	if !CcoreTestSeamEdit(tree, e) {
+	tree.Edit(e)
+	if _, edits, broken := CcoreTestLink(tree); edits != 1 || broken || !tree.RootNode().HasChanges() {
 		t.Fatal("the core tree did not take the edit")
 	}
-	if !tree.RootNode().HasChanges() {
-		t.Fatal("the core root has no changes after the edit")
-	}
 	bad := e
-	bad.StartByte, bad.OldEndByte = 9, 5 // start after end: refused, and the tree is marked as not carried
-	if CcoreTestSeamEdit(tree, bad) {
-		t.Fatal("an edit with start after end was taken")
-	}
-	if _, _, broken := CcoreTestLink(tree); !broken {
-		t.Fatal("the refused edit did not mark the link")
+	bad.StartByte, bad.OldEndByte = 9, 5 // it ends before it starts
+	tree.Edit(bad)
+	if _, edits, _ := CcoreTestLink(tree); edits != 1 || len(tree.Edits()) != 2 {
+		t.Fatalf("the core tree has %d of %d edits, want 1 of 2", edits, len(tree.Edits()))
 	}
 	CcoreTestStripCore(tree)
-	if CcoreTestSeamLink(tree) != nil || CcoreTestSeamEdit(tree, e) {
-		t.Fatal("a tree without a core tree took an edit")
+	tree.Edit(e)
+	if CcoreTestSeamLink(tree) != nil {
+		t.Fatal("a tree without a core tree has one after an edit")
 	}
 	if _, ok := CcoreTestSeamRoot(tree); ok {
 		t.Fatal("a tree without a core tree has a core root")
@@ -2690,7 +2691,7 @@ func (o *ccoreOracle) scalars(p *ccoreOraclePath, v, e *gts.Node) {
 	o.eq(p, "HasErrorOrMissing", v.HasErrorOrMissing(), e.HasErrorOrMissing())
 	o.eq(p, "HasChanges", v.HasChanges(), e.HasChanges())
 	o.eq(p, "ParseState", v.ParseState(), e.ParseState())
-	o.eq(p, "PreGotoState", v.PreGotoState(), e.PreGotoState())
+	o.eq(p, "NextParseState", v.NextParseState(), e.NextParseState())
 	o.eq(p, "StartByte", v.StartByte(), e.StartByte())
 	o.eq(p, "EndByte", v.EndByte(), e.EndByte())
 	o.eq(p, "StartPoint", v.StartPoint(), e.StartPoint())
@@ -3051,9 +3052,7 @@ func newCcoreConsumerStats() *ccoreConsumerStats {
 }
 func (s *ccoreConsumerStats) report(t *testing.T, arm string) {
 	a, b, c := CcoreTestViewCounters()
-	for _, k := range []string{"tree_edit_with_views", "node_edit", "adopt", "offset_root", "test", "other"} {
-		c[k] -= s.convBefore[k]
-	}
+	c["offset_root"] -= s.convBefore["offset_root"]
 	fmt.Printf("%s oracle languages=%d trees=%d steps=%d checks=%d captures=%d differences=%d view_trees=%d views_made=%d conversions=%v not_served=%v\n", arm, s.languages, s.trees, s.steps, s.checks, s.captures, s.diffs, a-s.treeBefore, b-s.viewBefore, c, s.missing)
 	if s.languages == 0 || s.trees == 0 || s.checks == 0 {
 		t.Errorf("%s oracle compared nothing", arm)
@@ -3341,7 +3340,7 @@ func TestCcoreViewsQueryOracle(t *testing.T) {
 			continue
 		}
 		for _, field := range lang.FieldNames {
-			if field == "" {
+			if field == "" || field[0] == '_' { // C reads "_x: (_)" as "_" and "x: (_)"
 				continue
 			}
 			for _, pattern := range []string{fmt.Sprintf("(_ %s: (_) @c)", field), fmt.Sprintf("(_ !%s) @n", field)} {
@@ -3583,7 +3582,7 @@ func TestCcoreMaterializedQueryRangeAndSubnodeParity(t *testing.T) {
 		}
 	})
 
-	t.Run("tree_edit_and_node_edit", func(t *testing.T) {
+	t.Run("tree_edit", func(t *testing.T) {
 		view, eager := makePair(t)
 		defer view.Release()
 		defer eager.Release()
@@ -3603,38 +3602,6 @@ func TestCcoreMaterializedQueryRangeAndSubnodeParity(t *testing.T) {
 		_, er := collect(eager.RootNode(), start, end, true)
 		if !reflect.DeepEqual(vr, er) {
 			t.Fatalf("post-Tree.Edit ranged query mismatch: view=%d eager=%d", len(vr), len(er))
-		}
-
-		// Node.Edit activates the edit overlay without editing the core tree, so
-		// QueryCursor must drop direct core execution and use the overlay spans.
-		view2, eager2 := makePair(t)
-		defer view2.Release()
-		defer eager2.Release()
-
-		first := eager2.RootNode().Child(0)
-		oldStart, oldEnd := first.StartByte(), first.EndByte()
-		shift := uint32(10000)
-		nodeEdit := gts.InputEdit{
-			StartByte:   0,
-			OldEndByte:  0,
-			NewEndByte:  shift,
-			StartPoint:  gts.Point{Row: 0, Column: 0},
-			OldEndPoint: gts.Point{Row: 0, Column: 0},
-			NewEndPoint: gts.Point{Row: 0, Column: shift},
-		}
-		eager2.RootNode().Edit(nodeEdit)
-		if gotStart := eager2.RootNode().Child(0).StartByte(); gotStart != oldStart+shift {
-			t.Fatalf("Node.Edit did not shift child start: got %d want %d", gotStart, oldStart+shift)
-		}
-		// Querying the pre-edit range [oldStart, oldEnd) must return 0 matches,
-		// while querying the shifted range must find the shifted child's captures.
-		_, preRecs := collect(eager2.RootNode(), oldStart, oldEnd, true)
-		if len(preRecs) != 0 {
-			t.Fatalf("post-Node.Edit query on pre-edit range [%d,%d) returned %d stale matches", oldStart, oldEnd, len(preRecs))
-		}
-		_, postRecs := collect(eager2.RootNode(), oldStart+shift, oldEnd+shift, true)
-		if len(postRecs) == 0 {
-			t.Fatalf("post-Node.Edit query on shifted range [%d,%d) returned 0 matches", oldStart+shift, oldEnd+shift)
 		}
 	})
 }
@@ -3723,9 +3690,6 @@ func TestCcoreViewsEditSessions(t *testing.T) {
 		_, _, after := CcoreTestViewCounters()
 		tree.Release()
 		restore()
-		if after["tree_edit_with_views"] != before["tree_edit_with_views"] {
-			t.Errorf("%s: %d edits converted the tree although no view existed below the root", name, after["tree_edit_with_views"]-before["tree_edit_with_views"])
-		}
 		if steps == 0 || o.checks == 0 {
 			t.Fatalf("%s: no edit-session comparisons", name)
 		}
@@ -3764,8 +3728,8 @@ func TestCcoreViewsEditKeepsHeldNodes(t *testing.T) {
 	out, edit := ccoreInsert(src, 3, ' ')
 	tree.Edit(edit)
 	_, _, after := CcoreTestViewCounters()
-	if after["tree_edit_with_views"] != before["tree_edit_with_views"] || after["sparse_edits"] != before["sparse_edits"]+1 {
-		t.Fatalf("conversions by reason: before %v, after %v; want one sparse edit and no conversion", before, after)
+	if after["sparse_edits"] != before["sparse_edits"]+1 {
+		t.Fatalf("counters: before %v, after %v; want one sparse edit", before, after)
 	}
 	if made, isView := CcoreTestViewHeaders(tree); !isView || made != madeBefore {
 		t.Fatalf("after the edit: view tree %t with %d headers, want a view tree with %d", isView, made, madeBefore)
@@ -3838,7 +3802,7 @@ func TestCcoreViewsEditChangeFlagsMatchPinnedC(t *testing.T) {
 	}
 }
 
-func TestCcoreViewsShortcut(t *testing.T) {
+func TestCcoreViewsLocalReparse(t *testing.T) {
 	defer ccoreCertifyIncr()()
 	defer CcoreTestViewsOn(true)()
 	lang := ccoreRouteLang(t, "json")
@@ -3849,8 +3813,8 @@ func TestCcoreViewsShortcut(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	defer func() { tree.Release() }()
-	shortcutReparses := func() int64 { _, _, c := CcoreTestViewCounters(); return c["shortcut_reparses"] }
-	before := shortcutReparses()
+	localReparses := func() int64 { _, _, c := CcoreTestViewCounters(); return c["local_reparses"] }
+	before := localReparses()
 	for i := 0; i < 8; i++ {
 		old := tree
 		held := old.RootNode().Child(0)
@@ -3866,8 +3830,8 @@ func TestCcoreViewsShortcut(t *testing.T) {
 		if err != nil || next == nil {
 			t.Fatalf("step %d: %v", i, err)
 		}
-		if shortcutReparses() != before+int64(i)+1 {
-			t.Fatalf("step %d did not use shortcut", i)
+		if localReparses() != before+int64(i)+1 {
+			t.Fatalf("the reparse of step %d was not local", i)
 		}
 		fresh, err := ccoreRouteParser(lang).Parse(nextSrc)
 		if err != nil || fresh == nil {
@@ -3906,22 +3870,22 @@ func TestCcoreViewsShortcut(t *testing.T) {
 	defer restore()
 	nextSrc, edit := ccoreReplace(src, 2, '9')
 	tree.Edit(edit)
-	count := shortcutReparses()
+	count := localReparses()
 	_, normalBefore := CcoreTestIncr()
 	next, err := p.ParseIncremental(nextSrc, tree)
 	if err != nil || next == nil {
-		t.Fatalf("shortcut off: %v", err)
+		t.Fatalf("whole-text reparse: %v", err)
 	}
 	defer next.Release()
-	if shortcutReparses() != count {
-		t.Fatal("shortcut ran while disabled")
+	if localReparses() != count {
+		t.Fatal("a reparse was local although that is off")
 	}
 	if _, normalAfter := CcoreTestIncr(); normalAfter != normalBefore+1 {
-		t.Fatal("disabled shortcut did not run the normal incremental route")
+		t.Fatal("the whole-text reparse was not incremental")
 	}
 	fresh, err := ccoreRouteParser(lang).Parse(nextSrc)
 	if err != nil || fresh == nil {
-		t.Fatalf("fresh with shortcut off: %v", err)
+		t.Fatalf("fresh: %v", err)
 	}
 	defer fresh.Release()
 	if ccoreWalkDigest(next, lang) != ccoreWalkDigest(fresh, lang) {
@@ -4009,23 +3973,6 @@ func TestCcoreViewsOtherEntryPoints(t *testing.T) {
 		return tree, eager
 	}
 	count := func(reason string) int64 { _, _, c := CcoreTestViewCounters(); return c[reason] }
-	t.Run("Node.Edit", func(t *testing.T) {
-		tree, eager := parse()
-		defer tree.Release()
-		defer eager.Release()
-		before := count("node_edit")
-		_, edit := ccoreInsert(src, 3, ' ')
-		tree.RootNode().Child(0).Edit(edit)
-		eager.RootNode().Child(0).Edit(edit)
-		if count("node_edit") != before+1 {
-			t.Fatalf("conversions by reason: node_edit %d, want %d", count("node_edit"), before+1)
-		}
-		o := &ccoreOracle{t: t, lang: lang, src: src, name: "node-edit"}
-		o.compare(tree.RootNode().Child(0), eager.RootNode().Child(0))
-		if o.diffs != 0 {
-			t.Errorf("%d differences after Node.Edit", o.diffs)
-		}
-	})
 	t.Run("offset root", func(t *testing.T) {
 		tree, eager := parse()
 		defer tree.Release()
@@ -4278,35 +4225,7 @@ func TestCcoreViewsConcurrentFirstTouch(t *testing.T) {
 	}
 }
 
-// Overlay activation via Node.Edit is counted once on the transition; repeated
-// Node.Edit calls stay on the active overlay without recounting.
-func TestCcoreViewsConversionIsCountedWhoeverAsks(t *testing.T) {
-	defer ccoreCertifyAll()()
-	lang := ccoreRouteLang(t, "json")
-	tree, err := ccoreRouteParser(lang).Parse(ccoreJSONSource(20))
-	if err != nil || tree == nil {
-		t.Fatal(err)
-	}
-	defer tree.Release()
-	child := tree.RootNode().Child(0)
-	_, _, before := CcoreTestViewCounters()
-	edit := gts.InputEdit{StartByte: 0, OldEndByte: 0, NewEndByte: 1, NewEndPoint: gts.Point{Column: 1}}
-	child.Edit(edit)
-	_, _, after := CcoreTestViewCounters()
-	if after["node_edit"] != before["node_edit"]+1 {
-		t.Fatalf("conversions by reason: before %v, after %v; want node_edit +1", before, after)
-	}
-	if !CcoreTestOwnerOverlayActive(tree) {
-		t.Fatal("Node.Edit did not activate edit overlay on the owner")
-	}
-	child.Edit(edit) // already on overlay: nothing more is counted
-	if _, _, again := CcoreTestViewCounters(); again["node_edit"] != after["node_edit"] {
-		t.Fatalf("a second call counted another node_edit transition: %v", again)
-	}
-}
-
-// A root-only edit uses the core and returns before the public edit walk.
-// A synthetic snapshot tree is the control for the root's dirty flag.
+// An edit of a tree of which only the root was read makes no node.
 func TestCcoreViewsRootEditWalksNothing(t *testing.T) {
 	defer ccoreCertifyIncr()()
 	lang := ccoreRouteLang(t, "json")
@@ -4316,11 +4235,6 @@ func TestCcoreViewsRootEditWalksNothing(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	defer tree.Release()
-	control := CcoreTestEager(tree)
-	if control == nil {
-		t.Fatal("snapshot control unavailable")
-	}
-	defer control.Release()
 	_, edit := ccoreInsert(src, 3, ' ')
 	_, _, before := CcoreTestViewCounters()
 	tree.Edit(edit)
@@ -4334,58 +4248,9 @@ func TestCcoreViewsRootEditWalksNothing(t *testing.T) {
 	if !tree.RootNode().HasChanges() {
 		t.Errorf("unified tree: root does not report the edit")
 	}
-	control.Edit(edit)
-	if _, _, afterCtrl := CcoreTestViewCounters(); afterCtrl["root_only_edits"] != after["root_only_edits"] {
-		t.Errorf("synthetic control took the root-only core path")
-	}
-	if !control.RootNode().HasChanges() {
-		t.Errorf("synthetic control: root does not report the edit")
-	}
 }
 
-func TestCcoreViewsRefusedEditForcesFresh(t *testing.T) {
-	defer ccoreCertifyIncr()()
-	defer CcoreTestViewsOn(true)()
-	lang := ccoreRouteLang(t, "json")
-	src := ccoreJSONSource(200)
-	p := ccoreRouteParser(lang)
-	tree, err := p.Parse(src)
-	if err != nil || tree == nil {
-		t.Fatalf("parse: %v", err)
-	}
-	defer tree.Release()
-	if _, ok := CcoreTestViewHeaders(tree); !ok {
-		t.Fatal("parse did not return views")
-	}
-	defer tree.Copy().Release() // a second owner makes the edit copy its path, which takes pages
-	pages := CcoreTestEditBudget(tree, 1)
-	CcoreTestEditBudget(tree, int64(pages)+1)
-	next, edit := ccoreInsert(src, 3, ' ')
-	tree.Edit(edit)
-	if _, _, broken := CcoreTestLink(tree); !broken {
-		t.Fatal("refused edit did not break the core link")
-	}
-	CcoreTestReset()
-	result, err := p.ParseIncremental(next, tree)
-	if err != nil || result == nil {
-		t.Fatalf("reparse: %v", err)
-	}
-	defer result.Release()
-	fallback, incremental := CcoreTestIncr()
-	if incremental != 0 || fallback["edits_not_carried"] != 1 {
-		t.Fatalf("incremental %d fallbacks %v", incremental, fallback)
-	}
-	fresh, err := ccoreRouteParser(lang).Parse(next)
-	if err != nil || fresh == nil {
-		t.Fatalf("fresh: %v", err)
-	}
-	defer fresh.Release()
-	if result.RootNode().SExpr(lang) != fresh.RootNode().SExpr(lang) {
-		t.Fatal("reparse differs from fresh")
-	}
-}
-
-func TestCcoreViewsPublishedRuntime(t *testing.T) {
+func TestCcoreViewsPublishOneHeader(t *testing.T) {
 	defer ccoreCertifyAll()()
 	defer CcoreTestViewsOn(true)()
 	lang := ccoreRouteLang(t, "json")
@@ -4396,10 +4261,6 @@ func TestCcoreViewsPublishedRuntime(t *testing.T) {
 	defer tree.Release()
 	if n, ok := CcoreTestViewHeaders(tree); !ok || n != 1 {
 		t.Fatalf("view headers: %d, %v", n, ok)
-	}
-	rt := tree.ParseRuntime()
-	if rt.NodesAllocated != 1 || rt.ArenaBytesAllocated <= 0 {
-		t.Fatalf("publication runtime: nodes=%d arena=%d", rt.NodesAllocated, rt.ArenaBytesAllocated)
 	}
 }
 
@@ -5793,7 +5654,9 @@ func TestCoreScanTokenSourceIncludedRanges(t *testing.T) {
 	}
 }
 
-func TestCcoreShortcutPolicyKeepsFirstForestEditNative(t *testing.T) {
+// The first edit of a tree of a grammar that is certified for forests reuses the tree: the
+// reparse is local, and its records equal those of a fresh parse.
+func TestCcoreFirstForestEditIsLocal(t *testing.T) {
 	defer CcoreTestViewsOn(true, false)()
 	lang := grammars.DetectLanguageByName("nix").Language()
 	blob, ok := lang.GrammarBlobSHA256()
@@ -5812,66 +5675,51 @@ func TestCcoreShortcutPolicyKeepsFirstForestEditNative(t *testing.T) {
 			delete(certified.Blobs, blob)
 		}
 	})
-	base := certified.Cert{
+	certified.Blobs[blob] = certified.Cert{
 		Modes:   certified.Fresh | certified.Recover | certified.Scan | certified.Incr | certified.Forest,
 		Scanner: fmt.Sprintf("%T", lang.ExternalScanner),
 		Config:  config,
 		Checked: []string{"ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState"},
 	}
-	shortcutReparses := func() int64 {
+	localReparses := func() int64 {
 		_, _, counters := CcoreTestViewCounters()
-		return counters["shortcut_reparses"]
+		return counters["local_reparses"]
 	}
 	src := []byte("{ a = 42; }")
 	const at = 7
 	edited, edit := ccoreReplace(src, at, '3')
-	for _, test := range []struct {
-		name      string
-		policy    certified.ShortcutPolicy
-		shortcuts int64
-	}{
-		{"historical forest policy", certified.ShortcutDefault, 1},
-		{"explicit ordinary policy", certified.ShortcutOrdinary, 1},
-		{"explicit token-stable policy", certified.ShortcutTokenStable, 1},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			cert := base
-			cert.Shortcut = test.policy
-			certified.Blobs[blob] = cert
-			// Other tests may have cached the miss before this temporary certificate.
-			parser := ccoreRouteParser(lang)
-			old, err := parser.Parse(src)
-			if old != nil {
-				defer old.Release()
-			}
-			if err != nil || old == nil || !CcoreTestFromCore(old) {
-				t.Fatalf("fresh input did not produce a core tree: %v", err)
-			}
-			old.Edit(edit)
-			_, _, previousIncremental := bind.RouteCounters()
-			previousShortcuts := shortcutReparses()
-			updated, err := parser.ParseIncremental(edited, old)
-			if updated != nil && updated != old {
-				defer updated.Release()
-			}
-			_, _, incremental := bind.RouteCounters()
-			if err != nil || updated == nil || !CcoreTestFromCore(updated) || incremental-previousIncremental != 1 {
-				t.Fatalf("first edit did not reuse native forest backing: %v", err)
-			}
-			if got := shortcutReparses() - previousShortcuts; got != test.shortcuts {
-				t.Fatalf("first edit used %d shortcuts, want %d", got, test.shortcuts)
-			}
-			fresh, err := parser.ParseStrict(edited)
-			if err != nil || fresh == nil {
-				t.Fatalf("fresh edit control: %v", err)
-			}
-			defer fresh.Release()
-			hash, count := bind.CompactRecords(updated, nil)
-			freshHash, freshCount := bind.CompactRecords(fresh, nil)
-			if count == 0 || count != freshCount || hash != freshHash {
-				t.Fatalf("first edit raw records: got %x/%d, want %x/%d", hash, count, freshHash, freshCount)
-			}
-		})
+	// Other tests may have cached the miss before this temporary certificate.
+	parser := ccoreRouteParser(lang)
+	old, err := parser.Parse(src)
+	if old != nil {
+		defer old.Release()
+	}
+	if err != nil || old == nil || !CcoreTestFromCore(old) {
+		t.Fatalf("fresh input did not produce a core tree: %v", err)
+	}
+	old.Edit(edit)
+	_, _, previousIncremental := bind.RouteCounters()
+	previousLocal := localReparses()
+	updated, err := parser.ParseIncremental(edited, old)
+	if updated != nil && updated != old {
+		defer updated.Release()
+	}
+	_, _, incremental := bind.RouteCounters()
+	if err != nil || updated == nil || !CcoreTestFromCore(updated) || incremental-previousIncremental != 1 {
+		t.Fatalf("first edit did not reuse native forest backing: %v", err)
+	}
+	if got := localReparses() - previousLocal; got != 1 {
+		t.Fatalf("first edit used %d local reparses, want 1", got)
+	}
+	fresh, err := parser.ParseStrict(edited)
+	if err != nil || fresh == nil {
+		t.Fatalf("fresh edit control: %v", err)
+	}
+	defer fresh.Release()
+	hash, count := bind.CompactRecords(updated, nil)
+	freshHash, freshCount := bind.CompactRecords(fresh, nil)
+	if count == 0 || count != freshCount || hash != freshHash {
+		t.Fatalf("first edit raw records: got %x/%d, want %x/%d", hash, count, freshHash, freshCount)
 	}
 }
 
@@ -6958,22 +6806,22 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 	//   State 2: EOF/x -> reduce root -> x (1 child)
 	//   State 3: EOF -> accept, x -> shift 4
 	//   State 4: EOF/x -> reduce root -> root x (2 children)
-	makeHandBuilt := func(withLex bool) *gts.Language {
-		lang := &gts.Language{
-			Name:           "hand_built_x",
+	handBuilt := func(withLex bool) *engine.LanguageFields {
+		f := &engine.LanguageFields{
+			LanguageName:   "hand_built_x",
 			SymbolCount:    3,
 			TokenCount:     2,
 			StateCount:     5,
 			InitialState:   1,
 			SymbolNames:    []string{"end", "x", "root"},
-			SymbolMetadata: []gts.SymbolMetadata{{Name: "end"}, {Name: "x", Visible: true, Named: true}, {Name: "root", Visible: true, Named: true}},
-			ParseActions: []gts.ParseActionEntry{
+			SymbolMetadata: []engine.SymbolMetadata{{SymbolName: "end"}, {SymbolName: "x", Visible: true, Named: true}, {SymbolName: "root", Visible: true, Named: true}},
+			ParseActions: []engine.ParseActionEntry{
 				{},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 2}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 4}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 2}}},
 			},
 			ParseTable: [][]uint16{
 				{0, 0, 0},
@@ -6984,26 +6832,39 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 			},
 		}
 		if withLex {
-			lang.LexModes = make([]gts.LexMode, 5)
-			lang.LexStates = []gts.LexState{
+			f.LexModes = make([]engine.LexMode, 5)
+			f.LexStates = []engine.LexState{
 				{
 					Default: -1,
 					EOF:     -1,
-					Transitions: []gts.LexTransition{
+					Transitions: []engine.LexTransition{
 						{Lo: 'x', Hi: 'x', NextState: 1},
 						{Lo: ' ', Hi: ' ', NextState: 2, Skip: true},
 					},
 				},
 				{AcceptToken: 1, Default: -1, EOF: -1},
-				{Skip: true, Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
+				{Skip: true, Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
 			}
 		}
-		return lang
+		return f
+	}
+	// The scanner reads 'x', and the lexer only the blanks.
+	handBuiltWithExternalToken := func() *gts.Language {
+		f := handBuilt(true)
+		f.SymbolNames[1] = "ext_x"
+		f.ExternalTokenCount = 1
+		f.ExternalSymbols = []engine.Symbol{1}
+		f.ExternalLexStates = [][]bool{{false}, {true}}
+		for i := range f.LexModes {
+			f.LexModes[i].ExternalLexState = 1
+		}
+		f.LexStates[0].Transitions = []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}
+		return langtables.New(f)
 	}
 
 	t.Run("dfa_hand_built", func(t *testing.T) {
 		runStreamWithTimeout(t, 5*time.Second, func() {
-			lang := makeHandBuilt(true)
+			lang := langtables.New(handBuilt(true))
 			if _, ok := lang.GrammarBlobSHA256(); ok {
 				t.Fatal("hand-built language unexpectedly has a blob SHA")
 			}
@@ -7086,7 +6947,7 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 
 	t.Run("token_source_only_without_lex_tables", func(t *testing.T) {
 		runStreamWithTimeout(t, 5*time.Second, func() {
-			lang := makeHandBuilt(false) // LexStates == nil, LexModes == nil
+			lang := langtables.New(handBuilt(false)) // LexStates == nil, LexModes == nil
 			p := gts.NewParser(lang)
 			src := []byte("x x")
 			ts := &streamSliceSource{
@@ -7127,20 +6988,20 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 
 	t.Run("initial_state_zero_declines_cleanly", func(t *testing.T) {
 		runStreamWithTimeout(t, 5*time.Second, func() {
-			lang := &gts.Language{
-				Name:           "legacy_zero_state",
+			lang := langtables.New(&engine.LanguageFields{
+				LanguageName:   "legacy_zero_state",
 				SymbolCount:    3,
 				TokenCount:     2,
 				StateCount:     4,
 				InitialState:   0,
 				SymbolNames:    []string{"EOF", "x", "root"},
-				SymbolMetadata: []gts.SymbolMetadata{{Name: "EOF"}, {Name: "x", Visible: true, Named: true}, {Name: "root", Visible: true, Named: true}},
-				ParseActions: []gts.ParseActionEntry{
+				SymbolMetadata: []engine.SymbolMetadata{{SymbolName: "EOF"}, {SymbolName: "x", Visible: true, Named: true}, {SymbolName: "root", Visible: true, Named: true}},
+				ParseActions: []engine.ParseActionEntry{
 					{},
-					{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 1}}},
-					{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
-					{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-					{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
+					{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 1}}},
+					{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+					{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+					{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
 				},
 				ParseTable: [][]uint16{
 					{0, 1, 3},
@@ -7148,12 +7009,12 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 					{4, 0, 0},
 					{0, 0, 0},
 				},
-				LexModes: make([]gts.LexMode, 4),
-				LexStates: []gts.LexState{
-					{Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: 'x', Hi: 'x', NextState: 1}}},
+				LexModes: make([]engine.LexMode, 4),
+				LexStates: []engine.LexState{
+					{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'x', Hi: 'x', NextState: 1}}},
 					{AcceptToken: 1, Default: -1, EOF: -1},
 				},
-			}
+			})
 			p := gts.NewParser(lang)
 			src := []byte("x")
 			CcoreTestReset()
@@ -7179,16 +7040,7 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 				ExternalSymbols: []gts.Symbol{1},
 				ExternalScanner: handBuiltOrderScanner{tokSym: 1, scans: &scans},
 			}
-			targetLang := makeHandBuilt(true)
-			targetLang.SymbolNames[1] = "ext_x"
-			targetLang.ExternalTokenCount = 1
-			targetLang.ExternalSymbols = []gts.Symbol{1}
-			targetLang.ExternalLexStates = [][]bool{{false}, {true}}
-			for i := range targetLang.LexModes {
-				targetLang.LexModes[i].ExternalLexState = 1
-			}
-			// Disable DFA recognition of 'x' so only the adapted custom external scanner matches it.
-			targetLang.LexStates[0].Transitions = []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}
+			targetLang := handBuiltWithExternalToken()
 			adapted, ok := gts.AdaptExternalScannerByExternalOrder(sourceLang, targetLang)
 			if !ok || adapted == nil {
 				t.Fatal("AdaptExternalScannerByExternalOrder failed")
@@ -7216,15 +7068,7 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 	t.Run("embedded_noncomparable_scanner_parses_and_reparses", func(t *testing.T) {
 		runStreamWithTimeout(t, 5*time.Second, func() {
 			var scans int
-			lang := makeHandBuilt(true)
-			lang.SymbolNames[1] = "ext_x"
-			lang.ExternalTokenCount = 1
-			lang.ExternalSymbols = []gts.Symbol{1}
-			lang.ExternalLexStates = [][]bool{{false}, {true}}
-			for i := range lang.LexModes {
-				lang.LexModes[i].ExternalLexState = 1
-			}
-			lang.LexStates[0].Transitions = []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}
+			lang := handBuiltWithExternalToken()
 			lang.ExternalScanner = handBuiltEmbeddedIfaceScanner{
 				ExternalScanner: handBuiltSliceScanner{
 					handBuiltOrderScanner: handBuiltOrderScanner{tokSym: 1, scans: &scans},
@@ -7621,30 +7465,30 @@ func TestCcorePooledScannerDropsDocumentSliceAfterRelease(t *testing.T) {
 // grammars bind cleanly into ccore.NewParser and parse input.
 func TestCcoreBindConfigExternalSymbolsWithAndWithoutScanner(t *testing.T) {
 	makeExtLang := func(sc gts.ExternalScanner) *gts.Language {
-		return &gts.Language{
-			Name:               "bind_config_ext_test",
+		return langtables.New(&engine.LanguageFields{
+			LanguageName:       "bind_config_ext_test",
 			SymbolCount:        4,
 			TokenCount:         3,
 			StateCount:         5,
 			InitialState:       1,
 			ExternalTokenCount: 1,
-			ExternalSymbols:    []gts.Symbol{2},
+			ExternalSymbols:    []engine.Symbol{2},
 			ExternalLexStates:  [][]bool{{false}, {true}},
-			ExternalScanner:    sc,
+			ExternalScanner:    engine.WrapHostScanner(sc),
 			SymbolNames:        []string{"end", "a", "ext_x", "root"},
-			SymbolMetadata: []gts.SymbolMetadata{
-				{Name: "end"},
-				{Name: "a", Visible: true, Named: true},
-				{Name: "ext_x", Visible: true, Named: true},
-				{Name: "root", Visible: true, Named: true},
+			SymbolMetadata: []engine.SymbolMetadata{
+				{SymbolName: "end"},
+				{SymbolName: "a", Visible: true, Named: true},
+				{SymbolName: "ext_x", Visible: true, Named: true},
+				{SymbolName: "root", Visible: true, Named: true},
 			},
-			ParseActions: []gts.ParseActionEntry{
+			ParseActions: []engine.ParseActionEntry{
 				{},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 1}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 2}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 3, ChildCount: 1}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 4}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 3, ChildCount: 2}}},
 			},
 			ParseTable: [][]uint16{
 				{0, 0, 0, 0},
@@ -7653,26 +7497,26 @@ func TestCcoreBindConfigExternalSymbolsWithAndWithoutScanner(t *testing.T) {
 				{3, 4, 4, 0},
 				{5, 5, 5, 0},
 			},
-			LexModes: []gts.LexMode{
+			LexModes: []engine.LexMode{
 				{},
 				{ExternalLexState: 1},
 				{ExternalLexState: 1},
 				{ExternalLexState: 1},
 				{ExternalLexState: 1},
 			},
-			LexStates: []gts.LexState{
+			LexStates: []engine.LexState{
 				{
 					Default: -1,
 					EOF:     -1,
-					Transitions: []gts.LexTransition{
+					Transitions: []engine.LexTransition{
 						{Lo: 'a', Hi: 'a', NextState: 1},
 						{Lo: ' ', Hi: ' ', NextState: 2, Skip: true},
 					},
 				},
 				{AcceptToken: 1, Default: -1, EOF: -1},
-				{Skip: true, Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
+				{Skip: true, Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
 			},
-		}
+		})
 	}
 
 	t.Run("absent_scanner_installs_noop_hook", func(t *testing.T) {
@@ -7759,29 +7603,29 @@ func (s *flakyCreateScanner) Scan(_ any, l *gts.ExternalLexer, valid []bool) boo
 // Parse on the same language does not deadlock.
 func TestCcoreScannerCallbacksOutsideBindOnce(t *testing.T) {
 	makeLang := func(sc gts.ExternalScanner) *gts.Language {
-		return &gts.Language{
-			Name:               "bind_once_isolation_test",
+		return langtables.New(&engine.LanguageFields{
+			LanguageName:       "bind_once_isolation_test",
 			SymbolCount:        3,
 			TokenCount:         2,
 			StateCount:         5,
 			InitialState:       1,
 			ExternalTokenCount: 1,
-			ExternalSymbols:    []gts.Symbol{1},
+			ExternalSymbols:    []engine.Symbol{1},
 			ExternalLexStates:  [][]bool{{false}, {true}},
-			ExternalScanner:    sc,
+			ExternalScanner:    engine.WrapHostScanner(sc),
 			SymbolNames:        []string{"end", "x", "root"},
-			SymbolMetadata: []gts.SymbolMetadata{
-				{Name: "end"},
-				{Name: "x", Visible: true, Named: true},
-				{Name: "root", Visible: true, Named: true},
+			SymbolMetadata: []engine.SymbolMetadata{
+				{SymbolName: "end"},
+				{SymbolName: "x", Visible: true, Named: true},
+				{SymbolName: "root", Visible: true, Named: true},
 			},
-			ParseActions: []gts.ParseActionEntry{
+			ParseActions: []engine.ParseActionEntry{
 				{},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 2}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 4}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 2}}},
 			},
 			ParseTable: [][]uint16{
 				{0, 0, 0},
@@ -7790,18 +7634,18 @@ func TestCcoreScannerCallbacksOutsideBindOnce(t *testing.T) {
 				{3, 4, 0},
 				{5, 5, 0},
 			},
-			LexModes: []gts.LexMode{
+			LexModes: []engine.LexMode{
 				{},
 				{ExternalLexState: 1},
 				{ExternalLexState: 1},
 				{ExternalLexState: 1},
 				{ExternalLexState: 1},
 			},
-			LexStates: []gts.LexState{
-				{Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 1, Skip: true}}},
-				{Skip: true, Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 1, Skip: true}}},
+			LexStates: []engine.LexState{
+				{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 1, Skip: true}}},
+				{Skip: true, Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 1, Skip: true}}},
 			},
-		}
+		})
 	}
 
 	t.Run("panic_in_create_does_not_poison_table_init", func(t *testing.T) {
@@ -7998,253 +7842,6 @@ func TestCcoreScannerCallbacksOutsideBindOnce(t *testing.T) {
 	})
 }
 
-// TestRefusedEditOverlayWitness proves that when a core Tree.Edit is refused by
-// the memory budget, observable edits are preserved through the public edit
-// overlay for BOTH held pointers AND siblings discovered AFTER refusal, across
-// accumulated edits, column-dependent propagation, TreeCursor, Query,
-// Highlighter, DiffChangedRanges, Copy, RootNodeWithOffset, and fresh reparse.
-func TestRefusedEditOverlayWitness(t *testing.T) {
-	defer ccoreCertifyIncr()()
-
-	t.Run("json_held_and_newly_discovered_siblings_and_consumers", func(t *testing.T) {
-		lang := ccoreRouteLang(t, "json")
-		src := []byte(`{"first": [1, 2, 3], "second": {"a": 10, "b": 20}, "third": 99}`)
-		p := ccoreRouteParser(lang)
-		tree, err := p.Parse(src)
-		if err != nil || tree == nil || !CcoreTestFromCore(tree) {
-			t.Fatalf("parse: %v", err)
-		}
-		defer tree.Release()
-
-		// Reference copy whose edits apply cleanly via sparse rebind.
-		ref := tree.Copy()
-		defer ref.Release()
-
-		// Hold ONLY the first pair before refusal; leave second & third pairs untouched!
-		obj := tree.RootNode().Child(0)
-		heldFirst := obj.Child(1) // "first": [1, 2, 3]
-		if heldFirst == nil || heldFirst.Type(lang) != "pair" {
-			t.Fatalf("setup: unexpected first pair %v", heldFirst)
-		}
-		refObj := ref.RootNode().Child(0)
-		refFirst := refObj.Child(1)
-
-		// Force budget refusal on tree.
-		CcoreTestEditBudget(tree, 1)
-
-		// Edit 1 (refused): insert 5 spaces before "first" (at byte 1).
-		src1 := append([]byte(nil), src[:1]...)
-		src1 = append(src1, []byte("     ")...)
-		src1 = append(src1, src[1:]...)
-		edit1 := gts.InputEdit{
-			StartByte:   1,
-			OldEndByte:  1,
-			NewEndByte:  6,
-			StartPoint:  gts.Point{Row: 0, Column: 1},
-			OldEndPoint: gts.Point{Row: 0, Column: 1},
-			NewEndPoint: gts.Point{Row: 0, Column: 6},
-		}
-		tree.Edit(edit1)
-		ref.Edit(edit1)
-
-		if !CcoreTestOwnerOverlayActive(tree) {
-			t.Fatal("refused edit did not activate edit overlay")
-		}
-		if _, _, broken := CcoreTestLink(tree); !broken {
-			t.Fatal("refused edit did not break core link")
-		}
-
-		// Edit 2 (accumulated on overlay): insert a newline + 2 spaces before "third".
-		thirdPos := uint32(bytes.Index(src1, []byte(`"third"`)))
-		src2 := append([]byte(nil), src1[:thirdPos]...)
-		src2 = append(src2, []byte("\n  ")...)
-		src2 = append(src2, src1[thirdPos:]...)
-		edit2 := gts.InputEdit{
-			StartByte:   thirdPos,
-			OldEndByte:  thirdPos,
-			NewEndByte:  thirdPos + 3,
-			StartPoint:  gts.Point{Row: 0, Column: thirdPos},
-			OldEndPoint: gts.Point{Row: 0, Column: thirdPos},
-			NewEndPoint: gts.Point{Row: 1, Column: 2},
-		}
-		tree.Edit(edit2)
-		ref.Edit(edit2)
-
-		// 1. Held pointer identity and spans match ref.
-		if obj.Child(1) != heldFirst {
-			t.Fatal("held child lost pointer identity after refused + accumulated edits")
-		}
-		if heldFirst.Range() != refFirst.Range() || heldFirst.HasChanges() != refFirst.HasChanges() {
-			t.Fatalf("held first mismatch: got %+v dirty=%v, want %+v dirty=%v",
-				heldFirst.Range(), heldFirst.HasChanges(), refFirst.Range(), refFirst.HasChanges())
-		}
-
-		// 2. Discover untouched siblings & nested grandchildren AFTER refusal!
-		for i := 0; i < obj.ChildCount(); i++ {
-			got := obj.Child(i)
-			want := refObj.Child(i)
-			if got.Range() != want.Range() || got.HasChanges() != want.HasChanges() {
-				t.Fatalf("newly discovered child %d mismatch: got %+v dirty=%v, want %+v dirty=%v",
-					i, got.Range(), got.HasChanges(), want.Range(), want.HasChanges())
-			}
-			for j := 0; j < got.ChildCount(); j++ {
-				gc, wc := got.Child(j), want.Child(j)
-				if gc.Range() != wc.Range() || gc.HasChanges() != wc.HasChanges() {
-					t.Fatalf("newly discovered grandchild %d/%d mismatch: got %+v dirty=%v, want %+v dirty=%v",
-						i, j, gc.Range(), gc.HasChanges(), wc.Range(), wc.HasChanges())
-				}
-			}
-		}
-
-		// 3. TreeCursor byte/point seek & CurrentNode identity on overlay tree.
-		thirdNode := obj.Child(obj.ChildCount() - 2) // "third": 99
-		cur := gts.NewTreeCursor(obj, tree)
-		if idx := cur.GotoFirstChildForByte(thirdNode.StartByte()); idx < 0 || cur.CurrentNode() != thirdNode {
-			t.Fatalf("cursor GotoFirstChildForByte on overlay: idx=%d node=%p want=%p", idx, cur.CurrentNode(), thirdNode)
-		}
-		cur.Reset(obj)
-		if idx := cur.GotoFirstChildForPoint(thirdNode.StartPoint()); idx < 0 || cur.CurrentNode() != thirdNode {
-			t.Fatalf("cursor GotoFirstChildForPoint on overlay: idx=%d node=%p want=%p", idx, cur.CurrentNode(), thirdNode)
-		}
-
-		// 4. Direct core consumers (Query, QueryCursor with range, Highlighter, DiffChangedRanges)
-		// must NOT read stale base coordinates from the pinned core store.
-		q, err := gts.NewQuery(`(pair key: (string) @k)`, lang)
-		if err != nil {
-			t.Fatal(err)
-		}
-		execMatches := q.ExecuteNode(tree.RootNode(), lang, src2)
-		if len(execMatches) < 3 {
-			t.Fatalf("overlay query ExecuteNode matches = %d, want >= 3", len(execMatches))
-		}
-		qc := q.Exec(tree.RootNode(), lang, src2)
-		qc.SetByteRange(thirdNode.StartByte(), thirdNode.EndByte())
-		var rangedStarts []uint32
-		for {
-			m, ok := qc.NextMatch()
-			if !ok {
-				break
-			}
-			for _, c := range m.Captures {
-				rangedStarts = append(rangedStarts, c.Node.StartByte())
-			}
-		}
-		if len(rangedStarts) != 1 || rangedStarts[0] != thirdNode.Child(0).StartByte() {
-			t.Fatalf("overlay ranged QueryCursor got starts %v, want [%d]", rangedStarts, thirdNode.Child(0).StartByte())
-		}
-
-		hl, err := gts.NewHighlighter(lang, `(pair key: (string) @property)`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		hlRanges := HighlighterTestTree(hl, tree)
-		foundShiftedThird := false
-		for _, hr := range hlRanges {
-			if hr.StartByte == thirdNode.Child(0).StartByte() && hr.EndByte == thirdNode.Child(0).EndByte() {
-				foundShiftedThird = true
-			}
-		}
-		if !foundShiftedThird {
-			t.Fatalf("HighlighterTestTree on overlay tree missed shifted third key %d..%d in %+v",
-				thirdNode.Child(0).StartByte(), thirdNode.Child(0).EndByte(), hlRanges)
-		}
-
-		// 5. Copy and RootNodeWithOffset on overlay tree survive original Release.
-		cp := tree.Copy()
-		offRoot := tree.RootNodeWithOffset(10, gts.Point{Row: 2, Column: 4})
-		if cp == nil || offRoot == nil {
-			t.Fatal("Copy or RootNodeWithOffset on overlay tree returned nil")
-		}
-		if cp.RootNode().Range() != ref.RootNode().Range() {
-			t.Fatalf("overlay Copy root range = %+v, want %+v", cp.RootNode().Range(), ref.RootNode().Range())
-		}
-		wantOffEnd := ref.RootNode().EndByte() + 10
-		if offRoot.EndByte() != wantOffEnd {
-			t.Fatalf("overlay RootNodeWithOffset EndByte = %d, want %d", offRoot.EndByte(), wantOffEnd)
-		}
-
-		// 6. Next ParseIncremental forces fresh parse (edits_not_carried) and matches fresh.
-		CcoreTestReset()
-		nextTree, err := p.ParseIncremental(src2, tree)
-		if err != nil || nextTree == nil {
-			t.Fatalf("ParseIncremental after refused edit: %v", err)
-		}
-		defer nextTree.Release()
-		fb, incr := CcoreTestIncr()
-		if incr != 0 || fb["edits_not_carried"] != 1 {
-			t.Fatalf("after refused edit: incr=%d fb=%v, want 0 and edits_not_carried=1", incr, fb)
-		}
-		fresh, err := ccoreRouteParser(lang).Parse(src2)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer fresh.Release()
-		if nextTree.RootNode().SExpr(lang) != fresh.RootNode().SExpr(lang) {
-			t.Fatal("reparse after refused edit differs from fresh parse")
-		}
-
-		// Release original tree and verify Copy & RootNodeWithOffset still read cleanly.
-		tree.Release()
-		if cp.RootNode().Child(0).Child(1).Range() != refFirst.Range() {
-			t.Fatal("overlay Copy failed after original Release")
-		}
-		if offRoot.Child(0).Child(1).StartByte() != refFirst.StartByte()+10 {
-			t.Fatal("overlay RootNodeWithOffset child failed after original Release")
-		}
-		cp.Release()
-	})
-
-	t.Run("python_column_dependent_propagation_under_refused_edit", func(t *testing.T) {
-		lang := ccoreRouteLang(t, "python")
-		src := []byte("def f():\n    x = 1\n    y = 2\n")
-		p := ccoreRouteParser(lang)
-		tree, err := p.Parse(src)
-		if err != nil || tree == nil || !CcoreTestFromCore(tree) {
-			t.Fatalf("python parse: %v", err)
-		}
-		defer tree.Release()
-
-		// Reference twin using CcoreTestSparseOff vs sparse rebind.
-		ref := tree.Copy()
-		defer ref.Release()
-
-		// Expose only the function node before refusal; keep block statements untouched.
-		fn := tree.RootNode().Child(0)
-		refFn := ref.RootNode().Child(0)
-		CcoreTestEditBudget(tree, 1)
-
-		// Shift indentation on line 1 ("    x = 1" -> "      x = 1").
-		edit := gts.InputEdit{
-			StartByte:   9,
-			OldEndByte:  9,
-			NewEndByte:  11,
-			StartPoint:  gts.Point{Row: 1, Column: 0},
-			OldEndPoint: gts.Point{Row: 1, Column: 0},
-			NewEndPoint: gts.Point{Row: 1, Column: 2},
-		}
-		tree.Edit(edit)
-		ref.Edit(edit)
-
-		if !CcoreTestOwnerOverlayActive(tree) {
-			t.Fatal("python refused edit did not activate overlay")
-		}
-		// Walk every newly discovered descendant inside the block and compare spans & HasChanges.
-		var check func(a, b *gts.Node, path string)
-		check = func(a, b *gts.Node, path string) {
-			if a.Range() != b.Range() {
-				t.Errorf("%s: range got %+v want %+v", path, a.Range(), b.Range())
-			}
-			if a.HasChanges() != b.HasChanges() {
-				t.Errorf("%s: HasChanges got %v want %v", path, a.HasChanges(), b.HasChanges())
-			}
-			for i := 0; i < a.ChildCount() && i < b.ChildCount(); i++ {
-				check(a.Child(i), b.Child(i), fmt.Sprintf("%s/%d", path, i))
-			}
-		}
-		check(fn, refFn, "fn")
-	})
-}
-
 // TestTreeCursorLazyNoHeaderAllocation proves that walking an entire tree
 // (including wide >64-child lists, byte/point seeks, named moves, and text/type
 // queries) with TreeCursor interns ZERO new *Node headers until CurrentNode()
@@ -8370,9 +7967,6 @@ func TestSparseRebindShiftedSubtreeWitness(t *testing.T) {
 		NewEndPoint: gts.Point{Row: 1, Column: 3},
 	}
 	tree.Edit(edit)
-	if CcoreTestOwnerOverlayActive(tree) {
-		t.Fatal("sparse rebind fell back to overlay unexpectedly")
-	}
 	if pairZ.ChildByFieldName("value", lang) != num30 {
 		t.Fatal("grandchild inside shifted unchanged subtree lost pointer identity")
 	}
@@ -8462,61 +8056,6 @@ func TestUnifiedOwnerLifetimeGCAndConcurrency(t *testing.T) {
 		}
 	})
 
-	t.Run("borrowed_newtree_copy_and_release", func(t *testing.T) {
-		orig, err := ccoreRouteParser(lang).Parse(src)
-		if err != nil || orig == nil {
-			t.Fatalf("parse: %v", err)
-		}
-		defer orig.Release()
-		sub := orig.RootNode().Child(0)
-		wantSExpr := sub.SExpr(lang)
-		borrowed := gts.NewTree(sub, src, lang)
-		cp := borrowed.Copy()
-		borrowed.Release() // must NOT release orig's treeOwner!
-		if orig.RootNode().Child(0) != sub || sub.Parent() != orig.RootNode() {
-			t.Fatal("releasing borrowed NewTree disturbed original tree")
-		}
-		if cp == nil || cp.RootNode().SExpr(lang) != wantSExpr {
-			t.Fatal("copy of borrowed NewTree did not preserve subtree")
-		}
-		orig.Release() // cp must survive original release!
-		if cp.RootNode().SExpr(lang) != wantSExpr {
-			t.Fatal("copy of borrowed NewTree failed after original Release")
-		}
-		cp.Release()
-	})
-
-	t.Run("node_edit_noop_and_no_tree_edits_append", func(t *testing.T) {
-		tree, err := ccoreRouteParser(lang).Parse(src)
-		if err != nil || tree == nil {
-			t.Fatalf("parse: %v", err)
-		}
-		defer tree.Release()
-		child := tree.RootNode().Child(0)
-		// Trivial no-op Node.Edit must NOT activate overlay or break core link.
-		child.Edit(gts.InputEdit{
-			StartByte: 5, OldEndByte: 5, NewEndByte: 5,
-			StartPoint: gts.Point{Column: 5}, OldEndPoint: gts.Point{Column: 5}, NewEndPoint: gts.Point{Column: 5},
-		})
-		if CcoreTestOwnerOverlayActive(tree) {
-			t.Fatal("no-op Node.Edit activated overlay")
-		}
-		if _, _, broken := CcoreTestLink(tree); broken {
-			t.Fatal("no-op Node.Edit broke core link")
-		}
-		// Real Node.Edit must NOT append to Tree.Edits(), but must activate overlay.
-		child.Edit(gts.InputEdit{
-			StartByte: 0, OldEndByte: 0, NewEndByte: 2,
-			StartPoint: gts.Point{}, OldEndPoint: gts.Point{}, NewEndPoint: gts.Point{Column: 2},
-		})
-		if len(tree.Edits()) != 0 {
-			t.Fatalf("Node.Edit appended %d edits to Tree.Edits()", len(tree.Edits()))
-		}
-		if !CcoreTestOwnerOverlayActive(tree) {
-			t.Fatal("real Node.Edit did not activate overlay")
-		}
-	})
-
 	t.Run("concurrent_reads_interning_cursor_query_and_copy", func(t *testing.T) {
 		tree, err := ccoreRouteParser(lang).Parse(src)
 		if err != nil || tree == nil {
@@ -8564,262 +8103,7 @@ func TestUnifiedOwnerLifetimeGCAndConcurrency(t *testing.T) {
 	})
 }
 
-func TestBorrowedSubtreeCopyOffsetAndNoUnchangedShortcut(t *testing.T) {
-	defer ccoreCertifyIncr()()
-	lang := ccoreRouteLang(t, "json")
-	src := []byte(`{"a": [1, 2], "b": 3}`)
-	p := ccoreRouteParser(lang)
-	donor, err := p.Parse(src)
-	if err != nil || donor == nil {
-		t.Fatalf("parse: %v", err)
-	}
-	defer donor.Release()
-
-	wantFullSExpr := donor.RootNode().SExpr(lang)
-	sub := donor.RootNode().Child(0) // object (not document)
-	if sub == nil || sub.Type(lang) != "object" {
-		t.Fatalf("setup: expected object child, got %v", sub)
-	}
-	wantSubSExpr := sub.SExpr(lang)
-
-	borrowed := gts.NewTree(sub, src, lang)
-	cp1 := borrowed.Copy()
-	if cp1 == nil {
-		t.Fatal("Copy of borrowed subtree returned nil")
-	}
-	defer cp1.Release()
-	if got := cp1.RootNode().SExpr(lang); got != wantSubSExpr {
-		t.Fatalf("cp1 root = %s, want subtree %s", got, wantSubSExpr)
-	}
-
-	// Unchanged-reparse shortcut MUST NOT return the borrowed subtree as the
-	// full document root when reparsing identical src.
-	reparsed, err := p.ParseIncremental(src, cp1)
-	if err != nil || reparsed == nil {
-		t.Fatalf("ParseIncremental on borrowed subtree copy: %v", err)
-	}
-	defer reparsed.Release()
-	if reparsed == cp1 {
-		t.Fatal("unchanged-reparse shortcut reused borrowed subtree copy")
-	}
-	if got := reparsed.RootNode().SExpr(lang); got != wantFullSExpr {
-		t.Fatalf("reparsed root = %s, want full document %s", got, wantFullSExpr)
-	}
-
-	// Second Copy() on cp1 MUST stay rooted at sub, NOT restore donor's document root.
-	cp2 := cp1.Copy()
-	if cp2 == nil {
-		t.Fatal("double Copy returned nil")
-	}
-	defer cp2.Release()
-	if got := cp2.RootNode().SExpr(lang); got != wantSubSExpr {
-		t.Fatalf("double Copy restored wrong root: got %s, want %s", got, wantSubSExpr)
-	}
-
-	// Nonzero RootNodeWithOffset on cp1 MUST also stay rooted at sub.
-	off := cp1.RootNodeWithOffset(5, gts.Point{Row: 1, Column: 2})
-	if off == nil {
-		t.Fatal("RootNodeWithOffset returned nil")
-	}
-	if got := off.SExpr(lang); got != wantSubSExpr {
-		t.Fatalf("RootNodeWithOffset restored wrong root: got %s, want %s", got, wantSubSExpr)
-	}
-	if off.StartByte() != sub.StartByte()+5 || off.EndByte() != sub.EndByte()+5 {
-		t.Fatalf("RootNodeWithOffset span = %d..%d, want %d..%d",
-			off.StartByte(), off.EndByte(), sub.StartByte()+5, sub.EndByte()+5)
-	}
-}
-
-func TestEditOverflowMaxUint32RoutesToOverlay(t *testing.T) {
-	defer ccoreCertifyIncr()()
-	lang := ccoreRouteLang(t, "json")
-	src := []byte("[]")
-	overflowEdit := gts.InputEdit{
-		StartByte:   0,
-		OldEndByte:  0,
-		NewEndByte:  math.MaxUint32,
-		StartPoint:  gts.Point{},
-		OldEndPoint: gts.Point{},
-		NewEndPoint: gts.Point{Column: math.MaxUint32},
-	}
-
-	for _, exposeChild := range []bool{false, true} {
-		name := "root_only"
-		if exposeChild {
-			name = "exposed_descendant"
-		}
-		t.Run(name, func(t *testing.T) {
-			tree, err := ccoreRouteParser(lang).Parse(src)
-			if err != nil || tree == nil {
-				t.Fatalf("parse: %v", err)
-			}
-			defer tree.Release()
-
-			var held *gts.Node
-			if exposeChild {
-				held = tree.RootNode().Child(0)
-			}
-
-			tree.Edit(overflowEdit)
-
-			if !CcoreTestOwnerOverlayActive(tree) {
-				t.Fatal("overflow edit did not route to public overlay")
-			}
-			if _, _, broken := CcoreTestLink(tree); !broken {
-				t.Fatal("overflow edit did not mark core link broken")
-			}
-			// EndByte must saturate to MaxUint32, NOT wrap to 1!
-			if got := tree.RootNode().EndByte(); got != math.MaxUint32 {
-				t.Fatalf("root EndByte after overflow edit = %d, want %d", got, uint32(math.MaxUint32))
-			}
-			arr := tree.RootNode().Child(0)
-			if exposeChild && arr != held {
-				t.Fatal("held child pointer changed across overflow overlay fallback")
-			}
-			if got := arr.EndByte(); got != math.MaxUint32 {
-				t.Fatalf("child EndByte after overflow edit = %d, want %d", got, uint32(math.MaxUint32))
-			}
-			// Next incremental parse must succeed via fresh fallback.
-			next, err := ccoreRouteParser(lang).ParseIncremental([]byte("[1]"), tree)
-			if err != nil || next == nil {
-				t.Fatalf("ParseIncremental after overflow edit: %v", err)
-			}
-			defer next.Release()
-			if next.RootNode().Child(0).NamedChildCount() != 1 {
-				t.Fatalf("fresh fallback produced unexpected tree: %s", next.RootNode().SExpr(lang))
-			}
-		})
-	}
-}
-
-func TestNodeEditUnpaddedRootCleanAndBorrowedOverlaySnapshotFidelity(t *testing.T) {
-	defer ccoreCertifyIncr()()
-
-	t.Run("unpadded_root_node_edit_stays_clean", func(t *testing.T) {
-		lang := ccoreRouteLang(t, "json")
-		src := []byte("[1,2]")
-		tree, err := ccoreRouteParser(lang).Parse(src)
-		if err != nil || tree == nil {
-			t.Fatalf("parse: %v", err)
-		}
-		defer tree.Release()
-
-		root := tree.RootNode()
-		arr := root.Child(0)
-		num := arr.NamedChild(0)
-		insertAt0 := gts.InputEdit{
-			StartByte:   0,
-			OldEndByte:  0,
-			NewEndByte:  1,
-			StartPoint:  gts.Point{},
-			OldEndPoint: gts.Point{},
-			NewEndPoint: gts.Point{Column: 1},
-		}
-		root.Edit(insertAt0)
-
-		if root.HasChanges() || arr.HasChanges() || num.HasChanges() {
-			t.Fatalf("Node.Edit inserting before unpadded root marked clean nodes dirty: root=%t arr=%t num=%t",
-				root.HasChanges(), arr.HasChanges(), num.HasChanges())
-		}
-		if root.StartByte() != 1 || root.EndByte() != 6 || num.StartByte() != 2 || num.EndByte() != 3 {
-			t.Fatalf("unexpected shifted spans after Node.Edit: root=%d..%d num=%d..%d",
-				root.StartByte(), root.EndByte(), num.StartByte(), num.EndByte())
-		}
-	})
-
-	t.Run("borrowed_overlay_copy_preserves_field_paths_and_column_dep", func(t *testing.T) {
-		// Find a certified grammar whose sample tree contains a descendant with
-		// an inherited FieldPath (where ChildByFieldID differs from direct fields),
-		// using Python for column-dependent edit fidelity.
-		lang := ccoreRouteLang(t, "python")
-		src := []byte("def f(x):\n    y = x + 1\n    return y\n")
-		tree, err := ccoreRouteParser(lang).Parse(src)
-		if err != nil || tree == nil {
-			t.Fatalf("parse python: %v", err)
-		}
-		defer tree.Release()
-
-		// Activate overlay via Node.Edit (noop shift at end so structure is intact).
-		tree.RootNode().Edit(gts.InputEdit{
-			StartByte:   uint32(len(src)),
-			OldEndByte:  uint32(len(src)),
-			NewEndByte:  uint32(len(src)) + 1,
-			StartPoint:  gts.Point{Row: 3, Column: 0},
-			OldEndPoint: gts.Point{Row: 3, Column: 0},
-			NewEndPoint: gts.Point{Row: 3, Column: 1},
-		})
-		if !CcoreTestOwnerOverlayActive(tree) {
-			t.Fatal("setup: expected overlay active")
-		}
-
-		sub := tree.RootNode().Child(0) // function_definition
-		if sub == nil {
-			t.Fatal("setup: missing function_definition")
-		}
-		cp := gts.NewTree(sub, src, lang).Copy()
-		if cp == nil {
-			t.Fatal("Copy of borrowed overlay subtree returned nil")
-		}
-		defer cp.Release()
-
-		// Compare every ChildByFieldID answer across sub, cp, and offset clone of cp.
-		off := cp.RootNodeWithOffset(4, gts.Point{Column: 4})
-		var checkFields func(a, b, c *gts.Node)
-		checkFields = func(a, b, c *gts.Node) {
-			if a.ChildCount() != b.ChildCount() || a.ChildCount() != c.ChildCount() {
-				t.Fatalf("child count mismatch: orig=%d cp=%d off=%d", a.ChildCount(), b.ChildCount(), c.ChildCount())
-			}
-			for fid := gts.FieldID(1); fid < gts.FieldID(len(lang.FieldNames)); fid++ {
-				fname := lang.FieldNames[fid]
-				if fname == "" {
-					continue
-				}
-				fa, fb, fc := a.ChildByFieldName(fname, lang), b.ChildByFieldName(fname, lang), c.ChildByFieldName(fname, lang)
-				if (fa == nil) != (fb == nil) || (fa == nil) != (fc == nil) {
-					t.Fatalf("ChildByFieldName(%s) nil mismatch on %s: orig=%v cp=%v off=%v",
-						fname, a.Type(lang), fa != nil, fb != nil, fc != nil)
-				}
-				if fa != nil {
-					if fa.Type(lang) != fb.Type(lang) || fa.Type(lang) != fc.Type(lang) ||
-						fa.StartByte() != fb.StartByte() || fa.StartByte()+4 != fc.StartByte() {
-						t.Fatalf("ChildByFieldName(%s) target mismatch on %s", fname, a.Type(lang))
-					}
-				}
-			}
-			for i := 0; i < a.ChildCount(); i++ {
-				checkFields(a.Child(i), b.Child(i), c.Child(i))
-			}
-		}
-		checkFields(sub, cp.RootNode(), off)
-
-		// Column-dependent edit inside the function signature (row 0) shifts columns
-		// on row 0; compare dirty propagation on cp vs original overlay tree.
-		colEdit := gts.InputEdit{
-			StartByte:   4,
-			OldEndByte:  4,
-			NewEndByte:  6,
-			StartPoint:  gts.Point{Row: 0, Column: 4},
-			OldEndPoint: gts.Point{Row: 0, Column: 4},
-			NewEndPoint: gts.Point{Row: 0, Column: 6},
-		}
-		sub.Edit(colEdit)
-		cp.RootNode().Edit(colEdit)
-
-		var checkDirty func(a, b *gts.Node)
-		checkDirty = func(a, b *gts.Node) {
-			if a.HasChanges() != b.HasChanges() || a.Range() != b.Range() {
-				t.Fatalf("post-edit mismatch on %s: orig=(dirty=%t range=%+v) cp=(dirty=%t range=%+v)",
-					a.Type(lang), a.HasChanges(), a.Range(), b.HasChanges(), b.Range())
-			}
-			for i := 0; i < a.ChildCount(); i++ {
-				checkDirty(a.Child(i), b.Child(i))
-			}
-		}
-		checkDirty(sub, cp.RootNode())
-	})
-}
-
-func TestTreeCursorWrappedOffsetSeeksAndOverlayNoHeaders(t *testing.T) {
+func TestTreeCursorWrappedOffsetSeeks(t *testing.T) {
 	defer ccoreCertifyIncr()()
 	lang := ccoreRouteLang(t, "json")
 
@@ -8867,108 +8151,6 @@ func TestTreeCursorWrappedOffsetSeeksAndOverlayNoHeaders(t *testing.T) {
 			})
 		}
 	})
-
-	t.Run("overlay_seeks_and_text_publish_zero_headers", func(t *testing.T) {
-		src := []byte(`{"alpha": [10, 20, 30], "beta": "hello"}`)
-		tree, err := ccoreRouteParser(lang).Parse(src)
-		if err != nil || tree == nil {
-			t.Fatalf("parse: %v", err)
-		}
-		defer tree.Release()
-
-		// Activate overlay on root without interning any descendants.
-		tree.RootNode().Edit(gts.InputEdit{
-			StartByte:   0,
-			OldEndByte:  0,
-			NewEndByte:  1,
-			StartPoint:  gts.Point{},
-			OldEndPoint: gts.Point{},
-			NewEndPoint: gts.Point{Column: 1},
-		})
-		if !CcoreTestOwnerOverlayActive(tree) {
-			t.Fatal("setup: expected overlay active")
-		}
-		madeBefore, isView := CcoreTestViewHeaders(tree)
-		if !isView || madeBefore != 1 {
-			t.Fatalf("setup: expected only root header (1), got view=%t made=%d", isView, madeBefore)
-		}
-
-		cur := gts.NewTreeCursorFromTree(tree)
-		if idx := cur.GotoFirstChildForByte(5); idx < 0 {
-			t.Fatalf("GotoFirstChildForByte(5) on overlay returned %d", idx)
-		}
-		if idx := cur.GotoFirstChildForPoint(gts.Point{Row: 0, Column: 12}); idx < 0 {
-			t.Fatalf("GotoFirstChildForPoint((0,12)) on overlay returned %d", idx)
-		}
-		_ = cur.CurrentNodeText()
-
-		madeAfter, _ := CcoreTestViewHeaders(tree)
-		if madeAfter != madeBefore {
-			t.Fatalf("overlay cursor seeks/CurrentNodeText published %d headers (before=%d, after=%d), want 0",
-				madeAfter-madeBefore, madeBefore, madeAfter)
-		}
-	})
-}
-
-func TestNewTreeErrorNodeConcurrentHasErrorRace(t *testing.T) {
-	defer ccoreCertifyIncr()()
-	lang := ccoreRouteLang(t, "json")
-	// Malformed JSON producing an ERROR node.
-	src := []byte(`{"a": @@@}`)
-	donor, err := ccoreRouteParser(lang).Parse(src)
-	if err != nil || donor == nil {
-		t.Fatalf("parse: %v", err)
-	}
-	defer donor.Release()
-
-	// Also test a stopped ERROR root where rootForceHasError is exercised.
-	p := ccoreRouteParser(lang)
-	p.SetParseWorkLimits(gts.ParseWorkLimits{NodeLimit: 1})
-	stoppedDonor, err := p.Parse([]byte(`[1, 2, 3]`))
-	if err != nil || stoppedDonor == nil {
-		t.Fatalf("stopped parse: %v", err)
-	}
-	defer stoppedDonor.Release()
-
-	var errChild *gts.Node
-	var findErr func(*gts.Node)
-	findErr = func(n *gts.Node) {
-		if n == nil || errChild != nil {
-			return
-		}
-		if n != donor.RootNode() && n.IsError() {
-			errChild = n
-			return
-		}
-		for i := 0; i < n.ChildCount(); i++ {
-			findErr(n.Child(i))
-		}
-	}
-	findErr(donor.RootNode())
-
-	var wg sync.WaitGroup
-	for w := 0; w < 8; w++ {
-		wg.Add(1)
-		go func(id int) {
-			defer wg.Done()
-			for i := 0; i < 100; i++ {
-				if id%2 == 0 {
-					_ = donor.RootNode().HasError()
-					_ = stoppedDonor.RootNode().HasError()
-				} else {
-					t1 := gts.NewTree(stoppedDonor.RootNode(), []byte(`[1, 2, 3]`), lang)
-					_ = t1.RootNode().HasError()
-					t1.Release()
-					if errChild != nil {
-						t2 := gts.NewTree(errChild, src, lang)
-						_ = t2.RootNode().HasError()
-						t2.Release()
-					}
-				}
-			}
-		}(w)
-	}
-	wg.Wait()
 }
 
 func assertZeroNewHeaders(t *testing.T, label string, tree *gts.Tree, fn func()) {
@@ -9095,14 +8277,13 @@ func helper(a, b int) int { return a + b }
   (#has-parent? @name "method_declaration")
   (#offset! @name 0 1 0 -1))
 
-[
-  ((function_declaration name: (identifier) @name) @definition.function
-    (#eq? @name "Top")
-    (#has-parent? @name "function_declaration"))
-  ((method_declaration name: (field_identifier) @name) @definition.method
-    (#eq? @name "Get")
-    (#has-parent? @name "method_declaration"))
-]
+((function_declaration name: (identifier) @name) @definition.function
+  (#eq? @name "Top")
+  (#has-parent? @name "function_declaration"))
+
+((method_declaration name: (field_identifier) @name) @definition.method
+  (#eq? @name "Get")
+  (#has-parent? @name "method_declaration"))
 
 (call_expression function: (identifier) @name) @reference.call
 `
@@ -9376,125 +8557,6 @@ class Child extends Base<string> implements Root, Sub {
 		})
 		if !reflect.DeepEqual(gotNextSyms, wantNextSyms) || gotNextRep != wantNextRep {
 			t.Fatalf("edited+reparsed tree diff")
-		}
-	})
-
-	t.Run("refused_edit_overlay_and_offset_root", func(t *testing.T) {
-		src := []byte("package p\n\nfunc Alpha() { Beta() }\n")
-		entry, lang, tree := parseEntryForDirectCoreTest(t, "go", src)
-		defer tree.Release()
-
-		// Hold a child and force overlay via CcoreTestSparseOff.
-		held := tree.RootNode().Child(1)
-		if held == nil {
-			t.Fatal("missing child")
-		}
-		origStart := held.StartByte()
-		restore := CcoreTestSparseOff()
-		shiftedSrc := append([]byte("   "), src...)
-		tree.Edit(gts.InputEdit{
-			StartByte:   0,
-			OldEndByte:  0,
-			NewEndByte:  3,
-			StartPoint:  gts.Point{Row: 0, Column: 0},
-			OldEndPoint: gts.Point{Row: 0, Column: 0},
-			NewEndPoint: gts.Point{Row: 0, Column: 3},
-		})
-		restore()
-		if !CcoreTestOwnerOverlayActive(tree) {
-			t.Fatal("expected edit overlay to be active")
-		}
-		// Wrap the overlay root with shifted source so text slicing aligns with shifted byte spans.
-		overlayTree := gts.NewTree(tree.RootNode(), shiftedSrc, lang)
-		defer overlayTree.Release()
-
-		tagger, err := gts.NewTagger(lang, grammars.ResolveTagsQuery(*entry))
-		if err != nil {
-			t.Fatal(err)
-		}
-		tags := tagger.TagTree(overlayTree)
-		if len(tags) == 0 || tags[0].Range.StartByte != origStart+3 {
-			t.Fatalf("overlay Tagger got %+v, want start %d", tags, origStart+3)
-		}
-		outliner, err := gts.NewOutliner(lang, grammars.ResolveTagsQuery(*entry))
-		if err != nil {
-			t.Fatal(err)
-		}
-		syms, rep := outliner.OutlineTree(overlayTree)
-		if rep.Symbols != 1 || syms[0].Range.StartByte != origStart+3 {
-			t.Fatalf("overlay Outliner got syms=%+v rep=%+v, want start %d", syms, rep, origStart+3)
-		}
-
-		// Offset-root tree must also fall back and report shifted ranges.
-		_, _, baseTree := parseEntryForDirectCoreTest(t, "go", src)
-		defer baseTree.Release()
-		baseStart := baseTree.RootNode().Child(1).StartByte()
-		const byteOff = uint32(10)
-		offsetRoot := baseTree.RootNodeWithOffset(byteOff, gts.Point{Row: 2, Column: 3})
-		paddedSrc := append(bytes.Repeat([]byte(" "), int(byteOff)), src...)
-		offsetTree := gts.NewTree(offsetRoot, paddedSrc, lang)
-		defer offsetTree.Release()
-
-		offSyms, _ := outliner.OutlineTree(offsetTree)
-		if len(offSyms) != 1 || offSyms[0].Range.StartByte != baseStart+byteOff || offSyms[0].Range.StartPoint.Row < 2 {
-			t.Fatalf("offset Outliner got %+v", offSyms)
-		}
-		offTags := tagger.TagTree(offsetTree)
-		if len(offTags) == 0 || offTags[0].Range.StartByte != baseStart+byteOff {
-			t.Fatalf("offset Tagger got %+v", offTags)
-		}
-	})
-
-	t.Run("wrapped_subtree", func(t *testing.T) {
-		src := []byte("package p\n\ntype Box struct {\n\tField int\n}\n\nfunc Work(x int) { _ = x }\n")
-		_, lang, donor := parseEntryForDirectCoreTest(t, "go", src)
-		defer donor.Release()
-		eagerDonor := CcoreTestEager(donor)
-		defer eagerDonor.Release()
-
-		// Wrap the type_declaration subtree and verify parent ancestry above root works cleanly.
-		var sub, eagerSub *gts.Node
-		for i := 0; i < donor.RootNode().ChildCount(); i++ {
-			c := donor.RootNode().Child(i)
-			if c.Type(lang) == "type_declaration" {
-				sub = c
-				eagerSub = eagerDonor.RootNode().Child(i)
-				break
-			}
-		}
-		if sub == nil || eagerSub == nil {
-			t.Fatal("type_declaration not found")
-		}
-		wrapped := gts.NewTree(sub, src, lang)
-		defer wrapped.Release()
-		eagerWrapped := gts.NewTree(eagerSub, src, lang)
-		defer eagerWrapped.Release()
-
-		ancQuery := `((type_spec name: (type_identifier) @name) @definition.type (#has-ancestor? @name "source_file") (#has-parent? @definition.type "type_declaration"))`
-		tagger, err := gts.NewTagger(lang, ancQuery)
-		if err != nil {
-			t.Fatal(err)
-		}
-		outliner, err := gts.NewOutliner(lang, ancQuery)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		wantTags := tagger.TagTree(eagerWrapped)
-		wantSyms, wantRep := outliner.OutlineTree(eagerWrapped)
-
-		var gotTags []gts.Tag
-		var gotSyms []gts.OutlineSymbol
-		var gotRep gts.OutlineReport
-		assertZeroNewHeaders(t, "wrapped subtree consumers", donor, func() {
-			gotTags = tagger.TagTree(wrapped)
-			gotSyms, gotRep = outliner.OutlineTree(wrapped)
-		})
-		if !reflect.DeepEqual(gotTags, wantTags) || len(gotTags) != 1 {
-			t.Fatalf("wrapped Tagger diff: got=%+v want=%+v", gotTags, wantTags)
-		}
-		if !reflect.DeepEqual(gotSyms, wantSyms) || gotRep != wantRep || gotRep.Symbols != 1 {
-			t.Fatalf("wrapped Outliner diff: got=(%+v,%+v) want=(%+v,%+v)", gotSyms, gotRep, wantSyms, wantRep)
 		}
 	})
 

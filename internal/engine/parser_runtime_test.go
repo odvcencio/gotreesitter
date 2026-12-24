@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -444,6 +445,49 @@ func TestParserLoggerReceivesEvents(t *testing.T) {
 	}
 }
 
+// ParseRuntime.NodesAllocated counts what ParseWorkLimits.NodeLimit limits: a parse that may make
+// that many nodes gets through, and one that may make one node less does not.
+func TestParseRuntimeCountsNodesAndBytes(t *testing.T) {
+	parser := NewParser(buildArithmeticLanguage())
+	run := func(src []byte, limit int) ParseRuntime {
+		t.Helper()
+		parser.SetParseWorkLimits(ParseWorkLimits{NodeLimit: limit})
+		tree, err := parser.Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tree.Release()
+		return tree.ParseRuntime()
+	}
+	var first, last ParseRuntime
+	for _, terms := range []int{1, 20, 2000} {
+		src := []byte(strings.Repeat("1+", terms) + "1")
+		rt := run(src, 0)
+		if rt.StopReason != ParseStopAccepted {
+			t.Fatalf("%d terms: %s", terms, rt.Summary())
+		}
+		if rt.NodesAllocated <= max(1, last.NodesAllocated) || rt.ArenaBytesAllocated < last.ArenaBytesAllocated || rt.ArenaBytesAllocated > rt.MemoryBudgetBytes {
+			t.Errorf("%d terms: %d nodes and %d bytes, after %d and %d for the shorter text",
+				terms, rt.NodesAllocated, rt.ArenaBytesAllocated, last.NodesAllocated, last.ArenaBytesAllocated)
+			continue
+		}
+		if got := run(src, rt.NodesAllocated); got.StopReason != ParseStopAccepted || got.NodesAllocated != rt.NodesAllocated {
+			t.Errorf("%d terms with a limit of %d nodes: %s", terms, rt.NodesAllocated, got.Summary())
+		}
+		if got := run(src, rt.NodesAllocated-1); got.StopReason != ParseStopNodeLimit {
+			t.Errorf("%d terms with a limit of %d nodes: %s", terms, rt.NodesAllocated-1, got.Summary())
+		}
+		if terms == 1 {
+			first = rt
+		}
+		last = rt
+	}
+	// Short texts fit in the buffers that the parser starts with.
+	if last.ArenaBytesAllocated <= first.ArenaBytesAllocated {
+		t.Errorf("%d bytes for the longest text, %d for the shortest", last.ArenaBytesAllocated, first.ArenaBytesAllocated)
+	}
+}
+
 // A1-06: a node limit one below the unrestricted record count must stop the
 // parse whose accept root crosses the threshold, instead of publishing it.
 func TestParseWorkLimitsIncludeAcceptRoot(t *testing.T) {
@@ -457,9 +501,11 @@ func TestParseWorkLimitsIncludeAcceptRoot(t *testing.T) {
 	if base == nil {
 		t.Fatal("unrestricted Parse returned nil tree")
 	}
-	// The published tree's NodesAllocated is a placeholder (1); the core
-	// parse of "1" creates two heap records (the reduction and the accept
-	// root, as TestNodeLimitIncludesAcceptRoot pins in internal/ccore).
+	// The parse of "1" creates two heap records: the reduction and the accept
+	// root, as TestNodeLimitIncludesAcceptRoot pins in internal/ccore.
+	if got := base.ParseRuntime().NodesAllocated; got != 2 {
+		t.Fatalf("NodesAllocated = %d, want 2", got)
+	}
 	if got := base.ParseStopReason(); got != ParseStopAccepted {
 		t.Fatalf("unrestricted ParseStopReason = %q, want %q", got, ParseStopAccepted)
 	}

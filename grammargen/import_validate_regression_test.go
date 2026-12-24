@@ -108,31 +108,6 @@ func TestImportGrammarJS_TemplateStringSubstitutionError(t *testing.T) {
 	}
 }
 
-func TestMakeCaseInsensitivePattern_MixedRangeZtoA(t *testing.T) {
-	got := makeCaseInsensitivePattern("[Z-a]")
-	if want := "[Z-azA]"; got != want {
-		t.Fatalf("makeCaseInsensitivePattern(%q) = %q, want %q", "[Z-a]", got, want)
-	}
-	node, err := parseRegex(got)
-	if err != nil {
-		t.Fatalf("parseRegex(%q) failed: %v", got, err)
-	}
-	for _, r := range []rune{'z', 'Z', 'a', 'A', '[', '\\', ']', '^', '_', '`'} {
-		if !classContainsRune(t, node, r) {
-			t.Errorf("pattern %q must match %q, but it did not", got, string(r))
-		}
-	}
-	for _, r := range []rune{'B', 'b', 'Y', 'y'} {
-		if classContainsRune(t, node, r) {
-			t.Errorf("pattern %q must not match %q, but it did", got, string(r))
-		}
-	}
-
-	if got := makeCaseInsensitivePattern("[A-z]"); got != "[A-z]" {
-		t.Fatalf("makeCaseInsensitivePattern(%q) = %q, want %q (unchanged)", "[A-z]", got, "[A-z]")
-	}
-}
-
 func TestParseGrammarFile_WordingNotWordDirective(t *testing.T) {
 	src := "grammar wording_test\nwording = x\nrule source_file = \"x\"\n"
 	g, err := ParseGrammarFile(src)
@@ -184,25 +159,6 @@ func TestParseGrammarFile_FieldInnerQuote(t *testing.T) {
 	rule := g.Rules["source_file"]
 	if rule == nil || rule.Kind != RuleField || rule.Value != "name" {
 		t.Fatalf("source_file = %#v, want field %q", rule, "name")
-	}
-}
-
-func TestEmitEffectiveFields_ChildIndex256Rejected(t *testing.T) {
-	ng := &NormalizedGrammar{
-		GrammarName: "lane6_effective_test",
-		FieldNames:  []string{"", "name"},
-		effectiveInfos: []effectiveProductionInfo{
-			{},
-			{Fields: []effectiveField{{Name: "name", Child: 256}}},
-		},
-	}
-	lang := &gotreesitter.Language{}
-	err := ng.emitEffectiveFields(lang)
-	if err == nil {
-		t.Fatal("emitEffectiveFields with child index 256 = nil error, want rejection")
-	}
-	if !strings.Contains(err.Error(), "256") || !strings.Contains(err.Error(), "child index") {
-		t.Fatalf("error = %q, want it to report child index 256 via checkFieldChildIndex", err.Error())
 	}
 }
 

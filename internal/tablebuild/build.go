@@ -3,25 +3,25 @@ package tablebuild
 import (
 	"context"
 
-	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // BuildLanguage runs the whole table build on the bytes of a grammar.json and
-// returns the tables as a Language, as the generator's parser.c holds them:
+// returns the fields of a Language with the tables of the generator's parser.c:
 // Prepare, GetVariableInfo, BuildRawTables, BuildTables with OptMergeStates,
 // RenderTables and Layout.Language, in the generator's order
 // (generate.rs: fn generate_parser_for_grammar_with_opts). abiVersion is the
 // ABI the generator writes (ABIVersionMin to ABIVersionMax). Any error that
 // the generator reports is returned; the build never falls back to another
 // method.
-func BuildLanguage(grammarJSON []byte, name string, abiVersion int) (*gotreesitter.Language, error) {
+func BuildLanguage(grammarJSON []byte, name string, abiVersion int) (*engine.LanguageFields, error) {
 	return BuildLanguageContext(context.Background(), grammarJSON, name, abiVersion)
 }
 
 // BuildLanguageContext is BuildLanguage with a context. If ctx is done before
 // the build is, the build ends with the error of ctx. Only Prepare, which reads
 // the grammar, does not look at ctx.
-func BuildLanguageContext(ctx context.Context, grammarJSON []byte, name string, abiVersion int) (*gotreesitter.Language, error) {
+func BuildLanguageContext(ctx context.Context, grammarJSON []byte, name string, abiVersion int) (*engine.LanguageFields, error) {
 	layout, err := buildLayout(ctx, grammarJSON, abiVersion)
 	if err != nil {
 		return nil, err

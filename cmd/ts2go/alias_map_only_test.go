@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestRefreshNonTerminalAliasMapBlob(t *testing.T) {
@@ -21,7 +23,7 @@ func TestRefreshNonTerminalAliasMapBlob(t *testing.T) {
 	lang := BuildLanguage(grammar)
 	NewLanguageCompactor().CompactLanguage(lang)
 	lang.NonTerminalAliasMap = nil
-	blob, err := gts.EncodeLanguageBlobWithGenerator(lang, "test")
+	blob, err := gts.EncodeLanguageBlobWithGenerator(langtables.New(lang), "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,8 +42,8 @@ func TestRefreshNonTerminalAliasMapBlob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(loaded.NonTerminalAliasMap[4], []gts.Symbol{4, 5}) {
-		t.Fatalf("encoded alias map = %v", loaded.NonTerminalAliasMap)
+	if aliases := langtables.Fields(loaded).NonTerminalAliasMap; !reflect.DeepEqual(aliases[4], []engine.Symbol{4, 5}) {
+		t.Fatalf("encoded alias map = %v", aliases)
 	}
 	if err := refreshAliasMapBlob(grammar, path); err != nil {
 		t.Fatal(err)
@@ -86,7 +88,7 @@ func TestRefreshNonTerminalAliasMapPreservesOtherMetadata(t *testing.T) {
 	if err := refreshNonTerminalAliasMap(grammar, lang); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(lang.NonTerminalAliasMap[4], []gts.Symbol{4, 5}) {
+	if !reflect.DeepEqual(lang.NonTerminalAliasMap[4], []engine.Symbol{4, 5}) {
 		t.Fatalf("alias map = %v", lang.NonTerminalAliasMap)
 	}
 	for field, value := range saved {

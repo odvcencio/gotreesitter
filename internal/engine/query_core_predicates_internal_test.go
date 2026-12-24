@@ -36,22 +36,18 @@ func TestCoreNodePredicatesMatchPublic(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cq, meta, _, ok := q.ensureCorePlan(lang)
-			if !ok {
-				t.Fatal("no core plan")
-			}
-			preds, ids := q.patterns[0].predicates, meta[0].predCaptureIDs
+			pattern := &q.patterns[0]
 			for i, start := range starts {
 				cur := query.NewCursor()
-				cur.Exec(cq, o.rd, *start.core())
+				cur.Exec(q.core, o.rd, *start.core())
 				nodes := newCaptureNodes(o, cur, start)
 				for {
 					m, ok := cur.NextMatch()
 					if !ok {
 						break
 					}
-					core := q.coreMatchesNodePredicatesList(preds, ids, m.Captures, cur, o.rd, start, lang)
-					public := q.matchesPredicates(preds, nodes.appendTo(nil, cq, m.Captures), lang, src)
+					core := pattern.passesParentPredicates(m.Captures, cur, o.rd, start, lang)
+					public := q.matchesPredicates(pattern.predicates, nodes.appendTo(nil, q, m.Captures), lang, src)
 					if core != public {
 						t.Errorf("#%s %q from node %d, capture %+v: core = %t, public = %t", kind, typ, i, m.Captures[0], core, public)
 					}

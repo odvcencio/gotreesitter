@@ -323,26 +323,18 @@ func validateLanguageParseTables(lang *Language) error {
 	}
 
 	if stateCount > 0 {
-		var gotoErr error
-		lang.iterLargeStateGotos(func(key uint64, target StateID) bool {
+		for key, target := range lang.largeStateGotos() {
 			state := int(key >> 32)
 			sym := int(uint32(key))
 			if state < 0 || state >= stateCount {
-				gotoErr = fmt.Errorf("validate language: LargeStateGotos source state %d is outside StateCount %d", state, stateCount)
-				return false
+				return fmt.Errorf("validate language: LargeStateGotos source state %d is outside StateCount %d", state, stateCount)
 			}
 			if symbolCount > 0 && (sym < 0 || sym >= symbolCount) {
-				gotoErr = fmt.Errorf("validate language: LargeStateGotos symbol %d is outside SymbolCount %d", sym, symbolCount)
-				return false
+				return fmt.Errorf("validate language: LargeStateGotos symbol %d is outside SymbolCount %d", sym, symbolCount)
 			}
 			if target != 0 && uint64(target) >= uint64(stateCount) {
-				gotoErr = fmt.Errorf("validate language: LargeStateGotos target state %d is outside StateCount %d", target, stateCount)
-				return false
+				return fmt.Errorf("validate language: LargeStateGotos target state %d is outside StateCount %d", target, stateCount)
 			}
-			return true
-		})
-		if gotoErr != nil {
-			return gotoErr
 		}
 	}
 

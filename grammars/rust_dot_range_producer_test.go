@@ -45,8 +45,8 @@ func TestRustDotRangeProducedBeforeCompatibility(t *testing.T) {
 	if got, want := productionRange.ParseState(), rangeNode.ParseState(); got != want {
 		t.Fatalf("production range parse state = %d, want %d", got, want)
 	}
-	if got, want := productionRange.PreGotoState(), rangeNode.PreGotoState(); got != want {
-		t.Fatalf("production range pre-goto state = %d, want %d", got, want)
+	if got, want := productionRange.NextParseState(), rangeNode.NextParseState(); got != want {
+		t.Fatalf("production range next parse state = %d, want %d", got, want)
 	}
 }
 

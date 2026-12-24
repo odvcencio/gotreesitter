@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // committedDigests reads the committed reference of a grammar; cgo_harness
@@ -43,7 +45,7 @@ func pinnedSections(f *DigestFile) map[string]SectionDigest {
 	return out
 }
 
-func loadJSONBlob(t *testing.T) *gts.Language {
+func loadJSONBlob(t *testing.T) *engine.LanguageFields {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "..", "grammars", "grammar_blobs", "json.bin"))
 	if err != nil {
@@ -53,7 +55,7 @@ func loadJSONBlob(t *testing.T) *gts.Language {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return lang
+	return langtables.Fields(lang)
 }
 
 // TestGrammarJSONEqualsDigests: each committed grammar.json gives the L0

@@ -110,7 +110,9 @@ func (bt *BoundTree) TreeCursor() *TreeCursor {
 	return (*TreeCursor)(unsafe.Pointer(r0))
 }
 
-// InputEdit describes a single edit to the source text.
+// InputEdit describes one edit: new text replaced the bytes from StartByte to OldEndByte of the old
+// source, and it goes from StartByte to NewEndByte in the new source. The three points are the
+// positions of the same three bytes.
 type InputEdit struct {
 	StartByte   uint32
 	OldEndByte  uint32
@@ -219,13 +221,6 @@ func (n *Node) DescendantForPointRange(startPoint Point, endPoint Point) *Node {
 	return (*Node)(unsafe.Pointer(r0))
 }
 
-// Edit adjusts this node's byte/point span for a source edit.
-// Unlike Tree.Edit, Node.Edit ignores trivial no-op edits and does not append
-// to Tree.Edits(), while dropping core incremental reuse on core-backed trees.
-func (n *Node) Edit(edit InputEdit) {
-	(*engine.Node)(unsafe.Pointer(n)).Edit(valueCast[InputEdit, engine.InputEdit](edit))
-}
-
 // EndByte returns the byte offset where this node ends (exclusive).
 func (n *Node) EndByte() uint32 {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).EndByte()
@@ -263,6 +258,14 @@ func (n *Node) FirstChildForByte(offset uint32) *Node {
 func (n *Node) FirstNamedChildForByte(offset uint32) *Node {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).FirstNamedChildForByte(offset)
 	return (*Node)(unsafe.Pointer(r0))
+}
+
+// GrammarSymbol returns the symbol of the grammar rule or token that made the node, without
+// the alias that can give the node another type. It is C's ts_node_grammar_symbol
+// (C/node.c:473). Returns 0 for a nil node.
+func (n *Node) GrammarSymbol() Symbol {
+	r0 := (*engine.Node)(unsafe.Pointer(n)).GrammarSymbol()
+	return Symbol(r0)
 }
 
 // HasChanges reports whether this node was marked dirty by Tree.Edit.
@@ -345,6 +348,14 @@ func (n *Node) NextNamedSibling() *Node {
 	return (*Node)(unsafe.Pointer(r0))
 }
 
+// NextParseState returns the state of the parser after it read the node, as C's
+// ts_node_next_parse_state does (C/node.c:537). A LookaheadIterator lists the symbols that
+// can follow the node. The state is 65535 if ParseState is.
+func (n *Node) NextParseState() StateID {
+	r0 := (*engine.Node)(unsafe.Pointer(n)).NextParseState()
+	return StateID(r0)
+}
+
 // NextSibling returns the next sibling node, or nil when this is the last child
 // or has no parent.
 func (n *Node) NextSibling() *Node {
@@ -364,17 +375,12 @@ func (n *Node) Parent() *Node {
 	return (*Node)(unsafe.Pointer(r0))
 }
 
-// ParseState returns the parser state associated with this node. Returns 0
-// for a nil node.
+// ParseState returns the state of the parser before it read the node, as C's
+// ts_node_parse_state does (C/node.c:533). A LookaheadIterator lists the symbols that the
+// grammar allows there. The state is 65535 if the tree does not hold it, for example because
+// the parser followed several interpretations at that place, and for a nil node.
 func (n *Node) ParseState() StateID {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).ParseState()
-	return StateID(r0)
-}
-
-// PreGotoState returns the parse state recorded for this node. Returns 0 for
-// a nil node or a fragile node without a state.
-func (n *Node) PreGotoState() StateID {
-	r0 := (*engine.Node)(unsafe.Pointer(n)).PreGotoState()
 	return StateID(r0)
 }
 
@@ -416,7 +422,9 @@ func (n *Node) StartPoint() Point {
 	return valueCast[engine.Point, Point](r0)
 }
 
-// Symbol returns the node's grammar symbol. Returns 0 for a nil node.
+// Symbol returns the symbol of the node's type, as C's ts_node_symbol does (C/node.c:457).
+// Nodes with the same Type and the same IsNamed have the same symbol, also if several rules of
+// the grammar make them, and Language.SymbolForName finds it. Returns 0 for a nil node.
 func (n *Node) Symbol() Symbol {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).Symbol()
 	return Symbol(r0)
@@ -527,8 +535,13 @@ func (t *Tree) DescendantForUTF16Range(startCodeUnit uint32, endCodeUnit uint32)
 	return (*Node)(unsafe.Pointer(r0))
 }
 
-// Edit records an edit on this tree. Call this before ParseIncremental to
-// inform the parser which regions changed.
+// Edit tells the tree about an edit of its text. Call it for each edit before
+// ParseIncremental. The nodes of the tree, also those that the caller holds, move with
+// the text.
+//
+// An edit may reach past the end of the text, as in C. An edit that ends before it starts,
+// or that makes the text longer than 4 GiB, is recorded but does not move the nodes, and
+// the next parse does not use the tree.
 func (t *Tree) Edit(edit InputEdit) {
 	(*engine.Tree)(unsafe.Pointer(t)).Edit(valueCast[InputEdit, engine.InputEdit](edit))
 }
@@ -606,12 +619,6 @@ func (t *Tree) ParseStoppedEarly() bool {
 // After Release, the tree should be treated as invalid and not reused.
 func (t *Tree) Release() {
 	(*engine.Tree)(unsafe.Pointer(t)).Release()
-}
-
-// RetryStopReason reports whether a timeout or cancellation cut retry work short.
-func (t *Tree) RetryStopReason() ParseStopReason {
-	r0 := (*engine.Tree)(unsafe.Pointer(t)).RetryStopReason()
-	return ParseStopReason(r0)
 }
 
 // RootNode returns the tree's root node. Returns nil for a nil tree.
@@ -999,14 +1006,6 @@ func IncludedRangesForUTF16(source []uint16, ranges []UTF16Range) ([]Range, bool
 func NewRewriter(source []byte) *Rewriter {
 	r0 := engine.NewRewriter(source)
 	return (*Rewriter)(unsafe.Pointer(r0))
-}
-
-// NewTree creates a new Tree.
-//
-// Deprecated: NewTree wraps a hand-built pointer tree. Parse source with a Parser to get a Tree instead.
-func NewTree(root *Node, source []byte, lang *Language) *Tree {
-	r0 := engine.NewTree((*engine.Node)(unsafe.Pointer(root)), source, lang.engine())
-	return (*Tree)(unsafe.Pointer(r0))
 }
 
 // NewTreeCursor creates a cursor starting at the given node.

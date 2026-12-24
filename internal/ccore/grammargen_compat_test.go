@@ -1661,15 +1661,15 @@ func TestIncrementalWhitespaceExtraChangesFollowingLexMode(t *testing.T) {
 				if !layout {
 					want = symImm
 				}
-				for _, shortcut := range []bool{false, true} {
+				for _, local := range []bool{false, true} {
 					p, err := NewParser(Config{Tables: tbl})
 					if err != nil {
 						t.Fatalf("NewParser: %v", err)
 					}
-					p.SetShortcut(shortcut)
+					p.SetLocal(local)
 					old, stop := p.Parse([]byte(tc.from))
 					if stop != "" || old == nil {
-						t.Fatalf("layout=%v %q shortcut=%v: original parse stop=%q tree=%v", layout, tc.from, shortcut, stop, old)
+						t.Fatalf("layout=%v %q local=%v: original parse stop=%q tree=%v", layout, tc.from, local, stop, old)
 					}
 					if got := old.Reader().errorCost(old.Root()); got != 0 {
 						t.Fatalf("layout=%v %q: original errorCost=%d, want 0", layout, tc.from, got)
@@ -1677,7 +1677,7 @@ func TestIncrementalWhitespaceExtraChangesFollowingLexMode(t *testing.T) {
 					old.Edit(Edit{StartByte: 0, OldEndByte: 1, NewEndByte: 1, OldEndCol: 1, NewEndCol: 1})
 					incr, stop := p.ParseWith([]byte(tc.to), old)
 					if stop != "" || incr == nil {
-						t.Fatalf("layout=%v %q->%q shortcut=%v: incremental stop=%q tree=%v", layout, tc.from, tc.to, shortcut, stop, incr)
+						t.Fatalf("layout=%v %q->%q local=%v: incremental stop=%q tree=%v", layout, tc.from, tc.to, local, stop, incr)
 					}
 					fp, err := NewParser(Config{Tables: tbl})
 					if err != nil {
@@ -1685,21 +1685,21 @@ func TestIncrementalWhitespaceExtraChangesFollowingLexMode(t *testing.T) {
 					}
 					fresh, stop := fp.Parse([]byte(tc.to))
 					if stop != "" || fresh == nil {
-						t.Fatalf("layout=%v %q shortcut=%v: fresh stop=%q tree=%v", layout, tc.to, shortcut, stop, fresh)
+						t.Fatalf("layout=%v %q local=%v: fresh stop=%q tree=%v", layout, tc.to, local, stop, fresh)
 					}
 					if got := incr.Reader().errorCost(incr.Root()); got != 0 {
-						t.Fatalf("layout=%v %q->%q shortcut=%v: incremental errorCost=%d, want 0", layout, tc.from, tc.to, shortcut, got)
+						t.Fatalf("layout=%v %q->%q local=%v: incremental errorCost=%d, want 0", layout, tc.from, tc.to, local, got)
 					}
 					if !contains(incr, tbl, want) {
-						t.Fatalf("layout=%v %q->%q shortcut=%v: incremental tree lacks expected token sym=%d (digest %s vs fresh %s)", layout, tc.from, tc.to, shortcut, want, p.Digest(incr), fp.Digest(fresh))
+						t.Fatalf("layout=%v %q->%q local=%v: incremental tree lacks expected token sym=%d (digest %s vs fresh %s)", layout, tc.from, tc.to, local, want, p.Digest(incr), fp.Digest(fresh))
 					}
 					if d1, d2 := p.Digest(incr), fp.Digest(fresh); d1 != d2 {
-						t.Fatalf("layout=%v %q->%q shortcut=%v: incremental digest %s != fresh %s", layout, tc.from, tc.to, shortcut, d1, d2)
+						t.Fatalf("layout=%v %q->%q local=%v: incremental digest %s != fresh %s", layout, tc.from, tc.to, local, d1, d2)
 					}
 					h1, n1 := p.Records(incr, nil)
 					h2, n2 := fp.Records(fresh, nil)
 					if n1 == 0 || h1 == 0 || h1 != h2 || n1 != n2 {
-						t.Fatalf("layout=%v %q->%q shortcut=%v: incremental Records=(%x,%d) fresh=(%x,%d)", layout, tc.from, tc.to, shortcut, h1, n1, h2, n2)
+						t.Fatalf("layout=%v %q->%q local=%v: incremental Records=(%x,%d) fresh=(%x,%d)", layout, tc.from, tc.to, local, h1, n1, h2, n2)
 					}
 					incr.Release()
 					fresh.Release()

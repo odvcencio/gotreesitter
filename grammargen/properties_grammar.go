@@ -165,7 +165,6 @@ func PropertiesGrammar() *Grammar {
 
 	g.EmptyReserved = true
 
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{0, 3, 0}
 
 	return g

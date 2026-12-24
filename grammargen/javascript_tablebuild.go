@@ -4,11 +4,10 @@ import "fmt"
 
 // JavaScriptGrammar returns the canonical owned JavaScript grammar
 // (tree-sitter-javascript 0.25.0, grammars/languages.lock), built by
-// internal/tablebuild (TableBuilderTreeSitter) with ES2018 tagged-template
+// internal/tablebuild with ES2018 tagged-template
 // invalid backslash escape support (#1669 / tree-sitter-javascript#337).
 func JavaScriptGrammar() *Grammar {
 	g := javascriptUpstreamGrammar()
-	g.TableBuilder = TableBuilderTreeSitter
 	// tree-sitter-javascript's tree-sitter.json, version 0.25.0.
 	g.Version = [3]uint8{0, 25, 0}
 	applyES2018TaggedTemplateEscapes(g)
@@ -18,13 +17,12 @@ func JavaScriptGrammar() *Grammar {
 // TypeScriptGrammar returns the canonical owned TypeScript grammar
 // (tree-sitter-typescript 0.23.2, grammars/languages.lock, including the
 // import_type/variance/tuple-label/generic-tagged-template overlay), built by
-// internal/tablebuild (TableBuilderTreeSitter) with ES2018 tagged-template
+// internal/tablebuild with ES2018 tagged-template
 // invalid backslash escape support (#1669 / tree-sitter-javascript#337) and
 // contextual `as`/`satisfies` binding support after `let` (#2120).
 // TSXGrammar derives TSX from this grammar without duplicating rules.
 func TypeScriptGrammar() *Grammar {
 	g := typescriptUpstreamGrammar()
-	g.TableBuilder = TableBuilderTreeSitter
 	// tree-sitter-typescript's tree-sitter.json, version 0.23.2.
 	g.Version = [3]uint8{0, 23, 2}
 	applyES2018TaggedTemplateEscapes(g)

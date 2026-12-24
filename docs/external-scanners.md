@@ -143,9 +143,8 @@ space — unlike C, where `result_symbol` takes the same enum used to index
 
 - `validSymbols[i]` is indexed by **external token index**: `i` is the
   position in the grammar's `externals` array, which is also the index
-  into `Language.ExternalSymbols` (grammargen preserves this order —
-  `registerExternalSymbols` in `grammargen/normalize.go` walks
-  `Grammar.Externals` in order).
+  into `Language.ExternalSymbols` (grammargen keeps the order of
+  `Grammar.Externals`).
 - `ExternalLexer.SetResultSymbol(sym Symbol)` takes the **language symbol
   ID** — that is, `lang.ExternalSymbols[i]`, not `i`.
 

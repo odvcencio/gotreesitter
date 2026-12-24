@@ -371,7 +371,6 @@ func GnGrammar() *Grammar {
 
 	g.SetSupertypes("statement", "expression")
 
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{1, 0, 0}
 
 	return g
