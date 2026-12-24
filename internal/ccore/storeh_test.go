@@ -131,14 +131,15 @@ func TestParseAndEditAtTheChildPageLimitRace(t *testing.T) {
 		}
 		_, _, kidPages, _, _, _, _, _ := ccore.PagesHeld(base)
 		ccore.SetKidPageLimit(base, uint32(kidPages)+1)
+		kept := make([]*ccore.Tree, 0, 120)
 		var wg sync.WaitGroup
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			for i := 0; i < 40; i++ {
+			for i := 0; i < 120; i++ {
 				cp := base.Copy()
 				edit(cp, 6+i%4)
-				cp.Release()
+				kept = append(kept, cp)
 			}
 		}()
 		go func() {
@@ -160,6 +161,9 @@ func TestParseAndEditAtTheChildPageLimitRace(t *testing.T) {
 			}
 		}()
 		wg.Wait()
+		for _, cp := range kept {
+			cp.Release()
+		}
 		base.Release()
 	}
 	if refused.Load() == 0 {
