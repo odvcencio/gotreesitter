@@ -58,7 +58,7 @@ func (e *ABIVersionError) Error() string {
 type IdentifierError struct{ Identifier string }
 
 func (e *IdentifierError) Error() string {
-	return fmt.Sprintf("tablebuild: the C identifier %s is declared twice in ts_symbol_identifiers", e.Identifier)
+	return fmt.Sprintf("the C identifier %s is declared twice in ts_symbol_identifiers", e.Identifier)
 }
 
 // SymbolMetadata is one entry of ts_symbol_metadata.
@@ -488,7 +488,7 @@ func (g *generator) addSymbolEnum() error {
 			return &IdentifierError{identifier}
 		}
 		if i > math.MaxUint16 {
-			return fmt.Errorf("tablebuild: symbol and alias count %d exceeds uint16 limit", i)
+			return fmt.Errorf("symbol and alias count %d exceeds uint16 limit", i)
 		}
 		g.enumValues[identifier] = i
 		ids = append(ids, identifier)
@@ -711,7 +711,7 @@ func (g *generator) addFieldSequences() error {
 		}
 		offset := getFieldMapID(flat, &flatFieldMaps, &nextFlatFieldMapIndex)
 		if offset > math.MaxUint16 || len(flat) > math.MaxUint16 {
-			return fmt.Errorf("tablebuild: production %d field map (offset=%d, len=%d) exceeds uint16 limit", i, offset, len(flat))
+			return fmt.Errorf("production %d field map (offset=%d, len=%d) exceeds uint16 limit", i, offset, len(flat))
 		}
 		slices[i] = [2]uint16{uint16(offset), uint16(len(flat))}
 	}
@@ -771,7 +771,7 @@ func (g *generator) addSupertypeMap() error {
 	g.out.SupertypeMapSlices = make([][2]uint16, maxSymbol+1)
 	for _, r := range rows {
 		if rowID > math.MaxUint16 || len(r.subtypes) > math.MaxUint16 {
-			return fmt.Errorf("tablebuild: supertype %d map (offset=%d, len=%d) exceeds uint16 limit", r.supertype, rowID, len(r.subtypes))
+			return fmt.Errorf("supertype %d map (offset=%d, len=%d) exceeds uint16 limit", r.supertype, rowID, len(r.subtypes))
 		}
 		g.out.SupertypeMapSlices[r.supertype] = [2]uint16{uint16(rowID), uint16(len(r.subtypes))}
 		rowID += len(r.subtypes)

@@ -97,7 +97,7 @@ func TestNodeLookupsAroundAnAnonymousNode(t *testing.T) {
 		root: $ => repeat(choice($.pair, $.id, ';')),
 		pair: $ => seq('<', field('head', $.id), field('body', alias($.list, 'list')), repeat(choice(',', field('rest', $.id))), '>'),
 		list: $ => seq('(', repeat(choice($.id, field('key', $.value), alias($.list, 'list'))), ')'),
-		value: $ => seq('=', $.id),`, false)
+		value: $ => seq('=', $.id),`)
 	if err != nil {
 		t.Fatal(err)
 	}

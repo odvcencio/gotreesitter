@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/grammarpatch"
 	"golang.org/x/sync/errgroup"
 )
@@ -101,9 +101,9 @@ func RunBatchManifest(manifestPath, outDir, pkg string, compact bool) error {
 			blobName := fileBase + ".bin"
 			blobPath := filepath.Join(blobDir, blobName)
 
-			var compactLang func(*gotreesitter.Language)
+			var compactLang func(*engine.LanguageFields)
 			if compact {
-				compactLang = func(lang *gotreesitter.Language) {
+				compactLang = func(lang *engine.LanguageFields) {
 					mu.Lock()
 					compactor.CompactLanguage(lang)
 					mu.Unlock()
@@ -324,7 +324,7 @@ var grammargenOwnedBlobs = map[string]bool{
 // grammargen-owned blob, with a regeneration hint accurate for how that
 // specific language is actually built. The builtin grammargen grammars
 // (see builtinGrammars in cmd/grammargen/main.go) regenerate via the emit
-// subcommand below, none of them with -lr-split (confirmed by
+// subcommand below (confirmed by
 // grammargen/blob_reproducibility_test.go). "regex" is not a grammargen
 // builtin name. It imports a resolved tree-sitter grammar.json with
 // grammargen's -json flag. The builtin command would fail for regex.
@@ -332,18 +332,13 @@ var grammargenOwnedBlobs = map[string]bool{
 // grammargen/testdata/regex_upstream_grammar.json for the pinned import path
 // this blob must remain parity-checked against.
 func grammargenOwnedBlobSkipMessage(name string) string {
-	switch name {
-	case "cobol", "disassembly", "dot", "earthfile", "fish", "fsharp", "gn", "go", "heex", "http", "hurl", "javascript", "jq", "jsonnet", "liquid", "nickel", "properties", "python", "requirements", "robot", "rst", "squirrel", "swift", "tsx", "typescript", "uxntal", "yaml":
-		return fmt.Sprintf("skipped %s (grammargen-owned blob; regenerate with: go run ./cmd/grammargen emit %s -bin grammars/grammar_blobs/%s.bin)",
-			name, name, safeFileBase(name))
-	}
 	if name == "regex" {
 		return fmt.Sprintf("skipped %s (grammargen-owned blob; regex.bin is grammargen-built via a "+
 			"tree-sitter grammar.json import, not a grammargen builtin grammar name — "+
 			"see docs/grammar-ownership.md's \"Regex ownership\" section for the import/parity path; "+
 			"do not regenerate it through this batch pipeline or clobber it here)", name)
 	}
-	return fmt.Sprintf("skipped %s (grammargen-owned blob; regenerate with: go run ./cmd/grammargen emit %s -lr-split -bin grammars/grammar_blobs/%s.bin)",
+	return fmt.Sprintf("skipped %s (grammargen-owned blob; regenerate with: go run ./cmd/grammargen emit %s -bin grammars/grammar_blobs/%s.bin)",
 		name, name, safeFileBase(name))
 }
 

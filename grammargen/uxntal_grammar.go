@@ -448,7 +448,6 @@ func UxntalGrammar() *Grammar {
 
 	g.SetWord("identifier")
 
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{1, 0, 0}
 
 	return g

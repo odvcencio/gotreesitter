@@ -50,7 +50,7 @@ you set a timeout, a memory budget or work limits (see
 | `#any-match?` / `#any-not-match?` | supported |
 | `#select-adjacent!` | supported |
 | `#strip!` | supported |
-| `#count?` (`>`, `<`, `>=`, `<=`, `==`, `!=`) | supported |
+| `#count?` (`">"`, `"<"`, `">="`, `"<="`, `"=="`, `"!="`) | supported; the operator needs its quotes |
 | `#is-exported?` | supported |
 | `#set!` directive | supported (read with `SetValues`) |
 | `#set! @capture key value` | accepted; `SetValues` and highlight priorities ignore it |
@@ -62,8 +62,8 @@ All shipped highlight and tags queries compile (`206/206` highlight, `84/84` tag
 Text predicates follow the tree-sitter CLI 0.27.1 on purpose, matching
 `tree-sitter query`: the `#any-*` string forms (`#any-eq?`, `#any-not-eq?`,
 `#any-match?`, `#any-not-match?`) never reject a match, because they pass both
-when one node satisfies the predicate and when none does, and every text
-predicate passes on a capture with zero nodes.
+when one node satisfies the predicate and when none does. Every predicate passes
+on a capture with zero nodes, except `#count?`, which counts zero.
 
 ## Adding a language
 

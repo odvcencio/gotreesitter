@@ -100,10 +100,6 @@ func ExportGrammarJSON(g *Grammar) ([]byte, error) {
 		out.Reserved = &orderedReserved{sets: g.ReservedWordSets}
 	}
 
-	if g.WantsForest {
-		out.Gotreesitter = &grammarJSONExtensions{WantsForest: g.WantsForest}
-	}
-
 	data, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("marshal grammar.json: %w", err)
@@ -115,17 +111,16 @@ func ExportGrammarJSON(g *Grammar) ([]byte, error) {
 
 // exportGrammar is the JSON structure for grammar.json output.
 type exportGrammar struct {
-	Name         string                 `json:"name"`
-	Word         string                 `json:"word,omitempty"`
-	Rules        *orderedRules          `json:"rules"`
-	Extras       []interface{}          `json:"extras"`
-	Conflicts    [][]string             `json:"conflicts"`
-	Precedences  [][]interface{}        `json:"precedences"`
-	Externals    []interface{}          `json:"externals"`
-	Inline       []string               `json:"inline"`
-	Supertypes   []string               `json:"supertypes"`
-	Reserved     *orderedReserved       `json:"reserved,omitempty"`
-	Gotreesitter *grammarJSONExtensions `json:"gotreesitter,omitempty"`
+	Name        string           `json:"name"`
+	Word        string           `json:"word,omitempty"`
+	Rules       *orderedRules    `json:"rules"`
+	Extras      []interface{}    `json:"extras"`
+	Conflicts   [][]string       `json:"conflicts"`
+	Precedences [][]interface{}  `json:"precedences"`
+	Externals   []interface{}    `json:"externals"`
+	Inline      []string         `json:"inline"`
+	Supertypes  []string         `json:"supertypes"`
+	Reserved    *orderedReserved `json:"reserved,omitempty"`
 }
 
 // exportPrecedenceLevels converts the Grammar's precedence levels to the

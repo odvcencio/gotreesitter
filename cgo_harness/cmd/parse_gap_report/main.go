@@ -28,6 +28,7 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified"
 	"github.com/odvcencio/gotreesitter/internal/diag"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/luapattern"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
@@ -233,7 +234,6 @@ type runtimeStats struct {
 	ParseWallNS                           int64         `json:"parse_wall_ns,omitempty"`
 	SetupParseNS                          int64         `json:"setup_parse_ns,omitempty"`
 	TreeEditNS                            int64         `json:"tree_edit_ns,omitempty"`
-	IncrementalReuseNS                    int64         `json:"incremental_reuse_ns,omitempty"`
 	IncrementalReparseNS                  int64         `json:"incremental_reparse_ns,omitempty"`
 	EditFixture                           string        `json:"edit_fixture,omitempty"`
 	EditSelector                          string        `json:"edit_selector,omitempty"`
@@ -1447,8 +1447,9 @@ func parseGoIncremental(r *runner, source []byte, oldTree *gotreesitter.Tree) (*
 		if r.entry.TokenSourceFactory == nil {
 			return nil, gotreesitter.IncrementalParseProfile{}, false, fmt.Errorf("token_source backend without factory")
 		}
-		tree, profile, err := r.goParser.ParseIncrementalWithTokenSourceProfiled(source, oldTree, r.entry.TokenSourceFactory(source, r.goLang))
-		return tree, profile, true, err
+		result, err := r.goParser.ParseWith(source, gotreesitter.WithOldTree(oldTree),
+			gotreesitter.WithTokenSource(r.entry.TokenSourceFactory(source, r.goLang)), gotreesitter.WithProfiling())
+		return result.Tree, result.Profile, true, err
 	case grammars.ParseBackendDFA, grammars.ParseBackendDFAPartial:
 		tree, profile, err := r.goParser.ParseIncrementalProfiled(source, oldTree)
 		return tree, profile, true, err
@@ -1810,7 +1811,7 @@ func hotGLRStatesFromProfile(lang *gotreesitter.Language, stats []diag.Ambiguity
 			for _, action := range stat.Actions {
 				row.Actions = append(row.Actions, hotGLRAction{
 					Type:              action.Type,
-					TypeName:          parseActionTypeName(gotreesitter.ParseActionType(action.Type)),
+					TypeName:          parseActionTypeName(engine.ParseActionType(action.Type)),
 					State:             action.State,
 					Symbol:            uint16(action.Symbol),
 					SymbolName:        symbolName(lang, gotreesitter.Symbol(action.Symbol)),
@@ -1838,15 +1839,15 @@ func symbolName(lang *gotreesitter.Language, sym gotreesitter.Symbol) string {
 	return lang.SymbolNames[idx]
 }
 
-func parseActionTypeName(t gotreesitter.ParseActionType) string {
+func parseActionTypeName(t engine.ParseActionType) string {
 	switch t {
-	case gotreesitter.ParseActionShift:
+	case engine.ParseActionShift:
 		return "shift"
-	case gotreesitter.ParseActionReduce:
+	case engine.ParseActionReduce:
 		return "reduce"
-	case gotreesitter.ParseActionAccept:
+	case engine.ParseActionAccept:
 		return "accept"
-	case gotreesitter.ParseActionRecover:
+	case engine.ParseActionRecover:
 		return "recover"
 	default:
 		return fmt.Sprintf("action_%d", t)
@@ -1983,10 +1984,9 @@ func executeEditIteration(r *runner, prep preparedEditIteration, source []byte, 
 	defer tree.Release()
 	stats := statsFromGoTree(r, tree, 0, 0)
 	if ok {
-		stats.ParseWallNS = profile.ReparseNanos + profile.ReuseCursorNanos
+		stats.ParseWallNS = profile.ReparseNanos
 		stats.SetupParseNS = prep.setupNS
 		stats.TreeEditNS = editNS
-		stats.IncrementalReuseNS = profile.ReuseCursorNanos
 		stats.IncrementalReparseNS = profile.ReparseNanos
 		stats.NodesAllocated = int(profile.NewNodesAllocated)
 		stats.Tokens = profile.TokensConsumed

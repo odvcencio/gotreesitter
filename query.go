@@ -8,15 +8,6 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
-const (
-	// PatternIssueImpossibleChild marks a pattern step that asserts a named
-	// node type as a direct child of a parent node type that this
-	// language's compiled parse tables prove can never hold it. See the doc
-	// comment on ValidateQueryPatterns for exactly what "prove" means here
-	// and this analysis's known blind spots.
-	PatternIssueImpossibleChild PatternIssueKind = 0
-)
-
 // LookaheadIterator iterates over valid symbols for a given parse state.
 // It precomputes the full set of symbols that have valid parse actions in
 // the specified state, enabling autocomplete and error diagnostic use cases.
@@ -65,56 +56,13 @@ func (it *LookaheadIterator) ResetState(state StateID) error {
 	return wrapEngineError(r0)
 }
 
-// Pattern is a single top-level S-expression pattern in a query.
-type Pattern struct {
-	raw engine.Pattern
-}
-
-var (
-	_ [0]struct{}                         = [unsafe.Offsetof(Pattern{}.raw)]struct{}{}
-	_ [unsafe.Sizeof(Pattern{})]struct{}  = [unsafe.Sizeof(engine.Pattern{})]struct{}{}
-	_ [unsafe.Alignof(Pattern{})]struct{} = [unsafe.Alignof(engine.Pattern{})]struct{}{}
-)
-
-// PatternIssue reports one pattern step ValidateQueryPatterns found
-// structurally unreachable.
-type PatternIssue struct {
-	Kind         PatternIssueKind
-	PatternIndex int
-	ParentType   string
-	ChildType    string
-	StartByte    uint32
-	EndByte      uint32
-}
-
-var (
-	_ [unsafe.Sizeof(PatternIssue{})]struct{}                = [unsafe.Sizeof(engine.PatternIssue{})]struct{}{}
-	_ [unsafe.Alignof(PatternIssue{})]struct{}               = [unsafe.Alignof(engine.PatternIssue{})]struct{}{}
-	_ [unsafe.Offsetof(PatternIssue{}.Kind)]struct{}         = [unsafe.Offsetof(engine.PatternIssue{}.Kind)]struct{}{}
-	_ [unsafe.Offsetof(PatternIssue{}.PatternIndex)]struct{} = [unsafe.Offsetof(engine.PatternIssue{}.PatternIndex)]struct{}{}
-	_ [unsafe.Offsetof(PatternIssue{}.ParentType)]struct{}   = [unsafe.Offsetof(engine.PatternIssue{}.ParentType)]struct{}{}
-	_ [unsafe.Offsetof(PatternIssue{}.ChildType)]struct{}    = [unsafe.Offsetof(engine.PatternIssue{}.ChildType)]struct{}{}
-	_ [unsafe.Offsetof(PatternIssue{}.StartByte)]struct{}    = [unsafe.Offsetof(engine.PatternIssue{}.StartByte)]struct{}{}
-	_ [unsafe.Offsetof(PatternIssue{}.EndByte)]struct{}      = [unsafe.Offsetof(engine.PatternIssue{}.EndByte)]struct{}{}
-)
-
-// String renders a human-readable diagnostic, e.g. for logging or lint output.
-func (i PatternIssue) String() string {
-	r0 := valueCast[PatternIssue, engine.PatternIssue](i).String()
-	return r0
-}
-
-// PatternIssueKind classifies a problem ValidateQueryPatterns can report.
-type PatternIssueKind uint8
-
-var (
-	_ [unsafe.Sizeof(PatternIssueKind(0))]struct{}  = [unsafe.Sizeof(engine.PatternIssueKind(0))]struct{}{}
-	_ [unsafe.Alignof(PatternIssueKind(0))]struct{} = [unsafe.Alignof(engine.PatternIssueKind(0))]struct{}{}
-)
-
 // Query holds compiled patterns parsed from a tree-sitter .scm query file.
 // It can be executed against a syntax tree to find matching nodes and
 // return captured names.
+//
+// A query also runs on trees of another *Language than the one that it was compiled for. Its
+// names then mean the node types and fields of that language. A name that the language does
+// not have matches nothing.
 //
 // Query is safe for concurrent calls to Execute, ExecuteInto, ExecuteNode, and
 // Exec after construction. Each goroutine must use its own QueryCursor and any
@@ -203,22 +151,25 @@ func (q *Query) ExecuteNode(node *Node, lang *Language, source []byte) []QueryMa
 	return sliceCast[engine.QueryMatch, QueryMatch](r0)
 }
 
-// IsPatternGuaranteedAtStep reports whether all steps through stepIndex are
-// definite and non-quantified.
-func (q *Query) IsPatternGuaranteedAtStep(patternIndex uint32, stepIndex uint32) bool {
-	r0 := (*engine.Query)(unsafe.Pointer(q)).IsPatternGuaranteedAtStep(patternIndex, stepIndex)
+// IsPatternGuaranteedAtStep reports whether a match that has got to the step at byteOffset of
+// the query source is certain to be completed. It can be false where C's
+// ts_query_is_pattern_guaranteed_at_step is true, because grammar files do not hold all that
+// C's analysis reads. In the bundled queries that is so for 23 of 7,160 patterns.
+func (q *Query) IsPatternGuaranteedAtStep(byteOffset uint32) bool {
+	r0 := (*engine.Query)(unsafe.Pointer(q)).IsPatternGuaranteedAtStep(byteOffset)
 	return r0
 }
 
-// IsPatternNonLocal reports whether the pattern can begin at multiple roots.
+// IsPatternNonLocal reports whether the pattern is not rooted and can match across a
+// repetition of siblings that is split over several subtrees. A cursor with a byte range must
+// look at more of the tree for such a pattern.
 func (q *Query) IsPatternNonLocal(patternIndex uint32) bool {
 	r0 := (*engine.Query)(unsafe.Pointer(q)).IsPatternNonLocal(patternIndex)
 	return r0
 }
 
-// IsPatternRooted reports whether the pattern has exactly one root step at
-// depth 0 and that step is not quantified. Quantified roots span siblings.
-// Rooted patterns start matching from a single concrete root.
+// IsPatternRooted reports whether every match of the pattern has a single root node. A
+// pattern whose top level holds several nodes, such as a sequence of siblings, is not rooted.
 func (q *Query) IsPatternRooted(patternIndex uint32) bool {
 	r0 := (*engine.Query)(unsafe.Pointer(q)).IsPatternRooted(patternIndex)
 	return r0
@@ -250,20 +201,14 @@ func (q *Query) StartByteForPattern(patternIndex uint32) (uint32, bool) {
 	return r0, r1
 }
 
-// StepIsDefinite reports whether a pattern step matches a definite symbol
-// (i.e. not wildcard).
-func (q *Query) StepIsDefinite(patternIndex uint32, stepIndex uint32) bool {
-	r0 := (*engine.Query)(unsafe.Pointer(q)).StepIsDefinite(patternIndex, stepIndex)
-	return r0
-}
-
-// StringCount returns the number of unique string literals in this query.
+// StringCount returns the number of unique strings in the predicates of this query: their
+// names and the arguments that are no captures.
 func (q *Query) StringCount() uint32 {
 	r0 := (*engine.Query)(unsafe.Pointer(q)).StringCount()
 	return r0
 }
 
-// StringValueForID returns the string literal for the given string id.
+// StringValueForID returns the string with the given id.
 func (q *Query) StringValueForID(id uint32) (string, bool) {
 	r0, r1 := (*engine.Query)(unsafe.Pointer(q)).StringValueForID(id)
 	return r0, r1
@@ -271,6 +216,7 @@ func (q *Query) StringValueForID(id uint32) (string, bool) {
 
 // QueryCapture is a single captured node within a match.
 type QueryCapture struct {
+	// Name is the name in the query, without the @.
 	Name     string
 	Node     *Node
 	override unsafe.Pointer
@@ -309,8 +255,8 @@ func (c QueryCapture) Range() Range {
 	return valueCast[engine.Range, Range](r0)
 }
 
-// Text returns the effective text for this capture. If TextOverride is set
-// (e.g. by the #strip! directive), it is returned. Otherwise, if the
+// Text returns the effective text for this capture. If the #strip! directive
+// changed the text, the new text is returned. Otherwise, if the
 // #offset! directive adjusted the capture's range, the source text for that
 // adjusted range is returned. Otherwise the node's own source text is
 // returned.
@@ -341,8 +287,8 @@ var (
 	_ [unsafe.Alignof(QueryCursor{})]struct{} = [unsafe.Alignof(engine.QueryCursor{})]struct{}{}
 )
 
-// DidExceedMatchLimit reports whether query execution had additional matches
-// beyond the configured match limit.
+// DidExceedMatchLimit reports whether matches can be missing: the tree has more
+// than SetMaxMatches allows, or the work budget ran out.
 func (c *QueryCursor) DidExceedMatchLimit() bool {
 	r0 := (*engine.QueryCursor)(unsafe.Pointer(c)).DidExceedMatchLimit()
 	return r0
@@ -362,7 +308,7 @@ func (c *QueryCursor) DidExceedMatchLimit() bool {
 // node can also come back fewer times than NextMatch matches hold it.
 // A call to NextMatch after NextCapture skips the matches NextCapture
 // started. This differs from C.
-// SetMatchLimit counts each match once, on its first capture that passes
+// SetMaxMatches counts each match once, on its first capture that passes
 // the predicates. This count happens even if that capture is then dropped
 // by a directive or disabled. The stream ends at the first capture of the
 // match after the limit.
@@ -378,9 +324,11 @@ func (c *QueryCursor) NextMatch() (QueryMatch, bool) {
 }
 
 // SetByteRange restricts matches to nodes that intersect [startByte, endByte).
-// As in tree-sitter C, endByte == 0 is the unbounded-end sentinel.
-func (c *QueryCursor) SetByteRange(startByte uint32, endByte uint32) {
-	(*engine.QueryCursor)(unsafe.Pointer(c)).SetByteRange(startByte, endByte)
+// As in tree-sitter C, endByte == 0 is the unbounded-end sentinel. It returns
+// false, and leaves the cursor as it was, when endByte lies before startByte.
+func (c *QueryCursor) SetByteRange(startByte uint32, endByte uint32) bool {
+	r0 := (*engine.QueryCursor)(unsafe.Pointer(c)).SetByteRange(startByte, endByte)
+	return r0
 }
 
 // SetContainingByteRange restricts matches to those that lie in [startByte, endByte) with all
@@ -400,12 +348,6 @@ func (c *QueryCursor) SetContainingPointRange(startPoint Point, endPoint Point) 
 	return r0
 }
 
-// SetMatchLimit sets the maximum number of matches this cursor can return.
-// A limit of 0 means unlimited.
-func (c *QueryCursor) SetMatchLimit(limit uint32) {
-	(*engine.QueryCursor)(unsafe.Pointer(c)).SetMatchLimit(limit)
-}
-
 // SetMatchWorkBudget bounds the number of enumeration steps the matcher may
 // take per (pattern,node) attempt, guarding against pathological O(2^n)
 // queries. A limit of 0 means unlimited. The default is defaultQueryMatchWorkBudget.
@@ -415,6 +357,16 @@ func (c *QueryCursor) SetMatchWorkBudget(limit int) {
 	(*engine.QueryCursor)(unsafe.Pointer(c)).SetMatchWorkBudget(limit)
 }
 
+// SetMaxMatches sets the maximum number of matches this cursor returns.
+// A limit of 0 means unlimited.
+//
+// It is not C's ts_query_cursor_set_match_limit, which limits the matches in
+// progress and drops the earliest one when there are more. This cursor has no
+// such limit; SetMatchWorkBudget bounds its work.
+func (c *QueryCursor) SetMaxMatches(limit uint32) {
+	(*engine.QueryCursor)(unsafe.Pointer(c)).SetMaxMatches(limit)
+}
+
 // SetMaxStartDepth limits the depth at which new matches can begin.
 // Depth 0 means only the starting node passed to Exec.
 func (c *QueryCursor) SetMaxStartDepth(depth uint32) {
@@ -422,9 +374,12 @@ func (c *QueryCursor) SetMaxStartDepth(depth uint32) {
 }
 
 // SetPointRange restricts matches to nodes that intersect [startPoint, endPoint).
-// As in tree-sitter C, an all-zero end point is the unbounded-end sentinel.
-func (c *QueryCursor) SetPointRange(startPoint Point, endPoint Point) {
-	(*engine.QueryCursor)(unsafe.Pointer(c)).SetPointRange(valueCast[Point, engine.Point](startPoint), valueCast[Point, engine.Point](endPoint))
+// As in tree-sitter C, an all-zero end point is the unbounded-end sentinel. It
+// returns false, and leaves the cursor as it was, when endPoint lies before
+// startPoint.
+func (c *QueryCursor) SetPointRange(startPoint Point, endPoint Point) bool {
+	r0 := (*engine.QueryCursor)(unsafe.Pointer(c)).SetPointRange(valueCast[Point, engine.Point](startPoint), valueCast[Point, engine.Point](endPoint))
+	return r0
 }
 
 // SetUTF16Range restricts matches to nodes that intersect the given UTF-16
@@ -436,6 +391,7 @@ func (c *QueryCursor) SetUTF16Range(tree *Tree, startCodeUnit uint32, endCodeUni
 
 // QueryMatch represents a successful pattern match with its captures.
 type QueryMatch struct {
+	// PatternIndex is the number of the pattern in the query, from 0.
 	PatternIndex int
 	Captures     []QueryCapture
 }
@@ -458,9 +414,7 @@ func (m QueryMatch) SetValues(q *Query, key string) []string {
 	return r0
 }
 
-// QueryOption configures optional NewQuery compile-time behavior. The zero
-// value of every option is a no-op, so existing two-argument NewQuery(source,
-// lang) call sites are unaffected.
+// QueryOption configures NewQueryWithOptions.
 type QueryOption func(*queryCompileOptions)
 
 // QueryPredicate is a post-match constraint attached to a pattern.
@@ -487,8 +441,11 @@ type QueryOption func(*queryCompileOptions)
 //   - (#not-has-parent? @a type ...)
 //   - (#is? ...), (#is-not? ...)
 //   - (#set! key value), (#set! @a key value), (#offset! @cap ...)
-//   - (#count? @a op value)       -- op: >, <, >=, <=, ==, !=
+//   - (#count? @a "op" value)     -- op: >, <, >=, <=, ==, !=
 //   - (#is-exported? @a)
+//
+// A predicate stands inside the parentheses of its pattern and applies to the whole match.
+// Every predicate but #count? passes if the match does not have the capture.
 type QueryPredicate struct {
 	raw engine.QueryPredicate
 }
@@ -524,17 +481,6 @@ var (
 	_ [unsafe.Offsetof(QueryPropertyPredicate{}.Positive)]struct{} = [unsafe.Offsetof(engine.QueryPropertyPredicate{}.Positive)]struct{}{}
 )
 
-// QueryStep is one matching instruction within a pattern.
-type QueryStep struct {
-	raw engine.QueryStep
-}
-
-var (
-	_ [0]struct{}                           = [unsafe.Offsetof(QueryStep{}.raw)]struct{}{}
-	_ [unsafe.Sizeof(QueryStep{})]struct{}  = [unsafe.Sizeof(engine.QueryStep{})]struct{}{}
-	_ [unsafe.Alignof(QueryStep{})]struct{} = [unsafe.Alignof(engine.QueryStep{})]struct{}{}
-)
-
 // NewLookaheadIterator creates an iterator over all symbols that have valid
 // parse actions in the given state. Returns an error if the state is out of
 // range for the language's parse tables.
@@ -545,20 +491,13 @@ func NewLookaheadIterator(lang *Language, state StateID) (*LookaheadIterator, er
 
 // NewQuery compiles query source (tree-sitter .scm format) against a language.
 // It returns an error if the query syntax is invalid or references unknown
-// node types or field names.
-//
-// NewQuery is a thin call to NewQueryWithOptions with no options; its
-// signature and behavior are unchanged from before NewQueryWithOptions
-// existed. See NewQueryWithOptions to opt into WithStrictPatternValidation.
+// node types or field names. See WithStrictPatternValidation for a stricter check.
 func NewQuery(source string, lang *Language) (*Query, error) {
 	r0, r1 := engine.NewQuery(source, lang.engine())
 	return (*Query)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
-// NewQueryWithOptions compiles query source the same way NewQuery does, plus
-// any QueryOptions. opts is empty in every existing call site through
-// NewQuery and defaults to NewQuery's exact behavior; see
-// WithStrictPatternValidation for the one option currently defined.
+// NewQueryWithOptions is NewQuery with options.
 func NewQueryWithOptions(source string, lang *Language, opts ...QueryOption) (*Query, error) {
 	var cfg queryCompileOptions
 	for _, opt := range opts {
@@ -570,120 +509,10 @@ func NewQueryWithOptions(source string, lang *Language, opts ...QueryOption) (*Q
 	return (*Query)(unsafe.Pointer(q)), wrapEngineError(err)
 }
 
-// ValidateQueryPatterns checks q's compiled patterns against lang's
-// compiled grammar tables and reports every pattern step that structurally
-// can never match -- gotreesitter's counterpart to the class of query
-// tree-sitter's C ts_query_new statically rejects at compile time with
-// TSQueryErrorStructure ("Impossible pattern"). q must have been compiled
-// against lang (Query does not retain its own Language reference, matching
-// every other Query method that takes lang explicitly).
-//
-// gotreesitter's NewQuery does not reject these by default -- see
-// WithStrictPatternValidation for an opt-in that does -- so ValidateQueryPatterns
-// exists for callers who want to audit an already-compiled Query on demand,
-// listing every offending step rather than stopping at the first the way a
-// strict compile would.
-//
-// # What this checks
-//
-// For a pattern step of the form "(parent (child) ...)" -- one concrete,
-// named node type asserted as a direct, field-less child of another
-// concrete, named parent step -- this walks lang's compiled LR parse tables
-// (the same tables the parser itself executes: ParseTable/SmallParseTable/
-// ParseActions/LargeStateGotos) to determine whether any reduction that
-// produces `parent` can ever place `child` among its immediate children. A
-// step is flagged only when the tables affirmatively prove no such
-// reduction exists among everything they expose; whenever the analysis
-// cannot reach a confident answer, it reports nothing for that step rather
-// than guessing.
-//
-// # What this does not check, and why
-//
-// tree-sitter's own "Impossible pattern" analysis (lib/src/query.c,
-// ts_query__analyze_patterns) walks the same generated LR automaton this
-// does, but the C tool that builds it still has the grammar's original
-// production right-hand sides in scope. gotreesitter only carries that shape
-// for languages grammargen assembles at build time
-// (Language.ProductionSignatures); every language decoded from a ts2go blob
-// -- which includes every core-nine language this repository has ever found
-// a dead pattern in, and every language this function's own tests exercise
-// -- leaves ProductionSignatures empty, because tree-sitter's generated
-// parser.c never embeds production right-hand sides either (the code
-// generator throws that shape away once the tables are built). So this
-// reconstructs an approximation of "legal child sets" from the compiled
-// action/goto tables instead of reproducing C's analysis exactly:
-//
-//   - Unknown node type names and unknown field names are not re-checked
-//     here: NewQuery already rejects both unconditionally, for every caller,
-//     before a *Query can exist. There is nothing left for a post-compile
-//     validator to add for those two classes.
-//   - Field-constrained children ("field: (child)") are never flagged.
-//     Legal field/child associations live in per-production field maps
-//     keyed by production ID; this analysis tracks which automaton state an
-//     edge lands in, not which production ID or child index it belongs to,
-//     so it has no ground truth for field legality. Skipped, not guessed.
-//   - Alternation branches ("[(a) (b)]") are never flagged, whether the
-//     alternation is itself a child step or contains one: QueryStep folds an
-//     alternation's branches into step.alternatives rather than ordinary
-//     nested steps, and this analysis does not walk that shape at all.
-//   - Anchors (".") and quantifiers (?, *, +) are ignored: this only answers
-//     "can child ever occur under parent at all", never "at this exact
-//     position" or "exactly this many times".
-//   - The check is existence-only, not position-aware: it unions together
-//     every child position of every production that ever reduces to
-//     `parent`. That makes it an over-approximation of the true per-position
-//     legal child set -- see Soundness below.
-//   - Hidden (invisible) wrapper symbols are resolved transitively (their
-//     own legal children substitute for the wrapper, recursively, up to a
-//     bounded depth) so ordinary grammar-generated flattening (repeat/choice
-//     helpers, hidden alternatives) does not produce false positives. A
-//     production's AliasSequences overrides are applied at that exact
-//     production only, not propagated through further transitive hidden
-//     lookups beyond it.
-//   - GLR conflict actions, error-recovery ("RECOVER") transitions, and
-//     "extra" (e.g. comment) tokens are read exactly as the tables encode
-//     them, with no special-casing. This can only make the computed
-//     legal-child set larger (more conservative), never smaller.
-//   - A grammar too large for this analysis to walk cleanly (see
-//     maxLanguageChildAnalysisStates) is skipped entirely: every step in
-//     every one of its queries reports no issue.
-//
-// # Soundness
-//
-// This analysis is built to be a (possibly loose) over-approximation of the
-// true legal-child relation, not an exact reproduction of it: every signal
-// it collects -- raw automaton edges into parent-interior states, this
-// language's AliasSequences overrides, and hidden-symbol flattening -- can
-// only add candidate children, never remove one the grammar genuinely
-// allows. A returned PatternIssue is therefore a strong, tables-backed
-// claim, but the absence of one is not proof the pattern is meaningful --
-// only that this analysis could not disprove it. That asymmetry is
-// deliberate: a false "impossible" verdict would silently break a real,
-// working query for an opted-in caller, which this treats as worse than a
-// missed detection (the status quo before this function existed).
-func ValidateQueryPatterns(lang *Language, q *Query) []PatternIssue {
-	r0 := engine.ValidateQueryPatterns(lang.engine(), (*engine.Query)(unsafe.Pointer(q)))
-	return sliceCast[engine.PatternIssue, PatternIssue](r0)
-}
-
-// WithStrictPatternValidation opts NewQuery into rejecting a query whose
-// compiled patterns ValidateQueryPatterns proves structurally impossible,
-// mirroring tree-sitter's C ts_query_new: a query with at least one such
-// pattern fails to compile at all, reporting the first offending pattern
-// (source order) as the error, exactly as C reports only the first
-// "Impossible pattern" it hits and rejects the whole multi-pattern query.
-//
-// This is opt-in, not the default, for two reasons: gotreesitter's default
-// NewQuery behavior must not change for existing callers, and dozens of this
-// repository's own currently-shipping fleet grammars' inferred queries this
-// analysis flags at least one dead pattern in today (see
-// grammars/tags_query_infer.go's "Impossible-pattern fixes" note for the
-// core-nine languages already audited and fixed) -- enabling this by default
-// would break compilation for languages nobody has audited yet. See
-// ValidateQueryPatterns for exactly what the underlying analysis proves and
-// its known blind spots; this option can reject a query the analysis
-// confidently disproves, but it can also let a genuinely dead pattern
-// through undetected the way NewQuery always has.
+// WithStrictPatternValidation makes the compiler refuse a pattern that no tree of the
+// language can match, such as one that asks for a child that its parent never has.
+// tree-sitter's ts_query_new always does ("Impossible pattern"). The check reads the parse
+// tables. It can take much longer than the rest of the compilation, so it is an option.
 func WithStrictPatternValidation() QueryOption {
 	opt := engine.WithStrictPatternValidation()
 	return func(cfg *queryCompileOptions) {

@@ -89,7 +89,7 @@ func TestParserPoolParseWithTokenSource(t *testing.T) {
 	pool := NewParserPool(lang)
 	src := []byte("1+2+3")
 
-	ts := &testLexerTokenSource{lexer: NewLexer(lang.lexStates(), src)}
+	ts := &arithmeticTokens{src: src}
 
 	tree, err := pool.ParseWithTokenSource(src, ts)
 	if err != nil {
@@ -103,7 +103,7 @@ func TestParserPoolParseWithTokenSource(t *testing.T) {
 	}
 }
 
-func TestParserPoolParseUTF16Conveniences(t *testing.T) {
+func TestParserPoolParseUTF16(t *testing.T) {
 	lang := buildArithmeticLanguage()
 	pool := NewParserPool(lang)
 	source := utf16Units("1+2+3")
@@ -117,66 +117,6 @@ func TestParserPoolParseUTF16Conveniences(t *testing.T) {
 	}
 	if got, want := tree.RootNode().Text(tree.Source()), "1+2+3"; got != want {
 		t.Fatalf("ParseUTF16 root text = %q, want %q", got, want)
-	}
-
-	byteTree, err := pool.ParseUTF16Bytes(utf16BytesForTest(t, "1+2+3", UTF16LittleEndian), UTF16LittleEndian)
-	if err != nil {
-		t.Fatalf("ParseUTF16Bytes failed: %v", err)
-	}
-	if got, want := byteTree.RootNode().SExpr(lang), tree.RootNode().SExpr(lang); got != want {
-		t.Fatalf("ParseUTF16Bytes SExpr = %q, want %q", got, want)
-	}
-}
-
-func TestParserPoolParseUTF16TokenSourceFactoryConveniences(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	pool := NewParserPool(lang)
-	seedParser := NewParser(lang)
-	factory := dfaTokenSourceFactoryForTest(t, seedParser)
-
-	oldSource := utf16Units("1+2")
-	oldTree, err := pool.ParseUTF16WithTokenSourceFactory(oldSource, factory)
-	if err != nil {
-		t.Fatalf("ParseUTF16WithTokenSourceFactory failed: %v", err)
-	}
-
-	newSource := utf16Units("1+3")
-	if ok := oldTree.EditUTF16(UTF16Edit{
-		StartCodeUnit:  2,
-		OldEndCodeUnit: 3,
-		NewEndCodeUnit: 3,
-	}, newSource); !ok {
-		t.Fatal("EditUTF16 returned false")
-	}
-	incrTree, err := pool.ParseIncrementalUTF16WithTokenSourceFactory(newSource, oldTree, factory)
-	if err != nil {
-		t.Fatalf("ParseIncrementalUTF16WithTokenSourceFactory failed: %v", err)
-	}
-	if got, want := incrTree.RootNode().Text(incrTree.Source()), "1+3"; got != want {
-		t.Fatalf("incremental UTF16 factory root text = %q, want %q", got, want)
-	}
-
-	byteTree, err := pool.ParseUTF16BytesWithTokenSourceFactory(utf16BytesForTest(t, "1+3", UTF16BigEndian), UTF16BigEndian, factory)
-	if err != nil {
-		t.Fatalf("ParseUTF16BytesWithTokenSourceFactory failed: %v", err)
-	}
-	if got, want := byteTree.RootNode().SExpr(lang), incrTree.RootNode().SExpr(lang); got != want {
-		t.Fatalf("ParseUTF16BytesWithTokenSourceFactory SExpr = %q, want %q", got, want)
-	}
-
-	if ok := incrTree.EditUTF16(UTF16Edit{
-		StartCodeUnit:  2,
-		OldEndCodeUnit: 3,
-		NewEndCodeUnit: 3,
-	}, utf16Units("1+4")); !ok {
-		t.Fatal("second EditUTF16 returned false")
-	}
-	byteIncrTree, err := pool.ParseIncrementalUTF16BytesWithTokenSourceFactory(utf16BytesForTest(t, "1+4", UTF16BigEndian), incrTree, UTF16BigEndian, factory)
-	if err != nil {
-		t.Fatalf("ParseIncrementalUTF16BytesWithTokenSourceFactory failed: %v", err)
-	}
-	if got, want := byteIncrTree.RootNode().Text(byteIncrTree.Source()), "1+4"; got != want {
-		t.Fatalf("incremental UTF16 byte factory root text = %q, want %q", got, want)
 	}
 }
 

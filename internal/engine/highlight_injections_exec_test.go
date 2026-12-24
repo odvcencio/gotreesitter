@@ -70,7 +70,7 @@ func TestInjectedLayersAreKept(t *testing.T) {
 	childLang := buildArithmeticLanguage()
 	var factory func([]byte) TokenSource
 	RegisterHighlighterInjection(parentLang.langName(), HighlighterInjectionSpec{
-		Query: `(content) @injection.content (#set! injection.language "child") (#set! injection.include-children)`,
+		Query: `((content) @injection.content (#set! injection.language "child") (#set! injection.include-children))`,
 		ResolveLanguage: func(string) (*Language, string, func([]byte) TokenSource, bool) {
 			return childLang, `(NUMBER) @number`, factory, true
 		},

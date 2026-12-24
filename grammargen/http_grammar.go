@@ -3,10 +3,9 @@ package grammargen
 // HttpGrammar returns the owned HTTP grammar.
 //
 // Baseline: https://github.com/rest-nvim/tree-sitter-http db8b4398de90b6d0b6c780aba96aaa2cd8e9202c (3.0.0, MIT).
-// Tables are built by internal/tablebuild (TableBuilderTreeSitter).
+// Tables are built by internal/tablebuild.
 func HttpGrammar() *Grammar {
 	g := NewGrammar("http")
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{3, 0, 0}
 
 	g.Define("document",

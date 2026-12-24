@@ -2,43 +2,21 @@ package engine
 
 import "strings"
 
-// InferGeneratedRepeatAuxMetadata fills GeneratedRepeatAux for older language
-// blobs that predate the explicit metadata bit.
-func InferGeneratedRepeatAuxMetadata(lang *Language) {
-	if lang == nil {
-		return
+// isRepetitionSymbol reports whether the generator made symbol i for a repetition, as its name
+// tells. Parsing does not need it: it is a bit of the grammar files and of the config hash.
+func isRepetitionSymbol(metadata []SymbolMetadata, names []string, tokenCount uint32, i int) bool {
+	meta := &metadata[i]
+	if meta.Visible || meta.Named || meta.Supertype || uint32(i) < tokenCount {
+		return false
 	}
-	for i := range lang.symbolMetadata() {
-		meta := &lang.symbolMetadata()[i]
-		if meta.GeneratedRepeatAux || meta.Visible || meta.Named || meta.Supertype {
-			continue
-		}
-		if lang.tokenCount() > 0 && uint32(i) < lang.tokenCount() {
-			continue
-		}
-		name := meta.SymbolName
-		if name == "" && i < len(lang.symbolNames()) {
-			name = lang.symbolNames()[i]
-		}
-		if isGeneratedRepeatAuxSymbolName(name) {
-			meta.GeneratedRepeatAux = true
-		}
+	name := meta.SymbolName
+	if name == "" && i < len(names) {
+		name = names[i]
 	}
-}
-
-func isGeneratedRepeatAuxSymbolName(name string) bool {
 	idx := strings.LastIndex(name, "_repeat")
 	if idx <= 0 {
 		return false
 	}
 	digits := name[idx+len("_repeat"):]
-	if digits == "" {
-		return false
-	}
-	for i := 0; i < len(digits); i++ {
-		if digits[i] < '0' || digits[i] > '9' {
-			return false
-		}
-	}
-	return true
+	return digits != "" && strings.Trim(digits, "0123456789") == ""
 }

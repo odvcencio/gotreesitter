@@ -42,8 +42,8 @@ func largeStateGotoKey(state StateID, sym Symbol) uint64 {
 // state, or 0 if it leads to none.
 func (l *Language) gotoTarget(state StateID, sym Symbol, cell uint16) StateID {
 	nonterminal := l.tokenCount() > 0 && uint32(sym) >= l.tokenCount()
-	if nonterminal && l.lenLargeStateGotos() > 0 {
-		if target, _ := l.lookupLargeStateGotoKey(largeStateGotoKey(state, sym)); target != 0 {
+	if nonterminal {
+		if target := l.largeStateGotos()[largeStateGotoKey(state, sym)]; target != 0 {
 			return target
 		}
 	}

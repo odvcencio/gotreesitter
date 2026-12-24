@@ -6,13 +6,6 @@ package grammargen
 // to tree-sitter v0.27.1.
 func YAMLGrammar() *Grammar {
 	g := yamlUpstreamGrammar()
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{0, 7, 2}
 	return g
 }
-
-// YAMLCoreGrammar returns YAMLGrammar. It was the recipe of the shipped tables
-// when the two differed.
-//
-// Deprecated: Use YAMLGrammar.
-func YAMLCoreGrammar() *Grammar { return YAMLGrammar() }

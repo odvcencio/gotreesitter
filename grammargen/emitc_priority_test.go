@@ -4,17 +4,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // emitcMinimalLang builds a small caller-supplied Language that EmitC can
 // emit, for direct-DFA fixtures that do not come from a Grammar.
-func emitcMinimalLang(names []string, tokenCount uint32, states []gotreesitter.LexState) *gotreesitter.Language {
-	meta := make([]gotreesitter.SymbolMetadata, len(names))
+func emitcMinimalLang(names []string, tokenCount uint32, states []engine.LexState) *engine.LanguageFields {
+	meta := make([]engine.SymbolMetadata, len(names))
 	for i := range meta {
-		meta[i] = gotreesitter.SymbolMetadata{Visible: true, Named: i > 0}
+		meta[i] = engine.SymbolMetadata{Visible: true, Named: i > 0}
 	}
-	lang := &gotreesitter.Language{
+	lang := &engine.LanguageFields{
 		LanguageVersion:    14,
 		SymbolCount:        uint32(len(names)),
 		TokenCount:         tokenCount,
@@ -27,12 +27,12 @@ func emitcMinimalLang(names []string, tokenCount uint32, states []gotreesitter.L
 		ParseTable:         [][]uint16{make([]uint16, len(names))},
 		SmallParseTable:    []uint16{0},
 		SmallParseTableMap: []uint32{0},
-		ParseActions:       []gotreesitter.ParseActionEntry{{}},
+		ParseActions:       []engine.ParseActionEntry{{}},
 		LexStates:          states,
 		ProductionIDCount:  0,
 		ExternalTokenCount: 0,
 	}
-	lang.LexModes = make([]gotreesitter.LexMode, lang.StateCount)
+	lang.LexModes = make([]engine.LexMode, lang.StateCount)
 	for i := range lang.LexModes {
 		lang.LexModes[i].SetLexStateIndex(0)
 	}
@@ -44,11 +44,11 @@ func emitcMinimalLang(names []string, tokenCount uint32, states []gotreesitter.L
 func TestEmitCConditionalAcceptTokenIsScoped(t *testing.T) {
 	names := []string{"", "a_tok", "root"}
 	// Explicit AcceptEOF branch.
-	lang := emitcMinimalLang(names, 2, []gotreesitter.LexState{
+	lang := emitcMinimalLang(names, 2, []engine.LexState{
 		{Default: -1, EOF: -1},
 		{AcceptEOF: true, Default: -1, EOF: -1},
 	})
-	code, err := EmitC("scoped_test", lang)
+	code, err := emitC("scoped_test", lang)
 	if err != nil {
 		t.Fatalf("EmitC explicit: %v", err)
 	}
@@ -59,11 +59,11 @@ func TestEmitCConditionalAcceptTokenIsScoped(t *testing.T) {
 		t.Fatalf("explicit EOF acceptance not braced:\n%s", code)
 	}
 	// Fallback synthesis branch (no explicit EOF anywhere).
-	lang2 := emitcMinimalLang(names, 2, []gotreesitter.LexState{
-		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+	lang2 := emitcMinimalLang(names, 2, []engine.LexState{
+		{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
 		{AcceptToken: 1, Default: -1, EOF: -1},
 	})
-	code2, err := EmitC("scoped_test", lang2)
+	code2, err := emitC("scoped_test", lang2)
 	if err != nil {
 		t.Fatalf("EmitC fallback: %v", err)
 	}
@@ -79,11 +79,11 @@ func TestEmitCConditionalAcceptTokenIsScoped(t *testing.T) {
 // better one in emitted C.
 func TestEmitCLexicalPrecedence(t *testing.T) {
 	names := []string{"", "a_tok", "ab_tok", "root"}
-	build := func(prioA, prioAB int16) *gotreesitter.Language {
-		return emitcMinimalLang(names, 3, []gotreesitter.LexState{
-			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+	build := func(prioA, prioAB int16) *engine.LanguageFields {
+		return emitcMinimalLang(names, 3, []engine.LexState{
+			{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
 			{AcceptToken: 1, AcceptPriority: prioA, Default: -1, EOF: -1,
-				Transitions: []gotreesitter.LexTransition{{Lo: 'b', Hi: 'b', NextState: 2}}},
+				Transitions: []engine.LexTransition{{Lo: 'b', Hi: 'b', NextState: 2}}},
 			{AcceptToken: 2, AcceptPriority: prioAB, Default: -1, EOF: -1},
 		})
 	}
@@ -99,7 +99,7 @@ func TestEmitCLexicalPrecedence(t *testing.T) {
 		{"negative priority", -5, 0, "-5", "0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			code, err := EmitC("prio_test", build(tc.prioA, tc.prioAB))
+			code, err := emitC("prio_test", build(tc.prioA, tc.prioAB))
 			if err != nil {
 				t.Fatalf("EmitC: %v", err)
 			}
@@ -140,12 +140,12 @@ func TestEmitCLexicalPrecedence(t *testing.T) {
 	// the pinned C test in cgo_harness; this checks the emitted guard
 	// carries the clause.
 	t.Run("empty span yields to consumed token", func(t *testing.T) {
-		lang := emitcMinimalLang(names, 3, []gotreesitter.LexState{
+		lang := emitcMinimalLang(names, 3, []engine.LexState{
 			{AcceptToken: 1, AcceptPriority: 0, Default: -1, EOF: -1,
-				Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+				Transitions: []engine.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
 			{AcceptToken: 2, AcceptPriority: 1, Default: -1, EOF: -1},
 		})
-		code, err := EmitC("prio_test", lang)
+		code, err := emitC("prio_test", lang)
 		if err != nil {
 			t.Fatalf("EmitC: %v", err)
 		}
@@ -157,14 +157,14 @@ func TestEmitCLexicalPrecedence(t *testing.T) {
 	// (mirrors internal/ccore/lexdfa.go:571-580), so a worse-priority
 	// token after the skip wins.
 	t.Run("skip reset yields to token after skip", func(t *testing.T) {
-		lang := emitcMinimalLang(names, 3, []gotreesitter.LexState{
-			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+		lang := emitcMinimalLang(names, 3, []engine.LexState{
+			{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
 			{AcceptToken: 1, AcceptPriority: 0, Default: -1, EOF: -1,
-				Transitions: []gotreesitter.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
-			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'b', Hi: 'b', NextState: 3}}},
+				Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
+			{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'b', Hi: 'b', NextState: 3}}},
 			{AcceptToken: 2, AcceptPriority: 1, Default: -1, EOF: -1},
 		})
-		code, err := EmitC("prio_test", lang)
+		code, err := emitC("prio_test", lang)
 		if err != nil {
 			t.Fatalf("EmitC: %v", err)
 		}
@@ -186,15 +186,15 @@ func TestEmitCImmediateAndSkipPrefixes(t *testing.T) {
 
 	t.Run("skip routes to after-whitespace start", func(t *testing.T) {
 		// Ordinary block states 0-2, after-whitespace block states 3-4.
-		states := []gotreesitter.LexState{
-			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{
+		states := []engine.LexState{
+			{Default: -1, EOF: -1, Transitions: []engine.LexTransition{
 				{Lo: ' ', Hi: ' ', NextState: 0, Skip: true},
 				{Lo: 'x', Hi: 'x', NextState: 1},
 				{Lo: '\r', Hi: '\r', NextState: 2},
 			}},
 			{AcceptToken: 1, Default: -1, EOF: -1},
 			{Skip: true, Default: -1, EOF: -1}, // terminal skip accept (CRLF-like), sink
-			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{
+			{Default: -1, EOF: -1, Transitions: []engine.LexTransition{
 				{Lo: ' ', Hi: ' ', NextState: 3, Skip: true},
 				{Lo: 'y', Hi: 'y', NextState: 4},
 			}},
@@ -205,7 +205,7 @@ func TestEmitCImmediateAndSkipPrefixes(t *testing.T) {
 		lang.LexModes[0].SetAfterWhitespaceLexStateIndex(3)
 		lang.LexModes[1].SetLexStateIndex(0)
 		lang.LexModes[1].SetAfterWhitespaceLexStateIndex(3)
-		code, err := EmitC("imm_test", lang)
+		code, err := emitC("imm_test", lang)
 		if err != nil {
 			t.Fatalf("EmitC: %v", err)
 		}
@@ -223,13 +223,13 @@ func TestEmitCImmediateAndSkipPrefixes(t *testing.T) {
 	t.Run("ambiguous skip prefix rejected", func(t *testing.T) {
 		// Trivia 'a' (state 1 accepts as skip) is also the prefix of real
 		// token "ab" (state 2).
-		states := []gotreesitter.LexState{
-			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
-			{Skip: true, Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'b', Hi: 'b', NextState: 2}}},
+		states := []engine.LexState{
+			{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+			{Skip: true, Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'b', Hi: 'b', NextState: 2}}},
 			{AcceptToken: 2, Default: -1, EOF: -1},
 		}
 		lang := emitcMinimalLang(names, 3, states)
-		code, err := EmitC("amb_test", lang)
+		code, err := emitC("amb_test", lang)
 		if err == nil {
 			t.Fatalf("EmitC accepted ambiguous skip prefix; emitted:\n%s", code)
 		}
@@ -242,13 +242,13 @@ func TestEmitCImmediateAndSkipPrefixes(t *testing.T) {
 	})
 
 	t.Run("terminal skip without continuation accepted", func(t *testing.T) {
-		states := []gotreesitter.LexState{
-			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: '\r', Hi: '\r', NextState: 1}}},
-			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: '\n', Hi: '\n', NextState: 2}}},
+		states := []engine.LexState{
+			{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: '\r', Hi: '\r', NextState: 1}}},
+			{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: '\n', Hi: '\n', NextState: 2}}},
 			{Skip: true, Default: -1, EOF: -1},
 		}
 		lang := emitcMinimalLang(names, 3, states)
-		if _, err := EmitC("crlf_test", lang); err != nil {
+		if _, err := emitC("crlf_test", lang); err != nil {
 			t.Fatalf("EmitC CRLF-like skip: %v", err)
 		}
 	})

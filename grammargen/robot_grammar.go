@@ -3,10 +3,9 @@ package grammargen
 // RobotGrammar returns the owned Robot Framework grammar.
 //
 // Baseline: https://github.com/Hubro/tree-sitter-robot 278958ff2fc44732833f717ee864c9fe4dae6e11 (1.2.0, ISC).
-// Tables are built by internal/tablebuild (TableBuilderTreeSitter).
+// Tables are built by internal/tablebuild.
 func RobotGrammar() *Grammar {
 	g := NewGrammar("robot")
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{1, 2, 0}
 
 	g.Define("source_file",

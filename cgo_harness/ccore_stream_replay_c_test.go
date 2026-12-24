@@ -24,6 +24,8 @@ import (
 	"github.com/odvcencio/gotreesitter/cgo_harness/internal/corecords"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind/bindtest"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -279,26 +281,26 @@ func streamReplaySnapshotLeaf(line string, lineIdx int, posBefore uint32, lastEx
 // engine uses, so the action count for (state, symbol) is read from the
 // actual table rather than inferred.
 func streamReplayActionIndex(gl *g.Language, state, sym int) uint16 {
-	denseLimit := int(gl.LargeStateCount)
+	denseLimit := int(langtables.Fields(gl).LargeStateCount)
 	if denseLimit == 0 {
-		denseLimit = len(gl.ParseTable)
+		denseLimit = len(langtables.Fields(gl).ParseTable)
 	}
 	if state < denseLimit {
-		if state < 0 || state >= len(gl.ParseTable) {
+		if state < 0 || state >= len(langtables.Fields(gl).ParseTable) {
 			return 0
 		}
-		row := gl.ParseTable[state]
+		row := langtables.Fields(gl).ParseTable[state]
 		if sym < 0 || sym >= len(row) {
 			return 0
 		}
 		return row[sym]
 	}
-	smallIdx := state - int(gl.LargeStateCount)
-	if smallIdx < 0 || smallIdx >= len(gl.SmallParseTableMap) {
+	smallIdx := state - int(langtables.Fields(gl).LargeStateCount)
+	if smallIdx < 0 || smallIdx >= len(langtables.Fields(gl).SmallParseTableMap) {
 		return 0
 	}
-	offset := gl.SmallParseTableMap[smallIdx]
-	table := gl.SmallParseTable
+	offset := langtables.Fields(gl).SmallParseTableMap[smallIdx]
+	table := langtables.Fields(gl).SmallParseTable
 	if int(offset) >= len(table) {
 		return 0
 	}
@@ -329,17 +331,17 @@ func streamReplayTableEntry(gl *g.Language, state, sym uint32) (count int, reusa
 	if idx == 0 {
 		return 0, false, true
 	}
-	if int(idx) >= len(gl.ParseActions) {
+	if int(idx) >= len(langtables.Fields(gl).ParseActions) {
 		return 0, false, false
 	}
-	entry := gl.ParseActions[idx]
+	entry := langtables.Fields(gl).ParseActions[idx]
 	return len(entry.Actions), entry.Reusable, true
 }
 
 // streamReplayLexModeEqual compares only the fields of C's TSLexerMode
 // (lex_state, external_lex_state, reserved_word_set_id), the struct memcmp'ed
 // at C/parser.c:470-503.
-func streamReplayLexModeEqual(a, b g.LexMode) bool {
+func streamReplayLexModeEqual(a, b engine.LexMode) bool {
 	return a.LexStateIndex() == b.LexStateIndex() &&
 		a.ExternalLexState == b.ExternalLexState &&
 		a.ReservedWordSetID == b.ReservedWordSetID
@@ -362,11 +364,11 @@ func streamReplayCacheReuseProven(gl *g.Language, ev streamReplayCacheEvidence, 
 	if uint64(ev.CacheParseState) != cState {
 		return false
 	}
-	if int(cState) >= len(gl.LexModes) || int(gState) >= len(gl.LexModes) {
+	if int(cState) >= len(langtables.Fields(gl).LexModes) || int(gState) >= len(langtables.Fields(gl).LexModes) {
 		return false
 	}
-	leafMode := gl.LexModes[cState]
-	currentMode := gl.LexModes[gState]
+	leafMode := langtables.Fields(gl).LexModes[cState]
+	currentMode := langtables.Fields(gl).LexModes[gState]
 	if currentMode.LexStateIndex() == ^uint32(0) {
 		return false
 	}
@@ -375,7 +377,7 @@ func streamReplayCacheReuseProven(gl *g.Language, ev streamReplayCacheEvidence, 
 		return false
 	}
 	if count > 0 && streamReplayLexModeEqual(leafMode, currentMode) &&
-		(ev.LeafSymbol != uint32(gl.KeywordCaptureToken) ||
+		(ev.LeafSymbol != uint32(langtables.Fields(gl).KeywordCaptureToken) ||
 			(!ev.CacheIsKeyword && uint64(ev.CacheParseState) == gState)) {
 		return true
 	}
@@ -436,8 +438,8 @@ func compareStreamSubtreeRecords(gl *g.Language, cLines, gLines []string) (diffL
 			gSt, err2 := strconv.ParseUint(gf["st"], 10, 16)
 			superficial := gl != nil && err1 == nil && err2 == nil && prevLeaf.sizeZero &&
 				prevLeaf.symbolKnown && snap.symbolKnown && prevLeaf.symbol == snap.symbol &&
-				int(cSt) < len(gl.LexModes) && int(gSt) < len(gl.LexModes) &&
-				streamReplayLexModeEqual(gl.LexModes[cSt], gl.LexModes[gSt])
+				int(cSt) < len(langtables.Fields(gl).LexModes) && int(gSt) < len(langtables.Fields(gl).LexModes) &&
+				streamReplayLexModeEqual(langtables.Fields(gl).LexModes[cSt], langtables.Fields(gl).LexModes[gSt])
 			if superficial {
 				externalEqual := false
 				if prevLeaf.externalKnown {
@@ -1155,15 +1157,15 @@ func streamReplayTestRoot() string {
 // lex mode {5}; state 2 has an action for symbol 7 unless present==false.
 func streamReplayTestLanguage(sym int, present bool, keywordCapture g.Symbol) *g.Language {
 	actionIdx := uint16(0)
-	actions := []g.ParseActionEntry{{}}
+	actions := []engine.ParseActionEntry{{}}
 	if present {
 		actionIdx = 1
-		actions = append(actions, g.ParseActionEntry{Actions: []g.ParseAction{{Type: g.ParseActionShift}}})
+		actions = append(actions, engine.ParseActionEntry{Actions: []engine.ParseAction{{Type: engine.ParseActionShift}}})
 	}
 	row2 := make([]uint16, 10)
 	row2[sym] = actionIdx
-	return &g.Language{
-		LexModes: []g.LexMode{
+	return langtables.New(&engine.LanguageFields{
+		LexModes: []engine.LexMode{
 			{LexState: 0},
 			{LexState: 5},
 			{LexState: 5},
@@ -1172,11 +1174,11 @@ func streamReplayTestLanguage(sym int, present bool, keywordCapture g.Symbol) *g
 		LargeStateCount:     4,
 		ParseTable:          [][]uint16{{}, {}, row2, {}},
 		ParseActions:        actions,
-		KeywordCaptureToken: keywordCapture,
+		KeywordCaptureToken: engine.Symbol(keywordCapture),
 		TokenCount:          10,
 		SymbolCount:         12,
 		StateCount:          4,
-	}
+	})
 }
 
 func TestStreamReplayZeroWidthCacheEvidence(t *testing.T) {

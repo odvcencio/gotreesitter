@@ -7,6 +7,5 @@ func init() {
 	blobReproducibilityCases = append(blobReproducibilityCases, blobReproducibilityCase{
 		name:     "jq",
 		blobPath: "../grammars/grammar_blobs/jq.bin",
-		lrSplit:  false,
 	})
 }

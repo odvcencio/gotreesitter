@@ -23,14 +23,13 @@ type cell struct {
 	gen            uint64
 	root           atomic.Uint64
 	released       atomic.Bool
-	stateLost      bool          // immutable, see ScannerStateLost
-	editing        bool          // an Edit is running on this cell (guarded by store.mu); a release then leaves the queueing of its entry to the Edit's commit
-	deferred       bool          // drop met a running Edit and did not queue the release of the root; Edit queues it at its commit (guarded by store.mu)
-	shortcut       *shortcutMemo // guarded by store.mu
-	includedRanges *rangeArray   // immutable, guarded by store.mu
-	notes          *notes        // how the parser came to the tree, or nil; immutable, guarded by store.mu
-	noted          byteEdit      // the edit of the tree after those notes, or noEdit; guarded by store.mu
-	local          bool          // a local reparse made this tree or one before it that it can have nodes from; immutable
+	stateLost      bool        // immutable, see ScannerStateLost
+	editing        bool        // an Edit is running on this cell (guarded by store.mu); a release then leaves the queueing of its entry to the Edit's commit
+	deferred       bool        // drop met a running Edit and did not queue the release of the root; Edit queues it at its commit (guarded by store.mu)
+	includedRanges *rangeArray // immutable, guarded by store.mu
+	notes          *notes      // how the parser came to the tree, or nil; immutable, guarded by store.mu
+	noted          byteEdit    // the edit of the tree after those notes, or noEdit; guarded by store.mu
+	local          bool        // a local reparse made this tree or one before it that it can have nodes from; immutable
 }
 
 // Local reports whether a local reparse made the tree or one before it that it can have nodes
@@ -75,8 +74,8 @@ func (c *storeCore) newCell(root Handle) *cell {
 
 // drop is the first half of Release and of the finalizer: in one section of
 // the short mutex it tests and sets released, reads the root and queues the
-// release of that root and any retained pre-edit root, except while an Edit of
-// the same tree is running: then the current root's release is deferred to its commit.
+// release of that root, except while an Edit of the same tree is running: then
+// the release is deferred to its commit.
 // Edit and Copy test and change the root in the same mutex, so a release sees
 // either the root before an edit or the root after it, never one that the edit
 // has already given up. It reports whether this call released the tree.
@@ -88,11 +87,6 @@ func (cl *cell) drop() bool {
 		return false
 	}
 	cl.released.Store(true)
-	if cl.shortcut != nil && cl.shortcut.base != 0 {
-		c.pending = append(c.pending, op{kind: opRelease, h: cl.shortcut.base, gen: cl.gen})
-		cl.shortcut.base = 0
-	}
-	cl.shortcut = nil
 	cl.includedRanges = nil
 	if cl.editing {
 		// A running Edit reads the records of this root. Queueing their release
@@ -247,7 +241,7 @@ func (t *Tree) StoreFailure() string {
 func (t *Tree) Released() bool { return t.c.released.Load() }
 
 // PageBytes is the memory the pages of the tree's store hold, in bytes (0 once the
-// store has ended). It is the base of the ledger of an EditWithin.
+// store has ended).
 func (t *Tree) PageBytes() int { return t.c.store.pageBytes() }
 
 // LastEditRecords is the number of records the last Edit of this tree created. It
@@ -305,13 +299,6 @@ func (t *Tree) Copy() *Tree {
 	n.c.includedRanges = t.c.includedRanges
 	n.c.notes, n.c.noted, n.c.local = t.c.notes, t.c.noted, t.c.local
 	c.pending = append(c.pending, op{kind: opRetain, h: root, gen: t.c.gen})
-	if t.c.shortcut != nil {
-		memo := *t.c.shortcut
-		n.c.shortcut = &memo
-		if memo.base != 0 {
-			c.pending = append(c.pending, op{kind: opRetain, h: memo.base, gen: t.c.gen})
-		}
-	}
 	runtime.KeepAlive(t) // t's finalizer must not run before the retain is queued
 	return n
 }
@@ -358,7 +345,7 @@ func (t *Tree) Edit(e Edit) {
 		return
 	}
 	if !t.EditInPlace(e) {
-		t.editWith(e, nil)
+		t.editByCopy(e)
 	}
 }
 
@@ -372,8 +359,6 @@ func (t *Tree) Edit(e Edit) {
 //   - a node that the edit changes has a second owner;
 //   - a leaf outgrows its handle and no page has a free slot for its record, or
 //     two leaves do (planEdit);
-//   - the next parse may want the tree from before the edit for a shortcut
-//     (shortcutMemo.serves);
 //   - the tree is released, or its store is poisoned.
 //
 // The whole edit is one section of the short mutex under the lease, so a Copy or
@@ -403,10 +388,7 @@ func (t *Tree) EditInPlace(e Edit) bool {
 	if cl.released.Load() || cl.editing || len(c.pending) != 0 || c.poisoned.Load() || root == 0 || root&1 != 0 {
 		return false
 	}
-	edit, memo := e.lengths(), cl.shortcut
-	if memo != nil && (memo.base != 0 || memo.edits == 0 && memo.serves(&edit)) {
-		return false
-	}
+	edit := e.lengths()
 	var buf [editStepsOnStack]editStep
 	steps, grown, ok := t.rd.planEdit(buf[:0], root, edit, true, cl.wholeLine(&t.rd, root))
 	if !ok {
@@ -421,12 +403,8 @@ func (t *Tree) EditInPlace(e Edit) bool {
 	t.rd.writePlan(steps)
 	t.lastEdit = 0
 	cl.noteEdit(&edit)
-	if memo != nil {
-		memo.edits++
-		memo.src, memo.patches, memo.patchBytes = nil, nil, 0
-	}
 	if cl.includedRanges != nil {
-		cl.includedRanges = editIncludedRanges(cl.includedRanges, edit, nil)
+		cl.includedRanges = editIncludedRanges(cl.includedRanges, edit)
 	}
 	return true
 }
@@ -440,28 +418,8 @@ func (e *Edit) lengths() editRange {
 	}
 }
 
-// EditWithin is the copying Edit with the pages that it claims reserved on led
-// (nil: no limit) before they are claimed. It returns false when the ledger
-// refuses a reservation. A refusal after the edit begins to allocate poisons the
-// store; a refusal before the edit begins leaves it unchanged. led is not used
-// after the call.
-func (t *Tree) EditWithin(e Edit, led *Ledger) (ok bool) {
-	if t.c.store.static {
-		return false
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			if _, stop := r.(ledgerStop); !stop {
-				panic(r)
-			}
-			ok = false
-		}
-	}()
-	t.editWith(e, led)
-	return true
-}
-
-func (t *Tree) editWith(e Edit, led *Ledger) {
+// editByCopy is Edit without the attempt to write in place.
+func (t *Tree) editByCopy(e Edit) {
 	c := t.c.store
 	var counted, releasedMeanwhile bool
 	// The edit's count is lowered after emu is let go: ending the store or
@@ -477,7 +435,7 @@ func (t *Tree) editWith(e Edit, led *Ledger) {
 			c.tryDrain() // the only case in which an Edit drains: it queued entries that no other release or parse is sure to ask for
 		}
 	}()
-	t.edit(e, led, &counted, &releasedMeanwhile)
+	t.edit(e, &counted, &releasedMeanwhile)
 }
 
 // edit does the work of a copying Edit under emu. It sets *counted once the edit holds
@@ -487,7 +445,7 @@ func (t *Tree) editWith(e Edit, led *Ledger) {
 // clears the editing mark and, when a Release was deferred, queues the release
 // of the old root, which the tree still holds. Records that a panicking
 // copyPlan had already made are not freed.
-func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
+func (t *Tree) edit(e Edit, counted, releasedMeanwhile *bool) {
 	c := t.c.store
 	cl := t.c
 	c.emu.Lock()
@@ -496,18 +454,6 @@ func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 	if cl.released.Load() { // a released tree owns nothing: editing it would queue a release of a root that others own
 		c.mu.Unlock()
 		return
-	}
-	if led != nil && cl.shortcut != nil {
-		bytes := cl.shortcut.retainedBytes()
-		c.mu.Unlock()
-		if reason := led.reserveClassified(bytes); reason != reservationOK {
-			panic(ledgerStop{reason: reason})
-		}
-		c.mu.Lock()
-		if cl.released.Load() {
-			c.mu.Unlock()
-			return
-		}
 	}
 	included := cl.includedRanges
 	cl.editing = true
@@ -546,16 +492,6 @@ func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 	}()
 	old := Handle(cl.root.Load()) // only Edit changes the root, and emu serializes Edits
 	s := &t.rd
-	if led != nil { // an edit without a ledger writes nothing here: Release writes t.rd under c.mu
-		c.mu.Lock()
-		s.led = led
-		c.mu.Unlock()
-		defer func() {
-			c.mu.Lock()
-			s.led = nil
-			c.mu.Unlock()
-		}()
-	}
 	c.mu.Lock() // the edit allocator's current pages may have been added after this tree's headers were taken
 	s.syncLocked()
 	line := cl.wholeLine(s, old)
@@ -563,7 +499,7 @@ func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 	c.fire("edit")
 	span := e.lengths()
 	if included != nil {
-		included = editIncludedRanges(included, span, led)
+		included = editIncludedRanges(included, span)
 	}
 	var stepsBuf [editStepsOnStack]editStep
 	steps, _, _ := s.planEdit(stepsBuf[:0], old, span, false, line)
@@ -591,23 +527,6 @@ func (t *Tree) commitEdit(old, root Handle, ops []op, edit editRange, included *
 	defer c.mu.Unlock()
 	c.fire("edit-commit")
 	meanwhile := cl.released.Load()
-	keepOld := false
-	if m := cl.shortcut; m != nil && !meanwhile {
-		m.edits++
-		if m.edits == 1 && root != old {
-			m.base = old
-			m.edit = edit
-			keepOld = true
-		} else {
-			if m.base != 0 {
-				ops = append(ops, op{kind: opRelease, h: m.base, gen: cl.gen})
-				m.base = 0
-			}
-			m.src = nil
-			m.patches = nil
-			m.patchBytes = 0
-		}
-	}
 	switch {
 	case root == old: // nothing changed
 		if cl.deferred { // released while the edit ran: the release of the root that drop deferred
@@ -615,7 +534,7 @@ func (t *Tree) commitEdit(old, root Handle, ops []op, edit editRange, included *
 		}
 	case meanwhile: // the edit's new root is thrown away: release it (this frees its path again), and the old one
 		ops = append(ops, op{kind: opRelease, h: root, gen: cl.gen}, op{kind: opRelease, h: old, gen: cl.gen})
-	case !keepOld:
+	default:
 		ops = append(ops, op{kind: opRelease, h: old, gen: cl.gen})
 	}
 	c.pending = append(c.pending, ops...)

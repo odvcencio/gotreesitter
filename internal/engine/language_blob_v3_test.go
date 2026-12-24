@@ -37,7 +37,7 @@ func buildRichTestLanguageFields() *LanguageFields {
 			{SymbolName: "num", Visible: true, Named: true},
 			{SymbolName: "expr", Visible: true, Named: true, Supertype: true},
 			{SymbolName: "stmt", Visible: true, Named: true},
-			{SymbolName: "custom_meta_name", Visible: false, Named: false, GeneratedRepeatAux: true},
+			{SymbolName: "custom_meta_name", Visible: false, Named: false},
 		},
 		FieldNames: []string{"", "left", "right"},
 		ParseTable: [][]uint16{
@@ -135,6 +135,7 @@ func buildRichTestLanguageFields() *LanguageFields {
 				Transitions: nil,
 			},
 		},
+		LexerEndStates: []bool{false, false, false, true},
 		KeywordLexStates: []LexState{
 			{
 				AcceptToken: 1,
@@ -175,14 +176,9 @@ func buildRichTestLanguageFields() *LanguageFields {
 
 func TestEncodeDecodeV3RoundTripAllFields(t *testing.T) {
 	fields := buildRichTestLanguageFields()
-	orig := NewLanguage(fields)
-	if err := orig.SetLexerEndStates([]uint32{3}); err != nil {
-		t.Fatalf("SetLexerEndStates: %v", err)
-	}
-
-	blob, err := EncodeLanguageBlobV3(orig, "v3-unit-test")
+	blob, err := EncodeLanguageBlobWithGenerator(NewLanguage(fields), "v3-unit-test")
 	if err != nil {
-		t.Fatalf("EncodeLanguageBlobV3: %v", err)
+		t.Fatalf("EncodeLanguageBlobWithGenerator: %v", err)
 	}
 
 	if _, err := gzip.NewReader(bytes.NewReader(blob)); err == nil {
@@ -196,46 +192,11 @@ func TestEncodeDecodeV3RoundTripAllFields(t *testing.T) {
 	if got := loaded.BlobInfo(); !got.HasHeader || got.GeneratorVersion != "v3-unit-test" {
 		t.Fatalf("BlobInfo = %+v, want HasHeader=true GeneratorVersion=v3-unit-test", got)
 	}
-	if !loaded.LexerStateAcceptsEndBeforeEOF(3) || loaded.LexerStateAcceptsEndBeforeEOF(0) {
-		t.Fatalf("lexer end states lost in v3 round-trip")
-	}
-
-	// Verify direct payload codec round-trip as well.
-	raw, err := EncodeLanguageBlobV3Payload(orig)
-	if err != nil {
-		t.Fatalf("EncodeLanguageBlobV3Payload: %v", err)
-	}
-	directFields, err := DecodeLanguageBlobV3Payload(raw)
-	if err != nil {
-		t.Fatalf("DecodeLanguageBlobV3Payload: %v", err)
-	}
-	if !reflect.DeepEqual(directFields, fields) {
-		t.Fatalf("direct payload DecodeLanguageBlobV3Payload mismatch:\ngot:  %#v\nwant: %#v", directFields, fields)
-	}
-
-	contentDecoded, err := DecodeLanguageBlobContent(blob)
+	got, err := DecodeLanguageBlobContent(blob)
 	if err != nil {
 		t.Fatalf("DecodeLanguageBlobContent: %v", err)
 	}
-	gotF, gotEnd, err := snapshotLanguageFieldsAndEndStates(contentDecoded)
-	if err != nil {
-		t.Fatalf("snapshotLanguageFieldsAndEndStates: %v", err)
-	}
-	if !reflect.DeepEqual(gotEnd, []uint32{3}) {
-		t.Fatalf("snapshot endStates = %v, want [3]", gotEnd)
-	}
-	if !reflect.DeepEqual(gotF, fields) {
-		gv := reflect.ValueOf(gotF).Elem()
-		wv := reflect.ValueOf(fields).Elem()
-		gt := gv.Type()
-		for i := 0; i < gt.NumField(); i++ {
-			fn := gt.Field(i).Name
-			if !reflect.DeepEqual(gv.Field(i).Interface(), wv.Field(i).Interface()) {
-				t.Errorf("field %s mismatch:\n got: %#v\nwant: %#v", fn, gv.Field(i).Interface(), wv.Field(i).Interface())
-			}
-		}
-		t.FailNow()
-	}
+	compareFields(t, got, fields)
 }
 
 func TestEncodeDecodeV3DeterministicWithLargeStateGotos(t *testing.T) {
@@ -249,14 +210,14 @@ func TestEncodeDecodeV3DeterministicWithLargeStateGotos(t *testing.T) {
 		LargeStateGotos: lsg,
 		LexStates:       []LexState{{Default: -1, EOF: -1}},
 	})
-	first, err := EncodeLanguageBlobV3(lang, DefaultBlobGeneratorVersion)
+	first, err := EncodeLanguageBlob(lang)
 	if err != nil {
-		t.Fatalf("EncodeLanguageBlobV3: %v", err)
+		t.Fatalf("EncodeLanguageBlob: %v", err)
 	}
 	for i := 0; i < 15; i++ {
-		got, err := EncodeLanguageBlobV3(lang, DefaultBlobGeneratorVersion)
+		got, err := EncodeLanguageBlob(lang)
 		if err != nil {
-			t.Fatalf("EncodeLanguageBlobV3 run %d: %v", i, err)
+			t.Fatalf("EncodeLanguageBlob run %d: %v", i, err)
 		}
 		if !bytes.Equal(first, got) {
 			t.Fatalf("run %d: v3 encoding is nondeterministic", i)
@@ -266,19 +227,14 @@ func TestEncodeDecodeV3DeterministicWithLargeStateGotos(t *testing.T) {
 
 func TestEncodeDecodeV3ParseTableVariantsAndRawSmallTableFallback(t *testing.T) {
 	// Case A: empty / nil fields and custom compressor
-	emptyLang := NewLanguage(&LanguageFields{
+	decodedEmpty, err := decodeLanguageFieldsV3(encodeLanguageFieldsV3(&LanguageFields{
 		ParseTable:         nil,
 		SmallParseTable:    []uint16{99, 100}, // triggers raw fallback
 		SmallParseTableMap: nil,
 		LexStates:          []LexState{},
-	})
-	rawPayload, err := EncodeLanguageBlobV3Payload(emptyLang)
+	}))
 	if err != nil {
-		t.Fatalf("EncodeLanguageBlobV3Payload: %v", err)
-	}
-	decodedEmpty, err := DecodeLanguageBlobV3Payload(rawPayload)
-	if err != nil {
-		t.Fatalf("DecodeLanguageBlobV3Payload: %v", err)
+		t.Fatalf("decodeLanguageFieldsV3: %v", err)
 	}
 	if decodedEmpty.ParseTable != nil {
 		t.Fatalf("ParseTable = %v, want nil", decodedEmpty.ParseTable)
@@ -326,7 +282,7 @@ func TestEncodeDecodeV3ParseTableVariantsAndRawSmallTableFallback(t *testing.T) 
 }
 
 func TestUnwrapAndDecodeV3RejectsMalformedInputs(t *testing.T) {
-	if _, isV3, err := UnwrapLanguageBlobV3([]byte{0x1f, 0x8b}); isV3 || err != nil {
+	if _, isV3, err := unwrapLanguageBlobV3([]byte{0x1f, 0x8b}); isV3 || err != nil {
 		t.Fatalf("legacy gzip incorrectly identified as v3: isV3=%v err=%v", isV3, err)
 	}
 	for name, blob := range map[string][]byte{
@@ -335,7 +291,7 @@ func TestUnwrapAndDecodeV3RejectsMalformedInputs(t *testing.T) {
 		"non-gzip body": []byte("GTSV3\x00\x00\x01notgzip"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, isV3, err := UnwrapLanguageBlobV3(blob); !isV3 || err == nil {
+			if _, isV3, err := unwrapLanguageBlobV3(blob); !isV3 || err == nil {
 				t.Fatalf("expected error for %s, got isV3=%v err=%v", name, isV3, err)
 			}
 		})
@@ -355,18 +311,15 @@ func TestUnwrapAndDecodeV3RejectsMalformedInputs(t *testing.T) {
 	}
 
 	// Trailing bytes rejected cleanly.
-	validPayload, err := EncodeLanguageBlobV3Payload(NewLanguage(&LanguageFields{LanguageName: "x"}))
-	if err != nil {
-		t.Fatalf("EncodeLanguageBlobV3Payload: %v", err)
-	}
-	if _, err := DecodeLanguageBlobV3Payload(append(validPayload, 0x00)); err == nil || !strings.Contains(err.Error(), "trailing") {
+	validPayload := encodeLanguageFieldsV3(&LanguageFields{LanguageName: "x"})
+	if _, err := decodeLanguageFieldsV3(append(validPayload, 0x00)); err == nil || !strings.Contains(err.Error(), "trailing") {
 		t.Fatalf("expected trailing bytes error, got %v", err)
 	}
 
 	// Truncating any prefix of a valid v3 blob must return an error cleanly.
-	wrapped, err := EncodeLanguageBlobV3(NewLanguage(&LanguageFields{LanguageName: "trunc"}), "t")
+	wrapped, err := EncodeLanguageBlob(NewLanguage(&LanguageFields{LanguageName: "trunc"}))
 	if err != nil {
-		t.Fatalf("EncodeLanguageBlobV3: %v", err)
+		t.Fatalf("EncodeLanguageBlob: %v", err)
 	}
 	for cut := 0; cut < len(wrapped); cut += 7 {
 		if _, err := LoadLanguage(wrapped[:cut]); err == nil {
@@ -441,7 +394,7 @@ func TestDecodeV3TransitionOrder(t *testing.T) {
 			t.Fatalf("state %d: decoded to %d transitions, want %d: %+v", i, got, want, decoded[i].Transitions)
 		}
 	}
-	decoded = PlainLexStates(decoded)
+	decoded = plainLexStates(decoded)
 	for i := range states {
 		if !slices.Equal(decoded[i].Transitions, states[i].Transitions) {
 			t.Fatalf("state %d: decoded %+v, want %+v", i, decoded[i].Transitions, states[i].Transitions)

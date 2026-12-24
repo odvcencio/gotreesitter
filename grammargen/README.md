@@ -20,28 +20,31 @@ and imports before it imports the generated `grammar.json`.
 > **Warning:** `-js-cli` evaluates the grammar as JavaScript. Use it only with
 > code that you trust. The `-js` and `-json` flags do not execute JavaScript.
 
-## Limits and switches
+## How it builds tables
 
-Lex-state minimization runs by default on the blob and runtime path. Two
-switches turn it off:
+`internal/tablebuild` builds the parse tables and the lexer. It is a port of the
+tree-sitter generator (release v0.27.1) and gives the tables that the generator
+writes to `parser.c` for the same grammar. Its input is the grammar's
+`grammar.json` text (`ExportGrammarJSON`), so what a grammar means does not
+depend on whether you write it in Go or import it.
 
-- `GenerateLanguageForC` turns lex-state minimization off for that call,
-  because the C emitter needs each lex mode's states in one contiguous
-  block (`grammargen/encode.go`, `grammargen/dfa_minimize.go`).
-- Set `GTS_GRAMMARGEN_DISABLE_LEX_MINIMIZE=1` to turn minimization off for
-  the process. Only the exact value `1` is honoured
-  (`grammargen/dfa_minimize.go`).
+Like `tree-sitter generate`, it refuses:
 
-Generation rejects oversized parse-action group indexes, production child
-counts, and field child indices. Nonterminal goto targets above 65,535 use
-`LargeStateGotos`.
+- a conflict that neither precedence nor associativity resolves and that
+  `SetConflicts` does not declare. The error describes the first such conflict
+  and lists the rules of all the others, so you can declare them in one go;
+- a rule other than the start rule that matches the empty text;
+- a word rule (`SetWord`) that is not a single token;
+- a reserved word that is not a token of the grammar.
 
-- Parse-action group indexes go up to 65,535
-  (`maxUint16Index`, `grammargen/assemble.go`).
-- A production has at most 255 children on its right-hand side
-  (`maxProductionChildCount`, `grammargen/assemble.go`).
-- A field child index fits in 8 bits, so it is at most 255
-  (`checkFieldChildIndex`, `grammargen/assemble.go`).
+It also refuses what a `Language` cannot hold, and names the rule: a sequence of
+more than 255 children, or a field on such a child. The other limits stop a
+grammar whose tables would use up the memory. Every grammar that this repository
+ships builds within them; [internal/lexbuild/doc.go](../internal/lexbuild/doc.go)
+and [internal/tablebuild/doc.go](../internal/tablebuild/doc.go) list them.
+
+`GenerateLanguageWithContext` and `GenerateLanguageAndBlobWithContext` end the
+build with the context's error when the context is done.
 
 ## Authoring Commands
 
@@ -54,7 +57,6 @@ go run ./cmd/grammargen doctor calc -text '1+2*3'
 go run ./cmd/grammargen doctor -json /tmp/grammar_parity/go/src/grammar.json -sample sample.go
 go run ./cmd/grammargen doctor -js-cli ./grammar.js -sample sample.txt
 go run ./cmd/grammargen doctor -grammar ./mini.grammar -text '123'
-go run ./cmd/grammargen doctor calc -text '1+2*3' -conflicts 3
 go run ./cmd/grammargen doctor calc -text '1+2*3' -format json
 ```
 
@@ -119,16 +121,6 @@ go run ./cmd/grammargen -report calc
 go run ./cmd/grammargen -grammar ./mini.grammar -go ./mini_grammar.go
 ```
 
-For grammars that benefit from local LR(1) state splitting, pass `-lr-split`:
-
-```sh
-go run ./cmd/grammargen doctor <grammar> -lr-split -sample sample.<ext>
-go run ./cmd/grammargen emit <grammar> -lr-split -bin /tmp/<grammar>.bin
-```
-
-`-lr-split` works only with the legacy table passes; grammars that set
-`TableBuilder` reject it, and no shipped blob uses it.
-
 `-js-cli` needs Tree-sitter 0.26 or newer on `PATH`. It also needs a JavaScript
 runtime, such as Node, on `PATH`. It generates only `grammar.json` and
 `node-types.json` in a temporary directory. It then removes that directory.
@@ -139,11 +131,7 @@ Set `TREE_SITTER_JS_RUNTIME=native` to use the native runtime in Tree-sitter
 The canonical JSON keeps external token declarations. Register a compatible Go
 external scanner when you load the generated blob.
 
-Go's blob is built by `internal/tablebuild`, which ports the tree-sitter
-generator's table builder (release v0.27.1). The Go grammar sets
-`Grammar.TableBuilder` to `grammargen.TableBuilderTreeSitter`: the builder reads
-the grammar's `grammar.json` text (`ExportGrammarJSON`) and nothing else, and it
-has no `-lr-split` option.
+Build Go's blob with:
 
 Like `tree-sitter generate`, this builder rejects a grammar with a conflict that
 neither precedence nor associativity resolves and that `SetConflicts` does not
@@ -161,7 +149,7 @@ and `TestGoCoreBlobEqualsPinnedTables` compare the unmodified baseline
 `GoGrammar()` applies the same overlays to the older recipe with the external
 `_automatic_semicolon` token for grammars that extend it.
 
-YAML's blob comes from the same builder:
+Build YAML's blob with:
 
 ```sh
 go run ./cmd/grammargen emit yaml -bin grammars/grammar_blobs/yaml.bin
@@ -287,7 +275,7 @@ For small package-local checks, keep tests focused:
 
 ```sh
 go test ./cmd/grammargen ./grammargen \
-  -run '^TestJSONGenerate$|^TestGenerateWithReportCtxSkipsDiagnosticsWhenNotRequested$' \
+  -run '^TestJSONGenerate$|^TestGenerateRejectsWhatTablesCannotHold$' \
   -count=1
 ```
 
@@ -319,16 +307,9 @@ or CI, scoped to one language or one regression at a time.
 - `parse_grammar_file.go`: `.grammar` parser.
 - `import_grammarjson.go`: resolved tree-sitter `grammar.json` import.
 - `import_grammarjs.go`: best-effort `grammar.js` import.
-- `normalize.go`: rule lowering, metadata, fields, terminals, and production
-  construction.
-- `lr.go`: LR/LALR table construction and conflict resolution.
-- `lr_split.go`, `lr_split_oracle.go`: local LR(1) split support.
-- `dfa.go`, `nfa.go`, `regex.go`: lexer construction.
-- `dfa_minimize.go`: lex-state minimization.
-- `encode.go`, `assemble.go`: `Language` assembly and blob encoding.
-- `tablebuilder.go`: `TableBuilderTreeSitter`, which builds tables with
-  `internal/tablebuild` (the port of the tree-sitter v0.27.1 generator)
-  instead of the legacy passes.
+- `tablebuilder.go`: builds a `Language` with `internal/tablebuild`, the port of
+  the tree-sitter v0.27.1 generator.
+- `encode.go`: the `Generate…` functions and blob encoding.
 - `diagnostics.go`: validation, embedded tests, and generation reports.
 - `emit_grammar_go.go`, `export_grammarjson.go`, `codegen_c.go`: artifact
   emitters.
@@ -338,9 +319,8 @@ or CI, scoped to one language or one regression at a time.
 ## Troubleshooting
 
 Start with `doctor`. It reports validation warnings, generation failures, table
-sizes, conflict count, embedded test status, and sample parse status. Add
-`-conflicts N` when precedence or GLR behavior needs inspection, or
-`-format json` when another tool should consume the report.
+sizes, embedded test status, and sample parse status. Add `-format json` when
+another tool should consume the report.
 
 Use `parse` when a grammar generates but the tree shape looks wrong. It prints
 the root type, byte range, error flag, stop reason, and named-node

@@ -140,7 +140,7 @@ func TestInjectionParserBasic(t *testing.T) {
 
 	// Injection query: content nodes contain arithmetic.
 	err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`)
+		`((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestInjectionParserUTF16(t *testing.T) {
 	ip.RegisterLanguage("arithmetic", childLang)
 
 	err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`)
+		`((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,14 +219,6 @@ func TestInjectionParserUTF16(t *testing.T) {
 		t.Fatalf("child tree UTF16 range = [%d,%d), want [%d,%d)",
 			childRange.StartCodeUnit, childRange.EndCodeUnit, inj.Ranges[0].StartCodeUnit, inj.Ranges[0].EndCodeUnit)
 	}
-
-	byteResult, err := ip.ParseUTF16Bytes(utf16BytesForTest(t, "[1+2]", UTF16LittleEndian), "container", UTF16LittleEndian)
-	if err != nil {
-		t.Fatalf("ParseUTF16Bytes failed: %v", err)
-	}
-	if len(byteResult.Injections) != 1 {
-		t.Fatalf("ParseUTF16Bytes injection len = %d, want 1", len(byteResult.Injections))
-	}
 }
 
 func TestInjectionParserIncrementalUTF16(t *testing.T) {
@@ -238,7 +230,7 @@ func TestInjectionParserIncrementalUTF16(t *testing.T) {
 	ip.RegisterLanguage("arithmetic", childLang)
 
 	err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`)
+		`((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +273,7 @@ func TestInjectionParserIncrementalUTF16NoEditKeepsReusedTrees(t *testing.T) {
 	ip.RegisterLanguage("arithmetic", childLang)
 
 	err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`)
+		`((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +315,7 @@ func TestInjectionParserChildTreeCoordinatesStayDocumentRelative(t *testing.T) {
 	ip.RegisterLanguage("arithmetic", childLang)
 
 	err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`)
+		`((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +361,7 @@ func TestInjectionParserUnregisteredChild(t *testing.T) {
 	ip.RegisterLanguage("container", parentLang)
 
 	err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "unknown_lang") (#set! injection.include-children)`)
+		`((content) @injection.content (#set! injection.language "unknown_lang") (#set! injection.include-children))`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +433,7 @@ func TestInjectionParserEmptySource(t *testing.T) {
 	ip.RegisterLanguage("arithmetic", childLang)
 
 	err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`)
+		`((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +478,7 @@ func TestInjectionResultRanges(t *testing.T) {
 	ip.RegisterLanguage("arithmetic", childLang)
 
 	err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`)
+		`((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +507,7 @@ func TestInjectionResultRanges(t *testing.T) {
 
 func TestSetValues(t *testing.T) {
 	lang := buildContainerLanguage()
-	q, err := NewQuery(`(content) @cap (#set! injection.language "arithmetic")`, lang)
+	q, err := NewQuery(`((content) @cap (#set! injection.language "arithmetic"))`, lang)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +535,7 @@ func TestSetValues(t *testing.T) {
 
 func TestSetValuesLastDirectiveForKeyWins(t *testing.T) {
 	lang := buildContainerLanguage()
-	q, err := NewQuery(`(content) @cap (#set! injection.language "first") (#set! other "x") (#set! injection.language "second")`, lang)
+	q, err := NewQuery(`((content) @cap (#set! injection.language "first") (#set! other "x") (#set! injection.language "second"))`, lang)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,7 +636,7 @@ func TestInjectionParserTimeoutBoundsInjectedParse(t *testing.T) {
 	ip.RegisterLanguage("container", parentLang)
 	ip.RegisterLanguage("slow_child", childLang)
 	if err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "slow_child") (#set! injection.include-children)`); err != nil {
+		`((content) @injection.content (#set! injection.language "slow_child") (#set! injection.include-children))`); err != nil {
 		t.Fatal(err)
 	}
 	// A 66-byte container document parses in <1ms even under -race, while the
@@ -690,7 +682,7 @@ func TestInjectionParserSetTimeoutMicrosAppliesToCachedParser(t *testing.T) {
 	ip.RegisterLanguage("container", parentLang)
 	ip.RegisterLanguage("slow_child", childLang)
 	if err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "slow_child") (#set! injection.include-children)`); err != nil {
+		`((content) @injection.content (#set! injection.language "slow_child") (#set! injection.include-children))`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -770,7 +762,7 @@ func TestInjectionRebasedTreeKeepsIncludedRange(t *testing.T) {
 	ip.RegisterLanguage("container", parentLang)
 	ip.RegisterLanguage("arithmetic", childLang)
 	if err := ip.RegisterInjectionQuery("container",
-		`(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`); err != nil {
+		`((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`); err != nil {
 		t.Fatal(err)
 	}
 	source := []byte("\n[1+2]")
@@ -858,7 +850,7 @@ func a2InjectionParser(t *testing.T, parentLang, childLang *Language) *Injection
 	ip := NewInjectionParser()
 	ip.RegisterLanguage("container", parentLang)
 	ip.RegisterLanguage("arithmetic", childLang)
-	if err := ip.RegisterInjectionQuery("container", `(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`); err != nil {
+	if err := ip.RegisterInjectionQuery("container", `((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`); err != nil {
 		t.Fatal(err)
 	}
 	return ip
@@ -1240,7 +1232,7 @@ func TestInjectionLanguageReplacementInvalidatesCaches(t *testing.T) {
 	if len(resultParent.Injections) != 0 {
 		t.Fatalf("obsolete parent query still active after replacement: %d injections, want 0", len(resultParent.Injections))
 	}
-	if err := ip.RegisterInjectionQuery("container", `(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`); err != nil {
+	if err := ip.RegisterInjectionQuery("container", `((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`); err != nil {
 		t.Fatal(err)
 	}
 	resultParent2, err := ip.Parse([]byte("[1+2]"), "container")
@@ -1271,7 +1263,7 @@ func TestInjectionRegisteredChildErrorsPropagate(t *testing.T) {
 			lang *Language
 			want string
 		}{
-			{"no DFA", a2BadChildNoDFA(), "no DFA"},
+			{"no lexer tables", a2BadChildNoDFA(), "no lexer tables"},
 			{"incompatible version", a2BadChildVersion(), "incompatible"},
 		}
 		for _, tc := range cases {
@@ -1280,7 +1272,7 @@ func TestInjectionRegisteredChildErrorsPropagate(t *testing.T) {
 				ip := NewInjectionParser()
 				ip.RegisterLanguage("container", parentLang)
 				ip.RegisterLanguage("badlang", tc.lang)
-				if err := ip.RegisterInjectionQuery("container", `(content) @injection.content (#set! injection.language "badlang") (#set! injection.include-children)`); err != nil {
+				if err := ip.RegisterInjectionQuery("container", `((content) @injection.content (#set! injection.language "badlang") (#set! injection.include-children))`); err != nil {
 					t.Fatal(err)
 				}
 				result, err := ip.Parse([]byte("[1+2]"), "container")
@@ -1328,7 +1320,7 @@ func TestInjectionRegisteredChildErrorsPropagate(t *testing.T) {
 		if err == nil {
 			t.Fatalf("ParseIncremental succeeded with %+v, want registered-child error", result)
 		}
-		if !strings.Contains(err.Error(), "arithmetic") || !strings.Contains(err.Error(), "no DFA") {
+		if !strings.Contains(err.Error(), "arithmetic") || !strings.Contains(err.Error(), "no lexer tables") {
 			t.Fatalf("error %q does not identify language and cause", err)
 		}
 		if ip.prevResult != nil {
@@ -1343,17 +1335,17 @@ func TestInjectionRegisteredChildErrorsPropagate(t *testing.T) {
 		ip.RegisterLanguage("container", outer)
 		ip.RegisterLanguage("arithmetic", arith)
 		ip.RegisterLanguage("badlang", bad)
-		if err := ip.RegisterInjectionQuery("container", `(content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children)`); err != nil {
+		if err := ip.RegisterInjectionQuery("container", `((content) @injection.content (#set! injection.language "arithmetic") (#set! injection.include-children))`); err != nil {
 			t.Fatal(err)
 		}
-		if err := ip.RegisterInjectionQuery("arithmetic", `(NUMBER) @injection.content (#set! injection.language "badlang")`); err != nil {
+		if err := ip.RegisterInjectionQuery("arithmetic", `((NUMBER) @injection.content (#set! injection.language "badlang"))`); err != nil {
 			t.Fatal(err)
 		}
 		result, err := ip.Parse([]byte("[1+2]"), "container")
 		if err == nil {
 			t.Fatalf("Parse succeeded with %+v, want nested registered-child error", result)
 		}
-		if !strings.Contains(err.Error(), "badlang") || !strings.Contains(err.Error(), "no DFA") {
+		if !strings.Contains(err.Error(), "badlang") || !strings.Contains(err.Error(), "no lexer tables") {
 			t.Fatalf("error %q does not identify nested language and cause", err)
 		}
 		if ip.prevResult != nil {
@@ -1364,7 +1356,7 @@ func TestInjectionRegisteredChildErrorsPropagate(t *testing.T) {
 		parentLang := buildContainerLanguage()
 		ip := NewInjectionParser()
 		ip.RegisterLanguage("container", parentLang)
-		if err := ip.RegisterInjectionQuery("container", `(content) @injection.content (#set! injection.language "unknown_lang") (#set! injection.include-children)`); err != nil {
+		if err := ip.RegisterInjectionQuery("container", `((content) @injection.content (#set! injection.language "unknown_lang") (#set! injection.include-children))`); err != nil {
 			t.Fatal(err)
 		}
 		result, err := ip.Parse([]byte("[hello]"), "container")

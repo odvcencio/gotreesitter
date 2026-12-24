@@ -48,7 +48,7 @@ func (n *Node) childForByte(offset uint32, named bool) *Node {
 		return nil
 	}
 	o := n.owner
-	if o.synthetic != nil || o.overlay != nil {
+	if o.synthetic != nil {
 		for _, child := range n.Children() {
 			if child.EndByte() > offset && (!named || child.IsNamed()) {
 				return child

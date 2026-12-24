@@ -4,8 +4,9 @@
 // It must not be imported by non-test code: production builds its view in
 // ccoreQueryLanguageFor (internal/engine/ccore_bind.go), and this package
 // exists only so parity tests can build the same view. The builder below
-// must stay equal to ccoreQueryLanguageFor in every field; when that
-// function changes, change ForLanguage to match.
+// must stay equal to ccoreQueryLanguageFor in every field, except that it gets
+// the parse tables at once and not from LoadTables; when that function changes,
+// change ForLanguage to match.
 package querylangtest
 
 import (
@@ -13,25 +14,27 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/ccore"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	"github.com/odvcencio/gotreesitter/internal/query"
 )
 
-// ForLanguage builds the *query.Language for lang over tables, matching
+// ForLanguage builds the *query.Language for l over tables, matching
 // production's ccoreQueryLanguageFor (internal/engine/ccore_bind.go) field
 // for field, including its supertype rule: a symbol is a supertype when its
-// metadata says so or when lang.SupertypeSymbols lists it. The two must
+// metadata says so or when SupertypeSymbols lists it. The two must
 // stay equal; ccoreQueryLanguageFor is unexported behind the root Language
 // facade, so tests cannot call it directly.
-func ForLanguage(lang *gotreesitter.Language, tables *ccore.Tables) *query.Language {
-	if lang == nil {
+func ForLanguage(l *gotreesitter.Language, tables *ccore.Tables) *query.Language {
+	if l == nil {
 		return nil
 	}
+	lang := langtables.Fields(l)
 	meta := make([]query.SymbolMetadata, len(lang.SymbolMetadata))
 	for i, m := range lang.SymbolMetadata {
 		meta[i] = query.SymbolMetadata{
 			Visible:   m.Visible,
 			Named:     m.Named,
-			Supertype: m.Supertype || slices.Contains(lang.SupertypeSymbols, gotreesitter.Symbol(i)),
+			Supertype: m.Supertype || slices.Contains(l.SupertypeSymbols, gotreesitter.Symbol(i)),
 		}
 	}
 	var ntAlias [][]uint16

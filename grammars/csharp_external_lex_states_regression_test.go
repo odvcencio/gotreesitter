@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // TestCSharpExternalLexStatesRegression pins the c_sharp ExternalLexStates
@@ -60,7 +61,7 @@ func TestCSharpExternalLexStatesRegression(t *testing.T) {
 
 	// LexModes must still reference the table (external_lex_state indices 0..11).
 	maxELS := 0
-	for _, lm := range lang.LexModes {
+	for _, lm := range langtables.Fields(lang).LexModes {
 		if int(lm.ExternalLexState) > maxELS {
 			maxELS = int(lm.ExternalLexState)
 		}
@@ -92,8 +93,8 @@ func TestCSharpInterpolatedStringFirstPassNoStacksAlive(t *testing.T) {
 		t.Fatalf("Parse: %v", err)
 	}
 	rt := tree.ParseRuntime()
-	if rt.StopReason == gotreesitter.ParseStopNoStacksAlive {
-		t.Fatalf("pass-1 ended no_stacks_alive (interpolation-scanner corruption regressed): %s", rt.Summary())
+	if rt.StopReason != gotreesitter.ParseStopAccepted {
+		t.Fatalf("parse stopped early (interpolation-scanner corruption regressed): %s", rt.Summary())
 	}
 	if rt.Truncated {
 		t.Fatalf("pass-1 truncated before EOF: %s", rt.Summary())

@@ -3,10 +3,9 @@ package grammargen
 // LiquidGrammar returns the owned Liquid grammar.
 //
 // Baseline: https://github.com/hankthetank27/tree-sitter-liquid fa11c7ba45038b61e03a8a00ad667fb5f3d72088 (0.1.0, MIT).
-// Tables are built by internal/tablebuild (TableBuilderTreeSitter).
+// Tables are built by internal/tablebuild.
 func LiquidGrammar() *Grammar {
 	g := NewGrammar("liquid")
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{0, 1, 0}
 
 	g.Define("program",

@@ -136,64 +136,23 @@ func (l *ExternalLexer) SetResultSymbol(sym Symbol) {
 	l.raw.SetResultSymbol(scanner.Symbol(sym))
 }
 
-// ExternalScanner is the engine-internal external scanner interface.
-// Its Scan method accepts *scanner.Lexer directly; root's host bridge adapts
-// public gotreesitter.ExternalScanner values with zero allocations via an
-// offset-0 pointer conversion on ExternalLexer.
+// ExternalScanner reads the external tokens of a grammar, as the scanner.c of a C grammar does.
+// docs/external-scanners.md shows how to write one.
 type ExternalScanner interface {
+	// Create returns the state of a scanner at the start of a text. The other methods get it as
+	// payload.
 	Create() any
+	// Deserialize sets the state to what Serialize wrote. An empty buf is the state at the start of
+	// a text.
 	Deserialize(payload any, buf []byte)
+	// Destroy ends the use of a state.
 	Destroy(payload any)
+	// Scan looks for an external token at the position of lexer. validSymbols[i] tells whether the
+	// parser can use token i there. When Scan finds one, it gives Language.ExternalSymbols[i] to
+	// lexer.SetResultSymbol and returns true.
 	Scan(payload any, lexer *ExternalLexer, validSymbols []bool) bool
+	// Serialize writes the state into buf, which has 1024 bytes, and returns how many bytes it used.
 	Serialize(payload any, buf []byte) int
-}
-
-// ExternalScannerState holds serialized state for an external scanner between
-// incremental parse runs.
-type ExternalScannerState struct {
-	Data []byte
-}
-
-var (
-	_ [unsafe.Sizeof(ExternalScannerState{})]struct{}        = [unsafe.Sizeof(engine.ExternalScannerState{})]struct{}{}
-	_ [unsafe.Alignof(ExternalScannerState{})]struct{}       = [unsafe.Alignof(engine.ExternalScannerState{})]struct{}{}
-	_ [unsafe.Offsetof(ExternalScannerState{}.Data)]struct{} = [unsafe.Offsetof(engine.ExternalScannerState{}.Data)]struct{}{}
-)
-
-// ExternalSymbolResolver maps external token names to their concrete Symbol IDs
-// in a specific Language. This allows external scanners to resolve symbol IDs at
-// runtime rather than using hardcoded constants, making them compatible with any
-// Language that defines the same external tokens (whether from ts2go extraction
-// or grammargen).
-type ExternalSymbolResolver struct {
-	raw engine.ExternalSymbolResolver
-}
-
-var (
-	_ [0]struct{}                                        = [unsafe.Offsetof(ExternalSymbolResolver{}.raw)]struct{}{}
-	_ [unsafe.Sizeof(ExternalSymbolResolver{})]struct{}  = [unsafe.Sizeof(engine.ExternalSymbolResolver{})]struct{}{}
-	_ [unsafe.Alignof(ExternalSymbolResolver{})]struct{} = [unsafe.Alignof(engine.ExternalSymbolResolver{})]struct{}{}
-)
-
-// ByIndex returns the Symbol ID for the given external token index
-// (position in the grammar's externals array).
-// Returns 0, false if the index is out of range.
-func (r *ExternalSymbolResolver) ByIndex(idx int) (Symbol, bool) {
-	r0, r1 := (*engine.ExternalSymbolResolver)(unsafe.Pointer(r)).ByIndex(idx)
-	return Symbol(r0), r1
-}
-
-// ByName returns the Symbol ID for the given external token name.
-// Returns 0, false if the name is not found.
-func (r *ExternalSymbolResolver) ByName(name string) (Symbol, bool) {
-	r0, r1 := (*engine.ExternalSymbolResolver)(unsafe.Pointer(r)).ByName(name)
-	return Symbol(r0), r1
-}
-
-// Count returns the number of external tokens.
-func (r *ExternalSymbolResolver) Count() int {
-	r0 := (*engine.ExternalSymbolResolver)(unsafe.Pointer(r)).Count()
-	return r0
 }
 
 // AdaptExternalScannerByExternalOrder builds an ExternalScanner adapter that
@@ -214,21 +173,6 @@ func (r *ExternalSymbolResolver) Count() int {
 func AdaptExternalScannerByExternalOrder(sourceLang *Language, targetLang *Language) (ExternalScanner, bool) {
 	r0, r1 := engine.AdaptExternalScannerByExternalOrder(sourceLang.engine(), targetLang.engine())
 	return unwrapExternalScanner(r0), r1
-}
-
-// NewExternalSymbolResolver builds a resolver from a Language's external symbol
-// definitions. Returns nil if the Language has no external symbols.
-func NewExternalSymbolResolver(lang *Language) *ExternalSymbolResolver {
-	r0 := engine.NewExternalSymbolResolver(lang.engine())
-	return (*ExternalSymbolResolver)(unsafe.Pointer(r0))
-}
-
-// RunExternalScanner invokes the language's external scanner if present.
-func RunExternalScanner(lang *Language, payload any, lexer *ExternalLexer, validSymbols []bool) bool {
-	if lang.ExternalScanner == nil {
-		return false
-	}
-	return lang.ExternalScanner.Scan(payload, lexer, validSymbols)
 }
 
 type hostExternalScanner struct {

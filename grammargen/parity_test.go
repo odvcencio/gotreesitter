@@ -1639,10 +1639,9 @@ func TestParityJSONBlobRoundTrip(t *testing.T) {
 		t.Fatalf("GenerateLanguage failed: %v", err)
 	}
 
-	// Decode the blob using our local decode function.
-	blobLang, err := decodeLanguageBlob(blob)
+	blobLang, err := gotreesitter.LoadLanguage(blob)
 	if err != nil {
-		t.Fatalf("DecodeLanguageBlob failed: %v", err)
+		t.Fatalf("LoadLanguage failed: %v", err)
 	}
 
 	inputs := []string{`null`, `{"a": 1}`, `[1, 2, 3]`}
@@ -2620,13 +2619,6 @@ func TestMultiGrammarImportPipeline(t *testing.T) {
 			}
 			importOK++
 			t.Logf("import: %d rules, %d extras, %d externals", len(gram.Rules), len(gram.Extras), len(gram.Externals))
-
-			// Enable binary repeat mode for validated grammars.
-			switch g.name {
-			case "go_lang", "graphql", "json", "regex", "toml", "scheme",
-				"csv", "git_rebase", "pem", "eds", "forth":
-				gram.BinaryRepeatMode = true
-			}
 
 			// Stage 2: Generate (with timeout to avoid LR table hangs)
 			timeout := g.genTimeout

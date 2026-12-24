@@ -4208,7 +4208,6 @@ func FsharpGrammar() *Grammar {
 
 	g.EmptyReserved = true
 
-	g.TableBuilder = TableBuilderTreeSitter
 	// tree-sitter-fsharp's tree-sitter.json, version 0.2.2.
 	g.Version = [3]uint8{0, 2, 2}
 

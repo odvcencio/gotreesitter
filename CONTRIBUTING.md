@@ -42,7 +42,7 @@ For the smallest regression check in a package:
 
 ```sh
 bash cgo_harness/docker/run_parity_in_docker.sh \
-  -- "cd /workspace && go test ./grammargen -run '^TestTypeScriptConditionalTypeParity$' -count=1"
+  -- "cd /workspace && go test ./grammargen -run '^TestGenerateRejectsWhatTablesCannotHold$' -count=1"
 ```
 
 Other focused lanes, each for one language:

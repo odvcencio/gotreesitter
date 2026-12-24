@@ -399,9 +399,6 @@ func (p *Store) ChildSlots(h Handle) (start, n uint32) {
 	return r.childrenStart, r.childCount
 }
 
-// HandleAt returns the handle in a slot of a list that is not large.
-func (p *Store) HandleAt(slot uint32) Handle { return p.kids[slot>>kidShift][slot&kidMask] }
-
 // ChildHandle returns child i of the list that starts at start and has n handles.
 func (p *Store) ChildHandle(start, n, i uint32) Handle {
 	if start&largeBit != 0 {
@@ -565,17 +562,6 @@ func (p *Store) leafSymbol(h Handle) Symbol { // C ts_subtree_leaf_symbol
 	return p.recMeta(h).firstLeafSymbol
 }
 
-func (p *Store) leafParseState(h Handle) uint16 { // C ts_subtree_leaf_parse_state
-	if h&1 != 0 {
-		return p.parseState(h)
-	}
-	r := p.rec(h)
-	if r.childCount == 0 {
-		return r.parseState
-	}
-	return p.recMeta(h).firstLeafState
-}
-
 func (p *Store) fragileLeft(h Handle) bool {
 	return h&1 == 0 && p.rec(h).flags&heapFragileLeft != 0
 }
@@ -593,10 +579,6 @@ func (p *Store) hasExternalStateChange(h Handle) bool {
 
 func (p *Store) dependsOnColumn(h Handle) bool {
 	return p.hasFlag(h, inlDependsOnColumn, heapDependsOnColumn)
-}
-
-func (p *Store) isFragile(h Handle) bool {
-	return h&1 == 0 && p.rec(h).flags&(heapFragileLeft|heapFragileRight) != 0
 }
 
 func (p *Store) hasChanges(h Handle) bool { return p.hasFlag(h, inlHasChanges, heapHasChanges) }

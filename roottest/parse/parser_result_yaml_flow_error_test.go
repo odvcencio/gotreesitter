@@ -189,12 +189,12 @@ func TestYAMLIncompleteMappingIncrementalMatchesFresh(t *testing.T) {
 			OldEndPoint: gotreesitter.Point{Column: uint32(len(source))},
 			NewEndPoint: gotreesitter.Point{Column: uint32(len(edited))},
 		})
-		next, err := parser.ParseIncrementalStrict([]byte(edited), tree)
+		next, err := parser.ParseWithStrict([]byte(edited), gotreesitter.WithOldTree(tree))
 		if err != nil {
 			t.Fatal(err)
 		}
 		tree.Release()
-		tree = next
+		tree = next.Tree
 		fresh, err := gotreesitter.NewParser(lang).ParseStrict([]byte(edited))
 		if err != nil {
 			t.Fatal(err)

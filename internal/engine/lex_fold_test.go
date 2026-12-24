@@ -40,58 +40,53 @@ func letterLexLanguage() *LanguageFields {
 func TestLoadedLexStatesShareCharacterSets(t *testing.T) {
 	fields := letterLexLanguage()
 	want := slices.Clone(fields.LexStates)
-	built := NewLanguage(fields)
-	hash := func(l *Language) [32]byte {
-		sum, err := ccoreConfigHash(l)
+	hash := func(f *LanguageFields) [32]byte {
+		sum, err := ccoreConfigHash(NewLanguage(f))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return sum
 	}
-	for name, encode := range map[string]func(*Language, string) ([]byte, error){"gob": EncodeLanguageBlobWithGenerator, "v3": EncodeLanguageBlobV3} {
-		blob, err := encode(built, "test")
+	encode := func(f *LanguageFields) []byte {
+		blob, err := EncodeLanguageBlob(NewLanguage(f))
 		if err != nil {
-			t.Fatal(name, err)
+			t.Fatal(err)
 		}
-		loaded, err := DecodeLanguageBlobContent(blob)
-		if err != nil {
-			t.Fatal(name, err)
+		return blob
+	}
+	blob := encode(fields)
+	loaded, err := DecodeLanguageBlobContent(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := loaded.LexStates
+	for i := range want {
+		if got := states[i].PlainTransitions(); !slices.Equal(got, want[i].Transitions) {
+			t.Errorf("state %d has the transitions %+v, want %+v", i, got, want[i].Transitions)
 		}
-		states := loaded.lexStates()
-		for i := range want {
-			if got := states[i].PlainTransitions(); !slices.Equal(got, want[i].Transitions) {
-				t.Errorf("%s: state %d has the transitions %+v, want %+v", name, i, got, want[i].Transitions)
-			}
-		}
-		first, second := states[0].Transitions, states[1].Transitions
-		if len(first) != 4 || len(second) != 2 || len(states[6].Transitions) != 4 {
-			t.Fatalf("%s: states 0, 1 and 6 have %d, %d and %d transitions, want 4, 2 and 4", name, len(first), len(second), len(states[6].Transitions))
-		}
-		if first[2].set == nil || first[2].set != second[0].set || first[3].set != second[1].set {
-			t.Errorf("%s: the letters of states 0 and 1 are not one set: %+v and %+v", name, first, second)
-		}
-		if kw := loaded.keywordLexStates()[0].Transitions; len(kw) != 1 || kw[0].set == nil {
-			t.Errorf("%s: the keyword lexer has the transitions %+v, want one with a set", name, kw)
-		}
-		if again, err := encode(loaded, "test"); err != nil || !bytes.Equal(again, blob) {
-			t.Errorf("%s: a loaded language encodes to other bytes (%v)", name, err)
-		}
-		foldLexStates(built.lexStates())
-		if again, err := encode(built, "test"); err != nil || !bytes.Equal(again, blob) {
-			t.Errorf("%s: folding the lists of a language changes its bytes (%v)", name, err)
-		}
-		if !slices.Equal(loaded.LexAsciiTable(), built.LexAsciiTable()) {
-			t.Errorf("%s: the public lexer's ASCII table differs", name)
-		}
-		if got, want := loaded.buildKeywordLexPrefilter(), built.buildKeywordLexPrefilter(); got != want {
-			t.Errorf("%s: keyword filter %+v, want %+v", name, got, want)
-		}
-		folded := hash(loaded)
-		copy(states, PlainLexStates(states))
-		copy(loaded.keywordLexStates(), PlainLexStates(loaded.keywordLexStates()))
-		if len(states[1].Transitions) != len(want[1].Transitions) || hash(loaded) != folded {
-			t.Errorf("%s: the configuration hash depends on the form of the lists", name)
-		}
+	}
+	first, second := states[0].Transitions, states[1].Transitions
+	if len(first) != 4 || len(second) != 2 || len(states[6].Transitions) != 4 {
+		t.Fatalf("states 0, 1 and 6 have %d, %d and %d transitions, want 4, 2 and 4", len(first), len(second), len(states[6].Transitions))
+	}
+	if first[2].set == nil || first[2].set != second[0].set || first[3].set != second[1].set {
+		t.Errorf("the letters of states 0 and 1 are not one set: %+v and %+v", first, second)
+	}
+	if kw := loaded.KeywordLexStates[0].Transitions; len(kw) != 1 || kw[0].set == nil {
+		t.Errorf("the keyword lexer has the transitions %+v, want one with a set", kw)
+	}
+	if !bytes.Equal(encode(loaded), blob) {
+		t.Error("a loaded language encodes to other bytes")
+	}
+	foldLexStates(fields.LexStates)
+	if !bytes.Equal(encode(fields), blob) {
+		t.Error("folding the lists of a language changes its bytes")
+	}
+	folded := hash(loaded)
+	copy(states, plainLexStates(states))
+	copy(loaded.KeywordLexStates, plainLexStates(loaded.KeywordLexStates))
+	if len(states[1].Transitions) != len(want[1].Transitions) || hash(loaded) != folded {
+		t.Error("the configuration hash depends on the form of the lists")
 	}
 }
 
@@ -121,18 +116,6 @@ func TestCoreLexStatesUseTheLanguagesLists(t *testing.T) {
 	for i := range core {
 		if ts := fields.LexStates[i].Transitions; len(ts) != 0 && &core[i].Trans[0] != &coreLexTrans(ts)[0] {
 			t.Fatalf("the list of loaded state %d was copied", i)
-		}
-	}
-}
-
-func TestPublicLexerReadsCharacterSets(t *testing.T) {
-	fields := letterLexLanguage()
-	plain := slices.Clone(fields.LexStates)
-	foldLexStates(fields.LexStates)
-	for _, src := range []string{"a_b", "  \u0370\u0376x9", "\u4e05\u4e06", "Zz", "12a", "\u00d7", "\xff"} {
-		want := NewLexer(plain, []byte(src)).Next(0)
-		if got := NewLexer(fields.LexStates, []byte(src)).Next(0); got != want {
-			t.Errorf("%q: token %+v, want %+v", src, got, want)
 		}
 	}
 }

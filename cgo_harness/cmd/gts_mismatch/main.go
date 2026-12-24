@@ -460,7 +460,11 @@ func (h *harness) parseGo(parser *gotreesitter.Parser, src []byte, old *gotreesi
 				gotreesitter.WithTokenSource(h.entry.TokenSourceFactory(src, h.lang)), gotreesitter.WithProfiling())
 			return result.Tree, err
 		}
-		return parser.ParseIncrementalWithTokenSourceFactory(src, old, factory)
+		ts, err := factory(src)
+		if err != nil {
+			return nil, err
+		}
+		return parser.ParseIncrementalWithTokenSource(src, old, ts)
 	}
 	return parser.ParseWithTokenSourceFactory(src, factory)
 }

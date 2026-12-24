@@ -12,29 +12,10 @@ import (
 )
 
 func TestGoOwnedLexerEOFAndConflictsMatchPinnedC(t *testing.T) {
-	grammar := grammargen.GoGrammar()
-	grammar.ExplicitLexerEOF = true
-	grammar.CCompatibleParseActions = true
-	grammar.Externals = nil
-	var inline func(*grammargen.Rule) *grammargen.Rule
-	inline = func(rule *grammargen.Rule) *grammargen.Rule {
-		if rule == nil {
-			return nil
-		}
-		if rule.Kind == grammargen.RuleSymbol && rule.Value == "_automatic_semicolon" {
-			return grammargen.Choice(grammargen.Pat(`\n`), grammargen.Str("\x00"))
-		}
-		out := *rule
-		out.Children = make([]*grammargen.Rule, len(rule.Children))
-		for i, child := range rule.Children {
-			out.Children[i] = inline(child)
-		}
-		return &out
-	}
-	for name, rule := range grammar.Rules {
-		grammar.Rules[name] = inline(rule)
-	}
-	_, blob, err := grammargen.GenerateLanguageAndBlob(grammar)
+	// The NUL token is called "\x00" here and "" in C, whose strings end there.
+	bindtest.NormalizeNames(true)
+	defer bindtest.NormalizeNames(false)
+	_, blob, err := grammargen.GenerateLanguageAndBlob(grammargen.GoCoreGrammar())
 	if err != nil {
 		t.Fatal(err)
 	}

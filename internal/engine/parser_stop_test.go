@@ -31,7 +31,7 @@ func (s *goDotTokenSource) Next() Token {
 
 func buildGoDotLeafLanguage() *Language {
 	return NewLanguage(&LanguageFields{
-		LanguageName:               "go",
+		LanguageName:       "go",
 		SymbolCount:        3,
 		TokenCount:         2,
 		ExternalTokenCount: 0,
@@ -149,7 +149,7 @@ func TestParseIncrementalWithTokenSourceFactoryTimeoutIncludesFactoryWork(t *tes
 	defer oldTree.Release()
 
 	parser.SetTimeoutMicros(100)
-	tree, err := parser.ParseIncrementalWithTokenSourceFactory([]byte("2"), oldTree, func([]byte) (TokenSource, error) {
+	tree, err := parser.parseIncrementalWithTokenSourceFactoryAllowUnchanged([]byte("2"), oldTree, func([]byte) (TokenSource, error) {
 		time.Sleep(2 * time.Millisecond)
 		return &slowArithmeticTokenSource{
 			tokens: []Token{
@@ -157,9 +157,9 @@ func TestParseIncrementalWithTokenSourceFactoryTimeoutIncludesFactoryWork(t *tes
 				{Symbol: 0, StartByte: 1, EndByte: 1},
 			},
 		}, nil
-	})
+	}, false)
 	if err != nil {
-		t.Fatalf("ParseIncrementalWithTokenSourceFactory() error = %v", err)
+		t.Fatalf("incremental parse with a factory: error = %v", err)
 	}
 	defer tree.Release()
 	if got, want := tree.ParseStopReason(), ParseStopTimeout; got != want {

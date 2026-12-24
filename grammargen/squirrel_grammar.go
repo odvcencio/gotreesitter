@@ -1423,7 +1423,6 @@ func SquirrelGrammar() *Grammar {
 
 	g.SetSupertypes("expression", "primary_expression")
 
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{1, 0, 0}
 
 	return g

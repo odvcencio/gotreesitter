@@ -439,7 +439,9 @@ func (d driver) parse(tb testing.TB, p *gts.Parser, source []byte, old *gts.Tree
 		if old == nil {
 			tree, err = p.ParseWithTokenSource(source, ts)
 		} else if profiled {
-			tree, profile, err = p.ParseIncrementalWithTokenSourceProfiled(source, old, ts)
+			var result gts.ParseResult
+			result, err = p.ParseWith(source, gts.WithOldTree(old), gts.WithTokenSource(ts), gts.WithProfiling())
+			tree, profile = result.Tree, result.Profile
 		} else {
 			tree, err = p.ParseIncrementalWithTokenSource(source, old, ts)
 		}

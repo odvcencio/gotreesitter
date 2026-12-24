@@ -68,16 +68,6 @@ module.exports = grammar({
 		t.Fatalf("JS source_file rule %#v != JSON rule %#v", rule, jg.Rules["source_file"])
 	}
 
-	// The normalized resolver sees update outranking logical within their
-	// shared level.
-	table := buildPrecOrderTable(g.Precedences, buildNamedPrecMapFromLevels(g.Precedences))
-	if table == nil {
-		t.Fatal("buildPrecOrderTable = nil, want a table for symbol precedences")
-	}
-	if got := table.resolveSymbolVsSymbol("update", "logical"); got != 1 {
-		t.Fatalf("resolveSymbolVsSymbol(update, logical) = %d, want 1", got)
-	}
-
 	// Repeated STRING names keep the highest (first) numeric rank.
 	t.Run("repeated names", func(t *testing.T) {
 		src := []byte(`

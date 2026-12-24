@@ -1,15 +1,21 @@
 package gotreesitter_test
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/gob"
 	"errors"
+	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
-	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 type contractScanner struct {
@@ -45,8 +51,8 @@ func (s *contractScanner) Scan(payload any, lexer *gts.ExternalLexer, valid []bo
 }
 
 func buildContractLanguage(sc gts.ExternalScanner) *gts.Language {
-	return &gts.Language{
-		Name:               "contract_expr",
+	return langtables.New(&engine.LanguageFields{
+		LanguageName:       "contract_expr",
 		SymbolCount:        4,
 		TokenCount:         3,
 		ExternalTokenCount: 1,
@@ -55,11 +61,11 @@ func buildContractLanguage(sc gts.ExternalScanner) *gts.Language {
 		InitialState:       1,
 		ProductionIDCount:  2,
 		SymbolNames:        []string{"EOF", "number", "plus", "expression"},
-		SymbolMetadata: []gts.SymbolMetadata{
-			{Name: "EOF", Visible: false, Named: false},
-			{Name: "number", Visible: true, Named: true},
-			{Name: "plus", Visible: true, Named: false},
-			{Name: "expression", Visible: true, Named: true},
+		SymbolMetadata: []engine.SymbolMetadata{
+			{SymbolName: "EOF", Visible: false, Named: false},
+			{SymbolName: "number", Visible: true, Named: true},
+			{SymbolName: "plus", Visible: true, Named: false},
+			{SymbolName: "expression", Visible: true, Named: true},
 		},
 		FieldNames: []string{""},
 		ParseTable: [][]uint16{
@@ -70,16 +76,16 @@ func buildContractLanguage(sc gts.ExternalScanner) *gts.Language {
 			{0, 5, 0, 0}, // state 4: shift number -> 5
 			{6, 6, 6, 0}, // state 5: reduce expr -> expr plus number
 		},
-		ParseActions: []gts.ParseActionEntry{
+		ParseActions: []engine.ParseActionEntry{
 			{},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 5}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 3, ProductionID: 1}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 3, ChildCount: 1, ProductionID: 0}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 4}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 5}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 3, ChildCount: 3, ProductionID: 1}}},
 		},
-		LexModes: []gts.LexMode{
+		LexModes: []engine.LexMode{
 			{LexState: 0, ExternalLexState: 0},
 			{LexState: 0, ExternalLexState: 0},
 			{LexState: 0, ExternalLexState: 1},
@@ -87,11 +93,11 @@ func buildContractLanguage(sc gts.ExternalScanner) *gts.Language {
 			{LexState: 0, ExternalLexState: 0},
 			{LexState: 0, ExternalLexState: 1},
 		},
-		LexStates: []gts.LexState{
+		LexStates: []engine.LexState{
 			{
 				Default: -1,
 				EOF:     -1,
-				Transitions: []gts.LexTransition{
+				Transitions: []engine.LexTransition{
 					{Lo: ' ', Hi: ' ', NextState: 1, Skip: true},
 					{Lo: '0', Hi: '9', NextState: 2},
 				},
@@ -101,18 +107,18 @@ func buildContractLanguage(sc gts.ExternalScanner) *gts.Language {
 				AcceptToken: 1,
 				Default:     -1,
 				EOF:         -1,
-				Transitions: []gts.LexTransition{
+				Transitions: []engine.LexTransition{
 					{Lo: '0', Hi: '9', NextState: 2},
 				},
 			},
 		},
-		ExternalScanner: sc,
-		ExternalSymbols: []gts.Symbol{2},
+		ExternalScanner: engine.WrapHostScanner(sc),
+		ExternalSymbols: []engine.Symbol{2},
 		ExternalLexStates: [][]bool{
 			{false},
 			{true},
 		},
-	}
+	})
 }
 
 func TestExternalLexerMethodSetAndScannerBridge(t *testing.T) {
@@ -172,23 +178,12 @@ func TestExternalLexerMethodSetAndScannerBridge(t *testing.T) {
 	}
 }
 
-func TestLanguageExportedMapFieldAndBlobRoundTrip(t *testing.T) {
-	lt := reflect.TypeOf(gts.Language{})
-	var mapFields []string
-	for i := 0; i < lt.NumField(); i++ {
-		f := lt.Field(i)
-		if f.IsExported() && f.Type.Kind() == reflect.Map {
-			mapFields = append(mapFields, f.Name)
-		}
-	}
-	if !slices.Equal(mapFields, []string{"LargeStateGotos"}) {
-		t.Fatalf("Language exported map fields = %v, want [LargeStateGotos]", mapFields)
-	}
-
-	lang := buildContractLanguage(nil)
-	lang.LargeStateGotos = map[uint64]gts.StateID{
+func TestLanguageBlobRoundTrip(t *testing.T) {
+	f := langtables.Fields(buildContractLanguage(nil))
+	f.LargeStateGotos = map[uint64]engine.StateID{
 		(uint64(1) << 32) | 3: 4,
 	}
+	lang := langtables.New(f)
 	blob, err := gts.EncodeLanguageBlob(lang)
 	if err != nil {
 		t.Fatalf("EncodeLanguageBlob: %v", err)
@@ -210,8 +205,28 @@ func TestLanguageExportedMapFieldAndBlobRoundTrip(t *testing.T) {
 	if decoded.Name != lang.Name || !slices.Equal(decoded.SymbolNames, lang.SymbolNames) {
 		t.Fatalf("decoded mismatch: name=%q symbols=%v", decoded.Name, decoded.SymbolNames)
 	}
-	if got := decoded.LargeStateGotos[(uint64(1)<<32)|3]; got != 4 {
+	if got := langtables.Fields(decoded).LargeStateGotos[(uint64(1)<<32)|3]; got != 4 {
 		t.Fatalf("decoded LargeStateGotos = %d, want 4", got)
+	}
+}
+
+// A program that decodes an old grammar file itself still compiles, but Language
+// has no fields for the tables. The error must name what to call instead.
+func TestParseSaysThatTheTablesAreMissing(t *testing.T) {
+	file, err := os.ReadFile("internal/engine/testdata/old_format/json_v0.50.0.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unpacked, err := gzip.NewReader(bytes.NewReader(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lang gts.Language
+	if err := gob.NewDecoder(unpacked).Decode(&lang); err != nil || lang.Name != "json" {
+		t.Fatalf("decoded the language %q, error %v", lang.Name, err)
+	}
+	if _, err := gts.NewParser(&lang).Parse([]byte("[1]")); err == nil || !strings.Contains(err.Error(), "LoadLanguage") {
+		t.Fatalf("Parse returned the error %v, want one that names LoadLanguage", err)
 	}
 }
 
@@ -539,19 +554,6 @@ func (s publicResolvedScanner) Scan(_ any, lexer *gts.ExternalLexer, valid []boo
 
 func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 	srcLang := buildContractLanguage(nil)
-	resolver := gts.NewExternalSymbolResolver(srcLang)
-	if resolver.Count() != 1 {
-		t.Fatalf("ExternalSymbolResolver.Count() = %d, want 1", resolver.Count())
-	}
-	plusByIdx, ok := resolver.ByIndex(0)
-	if !ok || plusByIdx != gts.Symbol(2) {
-		t.Fatalf("ExternalSymbolResolver.ByIndex(0) = (%d, %v), want (2, true)", plusByIdx, ok)
-	}
-	plusByName, ok := resolver.ByName("plus")
-	if !ok || plusByName != plusByIdx {
-		t.Fatalf("ExternalSymbolResolver.ByName(\"plus\") = (%d, %v), want (%d, true)", plusByName, ok, plusByIdx)
-	}
-
 	var (
 		checkpointCalls   int
 		sawRangeStartTrue bool
@@ -561,7 +563,7 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 		sawAtEOFTrue      bool
 	)
 	sc := publicResolvedScanner{
-		plusSym:           plusByName,
+		plusSym:           gts.Symbol(2),
 		checkpointCalls:   &checkpointCalls,
 		sawRangeStartTrue: &sawRangeStartTrue,
 		sawRangeStartFals: &sawRangeStartFals,
@@ -570,29 +572,6 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 		sawAtEOFTrue:      &sawAtEOFTrue,
 	}
 	srcLang.ExternalScanner = sc
-
-	// Direct RunExternalScanner through the public facade must allocate 0 times.
-	hashSrc := []byte("#")
-	lx := scanner.NewHostLexer[*gts.ExternalLexer](hashSrc, 0, 0, 0)
-	rawLx := scanner.UnwrapHostLexer(lx)
-	valid := []bool{true}
-	if !gts.RunExternalScanner(srcLang, nil, lx, valid) {
-		t.Fatal("RunExternalScanner returned false")
-	}
-	if !sawAtEOFFalse || !sawAtEOFTrue {
-		t.Fatalf("RunExternalScanner scanmode.AtEOF branches: false=%v true=%v, want true/true", sawAtEOFFalse, sawAtEOFTrue)
-	}
-	if !raceEnabled {
-		allocs := testing.AllocsPerRun(100, func() {
-			rawLx.Reset(hashSrc, 0, 0, 0)
-			if !gts.RunExternalScanner(srcLang, nil, lx, valid) {
-				t.Fatal("RunExternalScanner failed during alloc check")
-			}
-		})
-		if allocs != 0 {
-			t.Fatalf("public RunExternalScanner allocated %v times, want 0", allocs)
-		}
-	}
 
 	// Non-contiguous included ranges across the public hostExternalScanner bridge.
 	// Reset probe flags so both AtEOF branches and both AtRangeStart branches are
@@ -638,20 +617,20 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 
 	// AdaptExternalScannerByExternalOrder remapping an external token to a
 	// different external index and symbol ID through the public facade.
-	dstLang := buildContractLanguage(nil)
-	dstLang.Name = "contract_expr_remapped"
-	dstLang.SymbolCount = 5
-	dstLang.TokenCount = 4
-	dstLang.ExternalTokenCount = 2
-	dstLang.SymbolNames = []string{"EOF", "number", "unused_ext", "plus", "expression"}
-	dstLang.SymbolMetadata = []gts.SymbolMetadata{
-		{Name: "EOF"},
-		{Name: "number", Visible: true, Named: true},
-		{Name: "unused_ext", Visible: false, Named: false},
-		{Name: "plus", Visible: true, Named: false},
-		{Name: "expression", Visible: true, Named: true},
+	dst := langtables.Fields(buildContractLanguage(nil))
+	dst.LanguageName = "contract_expr_remapped"
+	dst.SymbolCount = 5
+	dst.TokenCount = 4
+	dst.ExternalTokenCount = 2
+	dst.SymbolNames = []string{"EOF", "number", "unused_ext", "plus", "expression"}
+	dst.SymbolMetadata = []engine.SymbolMetadata{
+		{SymbolName: "EOF"},
+		{SymbolName: "number", Visible: true, Named: true},
+		{SymbolName: "unused_ext", Visible: false, Named: false},
+		{SymbolName: "plus", Visible: true, Named: false},
+		{SymbolName: "expression", Visible: true, Named: true},
 	}
-	dstLang.ParseTable = [][]uint16{
+	dst.ParseTable = [][]uint16{
 		{0, 0, 0, 0, 0},
 		{0, 1, 0, 0, 3},
 		{2, 2, 0, 2, 0},
@@ -659,20 +638,21 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 		{0, 5, 0, 0, 0},
 		{6, 6, 0, 6, 0},
 	}
-	dstLang.ParseActions = []gts.ParseActionEntry{
+	dst.ParseActions = []engine.ParseActionEntry{
 		{},
-		{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-		{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 4, ChildCount: 1, ProductionID: 0}}},
-		{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
-		{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
-		{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 5}}},
-		{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 4, ChildCount: 3, ProductionID: 1}}},
+		{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+		{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 4, ChildCount: 1, ProductionID: 0}}},
+		{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 4}}},
+		{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
+		{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 5}}},
+		{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 4, ChildCount: 3, ProductionID: 1}}},
 	}
-	dstLang.ExternalSymbols = []gts.Symbol{2, 3} // plus moved from idx 0/sym 2 to idx 1/sym 3
-	dstLang.ExternalLexStates = [][]bool{
+	dst.ExternalSymbols = []engine.Symbol{2, 3} // plus moved from idx 0/sym 2 to idx 1/sym 3
+	dst.ExternalLexStates = [][]bool{
 		{false, false},
 		{false, true},
 	}
+	dstLang := langtables.New(dst)
 	adaptedScanner, ok := gts.AdaptExternalScannerByExternalOrder(srcLang, dstLang)
 	if !ok || adaptedScanner == nil {
 		t.Fatalf("AdaptExternalScannerByExternalOrder = (%v, %v), want non-nil, true", adaptedScanner, ok)
@@ -726,16 +706,6 @@ func TestLanguageReflectDeepEqualAcrossHostBind(t *testing.T) {
 	langB := buildContractLanguage(nil)
 	if langA == langB {
 		t.Fatal("expected distinct *Language allocations")
-	}
-	gts.InferGeneratedRepeatAuxMetadata(langA)
-	gts.InferGeneratedRepeatAuxMetadata(langB)
-	gts.RepairNoLookaheadLexModes(langA)
-	gts.RepairNoLookaheadLexModes(langB)
-	if err := langA.SetLexerEndStates([]uint32{0}); err != nil {
-		t.Fatalf("langA.SetLexerEndStates: %v", err)
-	}
-	if err := langB.SetLexerEndStates([]uint32{0}); err != nil {
-		t.Fatalf("langB.SetLexerEndStates: %v", err)
 	}
 	if !reflect.DeepEqual(langA, langB) {
 		t.Fatal("reflect.DeepEqual returned false for two identical host-bound *Language allocations")

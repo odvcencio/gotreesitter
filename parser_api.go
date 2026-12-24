@@ -11,19 +11,15 @@ import (
 )
 
 const (
-	ParseStopAccepted           ParseStopReason = "accepted"
-	ParseStopAcceptedPrefix     ParseStopReason = "accepted_prefix"
-	ParseStopCancelled          ParseStopReason = "cancelled"
-	ParseStopInvariantViolation ParseStopReason = "invariant_violation"
-	ParseStopIterationLimit     ParseStopReason = "iteration_limit"
-	ParseStopMemoryBudget       ParseStopReason = "memory_budget"
-	ParseStopNoStacksAlive      ParseStopReason = "no_stacks_alive"
-	ParseStopNodeLimit          ParseStopReason = "node_limit"
-	ParseStopNone               ParseStopReason = "none"
-	ParseStopReuseBudget        ParseStopReason = "reuse_budget"
-	ParseStopStackDepthLimit    ParseStopReason = "stack_depth_limit"
-	ParseStopTimeout            ParseStopReason = "timeout"
-	ParseStopTokenSourceEOF     ParseStopReason = "token_source_eof"
+	ParseStopAccepted       ParseStopReason = "accepted"
+	ParseStopAcceptedPrefix ParseStopReason = "accepted_prefix"
+	ParseStopCancelled      ParseStopReason = "cancelled"
+	ParseStopIterationLimit ParseStopReason = "iteration_limit"
+	ParseStopMemoryBudget   ParseStopReason = "memory_budget"
+	ParseStopNodeLimit      ParseStopReason = "node_limit"
+	ParseStopNone           ParseStopReason = "none"
+	ParseStopTimeout        ParseStopReason = "timeout"
+	ParseStopTokenSourceEOF ParseStopReason = "token_source_eof"
 	// ParserLogLex emits token-source and token-consumption logs.
 	ParserLogLex ParserLogType = 1
 	// ParserLogParse emits parser-loop lifecycle and control-flow logs.
@@ -44,31 +40,37 @@ var (
 	ErrParseStoppedEarly = engine.ErrParseStoppedEarly
 )
 
-// IncrementalParseProfile reports runtime attribution for an incremental parse.
+// IncrementalParseProfile tells what an incremental parse took from the old tree and how much work
+// was left. A field that ParseRuntime has too means the same there.
 type IncrementalParseProfile struct {
-	ReuseCursorNanos       int64
-	ReparseNanos           int64
-	ReusedSubtrees         uint64
-	ReusedBytes            uint64
-	NewNodesAllocated      uint64
+	// ReparseNanos is the time of the parse in nanoseconds.
+	ReparseNanos int64
+	// ReusedSubtrees is the number of nodes taken from the old tree, each with everything below it.
+	// ReusedBytes is the length of their text.
+	ReusedSubtrees uint64
+	ReusedBytes    uint64
+	// NewNodesAllocated is ParseRuntime.NodesAllocated.
+	NewNodesAllocated uint64
+	// ReuseUnsupported reports whether the whole text was parsed again instead.
+	// ReuseUnsupportedReason is a short name for the reason, such as "included_ranges_changed".
 	ReuseUnsupported       bool
 	ReuseUnsupportedReason string
-	OldTreeReuseRoute      bool
-	MaxStacksSeen          int
-	StopReason             ParseStopReason
-	TokensConsumed         uint64
-	LastTokenEndByte       uint32
-	ExpectedEOFByte        uint32
-	ArenaBytesAllocated    int64
-	SingleStackTokens      uint64
-	MultiStackTokens       uint64
-	MultiStackIterations   int
+	// OldTreeReuseRoute is ParseRuntime.IncrementalOldTreeReuseRoute.
+	OldTreeReuseRoute    bool
+	MaxStacksSeen        int
+	StopReason           ParseStopReason
+	TokensConsumed       uint64
+	LastTokenEndByte     uint32
+	ExpectedEOFByte      uint32
+	ArenaBytesAllocated  int64
+	SingleStackTokens    uint64
+	MultiStackTokens     uint64
+	MultiStackIterations int
 }
 
 var (
 	_ [unsafe.Sizeof(IncrementalParseProfile{})]struct{}                          = [unsafe.Sizeof(engine.IncrementalParseProfile{})]struct{}{}
 	_ [unsafe.Alignof(IncrementalParseProfile{})]struct{}                         = [unsafe.Alignof(engine.IncrementalParseProfile{})]struct{}{}
-	_ [unsafe.Offsetof(IncrementalParseProfile{}.ReuseCursorNanos)]struct{}       = [unsafe.Offsetof(engine.IncrementalParseProfile{}.ReuseCursorNanos)]struct{}{}
 	_ [unsafe.Offsetof(IncrementalParseProfile{}.ReparseNanos)]struct{}           = [unsafe.Offsetof(engine.IncrementalParseProfile{}.ReparseNanos)]struct{}{}
 	_ [unsafe.Offsetof(IncrementalParseProfile{}.ReusedSubtrees)]struct{}         = [unsafe.Offsetof(engine.IncrementalParseProfile{}.ReusedSubtrees)]struct{}{}
 	_ [unsafe.Offsetof(IncrementalParseProfile{}.ReusedBytes)]struct{}            = [unsafe.Offsetof(engine.IncrementalParseProfile{}.ReusedBytes)]struct{}{}
@@ -92,8 +94,12 @@ type ParseOption func(*parseConfig)
 
 // ParseResult is returned by ParseWith.
 type ParseResult struct {
-	Tree             *Tree
-	Profile          IncrementalParseProfile
+	// Tree is the tree of the source. The caller releases it.
+	Tree *Tree
+	// Profile is populated only when ParseWith uses WithProfiling for
+	// incremental parsing.
+	Profile IncrementalParseProfile
+	// ProfileAvailable reports whether Profile contains attribution data.
 	ProfileAvailable bool
 }
 
@@ -105,40 +111,67 @@ var (
 	_ [unsafe.Offsetof(ParseResult{}.ProfileAvailable)]struct{} = [unsafe.Offsetof(engine.ParseResult{}.ProfileAvailable)]struct{}{}
 )
 
-// ParseRuntime captures parser-loop diagnostics for a completed tree.
+// ParseRuntime tells how a parse went: why it ended, what it read, and how much work it was.
 type ParseRuntime struct {
-	StopReason                   ParseStopReason
-	RetryStopReason              ParseStopReason
+	// StopReason is why the parse ended. ParseStopAccepted is the normal end.
+	StopReason ParseStopReason
+	// IncrementalOldTreeReuseRoute reports whether the parse could take nodes from an old tree.
 	IncrementalOldTreeReuseRoute bool
-	SourceLen                    uint32
-	ExpectedEOFByte              uint32
-	RootEndByte                  uint32
-	Truncated                    bool
-	TokenSourceEOFEarly          bool
-	TokensConsumed               uint64
-	LastTokenEndByte             uint32
-	LastTokenSymbol              Symbol
-	LastTokenWasEOF              bool
-	IterationLimit               int
-	NodeLimit                    int
-	MemoryBudgetBytes            int64
-	MemoryBudgetStopSource       string
-	RuntimeHeapGrowthBytes       uint64
-	RuntimeSysGrowthBytes        uint64
-	Iterations                   int
-	NodesAllocated               int
-	ArenaBytesAllocated          int64
-	MaxStacksSeen                int
-	SingleStackTokens            uint64
-	MultiStackTokens             uint64
-	MultiStackIterations         int
+	// SourceLen is the length of the source in bytes.
+	SourceLen uint32
+	// ExpectedEOFByte is where the text ends for the parser: SourceLen, or the end of the last
+	// included range.
+	ExpectedEOFByte uint32
+	// RootEndByte is where the root node ends.
+	RootEndByte uint32
+	// Truncated reports whether the root node ends before ExpectedEOFByte and leaves out more than
+	// white space.
+	Truncated bool
+	// TokenSourceEOFEarly reports whether a TokenSource ended before ExpectedEOFByte.
+	TokenSourceEOFEarly bool
+	// TokensConsumed is the number of tokens that were read. The tokens of a node from an old tree
+	// are not read again.
+	TokensConsumed uint64
+	// LastTokenEndByte, LastTokenSymbol and LastTokenWasEOF describe the last token of a
+	// TokenSource. They stay zero in a parse without one.
+	LastTokenEndByte uint32
+	LastTokenSymbol  Symbol
+	LastTokenWasEOF  bool
+	// IterationLimit and NodeLimit are the limits set with Parser.SetParseWorkLimits, or 0.
+	IterationLimit int
+	NodeLimit      int
+	// MemoryBudgetBytes is the memory budget of the parse, or 0 without one.
+	MemoryBudgetBytes int64
+	// MemoryBudgetStopSource tells which limit ended a parse with ParseStopMemoryBudget: "arena" is
+	// the budget, "hard_ceiling" the limit for the growth of the process heap.
+	MemoryBudgetStopSource string
+	// RuntimeHeapGrowthBytes and RuntimeSysGrowthBytes tell how much the heap of the process, and
+	// the memory it got from the system, had grown when the hard ceiling ended the parse.
+	RuntimeHeapGrowthBytes uint64
+	RuntimeSysGrowthBytes  uint64
+	// Iterations is the number of steps of the parser. IterationLimit limits it.
+	Iterations int
+	// NodesAllocated is the number of nodes that the parse made, also hidden ones and ones that it
+	// dropped again. Most short tokens need no node of their own. NodeLimit limits it.
+	NodesAllocated int
+	// ArenaBytesAllocated is the memory that counts against MemoryBudgetBytes: the old tree, the
+	// buffers of the parser, and what the parse allocated. It is 0 when nothing limits the parse.
+	ArenaBytesAllocated int64
+	// MaxStacksSeen is the largest number of parse stacks that were alive at the same time. A parse
+	// has more than one where the grammar is ambiguous or the text has an error.
+	MaxStacksSeen int
+	// SingleStackTokens and MultiStackTokens split TokensConsumed: tokens read with one stack alive,
+	// and with more than one.
+	SingleStackTokens uint64
+	MultiStackTokens  uint64
+	// MultiStackIterations is the part of Iterations with more than one stack alive.
+	MultiStackIterations int
 }
 
 var (
 	_ [unsafe.Sizeof(ParseRuntime{})]struct{}                                = [unsafe.Sizeof(engine.ParseRuntime{})]struct{}{}
 	_ [unsafe.Alignof(ParseRuntime{})]struct{}                               = [unsafe.Alignof(engine.ParseRuntime{})]struct{}{}
 	_ [unsafe.Offsetof(ParseRuntime{}.StopReason)]struct{}                   = [unsafe.Offsetof(engine.ParseRuntime{}.StopReason)]struct{}{}
-	_ [unsafe.Offsetof(ParseRuntime{}.RetryStopReason)]struct{}              = [unsafe.Offsetof(engine.ParseRuntime{}.RetryStopReason)]struct{}{}
 	_ [unsafe.Offsetof(ParseRuntime{}.IncrementalOldTreeReuseRoute)]struct{} = [unsafe.Offsetof(engine.ParseRuntime{}.IncrementalOldTreeReuseRoute)]struct{}{}
 	_ [unsafe.Offsetof(ParseRuntime{}.SourceLen)]struct{}                    = [unsafe.Offsetof(engine.ParseRuntime{}.SourceLen)]struct{}{}
 	_ [unsafe.Offsetof(ParseRuntime{}.ExpectedEOFByte)]struct{}              = [unsafe.Offsetof(engine.ParseRuntime{}.ExpectedEOFByte)]struct{}{}
@@ -178,8 +211,10 @@ func (rt ParseRuntime) Summary() string {
 // ParseState is what the progress callback receives, as C's TSParseState
 // (C/api.h:96-100).
 type ParseState struct {
+	// CurrentByteOffset is the byte offset of the stack version being advanced.
 	CurrentByteOffset uint32
-	HasError          bool
+	// HasError reports that every stack version is in error (C/parser.c:1481).
+	HasError bool
 }
 
 var (
@@ -201,7 +236,9 @@ var (
 // before accepting the input. The returned tree is still available to callers
 // that want diagnostics or partial output.
 type ParseStoppedEarlyError struct {
-	Reason  ParseStopReason
+	// Reason is why the parse ended.
+	Reason ParseStopReason
+	// Runtime is what Tree.ParseRuntime returns for the tree.
 	Runtime ParseRuntime
 }
 
@@ -240,8 +277,10 @@ func (e *ParseStoppedEarlyError) Is(target error) bool {
 // timeout, cancellation request, memory budget, or invariant failure can still
 // stop a parse before a configured work limit.
 type ParseWorkLimits struct {
+	// IterationLimit bounds the number of parser operations.
 	IterationLimit int
-	NodeLimit      int
+	// NodeLimit bounds subtree records allocated during a parse.
+	NodeLimit int
 }
 
 var (
@@ -322,13 +361,6 @@ func (p *Parser) ParseIncrementalProfiled(source []byte, oldTree *Tree) (*Tree, 
 	return (*Tree)(unsafe.Pointer(r0)), valueCast[engine.IncrementalParseProfile, IncrementalParseProfile](r1), wrapEngineError(r2)
 }
 
-// ParseIncrementalStrict is like ParseIncremental, but returns
-// ErrParseStoppedEarly when parsing returns a partial tree.
-func (p *Parser) ParseIncrementalStrict(source []byte, oldTree *Tree) (*Tree, error) {
-	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseIncrementalStrict(source, (*engine.Tree)(unsafe.Pointer(oldTree)))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
 // ParseIncrementalUTF16 re-parses UTF-16 source after edits were applied to
 // oldTree.
 func (p *Parser) ParseIncrementalUTF16(source []uint16, oldTree *Tree) (*Tree, error) {
@@ -336,60 +368,10 @@ func (p *Parser) ParseIncrementalUTF16(source []uint16, oldTree *Tree) (*Tree, e
 	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
-// ParseIncrementalUTF16Bytes re-parses UTF-16 bytes after edits were applied
-// to oldTree.
-func (p *Parser) ParseIncrementalUTF16Bytes(source []byte, oldTree *Tree, order UTF16ByteOrder) (*Tree, error) {
-	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseIncrementalUTF16Bytes(source, (*engine.Tree)(unsafe.Pointer(oldTree)), engine.UTF16ByteOrder(order))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseIncrementalUTF16BytesWithTokenSourceFactory re-parses UTF-16 bytes using
-// a token source built from the parser's canonical UTF-8 source view.
-func (p *Parser) ParseIncrementalUTF16BytesWithTokenSourceFactory(source []byte, oldTree *Tree, order UTF16ByteOrder, factory TokenSourceFactory) (*Tree, error) {
-	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseIncrementalUTF16BytesWithTokenSourceFactory(source, (*engine.Tree)(unsafe.Pointer(oldTree)), engine.UTF16ByteOrder(order), wrapTokenSourceFactory(factory))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseIncrementalUTF16WithTokenSourceFactory re-parses UTF-16 source using a
-// token source built from the parser's canonical UTF-8 source view.
-func (p *Parser) ParseIncrementalUTF16WithTokenSourceFactory(source []uint16, oldTree *Tree, factory TokenSourceFactory) (*Tree, error) {
-	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseIncrementalUTF16WithTokenSourceFactory(source, (*engine.Tree)(unsafe.Pointer(oldTree)), wrapTokenSourceFactory(factory))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
 // ParseIncrementalWithTokenSource is like ParseIncremental but uses a custom
 // token source.
 func (p *Parser) ParseIncrementalWithTokenSource(source []byte, oldTree *Tree, ts TokenSource) (*Tree, error) {
 	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseIncrementalWithTokenSource(source, (*engine.Tree)(unsafe.Pointer(oldTree)), wrapTokenSource(ts))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseIncrementalWithTokenSourceFactory is like ParseWithTokenSourceFactory
-// for an edited old tree.
-func (p *Parser) ParseIncrementalWithTokenSourceFactory(source []byte, oldTree *Tree, factory TokenSourceFactory) (*Tree, error) {
-	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseIncrementalWithTokenSourceFactory(source, (*engine.Tree)(unsafe.Pointer(oldTree)), wrapTokenSourceFactory(factory))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseIncrementalWithTokenSourceFactoryStrict is like
-// ParseIncrementalWithTokenSourceFactory, but returns ErrParseStoppedEarly when
-// parsing returns a partial tree.
-func (p *Parser) ParseIncrementalWithTokenSourceFactoryStrict(source []byte, oldTree *Tree, factory TokenSourceFactory) (*Tree, error) {
-	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseIncrementalWithTokenSourceFactoryStrict(source, (*engine.Tree)(unsafe.Pointer(oldTree)), wrapTokenSourceFactory(factory))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseIncrementalWithTokenSourceProfiled is like ParseIncrementalWithTokenSource
-// and also returns runtime attribution for incremental reuse work vs parse/rebuild work.
-func (p *Parser) ParseIncrementalWithTokenSourceProfiled(source []byte, oldTree *Tree, ts TokenSource) (*Tree, IncrementalParseProfile, error) {
-	r0, r1, r2 := (*engine.Parser)(unsafe.Pointer(p)).ParseIncrementalWithTokenSourceProfiled(source, (*engine.Tree)(unsafe.Pointer(oldTree)), wrapTokenSource(ts))
-	return (*Tree)(unsafe.Pointer(r0)), valueCast[engine.IncrementalParseProfile, IncrementalParseProfile](r1), wrapEngineError(r2)
-}
-
-// ParseIncrementalWithTokenSourceStrict is like ParseIncrementalWithTokenSource,
-// but returns ErrParseStoppedEarly when parsing returns a partial tree.
-func (p *Parser) ParseIncrementalWithTokenSourceStrict(source []byte, oldTree *Tree, ts TokenSource) (*Tree, error) {
-	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseIncrementalWithTokenSourceStrict(source, (*engine.Tree)(unsafe.Pointer(oldTree)), wrapTokenSource(ts))
 	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
@@ -404,27 +386,6 @@ func (p *Parser) ParseStrict(source []byte) (*Tree, error) {
 // bidirectional coordinate mapping metadata on the returned tree.
 func (p *Parser) ParseUTF16(source []uint16) (*Tree, error) {
 	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseUTF16(source)
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseUTF16Bytes parses UTF-16 source encoded as bytes with an explicit byte
-// order.
-func (p *Parser) ParseUTF16Bytes(source []byte, order UTF16ByteOrder) (*Tree, error) {
-	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseUTF16Bytes(source, engine.UTF16ByteOrder(order))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseUTF16BytesWithTokenSourceFactory parses UTF-16 bytes using a token
-// source built from the parser's canonical UTF-8 source view.
-func (p *Parser) ParseUTF16BytesWithTokenSourceFactory(source []byte, order UTF16ByteOrder, factory TokenSourceFactory) (*Tree, error) {
-	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseUTF16BytesWithTokenSourceFactory(source, engine.UTF16ByteOrder(order), wrapTokenSourceFactory(factory))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseUTF16WithTokenSourceFactory parses UTF-16 source using a token source
-// built from the parser's canonical UTF-8 source view.
-func (p *Parser) ParseUTF16WithTokenSourceFactory(source []uint16, factory TokenSourceFactory) (*Tree, error) {
-	r0, r1 := (*engine.Parser)(unsafe.Pointer(p)).ParseUTF16WithTokenSourceFactory(source, wrapTokenSourceFactory(factory))
 	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
@@ -497,13 +458,6 @@ func (p *Parser) SetCancellationFlag(flag *uint32) {
 // Tokens outside these ranges are skipped.
 func (p *Parser) SetIncludedRanges(ranges []Range) {
 	(*engine.Parser)(unsafe.Pointer(p)).SetIncludedRanges(sliceCast[Range, engine.Range](ranges))
-}
-
-// SetIncludedUTF16ByteRanges configures parser include ranges from
-// endian-specific UTF-16 bytes.
-func (p *Parser) SetIncludedUTF16ByteRanges(source []byte, order UTF16ByteOrder, ranges []UTF16Range) error {
-	r0 := (*engine.Parser)(unsafe.Pointer(p)).SetIncludedUTF16ByteRanges(source, engine.UTF16ByteOrder(order), sliceCast[UTF16Range, engine.UTF16Range](ranges))
-	return wrapEngineError(r0)
 }
 
 // SetIncludedUTF16Ranges configures parser include ranges from UTF-16
@@ -612,27 +566,6 @@ func (pp *ParserPool) ParseIncrementalUTF16(source []uint16, oldTree *Tree) (*Tr
 	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
-// ParseIncrementalUTF16Bytes delegates to a pooled
-// Parser.ParseIncrementalUTF16Bytes call.
-func (pp *ParserPool) ParseIncrementalUTF16Bytes(source []byte, oldTree *Tree, order UTF16ByteOrder) (*Tree, error) {
-	r0, r1 := (*engine.ParserPool)(unsafe.Pointer(pp)).ParseIncrementalUTF16Bytes(source, (*engine.Tree)(unsafe.Pointer(oldTree)), engine.UTF16ByteOrder(order))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseIncrementalUTF16BytesWithTokenSourceFactory delegates to a pooled
-// Parser.ParseIncrementalUTF16BytesWithTokenSourceFactory call.
-func (pp *ParserPool) ParseIncrementalUTF16BytesWithTokenSourceFactory(source []byte, oldTree *Tree, order UTF16ByteOrder, factory TokenSourceFactory) (*Tree, error) {
-	r0, r1 := (*engine.ParserPool)(unsafe.Pointer(pp)).ParseIncrementalUTF16BytesWithTokenSourceFactory(source, (*engine.Tree)(unsafe.Pointer(oldTree)), engine.UTF16ByteOrder(order), wrapTokenSourceFactory(factory))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseIncrementalUTF16WithTokenSourceFactory delegates to a pooled
-// Parser.ParseIncrementalUTF16WithTokenSourceFactory call.
-func (pp *ParserPool) ParseIncrementalUTF16WithTokenSourceFactory(source []uint16, oldTree *Tree, factory TokenSourceFactory) (*Tree, error) {
-	r0, r1 := (*engine.ParserPool)(unsafe.Pointer(pp)).ParseIncrementalUTF16WithTokenSourceFactory(source, (*engine.Tree)(unsafe.Pointer(oldTree)), wrapTokenSourceFactory(factory))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
 // ParseStrict delegates to a pooled Parser.ParseStrict call.
 func (pp *ParserPool) ParseStrict(source []byte) (*Tree, error) {
 	r0, r1 := (*engine.ParserPool)(unsafe.Pointer(pp)).ParseStrict(source)
@@ -642,26 +575,6 @@ func (pp *ParserPool) ParseStrict(source []byte) (*Tree, error) {
 // ParseUTF16 delegates to a pooled Parser.ParseUTF16 call.
 func (pp *ParserPool) ParseUTF16(source []uint16) (*Tree, error) {
 	r0, r1 := (*engine.ParserPool)(unsafe.Pointer(pp)).ParseUTF16(source)
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseUTF16Bytes delegates to a pooled Parser.ParseUTF16Bytes call.
-func (pp *ParserPool) ParseUTF16Bytes(source []byte, order UTF16ByteOrder) (*Tree, error) {
-	r0, r1 := (*engine.ParserPool)(unsafe.Pointer(pp)).ParseUTF16Bytes(source, engine.UTF16ByteOrder(order))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseUTF16BytesWithTokenSourceFactory delegates to a pooled
-// Parser.ParseUTF16BytesWithTokenSourceFactory call.
-func (pp *ParserPool) ParseUTF16BytesWithTokenSourceFactory(source []byte, order UTF16ByteOrder, factory TokenSourceFactory) (*Tree, error) {
-	r0, r1 := (*engine.ParserPool)(unsafe.Pointer(pp)).ParseUTF16BytesWithTokenSourceFactory(source, engine.UTF16ByteOrder(order), wrapTokenSourceFactory(factory))
-	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseUTF16WithTokenSourceFactory delegates to a pooled
-// Parser.ParseUTF16WithTokenSourceFactory call.
-func (pp *ParserPool) ParseUTF16WithTokenSourceFactory(source []uint16, factory TokenSourceFactory) (*Tree, error) {
-	r0, r1 := (*engine.ParserPool)(unsafe.Pointer(pp)).ParseUTF16WithTokenSourceFactory(source, wrapTokenSourceFactory(factory))
 	return (*Tree)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
@@ -792,11 +705,9 @@ func WithParserPoolParseWorkLimits(limits ParseWorkLimits) ParserPoolOption {
 	}
 }
 
-// WithParserPoolTimeoutMicros sets the parse timeout for pooled parsers. It has
-// the effect of Parser.SetTimeoutMicros, including for the retry passes: when
-// the timeout cuts that work short, the tree keeps the stop reason of the pass
-// that produced it (usually ParseStopAccepted) and tree.RetryStopReason()
-// returns ParseStopTimeout.
+// WithParserPoolTimeoutMicros sets the parse timeout for pooled parsers, as
+// Parser.SetTimeoutMicros does. When the timeout ends a parse, the tree's
+// ParseStopReason is ParseStopTimeout.
 func WithParserPoolTimeoutMicros(timeoutMicros uint64) ParserPoolOption {
 	opt := engine.WithParserPoolTimeoutMicros(timeoutMicros)
 	return func(cfg *parserPoolConfig) {

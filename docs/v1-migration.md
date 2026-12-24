@@ -29,6 +29,7 @@ These are the removed names that we found in use in public code.
 | `NewLeafNode`, `NewParentNode` | Parse a short text, see [the example](#replacing-newleafnode--newparentnode-in-tests). |
 | `ParseRuntime.StackDepthLimit` | Delete the line. The limit no longer exists. |
 | `ResetParseEnvConfigCacheForTests` | Delete the call. Every parse reads the environment variables again. |
+| A table of `Language`, such as `ParseTable` or `LexStates`, and `RepairNoLookaheadLexModes` | See [section 12](#12-the-tables-of-language-after-v100-rc4). |
 | `grammars.LookupExternalLexStates` | Load the grammar file with `grammars.LoadLanguage(name, data)`. It attaches the scanner and needs no such table. If your project holds copies of our grammar files, copy them again from the new version: with older copies, every edit parses the whole text. |
 | `grammars/runtime.TokenSourceFactory`, `grammars.NewJSONTokenSourceOrEOF` | Call `Parser.Parse`. No built-in language needs a lexer of its own, see [section 9](#9-hand-written-lexers-after-v100-rc4). |
 
@@ -37,8 +38,7 @@ These are the removed names that we found in use in public code.
 The functions that list definitions, calls, imports and heritage are now in the package
 `m31labs.dev/canopy/pkg/facts`.
 
-1. Run `go get m31labs.dev/canopy@main`. The package is newer than canopy v0.19.0, and
-   canopy needs Go 1.26.
+1. Run `go get m31labs.dev/canopy@v0.20.0`. Canopy needs Go 1.26.
 2. Write `facts.` instead of `gotreesitter.` before these names:
 
 ```go
@@ -88,10 +88,9 @@ the fields when you build one. `tree.EnclosingDefinition(offset)` is now
 - **Zero-`*Node`-header consumer fast paths**: `Tagger.TagTree` and
   `Outliner.OutlineTree` traverse parsed `internal/ccore` trees directly
   through `ccore.NodeReader` without interning public `*Node` headers. Trees
-  with refused-edit overlays, offset roots, or synthetic views fall back
-  transparently to the `*Node` path.
-- **Preserved public lexer APIs**: `Lexer`, `NewLexer`, `Token`, `TokenSource`,
-  and `TokenSourceFactory` remain exported and supported.
+  with an offset fall back transparently to the `*Node` path.
+- **Preserved public lexer APIs**: `Token`, `TokenSource` and `TokenSourceFactory`
+  remain exported and supported.
 - **Query capture order (`QueryCursor.NextCapture`)**: On JavaScript `f(x)`
   with the two-pattern query
   `(call_expression function: (identifier) @fn arguments: (arguments (identifier) @arg))`
@@ -104,19 +103,11 @@ the fields when you build one. `tree.EnclosingDefinition(offset)` is now
     a capture is returned. A match that fails is dropped, and captures
     of that match already returned stay returned, so `NextCapture` can
     return nothing for a match that `NextMatch` returns. For example, on
-    Python input:
-
-    ```python
-    def f(a, b):
-        pass
-    ```
-
-    with query
-    `((function_definition name: (identifier) @n parameters: (parameters (identifier)? @p)) (#has-parent? @p parameters))`,
-    `NextMatch` returns two matches and `NextCapture` returns no
-    capture, because `@n` is returned first, before `@p` exists, and the
-    predicate fails on the missing capture. Text predicates follow the
-    C bindings here.
+    JavaScript `a + b;` with the query
+    `((binary_expression left: (_) right: [(identifier) @r (_)]) @x (#not-eq? @x @r))`,
+    `NextMatch` returns one match and `NextCapture` returns no capture,
+    because `@x` is returned first, before `@r` exists, and the predicate
+    needs both. The C bindings do the same.
   - Captures outside the cursor's byte or point range are skipped;
     `NextMatch` is unchanged.
   - One node can be returned more than once: each match that captures
@@ -126,7 +117,7 @@ the fields when you build one. `tree.EnclosingDefinition(offset)` is now
     hold it.
   - `NextMatch` after `NextCapture` skips the matches that
     `NextCapture` started; this differs from C.
-  - With `SetMatchLimit`, each match counts once, on its first capture
+  - With `SetMaxMatches`, each match counts once, on its first capture
     that passes the predicates, even when that capture is disabled or
     removed by a directive. The stream ends at the first capture of the
     match after the limit, so later captures of matches already counted
@@ -136,6 +127,9 @@ the fields when you build one. `tree.EnclosingDefinition(offset)` is now
     without directives, it allocates nothing per capture.
   - To keep the old order, call `NextMatch` and loop over each match's
     captures.
+- **Queries compile as in C (after `v1.0.0-rc.4`)**: `NewQuery` accepts the
+  queries that tree-sitter accepts, and some forms that only this module knew are
+  errors now. See [Adapting queries](#adapting-queries-after-v100-rc4).
 
 ## Breaking API removals (v0.59.0 → v1.0.0-rc.1)
 
@@ -185,8 +179,7 @@ on `internal/ccore` by default.
     `(*Parser).SetProgressCallback` for public parse observation.
 - **Work limits**: `ParseWorkLimits.StackDepthLimit` was removed.
   - **Migration**: Configure `IterationLimit` and `NodeLimit` on
-    `ParseWorkLimits` instead (the `ParseStopStackDepthLimit` stop-reason
-    constant remains defined on `ParseStopReason`).
+    `ParseWorkLimits` instead.
 
 ### 3. Legacy external-scanner hint and checkpoint interfaces
 
@@ -264,7 +257,7 @@ fresh. `IncrementalParseProfile.ReuseUnsupported` is then true, and
 - **`ParseRuntime`** drops 313 legacy internal timing, GSS, merge, arena,
   equivalence-cache, pending-parent, recovery, and stop-diagnostic fields. The
   surviving public fields are:
-  `StopReason`, `RetryStopReason`, `IncrementalOldTreeReuseRoute`, `SourceLen`,
+  `StopReason`, `IncrementalOldTreeReuseRoute`, `SourceLen`,
   `ExpectedEOFByte`, `RootEndByte`, `Truncated`, `TokenSourceEOFEarly`,
   `TokensConsumed`, `LastTokenEndByte`, `LastTokenSymbol`, `LastTokenWasEOF`,
   `IterationLimit`, `NodeLimit`, `MemoryBudgetBytes`, `MemoryBudgetStopSource`,
@@ -273,7 +266,7 @@ fresh. `IncrementalParseProfile.ReuseUnsupported` is then true, and
   and `MultiStackTokens`.
 - **`IncrementalParseProfile`** drops 86 legacy internal timing, GSS, merge, and
   rejection-counter fields. The surviving public fields are:
-  `ReuseCursorNanos`, `ReparseNanos`, `ReusedSubtrees`, `ReusedBytes`,
+  `ReparseNanos`, `ReusedSubtrees`, `ReusedBytes`,
   `NewNodesAllocated`, `ReuseUnsupported`, `ReuseUnsupportedReason`,
   `OldTreeReuseRoute`, `MaxStacksSeen`, `StopReason`, `TokensConsumed`,
   `LastTokenEndByte`, `ExpectedEOFByte`, `ArenaBytesAllocated`,
@@ -339,7 +332,193 @@ line; with the grammar's tables that is an `ERROR` node.
 `LangEntry.TokenSourceFactory` is nil for every built-in language. Code that checks it
 for nil needs no change.
 
+### 10. `Node.Edit` and `NewTree` (after `v1.0.0-rc.4`)
+
+**`Node.Edit`**: delete the call. `Tree.Edit` also moves the nodes that you hold:
+
+```go
+fn := tree.RootNode().Child(0)
+tree.Edit(edit)
+start := fn.StartByte() // after the edit
+```
+
+In C you call `ts_node_edit` for each node that you keep. Here such a call after
+`Tree.Edit` moved every node of the tree a second time, and the next `ParseIncremental`
+then reused nothing. If you called `Node.Edit` without `Tree.Edit`, call `Tree.Edit`
+instead.
+
+**`NewTree`** made a tree from a node. With `NewLeafNode` and `NewParentNode` gone, that
+could only be a node of a parsed tree. Parse the text instead, or keep the node and its
+tree. A tree without a root, for a test, is a released one: `tree.Release()` leaves
+`tree.RootNode()` nil.
+
+### 11. One table builder in `grammargen` (after `v1.0.0-rc.4`)
+
+`grammargen` builds tables with its port of the tree-sitter generator, which
+`TableBuilder = TableBuilderTreeSitter` used to select. The builder that ran without
+that setting is gone. The tables now equal those that `tree-sitter generate` v0.27.1
+writes for the same grammar. Grammar files that an earlier version wrote still load and
+parse.
+
+**Migration**, if you build grammars with `grammargen`:
+
+1. Delete the lines that set one of these fields of `Grammar`. They tuned the old
+   builder: `AllExternalTokensInRecovery`, `BinaryRepeatForParents`, `BinaryRepeatMode`,
+   `CCompatibleParseActions`, `ChoiceLiftThreshold`, `CompactParseStates`,
+   `DefaultAliasDisplays`, `EffectiveProductionMetadata`, `EnableLRSplitting`,
+   `ExactPrefixStates`, `ExplicitLexerEOF`, `ExternalLexerOnly`,
+   `ExternalReduceFollowLookaheads`, `FlattenGeneratedRepeatAux`,
+   `PreferExpressionOperatorIdentifierReduces`, `PreferParenthesizedCallDoBlockReduces`,
+   `PreferPreciseExternalLexStates`, `PreferRemoteCallOperatorReduces`,
+   `PreferStabClauseLeftArrowReduces`, `PreserveHiddenChoicePassthrough`,
+   `PreserveKeywordIdentifierConflicts`, `PriorityInlinePatterns`,
+   `RecoveryLookaheadTokens`, `ReuseRepeatAuxForParents`, `SeparateErrorLexMode`,
+   `SuppressEquivalentExternalReduceLookaheads`, `TableBuilder`, `TableBuilderExactEOF`
+   and `WantsForest`.
+2. Build the grammar. What tree-sitter refuses is now an error:
+   - `Unresolved conflict …`: neither precedence nor associativity decides, and the
+     grammar does not declare the conflict. The old builder picked one reading without a
+     word. Add each list of rules that the error names with `SetConflicts`, or give the
+     rules a precedence. A declared conflict keeps every reading, and the parser follows
+     them all until one fails.
+   - `The rule … matches the empty string`: use the rule as `Optional(Sym(…))` and let
+     it match at least one token.
+   - `Non-terminal symbol … cannot be used as the word token`: `Word` must name a rule
+     that is one token. Put `Token(…)` around it, or name another rule.
+   - `Reserved word … must be a token`: the word must occur in the grammar.
+3. Write your grammar file and your tests' expected trees again. Look symbols up by name:
+   their numbers change.
+
+```go
+// Before
+g.EnableLRSplitting = true
+g.BinaryRepeatMode = true
+lang, err := grammargen.GenerateLanguage(g)
+// After
+g.SetConflicts([]string{"call_expression", "type_expression"})
+lang, err := grammargen.GenerateLanguage(g)
+```
+
+Also gone or changed:
+
+- `Normalize`, `NormalizedGrammar`, `LRTables` and the types they are made of
+  (`Production`, `SymbolInfo`, `SymbolKind`, `Assoc`, `TerminalPattern`, `AliasInfo`,
+  `FieldAssign`), `ConflictDiag`, `ConflictKind`, `ExtraChainSyntheticStateBudgetError`,
+  `YAMLCoreGrammar`, and the fields `Conflicts`, `SplitCandidates` and `SplitResult` of
+  `GenerateReport`. A grammar without an undeclared conflict builds; one with a conflict
+  returns an error that describes it.
+- `MarkdownGrammar` is the upstream grammar without changes. If you extend it, use the
+  upstream names of its rules.
+- `Language.LanguageVersion` is always 15. A grammar without supertypes and reserved
+  words used to get 14. For a C runtime that takes 14 at most, set it to 14 before you
+  call `EmitC`; that works for the same grammars as before.
+- `grammar.json` files have no `"gotreesitter": {"wantsForest": …}` entry any more. The
+  importer ignores it.
+- `cmd/grammargen` no longer has `-lr-split`, `-table-builder`, `doctor -conflicts`, the
+  grammar `yaml-core`, and the entries `conflicts`, `glr_conflicts` and
+  `conflict_details` of `doctor -format json`.
+- The environment variables `GTS_GRAMMARGEN_DISABLE_LEX_MINIMIZE`,
+  `GTS_GRAMMARGEN_TRACE_PHASES`, `GOT_DEBUG_SPLIT`, `GOT_DEBUG_LALR`,
+  `GOT_DEBUG_LALR_LOOKAHEADS`, `GOT_LALR_LR0_STATE_BUDGET`, `GOT_LALR_LR0_CORE_BUDGET`,
+  `GOT_LR_EXTRA_CHAIN_STATE_BUDGET` and `GOT_LR_PRECISE_EXTERNAL_STATE_BUDGET` have no
+  effect.
+
+### 12. The tables of `Language` (after `v1.0.0-rc.4`)
+
+`Language` still has the names, the counts and the scanner of a grammar. Its parse and
+lexer tables are private now, as in C, so that a later version can store them in another
+way. These fields stay: `Name`, `LanguageVersion`, `Metadata`, `SymbolCount`,
+`TokenCount`, `ExternalTokenCount`, `StateCount`, `FieldCount`, `SymbolNames`,
+`SymbolMetadata`, `FieldNames`, `SupertypeSymbols`, `ExternalScanner`, `ExternalSymbols`
+and `ExternalLexStates`.
+
+**Look for one thing that the compiler cannot find:** code that decodes a grammar file
+into a `Language` itself, with `encoding/gob`. It still compiles and runs without an
+error, but the language has no tables, and `Parse` fails. Call
+`gotreesitter.LoadLanguage(data)` instead. It reads the files of all earlier versions.
+
+| Before | After |
+| --- | --- |
+| `gob.NewDecoder(r).Decode(&lang)` | `lang, err := gotreesitter.LoadLanguage(data)` |
+| `RepairNoLookaheadLexModes(lang)`, `InferGeneratedRepeatAuxMetadata(lang)` | Delete the call. Nothing needs it. |
+| `UnwrapLanguageBlobVersionHeader(data)` | `LoadLanguage(data)`, then `lang.BlobInfo()` |
+| `ReadAllGzipWithSizeHint`, `Wrap…` and `Unwrap…` of the version header and the envelope, `EncodeLargeStateGotosTrailer`, `DecodeLargeStateGotosTrailer` | `LoadLanguage` and `EncodeLanguageBlob` read and write the whole file. |
+| the sum of the table sizes | `lang.Size()` |
+| a copy of a language with another scanner | Load the file again, for example with `data := grammars.BlobByName("python")`, and set `ExternalScanner`. |
+| a `Language` with tables of your own | Write the grammar with `grammargen` and call `GenerateLanguage`. |
+| `NewLexer(lang.LexStates, source)` | Parse the text and read the leaves of the tree. |
+
+The types `Lexer`, `LexState`, `LexMode`, `LexTransition`, `ParseAction`,
+`ParseActionEntry`, `ParseActionType`, `FieldMapEntry` and `ProductionSignature` are gone
+too.
+
+`EncodeLanguageBlob`, `grammargen` and `ts2go` write grammar files in the format that the
+built-in grammars have had since `v1.0.0-rc.3`. The files are about half as large and
+load faster. Versions before `v1.0.0-rc.3` cannot read them.
+
+### 13. Stop reasons and duplicate names (after `v1.0.0-rc.4`)
+
+These names had no effect any more, or were a second spelling of another one:
+
+| Before | After |
+| --- | --- |
+| `tree.RetryStopReason()`, `ParseRuntime.RetryStopReason` | Delete the check. It has returned `none` for every tree since `v1.0.0-rc.1`. When a timeout or a cancellation ends a parse, `tree.ParseStopReason()` says so. |
+| `ParseStopNoStacksAlive`, `ParseStopStackDepthLimit`, `ParseStopReuseBudget`, `ParseStopInvariantViolation` | Delete the case. No parse has ended for these reasons since `v1.0.0-rc.1`. |
+| `SymbolMetadata.GeneratedRepeatAux` | Nothing replaces it. The names of these symbols end in `_repeat` and a number. |
+| `grammargen.JSGrammar`, `JSXGrammar` and `JavascriptGrammar` | `grammargen.JavaScriptGrammar` |
+| `grammargen.TSGrammar` and `TypescriptGrammar` | `grammargen.TypeScriptGrammar` |
+| `grammargen.TsxGrammar` | `grammargen.TSXGrammar` |
+
+`QueryCursor.SetByteRange` and `SetPointRange` now return a `bool`. It is false, as in C,
+when the end of the range lies before its start; the cursor then keeps the range it had.
+Your calls stay as they are. Only an interface of yours that lists one of these methods
+needs the new result.
+
 ## Before and after examples
+
+### Adapting queries (after `v1.0.0-rc.4`)
+
+A query that works in tree-sitter needs no change. `NewQuery` returns an error for
+these forms, which it used to accept. The error names the line and the column.
+
+| Before | After |
+| --- | --- |
+| `(identifier) @id (#eq? @id "x")` | `((identifier) @id (#eq? @id "x"))` |
+| `((identifier) @id (#count? @id > 2))` | `((identifier) @id (#count? @id ">" 2))` |
+| `(variable_declarator name: identifier @n)` | `(variable_declarator name: (identifier) @n)` |
+| `[. (identifier) . (number)]` | `[(identifier) (number)]` |
+| `(identifier) @a/b` | `(identifier) @a.b` |
+| a token that the grammar does not have, such as `"no_such_token"` | leave it out |
+
+An alternation cannot test the same capture in two of its branches. Tree-sitter
+applies each predicate of an alternation to the whole pattern, so the first query
+below would find nothing there. Write a pattern for each branch, or give each branch
+a capture name of its own:
+
+```scheme
+; Before
+[((identifier) @x (#eq? @x "a")) ((number) @x (#eq? @x "1"))]
+; After
+((identifier) @x (#eq? @x "a"))
+((number) @x (#eq? @x "1"))
+```
+
+These results changed:
+
+- `#has-ancestor?`, `#has-parent?`, their `#not-` forms and `#is-exported?` pass if
+  the match has no node for the capture, as the text predicates did already. Only
+  `#count?` can fail there, because it counts zero nodes.
+- In `[(identifier) @inner] @outer`, `@inner` now comes before `@outer`.
+- `Query.IsPatternRooted` and `IsPatternNonLocal` answer as C does.
+  `IsPatternGuaranteedAtStep` does too, and takes a byte offset in the query instead
+  of a pattern and a step.
+- `NewQuery` returns an error if the language is nil.
+
+`Pattern`, `QueryStep` and `Query.StepIsDefinite` are gone. So are
+`ValidateQueryPatterns`, `PatternIssue`, `PatternIssueKind` and
+`PatternIssueImpossibleChild`: to find patterns that can never match, compile with
+`NewQueryWithOptions(source, lang, WithStrictPatternValidation())`, which reports the
+first one as an error.
 
 ### Removing route switches and forest opt-ins
 
@@ -393,6 +572,42 @@ p.SetParseWorkLimits(gotreesitter.ParseWorkLimits{
 })
 ```
 
+### Symbols, parse states and the match limit (after `v1.0.0-rc.4`)
+
+Functions with the name of a C function now give the answers of that function. Two of them
+keep their name and return something else, `Node.Symbol` and `Node.ParseState`:
+
+| Before | Now |
+| --- | --- |
+| `node.ParseState()`, the state after the node | `node.NextParseState()` |
+| `node.PreGotoState()`, the state before the node | `node.ParseState()` |
+| 0 if the tree holds no state for the node | 65535, as in C. State 0 is a state of the grammar. |
+| `node.Symbol()`, to tell rules apart that make the same type of node | `node.GrammarSymbol()`, which leaves aliases out too |
+| `lang.PublicSymbol(node.Symbol())`, `lang.PublicSymbolForNamedness(node.Symbol(), node.IsNamed())` | `node.Symbol()` |
+| `lang.QuerySymbolByName(name)` | `lang.SymbolForName(name, true)` |
+| `cursor.SetMatchLimit(n)` | `cursor.SetMaxMatches(n)` |
+
+**`Node.Symbol`** is the same for all named nodes of one type. Many grammars have several
+symbols for a type, and a node had any of them, so a comparison like this one missed nodes.
+In tree-sitter's own `parser.c` it found none of the 606 calls:
+
+```go
+call, _ := lang.SymbolForName("call_expression", true)
+if node.Symbol() == call {
+```
+
+**`Language.SymbolByName`** looks for a named node type first, then for a token, and only
+then for a hidden rule. `lang.SymbolByName("lambda")` for Python used to return the keyword
+and now returns the expression. The symbol for the end of the file is 0 in every grammar;
+do not look it up by its name, `end`, because some languages have a keyword `end`.
+
+**`QueryCursor.SetMaxMatches`** has a new name because C's
+`ts_query_cursor_set_match_limit` does something else: it limits the matches in progress and
+drops the earliest one when there are more. With a limit of 3, the query `(number) @n` finds
+all ten numbers of a JSON list in C, and it found three here. If you port a program that
+calls the function of C, drop the call: a `QueryCursor` has no such limit, and
+`SetMatchWorkBudget` bounds its work.
+
 ### Simplifying a custom `ExternalScanner`
 
 ```go
@@ -445,12 +660,58 @@ if prof.ReuseUnsupported {
 }
 ```
 
+### Replacing the combined parse methods (after `v1.0.0-rc.4`)
+
+Methods that combined several options in their name are gone. `ParseWith` and
+`ParseWithStrict` take the same options one by one, on a `Parser` and on a
+`ParserPool`.
+
+```go
+// Before
+tree, err = p.ParseIncrementalStrict(src, old)
+tree, err = p.ParseIncrementalWithTokenSourceStrict(src, old, tokens)
+tree, profile, err = p.ParseIncrementalWithTokenSourceProfiled(src, old, tokens)
+
+// After
+result, err = p.ParseWithStrict(src, gotreesitter.WithOldTree(old))
+result, err = p.ParseWithStrict(src, gotreesitter.WithOldTree(old), gotreesitter.WithTokenSource(tokens))
+result, err = p.ParseWith(src, gotreesitter.WithOldTree(old), gotreesitter.WithTokenSource(tokens),
+    gotreesitter.WithProfiling())
+// The tree is result.Tree and the profile is result.Profile.
+```
+
+If you passed a `TokenSourceFactory` with an old tree, call the factory yourself and
+pass what it returns to `WithTokenSource`.
+
+The methods whose names contain `UTF16Bytes` are gone from `Parser`, `ParserPool`,
+`InjectionParser`, `Highlighter` and `Tagger`, and so are `SetIncludedUTF16ByteRanges`
+and `IncludedRangesForUTF16Bytes`. Decode the bytes, then call the method for UTF-16
+units:
+
+```go
+// Before
+tree, err := p.ParseUTF16Bytes(data, gotreesitter.UTF16LittleEndian)
+
+// After
+units, err := gotreesitter.DecodeUTF16Bytes(data, gotreesitter.UTF16LittleEndian)
+if err != nil {
+    return err
+}
+tree, err := p.ParseUTF16(units)
+```
+
+UTF-16 text with a `TokenSourceFactory` has no replacement. Convert the text to UTF-8
+and call `ParseWithTokenSourceFactory`.
+
 ## Custom grammar blobs
 
-If your project embeds pre-generated grammar blobs produced with `0.x`
-`grammargen` or `ts2go`, regenerate them with the `v1.0` toolchain and re-run
-your corpus checks. `LoadLanguage` decodes legacy headerless blobs, headered
-`encoding/gob` blobs (still emitted by `EncodeLanguageBlob`), and the compact
-**GTSV3** structured binary format (`GTSV3\x00\x00\x01`, used by all 206 shipped
-blobs, **-51.5%** size; see `cmd/repack_blobs`). See
-[grammar-format-v1.md](grammar-format-v1.md) for the complete specification.
+If your project embeds grammar blobs that an earlier version of `grammargen` or
+`ts2go` wrote, generate them again with the new version and run your corpus checks
+again. Your old blobs still load with `LoadLanguage`. The new ones have a smaller
+format, which versions before `v1.0.0-rc.3` cannot read; see
+[grammar-format-v1.md](grammar-format-v1.md) for the specification.
+
+A blob that `grammargen` made before `v0.58.0` can hold two tokens for one word, such as
+`on`. The `v1.0` runtime takes one of them for a word, as C does, and a rule that needs
+the other one then ends in an `ERROR`. If a text that used to parse has errors now,
+generate the blob again.

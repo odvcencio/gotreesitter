@@ -115,7 +115,6 @@ func TestNilNodeTreeAndCursorAccessorsDoNotPanic(t *testing.T) {
 		"NamedNodeAtByte":              {reflect.ValueOf(uint32(0))},
 		"DescendantForPointRange":      {reflect.ValueOf(Point{}), reflect.ValueOf(Point{})},
 		"NamedDescendantForPointRange": {reflect.ValueOf(Point{}), reflect.ValueOf(Point{})},
-		"Edit":                         {reflect.ValueOf(InputEdit{})},
 	}
 	var nilNode *Node
 	checkAllExportedMethods(t, "Node", reflect.ValueOf(nilNode), nodeArgs)
@@ -700,18 +699,15 @@ func TestReusableTreeEditScratch(t *testing.T) {
 }
 
 func TestTreeCopyIndependentNodes(t *testing.T) {
-	lang := testLanguage()
-	left := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	right := newTestLeafNode(Symbol(2), true, 3, 6, Point{Row: 0, Column: 3}, Point{Row: 0, Column: 6})
-	root := newTestParentNode(Symbol(3), true, []*Node{left, right}, nil, 0)
-	tree := NewTree(root, []byte("abcdef"), lang)
+	tree := arithmeticCoreView(t, "1+2")
+	defer tree.Release()
 	tree.Edit(InputEdit{
-		StartByte:   3,
-		OldEndByte:  4,
-		NewEndByte:  5,
-		StartPoint:  Point{Row: 0, Column: 3},
-		OldEndPoint: Point{Row: 0, Column: 4},
-		NewEndPoint: Point{Row: 0, Column: 5},
+		StartByte:   1,
+		OldEndByte:  2,
+		NewEndByte:  3,
+		StartPoint:  Point{Row: 0, Column: 1},
+		OldEndPoint: Point{Row: 0, Column: 2},
+		NewEndPoint: Point{Row: 0, Column: 3},
 	})
 
 	cp := tree.Copy()
@@ -721,6 +717,7 @@ func TestTreeCopyIndependentNodes(t *testing.T) {
 	if cp == tree {
 		t.Fatal("Copy() returned same tree pointer")
 	}
+	defer cp.Release()
 	if cp.RootNode() == tree.RootNode() {
 		t.Fatal("copy root should be a distinct node pointer")
 	}
@@ -1047,21 +1044,13 @@ func TestDiffChangedRangesIdenticalTrees(t *testing.T) {
 func TestDiffChangedRangesLeafChanged(t *testing.T) {
 	lang := testLanguage()
 
-	// Old tree: program -> [identifier(0-3), number(4-7)]
+	// Old tree: program -> [identifier(0-3), number(4-8)], after an edit of the number
 	oldLeaf0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	oldLeaf1 := newTestLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
+	oldLeaf1 := newTestLeafNode(Symbol(2), true, 4, 8, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 8})
+	oldLeaf1.setDirty(true)
 	oldRoot := newTestParentNode(Symbol(4), true, []*Node{oldLeaf0, oldLeaf1}, nil, 0)
+	oldRoot.setDirty(true)
 	oldTree := NewTree(oldRoot, []byte("abc 123"), lang)
-
-	// Simulate an edit in the second leaf: "123" -> "4567" (bytes 4-7 -> 4-8)
-	oldTree.Edit(InputEdit{
-		StartByte:   4,
-		OldEndByte:  7,
-		NewEndByte:  8,
-		StartPoint:  Point{Row: 0, Column: 4},
-		OldEndPoint: Point{Row: 0, Column: 7},
-		NewEndPoint: Point{Row: 0, Column: 8},
-	})
 
 	// New tree: program -> [identifier(0-3), number(4-8)]
 	newLeaf0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
@@ -1082,21 +1071,15 @@ func TestDiffChangedRangesLeafChanged(t *testing.T) {
 func TestDiffChangedRangesStructureChanged(t *testing.T) {
 	lang := testLanguage()
 
-	// Old tree: program -> [identifier(0-3), number(4-7)]
+	// Old tree: program -> [identifier(0-3), number(4-11)], with the places and
+	// marks that it has after an edit of its whole text
 	oldLeaf0 := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-	oldLeaf1 := newTestLeafNode(Symbol(2), true, 4, 7, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 7})
+	oldLeaf0.setDirty(true)
+	oldLeaf1 := newTestLeafNode(Symbol(2), true, 4, 11, Point{Row: 0, Column: 4}, Point{Row: 0, Column: 11})
+	oldLeaf1.setDirty(true)
 	oldRoot := newTestParentNode(Symbol(4), true, []*Node{oldLeaf0, oldLeaf1}, nil, 0)
+	oldRoot.setDirty(true)
 	oldTree := NewTree(oldRoot, []byte("abc 123"), lang)
-
-	// Simulate an edit — mark the root as dirty
-	oldTree.Edit(InputEdit{
-		StartByte:   0,
-		OldEndByte:  7,
-		NewEndByte:  11,
-		StartPoint:  Point{Row: 0, Column: 0},
-		OldEndPoint: Point{Row: 0, Column: 7},
-		NewEndPoint: Point{Row: 0, Column: 11},
-	})
 
 	// New tree: program -> [identifier(0-3), expression(4-7), number(8-11)]
 	// Different child count (3 vs 2) -> entire root range reported
@@ -1313,364 +1296,6 @@ func TestTreeChangedRangesLaterEditPrecedesEarlierOne(t *testing.T) {
 	}
 }
 
-func TestTreeEditShiftsPointsAfterMultilineInsertion(t *testing.T) {
-	left := newTestLeafNode(Symbol(1), true, 0, 1, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 1})
-	right := newTestLeafNode(Symbol(2), true, 2, 3, Point{Row: 1, Column: 0}, Point{Row: 1, Column: 1})
-	root := newTestParentNode(Symbol(3), true, []*Node{left, right}, nil, 0)
-	tree := NewTree(root, []byte("a\nb"), testLanguage())
-
-	tree.Edit(InputEdit{
-		StartByte:   1,
-		OldEndByte:  1,
-		NewEndByte:  3,
-		StartPoint:  Point{Row: 0, Column: 1},
-		OldEndPoint: Point{Row: 0, Column: 1},
-		NewEndPoint: Point{Row: 1, Column: 0},
-	})
-
-	if got, want := root.EndPoint(), (Point{Row: 2, Column: 1}); got != want {
-		t.Fatalf("root EndPoint = %+v, want %+v", got, want)
-	}
-	if got, want := right.StartPoint(), (Point{Row: 2, Column: 0}); got != want {
-		t.Fatalf("right StartPoint = %+v, want %+v", got, want)
-	}
-	if got, want := right.EndPoint(), (Point{Row: 2, Column: 1}); got != want {
-		t.Fatalf("right EndPoint = %+v, want %+v", got, want)
-	}
-
-	left = newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 1, Column: 1})
-	right = newTestLeafNode(Symbol(2), true, 3, 4, Point{Row: 1, Column: 1}, Point{Row: 1, Column: 2})
-	last := newTestLeafNode(Symbol(3), true, 5, 6, Point{Row: 2, Column: 0}, Point{Row: 2, Column: 1})
-	root = newTestParentNode(Symbol(4), true, []*Node{left, right, last}, nil, 0)
-	tree = NewTree(root, []byte("a\nxy\nz"), testLanguage())
-
-	tree.Edit(InputEdit{
-		StartByte:   3,
-		OldEndByte:  3,
-		NewEndByte:  4,
-		StartPoint:  Point{Row: 1, Column: 1},
-		OldEndPoint: Point{Row: 1, Column: 1},
-		NewEndPoint: Point{Row: 2, Column: 0},
-	})
-
-	if got, want := root.EndPoint(), (Point{Row: 3, Column: 1}); got != want {
-		t.Fatalf("multiline root EndPoint = %+v, want %+v", got, want)
-	}
-	if got, want := right.StartPoint(), (Point{Row: 2, Column: 0}); got != want {
-		t.Fatalf("same-row tail StartPoint = %+v, want %+v", got, want)
-	}
-	if got, want := last.StartPoint(), (Point{Row: 3, Column: 0}); got != want {
-		t.Fatalf("later-row tail StartPoint = %+v, want %+v", got, want)
-	}
-}
-
-func TestTreeEditMatchesCMultilineDeletionAndReplacement(t *testing.T) {
-	tests := []struct {
-		name                  string
-		edit                  InputEdit
-		wantRootEnd           Point
-		wantInsidePoint       Point
-		wantTrailingStart     Point
-		wantTrailingEnd       Point
-		wantRootEndByte       uint32
-		wantInsideByte        uint32
-		wantTrailingStartByte uint32
-	}{
-		{
-			name: "deletion",
-			edit: InputEdit{
-				StartByte: 10, OldEndByte: 20, NewEndByte: 10,
-				StartPoint: Point{Row: 1, Column: 2}, OldEndPoint: Point{Row: 3, Column: 5}, NewEndPoint: Point{Row: 1, Column: 2},
-			},
-			wantRootEnd: Point{Row: 2, Column: 2}, wantInsidePoint: Point{Row: 1, Column: 2},
-			wantTrailingStart: Point{Row: 1, Column: 4}, wantTrailingEnd: Point{Row: 2, Column: 2},
-			wantRootEndByte: 14, wantInsideByte: 10, wantTrailingStartByte: 12,
-		},
-		{
-			name: "replacement",
-			edit: InputEdit{
-				StartByte: 10, OldEndByte: 20, NewEndByte: 25,
-				StartPoint: Point{Row: 1, Column: 2}, OldEndPoint: Point{Row: 3, Column: 5}, NewEndPoint: Point{Row: 2, Column: 4},
-			},
-			wantRootEnd: Point{Row: 3, Column: 2}, wantInsidePoint: Point{Row: 2, Column: 4},
-			wantTrailingStart: Point{Row: 2, Column: 6}, wantTrailingEnd: Point{Row: 3, Column: 2},
-			wantRootEndByte: 29, wantInsideByte: 25, wantTrailingStartByte: 27,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			inside := newTestLeafNode(Symbol(1), true, 12, 18, Point{Row: 1, Column: 4}, Point{Row: 3, Column: 3})
-			trailing := newTestLeafNode(Symbol(2), true, 22, 24, Point{Row: 3, Column: 7}, Point{Row: 4, Column: 2})
-			root := newTestParentNode(Symbol(3), true, []*Node{inside, trailing}, nil, 0)
-			root.owner.synthetic.startByte, root.owner.synthetic.endByte = 0, 24
-			root.owner.synthetic.startPoint, root.owner.synthetic.endPoint = Point{}, (Point{Row: 4, Column: 2})
-			tree := NewTree(root, make([]byte, 24), testLanguage())
-
-			tree.Edit(tc.edit)
-
-			if got := root.EndByte(); got != tc.wantRootEndByte {
-				t.Fatalf("root EndByte = %d, want %d", got, tc.wantRootEndByte)
-			}
-			if got := root.EndPoint(); got != tc.wantRootEnd {
-				t.Fatalf("root EndPoint = %+v, want %+v", got, tc.wantRootEnd)
-			}
-			if got := inside.StartByte(); got != tc.wantInsideByte {
-				t.Fatalf("inside StartByte = %d, want %d", got, tc.wantInsideByte)
-			}
-			if got := inside.EndByte(); got != tc.wantInsideByte {
-				t.Fatalf("inside EndByte = %d, want %d", got, tc.wantInsideByte)
-			}
-			if got := inside.StartPoint(); got != tc.wantInsidePoint {
-				t.Fatalf("inside StartPoint = %+v, want %+v", got, tc.wantInsidePoint)
-			}
-			if got := inside.EndPoint(); got != tc.wantInsidePoint {
-				t.Fatalf("inside EndPoint = %+v, want %+v", got, tc.wantInsidePoint)
-			}
-			if got := trailing.StartByte(); got != tc.wantTrailingStartByte {
-				t.Fatalf("trailing StartByte = %d, want %d", got, tc.wantTrailingStartByte)
-			}
-			if got := trailing.StartPoint(); got != tc.wantTrailingStart {
-				t.Fatalf("trailing StartPoint = %+v, want %+v", got, tc.wantTrailingStart)
-			}
-			if got := trailing.EndPoint(); got != tc.wantTrailingEnd {
-				t.Fatalf("trailing EndPoint = %+v, want %+v", got, tc.wantTrailingEnd)
-			}
-		})
-	}
-}
-
-type treeEditNodeState struct {
-	startByte  uint32
-	endByte    uint32
-	startPoint Point
-	endPoint   Point
-	dirty      bool
-	childCount int
-}
-
-func snapshotTreeEditNodeStates(root *Node) []treeEditNodeState {
-	var states []treeEditNodeState
-	var visit func(*Node)
-	visit = func(node *Node) {
-		if node == nil {
-			return
-		}
-		states = append(states, treeEditNodeState{
-			startByte:  node.StartByte(),
-			endByte:    node.EndByte(),
-			startPoint: node.StartPoint(),
-			endPoint:   node.EndPoint(),
-			dirty:      node.HasChanges(),
-			childCount: node.ChildCount(),
-		})
-		for i := 0; i < node.ChildCount(); i++ {
-			visit(node.Child(i))
-		}
-	}
-	visit(root)
-	return states
-}
-
-func TestInputEditIsSingleByteReplacement(t *testing.T) {
-	base := InputEdit{
-		StartByte:   2,
-		OldEndByte:  3,
-		NewEndByte:  3,
-		StartPoint:  Point{Column: 2},
-		OldEndPoint: Point{Column: 3},
-		NewEndPoint: Point{Column: 3},
-	}
-	multipleBytes := base
-	multipleBytes.OldEndByte = 4
-	multipleBytes.NewEndByte = 4
-	lengthChange := base
-	lengthChange.NewEndByte = 4
-	pointShift := base
-	pointShift.NewEndPoint = Point{Row: 1}
-	tests := []struct {
-		name string
-		edit InputEdit
-		want bool
-	}{
-		{name: "single byte", edit: base, want: true},
-		{name: "multiple bytes", edit: multipleBytes},
-		{name: "length change", edit: lengthChange},
-		{name: "point shift", edit: pointShift},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := inputEditIsSingleByteReplacement(test.edit); got != test.want {
-				t.Fatalf("inputEditIsSingleByteReplacement() = %t, want %t", got, test.want)
-			}
-		})
-	}
-}
-
-func TestTreeEditSingleByteReplacementMatchesGeneralEditor(t *testing.T) {
-	buildTree := func() *Tree {
-		leaves := make([]*Node, 5)
-		for i := range leaves {
-			leaves[i] = newTestLeafNode(
-				Symbol(1),
-				true,
-				uint32(i),
-				uint32(i+1),
-				Point{Column: uint32(i)},
-				Point{Column: uint32(i + 1)},
-			)
-		}
-		left := newTestParentNode(Symbol(3), true, leaves[:2], nil, 0)
-		right := newTestParentNode(Symbol(3), true, leaves[3:], nil, 0)
-		root := newTestParentNode(Symbol(4), true, []*Node{left, leaves[2], right}, nil, 0)
-		return NewTree(root, []byte("abcde"), testLanguage())
-	}
-
-	for offset := uint32(0); offset < 5; offset++ {
-		t.Run(string(rune('a'+offset)), func(t *testing.T) {
-			edit := InputEdit{
-				StartByte:   offset,
-				OldEndByte:  offset + 1,
-				NewEndByte:  offset + 1,
-				StartPoint:  Point{Column: offset},
-				OldEndPoint: Point{Column: offset + 1},
-				NewEndPoint: Point{Column: offset + 1},
-			}
-			fast := buildTree()
-			general := buildTree()
-
-			fast.Edit(edit)
-			general.edits = append(general.edits, edit)
-			var shiftScratch []*Node
-			editSyntheticWithDelta(general.root, edit, 0, 0, false, &shiftScratch)
-
-			fastState := snapshotTreeEditNodeStates(fast.root)
-			generalState := snapshotTreeEditNodeStates(general.root)
-			if !reflect.DeepEqual(fastState, generalState) {
-				t.Fatalf("tree state differs: fast=%#v general=%#v", fastState, generalState)
-			}
-		})
-	}
-}
-
-func TestNodeEditFromSubnodeMutatesContainingRoot(t *testing.T) {
-	for _, tc := range []struct {
-		name           string
-		oldEnd, newEnd uint32
-	}{
-		{name: "insertion", oldEnd: 3, newEnd: 5},
-		{name: "replacement", oldEnd: 4, newEnd: 6},
-		{name: "deletion", oldEnd: 4, newEnd: 3},
-	} {
-		for _, treeEdit := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/tree_edit=%t", tc.name, treeEdit), func(t *testing.T) {
-				left := newTestLeafNode(Symbol(1), true, 0, 3, Point{Row: 0, Column: 0}, Point{Row: 0, Column: 3})
-				right := newTestLeafNode(Symbol(2), true, 3, 6, Point{Row: 0, Column: 3}, Point{Row: 0, Column: 6})
-				root := newTestParentNode(Symbol(4), true, []*Node{left, right}, nil, 0)
-				tree := NewTree(root, []byte("abcdef"), testLanguage())
-
-				edit := InputEdit{
-					StartByte:   3,
-					OldEndByte:  tc.oldEnd,
-					NewEndByte:  tc.newEnd,
-					StartPoint:  Point{Row: 0, Column: 3},
-					OldEndPoint: Point{Row: 0, Column: tc.oldEnd},
-					NewEndPoint: Point{Row: 0, Column: tc.newEnd},
-				}
-				if treeEdit {
-					tree.Edit(edit)
-				} else {
-					right.Edit(edit)
-				}
-				wantEnd := uint32(6 + int64(tc.newEnd) - int64(tc.oldEnd))
-
-				// Root and edited subtree should move together.
-				if got, want := tree.RootNode().EndByte(), wantEnd; got != want {
-					t.Fatalf("root.EndByte: got %d, want %d", got, want)
-				}
-				if got, want := right.EndByte(), wantEnd; got != want {
-					t.Fatalf("right.EndByte: got %d, want %d", got, want)
-				}
-				// Unaffected left sibling should remain unchanged.
-				if got, want := left.EndByte(), uint32(3); got != want {
-					t.Fatalf("left.EndByte: got %d, want %d", got, want)
-				}
-				if got, want := left.EndPoint(), (Point{Column: 3}); got != want || left.HasChanges() {
-					t.Fatalf("left sibling changed: end=%+v changes=%t", got, left.HasChanges())
-				}
-				// Node-level edit does not append tree edit history.
-				wantEdits := 0
-				if treeEdit {
-					wantEdits = 1
-				}
-				if got := len(tree.Edits()); got != wantEdits {
-					t.Fatalf("tree.Edits len: got %d, want %d", got, wantEdits)
-				}
-			})
-		}
-	}
-}
-
-func TestNodeEditDetachedNode(t *testing.T) {
-	n := newTestLeafNode(Symbol(1), true, 5, 7, Point{Row: 1, Column: 5}, Point{Row: 1, Column: 7})
-	n.Edit(InputEdit{
-		StartByte:   0,
-		OldEndByte:  0,
-		NewEndByte:  2, // insertion before node => shift by +2
-		StartPoint:  Point{Row: 0, Column: 0},
-		OldEndPoint: Point{Row: 0, Column: 0},
-		NewEndPoint: Point{Row: 0, Column: 2},
-	})
-
-	if got, want := n.StartByte(), uint32(7); got != want {
-		t.Fatalf("StartByte: got %d, want %d", got, want)
-	}
-	if got, want := n.EndByte(), uint32(9); got != want {
-		t.Fatalf("EndByte: got %d, want %d", got, want)
-	}
-}
-
-// TestNodeEditAfterTreeEditMovesSpanTwice pins the documented (not
-// idempotent) behavior of calling Node.Edit for an edit that Tree.Edit
-// already applied: Tree.Edit already shifted every node in the tree, so a
-// second Node.Edit call with the same edit shifts the node's span again.
-// A future change that makes Node.Edit idempotent after Tree.Edit must
-// update this test deliberately, not by accident.
-func TestNodeEditAfterTreeEditMovesSpanTwice(t *testing.T) {
-	lang := testLanguage()
-	leaf := newTestLeafNode(Symbol(1), true, 5, 10, Point{Row: 0, Column: 5}, Point{Row: 0, Column: 10})
-	root := newTestParentNode(Symbol(4), true, []*Node{leaf}, nil, 0)
-	tree := NewTree(root, []byte("aaaaaXXXXXbbbbb"), lang)
-
-	edit := InputEdit{
-		StartByte:   0,
-		OldEndByte:  0,
-		NewEndByte:  3,
-		StartPoint:  Point{Row: 0, Column: 0},
-		OldEndPoint: Point{Row: 0, Column: 0},
-		NewEndPoint: Point{Row: 0, Column: 3},
-	}
-
-	// Tree.Edit already shifts every node, including leaf, by +3.
-	tree.Edit(edit)
-	if got, want := leaf.StartByte(), uint32(8); got != want {
-		t.Fatalf("after Tree.Edit: leaf.StartByte() = %d, want %d", got, want)
-	}
-	if got, want := leaf.EndByte(), uint32(13); got != want {
-		t.Fatalf("after Tree.Edit: leaf.EndByte() = %d, want %d", got, want)
-	}
-
-	// Calling Node.Edit again with the same edit re-applies the +3 shift,
-	// moving the span a second time. This is documented, current behavior.
-	leaf.Edit(edit)
-	if got, want := leaf.StartByte(), uint32(11); got != want {
-		t.Fatalf("after re-applied Node.Edit: leaf.StartByte() = %d, want %d", got, want)
-	}
-	if got, want := leaf.EndByte(), uint32(16); got != want {
-		t.Fatalf("after re-applied Node.Edit: leaf.EndByte() = %d, want %d", got, want)
-	}
-}
-
 func newTestLeafNode(sym Symbol, named bool, startByte, endByte uint32, startPoint, endPoint Point) *Node {
 	return newSyntheticLeafNode(sym, named, startByte, endByte, startPoint, endPoint)
 }
@@ -1689,59 +1314,11 @@ func loadBlobForDecode(t *testing.T, name string) *Language {
 	if err != nil {
 		t.Fatalf("%s: load language: %v", name, err)
 	}
-	// Detach to a standalone LanguageFields copy so white-box package engine
-	// tests can safely mutate StandaloneFields() even when package engine_test
-	// links root's LanguageHost.
-	lf, hasLF := lang.layoutFallbackLexState()
-	cp := NewLanguage(&LanguageFields{
-		LanguageName:                   lang.langName(),
-		GeneratedByGrammargen:          lang.generatedByGrammargen(),
-		LanguageVersion:                lang.languageVersion(),
-		SymbolCount:                    lang.symbolCount(),
-		TokenCount:                     lang.tokenCount(),
-		ExternalTokenCount:             lang.externalTokenCount(),
-		StateCount:                     lang.stateCount(),
-		LargeStateCount:                lang.largeStateCount(),
-		FieldCount:                     lang.fieldCount(),
-		ProductionIDCount:              lang.productionIDCount(),
-		SymbolNames:                    lang.symbolNames(),
-		SymbolMetadata:                 lang.symbolMetadata(),
-		FieldNames:                     lang.fieldNames(),
-		ParseTable:                     lang.parseTable(),
-		SmallParseTable:                lang.smallParseTable(),
-		SmallParseTableMap:             lang.smallParseTableMap(),
-		ParseActions:                   lang.parseActions(),
-		LargeStateGotos:                lang.copyLargeStateGotos(),
-		LexModes:                       lang.lexModes(),
-		LexStates:                      lang.lexStates(),
-		KeywordLexStates:               lang.keywordLexStates(),
-		KeywordCaptureToken:            lang.keywordCaptureToken(),
-		LayoutFallbackLexState:         lf,
-		HasLayoutFallbackLexState:      hasLF,
-		FieldMapSlices:                 lang.fieldMapSlices(),
-		FieldMapEntries:                lang.fieldMapEntries(),
-		AliasSequences:                 lang.aliasSequences(),
-		ProductionSignatures:           lang.productionSignatures(),
-		PrimaryStateIDs:                lang.primaryStateIDs(),
-		ReservedWords:                  lang.reservedWords(),
-		MaxReservedWordSetSize:         lang.maxReservedWordSetSize(),
-		SupertypeSymbols:               lang.supertypeSymbols(),
-		SupertypeMapSlices:             lang.supertypeMapSlices(),
-		SupertypeMapEntries:            lang.supertypeMapEntries(),
-		HiddenChoicePassthroughSymbols: lang.hiddenChoicePassthroughSymbols(),
-		Metadata:                       lang.metadata(),
-		ExternalScanner:                lang.externalScanner(),
-		ExternalSymbols:                lang.externalSymbols(),
-		ImmediateTokens:                lang.immediateTokens(),
-		ZeroWidthTokens:                lang.zeroWidthTokens(),
-		ExternalLexStates:              lang.externalLexStates(),
-		InitialState:                   lang.initialState(),
-		NonTerminalAliasMap:            lang.nonTerminalAliasMap(),
-	})
+	// A test may change the fields of this copy.
+	cp := NewLanguage(lang.Fields())
 	cp.grammarBlobSHA256 = lang.grammarBlobSHA256
 	cp.grammarBlobSHA256Valid = lang.grammarBlobSHA256Valid
 	cp.blobInfo = lang.blobInfo
-	cp.lexerEndStates = lang.lexerEndStates
 	return cp
 }
 

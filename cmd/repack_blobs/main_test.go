@@ -10,45 +10,46 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestRepackFileRoundTripPreservesTablesAndIdentity(t *testing.T) {
-	lang := &gotreesitter.Language{
-		Name:            "repack_test",
+	lang := langtables.New(&engine.LanguageFields{
+		LanguageName:    "repack_test",
 		LanguageVersion: 15,
 		SymbolCount:     3,
 		TokenCount:      2,
 		StateCount:      2,
 		LargeStateCount: 2,
 		SymbolNames:     []string{"end", "ident", "expr"},
-		SymbolMetadata: []gotreesitter.SymbolMetadata{
-			{Name: "end", Visible: false, Named: false},
-			{Name: "ident", Visible: true, Named: true},
-			{Name: "expr", Visible: true, Named: true},
+		SymbolMetadata: []engine.SymbolMetadata{
+			{SymbolName: "end", Visible: false, Named: false},
+			{SymbolName: "ident", Visible: true, Named: true},
+			{SymbolName: "expr", Visible: true, Named: true},
 		},
 		ParseTable: [][]uint16{
 			{0, 1},
 			{1, 0},
 		},
-		ParseActions: []gotreesitter.ParseActionEntry{
+		ParseActions: []engine.ParseActionEntry{
 			{},
-			{Reusable: true, Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionShift, State: 1}}},
+			{Reusable: true, Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 1}}},
 		},
-		LexModes: []gotreesitter.LexMode{
+		LexModes: []engine.LexMode{
 			{LexState: 0},
 			{LexState: 0},
 		},
-		LexStates: []gotreesitter.LexState{
+		LexStates: []engine.LexState{
 			{
 				Default: -1,
 				EOF:     -1,
-				Transitions: []gotreesitter.LexTransition{
+				Transitions: []engine.LexTransition{
 					{Lo: 'a', Hi: 'z', NextState: 0},
 				},
 			},
 		},
 		InitialState: 1,
-	}
+	})
 
 	legacyBlob, err := gotreesitter.EncodeLanguageBlobWithGenerator(lang, "repack-test/1.0")
 	if err != nil {
@@ -88,15 +89,15 @@ func TestRepackFileRoundTripPreservesTablesAndIdentity(t *testing.T) {
 		t.Fatalf("GeneratorVersion = %q, want %q", got.BlobInfo().GeneratorVersion, "repack-test/1.0")
 	}
 
-	origEng, err := engine.DecodeLanguageBlobContent(legacyBlob)
+	orig, err := engine.DecodeLanguageBlobContent(legacyBlob)
 	if err != nil {
 		t.Fatalf("DecodeLanguageBlobContent(legacy): %v", err)
 	}
-	gotEng, err := engine.DecodeLanguageBlobContent(repacked)
+	repackedFields, err := engine.DecodeLanguageBlobContent(repacked)
 	if err != nil {
 		t.Fatalf("DecodeLanguageBlobContent(repacked): %v", err)
 	}
-	if !reflect.DeepEqual((*gotreesitter.Language)(origEng.HostPtr()), (*gotreesitter.Language)(gotEng.HostPtr())) {
+	if !reflect.DeepEqual(orig, repackedFields) {
 		t.Fatal("decoded content differs after repack")
 	}
 }

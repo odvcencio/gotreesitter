@@ -90,12 +90,13 @@ lazily per tree. Hot read-only consumers (`Tagger.TagTree` and
 `Outliner.OutlineTree`) traverse parsed core trees directly through
 `ccore.NodeReader` without allocating public `*Node` headers.
 
-**Query engine (`internal/engine` and `internal/query`)** — `internal/engine`
-parses S-expression queries, checks predicates, and lowers each pattern to
-`internal/query` (`query.BuildFromAST`), whose flat-bytecode cursor runs
-directly on `ccore.NodeReader` (and on `*Node` views when needed).
-`internal/query` also holds a function-by-function port of C's query compiler
-that the parity tests compare with pinned C. Cursor construction allocates small state slices; traversal over
+**Query engine (`internal/query` and `internal/engine`)** — `internal/query`
+compiles S-expression queries. It is a function-by-function port of C's
+`ts_query_new`, and the parity tests compare the steps that it makes with pinned
+C. `internal/engine` reads the predicates of each pattern from those steps, as
+the language bindings of tree-sitter do, and checks them on each match. The
+cursor of `internal/query` runs directly on `ccore.NodeReader` (and on `*Node`
+views when needed). Cursor construction allocates small state slices; traversal over
 core trees avoids per-node `*Node` header interning. Supports structural
 quantifiers, alternations, fields, negated fields, supertypes, anchors, and
 standard predicates/directives (`#eq?`, `#match?`, `#any-of?`,
@@ -118,9 +119,9 @@ structured binary blobs (**7.57 MiB** across all 206 shipped blobs, **-51.5%**
 vs legacy gob) under `grammars/grammar_blobs/` (specified in
 [grammar-format-v1.md](grammar-format-v1.md)) and lazy-loaded with an LRU cache.
 Regenerate owned blobs with `cmd/grammargen` (for example,
-`go run ./cmd/grammargen -bin grammars/grammar_blobs/go.bin go`; do not pass
-`-lr-split` for Go — see [grammar-ownership.md](grammar-ownership.md)). When
-loading a raw blob for a built-in language, prefer
+`go run ./cmd/grammargen -bin grammars/grammar_blobs/go.bin go`; see
+[grammar-ownership.md](grammar-ownership.md)). When loading a raw blob for a
+built-in language, prefer
 `grammars.LoadLanguage(name, blob)` over `gotreesitter.LoadLanguage(blob)` so
 registered external scanners and support tables attach automatically.
 

@@ -18,7 +18,7 @@ the [grammar status dashboard](grammar-dashboard.md).
 | Certified grammars | 206 of 206 | 206, less any owner-approved known differences | [Grammar status dashboard](grammar-dashboard.md), [certificates by blob hash](../testdata/ccore_certificates.json), and the [route reachability table](../roottest/admission/testdata/route_reachability.golden) |
 | Certified top-50 grammars | 50 of 50 | 50 | the same files and the [top-50 membership](v1-design.md#top-50-membership) |
 | Certified top-100 grammars | 100 of 100 | 100 (done) | the same files and the [minor-release cohort](#the-top-100-for-the-next-minor-release) |
-| Certified included ranges (`Ranges`) | 206 of 206 | 206 | [Grammar status dashboard](grammar-dashboard.md#certified-modes-shortcuts-and-providers) |
+| Certified included ranges (`Ranges`) | 206 of 206 | 206 | [Grammar status dashboard](grammar-dashboard.md#certified-modes-and-providers) |
 | Legacy route reachability cells | 0 (4,430 core, 0 legacy, 308 skip across 23 entry points) | 0 | [Route reachability table](../roottest/admission/testdata/route_reachability.golden) |
 | Root Go files | 12 (budget 12) | at most 25 | [`cmd/v1layout/root_files.txt`](../cmd/v1layout/root_files.txt); `rootBudget` in [`cmd/v1layout/main.go`](../cmd/v1layout/main.go) |
 | Stale grammar blobs | 0 (178 fresh `ts2go`, 28 own, 0 stale) | 0 | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
@@ -120,7 +120,7 @@ Stage 2 is complete:
 
 These changes are complete and documented in
 [v1-migration.md](v1-migration.md). The last breaking changes before `v1.0`
-come with `v1.0.0-rc.6` ([Release plan](#release-plan)).
+come with `v1.0.0-rc.5` ([Release plan](#release-plan)).
 
 | Public path | v1 outcome |
 | --- | --- |
@@ -183,11 +183,11 @@ The [v1.0 release gate](v1-design.md#v10-release-gate) checklist:
 
 ### Release plan
 
-1. `v1.0.0-rc.5` takes everything that is ready. It has no breaking changes
-   besides those already in the upgrade notes of the
-   [changelog](../CHANGELOG.md).
-2. `v1.0.0-rc.6` takes the last breaking API changes. Only fixes follow it.
-3. `v1.0.0` follows when `v1.0.0-rc.6` has met every gate above.
+1. `v1.0.0-rc.5` takes everything that is ready, with the last breaking API
+   changes. The upgrade notes of the [changelog](../CHANGELOG.md) list them.
+   Only fixes follow it.
+2. `v1.0.0` follows when `v1.0.0-rc.5`, or a later candidate with fixes, has
+   met every gate above.
 
 ## How progress is measured
 

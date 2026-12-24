@@ -3,7 +3,7 @@ package tablebuild
 import (
 	"testing"
 
-	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // TestBuildLanguageMatchesOnEOF verifies that BuildLanguage takes
@@ -26,7 +26,7 @@ func TestBuildLanguageMatchesOnEOF(t *testing.T) {
 // accepts the end without "if (eof)", so it accepts the end at any place when
 // the scanner finds no token.
 func TestStartStateAcceptsEndAnywhere(t *testing.T) {
-	build := func(rule string) *gotreesitter.Language {
+	build := func(rule string) *engine.LanguageFields {
 		t.Helper()
 		lang, err := BuildLanguage([]byte(`{"name": "marks", "rules": {"root": {"type": "REPEAT1", "content": `+rule+`}},
 			"extras": [], "conflicts": [], "precedences": [], "inline": [], "supertypes": [],

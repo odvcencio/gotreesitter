@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math/rand"
+	"os"
 	"strings"
 	"testing"
 
@@ -18,9 +19,7 @@ import (
 
 // localGrammar generates the language of some rules of a grammar.js. Blanks and comments
 // (#a) are extras, id is the word token, and every set of the rules is a declared conflict.
-// The tables are the ones of tree-sitter's generator, or if old is set, the ones of
-// grammargen's own passes.
-func localGrammar(rules string, old bool) (*gts.Language, error) {
+func localGrammar(rules string) (*gts.Language, error) {
 	src := "module.exports = grammar({\n name: 'local',\n rules: {\n" + rules + "\n note: $ => /#[a-z]*/,\n"
 	if strings.Contains(rules, "$.id") {
 		src += " id: $ => /[a-z]+/,\n"
@@ -50,14 +49,9 @@ func localGrammar(rules string, old bool) (*gts.Language, error) {
 	if g.Rules["id"] != nil {
 		g.SetWord("id")
 	}
-	if old {
-		g.BinaryRepeatMode = true
-	} else {
-		g.TableBuilder = grammargen.TableBuilderTreeSitter
-	}
 	lang, err := grammargen.GenerateLanguage(g)
 	if err == nil {
-		CcoreTestSetBlob(lang, sha256.Sum256([]byte(fmt.Sprint(old, src))))
+		CcoreTestSetBlob(lang, sha256.Sum256([]byte(src)))
 	}
 	return lang, err
 }
@@ -67,12 +61,23 @@ func localCertify() func() {
 	return CcoreTestCertify(ccoreModesIncr|certified.ErrReuse, "ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState")
 }
 
+// localFile loads one of the languages in testdata/local. grammargen wrote them from the rules
+// of their examples when it had table passes of its own, whose tables show what those of
+// tree-sitter's generator do not.
+func localFile(name string) (*gts.Language, error) {
+	blob, err := os.ReadFile("testdata/local/" + name + ".bin")
+	if err != nil {
+		return nil, err
+	}
+	return gts.LoadLanguage(blob)
+}
+
 // localRules has an example for each rule that keeps a local reparse from a wrong tree, or
 // from more work than it needs. Every example fails if its rule is taken out.
 var localRules = []struct {
 	rule string
 	lang string // the name of a language, or the rules of a small grammar
-	old  bool   // the tables of grammargen's own passes
+	file string // the language of these rules in testdata/local
 	text string // ⟦a→b⟧ is an edit before the first reparse, ⟪a→b⟫ one before the second
 	far  bool   // the last reparse is not a local one
 }{
@@ -86,7 +91,7 @@ var localRules = []struct {
 		n2: $ => '(',
 		n3: $ => '(',
 		n4: $ => choice('x', 'c'),`},
-	{rule: "nor where a choice was made by the shape of nodes further down", text: "b#⟦→#⟧+++", old: true, lang: `
+	{rule: "nor where a choice was made by the shape of nodes further down", text: "b#⟦→#⟧+++", file: "choice_below", lang: `
 		root: $ => $._n1,
 		_n1: $ => choice(seq('b', $._n1), seq(repeat(seq('b', $._n1)), '+', field('f', $._n1)), '+'),`},
 	{rule: "nor before a token that was read as a keyword first", text: "a a⟦→a⟧", far: true, lang: `
@@ -96,7 +101,7 @@ var localRules = []struct {
 	{rule: "nor where an extra decided which version comes first", text: "-a⟦→#⟧ c b c-ab ab-", lang: `
 		root: $ => repeat($._n1),
 		_n1: $ => choice(seq($.id, $._n1, optional('ab')), '-'),`},
-	{rule: "nor where an extra counted as a child in a choice", text: "+⟦→#⟧))+", old: true, lang: `
+	{rule: "nor where an extra counted as a child in a choice", text: "+⟦→#⟧))+", file: "extra_in_choice", lang: `
 		root: $ => repeat($.n4),
 		n4: $ => choice(seq(')', optional(')')), '+'),`},
 	{rule: "the stack does not grow past a place where versions met", text: "+-c+++c++++--⟦→-⟧", lang: `
@@ -158,11 +163,11 @@ var localRules = []struct {
 		n1: $ => $._n2,
 		_n2: $ => choice($.id, 'c', seq($.id, optional($.n1), $.n3), '('),
 		n3: $ => choice(seq(repeat($.n1), repeat('('), $._n2, 'b'), seq($.id, $.id)),`},
-	{rule: "nor while there are several ways to the place", text: "..⟦→c⟧((⟪→(⟫cc.++.((", old: true, lang: `
+	{rule: "nor while there are several ways to the place", text: "..⟦→c⟧((⟪→(⟫cc.++.((", file: "several_ways", lang: `
 		root: $ => repeat($.n1),
 		n1: $ => choice(seq('c', $.n1, $.n1), $._n2, seq('+', optional($.n1)), '('),
 		_n2: $ => choice(seq($._n2, $._n2, $.n1), seq($.n1, '+', $.n1), '.'),`},
-	{rule: "the parts of a list before the start are one node", text: "bb,),⟦→b⟧", old: true, lang: `
+	{rule: "the parts of a list before the start are one node", text: "bb,),⟦→b⟧", file: "list_parts", lang: `
 		root: $ => repeat($.n3),
 		n2: $ => ',',
 		n3: $ => choice('b', prec.right(2, seq(optional($.n2), ')')), ','),`},
@@ -176,11 +181,11 @@ var localRules = []struct {
 	{rule: "the state after a part of a list is the one after the list", text: ".aaa ⟦a→a ⟧.", lang: `
 		root: $ => repeat($.n2),
 		n2: $ => choice(prec.right(0, seq('.', repeat($.n2))), 'a'),`},
-	{rule: "but tables can leave two parts open before the start", text: "b⟦→bb+⟧+++⟪→ ⟫", old: true, lang: `
+	{rule: "but tables can leave two parts open before the start", text: "b⟦→bb+⟧+++⟪→ ⟫", file: "open_before_start", lang: `
 		root: $ => repeat(choice($.n2, $.n1)),
 		n1: $ => '+',
 		n2: $ => choice(prec.right(2, seq($.n2, $.n1, '+', $.n1)), 'b'),`},
-	{rule: "and before the stop", text: "⟪a→⟫-z-⟦→a⟧", old: true, lang: `
+	{rule: "and before the stop", text: "⟪a→⟫-z-⟦→a⟧", file: "open_before_stop", lang: `
 		root: $ => repeat(choice($.n2, $.n3)),
 		n2: $ => choice(seq($.id, optional($.n3)), 'a'),
 		n3: $ => choice(prec.right(2, $.n2), '-'),`},
@@ -246,7 +251,10 @@ func TestLocalReparseRules(t *testing.T) {
 		lt := &localTester{t: t, name: c.rule}
 		if strings.Contains(c.lang, "=>") {
 			defer localCertify()()
-			lang, err := localGrammar(c.lang, c.old)
+			lang, err := localGrammar(c.lang)
+			if c.file != "" {
+				lang, err = localFile(c.file)
+			}
 			if err != nil {
 				t.Fatalf("%s: %v", c.rule, err)
 			}
@@ -479,12 +487,11 @@ func (g *randomGrammar) body(i int) randomRule {
 // makes an error back again. It returns the number of local reparses.
 func randomReparses(t *testing.T, seed int64) (local int) {
 	g := newRandomGrammar(seed)
-	old := g.Intn(2) == 0
-	lang, err := localGrammar(g.js(), old)
+	lang, err := localGrammar(g.js())
 	if err != nil {
 		t.Fatalf("seed %d: %v in\n%s", seed, err, g.js())
 	}
-	name := fmt.Sprintf("seed %d, tables of grammargen %v, with\n%s", seed, old, g.js())
+	name := fmt.Sprintf("seed %d with\n%s", seed, g.js())
 	lt := &localTester{t: t, name: name, lang: lang, parser: gts.NewParser(lang)}
 	for texts := 3; texts > 0; texts-- {
 		src := g.text()

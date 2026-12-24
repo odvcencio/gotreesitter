@@ -373,15 +373,15 @@ jobs:
         if: matrix.part == 'guards'
         run: |
           set -euo pipefail
-          GOMAXPROCS=1 go test ./grammargen -run '^(TestBuildLexDFAPreservesLongerPreferredTokenAfterImmediateAccept|TestNormalizeNamedImmediateTokenKeepsAuthoredPrecedence)$' -count=1 -v -timeout=2m 2>&1 | tee "$RUNNER_TEMP/immediate-token-precedence.log"
-          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/immediate-token-precedence.log" TestBuildLexDFAPreservesLongerPreferredTokenAfterImmediateAccept TestNormalizeNamedImmediateTokenKeepsAuthoredPrecedence
+          GOMAXPROCS=1 go test ./grammargen -run '^TestLexImmediateTokenPrecedence$' -count=1 -v -timeout=2m 2>&1 | tee "$RUNNER_TEMP/immediate-token-precedence.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/immediate-token-precedence.log" TestLexImmediateTokenPrecedence
 
       - name: Test generated repeat associativity
         if: matrix.part == 'guards'
         run: |
           set -euo pipefail
-          GOMAXPROCS=1 go test ./grammargen -run '^TestResolveActionConflictVisibleLoweredRepeatBodyAssociativity$' -count=1 -v -timeout=2m 2>&1 | tee "$RUNNER_TEMP/repeat-associativity.log"
-          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/repeat-associativity.log" TestResolveActionConflictVisibleLoweredRepeatBodyAssociativity
+          GOMAXPROCS=1 go test ./grammargen -run '^TestRepeatAssociativity$' -count=1 -v -timeout=2m 2>&1 | tee "$RUNNER_TEMP/repeat-associativity.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/repeat-associativity.log" TestRepeatAssociativity
 
       - name: Test generated supertype aliases
         if: matrix.part == 'guards'
@@ -663,42 +663,13 @@ jobs:
             go test $pkgs -race -count=1 -timeout 12m -p 1
           fi
 
-  # The old full-package race job timed out at six minutes. The blocking
-  # stable subset below skips four tests with known costs or failures.
-  # Keep each reason beside the skip list. Measured on the current tree
-  # in the parity Docker image, without -race:
-  #   TestLexMinimizeParityAcrossGrammars: PASS 334.8s; it passes but is
-  #     the dominant cost, so it stays skipped here.
-  #   TestShippedBlobsNonTerminalAliasMapInventory: FAIL: 81 languages
-  #     have a non-empty NonTerminalAliasMap with no parity test.
-  #   TestKotlinGrammarExtendSmoke: FAIL after 66s: "parse error in
-  #     trivial Kotlin: (source_file (ERROR (property_declaration ...".
-  #     It fails the same way with the base commit's grammargen sources.
-  #   TestGrammargenOwnedBlobsAreReproducible: PASS 18.9s; it has its own
-  #     job, so skipping it here does not drop coverage.
-  # Five tests were removed from the skip list because their recorded
-  # failures no longer reproduce (measured as above, without -race, in
-  # the parity Docker image, on the current tree):
-  #   TestImportedKotlinSwiftGrammarConstructors PASS 0.00s
-  #   TestMarkdownGrammarCommonMarkParity PASS 6.7s
-  #   TestMarkdownFencedCodeBlockContentParity PASS 6.7s
-  #   TestSwiftGrammarExtendSmoke PASS 3.1s
-  #   TestSwiftGrammarBlobParity PASS 3.0s
-  # The two Markdown tests run in both lanes and take 54.9s and 50.0s under
-  # -race (6.7s each without); the two Swift tests skip themselves under
-  # -race.
-  # None of the four remaining tests depend on race timing. Their
-  # assertions do not use this package's raceEnabled skip or relax
-  # guard. The dedicated-job check in cmd/citestplan now points to this
-  # stable subset.
-  #
-  # timeout-minutes was set from a measurement with the earlier nine-test
-  # skip list: a clean, unshared benchmark-host run of this package under
-  # -race finished well inside this budget. The five tests restored since
-  # then add about 106 s under -race, measured in the parity Docker image
-  # (54.9 s and 50.0 s for the two Markdown tests; the two Swift tests skip
-  # themselves). The job has not been timed end to end with the four-test
-  # skip list.
+  # The whole grammargen package under the race detector, without
+  # TestGrammargenOwnedBlobsAreReproducible, which has a job of its own. The
+  # three tests that build Swift's or Kotlin's tables and parse with them skip
+  # themselves under -race. Measured on 23 December 2026 in the parity Docker
+  # image with four CPUs: 1 min 45 s, of which TestSwiftBlobEqualsPinnedTables
+  # takes 45 s. cmd/citestplan requires that packages_no_race skips the same
+  # tests.
   grammargen_stable:
     needs: exhaustive_parity_scope
     if: needs.exhaustive_parity_scope.outputs.run_code_ci == 'true' && needs.exhaustive_parity_scope.outputs.tier == 'heavy'
@@ -740,26 +711,13 @@ jobs:
       - name: Test grammargen (stable subset, blocking)
         run: |
           go test ./grammargen -race -count=1 -timeout 15m \
-            -skip '^(TestLexMinimizeParityAcrossGrammars|TestShippedBlobsNonTerminalAliasMapInventory|TestKotlinGrammarExtendSmoke|TestGrammargenOwnedBlobsAreReproducible)$'
+            -skip '^(TestGrammargenOwnedBlobsAreReproducible)$'
 
       - name: EmitC lexer parity ran (no skips)
         run: |
           set -euo pipefail
           go test ./grammargen -run '^TestEmitC' -count=1 -v 2>&1 | tee "$RUNNER_TEMP/emitc.log"
           python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/emitc.log" TestEmitCDeclaresRuntimeTables TestEmitCSmallParseGroupsHoldOneSymbolKind TestEmitCQueriesMatchGoOnCRuntime TestEmitCPrimaryStateIDs TestEmitCRejectsAliasMapSymbolsOutsideTable TestEmitCTableBuilderSupertypesAliasesAndQueriesOnCRuntime TestEmitCLegacyUnsortedFieldIDsMatchCRuntime TestEmitCKeywordOverIdentifier TestEmitCNegatedClassEOFLoop TestEmitCDuplicateAnonToken TestEmitCAnonTokenCollisionChain TestEmitCMultiCharSkipCRLF TestEmitCMultiCharSkipBackslashNewline TestEmitCAliasSequenceStride TestEmitCAliasSequencesGateMismatch TestEmitCReservedWords TestEmitCRejectsMalformedSupertypeSurfaces TestEmitCIdentifierValidation TestEmitCConditionalAcceptTokenIsScoped TestEmitCLexicalPrecedence TestEmitCImmediateAndSkipPrefixes TestEmitCRejectsWideRuntimeTables TestEmitCRejectsInvalidAliasSequence TestEmitCOrdersConflictActions TestEmitCFieldMapOffsetOverflow TestEmitCSingletonAliasPublicMapping TestEmitCNoLargeStatesOmitsParseTableReference TestEmitCRejectsInvalidRuntimeTables TestEmitCRejectsLexStateSentinel TestEmitCRejectsSharedStartAfterWhitespaceDisagreement
-
-      # The Markdown extension test pins the external-token rows that block
-      # extending MarkdownGrammar: plain body lines are asserted, and the known
-      # gaps must still differ (a fix fails it with a request to assert them).
-      # It generates the Markdown tables twice, about 115 s under -race, so it
-      # skips unless GTS_RUN_TABLE_LIMIT_REPRO=1 and runs here without -race.
-      - name: Test grammargen Markdown extension rows (known gaps)
-        env:
-          GTS_RUN_TABLE_LIMIT_REPRO: '1'
-        run: |
-          set -euo pipefail
-          go test ./grammargen -run '^TestMarkdownGrammarExtensionExternalRows$' -count=1 -v -timeout 5m 2>&1 | tee "$RUNNER_TEMP/markdown-extension-rows.log"
-          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/markdown-extension-rows.log" TestMarkdownGrammarExtensionExternalRows
 
   parity_report:
     needs: exhaustive_parity_scope
@@ -1731,7 +1689,7 @@ jobs:
       - name: Package tests without the race detector (shard ${{ matrix.shard }})
         env:
           LANES: ${{ matrix.lanes }}
-          GRAMMARGEN_SKIP: '^(TestLexMinimizeParityAcrossGrammars|TestShippedBlobsNonTerminalAliasMapInventory|TestKotlinGrammarExtendSmoke|TestGrammargenOwnedBlobsAreReproducible)$'
+          GRAMMARGEN_SKIP: '^(TestGrammargenOwnedBlobsAreReproducible)$'
         run: |
           set -uo pipefail
           # Every lane runs, and the step fails at the end if any lane failed.
@@ -2591,8 +2549,8 @@ jobs:
             --goflags -p=1 \
             --test-parallel 1 \
             --timeout 20m \
-            --run '^TestCOracleVendoredSources$|^TestCOracleGrammarCompileFlagsMatchRecordedFlags$|^TestIncrementalCReuseEOFInvalidatesHTTPSections$|^TestIncrementalCReuseEOFInvalidatesDartLibrary$|^TestIncrementalCReuseLedgerReadDependencies$|^TestParityFreshParse$|^TestParityIncrementalParse$|^TestParityEditSession$|^TestParityScannerStateLimit$|^TestParityHasNoErrors$|^TestParitySymbolNames$|^TestParityIssue3Repros$|^TestParityGLRCanaryGo$|^TestParityGLRCanarySet$|^TestParityGateCoverageRatchet$|^TestParityHighlight$|^TestOutlineOracleDifferential$|^TestOutlineLuaMatchPredicateUsesSharedCompiler$|^TestHighlightLuaMatchPredicateUsesSharedCompiler$|^TestParityJavaScriptAutomaticSemicolonBeforeTrailingComment$|^TestParityJavaScriptAdjacentBlockCommentsDoNotConsumeFollowingToken$|^TestIncludedRangesGoRootParity$|^TestIncludedRangesGoArmGuardsRootSymbol$|^TestIncludedRangesKotlinRootParity$|^TestTsxJsxTextEqualsLockedC$|^TestTsxJsxTextAmpersandLockedC$|^TestTsxJsxTextEntityEditAndUndoLockedC$|^TestJavaScriptJsxTextAmpersandLockedC$|^TestJavaScriptJsxTextEntityEditAndUndoLockedC$|^TestGraduatedTSXContextualArrowMatchesPinnedC$|^TestGeneratedGoCoreSpansMatchPinnedC$|^TestGoOwnedLexerEOFAndConflictsMatchPinnedC$|^TestGoGeneratedNULPreservesHiddenNewlineLockedC$|^TestQueryCorpus$|^TestParityQueryMatchOrderGuard$|^TestParityQueryNextCaptureOrder$|^TestParityQueryPointRangeEmptyNodeBoundaries$|^TestParityDescendantLookups$|^TestParityTreeCursor$|^TestParityQuerySemantics$|^TestParityRecoveryBoard$|^TestParityRecoveryBoardRatchetContract$|^TestGradCleanCHandlesChunkBoundaries$|^TestParityGateRequiredModeRatchet$|^TestParityCSetupFaultProbe$|^TestParitySetupVerdict$|^TestParityD8ErrorHistory$|^TestIncrementalParityRejectsFailedCandidate$|^TestParityCompletionFailureSharedHelper$|^TestCuratedHighlightCompletionRejectsZeroSelected$|^TestCuratedParityRequiresOracle$|^TestParityIncrementalD8FaultProbe$|^TestParityIncrementalD8FaultProbeForcesSerialChild$|^TestParityIncrementalD8WiringSourceSelfTest$|^TestParityIncrementalD8WiringSource$|^TestParityCSetupFaultProbeMarkerRejectsOrganicUndefinedSymbol$|^TestParityCSetupFaultProbeWrongStageRejected$|^TestParityD8InnerHasErrorDetailNamesPath$|^TestParityHighlightCompletionGateWiring$|^TestParityCSetupProbeLegVerdict$|^TestCompareNodesNilFails$|^TestCompareNodesStreamingStopsAtFirstChildMismatch$|^TestCompareNodesStreamingMatchesSnapshotMessages$|^TestGraduationTimePassesGradLaunchCandidateTimeChild$|^TestIsAcceptedFullSpanCleanGoTreeAcceptsLeadingPadding$|^TestIsAcceptedFullSpanCleanGoTreeUnicodePaddingAndRootStartAtOrBefore$|^TestCompareGoNodesStreamingMatchesSnapshotMessages$|^TestParityD8DigestsMatchSnapshotDigests$|^TestParityGateRequiredModeRatchetTransitiveSelfTest$|^TestEmitCConflictActionsPinned$|^TestEmitCSingletonAliasQueryPinned$|^TestEmitCIdentifierValidationPinned$|^TestEmitCConditionalAcceptTokenPinned$|^TestEmitCLexicalPrecedencePinned$|^TestEmitCImmediateAndSkipPrefixesPinned$|^TestEmitCNativeExternalScanner$|^TestCompareGoNodesStreamingStopsAtFirstChildMismatch$|^TestLockedCParityTestsImportThroughVerifiedPath$|^TestLockedCParityVerifiedImportCheckerSelfTest$|^TestGradRecordMatcherChainStartKeepsBijection$|^TestCompareDumpsWithNushellErrorOOBLookaheadLeafEnds$|^TestParityPythonIncrementalRepetitionFoldDelete$|^TestPlainCAgreesWithTheBinding$|^TestWithoutPredicates$|^TestOperationsPerSample$|^TestTimeRuntimesReportsMediansAndRatios$|^TestRuntimeTable$|^TestFirstDifference$|^TestFailedComparisonKeepsTheRow$|^TestCliffReportMeasuresCertifiedJSON$|^TestParityQueryExactKeywordStringPatterns$|^TestParityQueryExactAlternationResults$|^TestParityQueryExactJavaScriptEcosystemPatterns$|^TestParityQueryExactMissing$|^TestParityQueryQuoteLedSiblings$|^TestQueryEngineParityCorpus1$|^TestQueryEngineParityKnownDifferences$|^TestQueryEngineParitySchemeHighlight$|^TestQueryEngineParityLimits$|^TestQueryEngineParityFieldConstraints$' 2>&1 | tee "$RUNNER_TEMP/parity-cgo-smoke.log"
-          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/parity-cgo-smoke.log" TestCOracleVendoredSources TestCOracleGrammarCompileFlagsMatchRecordedFlags TestIncrementalCReuseEOFInvalidatesHTTPSections TestIncrementalCReuseEOFInvalidatesDartLibrary TestIncrementalCReuseLedgerReadDependencies TestParityFreshParse TestParityIncrementalParse TestParityEditSession TestParityScannerStateLimit TestParityHasNoErrors TestParitySymbolNames TestParityIssue3Repros TestParityGLRCanaryGo TestParityGLRCanarySet TestParityGateCoverageRatchet TestParityHighlight TestOutlineOracleDifferential TestOutlineLuaMatchPredicateUsesSharedCompiler TestHighlightLuaMatchPredicateUsesSharedCompiler TestParityJavaScriptAutomaticSemicolonBeforeTrailingComment TestParityJavaScriptAdjacentBlockCommentsDoNotConsumeFollowingToken TestIncludedRangesGoRootParity TestIncludedRangesGoArmGuardsRootSymbol TestIncludedRangesKotlinRootParity TestTsxJsxTextEqualsLockedC TestTsxJsxTextAmpersandLockedC TestTsxJsxTextEntityEditAndUndoLockedC TestJavaScriptJsxTextAmpersandLockedC TestJavaScriptJsxTextEntityEditAndUndoLockedC TestGraduatedTSXContextualArrowMatchesPinnedC TestGeneratedGoCoreSpansMatchPinnedC TestGoOwnedLexerEOFAndConflictsMatchPinnedC TestGoGeneratedNULPreservesHiddenNewlineLockedC TestQueryCorpus TestParityQueryMatchOrderGuard TestParityQueryNextCaptureOrder TestParityQueryPointRangeEmptyNodeBoundaries TestParityDescendantLookups TestParityTreeCursor TestParityQuerySemantics TestParityRecoveryBoard TestParityRecoveryBoardRatchetContract TestGradCleanCHandlesChunkBoundaries TestParityGateRequiredModeRatchet TestParityCSetupFaultProbe TestParitySetupVerdict TestParityD8ErrorHistory TestIncrementalParityRejectsFailedCandidate TestParityCompletionFailureSharedHelper TestCuratedHighlightCompletionRejectsZeroSelected TestCuratedParityRequiresOracle TestParityIncrementalD8FaultProbe TestParityIncrementalD8FaultProbeForcesSerialChild TestParityIncrementalD8WiringSourceSelfTest TestParityIncrementalD8WiringSource TestParityCSetupFaultProbeMarkerRejectsOrganicUndefinedSymbol TestParityCSetupFaultProbeWrongStageRejected TestParityD8InnerHasErrorDetailNamesPath TestParityHighlightCompletionGateWiring TestParityCSetupProbeLegVerdict TestCompareNodesNilFails TestCompareNodesStreamingStopsAtFirstChildMismatch TestCompareNodesStreamingMatchesSnapshotMessages TestGraduationTimePassesGradLaunchCandidateTimeChild TestIsAcceptedFullSpanCleanGoTreeAcceptsLeadingPadding TestIsAcceptedFullSpanCleanGoTreeUnicodePaddingAndRootStartAtOrBefore TestCompareGoNodesStreamingMatchesSnapshotMessages TestParityD8DigestsMatchSnapshotDigests TestParityGateRequiredModeRatchetTransitiveSelfTest TestEmitCConflictActionsPinned TestEmitCSingletonAliasQueryPinned TestEmitCIdentifierValidationPinned TestEmitCConditionalAcceptTokenPinned TestEmitCLexicalPrecedencePinned TestEmitCImmediateAndSkipPrefixesPinned TestEmitCNativeExternalScanner TestCompareGoNodesStreamingStopsAtFirstChildMismatch TestLockedCParityTestsImportThroughVerifiedPath TestLockedCParityVerifiedImportCheckerSelfTest TestGradRecordMatcherChainStartKeepsBijection TestCompareDumpsWithNushellErrorOOBLookaheadLeafEnds TestParityPythonIncrementalRepetitionFoldDelete TestPlainCAgreesWithTheBinding TestWithoutPredicates TestOperationsPerSample TestTimeRuntimesReportsMediansAndRatios TestRuntimeTable TestFirstDifference TestFailedComparisonKeepsTheRow TestCliffReportMeasuresCertifiedJSON TestParityQueryExactKeywordStringPatterns TestParityQueryExactAlternationResults TestParityQueryExactJavaScriptEcosystemPatterns TestParityQueryExactMissing TestParityQueryQuoteLedSiblings TestQueryEngineParityCorpus1 TestQueryEngineParityKnownDifferences TestQueryEngineParitySchemeHighlight TestQueryEngineParityLimits TestQueryEngineParityFieldConstraints
+            --run '^TestCOracleVendoredSources$|^TestCOracleGrammarCompileFlagsMatchRecordedFlags$|^TestIncrementalCReuseEOFInvalidatesHTTPSections$|^TestIncrementalCReuseEOFInvalidatesDartLibrary$|^TestIncrementalCReuseLedgerReadDependencies$|^TestParityFreshParse$|^TestParityIncrementalParse$|^TestParityEditSession$|^TestParityScannerStateLimit$|^TestParityHasNoErrors$|^TestParitySymbolNames$|^TestParityNodeSymbols$|^TestParityIssue3Repros$|^TestParityGLRCanaryGo$|^TestParityGLRCanarySet$|^TestParityGateCoverageRatchet$|^TestParityHighlight$|^TestOutlineOracleDifferential$|^TestOutlineLuaMatchPredicateUsesSharedCompiler$|^TestHighlightLuaMatchPredicateUsesSharedCompiler$|^TestParityJavaScriptAutomaticSemicolonBeforeTrailingComment$|^TestParityJavaScriptAdjacentBlockCommentsDoNotConsumeFollowingToken$|^TestIncludedRangesGoRootParity$|^TestIncludedRangesGoArmGuardsRootSymbol$|^TestIncludedRangesKotlinRootParity$|^TestTsxJsxTextEqualsLockedC$|^TestTsxJsxTextAmpersandLockedC$|^TestTsxJsxTextEntityEditAndUndoLockedC$|^TestJavaScriptJsxTextAmpersandLockedC$|^TestJavaScriptJsxTextEntityEditAndUndoLockedC$|^TestGraduatedTSXContextualArrowMatchesPinnedC$|^TestGeneratedGoCoreSpansMatchPinnedC$|^TestGoOwnedLexerEOFAndConflictsMatchPinnedC$|^TestGoGeneratedNULPreservesHiddenNewlineLockedC$|^TestQueryCorpus$|^TestParityQueryMatchOrderGuard$|^TestParityQueryNextCaptureOrder$|^TestParityQueryPointRangeEmptyNodeBoundaries$|^TestParityDescendantLookups$|^TestParityQueryAPI$|^TestParityTreeCursor$|^TestParityQuerySemantics$|^TestParityRecoveryBoard$|^TestParityRecoveryBoardRatchetContract$|^TestGradCleanCHandlesChunkBoundaries$|^TestParityGateRequiredModeRatchet$|^TestParityCSetupFaultProbe$|^TestParitySetupVerdict$|^TestParityD8ErrorHistory$|^TestIncrementalParityRejectsFailedCandidate$|^TestParityCompletionFailureSharedHelper$|^TestCuratedHighlightCompletionRejectsZeroSelected$|^TestCuratedParityRequiresOracle$|^TestParityIncrementalD8FaultProbe$|^TestParityIncrementalD8FaultProbeForcesSerialChild$|^TestParityIncrementalD8WiringSourceSelfTest$|^TestParityIncrementalD8WiringSource$|^TestParityCSetupFaultProbeMarkerRejectsOrganicUndefinedSymbol$|^TestParityCSetupFaultProbeWrongStageRejected$|^TestParityD8InnerHasErrorDetailNamesPath$|^TestParityHighlightCompletionGateWiring$|^TestParityCSetupProbeLegVerdict$|^TestCompareNodesNilFails$|^TestCompareNodesStreamingStopsAtFirstChildMismatch$|^TestCompareNodesStreamingMatchesSnapshotMessages$|^TestGraduationTimePassesGradLaunchCandidateTimeChild$|^TestIsAcceptedFullSpanCleanGoTreeAcceptsLeadingPadding$|^TestIsAcceptedFullSpanCleanGoTreeUnicodePaddingAndRootStartAtOrBefore$|^TestCompareGoNodesStreamingMatchesSnapshotMessages$|^TestParityD8DigestsMatchSnapshotDigests$|^TestParityGateRequiredModeRatchetTransitiveSelfTest$|^TestEmitCConflictActionsPinned$|^TestEmitCSingletonAliasQueryPinned$|^TestEmitCIdentifierValidationPinned$|^TestEmitCConditionalAcceptTokenPinned$|^TestEmitCLexicalPrecedencePinned$|^TestEmitCImmediateAndSkipPrefixesPinned$|^TestEmitCNativeExternalScanner$|^TestCompareGoNodesStreamingStopsAtFirstChildMismatch$|^TestLockedCParityTestsImportThroughVerifiedPath$|^TestLockedCParityVerifiedImportCheckerSelfTest$|^TestGradRecordMatcherChainStartKeepsBijection$|^TestCompareDumpsWithNushellErrorOOBLookaheadLeafEnds$|^TestParityPythonIncrementalRepetitionFoldDelete$|^TestPlainCAgreesWithTheBinding$|^TestWithoutPredicates$|^TestOperationsPerSample$|^TestTimeRuntimesReportsMediansAndRatios$|^TestRuntimeTable$|^TestFirstDifference$|^TestFailedComparisonKeepsTheRow$|^TestCliffReportMeasuresCertifiedJSON$|^TestParityQueryExactKeywordStringPatterns$|^TestParityQueryExactAlternationResults$|^TestParityQueryExactJavaScriptEcosystemPatterns$|^TestParityQueryExactMissing$|^TestParityQueryQuoteLedSiblings$|^TestQueryEngineParityCorpus1$|^TestQueryEngineParityKnownDifferences$|^TestQueryEngineParitySchemeHighlight$|^TestQueryEngineParityLimits$|^TestQueryEngineParityFieldConstraints$' 2>&1 | tee "$RUNNER_TEMP/parity-cgo-smoke.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/parity-cgo-smoke.log" TestCOracleVendoredSources TestCOracleGrammarCompileFlagsMatchRecordedFlags TestIncrementalCReuseEOFInvalidatesHTTPSections TestIncrementalCReuseEOFInvalidatesDartLibrary TestIncrementalCReuseLedgerReadDependencies TestParityFreshParse TestParityIncrementalParse TestParityEditSession TestParityScannerStateLimit TestParityHasNoErrors TestParitySymbolNames TestParityNodeSymbols TestParityIssue3Repros TestParityGLRCanaryGo TestParityGLRCanarySet TestParityGateCoverageRatchet TestParityHighlight TestOutlineOracleDifferential TestOutlineLuaMatchPredicateUsesSharedCompiler TestHighlightLuaMatchPredicateUsesSharedCompiler TestParityJavaScriptAutomaticSemicolonBeforeTrailingComment TestParityJavaScriptAdjacentBlockCommentsDoNotConsumeFollowingToken TestIncludedRangesGoRootParity TestIncludedRangesGoArmGuardsRootSymbol TestIncludedRangesKotlinRootParity TestTsxJsxTextEqualsLockedC TestTsxJsxTextAmpersandLockedC TestTsxJsxTextEntityEditAndUndoLockedC TestJavaScriptJsxTextAmpersandLockedC TestJavaScriptJsxTextEntityEditAndUndoLockedC TestGraduatedTSXContextualArrowMatchesPinnedC TestGeneratedGoCoreSpansMatchPinnedC TestGoOwnedLexerEOFAndConflictsMatchPinnedC TestGoGeneratedNULPreservesHiddenNewlineLockedC TestQueryCorpus TestParityQueryMatchOrderGuard TestParityQueryNextCaptureOrder TestParityQueryPointRangeEmptyNodeBoundaries TestParityDescendantLookups TestParityQueryAPI TestParityTreeCursor TestParityQuerySemantics TestParityRecoveryBoard TestParityRecoveryBoardRatchetContract TestGradCleanCHandlesChunkBoundaries TestParityGateRequiredModeRatchet TestParityCSetupFaultProbe TestParitySetupVerdict TestParityD8ErrorHistory TestIncrementalParityRejectsFailedCandidate TestParityCompletionFailureSharedHelper TestCuratedHighlightCompletionRejectsZeroSelected TestCuratedParityRequiresOracle TestParityIncrementalD8FaultProbe TestParityIncrementalD8FaultProbeForcesSerialChild TestParityIncrementalD8WiringSourceSelfTest TestParityIncrementalD8WiringSource TestParityCSetupFaultProbeMarkerRejectsOrganicUndefinedSymbol TestParityCSetupFaultProbeWrongStageRejected TestParityD8InnerHasErrorDetailNamesPath TestParityHighlightCompletionGateWiring TestParityCSetupProbeLegVerdict TestCompareNodesNilFails TestCompareNodesStreamingStopsAtFirstChildMismatch TestCompareNodesStreamingMatchesSnapshotMessages TestGraduationTimePassesGradLaunchCandidateTimeChild TestIsAcceptedFullSpanCleanGoTreeAcceptsLeadingPadding TestIsAcceptedFullSpanCleanGoTreeUnicodePaddingAndRootStartAtOrBefore TestCompareGoNodesStreamingMatchesSnapshotMessages TestParityD8DigestsMatchSnapshotDigests TestParityGateRequiredModeRatchetTransitiveSelfTest TestEmitCConflictActionsPinned TestEmitCSingletonAliasQueryPinned TestEmitCIdentifierValidationPinned TestEmitCConditionalAcceptTokenPinned TestEmitCLexicalPrecedencePinned TestEmitCImmediateAndSkipPrefixesPinned TestEmitCNativeExternalScanner TestCompareGoNodesStreamingStopsAtFirstChildMismatch TestLockedCParityTestsImportThroughVerifiedPath TestLockedCParityVerifiedImportCheckerSelfTest TestGradRecordMatcherChainStartKeepsBijection TestCompareDumpsWithNushellErrorOOBLookaheadLeafEnds TestParityPythonIncrementalRepetitionFoldDelete TestPlainCAgreesWithTheBinding TestWithoutPredicates TestOperationsPerSample TestTimeRuntimesReportsMediansAndRatios TestRuntimeTable TestFirstDifference TestFailedComparisonKeepsTheRow TestCliffReportMeasuresCertifiedJSON TestParityQueryExactKeywordStringPatterns TestParityQueryExactAlternationResults TestParityQueryExactJavaScriptEcosystemPatterns TestParityQueryExactMissing TestParityQueryQuoteLedSiblings TestQueryEngineParityCorpus1 TestQueryEngineParityKnownDifferences TestQueryEngineParitySchemeHighlight TestQueryEngineParityLimits TestQueryEngineParityFieldConstraints
 
       - name: Docker-free parity runner contracts (docker_parity)
         if: matrix.shard == 'smoke'
@@ -2678,7 +2636,7 @@ jobs:
             "real-samples|TestSupersededRealSampleMatchesPinnedC|cgo treesitter_c_parity"
             "cpp-certified-core|TestCcoreCppConstevalAndSkippedBytesMatchPinnedC|cgo treesitter_c_parity gts_ccore_test_certify"
             "overlay-incremental-fresh-witness|TestCcoreIncrementalFreshWitnessMatchesC|cgo treesitter_c_parity gts_ccore_test_certify"
-            "overlay-padding-edits|TestCcoreRouteOverlayPaddingEditsMatchC|cgo treesitter_c_parity gts_ccore_test_certify"
+            "tree-edits|TestParityTreeEdit|cgo treesitter_c_parity"
             "progress-has-error|TestCcoreProgressHasErrorMatchesC|cgo treesitter_c_parity gts_ccore_test_certify"
             "admission-split-js-2079|TestAdmissionSplitJS2079MatchesPinnedC|cgo treesitter_c_parity"
             "admission-split-js-2079-sequence|TestAdmissionSplitJS2079SequenceMatchesPinnedC|cgo treesitter_c_parity"
@@ -2713,17 +2671,16 @@ jobs:
             -- "cd /workspace/cgo_harness && GTS_PARITY_REPO_ROOT=/tmp/grammar_parity go test . -tags treesitter_c_parity -run '^TestGeneratedCSSImmediateTokenLockedCParity$' -count=1 -v -timeout=8m" 2>&1 | tee "$log"
           python3 .github/scripts/require_test_passes.py --text "$log" TestGeneratedCSSImmediateTokenLockedCParity
 
-      - name: Grammargen alias maps against pinned grammar sources
+      # The weekly workflow tablebuild-census.yml compares every grammar. This
+      # sample has small and large ones; each gives some non-terminal another
+      # name.
+      - name: Tables of eleven grammars against the pinned generator
         if: matrix.shard == 'misc'
         run: |
-          set -euo pipefail
-          bash cgo_harness/seed_parity_repos.sh --dest "${RUNNER_TEMP}/alias-map-reference" --langs lua,go,swift,caddy,agda,cue,dhall,gitcommit,r,tsx,typescript
           bash cgo_harness/docker/run_parity_in_docker.sh \
-            --no-build --label ci-alias-map-parity \
-            --mount "${RUNNER_TEMP}/alias-map-reference:/tmp/grammar_parity:ro" \
-            --memory 4g --gomemlimit 3GiB --cpus 1 --wall-timeout 15m \
-            -- "cd /workspace && go test ./grammargen -run '^(TestLuaNonTerminalAliasMapParity|TestGoNonTerminalAliasMapParity|TestSwiftNonTerminalAliasMapParity|TestCaddyNonTerminalAliasMapParity|TestAgdaNonTerminalAliasMapParity|TestCueNonTerminalAliasMapParity|TestDhallNonTerminalAliasMapParity|TestGitcommitNonTerminalAliasMapParity|TestRNonTerminalAliasMapParity|TestTSXNonTerminalAliasMapParity|TestTypeScriptNonTerminalAliasMapParity)$' -count=1 -v -timeout 12m 2>&1 | tee /tmp/alias-map.out; test \${PIPESTATUS[0]} -eq 0 && grep -q -- '^--- PASS: TestLuaNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestGoNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestSwiftNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestCaddyNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestAgdaNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestCueNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestDhallNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestGitcommitNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestRNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestTSXNonTerminalAliasMapParity ' /tmp/alias-map.out && grep -q -- '^--- PASS: TestTypeScriptNonTerminalAliasMapParity ' /tmp/alias-map.out" 2>&1 | tee "$RUNNER_TEMP/alias-map-parity.log"
-          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/alias-map-parity.log" TestLuaNonTerminalAliasMapParity TestGoNonTerminalAliasMapParity TestSwiftNonTerminalAliasMapParity TestCaddyNonTerminalAliasMapParity TestAgdaNonTerminalAliasMapParity TestCueNonTerminalAliasMapParity TestDhallNonTerminalAliasMapParity TestGitcommitNonTerminalAliasMapParity TestRNonTerminalAliasMapParity TestTSXNonTerminalAliasMapParity TestTypeScriptNonTerminalAliasMapParity
+            --no-build --label ci-tablebuild-census \
+            --memory 4g --gomemlimit 3GiB --cpus 1 --goflags -p=1 --wall-timeout 20m \
+            -- "cd /workspace && bash cgo_harness/docker/tablebuild_census.sh --strict --out /workspace/harness_out/tablebuild_census agda caddy cue dhall gitcommit go lua r swift tsx typescript"
 
       - name: Generated HCL splats against locked C
         if: matrix.shard == 'misc'
@@ -3039,8 +2996,8 @@ jobs:
             --goflags -p=1 \
             --test-parallel 1 \
             --timeout 30m \
-            --run '^TestParityFreshParse$|^TestParityHasNoErrors$|^TestParitySymbolNames$|^TestParityIssue3Repros$|^TestParityKnownDegradedStructuralStillDiverges$|^TestParityJavaScriptAutomaticSemicolonBeforeTrailingComment$|^TestParityJavaScriptAdjacentBlockCommentsDoNotConsumeFollowingToken$|^TestIncludedRangesGoRootParity$|^TestIncludedRangesGoArmGuardsRootSymbol$|^TestIncludedRangesKotlinRootParity$' 2>&1 | tee "$RUNNER_TEMP/parity-cgo-exhaustive-fresh.log"
-          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/parity-cgo-exhaustive-fresh.log" TestParityFreshParse TestParityHasNoErrors TestParitySymbolNames TestParityIssue3Repros TestParityKnownDegradedStructuralStillDiverges TestParityJavaScriptAutomaticSemicolonBeforeTrailingComment TestParityJavaScriptAdjacentBlockCommentsDoNotConsumeFollowingToken TestIncludedRangesGoRootParity TestIncludedRangesGoArmGuardsRootSymbol TestIncludedRangesKotlinRootParity
+            --run '^TestParityFreshParse$|^TestParityHasNoErrors$|^TestParitySymbolNames$|^TestParityNodeSymbols$|^TestParityIssue3Repros$|^TestParityKnownDegradedStructuralStillDiverges$|^TestParityJavaScriptAutomaticSemicolonBeforeTrailingComment$|^TestParityJavaScriptAdjacentBlockCommentsDoNotConsumeFollowingToken$|^TestIncludedRangesGoRootParity$|^TestIncludedRangesGoArmGuardsRootSymbol$|^TestIncludedRangesKotlinRootParity$' 2>&1 | tee "$RUNNER_TEMP/parity-cgo-exhaustive-fresh.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/parity-cgo-exhaustive-fresh.log" TestParityFreshParse TestParityHasNoErrors TestParitySymbolNames TestParityNodeSymbols TestParityIssue3Repros TestParityKnownDegradedStructuralStillDiverges TestParityJavaScriptAutomaticSemicolonBeforeTrailingComment TestParityJavaScriptAdjacentBlockCommentsDoNotConsumeFollowingToken TestIncludedRangesGoRootParity TestIncludedRangesGoArmGuardsRootSymbol TestIncludedRangesKotlinRootParity
 
       - name: CGo Structural Parity Exhaustive (Incremental + GLR)
         run: |
@@ -3092,8 +3049,8 @@ jobs:
             --goflags -p=1 \
             --test-parallel 1 \
             --timeout 30m \
-            --run '^TestParityHighlight$|^TestParityHighlightAllGrammars$|^TestParityYAMLCorpus$|^TestParityYAMLCorpusStructural$|^TestParityYAMLCorpusSummary$|^TestParityQueryExactTop50Generated$' 2>&1 | tee "$RUNNER_TEMP/parity-cgo-exhaustive-highlight-yaml.log"
-          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/parity-cgo-exhaustive-highlight-yaml.log" TestParityHighlight TestParityHighlightAllGrammars TestParityYAMLCorpus TestParityYAMLCorpusStructural TestParityYAMLCorpusSummary TestParityQueryExactTop50Generated
+            --run '^TestParityHighlight$|^TestParityHighlightAllGrammars$|^TestParityYAMLCorpus$|^TestParityYAMLCorpusStructural$|^TestParityYAMLCorpusSummary$|^TestParityQueryExactTop50Generated$|^TestParityQueryAPI$' 2>&1 | tee "$RUNNER_TEMP/parity-cgo-exhaustive-highlight-yaml.log"
+          python3 .github/scripts/require_test_passes.py --text "$RUNNER_TEMP/parity-cgo-exhaustive-highlight-yaml.log" TestParityHighlight TestParityHighlightAllGrammars TestParityYAMLCorpus TestParityYAMLCorpusStructural TestParityYAMLCorpusSummary TestParityQueryExactTop50Generated TestParityQueryAPI
 
   # Heavy tier, pull requests only (a PR labeled ci:full). It times the head
   # against the PR base, and a nightly or manual run has no PR base. It is

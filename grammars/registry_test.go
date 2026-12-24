@@ -6,48 +6,22 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/highlightquery"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func isRegisteredLanguage(name string) bool {
 	return lookupByName(name) != nil
 }
 
-// tableBuilderBlobs are the grammargen-owned blobs that grammargen builds with
-// internal/tablebuild (Grammar.TableBuilder). Their tables equal the
-// tree-sitter generator's, so a decoded Language is not marked
-// GeneratedByGrammargen: that flag selects the runtime's handling of tables
-// that the legacy generator wrote.
-var tableBuilderBlobs = map[string]bool{
-	"cobol":        true,
-	"disassembly":  true,
-	"dot":          true,
-	"earthfile":    true,
-	"fish":         true,
-	"fsharp":       true,
-	"gn":           true,
-	"go":           true,
-	"heex":         true,
-	"http":         true,
-	"hurl":         true,
-	"javascript":   true,
-	"jq":           true,
-	"jsonnet":      true,
-	"liquid":       true,
-	"nickel":       true,
-	"properties":   true,
-	"regex":        true,
-	"requirements": true,
-	"robot":        true,
-	"rst":          true,
-	"squirrel":     true,
-	"swift":        true,
-	"tsx":          true,
-	"typescript":   true,
-	"uxntal":       true,
-}
-
+// TestGrammargenBlobProvenance checks the blobs that grammargen builds. Their
+// tables equal the tree-sitter generator's, so a decoded Language must not be
+// marked GeneratedByGrammargen: that flag selects the runtime's handling of
+// tables that grammargen's former passes wrote.
 func TestGrammargenBlobProvenance(t *testing.T) {
-	for _, name := range []string{"cobol", "disassembly", "dot", "earthfile", "fish", "fsharp", "gn", "go", "heex", "http", "hurl", "javascript", "jq", "jsonnet", "liquid", "nickel", "properties", "regex", "requirements", "robot", "rst", "squirrel", "swift", "tsx", "typescript", "uxntal"} {
+	for name, ownership := range grammarOwnershipManifest {
+		if ownership.MaintenanceClass != GrammarMaintenanceOwn {
+			continue
+		}
 		t.Run(name, func(t *testing.T) {
 			if !copyleftLanguageAllowed(name) {
 				t.Skipf("%q excluded by gotreesitter_no_copyleft", name)
@@ -69,14 +43,8 @@ func TestGrammargenBlobProvenance(t *testing.T) {
 			if lang == nil {
 				t.Fatal("registry language loader returned nil")
 			}
-			if tableBuilderBlobs[name] {
-				if lang.GeneratedByGrammargen {
-					t.Fatal("decoded blob built by the tree-sitter table builder is marked GeneratedByGrammargen")
-				}
-				return
-			}
-			if !lang.GeneratedByGrammargen {
-				t.Fatal("decoded blob is not marked GeneratedByGrammargen")
+			if langtables.Fields(lang).GeneratedByGrammargen {
+				t.Fatal("decoded blob is marked GeneratedByGrammargen")
 			}
 		})
 	}

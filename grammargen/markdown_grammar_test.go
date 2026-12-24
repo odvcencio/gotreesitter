@@ -1,319 +1,238 @@
 package grammargen
 
 import (
-	"context"
+	"encoding/json"
 	"os"
-	"path/filepath"
-	"strings"
+	"reflect"
 	"testing"
-	"time"
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/tablebuild/ref"
 )
 
-// TestMarkdownGrammarGenerates verifies that MarkdownGrammar() compiles without
-// error and produces a language with the expected number of external symbols.
-func TestMarkdownGrammarGenerates(t *testing.T) {
-	g := MarkdownGrammar()
-	if g == nil {
-		t.Fatal("MarkdownGrammar() returned nil")
-	}
-	if g.Name != "markdown" {
-		t.Errorf("expected grammar name %q, got %q", "markdown", g.Name)
-	}
-	if len(g.Rules) == 0 {
-		t.Fatal("grammar has no rules")
-	}
-	if len(g.Externals) != 47 {
-		t.Errorf("expected 47 external tokens, got %d", len(g.Externals))
-	}
-	if g.RuleOrder[0] != "document" {
-		t.Errorf("expected first rule to be %q, got %q", "document", g.RuleOrder[0])
-	}
-	t.Logf("MarkdownGrammar: %d rules, %d externals, %d conflicts",
-		len(g.Rules), len(g.Externals), len(g.Conflicts))
-}
-
-// TestMarkdownGrammarCompilesAndAdaptsScanner verifies that GenerateLanguage
-// succeeds and that AdaptScannerForLanguage attaches the external scanner.
-func TestMarkdownGrammarCompilesAndAdaptsScanner(t *testing.T) {
-	g := MarkdownGrammar()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-
-	genLang, err := GenerateLanguageWithContext(ctx, g)
+// TestMarkdownGrammarEqualsPinnedGrammarJSON checks that MarkdownGrammar is
+// the grammar.json of the pinned tree-sitter-markdown commit, rule for rule
+// and in the same order. The tests of internal/tablebuild compare the tables
+// of that file with the parser.c of the same commit.
+func TestMarkdownGrammarEqualsPinnedGrammarJSON(t *testing.T) {
+	text, err := ExportGrammarJSON(MarkdownGrammar())
 	if err != nil {
-		t.Fatalf("GenerateLanguage failed: %v", err)
+		t.Fatal(err)
 	}
-	if genLang == nil {
-		t.Fatal("GenerateLanguage returned nil language")
+	pinned, err := os.ReadFile("../internal/tablebuild/testdata/markdown/grammar.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(genLang.ExternalSymbols) == 0 {
-		t.Fatal("generated language has no ExternalSymbols; externals likely not wired")
+	got, err := ref.GrammarRecords(text)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("generated language: ExternalSymbols=%d", len(genLang.ExternalSymbols))
-
-	ok := grammars.AdaptScannerForLanguage("markdown", genLang)
-	if !ok {
-		t.Fatal("AdaptScannerForLanguage(markdown) returned false")
+	want, err := ref.GrammarRecords(pinned)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if genLang.ExternalScanner == nil {
-		t.Fatal("ExternalScanner is nil after AdaptScannerForLanguage")
+	if d := ref.Compare(got, want); d != nil {
+		t.Fatalf("MarkdownGrammar differs from the pinned grammar.json:\n%s", d)
+	}
+	var gotDoc, wantDoc map[string]any
+	if err := json.Unmarshal(text, &gotDoc); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(pinned, &wantDoc); err != nil {
+		t.Fatal(err)
+	}
+	delete(wantDoc, "$schema")
+	if !reflect.DeepEqual(gotDoc, wantDoc) {
+		t.Fatal("the exported document differs from the pinned grammar.json")
 	}
 }
 
-// markdownSmokeInputs is a small set of CommonMark + GFM inputs used for
-// parse-equality checks between MarkdownGrammar() and MarkdownLanguage().
-var markdownSmokeInputs = []struct {
-	name  string
-	input string
-}{
-	{"heading_atx", "# Hello World\n"},
-	{"heading_setext", "Hello\n=====\n"},
-	{"paragraph", "This is a paragraph.\n"},
-	{"thematic_break", "---\n"},
-	{"blank_doc", "\n"},
-	{"fenced_code_go", "```go\npackage main\n```\n"},
-	{"blockquote", "> A quote\n"},
-	{"unordered_list", "- one\n- two\n- three\n"},
-	{"ordered_list", "1. first\n2. second\n"},
-	{"indented_code", "    code here\n"},
-	{"link", "See [example](https://example.com).\n"},
-	{"image", "![alt](image.png)\n"},
-	{"emphasis", "*em* and **strong**\n"},
-	{"task_list", "- [x] done\n- [ ] todo\n"},
-	{"heading_h2", "## Level 2\n"},
-	{"heading_h3_h6", "### Three\n#### Four\n##### Five\n###### Six\n"},
-}
-
-// generateMarkdownLang is a shared helper that compiles MarkdownGrammar() and
-// attaches the external scanner.
-func generateMarkdownLang(t *testing.T) *gotreesitter.Language {
+// markdownParser generates the language of g and attaches the scanner.
+func markdownParser(t *testing.T, g *Grammar) (*gotreesitter.Parser, *gotreesitter.Language) {
 	t.Helper()
-	g := MarkdownGrammar()
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
-	defer cancel()
-	genLang, err := GenerateLanguageWithContext(ctx, g)
-	if err != nil {
-		t.Fatalf("GenerateLanguage failed: %v", err)
+	lang := mustGenerate(t, g)
+	if !grammars.AdaptScannerForLanguage("markdown", lang) {
+		t.Fatal("the Markdown scanner does not fit the generated language")
 	}
-	if !grammars.AdaptScannerForLanguage("markdown", genLang) {
-		t.Fatal("AdaptScannerForLanguage(markdown) returned false")
-	}
-	return genLang
+	return gotreesitter.NewParser(lang), lang
 }
 
-// TestMarkdownGrammarParseEquality checks that MarkdownGrammar() + the
-// adapted scanner produces S-expression-identical output to the checked-in
-// MarkdownLanguage() blob for a set of representative inputs.
-//
-// This test logs divergences rather than failing hard when S-expressions
-// differ, because symbol-ID ordering may cause minor field-name differences.
-// The hard gate is: no unexpected ERROR nodes in the generated tree.
-func TestMarkdownGrammarParseEquality(t *testing.T) {
-	refLang := grammars.MarkdownLanguage()
-	if refLang == nil {
-		t.Fatal("reference MarkdownLanguage() not available")
+func markdownTree(t *testing.T, p *gotreesitter.Parser, lang *gotreesitter.Language, src string) string {
+	t.Helper()
+	tree, err := p.Parse([]byte(src))
+	if err != nil {
+		t.Fatalf("%q: %v", src, err)
 	}
+	defer tree.Release()
+	if end := tree.RootNode().EndByte(); int(end) != len(src) {
+		t.Errorf("%q: the tree ends at byte %d", src, end)
+	}
+	return tree.RootNode().SExpr(lang)
+}
 
-	genLang := generateMarkdownLang(t)
+// commonMarkCases has one text for each construct of CommonMark sections 3 to
+// 6 and for tables. MarkdownGrammar is the block grammar: it leaves the text
+// of a line in one (inline) node.
+var commonMarkCases = []struct{ name, src string }{
+	// §4.1 Thematic breaks
+	{"tb_star", "***\n"},
+	{"tb_dash", "---\n"},
+	{"tb_under", "___\n"},
+	{"tb_spaced", " - - -\n"},
+	{"tb_after_para", "a\n\n***\n"},
 
-	refParser := gotreesitter.NewParser(refLang)
-	genParser := gotreesitter.NewParser(genLang)
+	// §4.2 ATX headings
+	{"atx_h1", "# h\n"},
+	{"atx_h6", "###### h\n"},
+	{"atx_closed", "# h #\n"},
+	{"atx_trailing_hashes", "## h ##\n"},
+	{"atx_empty", "#\n"},
 
-	passed, diverged := 0, 0
-	for _, tc := range markdownSmokeInputs {
+	// §4.3 Setext headings
+	{"setext_h1", "H\n=\n"},
+	{"setext_h2", "H\n-\n"},
+	{"setext_multiline", "a\nb\n===\n"},
+
+	// §4.4 Indented code blocks
+	{"indent_code", "    code\n"},
+	{"indent_code_after_para", "para\n\n    code\n"},
+
+	// §4.5 Fenced code blocks
+	{"fence_basic", "```\nx\n```\n"},
+	{"fence_info", "```go\nx\n```\n"},
+	{"fence_tilde", "~~~\nx\n~~~\n"},
+	{"fence_blank_lines", "```\n\nx\n\n```\n"},
+	{"fence_no_close", "```\nx\n"},
+	{"fence_after_para", "p\n\n```\nx\n```\n"},
+	{"fence_after_heading", "# h\n\n```\nx\n```\n"},
+
+	// §4.6 HTML blocks (types 1-7)
+	{"html_pre", "<pre>x</pre>\n"},
+	{"html_comment", "<!-- c -->\n"},
+	{"html_pi", "<?php ?>\n"},
+	{"html_decl", "<!DOCTYPE html>\n"},
+	{"html_cdata", "<![CDATA[x]]>\n"},
+	{"html_div", "<div>x</div>\n"},
+	{"html_div_blank_para", "<div>x</div>\n\npara\n"},
+	{"html_aside_then_fence", "<aside>x</aside>\n\n```\nc\n```\n"},
+	{"html_type7_blank_para", "<custom>x</custom>\n\npara\n"},
+
+	// §4.7 Link reference definitions
+	{"lrd_basic", "[a]: /url\n"},
+	{"lrd_title", "[a]: /url \"t\"\n"},
+	{"lrd_two_consecutive", "[a]: /u1\n[b]: /u2\n"},
+	{"lrd_after_para", "p\n\n[a]: /url\n"},
+	{"lrd_title_next_line", "[a]: /url\n\"title\"\n"},
+	{"lrd_dest_next_line", "[a]:\n/url\n"},
+	{"lrd_then_setext_underline", "[a]: /url\n---\n"},
+
+	// §4.8/§4.9 Paragraphs & blank lines
+	{"para", "hello world\n"},
+	{"para_multiline", "line one\nline two\n"},
+	{"blank_lines", "a\n\n\n\nb\n"},
+
+	// §5.1 Block quotes
+	{"bq", "> q\n"},
+	{"bq_nested", "> > inner\n"},
+	{"bq_lazy", "> a\nb\n"},
+	{"bq_multi_para", "> a\n>\n> b\n"},
+	{"bq_then_list", "> q\n\n- a\n"},
+	{"bq_contains_fence", "> ```\n> x\n> ```\n"},
+
+	// §5.2/§5.3 List items & lists
+	{"ul_dash", "- a\n"},
+	{"ul_two_items", "- a\n- b\n"},
+	{"ul_star", "* a\n"},
+	{"ul_plus", "+ a\n"},
+	{"ol_dot", "1. a\n"},
+	{"ol_paren", "1) a\n"},
+	{"ul_loose", "- a\n\n- b\n"},
+	{"ul_nested", "- a\n  - b\n"},
+	{"ul_multi_para_item", "- a\n\n  b\n"},
+	{"list_mixed_types", "1. a\n- b\n"},
+	{"list_after_para", "p\n\n- a\n"},
+	{"heading_between_lists", "1. a\n\n## h\n\n2. b\n"},
+	{"para_after_list", "- a\n\nfoo\n"},
+	{"task_list", "- [ ] a\n- [x] b\n"},
+
+	// §6 Inlines (block-level wrapping parity)
+	{"emph", "*em* and _em_\n"},
+	{"strong", "**strong**\n"},
+	{"code_span", "`code`\n"},
+	{"code_span_with_pipe", "`a|b`\n"},
+	{"strikethrough", "~~x~~\n"},
+	{"link_inline", "[t](/u)\n"},
+	{"link_reference_use", "[t][r]\n\n[r]: /u\n"},
+	{"image", "![alt](/u)\n"},
+	{"autolink", "<http://example.com>\n"},
+	{"raw_html_inline", "a <span>b</span> c\n"},
+	{"hard_break_backslash", "a\\\nb\n"},
+	{"hard_break_spaces", "a  \nb\n"},
+	{"backslash_escape", "\\*not emph\\*\n"},
+	{"entities", "&amp; &#35; &#X22;\n"},
+
+	// GFM tables
+	{"table_basic", "| a | b |\n|---|---|\n| 1 | 2 |\n"},
+	{"table_alignment", "| L | C | R |\n|:--|:-:|--:|\n| 1 | 2 | 3 |\n"},
+	{"table_inline_cells", "| a | b |\n|---|---|\n| **x** | `y` |\n"},
+
+	// §3 Precedence / mixed document
+	{"mixed_document", "# T\n\np\n\n- a\n- b\n\n> q\n\n```\nc\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"},
+}
+
+// TestMarkdownGrammarCommonMarkParity checks that MarkdownGrammar gives the
+// trees of the shipped Markdown language.
+func TestMarkdownGrammarCommonMarkParity(t *testing.T) {
+	p, lang := markdownParser(t, MarkdownGrammar())
+	shippedLang := grammars.MarkdownLanguage()
+	shipped := gotreesitter.NewParser(shippedLang)
+	for _, tc := range commonMarkCases {
 		t.Run(tc.name, func(t *testing.T) {
-			src := []byte(tc.input)
-
-			refTree, err := refParser.Parse(src)
-			if err != nil {
-				t.Fatalf("reference parse failed: %v", err)
-			}
-			genTree, err := genParser.Parse(src)
-			if err != nil {
-				t.Fatalf("generated parse failed: %v", err)
-			}
-
-			refSexp := refTree.RootNode().SExpr(refLang)
-			genSexp := genTree.RootNode().SExpr(genLang)
-
-			if genSexp == refSexp {
-				passed++
-				return
-			}
-			diverged++
-			t.Logf("S-expression mismatch for %q:", tc.name)
-			t.Logf("  ref: %.400s", refSexp)
-			t.Logf("  gen: %.400s", genSexp)
-			// Hard gate: no ERROR nodes in generated where reference has none.
-			if strings.Contains(genSexp, "ERROR") && !strings.Contains(refSexp, "ERROR") {
-				t.Errorf("generated tree has ERROR nodes not present in reference for %q", tc.name)
-			}
-		})
-	}
-	t.Logf("parse equality summary: %d/%d passed, %d diverged",
-		passed, passed+diverged, diverged)
-}
-
-// TestMarkdownGrammarConformanceInputs parses the mdpp conformance inputs
-// (when available on disk) and verifies that neither the generated nor the
-// reference parser produces ERROR nodes.
-func TestMarkdownGrammarConformanceInputs(t *testing.T) {
-	mdppRoot := mdppCheckoutRoot()
-	if mdppRoot == "" {
-		t.Skip("mdpp checkout not available (set GTS_MDPP_ROOT to a local mdpp checkout)")
-	}
-	conformanceRoot := filepath.Join(mdppRoot, "examples", "conformance")
-	entries, err := os.ReadDir(conformanceRoot)
-	if err != nil {
-		t.Skipf("conformance directory not available (set GTS_MDPP_ROOT to a local mdpp checkout): %v", err)
-	}
-
-	refLang := grammars.MarkdownLanguage()
-	if refLang == nil {
-		t.Fatal("reference MarkdownLanguage() not available")
-	}
-
-	genLang := generateMarkdownLang(t)
-
-	refParser := gotreesitter.NewParser(refLang)
-	genParser := gotreesitter.NewParser(genLang)
-
-	// The conformance suite includes Markdown++ extension inputs that are not
-	// part of the base CommonMark grammar. Skip them; they are tested by mdpp's
-	// own ExtendGrammar tests. The reference MarkdownLanguage() blob is the
-	// mdpp blob, so it handles these, but our base grammar is spec-faithful.
-	mdppOnlyInputs := map[string]bool{
-		"011-admonition-note":    true,
-		"012-admonition-caution": true,
-		"013-container-warning":  true,
-		"014-container-details":  true,
-		"015-container-nesting":  true,
-		"026-definition-list":    true,
-		"028-embed-youtube":      true,
-		"029-embed-generic":      true,
-		"030-diagram-mermaid":    true,
-	}
-
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		if mdppOnlyInputs[entry.Name()] {
-			continue // base grammar does not handle mdpp extensions
-		}
-		inputPath := filepath.Join(conformanceRoot, entry.Name(), "input.md")
-		src, err := os.ReadFile(inputPath)
-		if err != nil {
-			continue // skip dirs without input.md
-		}
-		t.Run(entry.Name(), func(t *testing.T) {
-			refTree, err := refParser.Parse(src)
-			if err != nil {
-				t.Fatalf("reference parse failed: %v", err)
-			}
-			genTree, err := genParser.Parse(src)
-			if err != nil {
-				t.Fatalf("generated parse failed: %v", err)
-			}
-
-			refSexp := refTree.RootNode().SExpr(refLang)
-			genSexp := genTree.RootNode().SExpr(genLang)
-
-			// Hard gate: unexpected ERROR nodes.
-			if strings.Contains(genSexp, "ERROR") && !strings.Contains(refSexp, "ERROR") {
-				t.Errorf("generated tree has unexpected ERROR nodes:\n  gen: %.400s\n  ref: %.400s",
-					genSexp, refSexp)
-			}
-			// Soft log: note divergences for future tightening.
-			if genSexp != refSexp {
-				t.Logf("S-expression divergence (non-ERROR):\n  ref: %.200s\n  gen: %.200s",
-					refSexp, genSexp)
+			got, want := markdownTree(t, p, lang, tc.src), markdownTree(t, shipped, shippedLang, tc.src)
+			if got != want {
+				t.Errorf("%q:\n got %s\nwant %s", tc.src, got, want)
 			}
 		})
 	}
 }
 
-// TestMarkdownFencedCodeBlockContentParity locks in the fix from commit
-// 2c642068 "fix(grammargen): isolate markdown fenced code block newlines".
-//
-// Before the fix, ``` ```go\npackage main\n``` ``` parsed `package main`
-// as a `paragraph` because LALR state merging caused `_close_block` to
-// fire prematurely inside `code_fence_content`. The fix introduces a
-// distinct `_fenced_code_block_newline` rule (same pattern as the earlier
-// `_indented_chunk_newline` / `_html_block_newline` isolations) so the
-// fenced-context newline doesn't share LR state with newline contexts
-// where `_close_block` is in the FOLLOW set.
-//
-// Hard gates this test enforces:
-//   - Generated parser's S-expression equals the bundled MarkdownLanguage().
-//   - The fenced body is a `code_fence_content` node (NOT a `paragraph`).
-//   - No `ERROR` nodes anywhere in the generated tree.
-//   - No `_close_block` token marker leaks into the fence body (no
-//     extraneous close-of-block before the closing ```).
-//
-// If this test starts failing, suspect a regression of commit 2c642068
-// or a change to MarkdownGrammar() that re-merges the fenced-code newline
-// with the global `_newline` rule.
-func TestMarkdownFencedCodeBlockContentParity(t *testing.T) {
-	const input = "```go\npackage main\n```\n"
+// TestMarkdownGrammarExtension adds a $$ ... $$ block, written the way the
+// upstream grammar writes its fenced code block. Lines that look like
+// Markdown blocks must stay text inside it, and ordinary Markdown must keep
+// its trees.
+func TestMarkdownGrammarExtension(t *testing.T) {
+	g := ExtendGrammar("markdown", MarkdownGrammar(), func(g *Grammar) {
+		g.Define("block_math", Seq(
+			Alias(Str("$$"), "block_math_delimiter", true),
+			Sym("_newline"),
+			Choice(Alias(Repeat1(Choice(Sym("_line"), Sym("_newline"))), "math_content", true), Blank()),
+			Alias(Str("$$"), "block_math_delimiter", true),
+			Choice(Sym("_newline"), Sym("_eof"))))
+		blocks := g.Rules["_block_not_section"]
+		blocks.Children = append(blocks.Children, Sym("block_math"))
+	})
+	p, lang := markdownParser(t, g)
 
-	refLang := grammars.MarkdownLanguage()
-	if refLang == nil {
-		t.Fatal("reference MarkdownLanguage() not available")
-	}
-	genLang := generateMarkdownLang(t)
-
-	refParser := gotreesitter.NewParser(refLang)
-	genParser := gotreesitter.NewParser(genLang)
-
-	src := []byte(input)
-	refTree, err := refParser.Parse(src)
-	if err != nil {
-		t.Fatalf("reference parse failed: %v", err)
-	}
-	genTree, err := genParser.Parse(src)
-	if err != nil {
-		t.Fatalf("generated parse failed: %v", err)
+	const math = "(block_math (block_math_delimiter) (math_content) (block_math_delimiter))"
+	for src, want := range map[string]string{
+		"$$\nx\n$$\n":         "(document (section " + math + "))",
+		"$$\nx\n\ny\n$$\n":    "(document (section " + math + "))",
+		"$$\n- x\n$$\n":       "(document (section " + math + "))",
+		"$$\n> x\n$$\n":       "(document (section " + math + "))",
+		"$$\n---\n$$\n":       "(document (section " + math + "))",
+		"p\n\n$$\n1. x\n$$\n": "(document (section (paragraph (inline)) " + math + "))",
+	} {
+		if got := markdownTree(t, p, lang, src); got != want {
+			t.Errorf("%q:\n got %s\nwant %s", src, got, want)
+		}
 	}
 
-	refSexp := refTree.RootNode().SExpr(refLang)
-	genSexp := genTree.RootNode().SExpr(genLang)
-
-	// Hard gate 1: byte-identical S-expression CST.
-	if genSexp != refSexp {
-		t.Errorf("fenced code block CST diverges from bundled parser:\n  ref: %s\n  gen: %s",
-			refSexp, genSexp)
+	shippedLang := grammars.MarkdownLanguage()
+	shipped := gotreesitter.NewParser(shippedLang)
+	for _, tc := range commonMarkCases {
+		if got, want := markdownTree(t, p, lang, tc.src), markdownTree(t, shipped, shippedLang, tc.src); got != want {
+			t.Errorf("%s changed under the extension:\n got %s\nwant %s", tc.name, got, want)
+		}
 	}
-
-	// Hard gate 2: the body must be code_fence_content, not paragraph.
-	// (This is the load-bearing assertion — before the fix, it was paragraph.)
-	if !strings.Contains(genSexp, "code_fence_content") {
-		t.Errorf("generated CST missing code_fence_content node; got: %s", genSexp)
-	}
-	if strings.Contains(genSexp, "paragraph") {
-		t.Errorf("generated CST contains paragraph node — fenced body misparsed as paragraph; got: %s",
-			genSexp)
-	}
-
-	// Hard gate 3: no ERROR nodes.
-	if strings.Contains(genSexp, "ERROR") {
-		t.Errorf("generated CST contains ERROR node(s); got: %s", genSexp)
-	}
-	if strings.Contains(refSexp, "ERROR") {
-		t.Errorf("reference CST contains ERROR node(s); got: %s", refSexp)
-	}
-
-	// Hard gate 4: _close_block must not appear inside the fence body.
-	// _close_block is a hidden external marker; if it materialized as a
-	// visible node inside the tree, that's the premature-close symptom.
-	if strings.Contains(genSexp, "_close_block") || strings.Contains(genSexp, "close_block") {
-		t.Errorf("generated CST contains a close_block marker — _close_block fired prematurely inside fence body; got: %s",
-			genSexp)
-	}
-
-	t.Logf("fenced code block parity OK; CST: %s", genSexp)
 }
