@@ -107,7 +107,7 @@ try {
     const binary = platform === 'win32' ? 'gotreesitter.exe' : 'gotreesitter';
     mkdirSync(directory);
     execFileSync('go', [
-      'build', mode, '-trimpath', '-ldflags=-s -w', '-tags=gotreesitter_no_copyleft',
+      'build', mode, '-trimpath', `-ldflags=-s -w -X main.version=v${version}`, '-tags=gotreesitter_no_copyleft',
       '-o', join(directory, binary), target,
     ], {
       cwd: build,

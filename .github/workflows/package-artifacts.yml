@@ -20,6 +20,11 @@ on:
         description: Release tag (e.g. v1.0.0 or v1.0.0-rc.3)
         required: true
         type: string
+      ref:
+        description: Try the packages before the release - build this branch or commit instead of the tag; nothing is attached to a release
+        required: false
+        default: ''
+        type: string
       upload_release:
         description: Attach built archives and checksums to the GitHub release
         required: false
@@ -41,11 +46,18 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ inputs.ref || env.TAG }}
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version-file: go.mod
+          # The programs contain Go's standard library, so they need a Go
+          # version that still gets security fixes, not the oldest one that
+          # go.mod allows. Go 1.26 gets them until Go 1.28 is out, and its
+          # programs run on macOS 12 (Go 1.27: macOS 13). A newer one also
+          # changes the macOS tags in python/pack_wheels.py and the systems
+          # that docs/distribution.md names.
+          go-version: '1.26.x'
+          check-latest: true
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -74,7 +86,7 @@ jobs:
             ${{ runner.temp }}/wasm-npm-dist
 
       - name: Attach CLI archives and manifests to GitHub Release
-        if: github.event_name == 'release' || inputs.upload_release == true
+        if: github.event_name == 'release' || (inputs.upload_release == true && !inputs.ref)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
