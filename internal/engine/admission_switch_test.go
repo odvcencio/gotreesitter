@@ -242,8 +242,8 @@ func TestCcoreRouteServesFreshAndOwnsNothing(t *testing.T) {
 	}
 	cp := next.Copy()
 	defer cp.Release()
-	if cp.RootNode().Child(0).ParseState() != next.RootNode().Child(0).ParseState() {
-		t.Fatal("a copy of a core tree lost the meaning of ParseState")
+	if cp.RootNode().Child(0).NextParseState() != next.RootNode().Child(0).NextParseState() {
+		t.Fatal("a copy of a core tree lost the meaning of NextParseState")
 	}
 }
 
@@ -2690,7 +2690,7 @@ func (o *ccoreOracle) scalars(p *ccoreOraclePath, v, e *gts.Node) {
 	o.eq(p, "HasErrorOrMissing", v.HasErrorOrMissing(), e.HasErrorOrMissing())
 	o.eq(p, "HasChanges", v.HasChanges(), e.HasChanges())
 	o.eq(p, "ParseState", v.ParseState(), e.ParseState())
-	o.eq(p, "PreGotoState", v.PreGotoState(), e.PreGotoState())
+	o.eq(p, "NextParseState", v.NextParseState(), e.NextParseState())
 	o.eq(p, "StartByte", v.StartByte(), e.StartByte())
 	o.eq(p, "EndByte", v.EndByte(), e.EndByte())
 	o.eq(p, "StartPoint", v.StartPoint(), e.StartPoint())

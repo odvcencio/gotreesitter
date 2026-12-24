@@ -366,7 +366,7 @@ func (o *Outliner) collectOutlineCandidates(root *Node, source []byte, report *O
 		return nil, false
 	}
 	if o.hasMatchLimit {
-		cursor.SetMatchLimit(o.matchLimit)
+		cursor.SetMaxMatches(o.matchLimit)
 	}
 	if o.hasWorkBudget {
 		cursor.SetMatchWorkBudget(o.workBudget)

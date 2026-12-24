@@ -2929,7 +2929,7 @@ func TestQueryCursorPointRangeUsesLockedCEmptyNodeBoundaries(t *testing.T) {
 	}
 }
 
-func TestQueryCursorSetMatchLimit(t *testing.T) {
+func TestQueryCursorSetMaxMatches(t *testing.T) {
 	lang := queryTestLanguage()
 	tree := buildSimpleTree(lang)
 
@@ -2939,7 +2939,7 @@ func TestQueryCursorSetMatchLimit(t *testing.T) {
 	}
 
 	cursor := q.Exec(tree.RootNode(), tree.Language(), tree.Source())
-	cursor.SetMatchLimit(1)
+	cursor.SetMaxMatches(1)
 
 	if _, ok := cursor.NextMatch(); !ok {
 		t.Fatal("expected first match")
@@ -5153,7 +5153,7 @@ func TestQueryDefaultWorkBudgetAndLimitProbePreservesExhaustion(t *testing.T) {
 		t.Fatal("default Exec work budget did not trigger DidExceedMatchLimit on combinatorial query")
 	}
 
-	// 2. When SetMatchLimit(n) hits work-budget exhaustion during the +1 probe
+	// 2. When SetMaxMatches(n) hits work-budget exhaustion during the +1 probe
 	// (nextMatchRaw returns ok=false while setting didExceedMatchLim=true),
 	// DidExceedMatchLimit must remain true rather than being cleared to false.
 	var secondBlockKids []arNode
@@ -5172,7 +5172,7 @@ func TestQueryDefaultWorkBudgetAndLimitProbePreservesExhaustion(t *testing.T) {
 		t.Fatalf("NewQuery probe: %v", err)
 	}
 	probeCur := qProbe.Exec(probeTree.RootNode(), lang, probeTree.Source())
-	probeCur.SetMatchLimit(1)
+	probeCur.SetMaxMatches(1)
 	probeCur.SetMatchWorkBudget(80)
 	gotCount := 0
 	for {

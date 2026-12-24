@@ -662,3 +662,8 @@
 - WithDeclarationRules: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
 - WithSignatureRules: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
 - QueryCapture.TextOverride: removed	#2144	call capture.Text(source); it returns the text that #strip! or #offset! left
+- (*Language).PublicSymbol: removed	#2209	call node.Symbol(); it returns the public symbol now, as in C
+- (*Language).PublicSymbolForNamedness: removed	#2209	call node.Symbol(), or SymbolForName(name, named) for a name
+- (*Language).QuerySymbolByName: removed	#2209	call SymbolForName(name, true)
+- (*Node).PreGotoState: removed	#2209	call ParseState, which returns the state before the node now; NextParseState returns the one after it
+- (*QueryCursor).SetMatchLimit: removed	#2209	renamed to SetMaxMatches; the function of the old name in C limits the matches in progress

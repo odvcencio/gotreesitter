@@ -86,7 +86,7 @@ For the binary grammar blob contract, see [grammar-format-v1.md](grammar-format-
     hold it.
   - `NextMatch` after `NextCapture` skips the matches that
     `NextCapture` started; this differs from C.
-  - With `SetMatchLimit`, each match counts once, on its first capture
+  - With `SetMaxMatches`, each match counts once, on its first capture
     that passes the predicates, even when that capture is disabled or
     removed by a directive. The stream ends at the first capture of the
     match after the limit, so later captures of matches already counted
@@ -352,6 +352,42 @@ p.SetParseWorkLimits(gotreesitter.ParseWorkLimits{
     NodeLimit:      1_000_000,
 })
 ```
+
+### Symbols, parse states and the match limit (after `v1.0.0-rc.5`)
+
+Functions with the name of a C function now give the answers of that function. Two of them
+keep their name and return something else, `Node.Symbol` and `Node.ParseState`:
+
+| Before | Now |
+| --- | --- |
+| `node.ParseState()`, the state after the node | `node.NextParseState()` |
+| `node.PreGotoState()`, the state before the node | `node.ParseState()` |
+| 0 if the tree holds no state for the node | 65535, as in C. State 0 is a state of the grammar. |
+| `node.Symbol()`, to tell rules apart that make the same type of node | `node.GrammarSymbol()`, which leaves aliases out too |
+| `lang.PublicSymbol(node.Symbol())`, `lang.PublicSymbolForNamedness(node.Symbol(), node.IsNamed())` | `node.Symbol()` |
+| `lang.QuerySymbolByName(name)` | `lang.SymbolForName(name, true)` |
+| `cursor.SetMatchLimit(n)` | `cursor.SetMaxMatches(n)` |
+
+**`Node.Symbol`** is the same for all named nodes of one type. Many grammars have several
+symbols for a type, and a node had any of them, so a comparison like this one missed nodes.
+In tree-sitter's own `parser.c` it found none of the 606 calls:
+
+```go
+call, _ := lang.SymbolForName("call_expression", true)
+if node.Symbol() == call {
+```
+
+**`Language.SymbolByName`** looks for a named node type first, then for a token, and only
+then for a hidden rule. `lang.SymbolByName("lambda")` for Python used to return the keyword
+and now returns the expression. The symbol for the end of the file is 0 in every grammar;
+do not look it up by its name, `end`, because some languages have a keyword `end`.
+
+**`QueryCursor.SetMaxMatches`** has a new name because C's
+`ts_query_cursor_set_match_limit` does something else: it limits the matches in progress and
+drops the earliest one when there are more. With a limit of 3, the query `(number) @n` finds
+all ten numbers of a JSON list in C, and it found three here. If you port a program that
+calls the function of C, drop the call: a `QueryCursor` has no such limit, and
+`SetMatchWorkBudget` bounds its work.
 
 ### Simplifying a custom `ExternalScanner`
 

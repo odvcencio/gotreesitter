@@ -234,16 +234,16 @@ type Language struct {
 	blobInfo               LanguageBlobInfo
 	lexerEndStates         []bool
 
-	symbolNameMap            map[string]Symbol
-	symbolNameNamedMap       map[symbolNameNamedKey]Symbol
+	symbolNameMap            map[string]Symbol             // the first symbol of a name
+	nodeSymbolMap            map[symbolNameNamedKey]Symbol // the first one that nodes can have
 	tokenSymbolNameMap       map[string][]Symbol
 	publicSymbolMap          []Symbol
+	symbolNameNamedMap       map[symbolNameNamedKey]Symbol
 	publicNamedSymbolMap     []Symbol
 	publicAnonymousSymbolMap []Symbol
 	fieldNameMap             map[string]FieldID
 
-	supertypeBits       []uint32
-	queryNamedSymbolMap map[string]Symbol
+	supertypeBits []uint32
 
 	symbolMapOnce sync.Once
 	fieldMapOnce  sync.Once
@@ -525,6 +525,7 @@ func (l *Language) Size() int64 {
 	size += languageBoolTable2DSize(l.externalLexStates())
 	l.cacheMu.RLock()
 	size += languageSymbolMapSize(l.symbolNameMap)
+	size += languageSymbolNamedMapSize(l.nodeSymbolMap)
 	size += languageSymbolNamedMapSize(l.symbolNameNamedMap)
 	size += languageTokenSymbolMapSize(l.tokenSymbolNameMap)
 	size += languageSliceSize(l.publicSymbolMap)
@@ -640,24 +641,35 @@ func languageFieldMapSize(m map[string]FieldID) int64 {
 	return size
 }
 
-// SymbolByName returns the symbol ID for a given name, or (0, false) if not found.
-// The "_" wildcard returns (0, true) as a special case.
-// Builds an internal map on first call for O(1) subsequent lookups.
-func (l *Language) SymbolByName(name string) (Symbol, bool) {
-	if name == "_" {
-		return 0, true
+// SymbolForName returns the symbol of the nodes with a type: Node.Symbol of such a node is
+// equal to it. named says whether it is a named node type, such as identifier, or a token,
+// such as "if". The named type ERROR is the symbol of the nodes for syntax errors. If no node
+// can have the type, SymbolForName returns 0 and false.
+//
+// It gives the answers of C's ts_language_symbol_for_name (C/language.c:278).
+func (l *Language) SymbolForName(name string, named bool) (Symbol, bool) {
+	if l == nil {
+		return 0, false
+	}
+	if named && name == "ERROR" {
+		return errorSymbol, true
 	}
 	l.buildSymbolMaps()
-	sym, ok := l.symbolNameMap[name]
+	sym, ok := l.nodeSymbolMap[symbolNameNamedKey{name: name, named: named}]
 	return sym, ok
 }
 
-func (l *Language) symbolByNameAndNamed(name string, named bool) (Symbol, bool) {
-	if name == "_" {
-		return 0, true
+// SymbolByName returns the symbol with a name: SymbolForName(name, true) if there is a named
+// node type of that name, else SymbolForName(name, false). It finds hidden symbols too, such
+// as rules that start with an underscore, but only if no node type has the name.
+func (l *Language) SymbolByName(name string) (Symbol, bool) {
+	sym, ok := l.SymbolForName(name, true)
+	if !ok {
+		sym, ok = l.SymbolForName(name, false)
 	}
-	l.buildSymbolMaps()
-	sym, ok := l.symbolNameNamedMap[symbolNameNamedKey{name: name, named: named}]
+	if !ok && l != nil {
+		sym, ok = l.symbolNameMap[name]
+	}
 	return sym, ok
 }
 
@@ -668,12 +680,9 @@ func (l *Language) TokenSymbolsByName(name string) []Symbol {
 	return l.tokenSymbolNameMap[name]
 }
 
-// PublicSymbol maps an internal symbol to its canonical public form.
-// Multiple internal symbols may share the same visible name (e.g.
-// HTML's _start_tag_name and _end_tag_name both display as "tag_name").
-// PublicSymbol returns the first symbol with that name, matching what
-// SymbolByName returns. This ensures query patterns compiled with
-// SymbolByName match nodes regardless of which alias produced them.
+// PublicSymbol is C's ts_language_public_symbol (C/language.c:228). Several symbols of a
+// grammar can stand for one node type: in HTML the names of start and end tags are both a
+// tag_name. All of them have the same public symbol, the one that SymbolForName returns.
 func (l *Language) PublicSymbol(sym Symbol) Symbol {
 	if l == nil {
 		return sym
@@ -716,7 +725,7 @@ func (l *Language) buildSymbolMaps() {
 		l.buildSupertypeBits()
 		l.symbolNameMap = make(map[string]Symbol, len(l.symbolNames()))
 		l.symbolNameNamedMap = make(map[symbolNameNamedKey]Symbol, len(l.symbolNames()))
-		l.queryNamedSymbolMap = make(map[string]Symbol, len(l.symbolNames()))
+		l.nodeSymbolMap = make(map[symbolNameNamedKey]Symbol, len(l.symbolNames()))
 		l.tokenSymbolNameMap = make(map[string][]Symbol)
 		l.publicSymbolMap = make([]Symbol, len(l.symbolNames()))
 		l.publicNamedSymbolMap = make([]Symbol, len(l.symbolNames()))
@@ -729,8 +738,15 @@ func (l *Language) buildSymbolMaps() {
 
 		for i, sn := range l.symbolNames() {
 			sym := Symbol(i)
+			l.publicSymbolMap[i] = sym
+			if l.isNodeSymbol(sym) {
+				key := symbolNameNamedKey{name: sn, named: l.symbolMetadata()[i].Named}
+				if _, exists := l.nodeSymbolMap[key]; !exists {
+					l.nodeSymbolMap[key] = sym
+				}
+				l.publicSymbolMap[i] = l.nodeSymbolMap[key]
+			}
 			if sn == "" {
-				l.publicSymbolMap[i] = sym
 				l.publicNamedSymbolMap[i] = sym
 				l.publicAnonymousSymbolMap[i] = sym
 				continue
@@ -747,27 +763,17 @@ func (l *Language) buildSymbolMaps() {
 			if _, exists := l.symbolNameNamedMap[key]; !exists {
 				l.symbolNameNamedMap[key] = sym
 			}
-			if l.isNamedNode(sym) {
-				if _, exists := l.queryNamedSymbolMap[sn]; !exists {
-					l.queryNamedSymbolMap[sn] = sym
-				}
-			}
 			if i < tokenCount {
 				l.tokenSymbolNameMap[sn] = append(l.tokenSymbolNameMap[sn], sym)
 			}
 		}
 		for i, sn := range l.symbolNames() {
-			sym := Symbol(i)
 			if sn == "" {
-				l.publicSymbolMap[i] = sym
-				l.publicNamedSymbolMap[i] = sym
-				l.publicAnonymousSymbolMap[i] = sym
 				continue
 			}
-			l.publicSymbolMap[i] = l.symbolNameMap[sn]
-			if l.isNamedNode(sym) {
+			if l.isNodeSymbol(Symbol(i)) && l.symbolMetadata()[i].Named {
 				// Not the first symbol of the name: that can be a hidden rule.
-				l.publicNamedSymbolMap[i] = l.queryNamedSymbolMap[sn]
+				l.publicNamedSymbolMap[i] = l.publicSymbolMap[i]
 			} else if namedSym, exists := l.symbolNameNamedMap[symbolNameNamedKey{name: sn, named: true}]; exists {
 				l.publicNamedSymbolMap[i] = namedSym
 			} else {
@@ -782,15 +788,15 @@ func (l *Language) buildSymbolMaps() {
 	})
 }
 
-// isNamedNode reports whether a query can name sym: it is named, and visible or a
-// supertype. A hidden rule can have the name of such a symbol. Every grammar calls
-// symbol 0 "end", and Prolog has a node of that name too.
-func (l *Language) isNamedNode(sym Symbol) bool {
+// isNodeSymbol reports whether nodes can have sym as their type, or a query can name it: it is
+// visible or a supertype. A hidden rule can have the name of such a symbol. Every grammar
+// calls symbol 0 "end", and Prolog has a node of that name too.
+func (l *Language) isNodeSymbol(sym Symbol) bool {
 	if int(sym) >= len(l.symbolMetadata()) {
 		return false
 	}
 	meta := l.symbolMetadata()[sym]
-	return meta.Named && (meta.Visible || meta.Supertype)
+	return meta.Visible || meta.Supertype
 }
 
 // supertypeBit returns the bit that stands for sym in a node's supertype
@@ -807,27 +813,8 @@ func (l *Language) supertypeBit(sym Symbol) uint32 {
 	return l.supertypeBits[sym]
 }
 
-// QuerySymbolByName resolves a node type the way a query pattern does. It
-// follows ts_language_symbol_for_name for a named lookup: the first symbol,
-// in symbol order, that is visible or a supertype, is named, and has that
-// name. Hidden non-supertype rules and anonymous tokens are not query node
-// types. The result is the canonical public symbol for that name.
-func (l *Language) QuerySymbolByName(name string) (Symbol, bool) {
-	return l.querySymbolByName(name)
-}
-
 func (l *Language) querySymbolByName(name string) (Symbol, bool) {
-	if l == nil {
-		return 0, false
-	}
-	// C/language.c:284 resolves the exact built-in name "ERROR" to
-	// ts_builtin_sym_error for a named lookup, ahead of ordinary symbols.
-	if name == "ERROR" {
-		return errorSymbol, true
-	}
-	l.buildSymbolMaps()
-	sym, ok := l.queryNamedSymbolMap[name]
-	return sym, ok
+	return l.SymbolForName(name, true)
 }
 
 // symbolIsSupertype reports whether sym is a supertype in the sense the C

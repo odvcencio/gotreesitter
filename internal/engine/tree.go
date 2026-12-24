@@ -599,23 +599,24 @@ type treeEditOverlay struct {
 
 // syntheticNode backs hand-built test nodes created outside the core parser.
 type syntheticNode struct {
-	parent       *Node
-	children     []*Node
-	fieldIDs     []FieldID
-	cursorFields []FieldID
-	fieldLookup  map[FieldID]*Node
-	queryStops   []uint32
-	startPoint   Point
-	endPoint     Point
-	startByte    uint32
-	endByte      uint32
-	parseState   StateID
-	preGotoState StateID
-	supertype    uint32
-	symbol       Symbol
-	productionID uint16
-	flags        nodeFlags
-	childIndex   int32
+	parent         *Node
+	children       []*Node
+	fieldIDs       []FieldID
+	cursorFields   []FieldID
+	fieldLookup    map[FieldID]*Node
+	queryStops     []uint32
+	startPoint     Point
+	endPoint       Point
+	startByte      uint32
+	endByte        uint32
+	parseState     StateID
+	nextParseState StateID
+	lang           *Language
+	supertype      uint32
+	symbol         Symbol
+	productionID   uint16
+	flags          nodeFlags
+	childIndex     int32
 }
 
 // treeOwner owns the backing store, occurrence interning cache, lifecycle state,
@@ -1284,7 +1285,7 @@ func (o *treeOwner) overlayChildrenForStack(stack []cursorFrame) ([]*overlayNode
 }
 
 func newSyntheticOwner(s *syntheticNode) *treeOwner {
-	return &treeOwner{synthetic: s}
+	return &treeOwner{synthetic: s, lang: s.lang}
 }
 
 func (n *Node) supertypeMask() uint32 {
@@ -1522,8 +1523,20 @@ func (rt ParseRuntime) Summary() string {
 	return s
 }
 
-// Symbol returns the node's grammar symbol. Returns 0 for a nil node.
+// Symbol returns the symbol of the node's type, as C's ts_node_symbol does (C/node.c:457).
+// Nodes with the same Type and the same IsNamed have the same symbol, also if several rules of
+// the grammar make them, and Language.SymbolForName finds it. Returns 0 for a nil node.
 func (n *Node) Symbol() Symbol {
+	sym := n.typeSymbol()
+	if sym == 0 || n.owner.lang == nil {
+		return sym
+	}
+	return n.owner.lang.PublicSymbol(sym)
+}
+
+// typeSymbol returns the symbol that gives the node its type, before the mapping to the public
+// symbol of that type: an alias, or else the grammar symbol.
+func (n *Node) typeSymbol() Symbol {
 	if n == nil || n.owner == nil {
 		return 0
 	}
@@ -1537,44 +1550,57 @@ func (n *Node) Symbol() Symbol {
 	return Symbol(o.rd.Symbol(*n.core()))
 }
 
-// ParseState returns the parser state associated with this node. Returns 0
-// for a nil node.
-func (n *Node) ParseState() StateID {
+// GrammarSymbol returns the symbol of the grammar rule or token that made the node, without
+// the alias that can give the node another type. It is C's ts_node_grammar_symbol
+// (C/node.c:473). Returns 0 for a nil node.
+func (n *Node) GrammarSymbol() Symbol {
 	if n == nil || n.owner == nil {
 		return 0
 	}
 	if s := n.owner.synthetic; s != nil {
-		return s.parseState
-	}
-	o := n.owner
-	if !o.isLiveCore() || n.core().H == 0 || o.tables == nil {
-		return 0
-	}
-	st := o.rd.ParseState(*n.core())
-	if StateID(st) == ccoreStateNone {
-		return 0
-	}
-	return StateID(o.tables.NextState(st, o.rd.GrammarSymbol(*n.core())))
-}
-
-// PreGotoState returns the parse state recorded for this node. Returns 0 for
-// a nil node or a fragile node without a state.
-func (n *Node) PreGotoState() StateID {
-	if n == nil || n.owner == nil {
-		return 0
-	}
-	if s := n.owner.synthetic; s != nil {
-		return s.preGotoState
+		return s.symbol
 	}
 	o := n.owner
 	if !o.isLiveCore() || n.core().H == 0 {
 		return 0
 	}
-	st := o.rd.ParseState(*n.core())
-	if StateID(st) == ccoreStateNone {
-		return 0
+	return Symbol(o.rd.GrammarSymbol(*n.core()))
+}
+
+// ParseState returns the state of the parser before it read the node, as C's
+// ts_node_parse_state does (C/node.c:533). A LookaheadIterator lists the symbols that the
+// grammar allows there. The state is 65535 if the tree does not hold it, for example because
+// the parser followed several interpretations at that place, and for a nil node.
+func (n *Node) ParseState() StateID {
+	if n == nil || n.owner == nil {
+		return ccoreStateNone
 	}
-	return StateID(st)
+	if s := n.owner.synthetic; s != nil {
+		return s.parseState
+	}
+	o := n.owner
+	if !o.isLiveCore() || n.core().H == 0 {
+		return ccoreStateNone
+	}
+	return StateID(o.rd.ParseState(*n.core()))
+}
+
+// NextParseState returns the state of the parser after it read the node, as C's
+// ts_node_next_parse_state does (C/node.c:537). A LookaheadIterator lists the symbols that
+// can follow the node. The state is 65535 if ParseState is.
+func (n *Node) NextParseState() StateID {
+	if n == nil || n.owner == nil {
+		return ccoreStateNone
+	}
+	if s := n.owner.synthetic; s != nil {
+		return s.nextParseState
+	}
+	st := n.ParseState()
+	o := n.owner
+	if st == ccoreStateNone || o.tables == nil {
+		return ccoreStateNone
+	}
+	return StateID(o.tables.NextState(uint16(st), o.rd.GrammarSymbol(*n.core())))
 }
 
 // IsNamed reports whether this is a named node. Returns false for a nil node.
@@ -1624,7 +1650,7 @@ func (n *Node) IsMissing() bool {
 
 // IsError reports whether this node is an explicit error node.
 func (n *Node) IsError() bool {
-	return n != nil && n.Symbol() == errorSymbol
+	return n.typeSymbol() == errorSymbol
 }
 
 // HasError reports whether this node or any descendant contains a parse error.
@@ -2206,7 +2232,7 @@ func (n *Node) Type(lang *Language) string {
 	if n == nil || lang == nil {
 		return ""
 	}
-	return symbolTypeName(n.Symbol(), lang)
+	return symbolTypeName(n.typeSymbol(), lang)
 }
 
 func pointLessThan(a, b Point) bool {
@@ -4046,7 +4072,7 @@ func diffNodes(oldNode, newNode *Node, ranges *[]Range) {
 			addChangedRange(oldNode, newNode, ranges)
 			continue
 		}
-		if oldNode.Symbol() != newNode.Symbol() {
+		if oldNode.typeSymbol() != newNode.typeSymbol() {
 			addChangedRange(oldNode, newNode, ranges)
 			continue
 		}
@@ -4108,7 +4134,7 @@ func diffChildLists(oldNode, newNode *Node, ranges *[]Range) {
 }
 
 func nodesShallowlyEqual(a, b *Node) bool {
-	return a.Symbol() == b.Symbol() &&
+	return a.typeSymbol() == b.typeSymbol() &&
 		a.StartByte() == b.StartByte() && a.EndByte() == b.EndByte() &&
 		a.ChildCount() == b.ChildCount()
 }

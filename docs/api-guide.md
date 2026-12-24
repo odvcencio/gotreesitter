@@ -144,6 +144,22 @@ on the depth of the tree and not on the number of siblings.
 return the node that C's functions of the same name return. For an empty range
 that can be a larger node than `NodeAtByte` gives.
 
+### Node types as numbers
+
+`node.Type(lang)` returns the type of a node as text. You can also look up the number of a
+type once and compare numbers:
+
+```go
+lambda, ok := lang.SymbolForName("lambda", true)
+// ...
+if node.Symbol() == lambda {
+```
+
+The second argument says whether you mean a named node type or a token: in Python, `lambda`
+is an expression and also the keyword at its start. All nodes of such a type have the same
+number. `SymbolForName` returns false for a name that no node can have. Several rules of a
+grammar can make nodes of one type; `node.GrammarSymbol()` is the number of the rule.
+
 ## Code-understanding helpers (moved to canopy)
 
 The compiled syntax-fact and code-understanding extractors (`FactProgram`,
@@ -223,7 +239,7 @@ across all matches (by start byte, then pattern index — matching C's
 `ts_query_cursor_next_capture`). It checks predicates on the captures a match
 holds when each capture is emitted, skips captures outside the cursor's byte or
 point range, and allocates nothing per capture for patterns without directives.
-Under `SetMatchLimit`, `NextCapture` counts each match on its first passing
+Under `SetMaxMatches`, `NextCapture` counts each match on its first passing
 capture and stops at the first capture of the match past the limit, so
 `NextCapture` and `NextMatch` can return different sets. If you need captures
 grouped by match (the pre-`#2098` order), call `NextMatch()` and iterate

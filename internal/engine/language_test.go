@@ -733,7 +733,7 @@ func TestLanguageSizeConcurrentFirstLookup(t *testing.T) {
 			}
 		})
 		run(func() {
-			if _, ok := lang.QuerySymbolByName("s20"); ok {
+			if _, ok := lang.SymbolForName("s20", true); ok {
 				symOK.set()
 			}
 		})

@@ -3013,15 +3013,18 @@ func snapshotNodeToSynthetic(root *Node) *Node {
 	makeOne := func(src *Node) *Node {
 		rng := src.Range()
 		s := &syntheticNode{
-			symbol:       src.Symbol(),
-			startByte:    rng.StartByte,
-			endByte:      rng.EndByte,
-			startPoint:   rng.StartPoint,
-			endPoint:     rng.EndPoint,
-			parseState:   src.ParseState(),
-			preGotoState: src.PreGotoState(),
-			supertype:    src.supertypeMask(),
-			childIndex:   -1,
+			symbol:         src.typeSymbol(),
+			startByte:      rng.StartByte,
+			endByte:        rng.EndByte,
+			startPoint:     rng.StartPoint,
+			endPoint:       rng.EndPoint,
+			parseState:     src.ParseState(),
+			nextParseState: src.NextParseState(),
+			supertype:      src.supertypeMask(),
+			childIndex:     -1,
+		}
+		if srcOwner != nil {
+			s.lang = srcOwner.lang
 		}
 		if src.IsNamed() {
 			s.flags |= nodeFlagNamed
@@ -4959,7 +4962,7 @@ func (tc *rootNodeTreeCursor) symbol(n *Node) uint16 {
 	if n.IsError() {
 		return uint16(errorSymbol)
 	}
-	sym := n.Symbol()
+	sym := n.typeSymbol()
 	if int(sym) < len(tc.lang.symbolMetadata()) && tc.lang.symbolMetadata()[sym].Named != n.IsNamed() {
 		if pub := tc.lang.PublicSymbolForNamedness(sym, n.IsNamed()); int(pub) < len(tc.lang.symbolMetadata()) && tc.lang.symbolMetadata()[pub].Named == n.IsNamed() {
 			return uint16(pub)

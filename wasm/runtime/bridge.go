@@ -258,7 +258,7 @@ func executeQueryJSON(q *gotreesitter.Query, tree *gotreesitter.Tree, lang *gotr
 		return []jsonQueryMatch{}, false
 	}
 	cursor := q.Exec(root, lang, tree.Source())
-	cursor.SetMatchLimit(limit)
+	cursor.SetMaxMatches(limit)
 
 	capacity := int(limit)
 	if capacity == 0 || capacity > maxQueryMatches {

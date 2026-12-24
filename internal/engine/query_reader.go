@@ -70,7 +70,7 @@ type queryValueCapture[N comparable] struct {
 type publicQueryReader struct{}
 
 func (publicQueryReader) IsNil(node *Node) bool                  { return node == nil }
-func (publicQueryReader) Symbol(node *Node) Symbol               { return node.Symbol() }
+func (publicQueryReader) Symbol(node *Node) Symbol               { return node.typeSymbol() }
 func (publicQueryReader) IsNamed(node *Node) bool                { return node.IsNamed() }
 func (publicQueryReader) SupertypeMask(node *Node) uint32        { return node.supertypeMask() }
 func (publicQueryReader) IsMissing(node *Node) bool              { return node.IsMissing() }

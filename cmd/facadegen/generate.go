@@ -98,15 +98,17 @@ var engineInternalExports = map[string]bool{
 // engineInternalMethods are methods on exported engine types that are strictly
 // for internal/engine <-> root bridging and must NOT be emitted on root types.
 var engineInternalMethods = map[string]bool{
-	"Language.BindHost":                true,
-	"Language.HostPtr":                 true,
-	"Language.StandaloneFields":        true,
-	"Parser.HostLogger":                true,
-	"Parser.ParseWithConfig":           true,
-	"Parser.ParseWithStrictConfig":     true,
-	"Parser.SetHostLogger":             true,
-	"ParserPool.ParseWithConfig":       true,
-	"ParserPool.ParseWithStrictConfig": true,
+	"Language.BindHost":                 true,
+	"Language.HostPtr":                  true,
+	"Language.PublicSymbol":             true,
+	"Language.PublicSymbolForNamedness": true,
+	"Language.StandaloneFields":         true,
+	"Parser.HostLogger":                 true,
+	"Parser.ParseWithConfig":            true,
+	"Parser.ParseWithStrictConfig":      true,
+	"Parser.SetHostLogger":              true,
+	"ParserPool.ParseWithConfig":        true,
+	"ParserPool.ParseWithStrictConfig":  true,
 }
 
 // symbolFile assigns every public symbol discovered from internal/engine to
