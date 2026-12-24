@@ -70,7 +70,7 @@ func TestInjectedLayersAreKept(t *testing.T) {
 	childLang := buildArithmeticLanguage()
 	var factory func([]byte) TokenSource
 	RegisterHighlighterInjection(parentLang.langName(), HighlighterInjectionSpec{
-		Query: `(content) @injection.content (#set! injection.language "child") (#set! injection.include-children)`,
+		Query: `((content) @injection.content (#set! injection.language "child") (#set! injection.include-children))`,
 		ResolveLanguage: func(string) (*Language, string, func([]byte) TokenSource, bool) {
 			return childLang, `(NUMBER) @number`, factory, true
 		},
@@ -83,7 +83,7 @@ func TestInjectedLayersAreKept(t *testing.T) {
 		return h
 	}
 	kept := func(h *Highlighter, text string) *injectedLayer {
-		return h.injectedLayers[injectedLayerKey{childLang, injectedHighlightCacheKey(childLang, "child"), `(NUMBER) @number`, text, ""}]
+		return h.injectedLayers[injectedLayerKey{childLang, injectedHighlightCacheKey(childLang, "child"), `(NUMBER) @number`, text, "", "kept_layers_container", 1}]
 	}
 
 	h := newHighlighter()
@@ -144,6 +144,57 @@ func TestInjectedLayersAreKept(t *testing.T) {
 	}
 	if got := formatHighlightRanges(h.Highlight([]byte("[1]"))); got != "0-1:doc 1-2:number 2-3:doc" || called != 1 || len(h.injectedLayers) != 0 {
 		t.Errorf("same highlighter switched to custom token source: highlights %s, called=%d, kept=%d, want called=1 kept=0", got, called, len(h.injectedLayers))
+	}
+}
+
+// TestInnerLayersAreKept checks that a document inside of an injected one stays kept while that
+// one does not change, so that an edit next to it does not parse it again.
+func TestInnerLayersAreKept(t *testing.T) {
+	outer, sum, number := buildContainerLanguage(), buildArithmeticLanguage(), buildArithmeticLanguage()
+	for lang, name := range map[*Language]string{outer: "inner_layers_outer", sum: "inner_layers_sum", number: "inner_layers_number"} {
+		lang.StandaloneFields().LanguageName = name
+	}
+	var factory func([]byte) TokenSource
+	register := func(parent *Language, query string, child *Language) {
+		RegisterHighlighterInjection(parent.langName(), HighlighterInjectionSpec{
+			Query: query,
+			ResolveLanguage: func(string) (*Language, string, func([]byte) TokenSource, bool) {
+				if child == number {
+					return child, `(NUMBER) @number`, factory, true
+				}
+				return child, `(NUMBER) @number`, nil, true
+			},
+		})
+	}
+	register(outer, `((content) @injection.content (#set! injection.language "sum") (#set! injection.include-children))`, sum)
+	register(sum, `((NUMBER) @injection.content (#set! injection.language "number"))`, number)
+
+	h, err := NewHighlighter(outer, `(document) @doc`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := func(text string) *injectedLayer {
+		return h.injectedLayers[injectedLayerKey{number, "inner_layers_number", `(NUMBER) @number`, text, "", "inner_layers_sum", 2}]
+	}
+	h.Highlight([]byte("[1+2]"))
+	one := kept("1")
+	if one == nil || kept("2") == nil {
+		t.Fatal("the first call did not keep the numbers")
+	}
+	h.Highlight([]byte("[1+2]"))
+	h.Highlight([]byte("[1+3]"))
+	if kept("1") != one {
+		t.Error("the number 1, which did not change, was parsed again")
+	}
+	if kept("3") == nil || kept("2") != nil || len(h.injectedLayers) != 3 {
+		t.Errorf("the highlighter keeps %d documents, want the sum and its two numbers", len(h.injectedLayers))
+	}
+
+	// What a token source of the caller finds can change, and so can all that is around it.
+	factory = func([]byte) TokenSource { return &oneNumberSource{} }
+	h.Highlight([]byte("[3+4]"))
+	if len(h.injectedLayers) != 0 {
+		t.Errorf("numbers with a token source of the caller: %d documents kept, want none", len(h.injectedLayers))
 	}
 }
 

@@ -183,9 +183,8 @@ func CompilePattern(lang *gotreesitter.Language, pattern string) (*CompiledPatte
 	sexpr += " @" + grepTargetRootCapture
 
 	// Append #eq? predicates for literal text matches.
-	predicates := tc.predicateString()
-	if predicates != "" {
-		sexpr = sexpr + "\n" + predicates
+	if predicates := tc.predicateString(); predicates != "" {
+		sexpr = "(" + sexpr + "\n" + predicates + ")"
 	}
 
 	// Compile the S-expression into a tree-sitter Query.

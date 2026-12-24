@@ -75,7 +75,7 @@ func (r *tagsResolver) resolve(name string, blobData []byte) (string, error) {
 		return "", fmt.Errorf("load %s blob for tags inference: %w", name, err)
 	}
 	hasSymbol := func(symbol string) bool {
-		_, ok := lang.QuerySymbolByName(symbol)
+		_, ok := lang.SymbolForName(symbol, true)
 		return ok
 	}
 	lines := make([]string, 0, 32)

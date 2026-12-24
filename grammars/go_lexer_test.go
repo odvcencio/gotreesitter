@@ -3,6 +3,7 @@
 package grammars
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -30,6 +31,36 @@ func TestNewGoTokenSourceOrEOFFallsBack(t *testing.T) {
 	tok := ts.Next()
 	if tok.Symbol != 0 {
 		t.Fatalf("fallback token symbol = %d, want EOF (0)", tok.Symbol)
+	}
+}
+
+// In the Go files of v0.21.0 to v0.58.0, except v0.35.0, the content of a string is a token
+// without a name, and an alias gives it one in the tree. The token source has to find it there
+// too. Without it these files parse no line breaks: their scanner for semicolons is gone.
+func TestGoTokenSourceReadsOldGrammarFile(t *testing.T) {
+	file, err := os.ReadFile("testdata/old_format/go_v0.58.0.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lang, err := gotreesitter.LoadLanguage(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := []byte("package p\n\nvar a, b, c = `raw\n\\text`, \"one\\ttwo\", 'x'\n\nfunc f() int { return 1 + 2 }\n")
+	ts, err := NewGoTokenSource(src, lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := gotreesitter.NewParser(lang).ParseWithTokenSource(src, ts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := gotreesitter.NewParser(GoLanguage()).Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tree.RootNode().SExpr(lang), want.RootNode().SExpr(GoLanguage()); got != want {
+		t.Errorf("with the old file:\n%s\nwith the present one:\n%s", got, want)
 	}
 }
 

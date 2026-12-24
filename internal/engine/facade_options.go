@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -82,55 +81,19 @@ func NewParserPoolWithConfig(lang *Language, cfg *ParserPoolConfig) *ParserPool 
 
 // NewQueryWithConfig compiles a query using a pre-populated QueryCompileOptions.
 func NewQueryWithConfig(source string, lang *Language, cfg *QueryCompileOptions) (*Query, error) {
-	p := &queryParser{
-		input: source,
-		lang:  lang,
-		q: &Query{
-			captures: []string{},
-			source:   source,
-			lang:     lang,
-		},
+	if cfg == nil {
+		return NewQuery(source, lang)
 	}
-	if err := p.parse(); err != nil {
-		return nil, err
-	}
-	if cfg != nil && cfg.strictPatternValidation {
-		if issues := ValidateQueryPatterns(lang, p.q); len(issues) > 0 {
-			return nil, fmt.Errorf("%s", issues[0].String())
-		}
-	}
-	return p.q, nil
+	return compileQuery(source, lang, *cfg)
 }
 
 // NewHighlighterWithApply constructs a Highlighter and runs apply before
 // loading registered injection queries.
 func NewHighlighterWithApply(lang *Language, highlightQuery string, apply func(*Highlighter)) (*Highlighter, error) {
-	q, err := NewQuery(highlightQuery, lang)
-	if err != nil {
-		return nil, err
+	if apply == nil {
+		return NewHighlighter(lang, highlightQuery)
 	}
-	disableNonHighlightCaptures(q)
-
-	h := &Highlighter{
-		parser: NewParser(lang),
-		query:  q,
-		lang:   lang,
-	}
-	if apply != nil {
-		apply(h)
-	}
-	if lang != nil {
-		if spec, ok := lookupHighlighterInjection(lang.langName()); ok {
-			injQ, injErr := NewQuery(spec.Query, lang)
-			if injErr != nil {
-				return nil, fmt.Errorf("highlighter injection query for %q: %w", lang.langName(), injErr)
-			}
-			h.injectionQuery = injQ
-			h.injectionResolver = spec.ResolveLanguage
-			h.childQueries = make(map[childQueryKey]*Query)
-		}
-	}
-	return h, nil
+	return NewHighlighter(lang, highlightQuery, apply)
 }
 
 // NewTaggerWithApply constructs a Tagger and runs apply on the new instance.

@@ -23,37 +23,8 @@ type IncrementalReuseTokenSource interface {
 	SupportsIncrementalReuse() bool
 }
 
-// Lexer tokenizes source text using a table-driven DFA.
-type Lexer struct {
-	raw engine.Lexer
-}
-
-var (
-	_ [0]struct{}                       = [unsafe.Offsetof(Lexer{}.raw)]struct{}{}
-	_ [unsafe.Sizeof(Lexer{})]struct{}  = [unsafe.Sizeof(engine.Lexer{})]struct{}{}
-	_ [unsafe.Alignof(Lexer{})]struct{} = [unsafe.Alignof(engine.Lexer{})]struct{}{}
-)
-
-// Next lexes the next token starting from the given lex state index.
-// It automatically skips tokens from states where Skip=true (whitespace).
-// Returns a zero-Symbol token with StartByte==EndByte at EOF.
-func (l *Lexer) Next(startState uint32) Token {
-	r0 := (*engine.Lexer)(unsafe.Pointer(l)).Next(startState)
-	return valueCast[engine.Token, Token](r0)
-}
-
-// NextWithErrorRuns behaves like Next, except that bytes for which no
-// accepting DFA state exists are not silently dropped: the whole unlexable
-// run is consumed and returned as an errorSymbol token. This mirrors C
-// ts_parser__lex, which surfaces skipped characters as an error subtree —
-// the run starts after any whitespace the DFA legitimately skipped and ends
-// at the first position where a token can be lexed (or EOF).
-func (l *Lexer) NextWithErrorRuns(startState uint32) Token {
-	r0 := (*engine.Lexer)(unsafe.Pointer(l)).NextWithErrorRuns(startState)
-	return valueCast[engine.Token, Token](r0)
-}
-
-// Point is a row/column position in source text.
+// Point is a position in the source text. Row and Column count from 0. Column counts bytes, or
+// UTF-16 code units where the function or the type says so.
 type Point struct {
 	Row    uint32
 	Column uint32
@@ -73,7 +44,7 @@ type PointSkippableTokenSource interface {
 	SkipToByteWithPoint(offset uint32, pt Point) Token
 }
 
-// Range is a span of source text.
+// Range is a span of source text. EndByte is the byte after the span, and EndPoint is its position.
 type Range struct {
 	StartByte  uint32
 	EndByte    uint32
@@ -90,21 +61,25 @@ var (
 	_ [unsafe.Offsetof(Range{}.EndPoint)]struct{}   = [unsafe.Offsetof(engine.Range{}.EndPoint)]struct{}{}
 )
 
-// Token is a lexed token with position info.
+// Token is a token that a TokenSource gives to the parser.
 type Token struct {
-	Text                    string
-	StartByte               uint32
-	EndByte                 uint32
-	StartPoint              Point
-	EndPoint                Point
-	lexerLookaheadEndByte   uint32
-	missingStackRef         uint32
-	lexerSkippedPrefixStart uint32
-	Symbol                  Symbol
-	Missing                 bool
-	NoLookahead             bool
-	ExternalScannerToken    bool
-	lexFlags                uint8
+	// Text is for the TokenSource itself. The parser does not read it.
+	Text      string
+	StartByte uint32
+	// EndByte is the byte after the token.
+	EndByte    uint32
+	StartPoint Point
+	EndPoint   Point
+	// Symbol is the token of the Language. 0 is the end of the text.
+	Symbol Symbol
+	// Missing marks a token that the text does not have and that the TokenSource adds. The tree gets a
+	// MISSING node for it.
+	Missing bool
+	// NoLookahead marks a synthetic EOF used to force EOF-table reductions
+	// without consuming input, matching tree-sitter's lex_state = -1.
+	NoLookahead bool
+	// ExternalScannerToken marks tokens produced by an external scanner.
+	ExternalScannerToken bool
 }
 
 var (
@@ -123,6 +98,8 @@ var (
 
 // TokenSource provides tokens to the parser.
 type TokenSource interface {
+	// Next returns the next token. It should skip whitespace and comments
+	// as appropriate for the language. Returns a zero-Symbol token at EOF.
 	Next() Token
 }
 
@@ -133,13 +110,6 @@ type TokenSourceFactory func(source []byte) (TokenSource, error)
 // build a fresh equivalent token source for another source buffer.
 type TokenSourceRebuilder interface {
 	RebuildTokenSource(source []byte, lang *Language) (TokenSource, error)
-}
-
-// NewLexer creates a new Lexer that will tokenize source using the given
-// DFA state table.
-func NewLexer(states []LexState, source []byte) *Lexer {
-	r0 := engine.NewLexer(sliceCast[LexState, engine.LexState](states), source)
-	return (*Lexer)(unsafe.Pointer(r0))
 }
 
 func init() {

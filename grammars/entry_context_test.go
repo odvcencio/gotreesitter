@@ -9,6 +9,8 @@ import (
 	"time"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestLangEntryParseContextPreCancelled(t *testing.T) {
@@ -163,18 +165,18 @@ func (entryEOF) Next() gts.Token { return gts.Token{} }
 func TestLangEntryParseStrictEarlyEOF(t *testing.T) {
 	// A minimal grammar keeps language-specific recovery from replacing the
 	// deliberately truncated token stream with a fresh parse.
-	lang := &gts.Language{
-		Name: "entry_eof_test", SymbolCount: 3, TokenCount: 2, StateCount: 4, InitialState: 1,
+	lang := langtables.New(&engine.LanguageFields{
+		LanguageName: "entry_eof_test", SymbolCount: 3, TokenCount: 2, StateCount: 4, InitialState: 1,
 		SymbolNames:    []string{"end", "x", "root"},
-		SymbolMetadata: []gts.SymbolMetadata{{Name: "end"}, {Name: "x", Visible: true}, {Name: "root", Visible: true, Named: true}},
-		ParseActions: []gts.ParseActionEntry{
+		SymbolMetadata: []engine.SymbolMetadata{{SymbolName: "end"}, {SymbolName: "x", Visible: true}, {SymbolName: "root", Visible: true, Named: true}},
+		ParseActions: []engine.ParseActionEntry{
 			{},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
-			{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
 		},
 		ParseTable: [][]uint16{{0, 0, 0}, {0, 1, 3}, {2, 0, 0}, {3, 0, 0}},
-	}
+	})
 	entry := LangEntry{Language: func() *gts.Language { return lang },
 		TokenSourceFactory: func([]byte, *gts.Language) gts.TokenSource { return entryEOF{} }}
 	for _, strict := range []bool{false, true} {

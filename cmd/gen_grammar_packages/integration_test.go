@@ -492,27 +492,17 @@ func assertNoUnrelatedRuntimeSupport(t *testing.T, name string, symbols []byte) 
 const packageProbe = `package main
 import (
 "crypto/sha256"
-"encoding/json"
 "fmt"
 "os"
-"reflect"
 "github.com/odvcencio/gotreesitter"
 %s
 )
 func main() {
 _ = os.Args
 lang := %s
-fields := make(map[string]any)
-value := reflect.ValueOf(lang).Elem()
-for i:=0; i<value.NumField(); i++ {
-field := value.Type().Field(i)
-if !field.IsExported() { continue }
-if field.Name == "ExternalScanner" { fields[field.Name] = fmt.Sprintf("%%T", lang.ExternalScanner); continue }
-fields[field.Name] = value.Field(i).Interface()
-}
-data, err := json.Marshal(fields)
+data, err := gotreesitter.EncodeLanguageBlob(lang) // every table of the language
 if err != nil { panic(err) }
-fmt.Printf("language=%%x\n", sha256.Sum256(data))
+fmt.Printf("language=%%x scanner=%%T\n", sha256.Sum256(data), lang.ExternalScanner)
 src := []byte("x\n")
 parser := gotreesitter.NewParser(lang)
 tree, err := parser.Parse(src)

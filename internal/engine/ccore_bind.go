@@ -58,9 +58,6 @@ type ccoreLanguageTables struct {
 	owner             *Language
 	base              *ccore.Tables
 	nodes             *ccore.NodeTables
-	queryLang         *query.Language
-	superByBit        [32]uint16
-	hasSupers         bool
 	scanner           ExternalScanner
 	scannerType       reflect.Type
 	scannerKey        []byte
@@ -136,14 +133,6 @@ func ccoreNodeTablesForBinding(lang *Language, st *ccoreLanguageTables) *ccore.N
 	return ccoreNodeTablesForLocked(lang, st)
 }
 
-// The ASCII table markers of internal/ccore must equal the root's.
-var (
-	_ [lexAsciiNoMatch - ccore.LexAsciiNoMatch]struct{}
-	_ [ccore.LexAsciiNoMatch - lexAsciiNoMatch]struct{}
-	_ [lexAsciiSkipBit - ccore.LexAsciiSkipBit]struct{}
-	_ [ccore.LexAsciiSkipBit - lexAsciiSkipBit]struct{}
-)
-
 // ccoreLexStates returns lex states for the core. They share the transition
 // lists with the language, except the lists that are not folded yet.
 func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
@@ -167,6 +156,11 @@ const (
 	ccoreSmallTokenDenseThreshold   = 8
 	ccoreCompactSmallTokenThreshold = 12
 	ccoreCompactSmallTokenMinTokens = 512
+
+	// maxDenseCells bounds the dense rows of one language to 64 MiB. Of the 964 grammar files
+	// in the releases up to v1.0.0-rc.4 that load, none needs more than 3,069,248 cells. A
+	// state beyond the limit keeps its sparse row: the same answers, but slower.
+	maxDenseCells = 1 << 25
 )
 
 func ccoreDenseLimit(lang *Language) int {
@@ -239,7 +233,9 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 
 	const denseChunkElems = 16384 // 32 KiB chunks avoid 2x doubling copies and tail RSS bloat
 	var denseChunk []uint16
+	cellsLeft := maxDenseCells
 	allocDenseRow := func(rowLen int) []uint16 {
+		cellsLeft -= rowLen
 		if len(denseChunk)+rowLen > cap(denseChunk) {
 			alloc := denseChunkElems
 			if rowLen > alloc {
@@ -348,8 +344,7 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 				}
 				countPos = end
 			}
-			if used > threshold {
-				rowLen := maxSym + 1
+			if rowLen := maxSym + 1; used > threshold && rowLen <= cellsLeft {
 				row := allocDenseRow(rowLen)
 				smallTokenLookup[smallIdx] = row
 				statePairs = statePairs[:0]
@@ -434,7 +429,7 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 					}
 					pos = end
 				}
-				if used > threshold {
+				if used > threshold && symbolLimit <= cellsLeft {
 					row := allocDenseRow(symbolLimit)
 					copy(row, scratch)
 					smallTokenLookup[smallIdx] = row
@@ -484,7 +479,7 @@ func buildCcoreTables(lang *Language) *ccore.Tables {
 		MaxReservedWordSetSize: lang.maxReservedWordSetSize(),
 		ExternalLexStates:      lang.externalLexStates(),
 	}
-	t.LexStates = ccoreLexStates(lang.lexStates(), lang.lexerEndStates)
+	t.LexStates = ccoreLexStates(lang.lexStates(), lang.lexerEndStates())
 	for _, imm := range lang.immediateTokens() {
 		if imm {
 			t.ImmediateTokens = append([]bool(nil), lang.immediateTokens()...)
@@ -494,12 +489,11 @@ func buildCcoreTables(lang *Language) *ccore.Tables {
 	if len(lang.keywordLexStates()) != 0 {
 		t.KeywordLexStates = ccoreLexStates(lang.keywordLexStates(), nil)
 	}
-	if n := lang.lenLargeStateGotos(); n > 0 {
-		t.LargeStateGotos = make(map[uint64]uint32, n)
-		lang.iterLargeStateGotos(func(k uint64, v StateID) bool {
+	if gotos := lang.largeStateGotos(); len(gotos) > 0 {
+		t.LargeStateGotos = make(map[uint64]uint32, len(gotos))
+		for k, v := range gotos {
 			t.LargeStateGotos[k] = uint32(v)
-			return true
-		})
+		}
 	}
 	total := 0
 	for i := range lang.parseActions() {
@@ -843,9 +837,9 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 	}
 	w.s("metadata")
 	w.u(uint64(len(l.symbolMetadata())))
-	for _, m := range l.symbolMetadata() {
+	for i, m := range l.symbolMetadata() {
 		w.s(m.SymbolName)
-		w.u(bit(m.Visible, 0) | bit(m.Named, 1) | bit(m.Supertype, 2) | bit(m.GeneratedRepeatAux, 3))
+		w.u(bit(m.Visible, 0) | bit(m.Named, 1) | bit(m.Supertype, 2) | bit(isRepetitionSymbol(l.symbolMetadata(), l.symbolNames(), l.tokenCount(), i), 3))
 	}
 	w.s("dense")
 	w.u(uint64(len(l.parseTable())))
@@ -869,17 +863,15 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 		}
 	}
 	w.s("gotos")
-	keys := make([]uint64, 0, l.lenLargeStateGotos())
-	l.iterLargeStateGotos(func(k uint64, _ StateID) bool {
+	keys := make([]uint64, 0, len(l.largeStateGotos()))
+	for k := range l.largeStateGotos() {
 		keys = append(keys, k)
-		return true
-	})
+	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
 	w.u(uint64(len(keys)))
 	for _, k := range keys {
 		w.u(k)
-		v, _ := l.lookupLargeStateGotoKey(k)
-		w.u(uint64(v))
+		w.u(uint64(l.largeStateGotos()[k]))
 	}
 	w.s("lexmodes")
 	w.u(uint64(len(l.lexModes())))
@@ -1066,36 +1058,9 @@ const (
 // panic and reset the parser afterwards.
 var ccoreTestParserHook atomic.Pointer[func(cp *ccore.Parser, before bool)]
 
-// ccoreUnset reports whether the core currently has no certificates.
-func ccoreUnset() bool {
-	return !certified.EverActive() || (len(certified.Blobs) == 0 && certified.Current() == nil)
-}
-
 // ccoreRouteEnabled reports whether p can serve parses through internal/ccore.
 func (p *Parser) ccoreRouteEnabled() bool {
 	return p != nil && p.language != nil
-}
-
-// ccoreBlobCertified reports whether the language's blob is in the generated
-// certificate list. The list does not change after start, so the answer is kept
-// on the language and a later call is one atomic load.
-func (l *Language) ccoreBlobCertified() bool {
-	switch atomic.LoadUint32(&l.ccoreCertState) {
-	case 1:
-		return false
-	case 2:
-		return true
-	}
-	state := uint32(1)
-	if len(certified.Blobs) != 0 {
-		if sha, ok := l.GrammarBlobSHA256(); ok {
-			if _, ok := certified.Blobs[sha]; ok {
-				state = 2
-			}
-		}
-	}
-	atomic.StoreUint32(&l.ccoreCertState, state)
-	return state == 2
 }
 
 // ccoreSource says what produces the tokens of a request: the lexer the core
@@ -1207,11 +1172,10 @@ func nowNanos() int64 { return time.Now().UnixNano() }
 // ccoreAdmission is the answer of ccoreAdmitProvider: the language state, the blob hash
 // and the modes the blob is certified for.
 type ccoreAdmission struct {
-	shortcut certified.ShortcutPolicy
-	st       *ccoreLanguageTables
-	sha      [32]byte
-	modes    uint8
-	binding  *ccoreBinding // the identity of the binding this request qualified with
+	st      *ccoreLanguageTables
+	sha     [32]byte
+	modes   uint8
+	binding *ccoreBinding // the identity of the binding this request qualified with
 	// providers are the scan providers the blob's certificates grant, by identity;
 	// provider is the one this request asks the core to use ("" for the core's own walk).
 	providers []string
@@ -1348,7 +1312,6 @@ func (p *Parser) ccoreAdmitQuietForErr(forStream bool) (ccoreAdmission, int, boo
 		default:
 			have = cert.Modes
 			a.providers = cert.Providers
-			a.shortcut = cert.Shortcut
 		}
 	}
 	if tcert != nil {
@@ -1367,7 +1330,6 @@ func (p *Parser) ccoreAdmitQuietForErr(forStream bool) (ccoreAdmission, int, boo
 		// incremental reuse invariant (D8), Incr and ErrReuse stay off so
 		// incremental edits fall back safely to core:fresh (incr_not_certified).
 		have = ccoreModeFresh | ccoreModeRecover | ccoreModeScan | ccoreModeRanges
-		a.shortcut = certified.ShortcutOrdinary
 	}
 	if have == 0 {
 		switch {
@@ -1393,12 +1355,6 @@ func (p *Parser) ccoreAdmitQuietForErr(forStream bool) (ccoreAdmission, int, boo
 	a.modes = have
 	a.binding = st.token
 	return a, 0, true, nil
-}
-
-// ccoreAdmitProvider is ccoreAdmitQuiet that counts the decline reason.
-func (p *Parser) ccoreAdmitProvider(id string) (ccoreAdmission, bool) {
-	a, ok, _ := p.ccoreAdmitProviderForErr(id, false)
-	return a, ok
 }
 
 func (p *Parser) ccoreAdmitProviderForErr(id string, forStream bool) (ccoreAdmission, bool, error) {
@@ -1436,16 +1392,6 @@ func (p *Parser) ccoreTableProviderQualifiedErr() (bool, error) {
 		return false, nil
 	}
 	return a.grants(ccoreTableProvider), nil
-}
-
-// ccoreProviderQualified reports whether the core would serve a request that
-// carries the scan provider id.
-func (p *Parser) ccoreProviderQualified(id string) bool {
-	if !p.ccoreRouteEnabled() {
-		return false
-	}
-	a, _, ok := p.ccoreAdmitQuiet()
-	return ok && a.grants(id)
 }
 
 // ccoreCountProviderDecline counts why a marked table-backed provider source
@@ -1711,20 +1657,12 @@ type ccoreConvEnd struct {
 // ccoreStateNone is C's TS_TREE_STATE_NONE sentinel for a fragile node without a parse state.
 const ccoreStateNone = StateID(65535)
 
-// ccoreOwnerOf returns the core treeOwner of t, or nil for non-core/borrowed trees.
+// ccoreOwnerOf returns the core treeOwner of t, or nil for a tree without one.
 func (t *Tree) ccoreOwnerOf() *treeOwner {
 	if t == nil || t.owner == nil || t.owner.synthetic != nil {
 		return nil
 	}
 	return t.owner
-}
-
-// ccoreTablesOf returns the core tables of t, or nil for a non-core tree.
-func (t *Tree) ccoreTablesOf() *ccore.Tables {
-	if o := t.ccoreOwnerOf(); o != nil {
-		return o.tables
-	}
-	return nil
 }
 
 // ccoreLink returns the core tree owned by t, or nil when t has none.
@@ -1740,8 +1678,7 @@ func (t *Tree) ccoreLink() *ccore.Tree {
 func ccoreDiffChangedRanges(oldTree, newTree *Tree) ([]Range, bool) {
 	old, next := oldTree.ccoreOwnerOf(), newTree.ccoreOwnerOf()
 	if old == nil || next == nil || old.tables == nil || old.tables != next.tables ||
-		old.broken || next.broken || old.overlay != nil || next.overlay != nil ||
-		old.offset != nil || next.offset != nil ||
+		old.broken || next.broken ||
 		old.edits != len(oldTree.edits) || next.edits != len(newTree.edits) {
 		return nil, false
 	}
@@ -1863,17 +1800,7 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		defer cp.SetWorkLimits(ccore.WorkLimits{})
 	}
 	cp.SetReduceCheck(ccoreTestReduceCheck.Load())
-	// An explicit certificate can cover shortcut reuse independently of
-	// the fresh forest route. Historical certificates retain their route.
-	shortcutQualified := adm.modes&certified.Incr != 0 &&
-		(adm.shortcut == certified.ShortcutTokenStable ||
-			adm.shortcut == certified.ShortcutTokenStableLength ||
-			adm.shortcut == certified.ShortcutDefault && adm.modes&certified.Forest == 0)
-	lengthShortcutQualified := adm.modes&certified.Incr != 0 && adm.shortcut == certified.ShortcutTokenStableLength
-	shortcutEnabled := !ccoreTestShortcutOff.Load()
-	cp.SetShortcut(stream == nil && shortcutEnabled && shortcutQualified)
-	cp.SetLengthShortcut(stream == nil && shortcutEnabled && lengthShortcutQualified)
-	cp.SetLocal(stream == nil && shortcutEnabled && adm.modes&certified.Incr != 0)
+	cp.SetLocal(stream == nil && adm.modes&certified.Incr != 0 && !ccoreTestWholeText.Load())
 	if h := ccoreTestParserHook.Load(); h != nil {
 		(*h)(cp, true)
 	}
@@ -2002,8 +1929,8 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	retained = true
 	built.includedRanges = included
-	if local, _ := cp.LocalReparse(); local || cp.ShortcutTaken() {
-		ccoreShortcutReparses.Add(1)
+	if local, _ := cp.LocalReparse(); local {
+		ccoreLocalReparses.Add(1)
 	}
 	built.owner.budget = lim.budget
 	built.owner.incremental = old != nil
@@ -2021,7 +1948,9 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	rt.IncrementalOldTreeReuseRoute = old != nil
 	rt.MemoryBudgetBytes = lim.budget
+	rt.ArenaBytesAllocated = ccoreChargedBytes(cp)
 	rt.Iterations = cp.Operations()
+	rt.NodesAllocated = cp.CreatedRecords()
 	if p.parseWorkLimits.configured() {
 		rt.IterationLimit = p.parseWorkLimits.IterationLimit
 		rt.NodeLimit = p.parseWorkLimits.NodeLimit
@@ -2060,6 +1989,16 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		markTruncatedTreeHasError(*rt, built.root)
 	}
 	return built, true, false, nil
+}
+
+// ccoreChargedBytes is the memory that counts against the budget of the last parse: what the
+// buffers of the parser held when it began, and what it allocated. It is 0 when nothing limited the
+// parse, because the core keeps no account then.
+func ccoreChargedBytes(cp *ccore.Parser) int64 {
+	if led := cp.Ledger(); led.Active() {
+		return led.Total()
+	}
+	return 0
 }
 
 // ccoreStoppedTree returns an empty ERROR tree backed by an immutable static
@@ -2114,6 +2053,9 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 	rt.RootEndByte = 0
 	rt.Truncated = rt.ExpectedEOFByte > 0
 	rt.MemoryBudgetBytes = lim.budget
+	if cp != nil {
+		rt.ArenaBytesAllocated = ccoreChargedBytes(cp)
+	}
 	if reason == ParseStopMemoryBudget {
 		if p != nil && p.memoryStop.source != "" {
 			rt.MemoryBudgetStopSource = p.memoryStop.source
@@ -2123,14 +2065,7 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 			rt.MemoryBudgetStopSource = parseMemoryBudgetStopSourceArena
 		}
 		if rt.MemoryBudgetStopSource == parseMemoryBudgetStopSourceArena {
-			var footprint int64
-			if cp != nil {
-				footprint = cp.Ledger().Base + cp.Ledger().Alloc
-			}
-			if lim.budget > 0 && footprint < lim.budget {
-				footprint = lim.budget
-			}
-			rt.ArenaBytesAllocated = footprint
+			rt.ArenaBytesAllocated = max(rt.ArenaBytesAllocated, lim.budget)
 		}
 	}
 	if p != nil && p.parseWorkLimits.configured() {
@@ -2239,7 +2174,7 @@ func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) (
 		return false, nil
 	}
 	st := oldTree.ccoreOwnerOf()
-	if st == nil || st.fromStream || st.broken || st.subtreeRooted || st.overlay != nil || st.offset != nil {
+	if st == nil || st.fromStream || st.broken {
 		return false, nil
 	}
 	adm, reason, ok, err := p.ccoreAdmitQuietForErr(false)
@@ -2281,10 +2216,9 @@ func ccoreParseCore(cp *ccore.Parser, old *ccore.Tree, source []byte, scan ccore
 // ccoreEditsDescribe reports whether the edits, applied in order to oldSrc,
 // can give newSrc: the final length matches, and every stretch of the old text
 // that no edit replaced is equal, byte for byte, in the new text (the prefix,
-// each gap between two edits, and the suffix). It keeps a wrong edit list (or an
-// edit that never reached the tree, such as Node.Edit) from reaching the core,
-// which trusts the caller as C does, and a change between two edits from hiding
-// behind the outer window of the list.
+// each gap between two edits, and the suffix). It keeps a wrong edit list from
+// reaching the core, which trusts the caller as C does, and a change between two
+// edits from hiding behind the outer window of the list.
 //
 // The edits are in the order they were made, each in the coordinates of the text
 // the earlier ones left. The text is kept as a list of segments, each either a
@@ -2439,7 +2373,7 @@ func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*cco
 		return nil, ccoreIncrOtherBinding
 	case st.ct.Released():
 		return nil, ccoreIncrReleased
-	case st.broken || st.subtreeRooted || st.edits != len(old.edits):
+	case st.broken || st.edits != len(old.edits):
 		return nil, ccoreIncrEditsNotCarried
 	case !ccoreEditsDescribe(old.source, source, old.edits):
 		return nil, ccoreIncrEditMismatch
@@ -2555,60 +2489,46 @@ func ccoreEditOf(edit InputEdit) ccore.Edit {
 	}
 }
 
-// ccoreEditRepresentable reports whether edit is valid against curLen and
-// leaves a resulting byte length representable as a core uint32 span.
-func ccoreEditRepresentable(edit InputEdit, curLen int64) (int64, bool) {
-	if edit.StartByte > edit.OldEndByte || edit.StartByte > edit.NewEndByte || int64(edit.OldEndByte) > curLen {
-		return 0, false
-	}
-	nextLen := curLen + int64(edit.NewEndByte) - int64(edit.OldEndByte)
-	if nextLen < 0 || nextLen > math.MaxUint32 {
-		return 0, false
-	}
-	return nextLen, true
-}
-
-// ccoreEdit forwards a public edit to its linked core tree.
-func (t *Tree) ccoreEdit(edit InputEdit) bool {
-	st := t.ccoreOwnerOf()
-	if st == nil || st.ct == nil || st.broken || st.subtreeRooted {
-		return false
+// edit makes an edit in the core tree. The nodes below the root are brought up to date when
+// they are read.
+func (o *treeOwner) edit(edit InputEdit) {
+	if !o.isLiveCore() {
+		return
 	}
 	started := nowNanos()
 	defer func() { ccoreEditNanos.Add(nowNanos() - started) }()
-	nextLen, ok := ccoreEditRepresentable(edit, st.curLen)
-	if !ok {
-		st.broken = true
-		return false
+	var begin uint32 // of the tree in the text
+	if o.offset != nil {
+		begin = o.offset.byteDelta
+	}
+	end := int64(edit.NewEndByte) + max(int64(begin)+o.curLen-int64(edit.OldEndByte), 0)
+	if edit.OldEndByte < edit.StartByte || edit.NewEndByte < edit.StartByte || end > math.MaxUint32 {
+		return // the count of edits now differs from the tree's, so the next parse is a fresh one
+	}
+	if o.offset != nil {
+		at, inTree := o.offset.edit(edit)
+		o.offset, edit, begin = &at, inTree, at.byteDelta
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			st.broken = true
+			o.broken = true
 		}
 	}()
-	ce := ccoreEditOf(edit)
-	if !st.ct.EditInPlace(ce) {
-		// The edit copies the path to the changed text. The pages it claims are charged
-		// against the budget of the request that built the tree, before they are claimed.
-		// A refusal poisons the core tree's store (the store's rule for a failed edit: its
-		// next parse is a fresh parse in a new store) and leaves its root as it was; the
-		// link is marked broken, so the next reparse of the public tree is a fresh parse by
-		// the core (edits_not_carried), not an incremental one. The public tree stays
-		// readable.
-		var led *ccore.Ledger
-		if budget := st.budget; budget > 0 {
-			led = new(ccore.Ledger)
-			led.SetPoll(func(total int64, _ bool) bool { return total < budget })
-			ok = led.Begin(int64(st.ct.PageBytes()))
-		}
-		if !ok || !st.ct.EditWithin(ce, led) {
-			st.broken = true
-			return false
-		}
+	if ce := ccoreEditOf(edit); !o.ct.EditInPlace(ce) {
+		// The edit copies the path to the changed text, as in C without a limit. If the
+		// pages of the store are over the budget of a parse now, the next one starts a new store.
+		o.ct.Edit(ce)
+		o.broken = o.broken || o.budget > 0 && int64(o.ct.PageBytes()) >= o.budget
 	}
-	st.edits++
-	st.curLen = nextLen
-	return true
+	o.edits++
+	o.curLen = end - int64(begin)
+	if o.onlyRoot() {
+		ccoreViewRootEdits.Add(1)
+	} else {
+		o.nodeEdits++
+		ccoreViewSparseEdits.Add(1)
+	}
+	o.refreshRoot()
 }
 
 // ccoreReparseErr serves a reparse request for oldTree through internal/ccore.
@@ -2676,23 +2596,18 @@ func (p *Parser) ccoreReparseProviderErr(source []byte, old *Tree, provider stri
 // ccoreViewsOn controls lazy node views; tests can turn them off.
 var ccoreViewsOn atomic.Bool
 
-// ccoreTestShortcutOff sends every reparse through the whole text, as in C. Only tests set it.
-var ccoreTestShortcutOff atomic.Bool
+// ccoreTestWholeText sends every reparse through the whole text, as in C. Only tests set it.
+var ccoreTestWholeText atomic.Bool
 
-var ccoreShortcutReparses atomic.Int64
+var ccoreLocalReparses atomic.Int64
 
 // Reasons for a whole-tree conversion of a view tree, counted in ccoreViewConversions.
 const (
-	ccoreViewConvEditWithViews = iota // Tree.Edit with a view below the root
-	ccoreViewConvNodeEdit             // Node.Edit
-	ccoreViewConvAdopt                // a view adopted into a hand-built tree
-	ccoreViewConvOffsetRoot           // RootNodeWithOffset
-	ccoreViewConvTest                 // asked by a test
-	ccoreViewConvOther                // any other caller of materialize
+	ccoreViewConvOffsetRoot = iota // RootNodeWithOffset
 	ccoreViewConvCount
 )
 
-var ccoreViewConvNames = [ccoreViewConvCount]string{"tree_edit_with_views", "node_edit", "adopt", "offset_root", "test", "other"}
+var ccoreViewConvNames = [ccoreViewConvCount]string{"offset_root"}
 
 var (
 	ccoreViewConversions [ccoreViewConvCount]atomic.Int64
@@ -2701,7 +2616,6 @@ var (
 	ccoreViewRootEdits   atomic.Int64 // Tree.Edit calls served by the root header alone
 	ccoreViewSparseEdits atomic.Int64 // Tree.Edit calls that left nodes below the root stale
 	ccoreViewSparseMoved atomic.Int64 // stale nodes that a read brought up to date
-	ccoreTestSparseOff   atomic.Bool  // tests: Tree.Edit with nodes below the root takes the overlay
 
 	// ccoreCountNodes turns ccoreViewsMade and ccoreViewSparseMoved on. They change with every
 	// few nodes that a program reads, and all trees share them: programs that read trees on
@@ -2763,370 +2677,13 @@ func ccorePublishTree(ct *ccore.Tree, src []byte, lang *Language, st *ccoreLangu
 		language:       lang,
 		parseRuntime:   acquireParseRuntime(),
 	}
-	t.parseRuntime.NodesAllocated = 1
-	t.parseRuntime.ArenaBytesAllocated = ccorePublishBaseBytes
 	ccoreViewTrees.Add(1)
 	ccoreCount(&ccoreViewsMade, 1)
 	return t
 }
 
-// copyForTree implements Tree.Copy for an owned core-backed tree: one retain of
-// the core tree cell and a new root Node with an independent occurrence cache.
-func (o *treeOwner) copyForTree(t *Tree) *Tree {
-	if !o.isLiveCore() || t.released {
-		return nil
-	}
-	ct := o.ct.Copy()
-	if ct == nil {
-		return nil
-	}
-	rd := ccore.NewNodeReader(ct.Reader(), o.rd.T)
-	newOwner := &treeOwner{
-		ct:            ct,
-		rd:            rd,
-		tables:        o.tables,
-		binding:       o.binding,
-		lang:          o.lang,
-		edits:         o.edits,
-		curLen:        o.curLen,
-		budget:        o.budget,
-		subtreeRooted: o.subtreeRooted || (t.root != nil && t.root != o.root),
-		broken:        o.broken,
-		fromStream:    o.fromStream,
-		offset:        o.offset,
-	}
-	if o.rootForceHasError.Load() && (t.root == nil || t.root == o.root) {
-		newOwner.rootForceHasError.Store(true)
-	}
-	var rootVal ccore.Node
-	if !newOwner.subtreeRooted {
-		rootVal = rd.RootNode(ct.Root())
-	} else if t.root != nil {
-		rootVal = *t.root.core()
-		rootVal.Ordinal, rootVal.Index = 0, 0
-	}
-	newRoot := &Node{
-		owner: newOwner,
-		val:   rootVal,
-	}
-	newOwner.root = newRoot
-	if o.overlay != nil {
-		o.overlay.mu.RLock()
-		ops := append([]overlayOp(nil), o.overlay.ops...)
-		hadOff := o.overlay.hasOffset
-		o.overlay.mu.RUnlock()
-		ov := newOwner.ensureOverlay()
-		ov.hasOffset = hadOff
-		ov.ops = make([]overlayOp, 0, len(ops))
-		for _, op := range ops {
-			ov.ops = append(ov.ops, op)
-			applyOverlayOpToRoot(ov.root, op, ov.extendAtEndBoundary)
-		}
-	}
-	markPublishedRootError(newRoot)
-	out := &Tree{
-		root:           newRoot,
-		owner:          newOwner,
-		source:         t.source,
-		sourceEncoding: t.sourceEncoding,
-		utf16Map:       t.utf16Map,
-		language:       t.language,
-		parseRuntime:   acquireParseRuntime(),
-	}
-	*out.parseRuntime = *t.rawParseRuntime()
-	out.setIncludedRanges(t.includedRanges)
-	if len(t.edits) > 0 {
-		out.edits = make([]InputEdit, len(t.edits))
-		copy(out.edits, t.edits)
-	}
-	ccoreViewTrees.Add(1)
-	ccoreCount(&ccoreViewsMade, 1)
-	return out
-}
-
-// copyForBorrowedTree implements Tree.Copy for a NewTree wrapper borrowing a
-// core-backed node (either root or subtree). The copy owns its retained cell.
-func (o *treeOwner) copyForBorrowedTree(t *Tree) *Tree {
-	if !o.isLiveCore() || t.root == nil || t.root.core().H == 0 {
-		return nil
-	}
-	if o.overlay != nil && t.root != o.root {
-		// Subtree borrowed from an overlay-edited tree: snapshot effective spans.
-		out := &Tree{
-			source:         t.source,
-			sourceEncoding: t.sourceEncoding,
-			utf16Map:       t.utf16Map,
-			language:       t.language,
-			parseRuntime:   acquireParseRuntime(),
-		}
-		*out.parseRuntime = *t.rawParseRuntime()
-		out.setIncludedRanges(t.includedRanges)
-		if len(t.edits) > 0 {
-			out.edits = make([]InputEdit, len(t.edits))
-			copy(out.edits, t.edits)
-		}
-		out.root = snapshotNodeToSynthetic(t.root)
-		return out
-	}
-	ct := o.ct.Copy()
-	if ct == nil {
-		return nil
-	}
-	rd := ccore.NewNodeReader(ct.Reader(), o.rd.T)
-	subtreeRooted := o.subtreeRooted || t.root != o.root
-	newOwner := &treeOwner{
-		ct:            ct,
-		rd:            rd,
-		tables:        o.tables,
-		binding:       o.binding,
-		lang:          o.lang,
-		curLen:        o.curLen,
-		budget:        o.budget,
-		subtreeRooted: subtreeRooted,
-		broken:        true,
-		offset:        o.offset,
-	}
-	if t.root == o.root && o.rootForceHasError.Load() {
-		newOwner.rootForceHasError.Store(true)
-	}
-	rootVal := *t.root.core()
-	if !subtreeRooted {
-		rootVal = rd.RootNode(ct.Root())
-	} else {
-		rootVal.Ordinal, rootVal.Index = 0, 0
-	}
-	newRoot := &Node{
-		owner: newOwner,
-		val:   rootVal,
-	}
-	newOwner.root = newRoot
-	if o.overlay != nil {
-		o.overlay.mu.RLock()
-		ops := append([]overlayOp(nil), o.overlay.ops...)
-		hadOff := o.overlay.hasOffset
-		o.overlay.mu.RUnlock()
-		ov := newOwner.ensureOverlay()
-		ov.hasOffset = hadOff
-		ov.ops = make([]overlayOp, 0, len(ops))
-		for _, op := range ops {
-			ov.ops = append(ov.ops, op)
-			applyOverlayOpToRoot(ov.root, op, ov.extendAtEndBoundary)
-		}
-	}
-	markPublishedRootError(newRoot)
-	out := &Tree{
-		root:           newRoot,
-		owner:          newOwner,
-		source:         t.source,
-		sourceEncoding: t.sourceEncoding,
-		utf16Map:       t.utf16Map,
-		language:       t.language,
-		parseRuntime:   acquireParseRuntime(),
-	}
-	*out.parseRuntime = *t.rawParseRuntime()
-	out.setIncludedRanges(t.includedRanges)
-	if len(t.edits) > 0 {
-		out.edits = make([]InputEdit, len(t.edits))
-		copy(out.edits, t.edits)
-	}
-	ccoreViewTrees.Add(1)
-	ccoreCount(&ccoreViewsMade, 1)
-	return out
-}
-
-type syntheticFieldWork struct {
-	val ccore.Node
-	n   *Node
-}
-
-// populateSyntheticFieldLookups computes FieldPath overrides bottom-up where C
-// ts_node_child_by_field_id differs from direct-child fieldIDs (inherited fields
-// into visible/hidden subtrees).
-func populateSyntheticFieldLookups(rd ccore.NodeReader, post []syntheticFieldWork) {
-	if rd.S == nil || rd.T == nil {
-		return
-	}
-	for i := len(post) - 1; i >= 0; i-- {
-		cur := post[i]
-		s := cur.n.owner.synthetic
-		prod := rd.S.ProductionID(cur.val.H)
-		var cand [16]FieldID
-		cands := cand[:0]
-		addCand := func(f FieldID) {
-			if f == 0 {
-				return
-			}
-			for _, x := range cands {
-				if x == f {
-					return
-				}
-			}
-			cands = append(cands, f)
-		}
-		if int(prod) < len(rd.T.FieldSlices) {
-			sl := rd.T.FieldSlices[prod]
-			if end := int(sl[0]) + int(sl[1]); end <= len(rd.T.FieldEntries) {
-				for _, e := range rd.T.FieldEntries[sl[0]:end] {
-					addCand(FieldID(e.FieldID))
-				}
-			}
-		}
-		for _, f := range s.fieldIDs {
-			addCand(f)
-		}
-		for _, fid := range cands {
-			var direct *Node
-			for ci, f := range s.fieldIDs {
-				if f == fid && ci < len(s.children) {
-					direct = s.children[ci]
-					break
-				}
-			}
-			var want *Node
-			if path, ok := rd.FieldPath(cur.val, uint16(fid)); ok {
-				target := cur.n
-				for _, step := range path {
-					target = target.Child(int(step))
-					if target == nil {
-						break
-					}
-				}
-				want = target
-			}
-			if want != direct {
-				if s.fieldLookup == nil {
-					s.fieldLookup = make(map[FieldID]*Node, 2)
-				}
-				s.fieldLookup[fid] = want
-			}
-		}
-	}
-}
-
-func snapshotNodeToSynthetic(root *Node) *Node {
-	if root == nil {
-		return nil
-	}
-	srcOwner := root.owner
-	liveCore := srcOwner != nil && srcOwner.isLiveCore()
-	hasOff := liveCore && (srcOwner.offset != nil || (srcOwner.overlay != nil && srcOwner.overlay.hasOffset))
-	makeOne := func(src *Node) *Node {
-		rng := src.Range()
-		s := &syntheticNode{
-			symbol:       src.Symbol(),
-			startByte:    rng.StartByte,
-			endByte:      rng.EndByte,
-			startPoint:   rng.StartPoint,
-			endPoint:     rng.EndPoint,
-			parseState:   src.ParseState(),
-			preGotoState: src.PreGotoState(),
-			supertype:    src.supertypeMask(),
-			childIndex:   -1,
-		}
-		if src.IsNamed() {
-			s.flags |= nodeFlagNamed
-		}
-		if src.IsExtra() {
-			s.flags |= nodeFlagExtra
-		}
-		if src.IsMissing() {
-			s.flags |= nodeFlagMissing
-		}
-		if src.HasError() {
-			s.flags |= nodeFlagHasError
-		}
-		if src.HasChanges() {
-			s.flags |= nodeFlagDirty
-		}
-		if liveCore && src.core().H != 0 {
-			s.flags |= nodeFlagExtendAtEndBoundary
-			if srcOwner.rd.S.DependsOnColumn(src.core().H) {
-				s.flags |= nodeFlagDependsOnColumn
-			}
-		}
-		if hasOff {
-			s.flags |= nodeFlagHasOffset
-		}
-		return &Node{owner: newSyntheticOwner(s)}
-	}
-	type pair struct{ old, nw *Node }
-	newRoot := makeOne(root)
-	stack := []pair{{old: root, nw: newRoot}}
-	var post []syntheticFieldWork
-	for len(stack) > 0 {
-		last := len(stack) - 1
-		p := stack[last]
-		stack = stack[:last]
-		count := p.old.ChildCount()
-		if count == 0 {
-			continue
-		}
-		if liveCore && p.old.core().H != 0 {
-			post = append(post, syntheticFieldWork{val: *p.old.core(), n: p.nw})
-		}
-		kids := make([]*Node, count)
-		var fids []FieldID
-		var cfids []FieldID
-		var stops []uint32
-		anyField := false
-		anyCursorDiff := false
-		for i := 0; i < count; i++ {
-			oc := p.old.Child(i)
-			nc := makeOne(oc)
-			nc.owner.synthetic.parent = p.nw
-			nc.val.Ordinal = uint32(i)
-			nc.owner.synthetic.childIndex = int32(i)
-			kids[i] = nc
-			f := nodeFieldIDAt(p.old, i)
-			cf := nodeCursorFieldAt(p.old, i)
-			if f != 0 {
-				anyField = true
-			}
-			if cf != f {
-				anyCursorDiff = true
-			}
-			if anyField {
-				if fids == nil {
-					fids = make([]FieldID, count)
-				}
-				fids[i] = f
-			}
-			if anyCursorDiff {
-				if cfids == nil {
-					cfids = make([]FieldID, count)
-					if fids != nil {
-						copy(cfids, fids[:i])
-					}
-				}
-				cfids[i] = cf
-			}
-			if liveCore && p.old.core().H != 0 {
-				if later, ok := srcOwner.rd.CanHaveLaterSiblingsWithThisField(*p.old.core(), uint32(i)); ok && !later {
-					stops = append(stops, uint32(i))
-				}
-			}
-		}
-		if anyCursorDiff {
-			for i := 0; i < count; i++ {
-				cfids[i] = nodeCursorFieldAt(p.old, i)
-			}
-		}
-		p.nw.owner.synthetic.children = kids
-		p.nw.owner.synthetic.fieldIDs = fids
-		p.nw.owner.synthetic.cursorFields = cfids
-		p.nw.owner.synthetic.queryStops = stops
-		for i := count - 1; i >= 0; i-- {
-			stack = append(stack, pair{old: p.old.Child(i), nw: kids[i]})
-		}
-	}
-	if liveCore && len(post) > 0 {
-		populateSyntheticFieldLookups(srcOwner.rd, post)
-	}
-	return newRoot
-}
-
 func (o *treeOwner) refreshRoot() {
-	if o == nil || o.root == nil || o.ct == nil || o.rd.S == nil || o.subtreeRooted {
+	if o == nil || o.root == nil || o.ct == nil || o.rd.S == nil {
 		return
 	}
 	c := o.rd.RootNode(o.ct.Root())
@@ -3137,7 +2694,7 @@ func (o *treeOwner) refreshRoot() {
 }
 
 // ccoreDirectOwnerOf returns n's owner when direct core reads (ccore.NodeReader)
-// are valid without an edit overlay or coordinate offset.
+// are valid without a coordinate offset.
 func ccoreDirectOwnerOf(n *Node) *treeOwner {
 	if n == nil || n.owner == nil || !n.owner.canUseDirectCore() {
 		return nil
@@ -3162,8 +2719,8 @@ func ccoreViewCounters() (trees, made int64, conversions map[string]int64) {
 	if v := ccoreViewRootEdits.Load(); v != 0 {
 		conversions["root_only_edits"] = v // not a conversion: the edits that needed none
 	}
-	if v := ccoreShortcutReparses.Load(); v != 0 {
-		conversions["shortcut_reparses"] = v
+	if v := ccoreLocalReparses.Load(); v != 0 {
+		conversions["local_reparses"] = v
 	}
 	if v := ccoreViewSparseEdits.Load(); v != 0 {
 		conversions["sparse_edits"] = v // not a conversion: the edits that left existing nodes to be refreshed
@@ -3542,21 +3099,18 @@ func (s *ccoreStreamAdapter) pullOne(parseState uint16, glrStates []uint16) bool
 
 		st := ccore.StreamToken{
 			Token: ccore.Token{
-				Symbol:       ccore.Symbol(tok.Symbol),
-				StartByte:    startByte,
-				EndByte:      endByte,
-				StartRow:     startPt.Row,
-				StartCol:     startPt.Column,
-				EndRow:       endPt.Row,
-				EndCol:       endPt.Column,
-				LookaheadEnd: tok.lexerLookaheadEndByte,
+				Symbol:    ccore.Symbol(tok.Symbol),
+				StartByte: startByte,
+				EndByte:   endByte,
+				StartRow:  startPt.Row,
+				StartCol:  startPt.Column,
+				EndRow:    endPt.Row,
+				EndCol:    endPt.Column,
 			},
-			Missing:         tok.Missing,
-			NoLookahead:     tok.NoLookahead,
-			External:        tok.ExternalScannerToken,
-			Keyword:         tok.isKeyword(),
-			DependsOnColumn: tok.dependsOnColumn(),
-			Error:           tok.Symbol == errorSymbol,
+			Missing:     tok.Missing,
+			NoLookahead: tok.NoLookahead,
+			External:    tok.ExternalScannerToken,
+			Error:       tok.Symbol == errorSymbol,
 		}
 		if !tok.NoLookahead && endByte > s.highWaterByte {
 			s.highWaterByte = endByte
@@ -3716,21 +3270,18 @@ func (s *ccoreStreamAdapter) nextStatefulSeekable(parseState uint16, glrStates [
 		s.lastWasEOF = false
 		*out = ccore.StreamToken{
 			Token: ccore.Token{
-				Symbol:       ccore.Symbol(tok.Symbol),
-				StartByte:    startByte,
-				EndByte:      endByte,
-				StartRow:     startPt.Row,
-				StartCol:     startPt.Column,
-				EndRow:       endPt.Row,
-				EndCol:       endPt.Column,
-				LookaheadEnd: tok.lexerLookaheadEndByte,
+				Symbol:    ccore.Symbol(tok.Symbol),
+				StartByte: startByte,
+				EndByte:   endByte,
+				StartRow:  startPt.Row,
+				StartCol:  startPt.Column,
+				EndRow:    endPt.Row,
+				EndCol:    endPt.Column,
 			},
-			Missing:         tok.Missing,
-			NoLookahead:     tok.NoLookahead,
-			External:        tok.ExternalScannerToken,
-			Keyword:         tok.isKeyword(),
-			DependsOnColumn: tok.dependsOnColumn(),
-			Error:           tok.Symbol == errorSymbol,
+			Missing:     tok.Missing,
+			NoLookahead: tok.NoLookahead,
+			External:    tok.ExternalScannerToken,
+			Error:       tok.Symbol == errorSymbol,
 		}
 		return true
 	}
@@ -3777,7 +3328,7 @@ func ccoreCompactRecords(value any, w io.Writer) (hash, rows uint64) {
 		return 0, 0
 	}
 	o := t.ccoreOwnerOf()
-	if o == nil || !o.canUseDirectCore() || o.subtreeRooted {
+	if o == nil || !o.canUseDirectCore() {
 		return 0, 0
 	}
 	ct := o.ct
@@ -3820,20 +3371,28 @@ func ccoreCompactRecords(value any, w io.Writer) (hash, rows uint64) {
 // Public Query / QueryCursor / Highlighter routing over internal/query
 // ---------------------------------------------------------------------------
 
+// ccoreQueryView is what queries read of a Language.
+type ccoreQueryView struct {
+	owner      *Language
+	lang       *query.Language
+	superByBit [32]uint16
+	hasSupers  bool
+}
+
 // ccoreQueryLanguageFor builds and caches the immutable *query.Language view of
-// lang once per *Language, sharing ccoreTablesFor(lang) so pattern analysis
-// subgraphs are computed at most once per language.
+// lang once per *Language, so pattern analysis subgraphs are computed at most
+// once per language. The view loads the parse tables when an analysis first
+// needs them.
 func ccoreQueryLanguageFor(lang *Language) (*query.Language, [32]uint16, bool) {
 	if lang == nil {
 		return nil, [32]uint16{}, false
 	}
 	ccoreTablesMu.Lock()
 	defer ccoreTablesMu.Unlock()
-	c := ccoreLanguageTablesForLocked(lang)
-	if c.queryLang != nil &&
-		len(c.queryLang.FieldNames) == len(lang.fieldNames()) &&
-		len(c.queryLang.FieldMapEntries) == len(lang.fieldMapEntries()) {
-		return c.queryLang, c.superByBit, c.hasSupers
+	if v := lang.queryView; v != nil && v.owner == lang &&
+		len(v.lang.FieldNames) == len(lang.fieldNames()) &&
+		len(v.lang.FieldMapEntries) == len(lang.fieldMapEntries()) {
+		return v.lang, v.superByBit, v.hasSupers
 	}
 	meta := make([]query.SymbolMetadata, len(lang.symbolMetadata()))
 	for i, m := range lang.symbolMetadata() {
@@ -3909,7 +3468,7 @@ func ccoreQueryLanguageFor(lang *Language) (*query.Language, [32]uint16, bool) {
 		PrimaryStateIDs:     primary,
 		SupertypeMapSlices:  lang.supertypeMapSlices(),
 		SupertypeMapEntries: superEntries,
-		Tables:              c.base,
+		LoadTables:          func() *ccore.Tables { return ccoreTablesFor(lang) },
 	}
 	var superByBit [32]uint16
 	hasSupers := false
@@ -3925,362 +3484,8 @@ func ccoreQueryLanguageFor(lang *Language) (*query.Language, [32]uint16, bool) {
 		}
 		ordinal++
 	}
-	c.queryLang = ql
-	c.superByBit = superByBit
-	c.hasSupers = hasSupers
+	lang.queryView = &ccoreQueryView{lang, ql, superByBit, hasSupers}
 	return ql, superByBit, hasSupers
-}
-
-type corePatternMeta struct {
-	hasNonNodePredicates bool
-	hasNodePredicates    bool
-	hasDirectives        bool
-	predCaptureIDs       [][2]uint16
-}
-
-type coreArmPredGroup struct {
-	preds           []QueryPredicate
-	predCaptureIDs  [][2]uint16
-	hasNonNodePreds bool
-	hasNodePreds    bool
-}
-
-func lowerQueryQuantifier(q queryQuantifier) query.LowerQuantifier {
-	switch q {
-	case queryQuantifierZeroOrOne:
-		return query.LowerQuantifierZeroOrOne
-	case queryQuantifierZeroOrMore:
-		return query.LowerQuantifierZeroOrMore
-	case queryQuantifierOneOrMore:
-		return query.LowerQuantifierOneOrMore
-	default:
-		return query.LowerQuantifierOne
-	}
-}
-
-func buildCorePredMeta(preds []QueryPredicate, lookupCap func(string) uint16) (meta corePatternMeta, predCapIDs []uint16) {
-	if len(preds) == 0 {
-		return corePatternMeta{}, nil
-	}
-	meta.predCaptureIDs = make([][2]uint16, len(preds))
-	for j, pred := range preds {
-		lID := lookupCap(pred.leftCapture)
-		rID := lookupCap(pred.rightCapture)
-		meta.predCaptureIDs[j] = [2]uint16{lID, rID}
-		if lID != query.NoStep {
-			predCapIDs = append(predCapIDs, lID)
-		}
-		if rID != query.NoStep {
-			predCapIDs = append(predCapIDs, rID)
-		}
-		switch pred.kind {
-		case predicateIs, predicateIsNot, predicateSet:
-		case predicateOffset, predicateSelectAdjacent, predicateStrip:
-			meta.hasDirectives = true
-		case predicateHasAncestor, predicateNotHasAncestor, predicateHasParent, predicateNotHasParent:
-			meta.hasNodePredicates = true
-		default:
-			meta.hasNonNodePredicates = true
-		}
-	}
-	return meta, predCapIDs
-}
-
-func remapSymbolForLanguage(srcLang, dstLang *Language, sym Symbol, isNamed bool) uint16 {
-	if sym == 0 {
-		return 0
-	}
-	if sym == errorSymbol {
-		return uint16(errorSymbol)
-	}
-	if srcLang == nil || dstLang == nil || int(sym) >= len(srcLang.symbolNames()) {
-		return query.SymNeverMatch
-	}
-	name := srcLang.symbolNames()[sym]
-	if name == "" {
-		return query.SymNeverMatch
-	}
-	if len(dstLang.symbolMetadata()) == 0 {
-		if dstSym, ok := dstLang.SymbolByName(name); ok {
-			return uint16(dstSym)
-		}
-		return query.SymNeverMatch
-	}
-	fallback := uint16(0)
-	for i, dstName := range dstLang.symbolNames() {
-		if dstName != name || i >= len(dstLang.symbolMetadata()) {
-			continue
-		}
-		m := dstLang.symbolMetadata()[i]
-		if m.Named != isNamed {
-			continue
-		}
-		if m.Visible || m.Supertype {
-			return uint16(i)
-		}
-		if fallback == 0 {
-			fallback = uint16(i)
-		}
-	}
-	if fallback != 0 {
-		return fallback
-	}
-	return query.SymNeverMatch
-}
-
-func remapSupertypeForLanguage(srcLang, dstLang *Language, super Symbol) (uint16, bool) {
-	if super == 0 {
-		return 0, true
-	}
-	if srcLang == nil || dstLang == nil || int(super) >= len(srcLang.symbolNames()) {
-		return 0, false
-	}
-	name := srcLang.symbolNames()[super]
-	if name == "" {
-		return 0, false
-	}
-	for i, dstName := range dstLang.symbolNames() {
-		if dstName != name {
-			continue
-		}
-		isSuper := (i < len(dstLang.symbolMetadata()) && dstLang.symbolMetadata()[i].Supertype) ||
-			slices.Contains(dstLang.supertypeSymbols(), Symbol(i))
-		if isSuper {
-			return uint16(i), true
-		}
-	}
-	return 0, false
-}
-
-func remapFieldForLanguage(srcLang, dstLang *Language, fid FieldID) (uint16, bool) {
-	if fid == 0 {
-		return 0, true
-	}
-	if srcLang == nil || dstLang == nil || int(fid) >= len(srcLang.fieldNames()) {
-		return 0, false
-	}
-	name := srcLang.fieldNames()[fid]
-	if name == "" {
-		return 0, false
-	}
-	if dstFID, ok := dstLang.FieldByName(name); ok {
-		return uint16(dstFID), true
-	}
-	return 0, false
-}
-
-func lowerQuerySteps(steps []QueryStep, srcLang, dstLang *Language, lookupCap func(string) uint16, armPreds *[]coreArmPredGroup) []query.LowerStep {
-	if len(steps) == 0 {
-		return nil
-	}
-	remap := srcLang != nil && dstLang != nil && srcLang != dstLang
-	out := make([]query.LowerStep, len(steps))
-	for i := range steps {
-		st := &steps[i]
-		ls := query.LowerStep{
-			Symbol:       uint16(st.symbol),
-			Supertype:    uint16(st.supertype),
-			Field:        uint16(st.field),
-			IsNamed:      st.isNamed,
-			IsMissing:    st.isMissing,
-			Depth:        st.depth,
-			Quantifier:   lowerQueryQuantifier(st.quantifier),
-			AnchorBefore: st.anchorBefore,
-			AnchorAfter:  st.anchorAfter,
-			Synthetic:    st.synthetic,
-			TextMatch:    st.textMatch,
-		}
-		if remap {
-			if !st.synthetic && len(st.alternatives) == 0 {
-				if st.textMatch == "" {
-					ls.Symbol = remapSymbolForLanguage(srcLang, dstLang, st.symbol, st.isNamed)
-				}
-				if st.supertype != 0 {
-					if sup, ok := remapSupertypeForLanguage(srcLang, dstLang, st.supertype); ok {
-						ls.Supertype = sup
-					} else {
-						ls.Symbol = query.SymNeverMatch
-						ls.Supertype = 0
-						ls.TextMatch = ""
-					}
-				}
-				if st.field != 0 {
-					if fid, ok := remapFieldForLanguage(srcLang, dstLang, st.field); ok {
-						ls.Field = fid
-					} else {
-						ls.Symbol = query.SymNeverMatch
-						ls.Field = 0
-						ls.TextMatch = ""
-					}
-				}
-			} else if st.field != 0 {
-				if fid, ok := remapFieldForLanguage(srcLang, dstLang, st.field); ok {
-					ls.Field = fid
-				} else {
-					ls.Field = query.SymNeverMatch
-				}
-			}
-		}
-		if len(st.absentFields) > 0 {
-			if remap {
-				for _, f := range st.absentFields {
-					if fid, ok := remapFieldForLanguage(srcLang, dstLang, f); ok {
-						ls.AbsentFields = append(ls.AbsentFields, fid)
-					}
-				}
-			} else {
-				ls.AbsentFields = make([]uint16, len(st.absentFields))
-				for j, f := range st.absentFields {
-					ls.AbsentFields[j] = uint16(f)
-				}
-			}
-		}
-		if len(st.captureIDs) > 0 {
-			ls.CaptureIDs = make([]uint16, len(st.captureIDs))
-			for j, id := range st.captureIDs {
-				ls.CaptureIDs[j] = uint16(id)
-			}
-		}
-		if len(st.groupCaptureIDs) > 0 {
-			ls.GroupCaptureIDs = make([]uint16, len(st.groupCaptureIDs))
-			for j, id := range st.groupCaptureIDs {
-				ls.GroupCaptureIDs[j] = uint16(id)
-			}
-		}
-		if len(st.alternatives) > 0 {
-			ls.Alternatives = make([]query.LowerAlternative, len(st.alternatives))
-			for j := range st.alternatives {
-				alt := &st.alternatives[j]
-				la := query.LowerAlternative{
-					Symbol:    uint16(alt.symbol),
-					Supertype: uint16(alt.supertype),
-					Field:     uint16(alt.field),
-					IsNamed:   alt.isNamed,
-					IsMissing: alt.isMissing,
-					TextMatch: alt.textMatch,
-				}
-				if len(alt.captureIDs) > 0 {
-					la.CaptureIDs = make([]uint16, len(alt.captureIDs))
-					for k, id := range alt.captureIDs {
-						la.CaptureIDs[k] = uint16(id)
-					}
-				}
-				if len(alt.steps) > 0 {
-					la.Steps = lowerQuerySteps(alt.steps, srcLang, dstLang, lookupCap, armPreds)
-					if remap && alt.field != 0 {
-						if fid, ok := remapFieldForLanguage(srcLang, dstLang, alt.field); ok {
-							la.Field = fid
-						} else {
-							la.Field = query.SymNeverMatch
-						}
-					}
-				} else if remap {
-					if alt.textMatch == "" {
-						la.Symbol = remapSymbolForLanguage(srcLang, dstLang, alt.symbol, alt.isNamed)
-					}
-					if alt.supertype != 0 {
-						if sup, ok := remapSupertypeForLanguage(srcLang, dstLang, alt.supertype); ok {
-							la.Supertype = sup
-						} else {
-							la.Symbol = query.SymNeverMatch
-							la.Supertype = 0
-							la.TextMatch = ""
-						}
-					}
-					if alt.field != 0 {
-						if fid, ok := remapFieldForLanguage(srcLang, dstLang, alt.field); ok {
-							la.Field = fid
-						} else {
-							la.Symbol = query.SymNeverMatch
-							la.Field = 0
-							la.TextMatch = ""
-						}
-					}
-				}
-				if predicatesCanRejectMatch(alt.predicates) {
-					m, _ := buildCorePredMeta(alt.predicates, lookupCap)
-					*armPreds = append(*armPreds, coreArmPredGroup{
-						preds:           alt.predicates,
-						predCaptureIDs:  m.predCaptureIDs,
-						hasNonNodePreds: m.hasNonNodePredicates,
-						hasNodePreds:    m.hasNodePredicates,
-					})
-					la.ArmPredID = uint16(len(*armPreds))
-				}
-				ls.Alternatives[j] = la
-			}
-		}
-		out[i] = ls
-	}
-	return out
-}
-
-func (q *Query) buildCorePlan(lang *Language) (*query.Query, []corePatternMeta, []coreArmPredGroup, bool) {
-	if q == nil || lang == nil {
-		return nil, nil, nil, false
-	}
-	qLang, _, _ := ccoreQueryLanguageFor(lang)
-	if qLang == nil {
-		return nil, nil, nil, false
-	}
-	capByName := make(map[string]uint16, len(q.captures))
-	for id, name := range q.captures {
-		capByName[name] = uint16(id)
-	}
-	lookupCap := func(name string) uint16 {
-		if name == "" {
-			return query.NoStep
-		}
-		if id, ok := capByName[name]; ok {
-			return id
-		}
-		return query.NoStep
-	}
-	meta := make([]corePatternMeta, len(q.patterns))
-	lowerPats := make([]query.LowerPattern, len(q.patterns))
-	var armPreds []coreArmPredGroup
-	for pi := range q.patterns {
-		pat := &q.patterns[pi]
-		m, predCapIDs := buildCorePredMeta(pat.predicates, lookupCap)
-		meta[pi] = m
-		lowerPats[pi] = query.LowerPattern{
-			StartByte:      pat.startByte,
-			EndByte:        pat.endByte,
-			Steps:          lowerQuerySteps(pat.steps, q.lang, lang, lookupCap, &armPreds),
-			PredCaptureIDs: predCapIDs,
-		}
-	}
-	cq := query.BuildFromAST(qLang, q.captures, lowerPats)
-	for pi := range q.disabledPatternIdx {
-		cq.DisablePattern(uint32(pi))
-	}
-	return cq, meta, armPreds, true
-}
-
-// ensureCorePlan lazily lowers q's public AST into an executable *query.Query
-// for lang. Queries compiled against lang cache the lowered plan once via
-// coreOnce so NewQuery pays zero lowering overhead in compile-only workloads.
-func (q *Query) ensureCorePlan(lang *Language) (*query.Query, []corePatternMeta, []coreArmPredGroup, bool) {
-	if q == nil || lang == nil {
-		return nil, nil, nil, false
-	}
-	if q.lang != nil && q.lang != lang {
-		return q.buildCorePlan(lang)
-	}
-	q.coreOnce.Do(func() {
-		cq, meta, armPreds, ok := q.buildCorePlan(lang)
-		if !ok {
-			return
-		}
-		q.coreQuery = cq
-		q.coreMeta = meta
-		q.coreArmPreds = armPreds
-		q.coreOK = true
-	})
-	if !q.coreOK {
-		return nil, nil, nil, false
-	}
-	return q.coreQuery, q.coreMeta, q.coreArmPreds, true
 }
 
 // coreCaptureSlice returns the text of a capture, or nil if source is too short.
@@ -4291,17 +3496,15 @@ func coreCaptureSlice(c *query.NodeCapture, source []byte) []byte {
 	return source[c.StartByte:c.EndByte]
 }
 
-// coreMatchesNonNodePredicatesList evaluates every non-ancestor predicate in
-// preds directly over core captures and source bytes with zero *Node or
-// string allocations, matching query_predicates.go exactly. Text-predicate
-// semantics match tree-sitter CLI v0.27.1 (lib/binding_rust/lib.rs,
-// satisfies_text_predicates): every-node predicates pass vacuously on zero
-// bound nodes, and #any-* string predicates fall through to true when no
-// node satisfies them.
-func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][2]uint16, caps []query.NodeCapture, source []byte) bool {
-	for idx := range preds {
-		pred := &preds[idx]
-		leftID, rightID := ids[idx][0], ids[idx][1]
+// passesTextPredicates evaluates the predicates that need the text or the number of captures,
+// without a Node or a string for them. query_predicates.go does the same for captures with
+// Nodes. The rules for text are those of tree-sitter's Rust binding (satisfies_text_predicates
+// in lib/binding_rust/lib.rs, v0.27.1): every node of a capture must pass, a capture without
+// a node passes, and so do the #any-* forms if no node satisfies them.
+func (p *queryPattern) passesTextPredicates(caps []query.NodeCapture, source []byte) bool {
+	for idx := range p.predicates {
+		pred := &p.predicates[idx]
+		leftID, rightID := p.captureIDs[idx][0], p.captureIDs[idx][1]
 		switch pred.kind {
 		case predicateIs, predicateIsNot, predicateSet, predicateOffset, predicateSelectAdjacent, predicateStrip,
 			predicateHasAncestor, predicateNotHasAncestor, predicateHasParent, predicateNotHasParent:
@@ -4310,10 +3513,7 @@ func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][
 			positive := pred.kind == predicateEq || pred.kind == predicateAnyEq
 			matchAll := pred.kind == predicateEq || pred.kind == predicateNotEq
 			if source == nil {
-				if !pred.allowMissing {
-					return false
-				}
-				continue
+				return false
 			}
 			if pred.rightCapture != "" {
 				if !ccorePairEqPredicate(caps, leftID, rightID, positive, matchAll, source) {
@@ -4344,10 +3544,7 @@ func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][
 			positive := pred.kind != predicateNotMatch && pred.kind != predicateAnyNotMatch
 			matchAll := pred.kind == predicateMatch || pred.kind == predicateLuaMatch || pred.kind == predicateNotMatch
 			if source == nil {
-				if !pred.allowMissing {
-					return false
-				}
-				continue
+				return false
 			}
 			found := false
 			ok := true // CLI v0.27.1: #any-* fall through to true; every-node scanned below may clear it
@@ -4371,10 +3568,7 @@ func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][
 		case predicateAnyOf, predicateNotAnyOf:
 			positive := pred.kind == predicateAnyOf
 			if source == nil {
-				if !pred.allowMissing {
-					return false
-				}
-				continue
+				return false
 			}
 			found := false
 			ok := true
@@ -4431,20 +3625,13 @@ func (q *Query) coreMatchesNonNodePredicatesList(preds []QueryPredicate, ids [][
 			if source == nil {
 				return false
 			}
-			exported := false
 			for i := range caps {
-				if caps[i].Index != leftID {
-					continue
+				if caps[i].Index == leftID {
+					if first, _ := utf8.DecodeRune(coreCaptureSlice(&caps[i], source)); !unicode.IsUpper(first) {
+						return false
+					}
+					break
 				}
-				s := coreCaptureSlice(&caps[i], source)
-				if len(s) > 0 {
-					r, _ := utf8.DecodeRune(s)
-					exported = r != utf8.RuneError && unicode.IsUpper(r)
-				}
-				break
-			}
-			if !exported {
-				return false
 			}
 		default:
 			return false
@@ -4519,9 +3706,9 @@ func (c *captureNodes) node(ref query.NodeRef) *Node {
 }
 
 // appendTo appends the captures of one match to dst with their Nodes.
-func (c *captureNodes) appendTo(dst []QueryCapture, cq *query.Query, captures []query.NodeCapture) []QueryCapture {
+func (c *captureNodes) appendTo(dst []QueryCapture, q *Query, captures []query.NodeCapture) []QueryCapture {
 	for i := range captures {
-		dst = append(dst, QueryCapture{CaptureName: cq.CaptureNameForID(uint32(captures[i].Index)), Node: c.node(captures[i].Node)})
+		dst = append(dst, QueryCapture{CaptureName: q.captures[captures[i].Index], Node: c.node(captures[i].Node)})
 	}
 	return dst
 }
@@ -4535,67 +3722,6 @@ func roomForCaptures(captures []QueryCapture, need int) []QueryCapture {
 	return make([]QueryCapture, 0, max(need, min(256, max(16, 2*cap(captures)))))
 }
 
-func installOwnerArmPredFilter(
-	cur *query.Cursor,
-	o *treeOwner,
-	q *Query,
-	cq *query.Query,
-	armPreds []coreArmPredGroup,
-	startNode *Node,
-	lang *Language,
-	source []byte,
-) {
-	if len(armPreds) == 0 {
-		return
-	}
-	var armCaps []QueryCapture
-	nodes := newCaptureNodes(o, cur, startNode)
-	cur.SetArmPredicateFilter(func(armID uint16, caps []query.NodeCapture) bool {
-		idx := int(armID) - 1
-		if idx < 0 || idx >= len(armPreds) {
-			return true
-		}
-		grp := &armPreds[idx]
-		if grp.hasNonNodePreds && !q.coreMatchesNonNodePredicatesList(grp.preds, grp.predCaptureIDs, caps, source) {
-			return false
-		}
-		if grp.hasNodePreds {
-			armCaps = nodes.appendTo(armCaps[:0], cq, caps)
-			return q.matchesPredicates(grp.preds, armCaps, lang, source)
-		}
-		return true
-	})
-}
-
-func installNodeArmPredFilter(
-	nc *rootNodeQueryCursor,
-	q *Query,
-	cq *query.Query,
-	armPreds []coreArmPredGroup,
-	lang *Language,
-	source []byte,
-) {
-	if len(armPreds) == 0 {
-		return
-	}
-	var armCaps []QueryCapture
-	nc.SetArmPredicateFilter(func(armID uint16, caps []query.GenericCapture[*Node]) bool {
-		idx := int(armID) - 1
-		if idx < 0 || idx >= len(armPreds) {
-			return true
-		}
-		grp := &armPreds[idx]
-		armCaps = armCaps[:0]
-		for _, capItem := range caps {
-			armCaps = append(armCaps, QueryCapture{
-				CaptureName: cq.CaptureNameForID(uint32(capItem.Index)),
-				Node:        capItem.Node,
-			})
-		}
-		return q.matchesPredicates(grp.preds, armCaps, lang, source)
-	})
-}
-
 func (o *treeOwner) executeQueryWithCursor(
 	q *Query,
 	root *Node,
@@ -4607,8 +3733,8 @@ func (o *treeOwner) executeQueryWithCursor(
 	if !o.canUseDirectCore() || o.lang != lang || root == nil || root.core().H == 0 {
 		return dst, cur, false
 	}
-	cq, metaList, armPreds, ok := q.ensureCorePlan(lang)
-	if !ok {
+	cq := q.coreFor(lang)
+	if cq == nil {
 		return dst, cur, false
 	}
 	startVal := *root.core()
@@ -4618,9 +3744,6 @@ func (o *treeOwner) executeQueryWithCursor(
 	cur.Exec(cq, o.rd, startVal)
 
 	nodes := newCaptureNodes(o, cur, root)
-	if len(armPreds) > 0 {
-		installOwnerArmPredFilter(cur, o, q, cq, armPreds, root, lang, source)
-	}
 
 	var capSlab []QueryCapture
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
@@ -4628,30 +3751,25 @@ func (o *treeOwner) executeQueryWithCursor(
 	var nm query.NodeMatch
 	for cur.Next(&nm) {
 		pi := int(nm.PatternIndex)
-		if q.isPatternDisabled(pi) {
+		pattern := &q.patterns[pi]
+		if pattern.hasNonNodePredicates && !pattern.passesTextPredicates(nm.Captures, source) {
 			continue
-		}
-		meta := &metaList[pi]
-		if meta.hasNonNodePredicates {
-			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, source) {
-				continue
-			}
 		}
 
 		var caps []QueryCapture
 		capSlab = roomForCaptures(capSlab, len(nm.Captures))
 		start := len(capSlab)
 		if len(nm.Captures) > 0 {
-			capSlab = nodes.appendTo(capSlab, cq, nm.Captures)
+			capSlab = nodes.appendTo(capSlab, q, nm.Captures)
 			caps = capSlab[start:len(capSlab):len(capSlab)]
 		}
 
-		if meta.hasNodePredicates && !q.matchesPredicates(q.patterns[pi].predicates, caps, lang, source) {
+		if pattern.hasNodePredicates && !q.matchesPredicates(pattern.predicates, caps, lang, source) {
 			capSlab = capSlab[:start]
 			continue
 		}
-		if meta.hasDirectives {
-			caps = q.applyDirectives(q.patterns[pi].predicates, caps, source)
+		if pattern.hasDirectives {
+			caps = q.applyDirectives(pattern.predicates, caps, source)
 		}
 		if hasDisabledCaps {
 			caps = q.filterDisabledCaptures(caps)
@@ -4680,8 +3798,8 @@ func (o *treeOwner) highlightMatches(
 	if !o.canUseDirectCore() || o.lang != lang || root == nil || root.core().H == 0 {
 		return cur, false
 	}
-	cq, metaList, armPreds, ok := q.ensureCorePlan(lang)
-	if !ok {
+	cq := q.coreFor(lang)
+	if cq == nil {
 		return cur, false
 	}
 	startVal := *root.core()
@@ -4694,30 +3812,22 @@ func (o *treeOwner) highlightMatches(
 	priorities := highlightPatternPriorities(q)
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 	nodes := newCaptureNodes(o, cur, root)
-	if len(armPreds) > 0 {
-		installOwnerArmPredFilter(cur, o, q, cq, armPreds, root, lang, source)
-	}
 	var scratchCaps []QueryCapture
 
 	var nm query.NodeMatch
 	for cur.Next(&nm) {
 		pi := int(nm.PatternIndex)
-		if q.isPatternDisabled(pi) {
+		pattern := &q.patterns[pi]
+		if pattern.hasNonNodePredicates && !pattern.passesTextPredicates(nm.Captures, source) {
 			continue
-		}
-		meta := &metaList[pi]
-		if meta.hasNonNodePredicates {
-			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, source) {
-				continue
-			}
 		}
 		priority := int32(defaultHighlightPriority)
 		if priorities != nil {
 			priority = priorities[pi]
 		}
-		if !meta.hasNodePredicates && !meta.hasDirectives {
+		if !pattern.hasNodePredicates && !pattern.hasDirectives {
 			for _, c := range nm.Captures {
-				name := cq.CaptureNameForID(uint32(c.Index))
+				name := q.captures[c.Index]
 				if hasDisabledCaps && q.isCaptureDisabled(name) {
 					continue
 				}
@@ -4734,13 +3844,13 @@ func (o *treeOwner) highlightMatches(
 			continue
 		}
 
-		scratchCaps = nodes.appendTo(scratchCaps[:0], cq, nm.Captures)
+		scratchCaps = nodes.appendTo(scratchCaps[:0], q, nm.Captures)
 		caps := scratchCaps
-		if meta.hasNodePredicates && !q.matchesPredicates(q.patterns[pi].predicates, caps, lang, source) {
+		if pattern.hasNodePredicates && !q.matchesPredicates(pattern.predicates, caps, lang, source) {
 			continue
 		}
-		if meta.hasDirectives {
-			caps = q.applyDirectives(q.patterns[pi].predicates, caps, source)
+		if pattern.hasDirectives {
+			caps = q.applyDirectives(pattern.predicates, caps, source)
 		}
 		if hasDisabledCaps {
 			caps = q.filterDisabledCaptures(caps)
@@ -4763,7 +3873,8 @@ func (o *treeOwner) highlightMatches(
 }
 
 // ---------------------------------------------------------------------------
-// Generic internal/query TreeCursor[*Node] adapter for overlay/offset/synthetic trees
+// Generic internal/query TreeCursor[*Node] adapter for trees made by hand and for
+// the root of RootNodeWithOffset
 // ---------------------------------------------------------------------------
 
 type rootNodeCursorFrame struct {
@@ -4814,7 +3925,7 @@ func (tc *rootNodeTreeCursor) Start(v *query.NodeView) {
 	*v = query.NodeView{
 		StartByte: n.StartByte(), EndByte: n.EndByte(), Symbol: ccore.Symbol(tc.symbol(n)),
 		Named: n.IsNamed(), Missing: n.IsMissing(), Children: n.ChildCount() != 0,
-		Odd: true, // an overlay or a caller can give a node any extent
+		Odd: true, // a caller can give a node any extent
 	}
 }
 
@@ -4885,6 +3996,28 @@ func nodeCursorFieldAt(parent *Node, childIdx int) FieldID {
 		return 0
 	}
 	return FieldID(k.CField)
+}
+
+// queryChildCanHaveLaterSiblingsWithField is the can_have_later_siblings_with_this_field
+// answer of C's tree cursor for the i-th child (C/tree_cursor.c:506-621). It is true for a
+// tree the core did not build: only the core knows the hidden levels the answer reads.
+func queryChildCanHaveLaterSiblingsWithField(parent *Node, index int) bool {
+	if parent == nil || index < 0 || parent.owner == nil {
+		return true
+	}
+	o := parent.owner
+	if s := o.synthetic; s != nil {
+		if len(s.queryStops) > 0 {
+			_, stopped := slices.BinarySearch(s.queryStops, uint32(index))
+			return !stopped
+		}
+		return true
+	}
+	if !o.isLiveCore() || parent.core().H == 0 || uint64(index) >= 1<<32 {
+		return true
+	}
+	later, ok := o.rd.CanHaveLaterSiblingsWithThisField(*parent.core(), uint32(index))
+	return !ok || later
 }
 
 func nodeHasChildWithField(n *Node, fid FieldID) bool {
@@ -4959,7 +4092,7 @@ func (tc *rootNodeTreeCursor) symbol(n *Node) uint16 {
 	if n.IsError() {
 		return uint16(errorSymbol)
 	}
-	sym := n.Symbol()
+	sym := n.typeSymbol()
 	if int(sym) < len(tc.lang.symbolMetadata()) && tc.lang.symbolMetadata()[sym].Named != n.IsNamed() {
 		if pub := tc.lang.PublicSymbolForNamedness(sym, n.IsNamed()); int(pub) < len(tc.lang.symbolMetadata()) && tc.lang.symbolMetadata()[pub].Named == n.IsNamed() {
 			return uint16(pub)
@@ -5046,8 +4179,8 @@ func (q *Query) executeNodesWithCursor(
 	if root == nil || lang == nil {
 		return dst, nc, false
 	}
-	cq, metaList, armPreds, ok := q.ensureCorePlan(lang)
-	if !ok {
+	cq := q.coreFor(lang)
+	if cq == nil {
 		return dst, nc, false
 	}
 	qLang, superByBit, hasSupers := ccoreQueryLanguageFor(lang)
@@ -5058,7 +4191,6 @@ func (q *Query) executeNodesWithCursor(
 		nc = newRootNodeQueryCursor()
 	}
 	nc.exec(cq, lang, qLang, superByBit, hasSupers, root)
-	installNodeArmPredFilter(nc, q, cq, armPreds, lang, source)
 
 	var capSlab []QueryCapture
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
@@ -5066,28 +4198,25 @@ func (q *Query) executeNodesWithCursor(
 	var nm query.GenericMatch[*Node]
 	for nc.Next(&nm) {
 		pi := int(nm.PatternIndex)
-		if q.isPatternDisabled(pi) {
-			continue
-		}
-		meta := &metaList[pi]
+		pattern := &q.patterns[pi]
 		var caps []QueryCapture
 		capSlab = roomForCaptures(capSlab, len(nm.Captures))
 		start := len(capSlab)
 		if len(nm.Captures) > 0 {
 			for _, c := range nm.Captures {
 				capSlab = append(capSlab, QueryCapture{
-					CaptureName: cq.CaptureNameForID(uint32(c.Index)),
+					CaptureName: q.captures[c.Index],
 					Node:        c.Node,
 				})
 			}
 			caps = capSlab[start:len(capSlab):len(capSlab)]
 		}
-		if (meta.hasNonNodePredicates || meta.hasNodePredicates) && !q.matchesPredicates(q.patterns[pi].predicates, caps, lang, source) {
+		if (pattern.hasNonNodePredicates || pattern.hasNodePredicates) && !q.matchesPredicates(pattern.predicates, caps, lang, source) {
 			capSlab = capSlab[:start]
 			continue
 		}
-		if meta.hasDirectives {
-			caps = q.applyDirectives(q.patterns[pi].predicates, caps, source)
+		if pattern.hasDirectives {
+			caps = q.applyDirectives(pattern.predicates, caps, source)
 		}
 		if hasDisabledCaps {
 			caps = q.filterDisabledCaptures(caps)
@@ -5116,8 +4245,8 @@ func (c *QueryCursor) initCore() bool {
 		c.done = true
 		return false
 	}
-	cq, metaList, armPreds, ok := c.query.ensureCorePlan(c.lang)
-	if !ok {
+	cq := c.query.coreFor(c.lang)
+	if cq == nil {
 		c.done = true
 		return false
 	}
@@ -5147,13 +4276,7 @@ func (c *QueryCursor) initCore() bool {
 			}
 		}
 		cur.Exec(cq, o.rd, startVal)
-		if len(armPreds) > 0 {
-			installOwnerArmPredFilter(cur, o, c.query, cq, armPreds, c.coreStartNode, c.lang, c.source)
-		}
 		c.coreNodes = newCaptureNodes(o, cur, c.coreStartNode)
-		c.coreQuery = cq
-		c.coreMeta = metaList
-		c.coreArmPreds = armPreds
 		c.coreCursor = cur
 		c.coreActive = true
 		return true
@@ -5187,11 +4310,7 @@ func (c *QueryCursor) initCore() bool {
 		}
 	}
 	nc.exec(cq, c.lang, qLang, superByBit, hasSupers, c.coreStartNode)
-	installNodeArmPredFilter(nc, c.query, cq, armPreds, c.lang, c.source)
 	c.coreOwner = nil
-	c.coreQuery = cq
-	c.coreMeta = metaList
-	c.coreArmPreds = armPreds
 	c.coreNodeCursor = nc
 	c.coreActive = true
 	return true
@@ -5212,7 +4331,6 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 	}
 	q := c.query
 	o := c.coreOwner
-	cq := c.coreQuery
 	cur := c.coreCursor
 	if o == nil || !o.canUseDirectCore() {
 		c.done = true
@@ -5231,30 +4349,25 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 			return QueryMatch{}, false
 		}
 		pi := int(nm.PatternIndex)
-		if q.isPatternDisabled(pi) {
+		pattern := &q.patterns[pi]
+		if pattern.hasNonNodePredicates && !pattern.passesTextPredicates(nm.Captures, c.source) {
 			continue
-		}
-		meta := &c.coreMeta[pi]
-		if meta.hasNonNodePredicates {
-			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, c.source) {
-				continue
-			}
 		}
 
 		var caps []QueryCapture
 		c.coreCapSlab = roomForCaptures(c.coreCapSlab, len(nm.Captures))
 		start := len(c.coreCapSlab)
 		if len(nm.Captures) > 0 {
-			c.coreCapSlab = c.coreNodes.appendTo(c.coreCapSlab, cq, nm.Captures)
+			c.coreCapSlab = c.coreNodes.appendTo(c.coreCapSlab, q, nm.Captures)
 			caps = c.coreCapSlab[start:len(c.coreCapSlab):len(c.coreCapSlab)]
 		}
 
-		if meta.hasNodePredicates && !q.matchesPredicates(q.patterns[pi].predicates, caps, c.lang, c.source) {
+		if pattern.hasNodePredicates && !q.matchesPredicates(pattern.predicates, caps, c.lang, c.source) {
 			c.coreCapSlab = c.coreCapSlab[:start]
 			continue
 		}
-		if meta.hasDirectives {
-			caps = q.applyDirectives(q.patterns[pi].predicates, caps, c.source)
+		if pattern.hasDirectives {
+			caps = q.applyDirectives(pattern.predicates, caps, c.source)
 		}
 		if hasDisabledCaps {
 			caps = q.filterDisabledCaptures(caps)
@@ -5268,7 +4381,6 @@ func (c *QueryCursor) nextMatchCore() (QueryMatch, bool) {
 
 func (c *QueryCursor) nextMatchCoreNode() (QueryMatch, bool) {
 	q := c.query
-	cq := c.coreQuery
 	nc := c.coreNodeCursor
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 
@@ -5282,28 +4394,25 @@ func (c *QueryCursor) nextMatchCoreNode() (QueryMatch, bool) {
 			return QueryMatch{}, false
 		}
 		pi := int(nm.PatternIndex)
-		if q.isPatternDisabled(pi) {
-			continue
-		}
-		meta := &c.coreMeta[pi]
+		pattern := &q.patterns[pi]
 		var caps []QueryCapture
 		c.coreCapSlab = roomForCaptures(c.coreCapSlab, len(nm.Captures))
 		start := len(c.coreCapSlab)
 		if len(nm.Captures) > 0 {
 			for _, capItem := range nm.Captures {
 				c.coreCapSlab = append(c.coreCapSlab, QueryCapture{
-					CaptureName: cq.CaptureNameForID(uint32(capItem.Index)),
+					CaptureName: q.captures[capItem.Index],
 					Node:        capItem.Node,
 				})
 			}
 			caps = c.coreCapSlab[start:len(c.coreCapSlab):len(c.coreCapSlab)]
 		}
-		if (meta.hasNonNodePredicates || meta.hasNodePredicates) && !q.matchesPredicates(q.patterns[pi].predicates, caps, c.lang, c.source) {
+		if (pattern.hasNonNodePredicates || pattern.hasNodePredicates) && !q.matchesPredicates(pattern.predicates, caps, c.lang, c.source) {
 			c.coreCapSlab = c.coreCapSlab[:start]
 			continue
 		}
-		if meta.hasDirectives {
-			caps = q.applyDirectives(q.patterns[pi].predicates, caps, c.source)
+		if pattern.hasDirectives {
+			caps = q.applyDirectives(pattern.predicates, caps, c.source)
 		}
 		if hasDisabledCaps {
 			caps = q.filterDisabledCaptures(caps)
@@ -5330,7 +4439,6 @@ func (c *QueryCursor) nextCaptureCore() (QueryCapture, uint32, bool, bool) {
 	}
 	q := c.query
 	o := c.coreOwner
-	cq := c.coreQuery
 	cur := c.coreCursor
 	if o == nil || !o.canUseDirectCore() {
 		c.done = true
@@ -5346,36 +4454,31 @@ func (c *QueryCursor) nextCaptureCore() (QueryCapture, uint32, bool, bool) {
 			c.endCore()
 			return QueryCapture{}, 0, false, false
 		}
-		pi := int(nm.PatternIndex)
-		if q.isPatternDisabled(pi) {
-			cur.RemoveMatch(nm.ID)
-			continue
-		}
-		meta := &c.coreMeta[pi]
-		preds := q.patterns[pi].predicates
+		pattern := &q.patterns[nm.PatternIndex]
+		preds := pattern.predicates
 		checked := c.predicatesPassedFor(nm.ID, nm.StateSerial, len(nm.Captures))
-		if meta.hasNonNodePredicates && !checked &&
-			!q.coreMatchesNonNodePredicatesList(preds, meta.predCaptureIDs, nm.Captures, c.source) {
+		if pattern.hasNonNodePredicates && !checked &&
+			!pattern.passesTextPredicates(nm.Captures, c.source) {
 			cur.RemoveMatch(nm.ID)
 			continue
 		}
-		if !meta.hasDirectives && (!meta.hasNodePredicates || checked) {
-			if meta.hasNonNodePredicates && !checked {
+		if !pattern.hasDirectives && (!pattern.hasNodePredicates || checked) {
+			if pattern.hasNonNodePredicates && !checked {
 				c.notePredicatesPassed(nm.ID, nm.StateSerial, len(nm.Captures))
 			}
 			src := nm.Captures[idx]
 			return QueryCapture{
-				CaptureName: cq.CaptureNameForID(uint32(src.Index)),
+				CaptureName: q.captures[src.Index],
 				Node:        c.coreNodes.node(src.Node),
 			}, nm.ID, false, true
 		}
-		if meta.hasDirectives && !directivesNeedWholeList(preds) && (!meta.hasNodePredicates || checked) {
-			if (meta.hasNonNodePredicates || meta.hasNodePredicates) && !checked {
+		if pattern.hasDirectives && !directivesNeedWholeList(preds) && (!pattern.hasNodePredicates || checked) {
+			if (pattern.hasNonNodePredicates || pattern.hasNodePredicates) && !checked {
 				c.notePredicatesPassed(nm.ID, nm.StateSerial, len(nm.Captures))
 			}
 			src := nm.Captures[idx]
 			single := QueryCapture{
-				CaptureName: cq.CaptureNameForID(uint32(src.Index)),
+				CaptureName: q.captures[src.Index],
 				Node:        c.coreNodes.node(src.Node),
 			}
 			var adjacent func(rightCapture string, left QueryCapture) bool
@@ -5386,7 +4489,7 @@ func (c *QueryCursor) nextCaptureCore() (QueryCapture, uint32, bool, bool) {
 					}
 					start, end := left.Node.StartByte(), left.Node.EndByte()
 					for _, anchorCap := range nm.Captures {
-						if cq.CaptureNameForID(uint32(anchorCap.Index)) != rightCapture {
+						if q.captures[anchorCap.Index] != rightCapture {
 							continue
 						}
 						anchorNode := c.coreNodes.node(anchorCap.Node)
@@ -5406,16 +4509,16 @@ func (c *QueryCursor) nextCaptureCore() (QueryCapture, uint32, bool, bool) {
 			}
 			return capture, nm.ID, false, true
 		}
-		caps := c.coreNodes.appendTo(c.captureScratch[:0], cq, nm.Captures)
+		caps := c.coreNodes.appendTo(c.captureScratch[:0], q, nm.Captures)
 		c.captureScratch = caps
-		if meta.hasNodePredicates && !checked && !q.matchesPredicates(preds, caps, c.lang, c.source) {
+		if pattern.hasNodePredicates && !checked && !q.matchesPredicates(preds, caps, c.lang, c.source) {
 			cur.RemoveMatch(nm.ID)
 			continue
 		}
-		if (meta.hasNonNodePredicates || meta.hasNodePredicates) && !checked {
+		if (pattern.hasNonNodePredicates || pattern.hasNodePredicates) && !checked {
 			c.notePredicatesPassed(nm.ID, nm.StateSerial, len(nm.Captures))
 		}
-		if !meta.hasDirectives {
+		if !pattern.hasDirectives {
 			return caps[idx], nm.ID, false, true
 		}
 		if !directivesNeedWholeList(preds) {
@@ -5444,7 +4547,6 @@ func (c *QueryCursor) nextCaptureCore() (QueryCapture, uint32, bool, bool) {
 // capture-order counterpart of nextMatchCoreNode.
 func (c *QueryCursor) nextCaptureCoreNode() (QueryCapture, uint32, bool, bool) {
 	q := c.query
-	cq := c.coreQuery
 	nc := c.coreNodeCursor
 	for {
 		nm, idx, ok := nc.NextCapture()
@@ -5455,26 +4557,21 @@ func (c *QueryCursor) nextCaptureCoreNode() (QueryCapture, uint32, bool, bool) {
 			c.done = true
 			return QueryCapture{}, 0, false, false
 		}
-		pi := int(nm.PatternIndex)
-		if q.isPatternDisabled(pi) {
-			nc.RemoveMatch(nm.ID)
-			continue
-		}
-		meta := &c.coreMeta[pi]
-		preds := q.patterns[pi].predicates
+		pattern := &q.patterns[nm.PatternIndex]
+		preds := pattern.predicates
 		checked := c.predicatesPassedFor(nm.ID, nm.StateSerial, len(nm.Captures))
-		hasPredicates := meta.hasNonNodePredicates || meta.hasNodePredicates
-		if !meta.hasNonNodePredicates && !meta.hasNodePredicates && !meta.hasDirectives {
+		hasPredicates := pattern.hasNonNodePredicates || pattern.hasNodePredicates
+		if !pattern.hasNonNodePredicates && !pattern.hasNodePredicates && !pattern.hasDirectives {
 			src := nm.Captures[idx]
-			return QueryCapture{CaptureName: cq.CaptureNameForID(uint32(src.Index)), Node: src.Node}, nm.ID, false, true
+			return QueryCapture{CaptureName: q.captures[src.Index], Node: src.Node}, nm.ID, false, true
 		}
-		if !meta.hasDirectives && (!hasPredicates || checked) {
+		if !pattern.hasDirectives && (!hasPredicates || checked) {
 			src := nm.Captures[idx]
-			return QueryCapture{CaptureName: cq.CaptureNameForID(uint32(src.Index)), Node: src.Node}, nm.ID, false, true
+			return QueryCapture{CaptureName: q.captures[src.Index], Node: src.Node}, nm.ID, false, true
 		}
-		if meta.hasDirectives && !directivesNeedWholeList(preds) && (!hasPredicates || checked) {
+		if pattern.hasDirectives && !directivesNeedWholeList(preds) && (!hasPredicates || checked) {
 			src := nm.Captures[idx]
-			single := QueryCapture{CaptureName: cq.CaptureNameForID(uint32(src.Index)), Node: src.Node}
+			single := QueryCapture{CaptureName: q.captures[src.Index], Node: src.Node}
 			var adjacent func(rightCapture string, left QueryCapture) bool
 			if hasSelectAdjacentFor(preds, single.CaptureName) {
 				adjacent = func(rightCapture string, left QueryCapture) bool {
@@ -5483,7 +4580,7 @@ func (c *QueryCursor) nextCaptureCoreNode() (QueryCapture, uint32, bool, bool) {
 					}
 					start, end := left.Node.StartByte(), left.Node.EndByte()
 					for _, anchorCap := range nm.Captures {
-						if cq.CaptureNameForID(uint32(anchorCap.Index)) != rightCapture || anchorCap.Node == nil {
+						if q.captures[anchorCap.Index] != rightCapture || anchorCap.Node == nil {
 							continue
 						}
 						if end == anchorCap.Node.StartByte() || start == anchorCap.Node.EndByte() {
@@ -5501,7 +4598,7 @@ func (c *QueryCursor) nextCaptureCoreNode() (QueryCapture, uint32, bool, bool) {
 		}
 		caps := c.captureScratch[:0]
 		for _, capItem := range nm.Captures {
-			caps = append(caps, QueryCapture{CaptureName: cq.CaptureNameForID(uint32(capItem.Index)), Node: capItem.Node})
+			caps = append(caps, QueryCapture{CaptureName: q.captures[capItem.Index], Node: capItem.Node})
 		}
 		c.captureScratch = caps
 		if hasPredicates && !checked {
@@ -5511,7 +4608,7 @@ func (c *QueryCursor) nextCaptureCoreNode() (QueryCapture, uint32, bool, bool) {
 			}
 			c.notePredicatesPassed(nm.ID, nm.StateSerial, len(nm.Captures))
 		}
-		if !meta.hasDirectives {
+		if !pattern.hasDirectives {
 			return caps[idx], nm.ID, false, true
 		}
 		if !directivesNeedWholeList(preds) {
@@ -5541,8 +4638,8 @@ func (c *QueryCursor) nextCaptureCoreNode() (QueryCapture, uint32, bool, bool) {
 // ---------------------------------------------------------------------------
 
 // directCoreTreeRoot returns the live core reader, root header, and start
-// occurrence value for tree when it is eligible for direct core reads (no
-// overlay, offset, synthetic backing, release, or language mismatch).
+// occurrence value for tree when it is eligible for direct core reads (not made
+// by hand, not released, and of this language).
 func directCoreTreeRoot(tree *Tree) (ccore.NodeReader, *Node, ccore.Node, bool) {
 	if tree == nil {
 		return ccore.NodeReader{}, nil, ccore.Node{}, false
@@ -5707,7 +4804,7 @@ func coreNodeMatchesAnyType(rd ccore.NodeReader, n ccore.Node, names []string, l
 	if n.Null() || lang == nil {
 		return false
 	}
-	if typeNameMatchesAny(coreNodeType(rd, n, lang), names) {
+	if slices.Contains(names, coreNodeType(rd, n, lang)) {
 		return true
 	}
 	internal := Symbol(rd.Symbol(n))
@@ -5720,20 +4817,17 @@ func coreNodeMatchesAnyType(rd ccore.NodeReader, n ccore.Node, names []string, l
 	return false
 }
 
-// coreMatchesNodePredicatesList evaluates #has-parent?, #not-has-parent?,
-// #has-ancestor?, and #not-has-ancestor? directly over core value captures
-// from the nodes the cursor kept, without interning any public *Node headers.
-func (q *Query) coreMatchesNodePredicatesList(
-	preds []QueryPredicate,
-	ids [][2]uint16,
+// passesParentPredicates evaluates #has-parent?, #has-ancestor? and their negations from the
+// nodes that the cursor kept, without a Node for the captures.
+func (p *queryPattern) passesParentPredicates(
 	caps []query.NodeCapture,
 	cur *query.Cursor,
 	rd ccore.NodeReader,
 	startNode *Node,
 	lang *Language,
 ) bool {
-	for idx := range preds {
-		pred := &preds[idx]
+	for idx := range p.predicates {
+		pred := &p.predicates[idx]
 		var parentOnly, negated bool
 		switch pred.kind {
 		case predicateHasParent:
@@ -5747,7 +4841,7 @@ func (q *Query) coreMatchesNodePredicatesList(
 		default:
 			continue
 		}
-		leftID := ids[idx][0]
+		leftID := p.captureIDs[idx][0]
 		found, matched := false, false
 		for i := range caps {
 			if caps[i].Index != leftID {
@@ -5758,7 +4852,7 @@ func (q *Query) coreMatchesNodePredicatesList(
 				break
 			}
 		}
-		if !(found && (matched != negated)) {
+		if found && matched == negated {
 			return false
 		}
 	}
@@ -5782,7 +4876,7 @@ func coreHasAncestor(cur *query.Cursor, ref query.NodeRef, types []string, paren
 		}
 	}
 	for p := startNode.Parent(); p != nil; p = p.Parent() {
-		if nodeTypeMatchesAnyWithReader(p, types, lang, publicQueryReader{}) {
+		if nodeTypeMatchesAny(p, types, lang) {
 			return true
 		}
 		if parentOnly {
@@ -5790,34 +4884,4 @@ func coreHasAncestor(cur *query.Cursor, ref query.NodeRef, types []string, paren
 		}
 	}
 	return false
-}
-
-// installCoreValueArmPredFilter evaluates arm-local alternation predicates
-// directly over value captures without interning any public *Node headers.
-func installCoreValueArmPredFilter(
-	cur *query.Cursor,
-	rd ccore.NodeReader,
-	q *Query,
-	armPreds []coreArmPredGroup,
-	startNode *Node,
-	lang *Language,
-	source []byte,
-) {
-	if len(armPreds) == 0 {
-		return
-	}
-	cur.SetArmPredicateFilter(func(armID uint16, caps []query.NodeCapture) bool {
-		idx := int(armID) - 1
-		if idx < 0 || idx >= len(armPreds) {
-			return true
-		}
-		grp := &armPreds[idx]
-		if grp.hasNonNodePreds && !q.coreMatchesNonNodePredicatesList(grp.preds, grp.predCaptureIDs, caps, source) {
-			return false
-		}
-		if grp.hasNodePreds && !q.coreMatchesNodePredicatesList(grp.preds, grp.predCaptureIDs, caps, cur, rd, startNode, lang) {
-			return false
-		}
-		return true
-	})
 }

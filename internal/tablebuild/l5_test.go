@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/lexexact"
 	"github.com/odvcencio/gotreesitter/internal/tablebuild/ref"
 )
@@ -61,7 +61,7 @@ var l5Grammars = []struct {
 type l5Build struct {
 	tables *Tables
 	layout *Layout
-	lang   *gts.Language
+	lang   *engine.LanguageFields
 	// search is the time of Prepare through BuildRawTables; passes the time
 	// of the passes after it (the lex stage among them), RenderTables and
 	// Layout.Language.

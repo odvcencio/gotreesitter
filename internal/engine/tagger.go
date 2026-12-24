@@ -49,7 +49,7 @@ type Tagger struct {
 	// matchesBuf is reused across Tag calls to eliminate per-call slice allocation.
 	matchesBuf  []QueryMatch
 	coreCursor  *query.Cursor
-	coreCapsBuf []queryValueCapture[ccore.Node]
+	coreCapsBuf []queryValueCapture
 }
 
 // TaggerOption configures a Tagger.
@@ -260,8 +260,8 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 	}
 	lang := tree.Language()
 	q := tg.query
-	cq, metaList, armPreds, ok := q.ensureCorePlan(lang)
-	if !ok {
+	cq := q.coreFor(lang)
+	if cq == nil {
 		return nil, false
 	}
 	if tg.coreCursor == nil {
@@ -284,34 +284,23 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 
 	source := tree.Source()
 	cur.Exec(cq, rd, startVal)
-	if len(armPreds) > 0 {
-		installCoreValueArmPredFilter(cur, rd, q, armPreds, root, lang, source)
-	}
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 	var tags []Tag
 	matchedAny := false
 
 	var nm query.NodeMatch
 	for cur.Next(&nm) {
-		pi := int(nm.PatternIndex)
-		if q.isPatternDisabled(pi) {
+		pattern := &q.patterns[nm.PatternIndex]
+		if pattern.hasNonNodePredicates && !pattern.passesTextPredicates(nm.Captures, source) {
 			continue
 		}
-		meta := &metaList[pi]
-		if meta.hasNonNodePredicates {
-			if !q.coreMatchesNonNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, source) {
-				continue
-			}
-		}
-		if meta.hasNodePredicates {
-			if !q.coreMatchesNodePredicatesList(q.patterns[pi].predicates, meta.predCaptureIDs, nm.Captures, cur, rd, root, lang) {
-				continue
-			}
+		if pattern.hasNodePredicates && !pattern.passesParentPredicates(nm.Captures, cur, rd, root, lang) {
+			continue
 		}
 		matchedAny = true
 
 		var tag Tag
-		if !meta.hasDirectives {
+		if !pattern.hasDirectives {
 			var (
 				hasName  bool
 				nameNode ccore.Node
@@ -319,7 +308,7 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 				defNode  ccore.Node
 			)
 			for _, c := range nm.Captures {
-				name := cq.CaptureNameForID(uint32(c.Index))
+				name := q.captures[c.Index]
 				if hasDisabledCaps && q.isCaptureDisabled(name) {
 					continue
 				}
@@ -348,8 +337,8 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 		} else {
 			caps := tg.coreCapsBuf[:0]
 			for _, c := range nm.Captures {
-				caps = append(caps, queryValueCapture[ccore.Node]{
-					captureName: cq.CaptureNameForID(uint32(c.Index)),
+				caps = append(caps, queryValueCapture{
+					captureName: q.captures[c.Index],
 					Node:        cur.Kept(c.Node).Node,
 				})
 			}
@@ -357,7 +346,7 @@ func (tg *Tagger) tagTreeCore(tree *Tree) ([]Tag, bool) {
 				maxCoreCaps = len(caps)
 			}
 			tg.coreCapsBuf = caps
-			caps = coreApplyDirectives(q.patterns[pi].predicates, caps, rd, source)
+			caps = coreApplyDirectives(pattern.predicates, caps, rd, source)
 			tg.coreCapsBuf = caps
 			for _, c := range caps {
 				if hasDisabledCaps && q.isCaptureDisabled(c.captureName) {

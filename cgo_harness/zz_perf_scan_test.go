@@ -2190,8 +2190,7 @@ func perfScanGoParserStop(reason gotreesitter.ParseStopReason, budget time.Durat
 		class = perfScanStopParserTimeout
 	case gotreesitter.ParseStopMemoryBudget,
 		gotreesitter.ParseStopNodeLimit,
-		gotreesitter.ParseStopIterationLimit,
-		gotreesitter.ParseStopStackDepthLimit:
+		gotreesitter.ParseStopIterationLimit:
 		class = perfScanStopParserBudget
 	}
 	return &perfScanStop{
@@ -4010,8 +4009,7 @@ func TestPerfScanHelpersUnit(t *testing.T) {
 	}
 	defer baseTree.Release()
 	src := []byte(`{"a":1}   `)
-	tree := gotreesitter.NewTree(baseTree.RootNode(), src, lang)
-	_, att := (&perfScanLangMeasurer{budget: 5 * time.Second}).classifyGoAttempt(tree, nil, "", src, false, perfScanAttempt{})
+	_, att := (&perfScanLangMeasurer{budget: 5 * time.Second}).classifyGoAttempt(baseTree, nil, "", src, false, perfScanAttempt{})
 	if att.status != "go_error" || !strings.Contains(att.detail, "truncated[SILENT]") {
 		t.Fatalf("silent prefix tree classified as status=%q detail=%q, want go_error truncated[SILENT]", att.status, att.detail)
 	}
@@ -4086,13 +4084,16 @@ func TestPerfScanFullParseClassificationUnit(t *testing.T) {
 		t.Fatalf("clean memo classification = %+v", clean)
 	}
 
-	prefixNode := cleanTree.RootNode().Child(0).NamedChild(0)
-	prefixTree := gotreesitter.NewTree(prefixNode, src, lang)
-	prefix := perfScanClassifyGoFull(prefixTree, perfScanAttempt{}, src)
-	prefixTree.Release()
 	cleanTree.Release()
-	if prefix.Class != perfScanClassError || prefix.FullSpan || !strings.Contains(prefix.Reason, "at or before first non-padding byte 0") || !strings.Contains(prefix.Reason, "end 7") {
-		t.Fatalf("prefix-only classification = %+v", prefix)
+
+	lateTree, err := parser.Parse([]byte(`  {"a":1}`)) // its root starts at byte 2, after the first byte of src
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := perfScanClassifyGoFull(lateTree, perfScanAttempt{}, src)
+	lateTree.Release()
+	if late.Class != perfScanClassError || late.FullSpan || !strings.Contains(late.Reason, "at or before first non-padding byte 0") || !strings.Contains(late.Reason, "end 7") {
+		t.Fatalf("classification of a root that starts late = %+v", late)
 	}
 
 	errSrc := []byte(`{{{`)
@@ -4128,20 +4129,17 @@ func TestPerfScanFullSpanReasonStatesLeadingPaddingRule(t *testing.T) {
 	lang := grammars.JsonLanguage()
 	parser := gotreesitter.NewParser(lang)
 	src := []byte(` {"a":1}`)
-	cleanTree, err := parser.Parse(src)
+	lateTree, err := parser.Parse([]byte(`   {"a":1}`)) // its root starts at byte 3
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cleanTree.Release()
-	prefixNode := cleanTree.RootNode().Child(0).NamedChild(0)
-	prefixTree := gotreesitter.NewTree(prefixNode, src, lang)
-	defer prefixTree.Release()
-	prefix := perfScanClassifyGoFull(prefixTree, perfScanAttempt{}, src)
-	if prefix.FullSpan {
-		t.Fatalf("prefix-only classification is full span: %+v", prefix)
+	defer lateTree.Release()
+	late := perfScanClassifyGoFull(lateTree, perfScanAttempt{}, src)
+	if late.FullSpan {
+		t.Fatalf("a root that starts late is full span: %+v", late)
 	}
-	if !strings.Contains(prefix.Reason, "at or before first non-padding byte 1") || !strings.Contains(prefix.Reason, "end 8") {
-		t.Fatalf("prefix-only classification = %+v, want reason stating start at or before first non-padding byte 1 and end 8", prefix)
+	if !strings.Contains(late.Reason, "at or before first non-padding byte 1") || !strings.Contains(late.Reason, "end 8") {
+		t.Fatalf("classification = %+v, want reason stating start at or before first non-padding byte 1 and end 8", late)
 	}
 }
 
@@ -4255,10 +4253,8 @@ func TestPerfScanRejectedErrorRootRetainsClassificationFactsUnit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		errNode := parsed.RootNode().Child(0)
-		tree := gotreesitter.NewTree(errNode, src, lang)
-		retained = tree
-		return m.classifyGoAttemptWithRetention(tree, nil, "", src, keepTree, keepTree, perfScanAttempt{ns: 100})
+		retained = parsed
+		return m.classifyGoAttemptWithRetention(parsed, nil, "", src, keepTree, keepTree, perfScanAttempt{ns: 100})
 	}
 
 	axis, classification := m.measureFull(src)

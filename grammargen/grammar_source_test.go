@@ -207,7 +207,6 @@ func TestImportedJavaScriptTypeScriptTSXFortranGrammarsAreExtendable(t *testing.
 		grammar *Grammar
 	}{
 		{name: "javascript", grammar: JavaScriptGrammar()},
-		{name: "jsx", grammar: JSXGrammar()},
 		{name: "typescript", grammar: TypeScriptGrammar()},
 		{name: "tsx", grammar: TSXGrammar()},
 		{name: "fortran", grammar: FortranGrammar()},

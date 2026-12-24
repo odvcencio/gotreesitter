@@ -9,6 +9,7 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammargen"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	"github.com/odvcencio/gotreesitter/internal/lexexact"
 	"github.com/odvcencio/gotreesitter/internal/tablebuild"
 )
@@ -48,8 +49,8 @@ func TestFishLexerEndOfInputEdgesMatchC(t *testing.T) {
 	if rec == nil {
 		t.Fatal("fish layout produced no exact-lexer record")
 	}
-	if len(rec.Main.OnEOF) != len(lang.LexStates) {
-		t.Fatalf("record has %d lexer states, blob %d", len(rec.Main.OnEOF), len(lang.LexStates))
+	if len(rec.Main.OnEOF) != len(langtables.Fields(lang).LexStates) {
+		t.Fatalf("record has %d lexer states, blob %d", len(rec.Main.OnEOF), len(langtables.Fields(lang).LexStates))
 	}
 	differ := 0
 	for i, code := range rec.Main.OnEOF {
@@ -57,7 +58,7 @@ func TestFishLexerEndOfInputEdgesMatchC(t *testing.T) {
 		if step, ok := lexexact.UnpackStep(code); ok {
 			want = step.Target
 		}
-		if got := lang.LexStates[i].EOF; got != want {
+		if got := langtables.Fields(lang).LexStates[i].EOF; got != want {
 			if differ < 5 {
 				t.Errorf("lexer state %d: end-of-input edge %d, C steps to %d", i, got, want)
 			}
@@ -65,7 +66,7 @@ func TestFishLexerEndOfInputEdgesMatchC(t *testing.T) {
 		}
 	}
 	if differ > 0 {
-		t.Fatalf("%d of %d fish lexer states have an end-of-input edge that differs from C", differ, len(lang.LexStates))
+		t.Fatalf("%d of %d fish lexer states have an end-of-input edge that differs from C", differ, len(langtables.Fields(lang).LexStates))
 	}
 }
 

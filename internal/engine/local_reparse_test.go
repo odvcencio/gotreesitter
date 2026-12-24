@@ -208,7 +208,7 @@ func TestLocalReparseLeavesBrokenCodeAlone(t *testing.T) {
 	src := "type]\nr(0:"
 	lt := newLocalTester(t, "fsharp")
 	reparse := func(at int, off bool) (hash, rows uint64) {
-		defer bind.ShortcutOff(bind.ShortcutOff(off))
+		defer bind.WholeText(bind.WholeText(off))
 		tree := lt.parse(src)
 		if !tree.RootNode().HasError() {
 			t.Fatal("the text has no syntax error")

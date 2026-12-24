@@ -21,7 +21,7 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Ownership custody | 28 own, 0 lead, 178 mirror | 30 Tier 1 | [`grammars/grammar_ownership.go`](../grammars/grammar_ownership.go) |
 | Certified route reachability (23 entry points) | 4430 core, 0 legacy, 308 skip | 93.5% core | [`roottest/admission/testdata/route_reachability.golden`](../roottest/admission/testdata/route_reachability.golden) |
 
-## Certified modes, shortcuts, and providers
+## Certified modes and providers
 
 | Capability | Certified grammars | Share of certified |
 | --- | --- | --- |
@@ -32,10 +32,6 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 | Mode `Ranges` | 206 | 100.0% |
 | Mode `Forest` | 11 | 5.3% |
 | Mode `ErrReuse` | 206 | 100.0% |
-| Shortcut `default` | 38 | 18.4% |
-| Shortcut `ordinary` | 149 | 72.3% |
-| Shortcut `token-stable` | 18 | 8.7% |
-| Shortcut `token-stable-length` | 1 | 0.5% |
 | Provider `table-v1` | 4 | 1.9% |
 
 ## Uncertified cohort backlog
@@ -47,211 +43,211 @@ Verify freshness with `go run ./cmd/grammardashboard -check`, regenerate with
 
 Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability.golden` (`-` for legacy-only grammars). `Blob SHA-256` shows the first 12 hex characters (full hashes are in the `-write-json` manifest).
 
-| Grammar | Cohort | Custody | Engine | Modes | Shortcut | Providers | Route cells | Freshness | Blob SHA-256 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ada` | top-100 (#69) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `0139dc6ed4ae` |
-| `agda` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `6f257c2ec7d0` |
-| `angular` | top-100 (#82) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `483e929d2e2f` |
-| `apex` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `da3fb73c566d` |
-| `arduino` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | ordinary | - | 23/0/0 | fresh | `eb987d9471d3` |
-| `asm` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `f94607ee768d` |
-| `astro` | top-100 (#81) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `8c8b6abf73bd` |
-| `authzed` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | table-v1 | 23/0/0 | fresh | `3732f4c66442` |
-| `awk` | top-100 (#55) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | ordinary | - | 23/0/0 | fresh | `6024a2035be6` |
-| `bash` | top-50 (#8) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `9d737db2316a` |
-| `bass` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `9f43ad6b264a` |
-| `beancount` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `81887a7ecc38` |
-| `bibtex` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `08e12155f929` |
-| `bicep` | top-100 (#97) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `8b67941c9ed8` |
-| `bitbake` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `6cd32f5c981c` |
-| `blade` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `1c5bdb3c7a12` |
-| `brightscript` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `a1a14e4c0244` |
-| `c` | top-50 (#14) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | table-v1 | 23/0/0 | fresh | `c331c6dd471e` |
-| `c_sharp` | top-50 (#6) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `8ed96af28b6f` |
-| `caddy` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `00a8823b84b2` |
-| `cairo` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `dab6b5552b21` |
-| `capnp` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `5dd9bf5a5ef2` |
-| `chatito` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `33656edc33f5` |
-| `circom` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `8f7bd16e83e7` |
-| `clojure` | top-50 (#37) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `19d0d1ffd552` |
-| `cmake` | top-50 (#47) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `2fb3703a3894` |
-| `cobol` | top-100 (#70) | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | own | `a1cdec7b9098` |
-| `comment` | top-100 (#60) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 21/0/2 | fresh | `cbf1a50db3a4` |
-| `commonlisp` | top-100 (#71) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `aae9ac12832f` |
-| `cooklang` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `674d8157b7fd` |
-| `corn` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 21/0/2 | fresh | `2f989852d694` |
-| `cpon` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 17/0/6 | fresh | `e4301e52df70` |
-| `cpp` | top-50 (#9) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | table-v1 | 17/0/6 | fresh | `4144887faa8e` |
-| `crystal` | top-100 (#76) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `1472c69be162` |
-| `css` | top-50 (#12) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `9072dac122b1` |
-| `csv` | top-100 (#98) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `772b8e54dd6e` |
-| `cuda` | top-100 (#62) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `9406f80672ef` |
-| `cue` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `3c9cb5457a57` |
-| `cylc` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `fa554613483e` |
-| `d` | top-100 (#54) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `2aa8590ec89f` |
-| `dart` | top-50 (#20) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `a62dd7ffd77b` |
-| `desktop` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `5aebd4dcec30` |
-| `devicetree` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `18590bbd8405` |
-| `dhall` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | token-stable | - | 23/0/0 | fresh | `d5b9e27e9e97` |
-| `diff` | top-100 (#94) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `f8113b843284` |
-| `disassembly` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | own | `6108b2925e69` |
-| `djot` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `e931b7a671de` |
-| `dockerfile` | top-50 (#43) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `137c3253380e` |
-| `dot` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 23/0/0 | own | `3678829ce9b3` |
-| `doxygen` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `89c44af7f736` |
-| `dtd` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `71ea49c328bd` |
-| `earthfile` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `49b75de25b25` |
-| `ebnf` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `c35b2c9aa050` |
-| `editorconfig` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `55ecfbf11e1a` |
-| `eds` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 17/0/6 | fresh | `064157d32e9e` |
-| `eex` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 21/0/2 | fresh | `07f17ba3294e` |
-| `elisp` | top-100 (#74) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `5873a1d8fe39` |
-| `elixir` | top-50 (#34) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `bc3afa9bceb6` |
-| `elm` | top-100 (#56) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `360b294973ff` |
-| `elsa` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `aae2b66748d0` |
-| `embedded_template` | top-100 (#86) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 21/0/2 | fresh | `d2287e24f8ba` |
-| `enforce` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `52b6edc25310` |
-| `erlang` | top-50 (#38) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `8a8287e08f93` |
-| `facility` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `e241430b0c9c` |
-| `faust` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `0d418940878b` |
-| `fennel` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `f737ce7e7dbe` |
-| `fidl` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 23/0/0 | fresh | `16bf0c31416b` |
-| `firrtl` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `e349d9893979` |
-| `fish` | top-100 (#89) | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `6b95a9541d3d` |
-| `foam` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `7ca5e4cf3d6f` |
-| `forth` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 21/0/2 | fresh | `2e12c35be5ef` |
-| `fortran` | top-100 (#68) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `1f3308577131` |
-| `fsharp` | top-100 (#61) | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | own | `9ecfe6e0e238` |
-| `gdscript` | top-100 (#80) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `7b1198409f2f` |
-| `git_config` | top-100 (#93) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `e4839e96be3c` |
-| `git_rebase` | top-100 (#91) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `167d433e3485` |
-| `gitattributes` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, Forest, ErrReuse | ordinary | - | 23/0/0 | fresh | `a5cd1c3dc2fd` |
-| `gitcommit` | top-100 (#92) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 21/0/2 | fresh | `4229d6162f4f` |
-| `gitignore` | top-100 (#90) | mirror | ccore | Fresh, Recover, Incr, Ranges, Forest, ErrReuse | token-stable | - | 21/0/2 | fresh | `5454bc5ec4d9` |
-| `gleam` | top-100 (#77) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `03c9fc73bf46` |
-| `glsl` | top-100 (#63) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `e8f9d6c1298c` |
-| `gn` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | token-stable | - | 23/0/0 | own | `2d893189d8c4` |
-| `go` | top-50 (#10) | T1 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `bc8369e6e767` |
-| `godot_resource` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `9def4b82757d` |
-| `gomod` | top-100 (#52) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `8633fbac9d82` |
-| `graphql` | top-50 (#32) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `6bc22724e1fb` |
-| `groovy` | top-50 (#44) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `b0de66fc1e6d` |
-| `hack` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `4b3dfee1ab15` |
-| `hare` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `dcec8762fd72` |
-| `haskell` | top-50 (#35) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `ca56d8644c61` |
-| `haxe` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `d05ae0af0154` |
-| `hcl` | top-50 (#31) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `1fbd32dec491` |
-| `heex` | top-100 (#85) | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 21/0/2 | own | `f37464674a9c` |
-| `hlsl` | top-100 (#64) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `562ba8fe0a87` |
-| `html` | top-50 (#11) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `55fd912f1790` |
-| `http` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `756ac2d9b94a` |
-| `hurl` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `2d0eb24b3f1b` |
-| `hyprlang` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `80a841b901b5` |
-| `ini` | top-100 (#53) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `02d124625305` |
-| `janet` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `c61504837e99` |
-| `java` | top-50 (#5) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | table-v1 | 23/0/0 | fresh | `b67dcbb69f12` |
-| `javascript` | top-50 (#3) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | default | - | 23/0/0 | own | `098061388e83` |
-| `jinja2` | top-100 (#84) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `49d25b4b8be6` |
-| `jq` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `1152fb2ab015` |
-| `jsdoc` | top-100 (#58) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `149e24d9cafa` |
-| `json` | top-50 (#16) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `b0042c10b896` |
-| `json5` | top-100 (#51) | mirror | ccore | Fresh, Recover, Incr, Ranges, Forest, ErrReuse | token-stable | - | 23/0/0 | fresh | `4c161456fb5d` |
-| `jsonnet` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `dc2ed898ba86` |
-| `julia` | top-50 (#36) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `89b5e9d291d6` |
-| `just` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `d516e8c4c718` |
-| `kconfig` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `d0ed56067246` |
-| `kdl` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | ordinary | - | 17/0/6 | fresh | `26d44e72c626` |
-| `kotlin` | top-50 (#19) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `5fadfe468cde` |
-| `ledger` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `791c1b37d0ef` |
-| `less` | top-100 (#100) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `312b05544657` |
-| `linkerscript` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 17/0/6 | fresh | `af81f34edab1` |
-| `liquid` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `fc6119934a0e` |
-| `llvm` | top-100 (#99) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `07e9534147d8` |
-| `lua` | top-50 (#21) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `196350692d10` |
-| `luau` | top-100 (#79) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `0f5b439b6b70` |
-| `make` | top-50 (#46) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `602e74e7cf4d` |
-| `markdown` | top-50 (#25) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 21/0/2 | fresh | `7c78c4f3cd3c` |
-| `markdown_inline` | top-100 (#57) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 21/0/2 | fresh | `ed98b8942fef` |
-| `matlab` | top-50 (#50) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `df5968ecf48c` |
-| `mermaid` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `a0fd20be110c` |
-| `meson` | top-100 (#95) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `2b0cb9226cfd` |
-| `mojo` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `05882cd6cec0` |
-| `move` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `7940fe583393` |
-| `nginx` | top-100 (#88) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `1db325672363` |
-| `nickel` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `250d7f9c814b` |
-| `nim` | top-100 (#75) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `7ac328949a87` |
-| `ninja` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `fb0c36152734` |
-| `nix` | top-50 (#40) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | ordinary | - | 23/0/0 | fresh | `a67e09e252cf` |
-| `norg` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `e8a165f4fd77` |
-| `nushell` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `f4c61e2202d9` |
-| `objc` | top-50 (#41) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `d5213789b38c` |
-| `ocaml` | top-50 (#39) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `9ef132c4dfe2` |
-| `odin` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `5f7bd643b875` |
-| `org` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 21/0/2 | fresh | `386bd8db61d9` |
-| `pascal` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `6743659403aa` |
-| `pem` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 23/0/0 | fresh | `afaf4a55f8c2` |
-| `perl` | top-50 (#33) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `e8482bdaaa05` |
-| `php` | top-50 (#7) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `f4e4679e4a13` |
-| `pkl` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `362429548a32` |
-| `powershell` | top-50 (#28) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `9d638330516c` |
-| `prisma` | top-100 (#87) | mirror | ccore | Fresh, Recover, Incr, Ranges, Forest, ErrReuse | token-stable | - | 23/0/0 | fresh | `d393a771a132` |
-| `prolog` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `b60e303d8da0` |
-| `promql` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `a1f77b09da21` |
-| `properties` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | token-stable-length | - | 21/0/2 | own | `a64b054e72f1` |
-| `proto` | top-50 (#42) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 17/0/6 | fresh | `f2803bc3857c` |
-| `pug` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `04ff1cdb4c4d` |
-| `puppet` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `259e95b8710f` |
-| `purescript` | top-100 (#78) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `7d3ec5d389c4` |
-| `python` | top-50 (#4) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `ea2fe9ddb164` |
-| `ql` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `8990cc2ed103` |
-| `r` | top-50 (#29) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `7ff587b9696a` |
-| `racket` | top-100 (#73) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `215bd065155c` |
-| `regex` | top-100 (#59) | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `5d0b3e5daf6a` |
-| `rego` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `f02146a30789` |
-| `requirements` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 17/0/6 | own | `a40907203128` |
-| `rescript` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `cc5241022dcc` |
-| `robot` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `5381463927c7` |
-| `ron` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | token-stable | - | 23/0/0 | fresh | `818dcd91ca13` |
-| `rst` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `bdcccd92d4c8` |
-| `ruby` | top-50 (#17) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `57aef7ee69e6` |
-| `rust` | top-50 (#15) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `7c8ce1bcef24` |
-| `scala` | top-50 (#30) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `b12a3d4c0eab` |
-| `scheme` | top-100 (#72) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `4abdb781fc51` |
-| `scss` | top-50 (#27) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | token-stable | - | 17/0/6 | fresh | `b4b1ab0db372` |
-| `smithy` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `6d6403b184d9` |
-| `solidity` | top-50 (#49) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `0ca7034acec7` |
-| `sparql` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | token-stable | - | 23/0/0 | fresh | `26a76727ed65` |
-| `sql` | top-50 (#13) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `538645defd6b` |
-| `squirrel` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | token-stable | - | 23/0/0 | own | `51daa3e7e91d` |
-| `ssh_config` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `5ea73da96dba` |
-| `starlark` | top-100 (#96) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `980a022216c2` |
-| `svelte` | top-50 (#26) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `aa25d59a0dba` |
-| `swift` | top-50 (#18) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `b6e969b1c37d` |
-| `tablegen` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `942eed6d34f3` |
-| `tcl` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `98a3966348cd` |
-| `teal` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `8b3b416ef077` |
-| `templ` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `0955705ff1aa` |
-| `textproto` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 23/0/0 | fresh | `c1d146eda32b` |
-| `thrift` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `fa88481145bb` |
-| `tlaplus` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `e3402e5443a8` |
-| `tmux` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `d48505779956` |
-| `todotxt` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `2111b370f85f` |
-| `toml` | top-50 (#24) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `a012151a0872` |
-| `tsx` | top-50 (#2) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `df7651e42f35` |
-| `turtle` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `df13c3a058b5` |
-| `twig` | top-100 (#83) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | default | - | 21/0/2 | fresh | `fe18481ee128` |
-| `typescript` | top-50 (#1) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `869f6cc09b4b` |
-| `typst` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `14bbe2c2859f` |
-| `uxntal` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | token-stable | - | 23/0/0 | own | `9383fd05183b` |
-| `v` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `923951180425` |
-| `verilog` | top-100 (#66) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `682ff0539053` |
-| `vhdl` | top-100 (#67) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `95d1e1d30e68` |
-| `vimdoc` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `f15ead48bc0a` |
-| `vue` | top-50 (#48) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `edecc36c3017` |
-| `wat` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `f88667b8c1ee` |
-| `wgsl` | top-100 (#65) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `989ebfd229b8` |
-| `wolfram` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 17/0/6 | fresh | `c5ea31e54bbc` |
-| `xml` | top-50 (#23) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `f8efedd7d81a` |
-| `yaml` | top-50 (#22) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | own | `db5670775a21` |
-| `yuck` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `c59eabce7d1d` |
-| `zig` | top-50 (#45) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | ordinary | - | 23/0/0 | fresh | `02ae2f46c611` |
+| Grammar | Cohort | Custody | Engine | Modes | Providers | Route cells | Freshness | Blob SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `ada` | top-100 (#69) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `0139dc6ed4ae` |
+| `agda` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `6f257c2ec7d0` |
+| `angular` | top-100 (#82) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `483e929d2e2f` |
+| `apex` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `da3fb73c566d` |
+| `arduino` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | - | 23/0/0 | fresh | `eb987d9471d3` |
+| `asm` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `f94607ee768d` |
+| `astro` | top-100 (#81) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `8c8b6abf73bd` |
+| `authzed` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | table-v1 | 23/0/0 | fresh | `3732f4c66442` |
+| `awk` | top-100 (#55) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | - | 23/0/0 | fresh | `6024a2035be6` |
+| `bash` | top-50 (#8) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `9d737db2316a` |
+| `bass` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `9f43ad6b264a` |
+| `beancount` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `81887a7ecc38` |
+| `bibtex` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `08e12155f929` |
+| `bicep` | top-100 (#97) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `8b67941c9ed8` |
+| `bitbake` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `6cd32f5c981c` |
+| `blade` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `1c5bdb3c7a12` |
+| `brightscript` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `a1a14e4c0244` |
+| `c` | top-50 (#14) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | table-v1 | 23/0/0 | fresh | `c331c6dd471e` |
+| `c_sharp` | top-50 (#6) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `8ed96af28b6f` |
+| `caddy` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `00a8823b84b2` |
+| `cairo` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `dab6b5552b21` |
+| `capnp` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `5dd9bf5a5ef2` |
+| `chatito` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `33656edc33f5` |
+| `circom` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `8f7bd16e83e7` |
+| `clojure` | top-50 (#37) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `19d0d1ffd552` |
+| `cmake` | top-50 (#47) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `2fb3703a3894` |
+| `cobol` | top-100 (#70) | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | own | `a1cdec7b9098` |
+| `comment` | top-100 (#60) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 21/0/2 | fresh | `cbf1a50db3a4` |
+| `commonlisp` | top-100 (#71) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `aae9ac12832f` |
+| `cooklang` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `674d8157b7fd` |
+| `corn` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 21/0/2 | fresh | `2f989852d694` |
+| `cpon` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `e4301e52df70` |
+| `cpp` | top-50 (#9) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | table-v1 | 17/0/6 | fresh | `4144887faa8e` |
+| `crystal` | top-100 (#76) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `1472c69be162` |
+| `css` | top-50 (#12) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `9072dac122b1` |
+| `csv` | top-100 (#98) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `772b8e54dd6e` |
+| `cuda` | top-100 (#62) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `9406f80672ef` |
+| `cue` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `3c9cb5457a57` |
+| `cylc` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `fa554613483e` |
+| `d` | top-100 (#54) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `2aa8590ec89f` |
+| `dart` | top-50 (#20) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `a62dd7ffd77b` |
+| `desktop` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `5aebd4dcec30` |
+| `devicetree` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `18590bbd8405` |
+| `dhall` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `d5b9e27e9e97` |
+| `diff` | top-100 (#94) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `f8113b843284` |
+| `disassembly` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | own | `6108b2925e69` |
+| `djot` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `e931b7a671de` |
+| `dockerfile` | top-50 (#43) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `137c3253380e` |
+| `dot` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | own | `3678829ce9b3` |
+| `doxygen` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `89c44af7f736` |
+| `dtd` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `71ea49c328bd` |
+| `earthfile` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | own | `49b75de25b25` |
+| `ebnf` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `c35b2c9aa050` |
+| `editorconfig` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `55ecfbf11e1a` |
+| `eds` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `064157d32e9e` |
+| `eex` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 21/0/2 | fresh | `07f17ba3294e` |
+| `elisp` | top-100 (#74) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `5873a1d8fe39` |
+| `elixir` | top-50 (#34) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `bc3afa9bceb6` |
+| `elm` | top-100 (#56) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `360b294973ff` |
+| `elsa` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `aae2b66748d0` |
+| `embedded_template` | top-100 (#86) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 21/0/2 | fresh | `d2287e24f8ba` |
+| `enforce` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `52b6edc25310` |
+| `erlang` | top-50 (#38) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `8a8287e08f93` |
+| `facility` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `e241430b0c9c` |
+| `faust` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `0d418940878b` |
+| `fennel` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `f737ce7e7dbe` |
+| `fidl` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `16bf0c31416b` |
+| `firrtl` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `e349d9893979` |
+| `fish` | top-100 (#89) | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | own | `6b95a9541d3d` |
+| `foam` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `7ca5e4cf3d6f` |
+| `forth` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 21/0/2 | fresh | `2e12c35be5ef` |
+| `fortran` | top-100 (#68) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `1f3308577131` |
+| `fsharp` | top-100 (#61) | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | own | `9ecfe6e0e238` |
+| `gdscript` | top-100 (#80) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `7b1198409f2f` |
+| `git_config` | top-100 (#93) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `e4839e96be3c` |
+| `git_rebase` | top-100 (#91) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `167d433e3485` |
+| `gitattributes` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, Forest, ErrReuse | - | 23/0/0 | fresh | `a5cd1c3dc2fd` |
+| `gitcommit` | top-100 (#92) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 21/0/2 | fresh | `4229d6162f4f` |
+| `gitignore` | top-100 (#90) | mirror | ccore | Fresh, Recover, Incr, Ranges, Forest, ErrReuse | - | 21/0/2 | fresh | `5454bc5ec4d9` |
+| `gleam` | top-100 (#77) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `03c9fc73bf46` |
+| `glsl` | top-100 (#63) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `e8f9d6c1298c` |
+| `gn` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | own | `2d893189d8c4` |
+| `go` | top-50 (#10) | T1 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | own | `bc8369e6e767` |
+| `godot_resource` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `9def4b82757d` |
+| `gomod` | top-100 (#52) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `8633fbac9d82` |
+| `graphql` | top-50 (#32) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `6bc22724e1fb` |
+| `groovy` | top-50 (#44) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `b0de66fc1e6d` |
+| `hack` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `4b3dfee1ab15` |
+| `hare` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `dcec8762fd72` |
+| `haskell` | top-50 (#35) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `ca56d8644c61` |
+| `haxe` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `d05ae0af0154` |
+| `hcl` | top-50 (#31) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `1fbd32dec491` |
+| `heex` | top-100 (#85) | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 21/0/2 | own | `f37464674a9c` |
+| `hlsl` | top-100 (#64) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `562ba8fe0a87` |
+| `html` | top-50 (#11) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `55fd912f1790` |
+| `http` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | own | `756ac2d9b94a` |
+| `hurl` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | own | `2d0eb24b3f1b` |
+| `hyprlang` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `80a841b901b5` |
+| `ini` | top-100 (#53) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `02d124625305` |
+| `janet` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `c61504837e99` |
+| `java` | top-50 (#5) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | table-v1 | 23/0/0 | fresh | `b67dcbb69f12` |
+| `javascript` | top-50 (#3) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | - | 23/0/0 | own | `098061388e83` |
+| `jinja2` | top-100 (#84) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `49d25b4b8be6` |
+| `jq` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | own | `1152fb2ab015` |
+| `jsdoc` | top-100 (#58) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `149e24d9cafa` |
+| `json` | top-50 (#16) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `b0042c10b896` |
+| `json5` | top-100 (#51) | mirror | ccore | Fresh, Recover, Incr, Ranges, Forest, ErrReuse | - | 23/0/0 | fresh | `4c161456fb5d` |
+| `jsonnet` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | own | `dc2ed898ba86` |
+| `julia` | top-50 (#36) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `89b5e9d291d6` |
+| `just` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `d516e8c4c718` |
+| `kconfig` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `d0ed56067246` |
+| `kdl` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | - | 17/0/6 | fresh | `26d44e72c626` |
+| `kotlin` | top-50 (#19) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `5fadfe468cde` |
+| `ledger` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `791c1b37d0ef` |
+| `less` | top-100 (#100) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `312b05544657` |
+| `linkerscript` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `af81f34edab1` |
+| `liquid` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | own | `fc6119934a0e` |
+| `llvm` | top-100 (#99) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `07e9534147d8` |
+| `lua` | top-50 (#21) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `196350692d10` |
+| `luau` | top-100 (#79) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `0f5b439b6b70` |
+| `make` | top-50 (#46) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `602e74e7cf4d` |
+| `markdown` | top-50 (#25) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 21/0/2 | fresh | `7c78c4f3cd3c` |
+| `markdown_inline` | top-100 (#57) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 21/0/2 | fresh | `ed98b8942fef` |
+| `matlab` | top-50 (#50) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `df5968ecf48c` |
+| `mermaid` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `a0fd20be110c` |
+| `meson` | top-100 (#95) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `2b0cb9226cfd` |
+| `mojo` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `05882cd6cec0` |
+| `move` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `7940fe583393` |
+| `nginx` | top-100 (#88) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `1db325672363` |
+| `nickel` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | own | `250d7f9c814b` |
+| `nim` | top-100 (#75) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `7ac328949a87` |
+| `ninja` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `fb0c36152734` |
+| `nix` | top-50 (#40) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | - | 23/0/0 | fresh | `a67e09e252cf` |
+| `norg` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `e8a165f4fd77` |
+| `nushell` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `f4c61e2202d9` |
+| `objc` | top-50 (#41) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `d5213789b38c` |
+| `ocaml` | top-50 (#39) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `9ef132c4dfe2` |
+| `odin` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `5f7bd643b875` |
+| `org` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 21/0/2 | fresh | `386bd8db61d9` |
+| `pascal` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `6743659403aa` |
+| `pem` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `afaf4a55f8c2` |
+| `perl` | top-50 (#33) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `e8482bdaaa05` |
+| `php` | top-50 (#7) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `f4e4679e4a13` |
+| `pkl` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `362429548a32` |
+| `powershell` | top-50 (#28) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `9d638330516c` |
+| `prisma` | top-100 (#87) | mirror | ccore | Fresh, Recover, Incr, Ranges, Forest, ErrReuse | - | 23/0/0 | fresh | `d393a771a132` |
+| `prolog` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `b60e303d8da0` |
+| `promql` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `a1f77b09da21` |
+| `properties` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 21/0/2 | own | `a64b054e72f1` |
+| `proto` | top-50 (#42) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `f2803bc3857c` |
+| `pug` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `04ff1cdb4c4d` |
+| `puppet` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `259e95b8710f` |
+| `purescript` | top-100 (#78) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `7d3ec5d389c4` |
+| `python` | top-50 (#4) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | own | `ea2fe9ddb164` |
+| `ql` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `8990cc2ed103` |
+| `r` | top-50 (#29) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `7ff587b9696a` |
+| `racket` | top-100 (#73) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `215bd065155c` |
+| `regex` | top-100 (#59) | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | own | `5d0b3e5daf6a` |
+| `rego` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `f02146a30789` |
+| `requirements` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | own | `a40907203128` |
+| `rescript` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `cc5241022dcc` |
+| `robot` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | own | `5381463927c7` |
+| `ron` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `818dcd91ca13` |
+| `rst` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | own | `bdcccd92d4c8` |
+| `ruby` | top-50 (#17) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `57aef7ee69e6` |
+| `rust` | top-50 (#15) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `7c8ce1bcef24` |
+| `scala` | top-50 (#30) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `b12a3d4c0eab` |
+| `scheme` | top-100 (#72) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `4abdb781fc51` |
+| `scss` | top-50 (#27) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `b4b1ab0db372` |
+| `smithy` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `6d6403b184d9` |
+| `solidity` | top-50 (#49) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `0ca7034acec7` |
+| `sparql` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `26a76727ed65` |
+| `sql` | top-50 (#13) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `538645defd6b` |
+| `squirrel` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | - | 23/0/0 | own | `51daa3e7e91d` |
+| `ssh_config` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `5ea73da96dba` |
+| `starlark` | top-100 (#96) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `980a022216c2` |
+| `svelte` | top-50 (#26) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `aa25d59a0dba` |
+| `swift` | top-50 (#18) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | own | `b6e969b1c37d` |
+| `tablegen` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `942eed6d34f3` |
+| `tcl` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `98a3966348cd` |
+| `teal` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `8b3b416ef077` |
+| `templ` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `0955705ff1aa` |
+| `textproto` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `c1d146eda32b` |
+| `thrift` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `fa88481145bb` |
+| `tlaplus` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `e3402e5443a8` |
+| `tmux` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `d48505779956` |
+| `todotxt` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `2111b370f85f` |
+| `toml` | top-50 (#24) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `a012151a0872` |
+| `tsx` | top-50 (#2) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | own | `df7651e42f35` |
+| `turtle` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `df13c3a058b5` |
+| `twig` | top-100 (#83) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 21/0/2 | fresh | `fe18481ee128` |
+| `typescript` | top-50 (#1) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | own | `869f6cc09b4b` |
+| `typst` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `14bbe2c2859f` |
+| `uxntal` | tail | T2 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | - | 23/0/0 | own | `9383fd05183b` |
+| `v` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `923951180425` |
+| `verilog` | top-100 (#66) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `682ff0539053` |
+| `vhdl` | top-100 (#67) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `95d1e1d30e68` |
+| `vimdoc` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `f15ead48bc0a` |
+| `vue` | top-50 (#48) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `edecc36c3017` |
+| `wat` | tail | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `f88667b8c1ee` |
+| `wgsl` | top-100 (#65) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `989ebfd229b8` |
+| `wolfram` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `c5ea31e54bbc` |
+| `xml` | top-50 (#23) | T1 mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `f8efedd7d81a` |
+| `yaml` | top-50 (#22) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | own | `b6bc373460f3` |
+| `yuck` | tail | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 23/0/0 | fresh | `c59eabce7d1d` |
+| `zig` | top-50 (#45) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `02ae2f46c611` |

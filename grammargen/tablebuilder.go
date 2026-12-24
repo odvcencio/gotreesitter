@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	"github.com/odvcencio/gotreesitter/internal/tablebuild"
 )
 
@@ -33,14 +35,14 @@ func generate(ctx context.Context, g *Grammar, withBlob, keepPrimaryStateIDs boo
 	if err != nil {
 		return nil, fmt.Errorf("tablebuild: %w", err)
 	}
-	lang.Metadata = gotreesitter.LanguageMetadata{MajorVersion: g.Version[0], MinorVersion: g.Version[1], PatchVersion: g.Version[2]}
+	lang.Metadata = engine.LanguageMetadata{MajorVersion: g.Version[0], MinorVersion: g.Version[1], PatchVersion: g.Version[2]}
 	finishBlobLanguage(lang, keepPrimaryStateIDs)
-	report.Language = lang
+	report.Language = langtables.New(lang)
 	report.SymbolCount = int(lang.SymbolCount)
 	report.StateCount = int(lang.StateCount)
 	report.TokenCount = int(lang.TokenCount)
 	if withBlob {
-		if report.Blob, err = encodeLanguageBlob(lang); err != nil {
+		if report.Blob, err = gotreesitter.EncodeLanguageBlob(report.Language); err != nil {
 			return nil, fmt.Errorf("encode: %w", err)
 		}
 	}
@@ -54,30 +56,27 @@ func generate(ctx context.Context, g *Grammar, withBlob, keepPrimaryStateIDs boo
 //   - adjacent lex ranges with one target merge (cmd/ts2go/compact.go: fn
 //     compactTransitions; the C text spells each range apart, and the merge
 //     changes no step);
-//   - generated repeat helpers are marked (InferGeneratedRepeatAuxMetadata,
-//     which the loader also runs);
 //   - the primary state ids are left out for blob builds: no runtime code
 //     reads them (the C emitter reads them when keepPrimaryStateIDs is true,
 //     and the layout check of internal/tablebuild compares them before this
 //     step).
-func finishBlobLanguage(lang *gotreesitter.Language, keepPrimaryStateIDs bool) {
+func finishBlobLanguage(lang *engine.LanguageFields, keepPrimaryStateIDs bool) {
 	for i := range lang.LexStates {
 		lang.LexStates[i].Transitions = mergeLexRanges(lang.LexStates[i].Transitions)
 	}
 	for i := range lang.KeywordLexStates {
 		lang.KeywordLexStates[i].Transitions = mergeLexRanges(lang.KeywordLexStates[i].Transitions)
 	}
-	gotreesitter.InferGeneratedRepeatAuxMetadata(lang)
 	if !keepPrimaryStateIDs {
 		lang.PrimaryStateIDs = nil
 	}
 }
 
-func mergeLexRanges(ts []gotreesitter.LexTransition) []gotreesitter.LexTransition {
+func mergeLexRanges(ts []engine.LexTransition) []engine.LexTransition {
 	if len(ts) == 0 {
 		return ts
 	}
-	merged := make([]gotreesitter.LexTransition, 0, len(ts))
+	merged := make([]engine.LexTransition, 0, len(ts))
 	for _, tr := range ts {
 		if n := len(merged); n > 0 {
 			prev := merged[n-1]

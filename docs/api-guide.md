@@ -181,6 +181,22 @@ first child for a byte.
 return the node that C's functions of the same name return. For an empty range
 that can be a larger node than `NodeAtByte` gives.
 
+### Node types as numbers
+
+`node.Type(lang)` returns the type of a node as text. You can also look up the number of a
+type once and compare numbers:
+
+```go
+lambda, ok := lang.SymbolForName("lambda", true)
+// ...
+if node.Symbol() == lambda {
+```
+
+The second argument says whether you mean a named node type or a token: in Python, `lambda`
+is an expression and also the keyword at its start. All nodes of such a type have the same
+number. `SymbolForName` returns false for a name that no node can have. Several rules of a
+grammar can make nodes of one type; `node.GrammarSymbol()` is the number of the rule.
+
 ## Code-understanding helpers (moved to canopy)
 
 The compiled syntax-fact and code-understanding extractors (`FactProgram`,
@@ -253,6 +269,18 @@ for {
 
 The query engine supports the full S-expression pattern language: structural quantifiers (`?`, `*`, `+`), alternation (`[...]`), field constraints, negated fields (`!field`), the anchor operator (`.`), and all standard predicates. See the [query API table](languages.md#query-api).
 
+A query means what it means in tree-sitter. Two rules are easy to miss:
+
+- A predicate stands inside the parentheses of its pattern:
+  `((identifier) @name (#eq? @name "main"))`.
+- A predicate in one branch of an alternation applies to the whole pattern, so use a
+  capture name there that no other branch uses.
+
+`NewQuery` returns an error if a query breaks one of them. It does not look for
+patterns that can never match, such as a node inside a parent that never has one.
+`NewQueryWithOptions` with `WithStrictPatternValidation()` reports those too, as
+tree-sitter does; the check takes up to 0.5 seconds for a bundled query.
+
 ### Search a part of a file
 
 `SetByteRange` and `SetPointRange` find the matches that touch a range. Such a match can be
@@ -264,7 +292,8 @@ cursor.SetPointRange(gotreesitter.Point{Row: 5000}, gotreesitter.Point{Row: 5050
 cursor.SetContainingPointRange(gotreesitter.Point{Row: 4500}, gotreesitter.Point{Row: 5550})
 ```
 
-`SetContainingByteRange` does the same with bytes.
+`SetContainingByteRange` does the same with bytes. All four return false, and change nothing,
+when the end of the range lies before its start.
 
 ### `NextMatch` vs `NextCapture`
 
@@ -273,7 +302,7 @@ across all matches (by start byte, then pattern index — matching C's
 `ts_query_cursor_next_capture`). It checks predicates on the captures a match
 holds when each capture is emitted, skips captures outside the cursor's byte or
 point range, and allocates nothing per capture for patterns without directives.
-Under `SetMatchLimit`, `NextCapture` counts each match on its first passing
+Under `SetMaxMatches`, `NextCapture` counts each match on its first passing
 capture and stops at the first capture of the match past the limit, so
 `NextCapture` and `NextMatch` can return different sets. If you need captures
 grouped by match (the pre-`#2098` order), call `NextMatch()` and iterate
@@ -320,7 +349,7 @@ for {
 }
 ```
 
-Multi-pattern queries generate one struct per pattern with `MatchPatternN` conversion helpers.
+A capture that one match can hold several times, such as one behind `+` or `*`, becomes a field of the type `[]*gotreesitter.Node`. Multi-pattern queries generate one struct per pattern with `MatchPatternN` conversion helpers.
 
 ## Multi-language documents (injection parsing)
 
@@ -341,7 +370,14 @@ for _, inj := range result.Injections {
 }
 ```
 
-It supports static (`#set! injection.language "javascript"`) and dynamic (`@injection.language` capture) language detection, recursive nested injections, and incremental reparse with child tree reuse.
+A pattern captures the embedded text as `@injection.content`. The name of its language comes from the first of these that the match or its pattern has:
+
+1. the capture `@injection.language`, such as the word after a Markdown fence;
+2. `(#set! injection.language "javascript")`;
+3. `(#set! injection.self)`, the language of the document that the pattern searches;
+4. `(#set! injection.parent)`, the language around that document.
+
+Embedded text can have injections too. `ParseIncremental` keeps the trees of the parts whose text did not change.
 
 The text of the content node's named children is left out, because it belongs to the outer document. In this Markdown file, the list and the quote own the indentation and the `> `, and the YAML code is `a: 1`, `b:`, `  c: 2`:
 
@@ -370,6 +406,16 @@ The text of the content node's named children is left out, because it belongs to
 ```
 
 Neovim reads these queries in the same way. tree-sitter's own highlighter leaves out the anonymous children too.
+
+In a template, the pieces of HTML between the code belong together: an element can start in one piece and end in another. With `injection.combined`, all matches of a pattern that name the same language are one document:
+
+```scheme
+((content) @injection.content
+ (#set! injection.language "html")
+ (#set! injection.combined))
+```
+
+`inj.Ranges` then has the pieces in the order of the text, and `inj.Tree` is one tree for all of them.
 
 ## Source rewriting
 
@@ -444,7 +490,8 @@ in a longer file.
 Even so, the work does not depend on the edit alone. `Tree.Edit` goes down the
 path to the change and along the child lists on that path, so it takes longer in
 a very long list. It does not visit the rest of the tree: a `*Node` that you hold
-is brought up to date when you next read it.
+is brought up to date when you next read it. There is no call like C's
+`ts_node_edit`, because a node that you hold needs none.
 
 When no edit has occurred, `ParseIncremental` detects the nil-edit on a pointer check and returns without allocating (`TestIncrementalNoEditAllocations` in `roottest/parse` checks this). It returns the old tree itself and adds a handle to it, so releasing the old tree does not invalidate the result.
 
@@ -827,7 +874,7 @@ if err != nil {
 visible := hl.HighlightTreeRange(tree, firstByte, endByte)
 ```
 
-`HighlightTreeRange` returns what `Highlight` returns for the whole source, cut at both ends of the range. The query goes only through the nodes that touch the range, and only the injected documents that touch it are parsed, so the time depends on the size of the range and not on the size of the file. After an edit, update the tree as [Incremental reparsing](#incremental-reparsing) shows and ask again. `HighlightTreeRangeUTF16` takes and returns offsets in UTF-16 code units.
+`HighlightTreeRange` returns what `Highlight` returns for the whole source, cut at both ends of the range. The query goes only through the nodes that touch the range, and only the injected documents that touch it are parsed, so the time depends on the size of the range and not on the size of the file. The HTML of a template is an exception: it is one document, so all of it is parsed if a part of it is in the range. After an edit, update the tree as [Incremental reparsing](#incremental-reparsing) shows and ask again. `HighlightTreeRangeUTF16` takes and returns offsets in UTF-16 code units.
 
 Code inside a document gets the colors of its own language if the program imports the aggregate `grammars` package:
 
@@ -840,6 +887,14 @@ Code inside a document gets the colors of its own language if the program import
 | Earthfile | `RUN` shell commands |
 | justfile | Recipe bodies (using `#!` interpreter or Bash) |
 | YAML | `run`, `script`, `before_script`, and `after_script` shell values |
+| ERB | The HTML, and the Ruby code between `<%` and `%>` |
+| PHP | The HTML around the code, and heredocs and nowdocs whose end mark names a language, such as `SQL` |
+| Twig | The HTML |
+| Liquid | The HTML, the contents of `style`, `stylesheet`, `javascript` and `schema`, and YAML frontmatter |
+| EEx, HEEx | The Elixir code |
+| templ | `<script>`, `<style>`, and the bodies of script templates |
+
+This goes on inside the embedded code, down to ten levels: a `<script>` in the HTML of an ERB file has colors, and so has one in the HTML of a Markdown fence.
 
 The language comes from the fence, or from the `lang` or `type` attribute of the element. It can be a language name (`kotlin`), an alias (`c++`), or a file extension (`kt`). Code in a language without a grammar stays plain. Builds with the `grammar_subset` tag and the standalone grammar packages do not do this by themselves. To add it there, or to change what a language does, call `RegisterHighlighterInjection`.
 

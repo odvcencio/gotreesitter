@@ -71,6 +71,11 @@ func TestParityQueryNextCaptureOrder(t *testing.T) {
 		{id: "repeated_capture_per_match", lang: "json", source: `[1,2,3]`,
 			query: `(array ["," (number)]* @x)`,
 			want:  []string{"x:1", "x:1", "x:1", "x:1", "x:1", "x:,", "x:2", "x:,", "x:3"}},
+		// A directive can start with a matcher in place of a keyword, so @d has to wait for @k. The grammar has
+		// two symbols named "directive".
+		{id: "capture_waits_for_an_uncertain_child", lang: "caddy", source: "a.b {\n\t@m {\n\t\tpath /x\n\t}\n}\n",
+			query: `(directive (keyword) @k) @d`,
+			want:  []string{"d:path /x\n", "k:path"}},
 	}
 	ran := 0
 	for _, tc := range cases {

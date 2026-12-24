@@ -10,19 +10,19 @@ import (
 
 // fuzzBlobLoaderSeedFiles are a handful of the smallest real shipped grammar
 // blobs, used as a starting corpus for FuzzLoadLanguage so the fuzzer spends
-// its time mutating genuine gzip+gob+envelope structure instead of
-// rediscovering gzip's magic bytes from nothing.
+// its time mutating real files instead of rediscovering gzip's magic bytes from
+// nothing. The last ones have the format of v0.50.0 and of v1.0.0-rc.4.
 var fuzzBlobLoaderSeedFiles = []string{
 	"grammars/grammar_blobs/eds.bin",
 	"grammars/grammar_blobs/pem.bin",
 	"grammars/grammar_blobs/todotxt.bin",
 	"grammars/grammar_blobs/ebnf.bin",
 	"grammars/grammar_blobs/ini.bin",
+	"internal/engine/testdata/old_format/json_v0.50.0.bin",
+	"internal/engine/testdata/old_format/all_fields_v1.0.0-rc.4.bin",
 }
 
-// FuzzLoadLanguage exercises the blob loader (LoadLanguage, and transitively
-// UnwrapLanguageBlobVersionHeader, UnwrapLanguageBlobEnvelope,
-// ReadAllGzipWithSizeHint, and validateDecodedLanguage) against arbitrary
+// FuzzLoadLanguage exercises the blob loader (LoadLanguage) against arbitrary
 // bytes. It is the fuzz target for hardening/fuzz-blob-safety finding #1
 // (decompression bomb / unvalidated table indices): a malformed or
 // adversarial blob must return an error, never panic, and never allocate

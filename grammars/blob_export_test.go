@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestBlobByName_Go(t *testing.T) {
@@ -101,7 +102,7 @@ func TestLuaBlobCarriesNonTerminalAliasMap(t *testing.T) {
 		if sym < 0 {
 			t.Fatalf("lua symbol %q not found", name)
 		}
-		if sym >= len(lang.NonTerminalAliasMap) || len(lang.NonTerminalAliasMap[sym]) == 0 {
+		if aliases := langtables.Fields(lang).NonTerminalAliasMap; sym >= len(aliases) || len(aliases[sym]) == 0 {
 			t.Fatalf("lua alias map row for %q is missing or empty", name)
 		}
 	}
@@ -120,11 +121,12 @@ func TestTealBlobPreservesAliasedStringContentWrappers(t *testing.T) {
 				break
 			}
 		}
-		if sym < 0 || sym >= len(lang.NonTerminalAliasMap) {
+		aliasMap := langtables.Fields(lang).NonTerminalAliasMap
+		if sym < 0 || sym >= len(aliasMap) {
 			t.Fatalf("missing alias map for %q", name)
 		}
-		aliases := lang.NonTerminalAliasMap[sym]
-		if len(aliases) != 2 || aliases[0] != gotreesitter.Symbol(sym) || lang.SymbolNames[aliases[1]] != "string_content" {
+		aliases := aliasMap[sym]
+		if len(aliases) != 2 || int(aliases[0]) != sym || lang.SymbolNames[aliases[1]] != "string_content" {
 			t.Fatalf("alias map for %q = %v, want self and string_content", name, aliases)
 		}
 	}
@@ -148,10 +150,11 @@ func TestOrgBlobPreservesAliasedExpressionWrappers(t *testing.T) {
 				break
 			}
 		}
-		if sym < 0 || sym >= len(lang.NonTerminalAliasMap) {
+		aliasMap := langtables.Fields(lang).NonTerminalAliasMap
+		if sym < 0 || sym >= len(aliasMap) {
 			t.Fatalf("missing alias map for %q", name)
 		}
-		aliases := lang.NonTerminalAliasMap[sym]
+		aliases := aliasMap[sym]
 		if len(aliases) != len(want) {
 			t.Fatalf("alias map for %q = %v, want %v", name, aliases, want)
 		}

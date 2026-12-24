@@ -2,7 +2,9 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -33,9 +35,11 @@ type Injection struct {
 	// was not registered.
 	Tree *Tree
 	// Ranges are the source ranges this tree covers. There is more than one if the
-	// content node has named children, whose text the injection leaves out.
+	// content node has named children, whose text the injection leaves out, or if the
+	// pattern has (#set! injection.combined).
 	Ranges []Range
-	// Node is the parent tree node that triggered the injection.
+	// Node is the parent tree node that triggered the injection. With
+	// (#set! injection.combined) it is the first of the nodes.
 	Node *Node
 }
 
@@ -135,11 +139,18 @@ func (ip *InjectionParser) SetCancellationFlag(flag *uint32) {
 	}
 }
 
-// RegisterInjectionQuery sets the injection query for a parent language.
-// The query should use @injection.content and #set! injection.language
-// conventions. The text of the named children of the content is left out, unless the
-// pattern has (#set! injection.include-children). The query is compiled against the
-// registered parent language.
+// RegisterInjectionQuery sets the injection query for a parent language. The query is
+// compiled against the registered parent language.
+//
+// A pattern captures the embedded text as @injection.content. The text of the named children
+// of that node is left out, unless the pattern has (#set! injection.include-children). With
+// (#set! injection.combined) all matches of the pattern that name the same language are one
+// document, such as the HTML around the code of a template.
+//
+// A match names its language with the capture @injection.language. If it has none, the
+// pattern does: with (#set! injection.language "name"), with (#set! injection.self) for the
+// parent language itself, or with (#set! injection.parent) for the language around the
+// parent.
 func (ip *InjectionParser) RegisterInjectionQuery(parentLang string, query string) error {
 	lang, ok := ip.languages[parentLang]
 	if !ok {
@@ -294,7 +305,7 @@ func (ip *InjectionParser) Parse(source []byte, parentLang string) (*InjectionRe
 	}
 	reportInjectionParseRuntime(tree)
 
-	injections, err := ip.findInjections(source, parentLang, tree, 0, nil, []Injection{})
+	injections, err := ip.findInjections(source, "", parentLang, tree, 0, nil, []Injection{})
 	if err != nil {
 		releaseAcquiredInjections(injections, nil)
 		tree.Release()
@@ -380,7 +391,7 @@ func (ip *InjectionParser) parseIncremental(source []byte, parentLang string,
 		return nil, fmt.Errorf("injection: incremental parsing %q: %w", parentLang, err)
 	}
 
-	injections, err := ip.findInjections(source, parentLang, newTree, 0, &injectionReuse{
+	injections, err := ip.findInjections(source, "", parentLang, newTree, 0, &injectionReuse{
 		old:      oldResult,
 		changed:  DiffChangedRanges(oldResult.Tree, newTree),
 		edits:    parentEdits,
@@ -457,18 +468,18 @@ type injectionReuse struct {
 	utf16Map *utf16SourceMap
 }
 
-// findInjections finds the injections in tree and parses them. It appends each to found,
-// then those inside it. With reuse it takes the old tree of a region that is as before.
-// The injections are the same either way, so ParseIncremental gives what Parse gives.
-// After an error the caller has to release the trees in the list.
-func (ip *InjectionParser) findInjections(source []byte, parentLang string, tree *Tree, depth int, reuse *injectionReuse, found []Injection) ([]Injection, error) {
-	if depth >= ip.effectiveMaxDepth() {
+// findInjections finds the injections in tree, which is of the language self inside of outer,
+// and parses them. It appends each to found, then those inside it. With reuse it takes the old
+// tree of a region that is as before. The injections are the same either way, so
+// ParseIncremental gives what Parse gives. After an error the caller has to release the trees
+// in the list.
+func (ip *InjectionParser) findInjections(source []byte, outer, self string, tree *Tree, depth int, reuse *injectionReuse, found []Injection) ([]Injection, error) {
+	query := ip.injectionQueries[self]
+	if query == nil || depth >= ip.effectiveMaxDepth() {
 		return found, nil
 	}
-	detected, err := ip.detectInjections(source, parentLang, tree)
-	if err != nil {
-		return found, err
-	}
+	detected := query.injections(tree, ip.languages[self], source, outer, self, wholeDocument)
+	var err error
 	for _, det := range detected {
 		lang, ok := ip.languages[det.Language]
 		if !ok || det.Language == "" {
@@ -485,7 +496,7 @@ func (ip *InjectionParser) findInjections(source []byte, parentLang string, tree
 			reportInjectionParseRuntime(det.Tree)
 		}
 		found = append(found, det)
-		if found, err = ip.findInjections(source, det.Language, det.Tree, depth+1, reuse, found); err != nil {
+		if found, err = ip.findInjections(source, self, det.Language, det.Tree, depth+1, reuse, found); err != nil {
 			return found, err
 		}
 	}
@@ -629,95 +640,135 @@ func injectionRangesOverlapChanged(ranges, changedRanges []Range) bool {
 	return false
 }
 
-// detectInjections runs the injection query for parentLang against tree
-// and returns detected injection regions (without parsing them).
-func (ip *InjectionParser) detectInjections(source []byte, parentLang string,
-	tree *Tree) ([]Injection, error) {
+// combinedInjection names a document that the matches of a pattern with
+// (#set! injection.combined) form together: there is one for each language.
+type combinedInjection struct {
+	pattern  int
+	language string
+}
 
-	q, ok := ip.injectionQueries[parentLang]
-	if !ok {
-		return nil, nil
+// injections runs an injection query on a tree and returns the injections whose text touches
+// span, without parsing them, in the order of their first matches. The tree is of the language
+// self, which is embedded in the language outer; outer is empty for the document itself.
+func (q *Query) injections(tree *Tree, lang *Language, source []byte, outer, self string, span highlightSpan) []Injection {
+	found, combined := q.injectionsIn(tree, lang, source, outer, self, span)
+	if len(combined) > 0 && (span.start > 0 || uint64(span.end) < uint64(len(source))) {
+		// The text of a combined document outside of span counts too.
+		all, places := q.injectionsIn(tree, lang, source, outer, self, wholeDocument)
+		for name, i := range combined {
+			if j, ok := places[name]; ok {
+				found[i] = all[j]
+			}
+		}
 	}
+	return found
+}
 
-	lang := ip.languages[parentLang]
+// injectionsIn returns the injections as far as their matches touch span, and the places of
+// the combined ones among them.
+func (q *Query) injectionsIn(tree *Tree, lang *Language, source []byte, outer, self string, span highlightSpan) ([]Injection, map[combinedInjection]int) {
 	root := tree.RootNode()
 	if root == nil {
 		return nil, nil
 	}
-
+	var found []Injection
+	var combined map[combinedInjection]int
 	cursor := q.Exec(root, lang, source)
-
-	// Collect injection regions grouped by language.
-	type injectionEntry struct {
-		language string
-		ranges   []Range
-		node     *Node
-	}
-	var entries []injectionEntry
-
+	cursor.SetByteRange(span.start, span.end)
 	for {
 		match, ok := cursor.NextMatch()
 		if !ok {
 			break
 		}
-
-		var contentNode *Node
-		var contentCapture QueryCapture
-		var langName string
-
-		// Check for static language from #set! injection.language.
-		if vals := match.SetValues(q, "injection.language"); len(vals) > 0 {
-			langName = vals[0]
+		inj, ok := match.injection(q, source, outer, self, tree.includedRanges)
+		if !ok {
+			continue
 		}
+		if match.setDirective(q, "injection.combined") != nil {
+			name := combinedInjection{match.PatternIndex, inj.Language}
+			if i, ok := combined[name]; ok {
+				found[i].Ranges = append(found[i].Ranges, inj.Ranges...)
+				continue
+			}
+			if combined == nil {
+				combined = make(map[combinedInjection]int)
+			}
+			combined[name] = len(found)
+		}
+		found = append(found, inj)
+	}
+	for _, i := range combined {
+		found[i].Ranges = joinRanges(found[i].Ranges)
+	}
+	return found, combined
+}
 
-		for _, cap := range match.Captures {
-			switch cap.CaptureName {
-			case "injection.content":
-				contentNode = cap.Node
-				contentCapture = cap
-			case "injection.language":
-				// Dynamic language detection: effective capture text (after
-				// #strip!/#offset!) is the language name. A static #set!
-				// value above keeps precedence.
-				if langName == "" {
-					langName = strings.TrimSpace(cap.Text(source))
-				}
+// injection returns what a match of an injection query injects, or false for nothing.
+func (m QueryMatch) injection(q *Query, source []byte, outer, self string, within []Range) (Injection, bool) {
+	var content, start QueryCapture
+	var language string
+	for _, c := range m.Captures {
+		switch c.CaptureName {
+		case "injection.content":
+			content = c
+		case "injection.start":
+			start = c
+		case "injection.language":
+			if language == "" {
+				language = strings.TrimSpace(c.Text(source))
 			}
 		}
-
-		if contentNode == nil {
-			continue
-		}
-
-		// Effective range honors #offset!; the original node is retained
-		// above for identity/navigation and is never modified.
-		effectiveRange := contentCapture.Range()
-		if effectiveRange.EndByte < effectiveRange.StartByte || uint64(effectiveRange.EndByte) > uint64(len(source)) {
-			continue
-		}
-
-		ranges := match.injectionRanges(q, effectiveRange, contentNode, tree.includedRanges)
-		if len(ranges) == 0 {
-			continue
-		}
-		entries = append(entries, injectionEntry{
-			language: langName,
-			ranges:   ranges,
-			node:     contentNode,
-		})
 	}
-
-	// Convert entries to Injection structs.
-	injections := make([]Injection, len(entries))
-	for i, e := range entries {
-		injections[i] = Injection{
-			Language: e.language,
-			Ranges:   e.ranges,
-			Node:     e.node,
+	if content.Node == nil {
+		return Injection{}, false
+	}
+	// The range honors #offset!. The content can begin at another node.
+	r := content.Range()
+	if start.Node != nil {
+		if s := start.Range(); s.StartByte < r.StartByte {
+			r.StartByte, r.StartPoint = s.StartByte, s.StartPoint
 		}
 	}
+	if r.EndByte < r.StartByte || uint64(r.EndByte) > uint64(len(source)) {
+		return Injection{}, false
+	}
+	if language == "" {
+		language = m.injectedLanguage(q, outer, self)
+	}
+	ranges := m.injectionRanges(q, r, content.Node, within)
+	return Injection{Language: language, Ranges: ranges, Node: content.Node}, len(ranges) > 0
+}
 
-	return injections, nil
+// injectedLanguage is the language that a pattern sets for its injections. A name that a
+// match captures comes before it, as in tree-sitter-highlight and in Neovim.
+func (m QueryMatch) injectedLanguage(q *Query, outer, self string) string {
+	if names := m.SetValues(q, "injection.language"); len(names) > 0 {
+		return names[0]
+	}
+	if m.setDirective(q, "injection.self") != nil {
+		return self
+	}
+	if m.setDirective(q, "injection.parent") != nil {
+		return outer
+	}
+	return ""
+}
+
+// joinRanges puts ranges in the order of the text and joins those that overlap, as they do if
+// a node and one inside of it are both the content of a pattern.
+func joinRanges(ranges []Range) []Range {
+	slices.SortStableFunc(ranges, func(a, b Range) int { return cmp.Compare(a.StartByte, b.StartByte) })
+	joined := ranges[:0]
+	for _, r := range ranges {
+		if n := len(joined); n > 0 && r.StartByte < joined[n-1].EndByte {
+			if last := &joined[n-1]; r.EndByte > last.EndByte {
+				last.EndByte, last.EndPoint = r.EndByte, r.EndPoint
+			}
+			continue
+		}
+		joined = append(joined, r)
+	}
+	return joined
 }
 
 // findOldInjection searches oldResult for a matching injection by language
@@ -1010,8 +1061,9 @@ func rebaseInjectionTree(tree *Tree, source []byte, span Range) {
 	tree.source = source
 	// The tree now describes the whole document but only the span was parsed:
 	// record it, so that a parser given this tree and source does not take the
-	// tree as an unchanged parse of the full document.
+	// tree as an unchanged parse of the full document, nor as an old tree of it.
 	tree.setIncludedRanges([]Range{span})
+	tree.owner.broken = true
 
 	rt := tree.ParseRuntime()
 	rt.SourceLen = uint32(len(source))

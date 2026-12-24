@@ -471,7 +471,7 @@ func TestCcoreScopeCoversCoreImports(t *testing.T) {
 	}
 	for _, rel := range []string{
 		"tree.go", "external.go", "internal/scanner/external_lexer.go",
-		"internal/engine/cursor.go", "internal/engine/arena.go", "internal/engine/parser_cold_state.go", "internal/engine/query_reader.go",
+		"internal/engine/cursor.go", "internal/engine/arena.go", "internal/engine/parser_cold_state.go", "internal/engine/query_compile.go",
 		"grammars/grammar_blobs/json.bin", "testdata/ccore_certificates.json",
 		"cgo_harness/go.mod", "cgo_harness/internal/coracle/lib.c", "cgo_harness/internal/corecords/records.go",
 		"cgo_harness/testdata/ccore/json/sample.json", "cgo_harness/docker/ccore_equality.sh",

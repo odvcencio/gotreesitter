@@ -36,9 +36,10 @@ import (
 	"testing"
 	"text/template"
 
-	sitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/grammarpatch"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	"github.com/odvcencio/gotreesitter/internal/lexexact"
 )
 
@@ -298,9 +299,9 @@ func lexProbeLanguage(t *testing.T, name string) bool {
 			}
 			checked += 2
 		}
-		blobStates := lang.LexStates
+		blobStates := langtables.Fields(lang).LexStates
 		if f.name == "keyword" {
-			blobStates = lang.KeywordLexStates
+			blobStates = langtables.Fields(lang).KeywordLexStates
 		}
 		c, d := lexProbeBlob(t, exe, f.name, n, blobStates, os.Getenv("LEXPROBE_FULL") == "1")
 		fmt.Printf("CCLEXBLOB language=%s func=%s checked=%d differ=%d\n", name, f.name, c, d)
@@ -333,13 +334,13 @@ func stepText(v uint32) string {
 // for valid code points. In the default mode it asks C at the ends of every
 // blob range and their neighbours; in full mode it sweeps all code points and
 // compares at every point where either side changes its answer.
-func lexProbeBlob(t *testing.T, exe, fnName string, n int, blob []sitter.LexState, full bool) (checked, differ int) {
+func lexProbeBlob(t *testing.T, exe, fnName string, n int, blob []engine.LexState, full bool) (checked, differ int) {
 	t.Helper()
 	if len(blob) != n {
 		t.Errorf("%s: the blob has %d states, C has %d", fnName, len(blob), n)
 		return 0, 1
 	}
-	trans := make([][]sitter.LexTransition, n)
+	trans := make([][]engine.LexTransition, n)
 	for s := range trans {
 		trans[s] = blob[s].PlainTransitions()
 	}

@@ -10,9 +10,9 @@ import (
 type HighlighterInjectionResolver func(languageHint string) (lang *Language, highlightQuery string, tokenSourceFactory func(source []byte) TokenSource, ok bool)
 
 // HighlighterInjectionSpec configures nested highlighting for a parent
-// language. Query must emit @injection.content and either @injection.language
-// or #set! injection.language metadata. The text of the named children of the
-// content is left out, unless the pattern has (#set! injection.include-children).
+// language. Query is an injection query, as for InjectionParser.RegisterInjectionQuery.
+// The injected text can have injections too, down to ten levels: those that are
+// registered for its language.
 type HighlighterInjectionSpec struct {
 	Query           string
 	ResolveLanguage HighlighterInjectionResolver

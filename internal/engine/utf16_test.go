@@ -44,23 +44,46 @@ func assertUTF16UnitsEqual(t *testing.T, got, want []uint16) {
 	}
 }
 
-type testLexerTokenSource struct {
-	lexer *Lexer
+// arithmeticTokens reads the numbers and the "+" of buildArithmeticLanguage.
+// Every other byte is an error token.
+type arithmeticTokens struct {
+	src  []byte
+	pos  int
+	here Point
 }
 
-func (s *testLexerTokenSource) Next() Token {
-	return s.lexer.Next(0)
+func (s *arithmeticTokens) take(symbol Symbol, size int) Token {
+	tok := Token{Symbol: symbol, StartByte: uint32(s.pos), StartPoint: s.here}
+	s.pos += size
+	s.here.Column += uint32(size)
+	tok.EndByte, tok.EndPoint = uint32(s.pos), s.here
+	return tok
 }
 
-func dfaTokenSourceFactoryForTest(t *testing.T, parser *Parser) TokenSourceFactory {
-	t.Helper()
-	if parser == nil || parser.language == nil {
-		t.Fatal("parser language is nil")
+func (s *arithmeticTokens) Next() Token {
+	for ; s.pos < len(s.src); s.pos++ {
+		switch c := s.src[s.pos]; {
+		case c == '\n':
+			s.here = Point{Row: s.here.Row + 1}
+		case c == ' ' || c == '\t':
+			s.here.Column++
+		case c == '+':
+			return s.take(2, 1)
+		case c >= '0' && c <= '9':
+			size := 1
+			for s.pos+size < len(s.src) && s.src[s.pos+size] >= '0' && s.src[s.pos+size] <= '9' {
+				size++
+			}
+			return s.take(1, size)
+		default:
+			return s.take(errorSymbol, 1)
+		}
 	}
-	lang := parser.language
-	return func(source []byte) (TokenSource, error) {
-		return &testLexerTokenSource{lexer: NewLexer(lang.lexStates(), source)}, nil
-	}
+	return s.take(0, 0)
+}
+
+func newArithmeticTokens(source []byte) (TokenSource, error) {
+	return &arithmeticTokens{src: source}, nil
 }
 
 func TestDecodeUTF16BytesLittleAndBigEndian(t *testing.T) {
@@ -529,7 +552,7 @@ func TestParseDecodedUTF16Bytes(t *testing.T) {
 func TestParseUTF16WithTokenSourceFactory(t *testing.T) {
 	lang := buildArithmeticLanguage()
 	parser := NewParser(lang)
-	baseFactory := dfaTokenSourceFactoryForTest(t, parser)
+	baseFactory := newArithmeticTokens
 	var factoryInputs []string
 	factory := func(source []byte) (TokenSource, error) {
 		factoryInputs = append(factoryInputs, string(source))
@@ -786,7 +809,7 @@ func TestEditUTF16RejectsInvalidBoundaries(t *testing.T) {
 func TestParseIncrementalUTF16WithTokenSourceFactory(t *testing.T) {
 	lang := buildArithmeticLanguage()
 	parser := NewParser(lang)
-	factory := dfaTokenSourceFactoryForTest(t, parser)
+	factory := newArithmeticTokens
 
 	oldSource := utf16Units("1+2")
 	oldTree, err := parser.parseUTF16WithTokenSourceFactory(oldSource, factory)

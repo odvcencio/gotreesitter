@@ -93,10 +93,7 @@ func (s *Store) marksAt(group uint32) *recMarks {
 	return &s.refs[group>>(recShift-6)].marks[group&(recPageLen/64-1)]
 }
 
-var (
-	recBytes     = int(reflect.TypeOf(rec{}).Size())
-	recMetaBytes = int(reflect.TypeOf(recMeta{}).Size())
-)
+var recBytes = int(reflect.TypeOf(rec{}).Size())
 
 // The bytes of a page, as the ledger charges them: a record page with its side
 // array of counts, a child page, a scanner-state page.
@@ -108,8 +105,8 @@ const (
 )
 
 // chargePage reserves n bytes on the ledger of this view before the page is
-// taken or made. A refusal unwinds by ledgerStop (parseWith and EditWithin turn
-// it into a stop); nothing was claimed then.
+// taken or made. A refusal unwinds by ledgerStop (parseWith turns it into a
+// stop); nothing was claimed then.
 func (s *Store) chargePage(n int64) {
 	if s.led != nil {
 		if reason := s.led.reserveClassified(n); reason != reservationOK {
@@ -132,11 +129,9 @@ func newArenaCur() arenaCur {
 
 // storeCore is the part of a store that all views share.
 type storeCore struct {
-	// Optional child-page observational sidecar; counters guarded by mu.
-	childAccount atomic.Pointer[childPageAccount]
-	parseTables  *Tables    // table identity, read and cleared under lease
-	mu           sync.Mutex // short mutex: page tables, pending operations
-	emu          sync.Mutex // edit allocator: serializes Tree.Edit and guards ec
+	parseTables *Tables    // table identity, read and cleared under lease
+	mu          sync.Mutex // short mutex: page tables, pending operations
+	emu         sync.Mutex // edit allocator: serializes Tree.Edit and guards ec
 	// page tables (guarded by mu for growth; views hold copies of the headers)
 	recs      []*[recPageLen]rec
 	refs      []*recSidePage
@@ -362,7 +357,7 @@ type Store struct {
 
 	nLeaf, nNode, nCopy int // records the running parse allocated, by source (statistics)
 	nKids               int // handles in the child lists the running parse made (statistics)
-	// led is the request account, nil outside a limited parse or EditWithin.
+	// led is the request account, nil outside a limited parse.
 	led *Ledger
 }
 
@@ -396,19 +391,11 @@ func (s *Store) growRec(cur *arenaCur) {
 		s.led.pollNext()                                 // records are most of a tree, so ask the limit about each page
 		s.chargePage(int64(recPageBytes()) + 2*ptrBytes) // the page, its side page, two table entries
 	}
-	ticket := c.reserveFixedPage(fixedRecord)
-	if ticket.active {
-		defer ticket.cancel()
-		c.fire("fixed-record-reserved")
-	}
 	pg, rf := takeRecPage()
 	if pg == nil {
 		pg, rf = new([recPageLen]rec), new(recSidePage)
 	} else {
 		*rf = recSidePage{} // a page of the pool: records are overwritten on use, counts, marks and metadata must start at zero
-	}
-	if ticket.active {
-		c.fire("fixed-record-acquired")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -423,9 +410,7 @@ func (s *Store) growRec(cur *arenaCur) {
 	// Grow both tables before publishing either header. If the second growth
 	// panics, record and ref tables must still describe the same pages.
 	recs := slices.Grow(c.recs, 1)
-	if ticket.active {
-		c.fire("fixed-record-table-prepared")
-	}
+	c.fire("record-table-grown")
 	refs := slices.Grow(c.refs, 1)
 	recs = append(recs, pg)
 	refs = append(refs, rf)
@@ -438,175 +423,16 @@ func (s *Store) growRec(cur *arenaCur) {
 		cur.recSlot = 1
 	}
 	s.syncLocked()
-	ticket.commitLocked()
 }
 
-// childPageAccount observes fixed child, record/ref, and state pages only. It does not enforce a
-// memory budget or account for page tables, other pages, or cleanup buffers.
-// It is installed under the store lease after excluding edits with emu and
-// remains active until store end.
-type childPageAccount struct {
-	record, state         fixedPageCounts // partial extra categories, guarded by store mu
-	held, pending, volume uint64
-	overflow              bool
-}
-
-// childPageTicket is owned by one acquisition; canceled reservations remain
-// in the monotonic volume even when no page was checked out.
-type childPageTicket struct {
-	c      *storeCore
-	a      *childPageAccount
-	gen    uint64
-	active bool
-}
-
-const childPageCharge = uint64(kidPageLen) * 8
-
-// Caller holds the store lease and neither emu nor mu. emu excludes edit-side
-// tickets that started before installation. Never call during page acquisition.
-func (c *storeCore) attachChildAccountUnderLease() bool {
-	if !c.emu.TryLock() {
-		// Test hook: the caller holds the lease, but not emu or mu.
-		c.fire("child-attach-blocked")
-		c.emu.Lock()
-	}
-	defer c.emu.Unlock()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.ended.Load() {
-		return false
-	}
-	if c.childAccount.Load() != nil {
-		return true
-	}
-	n := uint64(len(c.kids))
-	if n > ^uint64(0)/childPageCharge {
-		return false
-	}
-	if len(c.recs) != len(c.refs) {
-		return false
-	}
-	rn, sn := uint64(len(c.recs)), uint64(len(c.state))
-	rb, sb := uint64(recPageBytes()), uint64(stPageLen)
-	if rb == 0 || rn > ^uint64(0)/rb || sn > ^uint64(0)/sb {
-		return false
-	}
-	for _, pg := range c.state {
-		if len(pg) != stPageLen {
-			return false
-		}
-	}
-	c.childAccount.Store(&childPageAccount{held: n * childPageCharge, record: fixedPageCounts{held: rn * rb}, state: fixedPageCounts{held: sn * sb}})
-	return true
-}
-func (c *storeCore) reserveChildPage() childPageTicket {
-	a := c.childAccount.Load()
-	if a == nil {
-		return childPageTicket{}
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	const max = ^uint64(0)
-	if c.childAccount.Load() != a || a.overflow || c.ended.Load() || a.pending > max-childPageCharge || a.volume > max-childPageCharge || a.held > max-a.pending-childPageCharge {
-		a.overflow = true
-		return childPageTicket{}
-	}
-	a.pending += childPageCharge
-	a.volume += childPageCharge
-	return childPageTicket{c: c, a: a, gen: c.gen, active: true}
-}
-func (t *childPageTicket) cancel() {
-	if !t.active {
-		return
-	}
-	c := t.c
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.gen != t.gen || c.childAccount.Load() != t.a || t.a.pending < childPageCharge {
-		t.a.overflow = true
-	} else {
-		t.a.pending -= childPageCharge
-	}
-	t.active = false
-}
-func (t *childPageTicket) commitLocked() {
-	if !t.active {
-		return
-	}
-	c := t.c
-	if c.gen != t.gen || c.childAccount.Load() != t.a || t.a.pending < childPageCharge || t.a.held > ^uint64(0)-childPageCharge {
-		t.a.overflow = true
-	} else {
-		t.a.pending -= childPageCharge
-		t.a.held += childPageCharge
-	}
-	t.active = false
-}
-
-// childVolumeCursor is request-owned: use from one goroutine and do not copy.
-// volume includes all reservations, including canceled ones before checkout.
-type childVolumeCursor struct {
-	a              *childPageAccount
-	gen, watermark uint64
-	valid          bool
-}
-
-func (c *storeCore) childVolumeAttach() (uint64, childVolumeCursor, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	a := c.childAccount.Load()
-	if a == nil || a.overflow || c.ended.Load() || a.held > ^uint64(0)-a.pending {
-		return 0, childVolumeCursor{}, false
-	}
-	return a.held + a.pending, childVolumeCursor{a: a, gen: c.gen, watermark: a.volume, valid: true}, true
-}
-
-// finish atomically captures the last delta and invalidates this cursor.
-func (p *childVolumeCursor) finish(c *storeCore) (uint64, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	a := c.childAccount.Load()
-	if !p.valid || a == nil || p.a != a || a.overflow || c.ended.Load() || p.gen != c.gen || a.volume < p.watermark {
-		p.a = nil
-		p.valid = false
-		return 0, false
-	}
-	d := a.volume - p.watermark
-	p.a = nil
-	p.valid = false
-	return d, true
-}
-func (p *childVolumeCursor) pull(c *storeCore) (uint64, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	a := c.childAccount.Load()
-	if !p.valid || a == nil || p.a != a || a.overflow || c.ended.Load() || p.gen != c.gen || a.volume < p.watermark {
-		p.a = nil
-		p.valid = false
-		return 0, false
-	}
-	d := a.volume - p.watermark
-	p.watermark = a.volume
-	return d, true
-}
 func (s *Store) growKids(cur *arenaCur) {
 	c := s.core
 	if s.led != nil {
 		s.chargePage(int64(kidPageBytes) + ptrBytes) // the page and its table entry
 	}
-	ticket := c.reserveChildPage()
-	// Test hooks may run while the caller holds either the parse lease or emu;
-	// they run outside mu and are not budget callbacks.
-	if ticket.active {
-		defer ticket.cancel()
-		c.fire("child-reserved")
-	}
 	pg := takeKidPage() // a page of the pool: list contents are written before they are read
 	if pg == nil {
 		pg = new([kidPageLen]Handle)
-	}
-	if ticket.active {
-		c.fire("child-acquired")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -621,159 +447,16 @@ func (s *Store) growKids(cur *arenaCur) {
 		cur.kidOff = 1 // start 0 means no list
 	}
 	s.syncLocked()
-	ticket.commitLocked()
 }
 
-// fixedPageCounts track record/ref pairs and scanner-state pages separately.
-// Observational only: table arrays, buffers, large lists and other storage are excluded.
-type fixedPageCounts struct {
-	held, pending, volume uint64
-	overflow              bool
-}
-type fixedPageKind uint8
-
-const (
-	fixedRecord fixedPageKind = iota
-	fixedState
-)
-
-func (a *childPageAccount) fixed(k fixedPageKind) (*fixedPageCounts, uint64) {
-	switch k {
-	case fixedRecord:
-		return &a.record, uint64(recPageBytes())
-	case fixedState:
-		return &a.state, uint64(stPageLen)
-	default:
-		return nil, 0
-	}
-}
-
-type fixedPageTicket struct {
-	c      *storeCore
-	a      *childPageAccount
-	gen    uint64
-	kind   fixedPageKind
-	active bool
-}
-
-func (c *storeCore) reserveFixedPage(k fixedPageKind) fixedPageTicket {
-	a := c.childAccount.Load()
-	if a == nil {
-		return fixedPageTicket{}
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	x, n := a.fixed(k)
-	if x == nil {
-		return fixedPageTicket{}
-	}
-	max := ^uint64(0)
-	if c.childAccount.Load() != a || x.overflow || c.ended.Load() || n == 0 || x.pending > max-n || x.volume > max-n || x.held > max-x.pending-n {
-		x.overflow = true
-		return fixedPageTicket{}
-	}
-	x.pending += n
-	x.volume += n
-	return fixedPageTicket{c: c, a: a, gen: c.gen, kind: k, active: true}
-}
-func (t *fixedPageTicket) cancel() {
-	if !t.active {
-		return
-	}
-	c := t.c
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	x, n := t.a.fixed(t.kind)
-	if x == nil {
-		t.active = false
-		return
-	}
-	if c.gen != t.gen || c.childAccount.Load() != t.a || x.pending < n {
-		x.overflow = true
-	} else {
-		x.pending -= n
-	}
-	t.active = false
-}
-func (t *fixedPageTicket) commitLocked() {
-	if !t.active {
-		return
-	}
-	c := t.c
-	x, n := t.a.fixed(t.kind)
-	if x == nil {
-		t.active = false
-		return
-	}
-	if c.gen != t.gen || c.childAccount.Load() != t.a || x.pending < n || x.held > ^uint64(0)-n {
-		x.overflow = true
-	} else {
-		x.pending -= n
-		x.held += n
-	}
-	t.active = false
-}
-
-// fixedPageCursor is request-owned: use from one goroutine and do not copy.
-type fixedPageCursor struct {
-	a              *childPageAccount
-	gen, watermark uint64
-	kind           fixedPageKind
-	valid          bool
-}
-
-func (c *storeCore) fixedPageAttach(k fixedPageKind) (uint64, fixedPageCursor, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	a := c.childAccount.Load()
-	if a == nil || c.ended.Load() {
-		return 0, fixedPageCursor{}, false
-	}
-	x, _ := a.fixed(k)
-	if x == nil || x.overflow || x.held > ^uint64(0)-x.pending {
-		return 0, fixedPageCursor{}, false
-	}
-	return x.held + x.pending, fixedPageCursor{a: a, gen: c.gen, watermark: x.volume, kind: k, valid: true}, true
-}
-func (p *fixedPageCursor) pull(c *storeCore, finish bool) (uint64, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	a := c.childAccount.Load()
-	if !p.valid || a == nil || p.a != a || c.ended.Load() || p.gen != c.gen {
-		p.a = nil
-		p.valid = false
-		return 0, false
-	}
-	x, _ := a.fixed(p.kind)
-	if x == nil || x.overflow || x.volume < p.watermark {
-		p.a = nil
-		p.valid = false
-		return 0, false
-	}
-	d := x.volume - p.watermark
-	p.watermark = x.volume
-	if finish {
-		p.a = nil
-		p.valid = false
-	}
-	return d, true
-}
 func (s *Store) growState(cur *arenaCur) {
 	c := s.core
 	if s.led != nil {
 		s.chargePage(int64(stPageLen) + sliceHeaderBytes) // the page and its table entry
 	}
-	ticket := c.reserveFixedPage(fixedState)
-	if ticket.active {
-		defer ticket.cancel()
-		c.fire("fixed-state-reserved")
-	}
 	pg := takeStatePage() // a page of the pool: state bytes are written before they are read
 	if pg == nil {
 		pg = make([]byte, stPageLen)
-	}
-	if ticket.active {
-		c.fire("fixed-state-acquired")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -788,7 +471,6 @@ func (s *Store) growState(cur *arenaCur) {
 		cur.stOff = 8 // offset 0 means no bytes
 	}
 	s.syncLocked()
-	ticket.commitLocked()
 }
 
 // kidClass returns the size class of a child list of n handles (n >= 1, n <= kidPageLen).
@@ -1538,21 +1220,6 @@ func (c *storeCore) endLocked() {
 	c.editFreeKid = [numKidClasses]uint32{}
 	c.editFreeSt = [numStClasses]uint32{}
 	c.nextRec, c.nextKid, c.nextState = 0, 0, 0
-	if a := c.childAccount.Load(); a != nil {
-		if a.pending != 0 {
-			a.overflow = true
-		}
-		if a.record.pending != 0 {
-			a.record.overflow = true
-		}
-		if a.state.pending != 0 {
-			a.state.overflow = true
-		}
-		a.record.held = 0
-		a.state.held = 0
-		a.held = 0
-		c.childAccount.Store(nil)
-	}
 	c.gen++
 	c.ended.Store(true)
 	c.parseTables = nil
@@ -1573,66 +1240,6 @@ func (c *storeCore) endLocked() {
 	c.rel, c.touched, c.sortTmp, c.freeRec, c.freedEditRecs = nil, nil, nil, nil, nil
 	c.freeKid = [numKidClasses][]uint32{}
 	c.freeSt, c.freedEditSt = [numStClasses][]uint32{}, [numStClasses][]uint32{}
-}
-
-// fixedPagesSnapshot is an observational atomic snapshot in child, record/ref,
-// state order. held contains held plus pending; watermark is conservative
-// reservation volume, including cancellations.
-type fixedPagesSnapshot struct{ held, watermark [3]uint64 }
-
-// fixedPagesCursor is request-owned: use from one goroutine and do not copy.
-type fixedPagesCursor struct {
-	a         *childPageAccount
-	gen       uint64
-	watermark [3]uint64
-	valid     bool
-}
-
-func (c *storeCore) fixedPagesAttach() (fixedPagesSnapshot, fixedPagesCursor, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	a := c.childAccount.Load()
-	if a == nil || c.ended.Load() {
-		return fixedPagesSnapshot{}, fixedPagesCursor{}, false
-	}
-	counts := [3]fixedPageCounts{{held: a.held, pending: a.pending, volume: a.volume, overflow: a.overflow}, a.record, a.state}
-	var s fixedPagesSnapshot
-	for i, x := range counts {
-		if x.overflow || x.held > ^uint64(0)-x.pending {
-			return fixedPagesSnapshot{}, fixedPagesCursor{}, false
-		}
-		s.held[i] = x.held + x.pending
-		s.watermark[i] = x.volume
-	}
-	return s, fixedPagesCursor{a: a, gen: c.gen, watermark: s.watermark, valid: true}, true
-}
-func (p *fixedPagesCursor) pull(c *storeCore, finish bool) ([3]uint64, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	var d [3]uint64
-	a := c.childAccount.Load()
-	if !p.valid || a == nil || p.a != a || c.ended.Load() || p.gen != c.gen {
-		p.valid = false
-		p.a = nil
-		return d, false
-	}
-	counts := [3]fixedPageCounts{{volume: a.volume, overflow: a.overflow}, a.record, a.state}
-	for i, x := range counts {
-		if x.overflow || x.volume < p.watermark[i] {
-			p.valid = false
-			p.a = nil
-			return [3]uint64{}, false
-		}
-		d[i] = x.volume - p.watermark[i]
-	}
-	for i, x := range counts {
-		p.watermark[i] = x.volume
-	}
-	if finish {
-		p.valid = false
-		p.a = nil
-	}
-	return d, true
 }
 
 // DropPooledPages empties the page pool. The pool's retention (at most poolMaxBytes,

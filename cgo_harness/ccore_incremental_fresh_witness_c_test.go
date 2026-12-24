@@ -19,8 +19,7 @@ package cgoharness
 // The parser as shipped tries a local reparse first. That one must do what the
 // design asks for text without an error: give the tree of a fresh parse. So the
 // second run fails when Go's incremental tree differs from its fresh tree. The
-// parse/edit idioms follow ccore_route_edits_c_test.go
-// (ccoreChainProbe and TestCcoreRouteOverlayPaddingEditsMatchC).
+// parse/edit idioms follow ccoreChainProbe (ccore_route_edits_c_test.go).
 //
 // Witness A (make): base makeBase below, one insertion of ")" at byte 37
 // (row 2, column 14), giving makeFinal below (the same text with ")"
@@ -348,7 +347,7 @@ func TestCcoreIncrementalFreshWitnessMatchesC(t *testing.T) {
 			name = "whole text"
 		}
 		t.Run(name, func(t *testing.T) {
-			defer bind.ShortcutOff(bind.ShortcutOff(wholeText))
+			defer bind.WholeText(bind.WholeText(wholeText))
 			ccoreIncFreshCheck(t, witnesses, wholeText)
 		})
 	}

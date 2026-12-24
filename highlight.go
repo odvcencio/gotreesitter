@@ -31,8 +31,9 @@ const (
 // capture. For the same span, a later pattern wins over an earlier one. The
 // patterns of an injected language count on from the query's PatternCount.
 type HighlightRange struct {
-	StartByte    uint32
-	EndByte      uint32
+	StartByte uint32
+	EndByte   uint32
+	// "keyword", "string", "function", etc.
 	Capture      string
 	PatternIndex int
 }
@@ -137,9 +138,9 @@ func (h *Highlighter) HighlightUTF16(source []uint16) []UTF16HighlightRange {
 type HighlighterInjectionResolver func(languageHint string) (lang *Language, highlightQuery string, tokenSourceFactory func(source []byte) TokenSource, ok bool)
 
 // HighlighterInjectionSpec configures nested highlighting for a parent
-// language. Query must emit @injection.content and either @injection.language
-// or #set! injection.language metadata. The text of the named children of the
-// content is left out, unless the pattern has (#set! injection.include-children).
+// language. Query is an injection query, as for InjectionParser.RegisterInjectionQuery.
+// The injected text can have injections too, down to ten levels: those that are
+// registered for its language.
 type HighlighterInjectionSpec struct {
 	Query           string
 	ResolveLanguage HighlighterInjectionResolver
@@ -150,10 +151,18 @@ type HighlighterOption func(*Highlighter)
 
 // Injection is a single embedded language region.
 type Injection struct {
+	// Language is the detected language name (e.g., "javascript").
 	Language string
-	Tree     *Tree
-	Ranges   []Range
-	Node     *Node
+	// Tree is the parse tree for this region, or nil if the language
+	// was not registered.
+	Tree *Tree
+	// Ranges are the source ranges this tree covers. There is more than one if the
+	// content node has named children, whose text the injection leaves out, or if the
+	// pattern has (#set! injection.combined).
+	Ranges []Range
+	// Node is the parent tree node that triggered the injection. With
+	// (#set! injection.combined) it is the first of the nodes.
+	Node *Node
 }
 
 var (
@@ -213,11 +222,18 @@ func (ip *InjectionParser) ParseUTF16(source []uint16, parentLang string) (*UTF1
 	return (*UTF16InjectionResult)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
-// RegisterInjectionQuery sets the injection query for a parent language.
-// The query should use @injection.content and #set! injection.language
-// conventions. The text of the named children of the content is left out, unless the
-// pattern has (#set! injection.include-children). The query is compiled against the
-// registered parent language.
+// RegisterInjectionQuery sets the injection query for a parent language. The query is
+// compiled against the registered parent language.
+//
+// A pattern captures the embedded text as @injection.content. The text of the named children
+// of that node is left out, unless the pattern has (#set! injection.include-children). With
+// (#set! injection.combined) all matches of the pattern that name the same language are one
+// document, such as the HTML around the code of a template.
+//
+// A match names its language with the capture @injection.language. If it has none, the
+// pattern does: with (#set! injection.language "name"), with (#set! injection.self) for the
+// parent language itself, or with (#set! injection.parent) for the language around the
+// parent.
 func (ip *InjectionParser) RegisterInjectionQuery(parentLang string, query string) error {
 	r0 := (*engine.InjectionParser)(unsafe.Pointer(ip)).RegisterInjectionQuery(parentLang, query)
 	return wrapEngineError(r0)
@@ -264,7 +280,9 @@ func (ip *InjectionParser) SetTimeoutMicros(timeoutMicros uint64) {
 
 // InjectionResult holds parse results for a multi-language document.
 type InjectionResult struct {
-	Tree       *Tree
+	// Tree is the parent language's parse tree.
+	Tree *Tree
+	// Injections contains child language parse results, ordered by position.
 	Injections []Injection
 }
 
@@ -286,10 +304,18 @@ var (
 // per-language table (grammars.OutlineOwnerRules) and passes it through
 // WithOutlineOwnerRules.
 type OutlineOwnerRule struct {
-	NodeType   string
+	// NodeType is the definition node type the rule applies to, for example
+	// "method_declaration".
+	NodeType string
+	// OwnerField is the field name read through Node.ChildByFieldName, for
+	// example "receiver".
 	OwnerField string
-	Unwrap     []string
-	NameTypes  []string
+	// Unwrap lists node types the rule descends through, for example
+	// "parameter_list", "parameter_declaration", "pointer_type".
+	Unwrap []string
+	// NameTypes lists the accepted terminal node types, for example
+	// "type_identifier".
+	NameTypes []string
 }
 
 var (
@@ -321,18 +347,77 @@ var (
 // kinds the compiled query can emit at all; a kind absent from that list can
 // never appear in the outline, however many such definitions the file holds.
 type OutlineReport struct {
-	Symbols                    int
-	OmittedNoName              int
-	OmittedDuplicate           int
-	OmittedNameConflict        int
-	OmittedConflict            int
-	OmittedOverlap             int
-	OmittedInvalidNameRange    int
+	// Symbols counts every emitted symbol, nested symbols included.
+	Symbols int
+	// OmittedNoName counts definition captures whose name capture is absent
+	// or whose name text trims to empty.
+	OmittedNoName int
+	// OmittedDuplicate counts candidates dropped because an earlier
+	// candidate holds the same Range, the same Kind, the same Name, and the
+	// same NameRange. These are true repeats: dropping one changes nothing.
+	OmittedDuplicate int
+	// OmittedNameConflict counts candidates dropped because two or more
+	// candidates hold the same Range and the same Kind but disagree about
+	// the name. Every member of such a group is dropped.
+	//
+	// This is the common shape when shared tags patterns bind "@name" twice
+	// on one definition node. In C-family method syntax the two bindings are
+	// the return type and the method name, and no language-neutral rule can
+	// tell them apart. Choosing by capture order would publish the return
+	// type as the method name, so the outline drops the group instead and
+	// counts it here. The remedy is a data edit: constrain the pattern with
+	// a "name:" field, the way the Go tags override already does.
+	OmittedNameConflict int
+	// OmittedConflict counts candidates dropped because two or more
+	// candidates hold the same Range with different Kinds. Every member of
+	// such a group is dropped; the outline does not guess which one is
+	// right.
+	OmittedConflict int
+	// OmittedOverlap counts candidates dropped because they partially
+	// overlap an accepted symbol.
+	//
+	// This rule is defensive. Two nodes of one tree are always nested or
+	// disjoint, so a partial overlap cannot arise from a single tree today.
+	// The rule keeps the forest well-defined if a future capture source
+	// relaxes that, and the unit cases exercise it directly.
+	OmittedOverlap int
+	// OmittedInvalidNameRange counts candidates whose NameRange is not byte
+	// contained in Range, or whose Range is itself inverted. Like
+	// OmittedOverlap this is defensive: the captures of a match all sit
+	// inside the matched subtree, so a single tree does not produce this
+	// today.
+	OmittedInvalidNameRange int
+	// OmittedMultipleDefinitions counts matches dropped because they carry
+	// more than one "@definition.X" capture. Such a match names two
+	// definitions at once and the outline does not choose between them.
+	// No inferred pattern does this today; the counter exists so that a data
+	// edit that introduces the shape is visible instead of silent.
 	OmittedMultipleDefinitions int
-	OwnerRuleMisses            int
-	DeclineReason              string
-	Truncated                  bool
-	TreeHasError               bool
+	// OwnerRuleMisses counts symbols where an owner rule matched the node
+	// type but the field or the normalization did not resolve a single
+	// name. It is zero whenever no attached rule names a symbol's NodeType,
+	// including whenever WithOutlineOwnerRules was never called.
+	OwnerRuleMisses int
+	// DeclineReason names why the outliner produced nothing, or is empty
+	// when it ran the query. See the OutlineDecline constants. An empty
+	// reason with zero Symbols means the query ran and matched nothing,
+	// which is a different fact from every declined case.
+	DeclineReason string
+	// Truncated reports that query execution hit the match limit or the
+	// match work budget, so the symbol list is partial.
+	Truncated bool
+	// TreeHasError reports that the parsed tree holds an ERROR or MISSING
+	// node, so the parser did not fully recover the source.
+	//
+	// Symbols are the query's projection of the RECOVERED tree. When
+	// TreeHasError is true, definitions inside or after unrecovered regions
+	// may be absent, over-long, or missing entirely, and no omission counter
+	// fires for them: the query never produced a candidate to omit. Do not
+	// read "every counter is zero" as "the outline is complete" on such a
+	// tree. Do not assume the symbols before the first error are
+	// trustworthy either; a truncated definition is itself a symbol, and its
+	// Range can swallow everything that follows it.
+	TreeHasError bool
 }
 
 var (
@@ -382,13 +467,40 @@ func (r OutlineReport) Omitted() int {
 // The projection is read-only. It never changes the tree and never copies a
 // definition body; Name and Owner are the only text it extracts.
 type OutlineSymbol struct {
-	Kind      string
-	Name      string
-	NodeType  string
-	Range     Range
+	// Kind is the normalized definition kind. It comes from the
+	// "@definition.X" capture suffix and the node type, through two tables
+	// that are the same for every language.
+	Kind string
+	// Name is the text of the "@name" capture, with leading and trailing
+	// white space removed. A "#strip!" directive on the capture applies,
+	// because the text comes from QueryCapture.Text.
+	//
+	// Invariant: NameRange is the capture's effective span from
+	// QueryCapture.Range, so Name and the source bytes at NameRange agree
+	// only when no directive rewrote the text or the range, and the node
+	// carries no surrounding white space. Trimming, a "#strip!" directive, or
+	// a "#offset!" directive can make Name and NameRange diverge from the
+	// capture node's own text and range.
+	Name string
+	// NodeType is the grammar node type of the captured definition node.
+	NodeType string
+	// Range is the effective span of the "@definition.X" capture, from
+	// QueryCapture.Range. A "#offset!" directive on that capture adjusts it.
+	Range Range
+	// NameRange is the effective span of the "@name" capture, from
+	// QueryCapture.Range. It is always contained in Range; a candidate that
+	// breaks containment is omitted and counted.
 	NameRange Range
-	Owner     string
-	Children  []OutlineSymbol
+	// Owner is the non-lexical owner name, for example the receiver type of
+	// a Go method. It is set only when a declarative OutlineOwnerRule
+	// attached through WithOutlineOwnerRules matches this symbol's NodeType
+	// and resolves a single identifier; otherwise it is "". Lexical
+	// containment never sets Owner -- that information lives in Children.
+	Owner string
+	// Children holds the definitions lexically nested in this one, in source
+	// order. Nesting comes from byte containment of Range, never from the
+	// language name.
+	Children []OutlineSymbol
 }
 
 var (
@@ -412,8 +524,7 @@ var (
 //
 // An Outliner is safe for concurrent use by several goroutines. OutlineTree
 // writes no Outliner field, and every call takes its own query cursor and its
-// own working slices. TestOutlineTreeIsSafeForConcurrentUse runs the shared
-// path under the race detector and compares every result.
+// own working slices.
 type Outliner struct {
 	raw engine.Outliner
 }
@@ -428,15 +539,13 @@ var (
 // sorted order. It is derived from the query's capture names, so it states
 // what the tags DATA can express for this language.
 //
-// Use it to read an outline honestly. A Go outline, for example, reports only
-// "function" and "method", because the Go tags override carries no pattern for
-// a type, a constant, or a variable. Those definitions never become candidates
-// and never reach an omission counter, so an all-zero receipt does not mean the
-// file held nothing else.
+// Use it to read an outline honestly. A Go outline, for example, has no
+// constants and no variables, because the tags query for Go has no pattern for
+// them. Those definitions never become candidates and never reach an omission
+// counter, so an all-zero receipt does not mean the file held nothing else.
 //
 // The list is an upper bound on Kind values, not a promise that each appears.
-// A node-type refinement can also map a capture to a kind outside this list;
-// the refinement rows are documented on outlineKindRefinement.
+// The node type can also turn a capture into a kind outside this list.
 func (o *Outliner) DefinitionKinds() []string {
 	r0 := (*engine.Outliner)(unsafe.Pointer(o)).DefinitionKinds()
 	return r0
@@ -493,9 +602,13 @@ type OutlinerOption func(*Outliner)
 // is left empty and NameRange is set to Range, rather than slicing past
 // the source.
 type Tag struct {
-	Kind      string
-	Name      string
-	Range     Range
+	// e.g. "definition.function", "reference.call"
+	Kind string
+	// the captured symbol text
+	Name string
+	// full span of the tagged node
+	Range Range
+	// span of the @name capture
 	NameRange Range
 }
 
@@ -612,10 +725,15 @@ var (
 // UTF16Injection is a single embedded language region with ranges in UTF-16
 // code-unit coordinates.
 type UTF16Injection struct {
+	// Language is the detected language name (e.g., "javascript").
 	Language string
-	Tree     *Tree
-	Ranges   []UTF16Range
-	Node     *Node
+	// Tree is the parse tree for this region, or nil if the language
+	// was not registered.
+	Tree *Tree
+	// Ranges are the source ranges this tree covers in UTF-16 code units.
+	Ranges []UTF16Range
+	// Node is the parent tree node that triggered the injection.
+	Node *Node
 }
 
 var (
@@ -630,7 +748,9 @@ var (
 // UTF16InjectionResult holds parse results for a UTF-16 multi-language
 // document. Injection ranges are expressed in UTF-16 code units.
 type UTF16InjectionResult struct {
-	Tree       *Tree
+	// Tree is the parent language's parse tree.
+	Tree *Tree
+	// Injections contains child language parse results, ordered by position.
 	Injections []UTF16Injection
 	byteResult *InjectionResult
 }

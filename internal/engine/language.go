@@ -13,7 +13,6 @@ import (
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
-	"github.com/odvcencio/gotreesitter/internal/lexrun"
 )
 
 // Symbol is a grammar symbol ID (terminal or nonterminal).
@@ -74,32 +73,50 @@ type LexState struct {
 	Transitions    []LexTransition
 }
 
-// LexerStateAcceptsEndBeforeEOF reports whether a main lexer state accepts
-// builtin end unconditionally.
-func (l *Language) LexerStateAcceptsEndBeforeEOF(index int) bool {
-	return l != nil && uint(index) < uint(len(l.lexerEndStates)) && l.lexerEndStates[index]
+// LexerStateAcceptsEndBeforeEOF reports whether a state of the main lexer accepts
+// the end token at any place in the text.
+func (f *LanguageFields) LexerStateAcceptsEndBeforeEOF(state int) bool {
+	return state >= 0 && state < len(f.LexerEndStates) && f.LexerEndStates[state]
 }
 
-// SetLexerEndStates sets unconditional builtin end acceptance for the given
-// main lexer states. Call it before the language is used to parse.
-func (l *Language) SetLexerEndStates(indices []uint32) error {
-	if len(indices) == 0 {
-		l.lexerEndStates = nil
+// SetLexerEndStates sets the states of the main lexer that accept the end token
+// at any place in the text, not only at its end (LexState.AcceptEOF).
+func (f *LanguageFields) SetLexerEndStates(states []uint32) error {
+	f.LexerEndStates = nil
+	if len(states) == 0 {
 		return nil
 	}
-	marked := make([]bool, len(l.lexStates()))
-	for _, index := range indices {
-		if uint64(index) >= uint64(len(l.lexStates())) {
-			return fmt.Errorf("lexer end state %d outside LexStates", index)
+	marked := make([]bool, len(f.LexStates))
+	for _, i := range states {
+		if uint64(i) >= uint64(len(marked)) {
+			return fmt.Errorf("lexer end state %d outside LexStates", i)
 		}
-		state := &l.lexStates()[index]
-		if state.AcceptToken != 0 || state.Skip || state.AcceptEOF || marked[index] {
-			return fmt.Errorf("lexer end state %d already has an acceptance", index)
+		if marked[i] {
+			return fmt.Errorf("lexer end state %d twice", i)
 		}
-		marked[index] = true
+		marked[i] = true
 	}
-	l.lexerEndStates = marked
-	return nil
+	f.LexerEndStates = marked
+	_, err := f.lexerEndStateList()
+	return err
+}
+
+// lexerEndStateList returns the states that LexerEndStates marks.
+func (f *LanguageFields) lexerEndStateList() ([]uint32, error) {
+	var list []uint32
+	for i, marked := range f.LexerEndStates {
+		if !marked {
+			continue
+		}
+		if i >= len(f.LexStates) {
+			return nil, fmt.Errorf("lexer end state %d outside LexStates", i)
+		}
+		if s := &f.LexStates[i]; s.AcceptToken != 0 || s.Skip || s.AcceptEOF {
+			return nil, fmt.Errorf("lexer end state %d already has an acceptance", i)
+		}
+		list = append(list, uint32(i))
+	}
+	return list, nil
 }
 
 // LexTransition maps characters to a next state. Lo and Hi are the first and
@@ -185,20 +202,26 @@ func (m *LexMode) SetAfterWhitespaceLexStateIndex(idx uint32) {
 	m.AfterWhitespaceLexState = uint16(idx)
 }
 
-// LanguageMetadata holds the grammar's semantic version (ABI 15+).
+// LanguageMetadata is the version of the grammar, such as 0.25.1. It is zero in a grammar for an ABI
+// below 15.
 type LanguageMetadata struct {
 	MajorVersion uint8
 	MinorVersion uint8
 	PatchVersion uint8
 }
 
-// SymbolMetadata holds display information about a symbol.
+// SymbolMetadata tells what kind of symbol a symbol is.
 type SymbolMetadata struct {
-	SymbolName         string
-	Visible            bool
-	Named              bool
-	Supertype          bool
-	GeneratedRepeatAux bool
+	// SymbolName is the name of its nodes.
+	SymbolName string
+	// Visible reports whether it has nodes in the tree. The children of other symbols go to the node
+	// above.
+	Visible bool
+	// Named is true for a rule or a named token, such as "identifier", and false for a text of the
+	// grammar, such as "(".
+	Named bool
+	// Supertype reports whether it stands for a group of other symbols, such as "expression".
+	Supertype bool
 }
 
 // FieldMapEntry maps a child index to a field name.
@@ -217,33 +240,35 @@ type ProductionSignature struct {
 	RHS          []Symbol
 }
 
-// Language holds the private runtime engine state for a parsed grammar.
-// When embedded at offset 0 inside gotreesitter.Language, hasHost is true so
-// unsafe.Pointer(l) is the enclosing caller-owned *gotreesitter.Language and
-// all exported table fields are read live through LanguageHost without storing
-// a per-allocation pointer address (preserving reflect.DeepEqual on identical
-// *gotreesitter.Language values). When standalone (internal/engine tests),
-// standalone holds the table fields directly.
+// Language is the grammar of one language: the names of its symbols and fields,
+// and the tables that a Parser reads. The package grammars has one for each
+// built-in language, LoadLanguage reads one from a grammar file, and grammargen
+// builds one from a grammar. Change its fields, such as ExternalScanner, only
+// before the first parse.
 type Language struct {
-	hasHost    atomic.Bool
-	standalone *LanguageFields
+	// This struct is the first field of gotreesitter.Language, its host. hasHost
+	// is true then: unsafe.Pointer(l) is the host, and the engine reads the fields
+	// that the host has through LanguageHost. It does not store a pointer to the
+	// host, so that reflect.DeepEqual finds two equal languages equal. In tests of
+	// this package a language has no host, and fields has everything.
+	hasHost atomic.Bool
+	fields  *LanguageFields // the tables, and without a host the other fields too
 
 	grammarBlobSHA256      [32]byte
 	grammarBlobSHA256Valid bool
 	ccoreCertState         uint32
 	blobInfo               LanguageBlobInfo
-	lexerEndStates         []bool
 
-	symbolNameMap            map[string]Symbol
-	symbolNameNamedMap       map[symbolNameNamedKey]Symbol
+	symbolNameMap            map[string]Symbol             // the first symbol of a name
+	nodeSymbolMap            map[symbolNameNamedKey]Symbol // the first one that nodes can have
 	tokenSymbolNameMap       map[string][]Symbol
 	publicSymbolMap          []Symbol
+	symbolNameNamedMap       map[symbolNameNamedKey]Symbol
 	publicNamedSymbolMap     []Symbol
 	publicAnonymousSymbolMap []Symbol
 	fieldNameMap             map[string]FieldID
 
-	supertypeBits       []uint32
-	queryNamedSymbolMap map[string]Symbol
+	supertypeBits []uint32
 
 	symbolMapOnce sync.Once
 	fieldMapOnce  sync.Once
@@ -256,13 +281,8 @@ type Language struct {
 	// sync.Once and do not take cacheMu.
 	cacheMu sync.RWMutex
 
-	keywordPrefilter     keywordLexPrefilter
-	keywordPrefilterOnce sync.Once
-
 	ccoreTables *ccoreLanguageTables
-
-	childAnalysisOnce sync.Once
-	childAnalysis     *languageChildAnalysis
+	queryView   *ccoreQueryView
 
 	lexerTables atomic.Pointer[[]languageLexerTableEntry]
 }
@@ -275,93 +295,6 @@ type languageLexerTableEntry struct {
 type symbolNameNamedKey struct {
 	name  string
 	named bool
-}
-
-type keywordLexPrefilter struct {
-	allowAll bool
-	hasAny   bool
-	first    [4]uint64
-	lengths  [4]uint64
-}
-
-const lexAsciiNoMatch = lexrun.NoMatch
-const lexAsciiSkipBit = lexrun.SkipBit // bit 31
-
-func (l *Language) buildKeywordLexPrefilter() keywordLexPrefilter {
-	if l == nil || len(l.keywordLexStates()) == 0 {
-		return keywordLexPrefilter{allowAll: true}
-	}
-	// Derive the first-character and accepted-length sets directly from the
-	// keyword lex DFA rather than from symbol names. Keyword literals are not
-	// always equal to their symbol names (e.g. bass maps the literal "_" to the
-	// "ignore" symbol), so a name-based prefilter would wrongly reject the
-	// literal and block keyword promotion. The keyword DFA, which actually
-	// recognizes the literals, is the authoritative source.
-	//
-	// The DFA always starts at state 0 (see lexKeywordSource). We BFS by depth:
-	// the byte ranges leaving state 0 give the valid first characters, and the
-	// depth at which any accept state is reached gives a valid length. If the
-	// DFA uses constructs we cannot bound conservatively (default transitions,
-	// non-ASCII ranges), fall back to allowAll so we never produce a false
-	// negative.
-	states := l.keywordLexStates()
-	const maxLen = 255
-	var filter keywordLexPrefilter
-
-	type frame struct {
-		state int
-		depth int
-	}
-	visited := make(map[frame]bool)
-	queue := []frame{{state: 0, depth: 0}}
-	for len(queue) > 0 {
-		f := queue[0]
-		queue = queue[1:]
-		if f.state < 0 || f.state >= len(states) {
-			return keywordLexPrefilter{allowAll: true}
-		}
-		if visited[f] {
-			continue
-		}
-		visited[f] = true
-		if f.depth > maxLen {
-			return keywordLexPrefilter{allowAll: true}
-		}
-
-		st := states[f.state]
-		if st.AcceptToken != 0 && f.depth > 0 {
-			filter.hasAny = true
-			filter.lengths[f.depth/64] |= uint64(1) << uint(f.depth%64)
-		}
-		// A default transition can be taken by any byte, which would make the
-		// first-character set unbounded; bail out conservatively.
-		if st.Default >= 0 {
-			return keywordLexPrefilter{allowAll: true}
-		}
-		for i := range st.Transitions {
-			tr := &coreLexTrans(st.Transitions)[i]
-			if tr.Next < 0 {
-				continue
-			}
-			for _, r := range tr.Ranges() {
-				if r.Lo < 0 || r.Hi > 0x7F || r.Hi < r.Lo {
-					// Non-ASCII (or malformed) ranges cannot be represented in the
-					// 256-bit first set without risking a false negative.
-					return keywordLexPrefilter{allowAll: true}
-				}
-				if f.depth == 0 {
-					for c := r.Lo; c <= r.Hi; c++ {
-						filter.first[c/64] |= uint64(1) << uint(c%64)
-					}
-				}
-			}
-			queue = append(queue, frame{state: tr.Next, depth: f.depth + 1})
-		}
-	}
-	if !filter.hasAny {
-		return keywordLexPrefilter{allowAll: true}
-	}
-	return filter
 }
 
 // Version returns the tree-sitter language ABI version.
@@ -433,9 +366,9 @@ func (l *Language) Size() int64 {
 	size += languageSliceSize(l.smallParseTable())
 	size += languageSliceSize(l.smallParseTableMap())
 	size += languageParseActionsSize(l.parseActions())
-	size += int64(l.lenLargeStateGotos()) * int64(unsafe.Sizeof(uint64(0))+unsafe.Sizeof(StateID(0)))
+	size += int64(len(l.largeStateGotos())) * int64(unsafe.Sizeof(uint64(0))+unsafe.Sizeof(StateID(0)))
 	size += languageLexStatesSize(l.lexStates())
-	size += languageSliceSize(l.lexerEndStates)
+	size += languageSliceSize(l.lexerEndStates())
 	size += languageLexStatesSize(l.keywordLexStates())
 	size += languageSliceSize(l.lexModes())
 	size += languageSliceSize(l.fieldMapSlices())
@@ -453,6 +386,7 @@ func (l *Language) Size() int64 {
 	size += languageBoolTable2DSize(l.externalLexStates())
 	l.cacheMu.RLock()
 	size += languageSymbolMapSize(l.symbolNameMap)
+	size += languageSymbolNamedMapSize(l.nodeSymbolMap)
 	size += languageSymbolNamedMapSize(l.symbolNameNamedMap)
 	size += languageTokenSymbolMapSize(l.tokenSymbolNameMap)
 	size += languageSliceSize(l.publicSymbolMap)
@@ -565,24 +499,35 @@ func languageFieldMapSize(m map[string]FieldID) int64 {
 	return size
 }
 
-// SymbolByName returns the symbol ID for a given name, or (0, false) if not found.
-// The "_" wildcard returns (0, true) as a special case.
-// Builds an internal map on first call for O(1) subsequent lookups.
-func (l *Language) SymbolByName(name string) (Symbol, bool) {
-	if name == "_" {
-		return 0, true
+// SymbolForName returns the symbol of the nodes with a type: Node.Symbol of such a node is
+// equal to it. named says whether it is a named node type, such as identifier, or a token,
+// such as "if". The named type ERROR is the symbol of the nodes for syntax errors. If no node
+// can have the type, SymbolForName returns 0 and false.
+//
+// It gives the answers of C's ts_language_symbol_for_name (C/language.c:278).
+func (l *Language) SymbolForName(name string, named bool) (Symbol, bool) {
+	if l == nil {
+		return 0, false
+	}
+	if named && name == "ERROR" {
+		return errorSymbol, true
 	}
 	l.buildSymbolMaps()
-	sym, ok := l.symbolNameMap[name]
+	sym, ok := l.nodeSymbolMap[symbolNameNamedKey{name: name, named: named}]
 	return sym, ok
 }
 
-func (l *Language) symbolByNameAndNamed(name string, named bool) (Symbol, bool) {
-	if name == "_" {
-		return 0, true
+// SymbolByName returns the symbol with a name: SymbolForName(name, true) if there is a named
+// node type of that name, else SymbolForName(name, false). It finds hidden symbols too, such
+// as rules that start with an underscore, but only if no node type has the name.
+func (l *Language) SymbolByName(name string) (Symbol, bool) {
+	sym, ok := l.SymbolForName(name, true)
+	if !ok {
+		sym, ok = l.SymbolForName(name, false)
 	}
-	l.buildSymbolMaps()
-	sym, ok := l.symbolNameNamedMap[symbolNameNamedKey{name: name, named: named}]
+	if !ok && l != nil {
+		sym, ok = l.symbolNameMap[name]
+	}
 	return sym, ok
 }
 
@@ -593,12 +538,9 @@ func (l *Language) TokenSymbolsByName(name string) []Symbol {
 	return l.tokenSymbolNameMap[name]
 }
 
-// PublicSymbol maps an internal symbol to its canonical public form.
-// Multiple internal symbols may share the same visible name (e.g.
-// HTML's _start_tag_name and _end_tag_name both display as "tag_name").
-// PublicSymbol returns the first symbol with that name, matching what
-// SymbolByName returns. This ensures query patterns compiled with
-// SymbolByName match nodes regardless of which alias produced them.
+// PublicSymbol is C's ts_language_public_symbol (C/language.c:228). Several symbols of a
+// grammar can stand for one node type: in HTML the names of start and end tags are both a
+// tag_name. All of them have the same public symbol, the one that SymbolForName returns.
 func (l *Language) PublicSymbol(sym Symbol) Symbol {
 	if l == nil {
 		return sym
@@ -641,7 +583,7 @@ func (l *Language) buildSymbolMaps() {
 		l.buildSupertypeBits()
 		l.symbolNameMap = make(map[string]Symbol, len(l.symbolNames()))
 		l.symbolNameNamedMap = make(map[symbolNameNamedKey]Symbol, len(l.symbolNames()))
-		l.queryNamedSymbolMap = make(map[string]Symbol, len(l.symbolNames()))
+		l.nodeSymbolMap = make(map[symbolNameNamedKey]Symbol, len(l.symbolNames()))
 		l.tokenSymbolNameMap = make(map[string][]Symbol)
 		l.publicSymbolMap = make([]Symbol, len(l.symbolNames()))
 		l.publicNamedSymbolMap = make([]Symbol, len(l.symbolNames()))
@@ -654,8 +596,15 @@ func (l *Language) buildSymbolMaps() {
 
 		for i, sn := range l.symbolNames() {
 			sym := Symbol(i)
+			l.publicSymbolMap[i] = sym
+			if l.isNodeSymbol(sym) {
+				key := symbolNameNamedKey{name: sn, named: l.symbolMetadata()[i].Named}
+				if _, exists := l.nodeSymbolMap[key]; !exists {
+					l.nodeSymbolMap[key] = sym
+				}
+				l.publicSymbolMap[i] = l.nodeSymbolMap[key]
+			}
 			if sn == "" {
-				l.publicSymbolMap[i] = sym
 				l.publicNamedSymbolMap[i] = sym
 				l.publicAnonymousSymbolMap[i] = sym
 				continue
@@ -672,27 +621,17 @@ func (l *Language) buildSymbolMaps() {
 			if _, exists := l.symbolNameNamedMap[key]; !exists {
 				l.symbolNameNamedMap[key] = sym
 			}
-			if l.isNamedNode(sym) {
-				if _, exists := l.queryNamedSymbolMap[sn]; !exists {
-					l.queryNamedSymbolMap[sn] = sym
-				}
-			}
 			if i < tokenCount {
 				l.tokenSymbolNameMap[sn] = append(l.tokenSymbolNameMap[sn], sym)
 			}
 		}
 		for i, sn := range l.symbolNames() {
-			sym := Symbol(i)
 			if sn == "" {
-				l.publicSymbolMap[i] = sym
-				l.publicNamedSymbolMap[i] = sym
-				l.publicAnonymousSymbolMap[i] = sym
 				continue
 			}
-			l.publicSymbolMap[i] = l.symbolNameMap[sn]
-			if l.isNamedNode(sym) {
+			if l.isNodeSymbol(Symbol(i)) && l.symbolMetadata()[i].Named {
 				// Not the first symbol of the name: that can be a hidden rule.
-				l.publicNamedSymbolMap[i] = l.queryNamedSymbolMap[sn]
+				l.publicNamedSymbolMap[i] = l.publicSymbolMap[i]
 			} else if namedSym, exists := l.symbolNameNamedMap[symbolNameNamedKey{name: sn, named: true}]; exists {
 				l.publicNamedSymbolMap[i] = namedSym
 			} else {
@@ -707,15 +646,15 @@ func (l *Language) buildSymbolMaps() {
 	})
 }
 
-// isNamedNode reports whether a query can name sym: it is named, and visible or a
-// supertype. A hidden rule can have the name of such a symbol. Every grammar calls
-// symbol 0 "end", and Prolog has a node of that name too.
-func (l *Language) isNamedNode(sym Symbol) bool {
+// isNodeSymbol reports whether nodes can have sym as their type, or a query can name it: it is
+// visible or a supertype. A hidden rule can have the name of such a symbol. Every grammar
+// calls symbol 0 "end", and Prolog has a node of that name too.
+func (l *Language) isNodeSymbol(sym Symbol) bool {
 	if int(sym) >= len(l.symbolMetadata()) {
 		return false
 	}
 	meta := l.symbolMetadata()[sym]
-	return meta.Named && (meta.Visible || meta.Supertype)
+	return meta.Visible || meta.Supertype
 }
 
 // supertypeBit returns the bit that stands for sym in a node's supertype
@@ -732,41 +671,8 @@ func (l *Language) supertypeBit(sym Symbol) uint32 {
 	return l.supertypeBits[sym]
 }
 
-// QuerySymbolByName resolves a node type the way a query pattern does. It
-// follows ts_language_symbol_for_name for a named lookup: the first symbol,
-// in symbol order, that is visible or a supertype, is named, and has that
-// name. Hidden non-supertype rules and anonymous tokens are not query node
-// types. The result is the canonical public symbol for that name.
-func (l *Language) QuerySymbolByName(name string) (Symbol, bool) {
-	return l.querySymbolByName(name)
-}
-
 func (l *Language) querySymbolByName(name string) (Symbol, bool) {
-	if l == nil {
-		return 0, false
-	}
-	// C/language.c:284 resolves the exact built-in name "ERROR" to
-	// ts_builtin_sym_error for a named lookup, ahead of ordinary symbols.
-	if name == "ERROR" {
-		return errorSymbol, true
-	}
-	l.buildSymbolMaps()
-	sym, ok := l.queryNamedSymbolMap[name]
-	return sym, ok
-}
-
-// symbolIsSupertype reports whether sym is a supertype in the sense the C
-// query compiler uses: the symbol metadata carries the supertype flag. The
-// ABI 15 supertype list is a subset of those symbols; grammars generated at
-// an older ABI carry the flag without the list.
-func (l *Language) symbolIsSupertype(sym Symbol) bool {
-	if l == nil {
-		return false
-	}
-	if int(sym) < len(l.symbolMetadata()) && l.symbolMetadata()[sym].Supertype {
-		return true
-	}
-	return l.IsSupertype(sym)
+	return l.SymbolForName(name, true)
 }
 
 // buildSupertypeBits assigns one mask bit per supertype symbol, in symbol
@@ -794,21 +700,6 @@ func (l *Language) IsSupertype(sym Symbol) bool {
 		return false
 	}
 	return slices.Contains(l.supertypeSymbols(), sym)
-}
-
-// supertypeHasSubtype reports whether sub is listed in the ABI 15 supertype
-// map of super, comparing canonical public symbols as the query compiler
-// resolves them.
-func (l *Language) supertypeHasSubtype(super, sub Symbol) bool {
-	for _, candidate := range l.SupertypeChildren(super) {
-		if candidate == sub {
-			return true
-		}
-		if int(candidate) < len(l.publicNamedSymbolMap) && l.publicNamedSymbolMap[candidate] == sub {
-			return true
-		}
-	}
-	return false
 }
 
 // SupertypeChildren returns the subtype symbols for a given supertype.

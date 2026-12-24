@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // symbolNameLanguages are compared in every mode, next to the smoke languages:
@@ -49,7 +50,7 @@ func TestParitySymbolNames(t *testing.T) {
 		}
 		count := int(cLang.NodeKindCount())
 		// The hidden symbols of grammargen are its own, see below.
-		if got := len(lang.SymbolNames); got != len(lang.SymbolMetadata) || got < count || got > count && !lang.GeneratedByGrammargen {
+		if got := len(lang.SymbolNames); got != len(lang.SymbolMetadata) || got < count || got > count && !langtables.Fields(lang).GeneratedByGrammargen {
 			t.Errorf("%s: %d symbol names and %d metadata entries, C has %d symbols", entry.Name, got, len(lang.SymbolMetadata), count)
 			continue
 		}
@@ -60,7 +61,7 @@ func TestParitySymbolNames(t *testing.T) {
 				questionMarks++
 			}
 		}
-		if lang.GeneratedByGrammargen {
+		if langtables.Fields(lang).GeneratedByGrammargen {
 			// grammargen numbers the symbols in its own order and makes its own
 			// hidden ones, so compare the visible symbols without their numbers.
 			inC, inGo := map[symbol]bool{}, map[symbol]bool{}

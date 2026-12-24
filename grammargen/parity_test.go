@@ -1639,10 +1639,9 @@ func TestParityJSONBlobRoundTrip(t *testing.T) {
 		t.Fatalf("GenerateLanguage failed: %v", err)
 	}
 
-	// Decode the blob using our local decode function.
-	blobLang, err := decodeLanguageBlob(blob)
+	blobLang, err := gotreesitter.LoadLanguage(blob)
 	if err != nil {
-		t.Fatalf("DecodeLanguageBlob failed: %v", err)
+		t.Fatalf("LoadLanguage failed: %v", err)
 	}
 
 	inputs := []string{`null`, `{"a": 1}`, `[1, 2, 3]`}

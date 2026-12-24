@@ -2,31 +2,79 @@ package engine
 
 import (
 	"encoding/binary"
+	"fmt"
 	"strings"
 )
 
+// highlightInjections finds the documents that are embedded in the text of a language.
+type highlightInjections struct {
+	query   *Query
+	resolve HighlighterInjectionResolver
+}
+
+// highlighterInjections returns the injections registered for lang, or nil if there are none.
+func highlighterInjections(lang *Language) (*highlightInjections, error) {
+	if lang == nil {
+		return nil, nil
+	}
+	spec, ok := lookupHighlighterInjection(lang.langName())
+	if !ok {
+		return nil, nil
+	}
+	q, err := NewQuery(spec.Query, lang)
+	if err != nil {
+		return nil, fmt.Errorf("highlighter injection query for %q: %w", lang.langName(), err)
+	}
+	return &highlightInjections{query: q, resolve: spec.ResolveLanguage}, nil
+}
+
+// childInjections returns the injections of an embedded language. A query that does not
+// compile finds none.
+func (h *Highlighter) childInjections(lang *Language) *highlightInjections {
+	in, ok := h.innerInjections[lang]
+	if !ok {
+		in, _ = highlighterInjections(lang)
+		if h.innerInjections == nil {
+			h.innerInjections = make(map[*Language]*highlightInjections)
+		}
+		h.innerInjections[lang] = in
+	}
+	return in
+}
+
 // appendInjectedRanges adds the highlights of the injected documents that touch span to tiers.
 func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, span highlightSpan, tiers *highlightTiers, strict bool) error {
-	if h == nil || tree == nil || h.injectionQuery == nil || h.injectionResolver == nil || len(source) == 0 {
+	if h == nil || tree == nil || h.injections == nil || len(source) == 0 {
 		return nil
 	}
-	root := tree.RootNode()
-	if root == nil {
-		return nil
-	}
-
 	h.injectedCalls++
 	defer h.dropUnusedInjectedLayers()
+	doc := highlightDocument{tree: tree, lang: h.lang, source: source, injections: h.injections, patterns: h.query.PatternCount()}
+	_, _, err := h.appendInnerLayers(doc, span, tiers, strict)
+	return err
+}
 
-	cursor := h.injectionQuery.Exec(root, h.lang, source)
-	cursor.SetByteRange(span.start, span.end)
-	for {
-		match, ok := cursor.NextMatch()
-		if !ok {
-			break
-		}
+// highlightDocument is a document that may have others in it.
+type highlightDocument struct {
+	tree       *Tree
+	lang       *Language
+	source     []byte
+	injections *highlightInjections
+	patterns   int    // of its highlight query
+	outer      string // the language around it, if it is itself embedded
+	depth      int
+}
 
-		ctx, ok := h.injectedHighlightContext(match, source)
+// appendInnerLayers adds the highlights of the documents in doc that touch span to tiers. It
+// returns their layers, and whether these hold all there is to find in the part of the text.
+func (h *Highlighter) appendInnerLayers(doc highlightDocument, span highlightSpan, tiers *highlightTiers, strict bool) (layers []*injectedLayer, whole bool, err error) {
+	if doc.injections == nil || doc.depth >= defaultMaxInjectionDepth {
+		return nil, true, nil
+	}
+	whole = true
+	self := doc.lang.langName()
+	for _, inj := range doc.injections.query.injections(doc.tree, doc.lang, doc.source, doc.outer, self, span) {
+		ctx, ok := doc.injections.context(inj, doc.source)
 		if !ok {
 			continue
 		}
@@ -34,28 +82,30 @@ func (h *Highlighter) appendInjectedRanges(tree *Tree, source []byte, span highl
 		if part.start >= part.end {
 			continue
 		}
+		ctx.outer, ctx.depth = self, doc.depth+1
+		key := injectedLayerKey{ctx.lang, ctx.cacheKey, ctx.querySource, string(ctx.source), partsKey(ctx.parts), ctx.outer, ctx.depth}
 		var layer *injectedLayer
-		key := injectedLayerKey{ctx.lang, ctx.cacheKey, ctx.querySource, string(ctx.source), partsKey(ctx.parts)}
 		if ctx.tokenSourceFactory == nil {
 			layer = h.injectedLayers[key]
 		}
 		if layer == nil {
-			found, whole, err := h.collectInjectedHighlightRanges(ctx, part, strict)
-			if err != nil {
-				return err
+			var all bool
+			if layer, all, err = h.collectInjectedLayer(ctx, part, strict); err != nil {
+				return layers, false, err
 			}
-			layer = &injectedLayer{tiers: found}
-			if whole {
+			if all {
 				if h.injectedLayers == nil {
 					h.injectedLayers = make(map[injectedLayerKey]*injectedLayer)
 				}
 				h.injectedLayers[key] = layer
 			}
+			whole = whole && all
 		}
-		layer.call = h.injectedCalls
-		tiers.merge(&layer.tiers, ctx.start, h.query.PatternCount())
+		layer.use(h.injectedCalls)
+		layers = append(layers, layer)
+		tiers.merge(&layer.tiers, ctx.start, doc.patterns)
 	}
-	return nil
+	return layers, whole, nil
 }
 
 // injectedLayerKey is everything that the highlights of an injected document depend on.
@@ -65,6 +115,8 @@ type injectedLayerKey struct {
 	querySource string
 	text        string
 	parts       string // the places of the parts of text that count, if not all of it does
+	outer       string // the language around it, which a pattern can name with injection.parent
+	depth       int
 }
 
 func partsKey(parts []Range) string {
@@ -79,11 +131,19 @@ func partsKey(parts []Range) string {
 	return string(key)
 }
 
-// injectedLayer holds all highlights of an injected document, and the number of the last
-// call that used them.
+// injectedLayer holds all highlights of an injected document with those of the documents
+// inside of it, and the number of the last call that used them.
 type injectedLayer struct {
 	tiers highlightTiers
+	inner []*injectedLayer
 	call  uint
+}
+
+func (l *injectedLayer) use(call uint) {
+	l.call = call
+	for _, inner := range l.inner {
+		inner.use(call)
+	}
 }
 
 func (h *Highlighter) dropUnusedInjectedLayers() {
@@ -94,14 +154,6 @@ func (h *Highlighter) dropUnusedInjectedLayers() {
 	}
 }
 
-type injectionMatchCaptures struct {
-	contentNode    *Node
-	contentCapture QueryCapture
-	startCapture   QueryCapture
-	hasStart       bool
-	langHint       string
-}
-
 type injectedHighlightContext struct {
 	lang               *Language
 	querySource        string
@@ -110,81 +162,29 @@ type injectedHighlightContext struct {
 	source             []byte
 	start              uint32
 	parts              []Range // of source that belong to the document; nil for all of it
+	outer              string  // the language around it
+	depth              int
 }
 
-func (h *Highlighter) injectedHighlightContext(match QueryMatch, source []byte) (injectedHighlightContext, bool) {
-	captures := h.collectInjectionCaptures(match, source)
-	if captures.contentNode == nil {
+func (in *highlightInjections) context(inj Injection, source []byte) (injectedHighlightContext, bool) {
+	span, parts := injectionSpan(inj.Ranges)
+	hint := normalizeInjectionLanguageHint(inj.Language)
+	if hint == "" || span.StartByte >= span.EndByte {
 		return injectedHighlightContext{}, false
 	}
-	normalizedHint := normalizeInjectionLanguageHint(captures.langHint)
-	if normalizedHint == "" {
+	lang, query, tokenSourceFactory, ok := in.resolve(hint)
+	if !ok || lang == nil || strings.TrimSpace(query) == "" {
 		return injectedHighlightContext{}, false
 	}
-
-	childLang, childQueryStr, childTSFactory, ok := h.injectionResolver(normalizedHint)
-	if !ok || childLang == nil || strings.TrimSpace(childQueryStr) == "" {
-		return injectedHighlightContext{}, false
-	}
-
-	content, ok := injectedContentRange(captures.contentCapture, captures.startCapture, captures.hasStart, len(source))
-	if !ok {
-		return injectedHighlightContext{}, false
-	}
-	ranges := match.injectionRanges(h.injectionQuery, content, captures.contentNode, nil)
-	if len(ranges) == 0 {
-		return injectedHighlightContext{}, false
-	}
-	span, parts := injectionSpan(ranges)
-
 	return injectedHighlightContext{
-		lang:               childLang,
-		querySource:        childQueryStr,
-		tokenSourceFactory: childTSFactory,
-		cacheKey:           injectedHighlightCacheKey(childLang, normalizedHint),
+		lang:               lang,
+		querySource:        query,
+		tokenSourceFactory: tokenSourceFactory,
+		cacheKey:           injectedHighlightCacheKey(lang, hint),
 		source:             source[span.StartByte:span.EndByte],
 		start:              span.StartByte,
 		parts:              parts,
 	}, true
-}
-
-func (h *Highlighter) collectInjectionCaptures(match QueryMatch, source []byte) injectionMatchCaptures {
-	captures := injectionMatchCaptures{}
-	if vals := match.SetValues(h.injectionQuery, "injection.language"); len(vals) > 0 {
-		captures.langHint = vals[0]
-	}
-	for _, c := range match.Captures {
-		switch c.CaptureName {
-		case "injection.content":
-			captures.contentNode = c.Node
-			captures.contentCapture = c
-		case "injection.start":
-			captures.startCapture = c
-			captures.hasStart = true
-		case "injection.language":
-			// Effective capture text honors #strip!/#offset!; a static
-			// #set! value collected above keeps precedence.
-			if captures.langHint == "" {
-				captures.langHint = c.Text(source)
-			}
-		}
-	}
-	return captures
-}
-
-// injectedContentRange returns the effective (directive-adjusted)
-// content range. The optional injection.start capture retains its
-// existing semantics: when its effective start precedes the content start,
-// the range is extended back to it. The effective range is validated with
-// unsigned comparisons before any slicing of source.
-func injectedContentRange(content, start QueryCapture, hasStart bool, sourceLen int) (Range, bool) {
-	r := content.Range()
-	if hasStart && start.Node != nil {
-		if s := start.Range(); s.StartByte < r.StartByte {
-			r.StartByte, r.StartPoint = s.StartByte, s.StartPoint
-		}
-	}
-	return r, r.EndByte > r.StartByte && uint64(r.EndByte) <= uint64(sourceLen)
 }
 
 func injectedHighlightCacheKey(lang *Language, fallback string) string {
@@ -194,19 +194,20 @@ func injectedHighlightCacheKey(lang *Language, fallback string) string {
 	return fallback
 }
 
-// collectInjectedHighlightRanges returns the highlights of the injected document that
-// touch span, and possibly others. It reports whether they are the highlights of the whole
-// text, and a later parse of the same text can only find the same.
-func (h *Highlighter) collectInjectedHighlightRanges(ctx injectedHighlightContext, span highlightSpan, strict bool) (highlightTiers, bool, error) {
+// collectInjectedLayer returns the highlights of an injected document that touch span, and
+// possibly others. It reports whether they are the highlights of the whole text, and a later
+// parse of the same text can only find the same.
+func (h *Highlighter) collectInjectedLayer(ctx injectedHighlightContext, span highlightSpan, strict bool) (*injectedLayer, bool, error) {
+	layer := &injectedLayer{}
 	childTree, err := h.parseHighlightInjection(ctx, ctx.source, ctx.parts, strict)
 	if childTree == nil {
-		return highlightTiers{}, false, err
+		return layer, false, err
 	}
 	defer childTree.Release()
 
 	childQuery, ok := h.childHighlightQuery(ctx.cacheKey, ctx.querySource, ctx.lang)
 	if !ok {
-		return highlightTiers{}, false, nil
+		return layer, false, nil
 	}
 	wrap, wrappable := lookupHighlightFragmentWrapper(ctx.cacheKey)
 	if wrappable {
@@ -214,13 +215,24 @@ func (h *Highlighter) collectInjectedHighlightRanges(ctx injectedHighlightContex
 	}
 	whole := span.start == 0 && uint64(span.end) >= uint64(len(ctx.source)) &&
 		!childTree.ParseStoppedEarly() && ctx.tokenSourceFactory == nil
-	layer := collectHighlightTiers(childQuery, childTree, span)
-	if wrappable && layer.empty() {
+	layer.tiers = collectHighlightTiers(childQuery, childTree, span)
+	if wrappable && layer.tiers.empty() {
 		var wrappedWhole bool
-		layer, wrappedWhole, err = h.collectWrappedHighlightRanges(ctx, childQuery, wrap.prefix, wrap.suffix, strict)
+		layer.tiers, wrappedWhole, err = h.collectWrappedHighlightRanges(ctx, childQuery, wrap.prefix, wrap.suffix, strict)
+		if err != nil {
+			return layer, false, err
+		}
 		whole = whole && wrappedWhole
 	}
-	return layer, whole, err
+	if ctx.parts != nil {
+		layer.tiers.keepWithin(ctx.parts)
+	}
+	var innerWhole bool
+	layer.inner, innerWhole, err = h.appendInnerLayers(highlightDocument{
+		tree: childTree, lang: ctx.lang, source: ctx.source, injections: h.childInjections(ctx.lang),
+		patterns: childQuery.PatternCount(), outer: ctx.outer, depth: ctx.depth,
+	}, span, &layer.tiers, strict)
+	return layer, whole && innerWhole, err
 }
 
 func (h *Highlighter) childHighlightQuery(cacheKey string, querySource string, lang *Language) (*Query, bool) {

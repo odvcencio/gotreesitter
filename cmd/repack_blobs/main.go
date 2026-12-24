@@ -213,16 +213,13 @@ func repackFile(path string, compressFn func([]byte) ([]byte, error), dryRun boo
 		return repackEntry{}, fmt.Errorf("original config hash: %w", err)
 	}
 
-	_, info, err := engine.UnwrapLanguageBlobVersionHeader(orig)
-	if err != nil {
-		return repackEntry{}, fmt.Errorf("unwrap version header: %w", err)
-	}
+	info := origLoaded.BlobInfo()
 	genVer := engine.DefaultBlobGeneratorVersion
 	if info.HasHeader && info.GeneratorVersion != "" {
 		genVer = info.GeneratorVersion
 	}
 
-	newBytes, err := engine.EncodeLanguageBlobV3WithCompressor(origContent, genVer, compressFn)
+	newBytes, err := engine.EncodeLanguageBlobWithCompressor(engine.NewLanguage(origContent), genVer, compressFn)
 	if err != nil {
 		return repackEntry{}, fmt.Errorf("encode v3: %w", err)
 	}
@@ -231,12 +228,7 @@ func repackFile(path string, compressFn func([]byte) ([]byte, error), dryRun boo
 	if err != nil {
 		return repackEntry{}, fmt.Errorf("decode v3 content: %w", err)
 	}
-	origHost := (*gotreesitter.Language)(origContent.HostPtr())
-	newHost := (*gotreesitter.Language)(newContent.HostPtr())
-	if origHost == nil || newHost == nil {
-		return repackEntry{}, fmt.Errorf("missing host language pointer")
-	}
-	if !reflect.DeepEqual(origHost, newHost) {
+	if !reflect.DeepEqual(origContent, newContent) {
 		return repackEntry{}, fmt.Errorf("table mismatch after v3 round-trip")
 	}
 

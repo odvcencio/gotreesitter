@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestImportGrammarJSONKeyOrderLargeObjectAndDedup(t *testing.T) {
@@ -150,10 +152,10 @@ func TestAssembleNeverEmitsSoloShiftRepeat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateLanguage: %v", err)
 	}
-	for idx, entry := range lang.ParseActions {
+	for idx, entry := range langtables.Fields(lang).ParseActions {
 		hasReduce := false
 		for _, a := range entry.Actions {
-			if a.Type == gotreesitter.ParseActionReduce {
+			if a.Type == engine.ParseActionReduce {
 				hasReduce = true
 				break
 			}
@@ -162,7 +164,7 @@ func TestAssembleNeverEmitsSoloShiftRepeat(t *testing.T) {
 			continue
 		}
 		for _, a := range entry.Actions {
-			if a.Type == gotreesitter.ParseActionShift && a.Repetition {
+			if a.Type == engine.ParseActionShift && a.Repetition {
 				t.Fatalf("ParseActions[%d] has solo SHIFT_REPEAT without paired REDUCE: %+v", idx, entry.Actions)
 			}
 		}

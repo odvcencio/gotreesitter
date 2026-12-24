@@ -1,134 +1,127 @@
 package engine
 
 import (
-	"io"
 	"sync"
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
-// ExternalScanner is the engine-internal external scanner interface.
-// Its Scan method accepts *scanner.Lexer directly; root's host bridge adapts
-// public gotreesitter.ExternalScanner values with zero allocations via an
-// offset-0 pointer conversion on ExternalLexer.
+// In the facade, Scan takes an *ExternalLexer. The bridge converts the pointer without an
+// allocation, because the *scanner.Lexer stands at offset 0 of an ExternalLexer.
+
+// ExternalScanner reads the external tokens of a grammar, as the scanner.c of a C grammar does.
+// docs/external-scanners.md shows how to write one.
 type ExternalScanner interface {
+	// Create returns the state of a scanner at the start of a text. The other methods get it as
+	// payload.
 	Create() any
+	// Destroy ends the use of a state.
 	Destroy(payload any)
+	// Serialize writes the state into buf, which has 1024 bytes, and returns how many bytes it used.
 	Serialize(payload any, buf []byte) int
+	// Deserialize sets the state to what Serialize wrote. An empty buf is the state at the start of
+	// a text.
 	Deserialize(payload any, buf []byte)
+	// Scan looks for an external token at the position of lexer. validSymbols[i] tells whether the
+	// parser can use token i there. When Scan finds one, it gives Language.ExternalSymbols[i] to
+	// lexer.SetResultSymbol and returns true.
 	Scan(payload any, lexer *scanner.Lexer, validSymbols []bool) bool
 }
 
-// LanguageFields defines the caller-owned exported fields of Language in their
-// exact canonical gob wire order. Root's cmd/facadegen reads this type via
-// go/ast and go/types to emit gotreesitter.Language and its host accessors.
-// Standalone internal/engine unit tests may also construct *Language values
-// backed directly by a *LanguageFields via NewLanguage.
+// LanguageFields holds a language as its builder or its grammar file gives it.
+// cmd/facadegen makes gotreesitter.Language from it, with the fields that its
+// list publicLanguageFields names. The other ones are the tables, whose layout
+// can change: outside the engine, internal/langtables reads and makes them.
 type LanguageFields struct {
-	LanguageName                   string
-	GeneratedByGrammargen          bool
-	LanguageVersion                uint32
-	SymbolCount                    uint32
-	TokenCount                     uint32
-	ExternalTokenCount             uint32
-	StateCount                     uint32
-	LargeStateCount                uint32
-	FieldCount                     uint32
-	ProductionIDCount              uint32
-	SymbolNames                    []string
-	SymbolMetadata                 []SymbolMetadata
-	FieldNames                     []string
-	ParseTable                     [][]uint16
-	SmallParseTable                []uint16
-	SmallParseTableMap             []uint32
-	ParseActions                   []ParseActionEntry
-	LargeStateGotos                map[uint64]StateID
-	LexModes                       []LexMode
-	LexStates                      []LexState
-	KeywordLexStates               []LexState
-	KeywordCaptureToken            Symbol
-	LayoutFallbackLexState         uint16
-	HasLayoutFallbackLexState      bool
-	FieldMapSlices                 [][2]uint16
-	FieldMapEntries                []FieldMapEntry
-	AliasSequences                 [][]Symbol
-	ProductionSignatures           []ProductionSignature
-	PrimaryStateIDs                []StateID
-	ReservedWords                  []Symbol
-	MaxReservedWordSetSize         uint16
+	// LanguageName is the name of the language, such as "go".
+	LanguageName          string
+	GeneratedByGrammargen bool
+	// LanguageVersion is the ABI version of the grammar.
+	LanguageVersion uint32
+	// SymbolCount is the number of symbols without the aliases. The first TokenCount of them are the
+	// tokens.
+	SymbolCount uint32
+	TokenCount  uint32
+	// ExternalTokenCount is the number of tokens that the ExternalScanner reads.
+	ExternalTokenCount uint32
+	// StateCount is the number of parse states.
+	StateCount      uint32
+	LargeStateCount uint32
+	// FieldCount is the number of fields. They are numbered from 1.
+	FieldCount        uint32
+	ProductionIDCount uint32
+	// SymbolNames has the name of each symbol. Symbol 0 is the end of the text. The aliases follow
+	// after SymbolCount.
+	SymbolNames []string
+	// SymbolMetadata has the kind of each symbol, in the order of SymbolNames.
+	SymbolMetadata []SymbolMetadata
+	// FieldNames has the name of each field. FieldNames[0] is empty.
+	FieldNames                []string
+	ParseTable                [][]uint16
+	SmallParseTable           []uint16
+	SmallParseTableMap        []uint32
+	ParseActions              []ParseActionEntry
+	LargeStateGotos           map[uint64]StateID
+	LexModes                  []LexMode
+	LexStates                 []LexState
+	KeywordLexStates          []LexState
+	KeywordCaptureToken       Symbol
+	LayoutFallbackLexState    uint16
+	HasLayoutFallbackLexState bool
+	FieldMapSlices            [][2]uint16
+	FieldMapEntries           []FieldMapEntry
+	AliasSequences            [][]Symbol
+	ProductionSignatures      []ProductionSignature
+	PrimaryStateIDs           []StateID
+	ReservedWords             []Symbol
+	MaxReservedWordSetSize    uint16
+	// SupertypeSymbols lists the symbols that stand for a group of others, such as "expression".
 	SupertypeSymbols               []Symbol
 	SupertypeMapSlices             [][2]uint16
 	SupertypeMapEntries            []Symbol
 	HiddenChoicePassthroughSymbols []bool
-	Metadata                       LanguageMetadata
-	ExternalScanner                ExternalScanner
-	ExternalSymbols                []Symbol
-	ImmediateTokens                []bool
-	ZeroWidthTokens                []bool
-	ExternalLexStates              [][]bool
-	InitialState                   StateID
-	NonTerminalAliasMap            [][]Symbol
+	// Metadata is the version of the grammar.
+	Metadata LanguageMetadata
+	// ExternalScanner reads the tokens that the tables cannot describe. LoadLanguage leaves it nil:
+	// set it before the first parse, or use grammars.LoadLanguage.
+	ExternalScanner ExternalScanner
+	// ExternalSymbols has the symbol of each external token, for ExternalLexer.SetResultSymbol.
+	ExternalSymbols []Symbol
+	ImmediateTokens []bool
+	ZeroWidthTokens []bool
+	// ExternalLexStates tells which external tokens are possible in each state of the scanner. A row
+	// of it is the argument validSymbols of ExternalScanner.Scan.
+	ExternalLexStates   [][]bool
+	InitialState        StateID
+	NonTerminalAliasMap [][]Symbol
+	LexerEndStates      []bool // see SetLexerEndStates
 }
 
-// LanguageHost provides live read/write access to caller-owned fields of a
-// root *gotreesitter.Language without copying sync.Once state or detaching
-// caller-mutable fields such as ExternalScanner. Root registers one singleton
-// LanguageHost in init().
+// LanguageHost reads the fields that gotreesitter.Language has too. A program
+// can change them there, for example ExternalScanner, so the engine does not
+// keep a copy. Root registers one LanguageHost in init().
 type LanguageHost struct {
-	LanguageName                   func(host unsafe.Pointer) string
-	GeneratedByGrammargen          func(host unsafe.Pointer) bool
-	LanguageVersion                func(host unsafe.Pointer) uint32
-	SymbolCount                    func(host unsafe.Pointer) uint32
-	TokenCount                     func(host unsafe.Pointer) uint32
-	ExternalTokenCount             func(host unsafe.Pointer) uint32
-	StateCount                     func(host unsafe.Pointer) uint32
-	LargeStateCount                func(host unsafe.Pointer) uint32
-	FieldCount                     func(host unsafe.Pointer) uint32
-	ProductionIDCount              func(host unsafe.Pointer) uint32
-	SymbolNames                    func(host unsafe.Pointer) []string
-	SymbolMetadata                 func(host unsafe.Pointer) []SymbolMetadata
-	FieldNames                     func(host unsafe.Pointer) []string
-	ParseTable                     func(host unsafe.Pointer) [][]uint16
-	SmallParseTable                func(host unsafe.Pointer) []uint16
-	SmallParseTableMap             func(host unsafe.Pointer) []uint32
-	ParseActions                   func(host unsafe.Pointer) []ParseActionEntry
-	LookupLargeStateGoto           func(host unsafe.Pointer, key uint64) (StateID, bool)
-	LenLargeStateGotos             func(host unsafe.Pointer) int
-	IterLargeStateGotos            func(host unsafe.Pointer, fn func(uint64, StateID) bool)
-	SetLargeStateGotos             func(host unsafe.Pointer, m map[uint64]StateID)
-	LexModes                       func(host unsafe.Pointer) []LexMode
-	LexStates                      func(host unsafe.Pointer) []LexState
-	KeywordLexStates               func(host unsafe.Pointer) []LexState
-	KeywordCaptureToken            func(host unsafe.Pointer) Symbol
-	LayoutFallbackLexState         func(host unsafe.Pointer) (uint16, bool)
-	FieldMapSlices                 func(host unsafe.Pointer) [][2]uint16
-	FieldMapEntries                func(host unsafe.Pointer) []FieldMapEntry
-	AliasSequences                 func(host unsafe.Pointer) [][]Symbol
-	ProductionSignatures           func(host unsafe.Pointer) []ProductionSignature
-	PrimaryStateIDs                func(host unsafe.Pointer) []StateID
-	ReservedWords                  func(host unsafe.Pointer) []Symbol
-	MaxReservedWordSetSize         func(host unsafe.Pointer) uint16
-	SupertypeSymbols               func(host unsafe.Pointer) []Symbol
-	SupertypeMapSlices             func(host unsafe.Pointer) [][2]uint16
-	SupertypeMapEntries            func(host unsafe.Pointer) []Symbol
-	HiddenChoicePassthroughSymbols func(host unsafe.Pointer) []bool
-	Metadata                       func(host unsafe.Pointer) LanguageMetadata
-	ExternalScannerRaw             func(host unsafe.Pointer) any
-	ExternalSymbols                func(host unsafe.Pointer) []Symbol
-	ImmediateTokens                func(host unsafe.Pointer) []bool
-	ZeroWidthTokens                func(host unsafe.Pointer) []bool
-	ExternalLexStates              func(host unsafe.Pointer) [][]bool
-	SetExternalLexStates           func(host unsafe.Pointer, rows [][]bool)
-	InitialState                   func(host unsafe.Pointer) StateID
-	NonTerminalAliasMap            func(host unsafe.Pointer) [][]Symbol
+	LanguageName         func(host unsafe.Pointer) string
+	LanguageVersion      func(host unsafe.Pointer) uint32
+	SymbolCount          func(host unsafe.Pointer) uint32
+	TokenCount           func(host unsafe.Pointer) uint32
+	ExternalTokenCount   func(host unsafe.Pointer) uint32
+	StateCount           func(host unsafe.Pointer) uint32
+	FieldCount           func(host unsafe.Pointer) uint32
+	SymbolNames          func(host unsafe.Pointer) []string
+	SymbolMetadata       func(host unsafe.Pointer) []SymbolMetadata
+	FieldNames           func(host unsafe.Pointer) []string
+	SupertypeSymbols     func(host unsafe.Pointer) []Symbol
+	Metadata             func(host unsafe.Pointer) LanguageMetadata
+	ExternalScannerRaw   func(host unsafe.Pointer) any
+	ExternalSymbols      func(host unsafe.Pointer) []Symbol
+	ExternalLexStates    func(host unsafe.Pointer) [][]bool
+	SetExternalLexStates func(host unsafe.Pointer, rows [][]bool)
 
 	WrapExternalScanner   func(raw any) ExternalScanner
 	UnwrapExternalScanner func(sc ExternalScanner) any
 	UnwrapLanguage        func(v any) *Language
-	EncodeGob             func(host unsafe.Pointer, w io.Writer, stripLargeStateGotos bool) error
-	EncodeFieldsGob       func(f *LanguageFields, w io.Writer) error
-	DecodeGob             func(r io.Reader) (*Language, error)
 	NewHostLanguage       func(f *LanguageFields) *Language
 	HostSizeof            func() int64
 
@@ -154,25 +147,67 @@ func RegisterLanguageHost(h LanguageHost) {
 	langHost = &copyHost
 }
 
-// NewLanguage constructs a standalone *Language backed directly by fields.
-// Primarily used by internal/engine tests and standalone LoadLanguage.
-func NewLanguage(fields *LanguageFields) *Language {
-	if fields == nil {
-		fields = &LanguageFields{}
-	}
-	return &Language{standalone: fields}
+// NewLanguage makes a language without a host from f, which it keeps.
+func NewLanguage(f *LanguageFields) *Language {
+	return &Language{fields: f}
 }
 
-// StandaloneFields returns the backing *LanguageFields of a standalone
-// *Language (creating one lazily if needed). Only valid when HostPtr() == nil.
+// NewHostedLanguage makes a language from f: the language of a new
+// gotreesitter.Language, or in a program without that package one without a host.
+func NewHostedLanguage(f *LanguageFields) *Language {
+	if langHost != nil {
+		return langHost.NewHostLanguage(f)
+	}
+	return NewLanguage(f)
+}
+
+// SetFields sets the fields of a language without a host, or the tables of one
+// with a host. Call it before the language is used.
+func (l *Language) SetFields(f *LanguageFields) { l.fields = f }
+
+// StandaloneFields returns the fields of a language without a host, which the
+// caller can change before the language is used.
 func (l *Language) StandaloneFields() *LanguageFields {
 	if l == nil {
 		return nil
 	}
-	if l.standalone == nil {
-		l.standalone = &LanguageFields{}
+	if l.fields == nil {
+		l.fields = &LanguageFields{}
 	}
-	return l.standalone
+	return l.fields
+}
+
+var noFields LanguageFields
+
+// tables returns the fields of l for reading. With a host, only the tables are
+// right in them: the other fields have accessors that ask the host.
+func (l *Language) tables() *LanguageFields {
+	if l == nil || l.fields == nil {
+		return &noFields
+	}
+	return l.fields
+}
+
+// Fields returns a copy of the fields of l as they are now. The slices in it
+// are those of l.
+func (l *Language) Fields() *LanguageFields {
+	f := *l.tables()
+	f.LanguageName = l.langName()
+	f.LanguageVersion = l.languageVersion()
+	f.SymbolCount = l.symbolCount()
+	f.TokenCount = l.tokenCount()
+	f.ExternalTokenCount = l.externalTokenCount()
+	f.StateCount = l.stateCount()
+	f.FieldCount = l.fieldCount()
+	f.SymbolNames = l.symbolNames()
+	f.SymbolMetadata = l.symbolMetadata()
+	f.FieldNames = l.fieldNames()
+	f.SupertypeSymbols = l.supertypeSymbols()
+	f.Metadata = l.metadata()
+	f.ExternalScanner = l.externalScanner()
+	f.ExternalSymbols = l.externalSymbols()
+	f.ExternalLexStates = l.externalLexStates()
+	return &f
 }
 
 // BindHost marks this embedded Language engine state as bound to its enclosing
@@ -184,8 +219,8 @@ func (l *Language) BindHost() {
 	l.hasHost.Store(true)
 }
 
-// HostPtr returns the enclosing *gotreesitter.Language pointer, or nil for a
-// standalone engine.Language. Because gotreesitter.Language embeds
+// HostPtr returns the enclosing *gotreesitter.Language pointer, or nil for an
+// engine.Language without a host. Because gotreesitter.Language embeds
 // engine.Language at offset 0 (asserted at compile time in language.go),
 // unsafe.Pointer(l) is the exact enclosing *gotreesitter.Language address with
 // zero pointer arithmetic and full reflect.DeepEqual value equality.
@@ -246,411 +281,91 @@ func (l *Language) langName() string {
 	if p := l.hostPtr(); p != nil {
 		return langHost.LanguageName(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.LanguageName
-	}
-	return ""
-}
-
-func (l *Language) generatedByGrammargen() bool {
-	if p := l.hostPtr(); p != nil {
-		return langHost.GeneratedByGrammargen(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.GeneratedByGrammargen
-	}
-	return false
+	return l.tables().LanguageName
 }
 
 func (l *Language) languageVersion() uint32 {
 	if p := l.hostPtr(); p != nil {
 		return langHost.LanguageVersion(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.LanguageVersion
-	}
-	return 0
+	return l.tables().LanguageVersion
 }
 
 func (l *Language) symbolCount() uint32 {
 	if p := l.hostPtr(); p != nil {
 		return langHost.SymbolCount(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.SymbolCount
-	}
-	return 0
+	return l.tables().SymbolCount
 }
 
 func (l *Language) tokenCount() uint32 {
 	if p := l.hostPtr(); p != nil {
 		return langHost.TokenCount(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.TokenCount
-	}
-	return 0
+	return l.tables().TokenCount
 }
 
 func (l *Language) externalTokenCount() uint32 {
 	if p := l.hostPtr(); p != nil {
 		return langHost.ExternalTokenCount(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.ExternalTokenCount
-	}
-	return 0
+	return l.tables().ExternalTokenCount
 }
 
 func (l *Language) stateCount() uint32 {
 	if p := l.hostPtr(); p != nil {
 		return langHost.StateCount(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.StateCount
-	}
-	return 0
-}
-
-func (l *Language) largeStateCount() uint32 {
-	if p := l.hostPtr(); p != nil {
-		return langHost.LargeStateCount(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.LargeStateCount
-	}
-	return 0
+	return l.tables().StateCount
 }
 
 func (l *Language) fieldCount() uint32 {
 	if p := l.hostPtr(); p != nil {
 		return langHost.FieldCount(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.FieldCount
-	}
-	return 0
-}
-
-func (l *Language) productionIDCount() uint32 {
-	if p := l.hostPtr(); p != nil {
-		return langHost.ProductionIDCount(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.ProductionIDCount
-	}
-	return 0
+	return l.tables().FieldCount
 }
 
 func (l *Language) symbolNames() []string {
 	if p := l.hostPtr(); p != nil {
 		return langHost.SymbolNames(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.SymbolNames
-	}
-	return nil
+	return l.tables().SymbolNames
 }
 
 func (l *Language) symbolMetadata() []SymbolMetadata {
 	if p := l.hostPtr(); p != nil {
 		return langHost.SymbolMetadata(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.SymbolMetadata
-	}
-	return nil
+	return l.tables().SymbolMetadata
 }
 
 func (l *Language) fieldNames() []string {
 	if p := l.hostPtr(); p != nil {
 		return langHost.FieldNames(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.FieldNames
-	}
-	return nil
-}
-
-func (l *Language) parseTable() [][]uint16 {
-	if p := l.hostPtr(); p != nil {
-		return langHost.ParseTable(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.ParseTable
-	}
-	return nil
-}
-
-func (l *Language) smallParseTable() []uint16 {
-	if p := l.hostPtr(); p != nil {
-		return langHost.SmallParseTable(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.SmallParseTable
-	}
-	return nil
-}
-
-func (l *Language) smallParseTableMap() []uint32 {
-	if p := l.hostPtr(); p != nil {
-		return langHost.SmallParseTableMap(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.SmallParseTableMap
-	}
-	return nil
-}
-
-func (l *Language) parseActions() []ParseActionEntry {
-	if p := l.hostPtr(); p != nil {
-		return langHost.ParseActions(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.ParseActions
-	}
-	return nil
-}
-
-func (l *Language) lookupLargeStateGotoKey(key uint64) (StateID, bool) {
-	if p := l.hostPtr(); p != nil {
-		return langHost.LookupLargeStateGoto(p, key)
-	}
-	if l != nil && l.standalone != nil {
-		v, ok := l.standalone.LargeStateGotos[key]
-		return v, ok
-	}
-	return 0, false
-}
-
-func (l *Language) lenLargeStateGotos() int {
-	if p := l.hostPtr(); p != nil {
-		return langHost.LenLargeStateGotos(p)
-	}
-	if l != nil && l.standalone != nil {
-		return len(l.standalone.LargeStateGotos)
-	}
-	return 0
-}
-
-func (l *Language) iterLargeStateGotos(fn func(uint64, StateID) bool) {
-	if p := l.hostPtr(); p != nil {
-		langHost.IterLargeStateGotos(p, fn)
-		return
-	}
-	if l != nil && l.standalone != nil {
-		for k, v := range l.standalone.LargeStateGotos {
-			if !fn(k, v) {
-				return
-			}
-		}
-	}
-}
-
-func (l *Language) copyLargeStateGotos() map[uint64]StateID {
-	n := l.lenLargeStateGotos()
-	if n == 0 {
-		return nil
-	}
-	if p := l.hostPtr(); p == nil && l != nil && l.standalone != nil {
-		return l.standalone.LargeStateGotos
-	}
-	out := make(map[uint64]StateID, n)
-	l.iterLargeStateGotos(func(k uint64, v StateID) bool {
-		out[k] = v
-		return true
-	})
-	return out
-}
-
-func (l *Language) setLargeStateGotos(m map[uint64]StateID) {
-	if p := l.hostPtr(); p != nil {
-		langHost.SetLargeStateGotos(p, m)
-		return
-	}
-	if l != nil {
-		l.StandaloneFields().LargeStateGotos = m
-	}
-}
-
-func (l *Language) lexModes() []LexMode {
-	if p := l.hostPtr(); p != nil {
-		return langHost.LexModes(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.LexModes
-	}
-	return nil
-}
-
-func (l *Language) lexStates() []LexState {
-	if p := l.hostPtr(); p != nil {
-		return langHost.LexStates(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.LexStates
-	}
-	return nil
-}
-
-func (l *Language) keywordLexStates() []LexState {
-	if p := l.hostPtr(); p != nil {
-		return langHost.KeywordLexStates(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.KeywordLexStates
-	}
-	return nil
-}
-
-func (l *Language) keywordCaptureToken() Symbol {
-	if p := l.hostPtr(); p != nil {
-		return langHost.KeywordCaptureToken(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.KeywordCaptureToken
-	}
-	return 0
-}
-
-func (l *Language) layoutFallbackLexState() (uint16, bool) {
-	if p := l.hostPtr(); p != nil {
-		return langHost.LayoutFallbackLexState(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.LayoutFallbackLexState, l.standalone.HasLayoutFallbackLexState
-	}
-	return 0, false
-}
-
-func (l *Language) fieldMapSlices() [][2]uint16 {
-	if p := l.hostPtr(); p != nil {
-		return langHost.FieldMapSlices(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.FieldMapSlices
-	}
-	return nil
-}
-
-func (l *Language) fieldMapEntries() []FieldMapEntry {
-	if p := l.hostPtr(); p != nil {
-		return langHost.FieldMapEntries(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.FieldMapEntries
-	}
-	return nil
-}
-
-func (l *Language) aliasSequences() [][]Symbol {
-	if p := l.hostPtr(); p != nil {
-		return langHost.AliasSequences(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.AliasSequences
-	}
-	return nil
-}
-
-func (l *Language) productionSignatures() []ProductionSignature {
-	if p := l.hostPtr(); p != nil {
-		return langHost.ProductionSignatures(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.ProductionSignatures
-	}
-	return nil
-}
-
-func (l *Language) primaryStateIDs() []StateID {
-	if p := l.hostPtr(); p != nil {
-		return langHost.PrimaryStateIDs(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.PrimaryStateIDs
-	}
-	return nil
-}
-
-func (l *Language) reservedWords() []Symbol {
-	if p := l.hostPtr(); p != nil {
-		return langHost.ReservedWords(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.ReservedWords
-	}
-	return nil
-}
-
-func (l *Language) maxReservedWordSetSize() uint16 {
-	if p := l.hostPtr(); p != nil {
-		return langHost.MaxReservedWordSetSize(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.MaxReservedWordSetSize
-	}
-	return 0
+	return l.tables().FieldNames
 }
 
 func (l *Language) supertypeSymbols() []Symbol {
 	if p := l.hostPtr(); p != nil {
 		return langHost.SupertypeSymbols(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.SupertypeSymbols
-	}
-	return nil
-}
-
-func (l *Language) supertypeMapSlices() [][2]uint16 {
-	if p := l.hostPtr(); p != nil {
-		return langHost.SupertypeMapSlices(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.SupertypeMapSlices
-	}
-	return nil
-}
-
-func (l *Language) supertypeMapEntries() []Symbol {
-	if p := l.hostPtr(); p != nil {
-		return langHost.SupertypeMapEntries(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.SupertypeMapEntries
-	}
-	return nil
-}
-
-func (l *Language) hiddenChoicePassthroughSymbols() []bool {
-	if p := l.hostPtr(); p != nil {
-		return langHost.HiddenChoicePassthroughSymbols(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.HiddenChoicePassthroughSymbols
-	}
-	return nil
+	return l.tables().SupertypeSymbols
 }
 
 func (l *Language) metadata() LanguageMetadata {
 	if p := l.hostPtr(); p != nil {
 		return langHost.Metadata(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.Metadata
-	}
-	return LanguageMetadata{}
+	return l.tables().Metadata
 }
 
 func (l *Language) externalScannerRaw() any {
 	if p := l.hostPtr(); p != nil {
 		return langHost.ExternalScannerRaw(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.ExternalScanner
-	}
-	return nil
+	return l.tables().ExternalScanner
 }
 
 func (l *Language) externalScanner() ExternalScanner {
@@ -661,50 +376,21 @@ func (l *Language) externalScanner() ExternalScanner {
 		}
 		return langHost.WrapExternalScanner(raw)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.ExternalScanner
-	}
-	return nil
+	return l.tables().ExternalScanner
 }
 
 func (l *Language) externalSymbols() []Symbol {
 	if p := l.hostPtr(); p != nil {
 		return langHost.ExternalSymbols(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.ExternalSymbols
-	}
-	return nil
-}
-
-func (l *Language) immediateTokens() []bool {
-	if p := l.hostPtr(); p != nil {
-		return langHost.ImmediateTokens(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.ImmediateTokens
-	}
-	return nil
-}
-
-func (l *Language) zeroWidthTokens() []bool {
-	if p := l.hostPtr(); p != nil {
-		return langHost.ZeroWidthTokens(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.ZeroWidthTokens
-	}
-	return nil
+	return l.tables().ExternalSymbols
 }
 
 func (l *Language) externalLexStates() [][]bool {
 	if p := l.hostPtr(); p != nil {
 		return langHost.ExternalLexStates(p)
 	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.ExternalLexStates
-	}
-	return nil
+	return l.tables().ExternalLexStates
 }
 
 func (l *Language) setExternalLexStates(rows [][]bool) {
@@ -717,22 +403,37 @@ func (l *Language) setExternalLexStates(rows [][]bool) {
 	}
 }
 
-func (l *Language) initialState() StateID {
-	if p := l.hostPtr(); p != nil {
-		return langHost.InitialState(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.InitialState
-	}
-	return 0
+func (l *Language) generatedByGrammargen() bool         { return l.tables().GeneratedByGrammargen }
+func (l *Language) largeStateCount() uint32             { return l.tables().LargeStateCount }
+func (l *Language) productionIDCount() uint32           { return l.tables().ProductionIDCount }
+func (l *Language) parseTable() [][]uint16              { return l.tables().ParseTable }
+func (l *Language) smallParseTable() []uint16           { return l.tables().SmallParseTable }
+func (l *Language) smallParseTableMap() []uint32        { return l.tables().SmallParseTableMap }
+func (l *Language) parseActions() []ParseActionEntry    { return l.tables().ParseActions }
+func (l *Language) largeStateGotos() map[uint64]StateID { return l.tables().LargeStateGotos }
+func (l *Language) lexModes() []LexMode                 { return l.tables().LexModes }
+func (l *Language) lexStates() []LexState               { return l.tables().LexStates }
+func (l *Language) keywordLexStates() []LexState        { return l.tables().KeywordLexStates }
+func (l *Language) keywordCaptureToken() Symbol         { return l.tables().KeywordCaptureToken }
+func (l *Language) layoutFallbackLexState() (uint16, bool) {
+	return l.tables().LayoutFallbackLexState, l.tables().HasLayoutFallbackLexState
 }
-
-func (l *Language) nonTerminalAliasMap() [][]Symbol {
-	if p := l.hostPtr(); p != nil {
-		return langHost.NonTerminalAliasMap(p)
-	}
-	if l != nil && l.standalone != nil {
-		return l.standalone.NonTerminalAliasMap
-	}
-	return nil
+func (l *Language) fieldMapSlices() [][2]uint16      { return l.tables().FieldMapSlices }
+func (l *Language) fieldMapEntries() []FieldMapEntry { return l.tables().FieldMapEntries }
+func (l *Language) aliasSequences() [][]Symbol       { return l.tables().AliasSequences }
+func (l *Language) productionSignatures() []ProductionSignature {
+	return l.tables().ProductionSignatures
 }
+func (l *Language) primaryStateIDs() []StateID      { return l.tables().PrimaryStateIDs }
+func (l *Language) reservedWords() []Symbol         { return l.tables().ReservedWords }
+func (l *Language) maxReservedWordSetSize() uint16  { return l.tables().MaxReservedWordSetSize }
+func (l *Language) supertypeMapSlices() [][2]uint16 { return l.tables().SupertypeMapSlices }
+func (l *Language) supertypeMapEntries() []Symbol   { return l.tables().SupertypeMapEntries }
+func (l *Language) hiddenChoicePassthroughSymbols() []bool {
+	return l.tables().HiddenChoicePassthroughSymbols
+}
+func (l *Language) immediateTokens() []bool         { return l.tables().ImmediateTokens }
+func (l *Language) zeroWidthTokens() []bool         { return l.tables().ZeroWidthTokens }
+func (l *Language) initialState() StateID           { return l.tables().InitialState }
+func (l *Language) nonTerminalAliasMap() [][]Symbol { return l.tables().NonTerminalAliasMap }
+func (l *Language) lexerEndStates() []bool          { return l.tables().LexerEndStates }

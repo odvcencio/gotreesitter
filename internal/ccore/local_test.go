@@ -404,6 +404,145 @@ func TestLocalReparseOfANewList(t *testing.T) {
 	tree.Release()
 }
 
+// TestReparseChargesTheNotesOfTheOldTree: a request holds the old tree, and so its notes. They
+// count for its budget, also when included ranges rule a local reparse out. A request that is
+// refused for them leaves the old tree as it was.
+func TestReparseChargesTheNotesOfTheOldTree(t *testing.T) {
+	tables := linTables(t)
+	parser := func() *Parser {
+		p, err := NewParser(Config{Tables: tables})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.SetLocal(true)
+		return p
+	}
+	src := []byte("[1,2,3]")
+	p := parser()
+	old, stop := p.Parse(src)
+	if old == nil || stop != "" {
+		t.Fatalf("parse: %q", stop)
+	}
+	defer old.Release()
+	want := p.Digest(old)
+	old.c.notes = &notes{metPlaces: make([]placeSpan, LedgerGranularity/4)}
+	size := old.c.notes.bytes()
+	all := []Range{{EndByte: uint32(len(src)), EndCol: uint32(len(src))}}
+	for _, ranges := range [][]Range{nil, all} {
+		for _, enough := range []bool{false, true} {
+			q := parser()
+			most := int64(0)
+			q.Ledger().SetPoll(func(total int64, _ bool) bool {
+				most = max(most, total-q.Ledger().Base)
+				return enough || most < size
+			})
+			tree, stop := q.ParseWithIncluded(src, old, ranges)
+			if most < size {
+				t.Errorf("%d ranges: the request counted %d bytes, and the notes have %d", len(ranges), most, size)
+			}
+			if !enough {
+				if tree != nil || stop != stopProgress || !q.LeaseFree() {
+					t.Errorf("%d ranges: a refused request returned the tree %v with %q", len(ranges), tree, stop)
+				}
+				continue
+			}
+			if tree == nil || stop != "" || q.Digest(tree) != want {
+				t.Fatalf("%d ranges: the reparse returned the tree %v with %q", len(ranges), tree, stop)
+			}
+			tree.Release()
+		}
+	}
+}
+
+// TestLocalReparseCountsItsOwnWork: the first parse balances a long list, and a reparse of one
+// token has nothing of that in its counters.
+func TestLocalReparseCountsItsOwnWork(t *testing.T) {
+	p, err := NewParser(Config{Tables: linTables(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SetLocal(true)
+	src := []byte("[" + strings.Repeat("11,", 400) + "11]")
+	for _, tc := range []struct {
+		name          string
+		at            uint32
+		tokens, steps int
+	}{
+		{"the parser runs, for the lexer had looked at this byte after the bracket", 1, 3, 3},
+		{"the new token replaces the old one", 2, 1, 0},
+	} {
+		old, _ := p.Parse(src)
+		if s := p.Stats(); s.Compressions == 0 || s.Shifts < 100 || s.Reductions < 100 {
+			t.Fatalf("the first parse did too little for this test: %+v", s)
+		}
+		next := slices.Clone(src)
+		next[tc.at] = '9'
+		old.Edit(Edit{StartByte: tc.at, OldEndByte: tc.at + 1, NewEndByte: tc.at + 1, StartCol: tc.at, OldEndCol: tc.at + 1, NewEndCol: tc.at + 1})
+		tree, stop := p.ParseWith(next, old)
+		if done, why := p.LocalReparse(); !done {
+			t.Fatalf("%s: no local reparse: %s %s", tc.name, why, stop)
+		}
+		if s := p.Stats(); s.Compressions != 0 || s.Shifts+s.Reductions != tc.steps || s.Tokens != tc.tokens || s.LexerCalls != tc.tokens {
+			t.Errorf("%s: counted %+v, want %d tokens and %d shifts and reductions", tc.name, s, tc.tokens, tc.steps)
+		}
+		tree.Release()
+		old.Release()
+	}
+}
+
+// TestRefusedLocalReparse lets the parser ask at every step whether it can go on, and says no
+// once: at the first step, at the second, and so on. The request ends there, the old tree stays
+// as it was, and the next reparse of it is local.
+func TestRefusedLocalReparse(t *testing.T) {
+	tables := linTables(t)
+	src := "[" + strings.Repeat("10,", 400) + "10]"
+	const at, text = 601, "[7,8],"
+	next := []byte(src[:at] + text + src[at:])
+	p, err := NewParser(Config{Tables: tables})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.SetLocal(true)
+	old, stop := p.Parse([]byte(src))
+	if old == nil || stop != "" {
+		t.Fatalf("parse: %q", stop)
+	}
+	defer old.Release()
+	fresh, _ := p.Parse(next)
+	defer fresh.Release()
+	end := uint32(at + len(text))
+	old.Edit(Edit{StartByte: at, OldEndByte: at, NewEndByte: end, StartCol: at, OldEndCol: at, NewEndCol: end})
+	root := old.Root()
+	inside := 0
+	for allowed := 0; ; allowed++ {
+		asked := 0
+		p.Ledger().SetPoll(func(int64, bool) bool {
+			asked++
+			p.opCount = operationsPerCheck - 1 // ask again at the next step
+			return asked != allowed+1
+		})
+		tree, stop := p.ParseWith(next, old)
+		p.Ledger().SetPoll(nil)
+		done, why := p.LocalReparse()
+		if why == "stopped" {
+			inside++
+		}
+		if asked <= allowed {
+			if tree == nil || stop != "" || !done || p.Digest(tree) != p.Digest(fresh) {
+				t.Fatalf("after %d questions: tree %v, stop %q, local %t %q", asked, tree, stop, done, why)
+			}
+			tree.Release()
+			break
+		}
+		if tree != nil || stop != stopProgress || !p.LeaseFree() || old.Root() != root || old.StoreFailure() != "" {
+			t.Fatalf("refused at question %d: tree %v, stop %q, failure %q", asked, tree, stop, old.StoreFailure())
+		}
+	}
+	if inside < 5 {
+		t.Errorf("only %d refusals were in the local reparse", inside)
+	}
+}
+
 // listDepth returns the depth of the deepest list in a tree.
 func listDepth(p *Parser, tree *Tree) (depth uint32) {
 	s := &tree.rd

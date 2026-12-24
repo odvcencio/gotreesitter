@@ -356,15 +356,6 @@ func CcoreTestBreakLink(t *Tree) { t.ccoreOwnerOf().edits-- }
 // CcoreTestStripCore removes the core tree from a public tree (a tree from the present engine).
 func CcoreTestStripCore(t *Tree) { t.ccoreOwnerOf().releaseCore() }
 
-// CcoreTestOwnerOverlayActive reports whether t currently serves edits through
-// a public edit overlay (e.g. after a refused or unrepresentable Tree.Edit).
-func CcoreTestOwnerOverlayActive(t *Tree) bool {
-	if o := t.ccoreOwnerOf(); o != nil {
-		return o.hasEditOverlay()
-	}
-	return false
-}
-
 // CcoreTestEditsDescribe is ccoreEditsDescribe.
 func CcoreTestEditsDescribe(oldSrc, newSrc []byte, edits []InputEdit) bool {
 	return ccoreEditsDescribe(oldSrc, newSrc, edits)
@@ -392,19 +383,16 @@ func CcoreTestStoreLiveSlots(t *Tree) int {
 // CcoreTestCoreWalk reads a core tree through the core's reader: the end byte of its root (0 for a released tree).
 func CcoreTestCoreWalk(ct *ccore.Tree) int { return int((&ccore.Parser{}).RootEnd(ct)) }
 
-// These helpers expose ccoreEdit
-// (reports whether the core tree took the edit), ccoreRoot (the core root after
-// the edit) and ccoreLink.
-func CcoreTestSeamEdit(t *Tree, e InputEdit) bool { return t.ccoreEdit(e) }
+// CcoreTestSeamRoot is ccoreRoot, the core root after the edits, and CcoreTestSeamLink is ccoreLink.
 func CcoreTestSeamRoot(t *Tree) (root uint32, ok bool) {
 	h, ok := t.ccoreRoot()
 	return uint32(h), ok
 }
 func CcoreTestSeamLink(t *Tree) *ccore.Tree { return t.ccoreLink() }
 
-// CcoreTestEditBudget sets the budget that Tree.Edit charges the pages of an edit against
-// (the budget of the request that built the tree) and returns the page bytes the tree's
-// core store holds now.
+// CcoreTestEditBudget sets the budget of the parse that built the tree and returns the page
+// bytes that the tree's core store holds now. An edit that brings the store to the budget
+// makes the next parse a fresh one.
 func CcoreTestEditBudget(t *Tree, budget int64) (pageBytes int) {
 	st := t.ccoreOwnerOf()
 	st.budget = budget
@@ -425,12 +413,12 @@ func CcoreTestSupportedViewSelection(selection string) (bool, error) {
 	}
 }
 
-// CcoreTestShortcutOffForTest reports the test-only shortcut disable switch,
-// which CcoreTestViewsOn's variadic argument controls independently of views.
-func CcoreTestShortcutOffForTest() bool { return ccoreTestShortcutOff.Load() }
+// CcoreTestWholeText reports the test-only switch that sends every reparse through the whole
+// text. The variadic argument of CcoreTestViewsOn sets it.
+func CcoreTestWholeText() bool { return ccoreTestWholeText.Load() }
 
 // CcoreTestQuickReparses counts the reparses that did not go through the whole text.
-func CcoreTestQuickReparses() int64 { return ccoreShortcutReparses.Load() }
+func CcoreTestQuickReparses() int64 { return ccoreLocalReparses.Load() }
 
 // CcoreTestNodeCoreHandle returns the core handle behind a public node and
 // whether it names a heap record (an even handle) rather than an inline leaf.
@@ -442,12 +430,12 @@ func CcoreTestNodeCoreHandle(n *Node) (handle uint64, heap bool, ok bool) {
 	return h, h&1 == 0 && h != 0, h != 0
 }
 
-func CcoreTestViewsOn(_ bool, shortcutOff ...bool) func() {
-	if len(shortcutOff) == 0 {
+func CcoreTestViewsOn(_ bool, wholeText ...bool) func() {
+	if len(wholeText) == 0 {
 		return func() {}
 	}
-	prevShortcut := ccoreTestShortcutOff.Swap(shortcutOff[0])
-	return func() { ccoreTestShortcutOff.Store(prevShortcut) }
+	previous := ccoreTestWholeText.Swap(wholeText[0])
+	return func() { ccoreTestWholeText.Store(previous) }
 }
 func CcoreTestViewCounters() (int64, int64, map[string]int64) { return ccoreViewCounters() }
 func CcoreTestViewsEnabled() bool                             { return true }
@@ -479,13 +467,6 @@ func CcoreTestViewHeaders(t *Tree) (int64, bool) {
 // the highlight apart.
 func HighlighterTestTree(h *Highlighter, tree *Tree) []HighlightRange {
 	return h.highlightTree(tree, tree.Source())
-}
-
-// CcoreTestSparseOff makes Tree.Edit on a tree with exposed nodes below the root
-// fall back to the public edit overlay until the returned function runs.
-func CcoreTestSparseOff() func() {
-	prev := ccoreTestSparseOff.Swap(true)
-	return func() { ccoreTestSparseOff.Store(prev) }
 }
 
 // CcoreTestViewTable counts the nodes below the root that exist.
@@ -600,24 +581,21 @@ func CcoreTestEager(t *Tree) *Tree {
 			sp = o.offset.applyPoint(sp)
 			ep = o.offset.applyPoint(ep)
 		}
-		preGoto := rd.ParseState(v)
-		var ps, pgs StateID
-		if StateID(preGoto) != ccoreStateNone {
-			pgs = StateID(preGoto)
-			if o.tables != nil {
-				ps = StateID(o.tables.NextState(preGoto, rd.GrammarSymbol(v)))
-			}
+		state, next := StateID(rd.ParseState(v)), ccoreStateNone
+		if state != ccoreStateNone && o.tables != nil {
+			next = StateID(o.tables.NextState(uint16(state), rd.GrammarSymbol(v)))
 		}
 		s := &syntheticNode{
-			symbol:       Symbol(rd.Symbol(v)),
-			startByte:    sb,
-			endByte:      eb,
-			startPoint:   sp,
-			endPoint:     ep,
-			parseState:   ps,
-			preGotoState: pgs,
-			supertype:    v.Mask,
-			childIndex:   -1,
+			symbol:         Symbol(rd.Symbol(v)),
+			startByte:      sb,
+			endByte:        eb,
+			startPoint:     sp,
+			endPoint:       ep,
+			parseState:     state,
+			nextParseState: next,
+			lang:           o.lang,
+			supertype:      v.Mask,
+			childIndex:     -1,
 		}
 		if rd.Named(v) {
 			s.flags |= nodeFlagNamed
@@ -633,10 +611,6 @@ func CcoreTestEager(t *Tree) *Tree {
 		}
 		if rd.HasChanges(v) {
 			s.flags |= nodeFlagDirty
-		}
-		s.flags |= nodeFlagExtendAtEndBoundary
-		if rd.S.DependsOnColumn(v.H) {
-			s.flags |= nodeFlagDependsOnColumn
 		}
 		return &Node{owner: newSyntheticOwner(s)}
 	}
@@ -712,6 +686,75 @@ func CcoreTestEager(t *Tree) *Tree {
 	return out
 }
 
+type syntheticFieldWork struct {
+	val ccore.Node
+	n   *Node
+}
+
+// populateSyntheticFieldLookups computes FieldPath overrides bottom-up where C
+// ts_node_child_by_field_id differs from direct-child fieldIDs (inherited fields
+// into visible/hidden subtrees).
+func populateSyntheticFieldLookups(rd ccore.NodeReader, post []syntheticFieldWork) {
+	if rd.S == nil || rd.T == nil {
+		return
+	}
+	for i := len(post) - 1; i >= 0; i-- {
+		cur := post[i]
+		s := cur.n.owner.synthetic
+		prod := rd.S.ProductionID(cur.val.H)
+		var cand [16]FieldID
+		cands := cand[:0]
+		addCand := func(f FieldID) {
+			if f == 0 {
+				return
+			}
+			for _, x := range cands {
+				if x == f {
+					return
+				}
+			}
+			cands = append(cands, f)
+		}
+		if int(prod) < len(rd.T.FieldSlices) {
+			sl := rd.T.FieldSlices[prod]
+			if end := int(sl[0]) + int(sl[1]); end <= len(rd.T.FieldEntries) {
+				for _, e := range rd.T.FieldEntries[sl[0]:end] {
+					addCand(FieldID(e.FieldID))
+				}
+			}
+		}
+		for _, f := range s.fieldIDs {
+			addCand(f)
+		}
+		for _, fid := range cands {
+			var direct *Node
+			for ci, f := range s.fieldIDs {
+				if f == fid && ci < len(s.children) {
+					direct = s.children[ci]
+					break
+				}
+			}
+			var want *Node
+			if path, ok := rd.FieldPath(cur.val, uint16(fid)); ok {
+				target := cur.n
+				for _, step := range path {
+					target = target.Child(int(step))
+					if target == nil {
+						break
+					}
+				}
+				want = target
+			}
+			if want != direct {
+				if s.fieldLookup == nil {
+					s.fieldLookup = make(map[FieldID]*Node, 2)
+				}
+				s.fieldLookup[fid] = want
+			}
+		}
+	}
+}
+
 func CcoreTestMaxDepth() int { return ccoreMaxDepth }
 
 // NewCoreScanTokenSource marks a source for the core scan provider, as library
@@ -729,7 +772,7 @@ func TaggerCoreCapsDirtyCountForTest(tg *Tagger) int {
 	full := tg.coreCapsBuf[:cap(tg.coreCapsBuf)]
 	dirty := 0
 	for i := range full {
-		if full[i] != (queryValueCapture[ccore.Node]{}) {
+		if full[i] != (queryValueCapture{}) {
 			dirty++
 		}
 	}

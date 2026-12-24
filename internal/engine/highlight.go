@@ -2,7 +2,6 @@ package engine
 
 import (
 	"cmp"
-	"fmt"
 	"math"
 	"slices"
 	"strconv"
@@ -51,8 +50,8 @@ type Highlighter struct {
 	query              *Query
 	lang               *Language
 	tokenSourceFactory func(source []byte) TokenSource
-	injectionQuery     *Query
-	injectionResolver  HighlighterInjectionResolver
+	injections         *highlightInjections               // in the text of lang; nil for none
+	innerInjections    map[*Language]*highlightInjections // in the text of embedded languages
 	childQueries       map[childQueryKey]*Query
 	injectedLayers     map[injectedLayerKey]*injectedLayer
 	injectedCalls      uint
@@ -122,16 +121,8 @@ func NewHighlighter(lang *Language, highlightQuery string, opts ...HighlighterOp
 	for _, opt := range opts {
 		opt(h)
 	}
-	if lang != nil {
-		if spec, ok := lookupHighlighterInjection(lang.langName()); ok {
-			injQ, injErr := NewQuery(spec.Query, lang)
-			if injErr != nil {
-				return nil, fmt.Errorf("highlighter injection query for %q: %w", lang.langName(), injErr)
-			}
-			h.injectionQuery = injQ
-			h.injectionResolver = spec.ResolveLanguage
-			h.childQueries = make(map[childQueryKey]*Query)
-		}
+	if h.injections, err = highlighterInjections(lang); err != nil {
+		return nil, err
 	}
 	return h, nil
 }
@@ -333,7 +324,7 @@ func (h *Highlighter) highlightTreeRanges(tree *Tree, source []byte, span highli
 	usedCore := false
 	if o := ccoreDirectOwnerOf(tree.RootNode()); o != nil {
 		if h.execBuffer.coreCursor, usedCore = o.highlightMatches(h.query, tree.RootNode(), tree.Language(), source, h.execBuffer.coreCursor, span, &tiers); usedCore {
-			if tiers.empty() && h.injectionQuery == nil {
+			if tiers.empty() && h.injections == nil {
 				h.rangeBuffer = tiers.base[:0]
 				return nil, nil
 			}
@@ -341,7 +332,7 @@ func (h *Highlighter) highlightTreeRanges(tree *Tree, source []byte, span highli
 	}
 	if !usedCore {
 		matches := h.query.executeNodeIntoBuffer(tree.RootNode(), tree.Language(), source, &h.execBuffer)
-		if len(matches) == 0 && h.injectionQuery == nil {
+		if len(matches) == 0 && h.injections == nil {
 			return nil, nil
 		}
 		// Most highlight patterns have exactly one capture per match, so pre-sizing
@@ -563,6 +554,33 @@ func clipHighlightRanges(ranges []HighlightRange, lo, hi uint32) []HighlightRang
 		r.StartByte -= lo
 		r.EndByte -= lo
 		kept = append(kept, r)
+	}
+	return kept
+}
+
+// keepWithin resolves the ranges of each priority and keeps what lies in parts, which are in
+// the order of the text.
+func (t *highlightTiers) keepWithin(parts []Range) {
+	t.base = highlightRangesWithin(resolveOverlaps(t.base), parts)
+	for i := range t.others {
+		t.others[i].ranges = highlightRangesWithin(resolveOverlaps(t.others[i].ranges), parts)
+	}
+}
+
+func highlightRangesWithin(ranges []HighlightRange, parts []Range) []HighlightRange {
+	kept := make([]HighlightRange, 0, len(ranges))
+	for _, r := range ranges {
+		for len(parts) > 0 && parts[0].EndByte <= r.StartByte {
+			parts = parts[1:]
+		}
+		for _, part := range parts {
+			if part.StartByte >= r.EndByte {
+				break
+			}
+			piece := r
+			piece.StartByte, piece.EndByte = max(r.StartByte, part.StartByte), min(r.EndByte, part.EndByte)
+			kept = append(kept, piece)
+		}
 	}
 	return kept
 }
