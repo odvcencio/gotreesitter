@@ -10,11 +10,12 @@ this repository. Anything not on this page is not a claim.
 
 ## The one-paragraph story
 
-gotreesitter trades some raw full-parse speed for portability. It is pure
-Go, has no cgo, cross-compiles anywhere Go does (including `wasip1`), and
-stays fully visible to `go test -race`. This page publishes no current-engine
-timing result yet; the sections below say how to produce one and where to
-report it.
+gotreesitter parses most files faster than tree-sitter's C runtime, and it is
+pure Go: it has no cgo, cross-compiles anywhere Go does (including `wasip1`), and
+stays fully visible to `go test -race`. Over 2,228 real files in all 206 bundled
+languages, a full parse takes 0.58 times as long as with the C runtime in a
+process of its own (median). The slowest file takes 1.40 times as long. See
+[Speed against plain C](#speed-against-plain-c).
 
 ## Canonical benchmark status
 
@@ -161,11 +162,48 @@ driver runs a one-iteration probe of the `rewrite` fixture and stops
 there, in preflight, before C-oracle, calibration, and sampling work,
 with a `publication blocked` message naming the missing metric.
 
-### Go-vs-C result on the four real-Go fixtures
+This driver has therefore not produced a result for the current engine yet.
+Earlier results measured the deleted engine, so they are not current claims.
 
-No Go-vs-C full-parse result for the current engine is published yet.
-Earlier results measured the deleted engine, so they are not current
-claims.
+## Speed against plain C
+
+"Plain C" is the C runtime in a process of its own; see
+[Two C baselines](#two-c-baselines). Each number is the time of gotreesitter
+divided by the time of plain C. Below 1, gotreesitter is faster.
+
+### Full parse, all 206 languages
+
+| | Median | 90th percentile | Slowest | Limit for v1.0 |
+| --- | --- | --- | --- | --- |
+| 2,228 files | 0.58 | 0.81 | 1.40 (a Dhall file of 1 KB) | median 3, file 5 |
+| Medians of the 206 languages | 0.57 | 0.78 | 1.10 (HTML) | |
+| Medians of the top 50 languages | 0.59 | 0.81 | 1.10 (HTML) | median 2.5, language 4 |
+
+gotreesitter is slower than plain C in 56 of the files, and in the median of four
+languages: HTML, Vue, RON and COBOL. The trees are the same: type, depth and byte
+range of every node. The one exception is a NUL character in an Earthfile, whose
+name is empty in C.
+
+Commit `299f42e5c`, 23 December 2026, Intel Core Ultra 9 285, Go 1.25.1,
+`GOMAXPROCS=1`, one pinned core. The files have 1 to 39 KB, and there are up to 14
+for each language, most from open-source projects. Each time is the fastest of
+eight samples of about 15 ms, in the order Go, C, C, Go. Other programs ran on
+other cores, so read a difference of a few percent as noise. The program, the list
+of files and all times are in
+[`full-parse-206-languages-2026-12-23.tar.gz`](https://github.com/odvcencio/gotreesitter/releases/download/evidence/full-parse-206-languages-2026-12-23.tar.gz).
+
+### Parse, edit and highlight query, 38 files
+
+The cliff report runs every night on 38 files in 23 languages, on shared
+runners. It shows the direction; a release is judged by the randomized
+benchmark. The [run of 22 December 2026](https://github.com/odvcencio/gotreesitter/actions/runs/51281321436)
+on commit `a9bc9b7e3`:
+
+| | Median | Slowest file | Limit for v1.0 |
+| --- | --- | --- | --- |
+| Full parse | 0.69 | 0.95 | median 1.0, file 1.5 |
+| One-byte edit and reparse | 1.14 | 1.49 | median 1.0, file 1.5 |
+| Highlight query | 0.86 | 1.39 | median 1.0, file 1.5 |
 
 ## Go-vs-C fleet scoreboard (full parse, real corpora)
 
@@ -382,10 +420,9 @@ you can compare parser throughput across generated source sizes. Use
 
 ## Known limitations
 
-- **Full-parse throughput**: no current-engine Go-vs-C full-parse headline
-  is published. The locked incremental matrix validates correctness and
-  classifies work. GLR-heavy code, highly ambiguous languages, and very
-  large generated files remain the main performance frontier.
+- **Full-parse throughput**: 56 of the 2,228 files measured take longer than with
+  plain C. 40 of them are HTML, Vue, COBOL and Astro files, and 46 are smaller
+  than 4 KB.
 - **GLR safety caps**: the parser enforces iteration, stack depth, and
   node count limits proportional to input size. These prevent
   pathological blowup on grammars with high ambiguity, but they impose
