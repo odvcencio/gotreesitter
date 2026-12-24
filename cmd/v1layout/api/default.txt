@@ -110,15 +110,21 @@ func *LookaheadIterator.Language() *Language
 func *LookaheadIterator.Next() bool
 func *LookaheadIterator.ResetState(state StateID) error
 func *Node.Child(i int) *Node
+func *Node.ChildByFieldID(fid FieldID) *Node
 func *Node.ChildByFieldName(name string, lang *Language) *Node
 func *Node.ChildCount() int
+func *Node.ChildWithDescendant(descendant *Node) *Node
 func *Node.Children() []*Node
+func *Node.DescendantCount() int
 func *Node.DescendantForByteRange(startByte uint32, endByte uint32) *Node
 func *Node.DescendantForPointRange(startPoint Point, endPoint Point) *Node
 func *Node.Edit(edit InputEdit)
 func *Node.EndByte() uint32
 func *Node.EndPoint() Point
 func *Node.FieldNameForChild(i int, lang *Language) string
+func *Node.FieldNameForNamedChild(i int, lang *Language) string
+func *Node.FirstChildForByte(offset uint32) *Node
+func *Node.FirstNamedChildForByte(offset uint32) *Node
 func *Node.HasChanges() bool
 func *Node.HasError() bool
 func *Node.HasErrorOrMissing() bool
@@ -131,11 +137,13 @@ func *Node.NamedChildCount() int
 func *Node.NamedDescendantForByteRange(startByte uint32, endByte uint32) *Node
 func *Node.NamedDescendantForPointRange(startPoint Point, endPoint Point) *Node
 func *Node.NamedNodeAtByte(byteOffset uint32) *Node
+func *Node.NextNamedSibling() *Node
 func *Node.NextSibling() *Node
 func *Node.NodeAtByte(byteOffset uint32) *Node
 func *Node.Parent() *Node
 func *Node.ParseState() StateID
 func *Node.PreGotoState() StateID
+func *Node.PrevNamedSibling() *Node
 func *Node.PrevSibling() *Node
 func *Node.Range() Range
 func *Node.SExpr(lang *Language) string
@@ -232,6 +240,8 @@ func *QueryCursor.DidExceedMatchLimit() bool
 func *QueryCursor.NextCapture() (QueryCapture, bool)
 func *QueryCursor.NextMatch() (QueryMatch, bool)
 func *QueryCursor.SetByteRange(startByte uint32, endByte uint32)
+func *QueryCursor.SetContainingByteRange(startByte uint32, endByte uint32) bool
+func *QueryCursor.SetContainingPointRange(startPoint Point, endPoint Point) bool
 func *QueryCursor.SetMatchLimit(limit uint32)
 func *QueryCursor.SetMatchWorkBudget(limit int)
 func *QueryCursor.SetMaxStartDepth(depth uint32)
@@ -261,6 +271,7 @@ func *Tree.DescendantForUTF16Range(startCodeUnit uint32, endCodeUnit uint32) *No
 func *Tree.Edit(edit InputEdit)
 func *Tree.EditUTF16(edit UTF16Edit, newSource []uint16) bool
 func *Tree.Edits() []InputEdit
+func *Tree.IncludedRanges() []Range
 func *Tree.InputEditForUTF16(edit UTF16Edit, newSource []uint16) (InputEdit, bool)
 func *Tree.Language() *Language
 func *Tree.NamedDescendantForUTF16Range(startCodeUnit uint32, endCodeUnit uint32) *Node
@@ -285,6 +296,7 @@ func *Tree.UTF16SourceForNode(n *Node) ([]uint16, bool)
 func *Tree.UTF8ByteForUTF16Offset(offset uint32) (uint32, bool)
 func *Tree.WriteDOT(w io.Writer, lang *Language) error
 func *TreeCursor.Copy() *TreeCursor
+func *TreeCursor.CurrentDescendantIndex() int
 func *TreeCursor.CurrentFieldID() FieldID
 func *TreeCursor.CurrentFieldName() string
 func *TreeCursor.CurrentNode() *Node
@@ -294,6 +306,7 @@ func *TreeCursor.CurrentNodeType() string
 func *TreeCursor.Depth() int
 func *TreeCursor.GotoChildByFieldID(fid FieldID) bool
 func *TreeCursor.GotoChildByFieldName(name string) bool
+func *TreeCursor.GotoDescendant(index int) bool
 func *TreeCursor.GotoFirstChild() bool
 func *TreeCursor.GotoFirstChildForByte(targetByte uint32) int64
 func *TreeCursor.GotoFirstChildForPoint(targetPoint Point) int64

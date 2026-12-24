@@ -1,5 +1,5 @@
 {
-  "binding_patch_sha256": "fd3510a2a42f31e0988eaafa6c7353b130b7c40ae082b4f9081d42bc561664c0",
+  "binding_patch_sha256": "59f9e472576f32663f9d72d0a5fd36a1f69ba29c46251f9cdd35f9553e0f6736",
   "binding_repository": "https://github.com/tree-sitter/go-tree-sitter.git",
   "files": {
     "LICENSE": "0eea8dc45e89deeb03c7799bbbc7b4688f365fb274562f4540ecfebdea82e727",
@@ -19,7 +19,7 @@
     "parser.go": "68fe4369c841e56e2911b661e3b321ab5f455f7f5d85273688e2e28de5cd241c",
     "point.go": "7343ddd37baabb78406f16ae7fa3771efed93b8caf02d616859efe1cfa981dae",
     "provenance.go": "1e379670115dcdd1a143e2f4e749baa2df1769f0bf3b40481ca2ccbfc19b4ca8",
-    "query.go": "dead57273cbe577fe0ad812929494445e22d786bef88beee08a9fd1c6d96fa2d",
+    "query.go": "646f49c6a090fa3e6ef3ed08d0e7288520e33687b0bfed519d411a368f280039",
     "query_steps.go": "bfa90b87731357c9ad67c07a075e239128773cb7c3fcdbffb6e1842b7a49a288",
     "ranges.go": "e4ab056b9c2a69af831da2036e2d6844d6e3bf5ce8769a998bf4754269f30ce6",
     "src/alloc.c": "c7d15b9015568f439af4adf28ead9e2bd14901221819276727c11227a29576da",

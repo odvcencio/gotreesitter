@@ -383,6 +383,23 @@ func (c *QueryCursor) SetByteRange(startByte uint32, endByte uint32) {
 	(*engine.QueryCursor)(unsafe.Pointer(c)).SetByteRange(startByte, endByte)
 }
 
+// SetContainingByteRange restricts matches to those that lie in [startByte, endByte) with all
+// their nodes. SetByteRange only asks that a match touches its range. The two work together: to
+// find what touches line 5000 without looking at a match that is longer than some hundred lines,
+// set lines 4500 to 5500 here. An endByte of 0 stands for the end of the text. If the range ends
+// before it starts, SetContainingByteRange returns false and changes nothing.
+func (c *QueryCursor) SetContainingByteRange(startByte uint32, endByte uint32) bool {
+	r0 := (*engine.QueryCursor)(unsafe.Pointer(c)).SetContainingByteRange(startByte, endByte)
+	return r0
+}
+
+// SetContainingPointRange is SetContainingByteRange for the range [startPoint, endPoint). An
+// endPoint of row 0 and column 0 stands for the end of the text.
+func (c *QueryCursor) SetContainingPointRange(startPoint Point, endPoint Point) bool {
+	r0 := (*engine.QueryCursor)(unsafe.Pointer(c)).SetContainingPointRange(valueCast[Point, engine.Point](startPoint), valueCast[Point, engine.Point](endPoint))
+	return r0
+}
+
 // SetMatchLimit sets the maximum number of matches this cursor can return.
 // A limit of 0 means unlimited.
 func (c *QueryCursor) SetMatchLimit(limit uint32) {

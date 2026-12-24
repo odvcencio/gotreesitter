@@ -60,6 +60,7 @@ versioning.
 
 ### Added
 
+- **Thirteen lookups that tree-sitter's C library has and this module did not.** `Node` has `NextNamedSibling`, `PrevNamedSibling`, `FirstChildForByte`, `FirstNamedChildForByte`, `ChildByFieldID`, `FieldNameForNamedChild`, `ChildWithDescendant` and `DescendantCount`. `TreeCursor` has `GotoDescendant` and `CurrentDescendantIndex`. `Tree.IncludedRanges` returns the parts of the text that a tree was parsed from. `QueryCursor` has `SetContainingByteRange` and `SetContainingPointRange`: they leave out a match that does not lie in the range as a whole, for example a class around the lines on the screen.
 - `gotreesitter version` prints the release, the commit, the Go version and the platform of the program. The flags `-version` and `--version` do the same.
 - Crystal, jq, Prolog, Verilog, WebAssembly text and Wolfram have a full highlight query. The query of their grammar repository colored one or two kinds of text, such as numbers, and left comments and strings plain.
 - **`Highlighter` colors the code in web pages.** `<script>` and `<style>` in HTML, Angular, Astro, Blade, Svelte and Vue get the colors of JavaScript, TypeScript, JSON, CSS, SCSS or Less, by their `lang` or `type` attribute. So do the expressions in Astro, Svelte and Vue templates and the code at the top of an Astro file. Before, all of this was plain text. The first page with a script loads the JavaScript grammar. Call `RegisterHighlighterInjection` to change what a language does.

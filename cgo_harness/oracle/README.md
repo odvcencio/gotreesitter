@@ -24,6 +24,8 @@ The binding patch keeps parser timeouts and cancellation through upstream
 progress callbacks, which replace the removed C API functions. It also
 releases synchronous callback and logger handles, checks the result of
 assigning a language, and uses the supported language ABI accessor.
+It adds `SetContainingByteRange` and `SetContainingPointRange`, which the
+binding does not have, for the runtime's `ts_query_cursor_set_containing_*`.
 The unused deprecated query timeout methods are omitted; queries retain
 their explicit progress callback API. The vendored C runtime changes only by
 two patches. `subtree_counters.patch` adds counters

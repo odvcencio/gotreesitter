@@ -399,14 +399,21 @@ These tests add five grammars to the smoke step: json, hare, luau, prolog and sq
 
 ## Tree cursor and node lookups against pinned C
 
-The smoke step of `parity-cgo` runs two tests on 14 languages. Each uses a sample, the sample
+The smoke step of `parity-cgo` runs two tests on 17 languages. Each uses a sample, the sample
 with one byte less, and a tree that was edited but not parsed again.
 
-- `TestParityTreeCursor` makes random moves with `TreeCursor` and checks the node, field, depth
-  and child index after each move. It also uses long files and roots with an offset. The
-  reference is C's tree, read with C's cursor from the first child forward: C's move to the
-  previous sibling can name the wrong field, and its move to a byte or point can miss a child.
-- `TestParityDescendantLookups` compares the smallest node at a range of bytes or points.
+- `TestParityTreeCursor` makes random moves with `TreeCursor` and checks the node, field, depth,
+  child index and number of the node after each move. It also uses long files and roots with an
+  offset. The reference is C's tree, read with C's cursor from the first child forward: C's move
+  to the previous sibling can name the wrong field, and its move to a byte or point can miss a
+  child.
+- `TestParityDescendantLookups` compares the smallest node at a range of bytes or points, and the
+  lookups that go from a node to one near it: siblings, children by byte or by field number, field
+  names, the number of nodes below, and the child that a deeper node lies in.
+
+The same step runs `TestQueryEngineParityLimits`, which gives the query cursor random byte, point
+and containing ranges in the same 17 languages, and `TestIncludedRangesGoRootParity`, which
+compares the included ranges that a Go tree keeps, also after edits.
 
 ## Symbol names against pinned C
 

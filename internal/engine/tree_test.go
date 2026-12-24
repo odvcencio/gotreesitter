@@ -100,7 +100,12 @@ func TestNilNodeTreeAndCursorAccessorsDoNotPanic(t *testing.T) {
 		"Child":                        {reflect.ValueOf(0)},
 		"NamedChild":                   {reflect.ValueOf(0)},
 		"ChildByFieldName":             {reflect.ValueOf(""), reflect.ValueOf(lang)},
+		"ChildByFieldID":               {reflect.ValueOf(FieldID(0))},
+		"ChildWithDescendant":          {reflect.ValueOf((*Node)(nil))},
+		"FirstChildForByte":            {reflect.ValueOf(uint32(0))},
+		"FirstNamedChildForByte":       {reflect.ValueOf(uint32(0))},
 		"FieldNameForChild":            {reflect.ValueOf(0), reflect.ValueOf(lang)},
+		"FieldNameForNamedChild":       {reflect.ValueOf(0), reflect.ValueOf(lang)},
 		"SExpr":                        {reflect.ValueOf(lang)},
 		"Text":                         {reflect.ValueOf([]byte("source"))},
 		"Type":                         {reflect.ValueOf(lang)},
@@ -144,6 +149,7 @@ func TestNilNodeTreeAndCursorAccessorsDoNotPanic(t *testing.T) {
 		"GotoChildByFieldName":   {reflect.ValueOf("")},
 		"GotoFirstChildForByte":  {reflect.ValueOf(uint32(0))},
 		"GotoFirstChildForPoint": {reflect.ValueOf(Point{})},
+		"GotoDescendant":         {reflect.ValueOf(0)},
 	}
 	var nilCursor *TreeCursor
 	checkAllExportedMethods(t, "TreeCursor", reflect.ValueOf(nilCursor), cursorArgs)
@@ -619,6 +625,44 @@ func TestNewParentNodeDropsNilChildren(t *testing.T) {
 	}
 	if got, want := nodeFieldIDAt(root, 1), FieldID(2); got != want {
 		t.Fatalf("fieldID(1): got %d, want %d", got, want)
+	}
+}
+
+// TestNodeLookupsOfHandBuiltNodes: the lookups in node_lookups.go work without a tree of the core.
+func TestNodeLookupsOfHandBuiltNodes(t *testing.T) {
+	leaf := func(sym Symbol, named bool, at uint32) *Node {
+		return newTestLeafNode(sym, named, at, at+1, Point{Column: at}, Point{Column: at + 1})
+	}
+	a, comma, inner, b := leaf(1, true, 0), leaf(2, false, 1), leaf(1, true, 2), leaf(1, true, 4)
+	list := newTestParentNode(Symbol(3), true, []*Node{inner}, nil, 0)
+	root := newTestParentNode(Symbol(4), true, []*Node{a, comma, list, b}, []FieldID{0, 0, 1, 2}, 0)
+	for _, tc := range []struct {
+		what      string
+		got, want *Node
+	}{
+		{"NextNamedSibling", a.NextNamedSibling(), list},
+		{"NextNamedSibling of the last", b.NextNamedSibling(), nil},
+		{"PrevNamedSibling", list.PrevNamedSibling(), a},
+		{"PrevNamedSibling of the first", a.PrevNamedSibling(), nil},
+		{"FirstChildForByte", root.FirstChildForByte(1), comma},
+		{"FirstNamedChildForByte", root.FirstNamedChildForByte(1), list},
+		{"FirstNamedChildForByte between two", root.FirstNamedChildForByte(3), b},
+		{"FirstChildForByte behind the last", root.FirstChildForByte(5), nil},
+		{"ChildWithDescendant", root.ChildWithDescendant(inner), list},
+		{"ChildWithDescendant of the node itself", root.ChildWithDescendant(root), nil},
+		{"ChildWithDescendant of no node", (*Node)(nil).ChildWithDescendant(inner), nil},
+		{"ChildByFieldID", root.ChildByFieldID(2), b},
+		{"ChildByFieldID of no field", root.ChildByFieldID(0), nil},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.what, tc.got, tc.want)
+		}
+	}
+	if got := root.FieldNameForNamedChild(1, testLanguage()); got != "left" {
+		t.Errorf("FieldNameForNamedChild: got %q, want left", got)
+	}
+	if got := root.DescendantCount(); got != 6 {
+		t.Errorf("DescendantCount: got %d, want 6", got)
 	}
 }
 

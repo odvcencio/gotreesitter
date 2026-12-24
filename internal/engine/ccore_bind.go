@@ -5134,6 +5134,8 @@ func (c *QueryCursor) initCore() bool {
 				query.Point{Row: c.endPoint.Row, Column: c.endPoint.Column},
 			)
 		}
+		cur.SetContainingByteRange(c.containingBytes[0], c.containingBytes[1])
+		cur.SetContainingPointRange(c.containingPoints[0], c.containingPoints[1])
 		if c.hasMaxStartDepth {
 			cur.SetMaxStartDepth(c.maxStartDepth)
 		}
@@ -5172,6 +5174,8 @@ func (c *QueryCursor) initCore() bool {
 			query.Point{Row: c.endPoint.Row, Column: c.endPoint.Column},
 		)
 	}
+	nc.SetContainingByteRange(c.containingBytes[0], c.containingBytes[1])
+	nc.SetContainingPointRange(c.containingPoints[0], c.containingPoints[1])
 	if c.hasMaxStartDepth {
 		nc.SetMaxStartDepth(c.maxStartDepth)
 	}
