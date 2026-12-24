@@ -101,7 +101,7 @@ func finishTables(g *PreparedGrammar, raw *RawTables, optimizations OptLevel) (*
 		out.LexTables = lex
 		populateExternalLexStates(parseTable, g.Syntax)
 		if err := guardSize(func() {
-			out.Stats.FragileEntries, out.Stats.FragileWork = markFragileTokens(parseTable, raw.Analysis)
+			out.Stats.FragileEntries, out.Stats.FragileWork = markFragileTokens(parseTable, g.Lex, raw.Analysis)
 		}); err != nil {
 			return err
 		}
@@ -149,7 +149,7 @@ func catchGeneratorPanic(f func() error) (err error) {
 // quadratic in the valid terminals of a state; it charges that square to
 // bFragileWork before each state. It returns the number of entries it
 // marked and the count of bFragileWork.
-func markFragileTokens(parseTable *InternedTable, a *lexbuild.Analysis) (int, int64) {
+func markFragileTokens(parseTable *InternedTable, lg *lexbuild.LexicalGrammar, a *lexbuild.Analysis) (int, int64) {
 	marked := 0
 	var work int64
 	for si := range parseTable.States {
@@ -164,6 +164,7 @@ func markFragileTokens(parseTable *InternedTable, a *lexbuild.Analysis) (int, in
 		}
 		work += int64(n) * int64(n)
 		bFragileWork.checkWork(work)
+		lg.CheckStop()
 		fragile := a.Fragile(&valid)
 		for k := range state.TerminalEntries {
 			e := &state.TerminalEntries[k]

@@ -12,7 +12,8 @@ type coincidentTokenIndex struct {
 
 // newCoincidentTokenIndex is coincident_tokens.rs: fn CoincidentTokenIndex::new.
 // states are the valid tokens of each parse state.
-func newCoincidentTokenIndex(states []TokenSet, n int, word Symbol, hasWord bool) *coincidentTokenIndex {
+func newCoincidentTokenIndex(states []TokenSet, lg *LexicalGrammar, word Symbol, hasWord bool) *coincidentTokenIndex {
+	n := len(lg.Variables)
 	bSymbolCells.check(cells(n, n)) // two boolean matrices
 	c := &coincidentTokenIndex{n: n, contains: make([][]bool, n), withoutWord: make([][]bool, n)}
 	for i := 0; i < n; i++ {
@@ -24,6 +25,7 @@ func newCoincidentTokenIndex(states []TokenSet, n int, word Symbol, hasWord bool
 		idx := st.terminalIndices()
 		work += int64(len(idx))*int64(len(idx)+1)/2 + 1
 		bCoincidentWork.checkWork(work)
+		lg.CheckStop()
 		has := hasWord && st.Contains(word)
 		for i, a := range idx {
 			for _, b := range idx[i:] {

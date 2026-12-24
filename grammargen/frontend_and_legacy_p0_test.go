@@ -94,6 +94,24 @@ func TestGenerateWithTableBuilderPropagatesValidationAndCancellation(t *testing.
 	if _, err := GenerateLanguageWithContext(ctx, g); err == nil {
 		t.Fatal("GenerateLanguageWithContext(TableBuilderTreeSitter) ignored cancelled context")
 	}
+
+	// A deadline that passes during the build ends it with that error.
+	if _, _, err := GenerateLanguageAndBlobWithContext(&expiringContext{Context: context.Background(), asks: 5}, g); err != context.DeadlineExceeded {
+		t.Fatalf("GenerateLanguageAndBlobWithContext(TableBuilderTreeSitter) with a deadline that passes during the build: %v", err)
+	}
+}
+
+// expiringContext passes its deadline after it was asked for its error asks times.
+type expiringContext struct {
+	context.Context
+	asks int
+}
+
+func (c *expiringContext) Err() error {
+	if c.asks--; c.asks < 0 {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 func TestRegexQuantifierBoundsAndNegatedPropertyInCharClass(t *testing.T) {

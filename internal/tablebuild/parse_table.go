@@ -461,6 +461,7 @@ func (b *parseTableBuilder) build() (*ParseTable, *ParseStateInfo, error) {
 	}
 
 	for b.queueHead < len(b.parseStateQueue) {
+		b.lg.CheckStop()
 		entry := b.parseStateQueue[b.queueHead]
 		b.parseStateQueue[b.queueHead] = parseStateQueueEntry{}
 		b.queueHead++

@@ -82,6 +82,7 @@ func (b *lexTableBuilder) addStateForTokens(tokens *TokenSet) uint32 {
 	}
 	stateID, _ := b.addState(nfaStates, eofValid)
 	for len(b.queue) > 0 {
+		b.g.CheckStop()
 		e := b.queue[0]
 		b.queue = b.queue[1:]
 		b.populateState(e.stateID, e.nfaStates, e.eofValid)

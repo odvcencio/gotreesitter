@@ -71,14 +71,17 @@ func (b *budget) checkWork(v int64) {
 	}
 }
 
-// guardSize runs f and turns the panic of a passed size limit into an error.
+// guardSize runs f and turns the panic of a passed size limit, or of a build
+// that is told to stop, into an error.
 func guardSize(f func()) (err error) {
 	defer func() {
-		if r := recover(); r != nil {
-			if l, ok := r.(tooLarge); ok {
-				err = l.err
-				return
-			}
+		switch r := recover().(type) {
+		case nil:
+		case tooLarge:
+			err = r.err
+		case lexbuild.Stopped:
+			err = r.Err
+		default:
 			panic(r)
 		}
 	}()

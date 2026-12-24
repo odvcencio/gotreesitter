@@ -141,6 +141,7 @@ func computeConflictStatus(cursor *nfaCursor, g *LexicalGrammar, followingChars 
 	var r0, r1 conflictStatus
 
 	for len(queue) > 0 {
+		g.CheckStop()
 		stateSet := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
 
