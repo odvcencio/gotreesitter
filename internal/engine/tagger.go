@@ -145,15 +145,6 @@ func (tg *Tagger) TagUTF16(source []uint16) []UTF16Tag {
 	return tg.tagTreeUTF16(tree)
 }
 
-// TagUTF16Bytes is like TagUTF16 for endian-specific UTF-16 bytes.
-func (tg *Tagger) TagUTF16Bytes(source []byte, order UTF16ByteOrder) ([]UTF16Tag, error) {
-	units, err := DecodeUTF16Bytes(source, order)
-	if err != nil {
-		return nil, err
-	}
-	return tg.TagUTF16(units), nil
-}
-
 // TagTree extracts tags from an already-parsed tree.
 func (tg *Tagger) TagTree(tree *Tree) []Tag {
 	if tree == nil || tree.RootNode() == nil {
@@ -219,17 +210,6 @@ func (tg *Tagger) TagIncrementalUTF16(source []uint16, oldTree *Tree) ([]UTF16Ta
 	}
 
 	return tg.tagTreeUTF16(tree), tree
-}
-
-// TagIncrementalUTF16Bytes is like TagIncrementalUTF16 for endian-specific
-// UTF-16 bytes.
-func (tg *Tagger) TagIncrementalUTF16Bytes(source []byte, oldTree *Tree, order UTF16ByteOrder) ([]UTF16Tag, *Tree, error) {
-	units, err := DecodeUTF16Bytes(source, order)
-	if err != nil {
-		return nil, nil, err
-	}
-	tags, tree := tg.TagIncrementalUTF16(units, oldTree)
-	return tags, tree, nil
 }
 
 func (tg *Tagger) parse(source []byte, oldTree *Tree) *Tree {

@@ -252,12 +252,6 @@ func TestIncludedRangesForUTF16RejectsInvalidBoundaries(t *testing.T) {
 	if _, ok := IncludedRangesForUTF16(source, []UTF16Range{{StartCodeUnit: 3, EndCodeUnit: 1}}); ok {
 		t.Fatal("IncludedRangesForUTF16 accepted an inverted range")
 	}
-	if _, err := IncludedRangesForUTF16Bytes([]byte{0x31}, UTF16LittleEndian, nil); !errors.Is(err, ErrInvalidUTF16ByteLength) {
-		t.Fatalf("IncludedRangesForUTF16Bytes odd-length error = %v, want ErrInvalidUTF16ByteLength", err)
-	}
-	if _, err := IncludedRangesForUTF16Bytes(utf16BytesForTest(t, "a😀b", UTF16LittleEndian), UTF16LittleEndian, []UTF16Range{{StartCodeUnit: 2, EndCodeUnit: 3}}); !errors.Is(err, ErrInvalidUTF16Range) {
-		t.Fatalf("IncludedRangesForUTF16Bytes invalid range error = %v, want ErrInvalidUTF16Range", err)
-	}
 }
 
 func TestParserSetIncludedUTF16Ranges(t *testing.T) {
@@ -280,9 +274,6 @@ func TestParserSetIncludedUTF16Ranges(t *testing.T) {
 	}
 	if got, want := tree.RootNode().Text(tree.Source()), "1+2"; got != want {
 		t.Fatalf("included UTF16 parse text = %q, want %q", got, want)
-	}
-	if err := parser.SetIncludedUTF16ByteRanges(utf16BytesForTest(t, "1+2", UTF16BigEndian), UTF16BigEndian, []UTF16Range{{StartCodeUnit: 0, EndCodeUnit: 3}}); err != nil {
-		t.Fatalf("SetIncludedUTF16ByteRanges failed: %v", err)
 	}
 	if ok := parser.SetIncludedUTF16Ranges(utf16Units("a😀b"), []UTF16Range{{StartCodeUnit: 2, EndCodeUnit: 3}}); ok {
 		t.Fatal("SetIncludedUTF16Ranges accepted an invalid surrogate boundary")
@@ -349,14 +340,6 @@ func TestHighlighterUTF16(t *testing.T) {
 	if got, want := ranges[1].EndCodeUnit, uint32(3); got != want {
 		t.Fatalf("right range end = %d, want %d", got, want)
 	}
-
-	byteRanges, err := hl.HighlightUTF16Bytes(utf16BytesForTest(t, "1+2", UTF16BigEndian), UTF16BigEndian)
-	if err != nil {
-		t.Fatalf("HighlightUTF16Bytes failed: %v", err)
-	}
-	if len(byteRanges) != len(ranges) {
-		t.Fatalf("HighlightUTF16Bytes len = %d, want %d", len(byteRanges), len(ranges))
-	}
 }
 
 func TestHighlighterHighlightTreeUTF16(t *testing.T) {
@@ -422,14 +405,6 @@ func TestTaggerUTF16(t *testing.T) {
 	}
 	if got, want := tags[1].NameRange.StartCodeUnit, uint32(2); got != want {
 		t.Fatalf("right tag name start = %d, want %d", got, want)
-	}
-
-	byteTags, err := tagger.TagUTF16Bytes(utf16BytesForTest(t, "1+2", UTF16LittleEndian), UTF16LittleEndian)
-	if err != nil {
-		t.Fatalf("TagUTF16Bytes failed: %v", err)
-	}
-	if len(byteTags) != len(tags) {
-		t.Fatalf("TagUTF16Bytes len = %d, want %d", len(byteTags), len(tags))
 	}
 }
 
@@ -519,15 +494,19 @@ func TestParseUTF16ArithmeticPreservesUTF16Metadata(t *testing.T) {
 	assertUTF16UnitsEqual(t, numSource, utf16Units("2"))
 }
 
-func TestParseUTF16Bytes(t *testing.T) {
+func TestParseDecodedUTF16Bytes(t *testing.T) {
 	lang := buildArithmeticLanguage()
 	parser := NewParser(lang)
 
 	for _, order := range []UTF16ByteOrder{UTF16LittleEndian, UTF16BigEndian} {
 		t.Run(order.String(), func(t *testing.T) {
-			tree, err := parser.ParseUTF16Bytes(utf16BytesForTest(t, "1+2", order), order)
+			source, err := DecodeUTF16Bytes(utf16BytesForTest(t, "1+2", order), order)
 			if err != nil {
-				t.Fatalf("ParseUTF16Bytes failed: %v", err)
+				t.Fatalf("DecodeUTF16Bytes failed: %v", err)
+			}
+			tree, err := parser.ParseUTF16(source)
+			if err != nil {
+				t.Fatalf("ParseUTF16 failed: %v", err)
 			}
 			if got, want := tree.SourceEncoding(), InputEncodingUTF16; got != want {
 				t.Fatalf("SourceEncoding = %s, want %s", got, want)
@@ -541,7 +520,7 @@ func TestParseUTF16Bytes(t *testing.T) {
 				t.Fatalf("fresh ParseUTF16 failed: %v", err)
 			}
 			if got, want := tree.RootNode().SExpr(lang), freshTree.RootNode().SExpr(lang); got != want {
-				t.Fatalf("ParseUTF16Bytes SExpr = %q, want %q", got, want)
+				t.Fatalf("SExpr = %q, want %q", got, want)
 			}
 		})
 	}
@@ -558,9 +537,9 @@ func TestParseUTF16WithTokenSourceFactory(t *testing.T) {
 	}
 
 	source := utf16Units("1+2")
-	tree, err := parser.ParseUTF16WithTokenSourceFactory(source, factory)
+	tree, err := parser.parseUTF16WithTokenSourceFactory(source, factory)
 	if err != nil {
-		t.Fatalf("ParseUTF16WithTokenSourceFactory failed: %v", err)
+		t.Fatalf("parseUTF16WithTokenSourceFactory failed: %v", err)
 	}
 	freshTree, err := parser.ParseUTF16(source)
 	if err != nil {
@@ -570,24 +549,9 @@ func TestParseUTF16WithTokenSourceFactory(t *testing.T) {
 		t.Fatalf("factory inputs = %v, want first input %q", factoryInputs, "1+2")
 	}
 	if got, want := tree.RootNode().SExpr(lang), freshTree.RootNode().SExpr(lang); got != want {
-		t.Fatalf("ParseUTF16WithTokenSourceFactory SExpr = %q, want %q", got, want)
+		t.Fatalf("parseUTF16WithTokenSourceFactory SExpr = %q, want %q", got, want)
 	}
 	assertUTF16UnitsEqual(t, tree.SourceUTF16(), source)
-}
-
-func TestParseUTF16BytesWithTokenSourceFactory(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-	factory := dfaTokenSourceFactoryForTest(t, parser)
-
-	tree, err := parser.ParseUTF16BytesWithTokenSourceFactory(utf16BytesForTest(t, "1+2", UTF16LittleEndian), UTF16LittleEndian, factory)
-	if err != nil {
-		t.Fatalf("ParseUTF16BytesWithTokenSourceFactory failed: %v", err)
-	}
-	if got, want := tree.RootNode().Text(tree.Source()), "1+2"; got != want {
-		t.Fatalf("UTF16 byte factory root text = %q, want %q", got, want)
-	}
-	assertUTF16UnitsEqual(t, tree.SourceUTF16(), utf16Units("1+2"))
 }
 
 func TestParseIncrementalUTF16WithEdit(t *testing.T) {
@@ -819,44 +783,15 @@ func TestEditUTF16RejectsInvalidBoundaries(t *testing.T) {
 	}
 }
 
-func TestParseIncrementalUTF16BytesWithEdit(t *testing.T) {
-	lang := buildArithmeticLanguage()
-	parser := NewParser(lang)
-
-	oldSource := utf16Units("1+2")
-	oldTree, err := parser.ParseUTF16(oldSource)
-	if err != nil {
-		t.Fatalf("ParseUTF16 old failed: %v", err)
-	}
-
-	newSource := utf16Units("1+4")
-	if ok := oldTree.EditUTF16(UTF16Edit{
-		StartCodeUnit:  2,
-		OldEndCodeUnit: 3,
-		NewEndCodeUnit: 3,
-	}, newSource); !ok {
-		t.Fatal("EditUTF16 returned false")
-	}
-
-	incrTree, err := parser.ParseIncrementalUTF16Bytes(utf16BytesForTest(t, "1+4", UTF16BigEndian), oldTree, UTF16BigEndian)
-	if err != nil {
-		t.Fatalf("ParseIncrementalUTF16Bytes failed: %v", err)
-	}
-	if got, want := incrTree.RootNode().Text(incrTree.Source()), "1+4"; got != want {
-		t.Fatalf("incremental UTF16 byte root text = %q, want %q", got, want)
-	}
-	assertUTF16UnitsEqual(t, incrTree.SourceUTF16(), newSource)
-}
-
 func TestParseIncrementalUTF16WithTokenSourceFactory(t *testing.T) {
 	lang := buildArithmeticLanguage()
 	parser := NewParser(lang)
 	factory := dfaTokenSourceFactoryForTest(t, parser)
 
 	oldSource := utf16Units("1+2")
-	oldTree, err := parser.ParseUTF16WithTokenSourceFactory(oldSource, factory)
+	oldTree, err := parser.parseUTF16WithTokenSourceFactory(oldSource, factory)
 	if err != nil {
-		t.Fatalf("ParseUTF16WithTokenSourceFactory old failed: %v", err)
+		t.Fatalf("parseUTF16WithTokenSourceFactory old failed: %v", err)
 	}
 
 	newSource := utf16Units("1+5")
@@ -868,13 +803,13 @@ func TestParseIncrementalUTF16WithTokenSourceFactory(t *testing.T) {
 		t.Fatal("EditUTF16 returned false")
 	}
 
-	incrTree, err := parser.ParseIncrementalUTF16WithTokenSourceFactory(newSource, oldTree, factory)
+	incrTree, err := parser.parseIncrementalUTF16WithTokenSourceFactory(newSource, oldTree, factory)
 	if err != nil {
-		t.Fatalf("ParseIncrementalUTF16WithTokenSourceFactory failed: %v", err)
+		t.Fatalf("parseIncrementalUTF16WithTokenSourceFactory failed: %v", err)
 	}
-	freshTree, err := parser.ParseUTF16WithTokenSourceFactory(newSource, factory)
+	freshTree, err := parser.parseUTF16WithTokenSourceFactory(newSource, factory)
 	if err != nil {
-		t.Fatalf("fresh ParseUTF16WithTokenSourceFactory failed: %v", err)
+		t.Fatalf("fresh parseUTF16WithTokenSourceFactory failed: %v", err)
 	}
 	if got, want := incrTree.RootNode().SExpr(lang), freshTree.RootNode().SExpr(lang); got != want {
 		t.Fatalf("incremental UTF16 factory SExpr mismatch:\n  got:  %s\n  want: %s", got, want)
@@ -884,7 +819,7 @@ func TestParseIncrementalUTF16WithTokenSourceFactory(t *testing.T) {
 
 func TestParseUTF16WithTokenSourceFactoryRejectsNilFactory(t *testing.T) {
 	parser := NewParser(buildArithmeticLanguage())
-	if _, err := parser.ParseUTF16WithTokenSourceFactory(utf16Units("1+2"), nil); !errors.Is(err, ErrNoTokenSourceFactory) {
+	if _, err := parser.parseUTF16WithTokenSourceFactory(utf16Units("1+2"), nil); !errors.Is(err, ErrNoTokenSourceFactory) {
 		t.Fatalf("nil UTF16 token source factory error = %v, want ErrNoTokenSourceFactory", err)
 	}
 }
@@ -1134,14 +1069,6 @@ func TestUTF16IncludedRangesPreserveAdjacency(t *testing.T) {
 
 	converted, ok := IncludedRangesForUTF16(source, ranges)
 	assertRanges("units", converted, ok)
-
-	for _, order := range []UTF16ByteOrder{UTF16LittleEndian, UTF16BigEndian} {
-		converted, err := IncludedRangesForUTF16Bytes(utf16BytesForTest(t, "é123456", order), order, ranges)
-		if err != nil {
-			t.Fatalf("bytes order %v: %v", order, err)
-		}
-		assertRanges("bytes", converted, true)
-	}
 
 	// A strict overlap still merges, and an empty range is dropped.
 	overlap, ok := IncludedRangesForUTF16(source, []UTF16Range{

@@ -76,8 +76,26 @@ A work-limit stop returns an empty stopped `ERROR` tree with one of these reason
 - `ParseStopIterationLimit`
 - `ParseStopNodeLimit`
 
-Strict variants are available for full parse, incremental parse, token-source
-parse, factory parse, `ParseWith`, and `ParserPool`.
+`ParseWithTokenSourceStrict` and `ParseWithTokenSourceFactoryStrict` do the same
+for text that your own lexer reads. For an incremental parse, call
+`ParseWithStrict` and pass the edited tree:
+
+```go
+result, err := parser.ParseWithStrict(newSrc, gotreesitter.WithOldTree(tree))
+if result.Tree != nil {
+    defer result.Tree.Release()
+}
+```
+
+`ParseWith` and `ParseWithStrict` take any of these options:
+
+| Option | Effect |
+| --- | --- |
+| `WithOldTree(tree)` | Reparse after `tree.Edit`, as `ParseIncremental` does. |
+| `WithTokenSource(source)` | Read the tokens from your own lexer. |
+| `WithProfiling()` | With an old tree, fill `result.Profile` and set `result.ProfileAvailable`. |
+
+A `ParserPool` has these methods too.
 
 `grammars.ParseFilePooledStrict` returns a pooled `*BoundTree` only after a
 complete parse. The caller must call `Release` on a returned tree. It returns
@@ -718,10 +736,14 @@ record every change with `EditUTF16`: then `ParseIncrementalUTF16` converts only
 changed part to UTF-8. You can also change one buffer in place. The trees are the same,
 but each parse converts the whole text.
 
-UTF-16 byte input states its byte order explicitly:
+If the UTF-16 text comes as bytes, say in which byte order and decode it first:
 
 ```go
-tree, _ := parser.ParseUTF16Bytes(buf, gotreesitter.UTF16LittleEndian)
+units, err := gotreesitter.DecodeUTF16Bytes(buf, gotreesitter.UTF16LittleEndian)
+if err != nil {
+    return err
+}
+tree, err := parser.ParseUTF16(units)
 ```
 
 Editor-facing APIs have UTF-16 variants:

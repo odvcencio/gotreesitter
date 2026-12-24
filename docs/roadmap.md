@@ -120,7 +120,7 @@ Stage 2 is complete:
 
 These changes are complete and documented in
 [v1-migration.md](v1-migration.md). The last breaking changes before `v1.0`
-come with `v1.0.0-rc.6` ([Release plan](#release-plan)).
+come with `v1.0.0-rc.5` ([Release plan](#release-plan)).
 
 | Public path | v1 outcome |
 | --- | --- |
@@ -183,11 +183,11 @@ The [v1.0 release gate](v1-design.md#v10-release-gate) checklist:
 
 ### Release plan
 
-1. `v1.0.0-rc.5` takes everything that is ready. It has no breaking changes
-   besides those already in the upgrade notes of the
-   [changelog](../CHANGELOG.md).
-2. `v1.0.0-rc.6` takes the last breaking API changes. Only fixes follow it.
-3. `v1.0.0` follows when `v1.0.0-rc.6` has met every gate above.
+1. `v1.0.0-rc.5` takes everything that is ready, with the last breaking API
+   changes. The upgrade notes of the [changelog](../CHANGELOG.md) list them.
+   Only fixes follow it.
+2. `v1.0.0` follows when `v1.0.0-rc.5`, or a later candidate with fixes, has
+   met every gate above.
 
 ## How progress is measured
 

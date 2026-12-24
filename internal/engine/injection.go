@@ -324,15 +324,6 @@ func (ip *InjectionParser) ParseUTF16(source []uint16, parentLang string) (*UTF1
 	return ip.utf16InjectionResult(result)
 }
 
-// ParseUTF16Bytes is like ParseUTF16 for endian-specific UTF-16 bytes.
-func (ip *InjectionParser) ParseUTF16Bytes(source []byte, parentLang string, order UTF16ByteOrder) (*UTF16InjectionResult, error) {
-	units, err := DecodeUTF16Bytes(source, order)
-	if err != nil {
-		return nil, err
-	}
-	return ip.ParseUTF16(units, parentLang)
-}
-
 // ParseIncremental re-parses after edits, reusing unchanged child trees.
 //
 // It detects and parses injections the same way Parse does — recursing into
@@ -432,18 +423,6 @@ func (ip *InjectionParser) ParseIncrementalUTF16(source []uint16, parentLang str
 	}
 	attachUTF16SourceToInjectionResult(result, source, sourceMap)
 	return ip.utf16InjectionResult(result)
-}
-
-// ParseIncrementalUTF16Bytes is like ParseIncrementalUTF16 for endian-specific
-// UTF-16 bytes.
-func (ip *InjectionParser) ParseIncrementalUTF16Bytes(source []byte, parentLang string,
-	oldResult *UTF16InjectionResult, order UTF16ByteOrder) (*UTF16InjectionResult, error) {
-
-	units, err := DecodeUTF16Bytes(source, order)
-	if err != nil {
-		return nil, err
-	}
-	return ip.ParseIncrementalUTF16(units, parentLang, oldResult)
 }
 
 // defaultMaxInjectionDepth limits recursion to prevent infinite loops.

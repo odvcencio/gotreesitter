@@ -842,10 +842,11 @@ func main() {
 	oldTree.Edit(edit)
 	ts.Reset(next)
 
-	newTree, prof, err := parser.ParseIncrementalWithTokenSourceProfiled(next, oldTree, ts)
+	result, err := parser.ParseWith(next, gotreesitter.WithOldTree(oldTree), gotreesitter.WithTokenSource(ts), gotreesitter.WithProfiling())
 	if err != nil {
-		t.Fatalf("ParseIncrementalWithTokenSourceProfiled failed: %v", err)
+		t.Fatalf("incremental ParseWith failed: %v", err)
 	}
+	newTree, prof := result.Tree, result.Profile
 	if newTree.RootNode() == nil {
 		t.Fatal("incremental parse returned nil root")
 	}

@@ -995,14 +995,6 @@ func IncludedRangesForUTF16(source []uint16, ranges []UTF16Range) ([]Range, bool
 	return sliceCast[engine.Range, Range](r0), r1
 }
 
-// IncludedRangesForUTF16Bytes converts endian-specific UTF-16 byte ranges into
-// the parser's internal UTF-8 byte ranges. The returned Range points use UTF-8
-// columns.
-func IncludedRangesForUTF16Bytes(source []byte, order UTF16ByteOrder, ranges []UTF16Range) ([]Range, error) {
-	r0, r1 := engine.IncludedRangesForUTF16Bytes(source, engine.UTF16ByteOrder(order), sliceCast[UTF16Range, engine.UTF16Range](ranges))
-	return sliceCast[engine.Range, Range](r0), wrapEngineError(r1)
-}
-
 // NewRewriter creates a Rewriter for the given source text.
 func NewRewriter(source []byte) *Rewriter {
 	r0 := engine.NewRewriter(source)

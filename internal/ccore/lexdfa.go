@@ -306,8 +306,7 @@ func scanWideSelfRun(tail []byte, wf uint8, stop0, stop1 byte) int {
 
 // BuildLexAscii derives the ASCII fast-path table of states: for each state
 // and each character below 128, the first matching transition (with the SKIP
-// flag in bit 31), or LexAsciiNoMatch. It is what the root package's
-// buildLexAsciiTable gives for the same states.
+// flag in bit 31), or LexAsciiNoMatch.
 func BuildLexAscii(states []LexDFAState) [][128]int32 {
 	var empty [128]int32
 	for c := range empty {

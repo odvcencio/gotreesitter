@@ -103,16 +103,6 @@ type Language struct {
 
 var _ [0]struct{} = [unsafe.Offsetof(Language{}.eng)]struct{}{}
 
-type lexModeStart struct {
-	raw engine.LexModeStart
-}
-
-var (
-	_ [0]struct{}                              = [unsafe.Offsetof(lexModeStart{}.raw)]struct{}{}
-	_ [unsafe.Sizeof(lexModeStart{})]struct{}  = [unsafe.Sizeof(engine.LexModeStart{})]struct{}{}
-	_ [unsafe.Alignof(lexModeStart{})]struct{} = [unsafe.Alignof(engine.LexModeStart{})]struct{}{}
-)
-
 func init() {
 	engine.RegisterLanguageHost(engine.LanguageHost{
 		LanguageName:          func(host unsafe.Pointer) string { return (*Language)(host).Name },
@@ -351,31 +341,6 @@ func (l *Language) GrammarBlobSHA256() ([32]byte, bool) {
 func (l *Language) IsSupertype(sym Symbol) bool {
 	r0 := l.engine().IsSupertype(engine.Symbol(sym))
 	return r0
-}
-
-// KeywordLexAsciiTable returns the ASCII fast-path table for the keyword lexer DFA.
-func (l *Language) KeywordLexAsciiTable() [][128]int32 {
-	r0 := l.engine().KeywordLexAsciiTable()
-	return r0
-}
-
-// LexAsciiTable returns the pre-built ASCII fast-path transition table for the
-// main lexer DFA. The table is built once per Language. Entry format:
-//
-//	bit 31 set  → skip transition (consume and reset token start)
-//	bits 0-30   → next state ID (lexAsciiNoMatch if no transition)
-func (l *Language) LexAsciiTable() [][128]int32 {
-	r0 := l.engine().LexAsciiTable()
-	return r0
-}
-
-// LexModeStarts returns the DFA start states of every lex mode, indexed like
-// the lex-mode table. The slice is built on the first call and then shared, so
-// callers must not modify it. It returns nil for a nil language or one with no
-// lex modes.
-func (l *Language) LexModeStarts() []lexModeStart {
-	r0 := l.engine().LexModeStarts()
-	return sliceCast[engine.LexModeStart, lexModeStart](r0)
 }
 
 // LexerStateAcceptsEndBeforeEOF reports whether a main lexer state accepts

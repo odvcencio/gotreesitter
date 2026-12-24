@@ -47,7 +47,6 @@ func NewParser(lang *Language) *Parser {
 
 // IncrementalParseProfile reports runtime attribution for an incremental parse.
 type IncrementalParseProfile struct {
-	ReuseCursorNanos       int64
 	ReparseNanos           int64
 	ReusedSubtrees         uint64
 	ReusedBytes            uint64
@@ -396,17 +395,6 @@ func (p *Parser) SetIncludedUTF16Ranges(source []uint16, ranges []UTF16Range) bo
 	return true
 }
 
-// SetIncludedUTF16ByteRanges configures parser include ranges from
-// endian-specific UTF-16 bytes.
-func (p *Parser) SetIncludedUTF16ByteRanges(source []byte, order UTF16ByteOrder, ranges []UTF16Range) error {
-	converted, err := IncludedRangesForUTF16Bytes(source, order, ranges)
-	if err != nil {
-		return err
-	}
-	p.SetIncludedRanges(converted)
-	return nil
-}
-
 // IncludedRanges returns a copy of the configured include ranges.
 func (p *Parser) IncludedRanges() []Range {
 	if p == nil || len(p.included) == 0 {
@@ -569,26 +557,8 @@ func (p *Parser) parseUTF16(source []uint16) (*Tree, error) {
 	return tree, nil
 }
 
-// ParseUTF16Bytes parses UTF-16 source encoded as bytes with an explicit byte
-// order.
-//
-//go:noinline
-func (p *Parser) ParseUTF16Bytes(source []byte, order UTF16ByteOrder) (*Tree, error) {
-	units, err := DecodeUTF16Bytes(source, order)
-	if err != nil {
-		return nil, err
-	}
-	return p.parseUTF16(units)
-}
-
-// ParseUTF16WithTokenSourceFactory parses UTF-16 source using a token source
+// parseUTF16WithTokenSourceFactory parses UTF-16 source using a token source
 // built from the parser's canonical UTF-8 source view.
-//
-//go:noinline
-func (p *Parser) ParseUTF16WithTokenSourceFactory(source []uint16, factory TokenSourceFactory) (*Tree, error) {
-	return p.parseUTF16WithTokenSourceFactory(source, factory)
-}
-
 func (p *Parser) parseUTF16WithTokenSourceFactory(source []uint16, factory TokenSourceFactory) (*Tree, error) {
 	utf8Source, sourceMap, err := encodeUTF16ToUTF8WithMapChecked(source)
 	if err != nil {
@@ -600,18 +570,6 @@ func (p *Parser) parseUTF16WithTokenSourceFactory(source []uint16, factory Token
 	}
 	attachUTF16Source(tree, source, sourceMap)
 	return tree, nil
-}
-
-// ParseUTF16BytesWithTokenSourceFactory parses UTF-16 bytes using a token
-// source built from the parser's canonical UTF-8 source view.
-//
-//go:noinline
-func (p *Parser) ParseUTF16BytesWithTokenSourceFactory(source []byte, order UTF16ByteOrder, factory TokenSourceFactory) (*Tree, error) {
-	units, err := DecodeUTF16Bytes(source, order)
-	if err != nil {
-		return nil, err
-	}
-	return p.parseUTF16WithTokenSourceFactory(units, factory)
 }
 
 // ParseWithTokenSource parses source using a custom token source.
@@ -742,14 +700,6 @@ func (p *Parser) parseIncrementalChangedSource(source []byte, oldTree *Tree) (*T
 	return p.ccoreReparseErr(source, oldTree)
 }
 
-// ParseIncrementalStrict is like ParseIncremental, but returns
-// ErrParseStoppedEarly when parsing returns a partial tree.
-//
-//go:noinline
-func (p *Parser) ParseIncrementalStrict(source []byte, oldTree *Tree) (*Tree, error) {
-	return strictParseResult(p.parseIncremental(source, oldTree))
-}
-
 // ParseIncrementalUTF16 re-parses UTF-16 source after edits were applied to
 // oldTree.
 //
@@ -805,26 +755,8 @@ func (p *Parser) parseIncrementalUTF16(source []uint16, oldTree *Tree) (*Tree, e
 	return tree, nil
 }
 
-// ParseIncrementalUTF16Bytes re-parses UTF-16 bytes after edits were applied
-// to oldTree.
-//
-//go:noinline
-func (p *Parser) ParseIncrementalUTF16Bytes(source []byte, oldTree *Tree, order UTF16ByteOrder) (*Tree, error) {
-	units, err := DecodeUTF16Bytes(source, order)
-	if err != nil {
-		return nil, err
-	}
-	return p.parseIncrementalUTF16(units, oldTree)
-}
-
-// ParseIncrementalUTF16WithTokenSourceFactory re-parses UTF-16 source using a
+// parseIncrementalUTF16WithTokenSourceFactory re-parses UTF-16 source using a
 // token source built from the parser's canonical UTF-8 source view.
-//
-//go:noinline
-func (p *Parser) ParseIncrementalUTF16WithTokenSourceFactory(source []uint16, oldTree *Tree, factory TokenSourceFactory) (*Tree, error) {
-	return p.parseIncrementalUTF16WithTokenSourceFactory(source, oldTree, factory)
-}
-
 func (p *Parser) parseIncrementalUTF16WithTokenSourceFactory(source []uint16, oldTree *Tree, factory TokenSourceFactory) (*Tree, error) {
 	utf8Source, sourceMap, err := encodeUTF16Edited(source, oldTree)
 	if err != nil {
@@ -839,18 +771,6 @@ func (p *Parser) parseIncrementalUTF16WithTokenSourceFactory(source []uint16, ol
 		attachUTF16Source(tree, source, sourceMap)
 	}
 	return tree, nil
-}
-
-// ParseIncrementalUTF16BytesWithTokenSourceFactory re-parses UTF-16 bytes using
-// a token source built from the parser's canonical UTF-8 source view.
-//
-//go:noinline
-func (p *Parser) ParseIncrementalUTF16BytesWithTokenSourceFactory(source []byte, oldTree *Tree, order UTF16ByteOrder, factory TokenSourceFactory) (*Tree, error) {
-	units, err := DecodeUTF16Bytes(source, order)
-	if err != nil {
-		return nil, err
-	}
-	return p.parseIncrementalUTF16WithTokenSourceFactory(units, oldTree, factory)
 }
 
 // ParseIncrementalWithTokenSource is like ParseIncremental but uses a custom
@@ -900,26 +820,6 @@ func (p *Parser) parseIncrementalWithTokenSourceAllowUnchanged(source []byte, ol
 	return p.ccoreFullParseStreamErr(source, ts)
 }
 
-// ParseIncrementalWithTokenSourceStrict is like ParseIncrementalWithTokenSource,
-// but returns ErrParseStoppedEarly when parsing returns a partial tree.
-//
-//go:noinline
-func (p *Parser) ParseIncrementalWithTokenSourceStrict(source []byte, oldTree *Tree, ts TokenSource) (*Tree, error) {
-	return strictParseResult(p.parseIncrementalWithTokenSource(source, oldTree, ts))
-}
-
-// ParseIncrementalWithTokenSourceFactory is like ParseWithTokenSourceFactory
-// for an edited old tree.
-//
-//go:noinline
-func (p *Parser) ParseIncrementalWithTokenSourceFactory(source []byte, oldTree *Tree, factory TokenSourceFactory) (*Tree, error) {
-	return p.parseIncrementalWithTokenSourceFactory(source, oldTree, factory)
-}
-
-func (p *Parser) parseIncrementalWithTokenSourceFactory(source []byte, oldTree *Tree, factory TokenSourceFactory) (*Tree, error) {
-	return p.parseIncrementalWithTokenSourceFactoryAllowUnchanged(source, oldTree, factory, true)
-}
-
 func (p *Parser) parseIncrementalWithTokenSourceFactoryAllowUnchanged(source []byte, oldTree *Tree, factory TokenSourceFactory, allowUnchanged bool) (*Tree, error) {
 	if factory == nil {
 		return nil, ErrNoTokenSourceFactory
@@ -934,15 +834,6 @@ func (p *Parser) parseIncrementalWithTokenSourceFactoryAllowUnchanged(source []b
 		return nil, err
 	}
 	return p.parseIncrementalWithTokenSourceAllowUnchanged(source, oldTree, ts, allowUnchanged)
-}
-
-// ParseIncrementalWithTokenSourceFactoryStrict is like
-// ParseIncrementalWithTokenSourceFactory, but returns ErrParseStoppedEarly when
-// parsing returns a partial tree.
-//
-//go:noinline
-func (p *Parser) ParseIncrementalWithTokenSourceFactoryStrict(source []byte, oldTree *Tree, factory TokenSourceFactory) (*Tree, error) {
-	return strictParseResult(p.parseIncrementalWithTokenSourceFactory(source, oldTree, factory))
 }
 
 func attachUTF16Source(tree *Tree, _ []uint16, sourceMap *utf16SourceMap) {
@@ -1008,14 +899,6 @@ func (p *Parser) parseIncrementalProfiledChangedSource(source []byte, oldTree *T
 		return nil, IncrementalParseProfile{}, err
 	}
 	return tree, p.ccoreServedProfile(tree, oldTree, source, started), nil
-}
-
-// ParseIncrementalWithTokenSourceProfiled is like ParseIncrementalWithTokenSource
-// and also returns runtime attribution for incremental reuse work vs parse/rebuild work.
-//
-//go:noinline
-func (p *Parser) ParseIncrementalWithTokenSourceProfiled(source []byte, oldTree *Tree, ts TokenSource) (*Tree, IncrementalParseProfile, error) {
-	return p.parseIncrementalWithTokenSourceProfiled(source, oldTree, ts)
 }
 
 func (p *Parser) parseIncrementalWithTokenSourceProfiled(source []byte, oldTree *Tree, ts TokenSource) (*Tree, IncrementalParseProfile, error) {

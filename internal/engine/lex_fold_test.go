@@ -80,9 +80,6 @@ func TestLoadedLexStatesShareCharacterSets(t *testing.T) {
 		if again, err := encode(built, "test"); err != nil || !bytes.Equal(again, blob) {
 			t.Errorf("%s: folding the lists of a language changes its bytes (%v)", name, err)
 		}
-		if !slices.Equal(loaded.LexAsciiTable(), built.LexAsciiTable()) {
-			t.Errorf("%s: the public lexer's ASCII table differs", name)
-		}
 		if got, want := loaded.buildKeywordLexPrefilter(), built.buildKeywordLexPrefilter(); got != want {
 			t.Errorf("%s: keyword filter %+v, want %+v", name, got, want)
 		}

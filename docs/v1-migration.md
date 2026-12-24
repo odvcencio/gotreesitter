@@ -273,7 +273,7 @@ fresh. `IncrementalParseProfile.ReuseUnsupported` is then true, and
   and `MultiStackTokens`.
 - **`IncrementalParseProfile`** drops 86 legacy internal timing, GSS, merge, and
   rejection-counter fields. The surviving public fields are:
-  `ReuseCursorNanos`, `ReparseNanos`, `ReusedSubtrees`, `ReusedBytes`,
+  `ReparseNanos`, `ReusedSubtrees`, `ReusedBytes`,
   `NewNodesAllocated`, `ReuseUnsupported`, `ReuseUnsupportedReason`,
   `OldTreeReuseRoute`, `MaxStacksSeen`, `StopReason`, `TokensConsumed`,
   `LastTokenEndByte`, `ExpectedEOFByte`, `ArenaBytesAllocated`,
@@ -444,6 +444,49 @@ if prof.ReuseUnsupported {
     log.Printf("reused %d subtrees (%d bytes)", prof.ReusedSubtrees, prof.ReusedBytes)
 }
 ```
+
+### Replacing the combined parse methods (after `v1.0.0-rc.4`)
+
+Methods that combined several options in their name are gone. `ParseWith` and
+`ParseWithStrict` take the same options one by one, on a `Parser` and on a
+`ParserPool`.
+
+```go
+// Before
+tree, err = p.ParseIncrementalStrict(src, old)
+tree, err = p.ParseIncrementalWithTokenSourceStrict(src, old, tokens)
+tree, profile, err = p.ParseIncrementalWithTokenSourceProfiled(src, old, tokens)
+
+// After
+result, err = p.ParseWithStrict(src, gotreesitter.WithOldTree(old))
+result, err = p.ParseWithStrict(src, gotreesitter.WithOldTree(old), gotreesitter.WithTokenSource(tokens))
+result, err = p.ParseWith(src, gotreesitter.WithOldTree(old), gotreesitter.WithTokenSource(tokens),
+    gotreesitter.WithProfiling())
+// The tree is result.Tree and the profile is result.Profile.
+```
+
+If you passed a `TokenSourceFactory` with an old tree, call the factory yourself and
+pass what it returns to `WithTokenSource`.
+
+The methods whose names contain `UTF16Bytes` are gone from `Parser`, `ParserPool`,
+`InjectionParser`, `Highlighter` and `Tagger`, and so are `SetIncludedUTF16ByteRanges`
+and `IncludedRangesForUTF16Bytes`. Decode the bytes, then call the method for UTF-16
+units:
+
+```go
+// Before
+tree, err := p.ParseUTF16Bytes(data, gotreesitter.UTF16LittleEndian)
+
+// After
+units, err := gotreesitter.DecodeUTF16Bytes(data, gotreesitter.UTF16LittleEndian)
+if err != nil {
+    return err
+}
+tree, err := p.ParseUTF16(units)
+```
+
+UTF-16 text with a `TokenSourceFactory` has no replacement. Convert the text to UTF-8
+and call `ParseWithTokenSourceFactory`.
 
 ## Custom grammar blobs
 

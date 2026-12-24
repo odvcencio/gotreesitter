@@ -50,7 +50,8 @@ func TestPublicParseWorkLimitsIncrementalStrict(t *testing.T) {
 		NewEndPoint: gotreesitter.Point{Column: 9},
 	})
 	parser.SetParseWorkLimits(gotreesitter.ParseWorkLimits{IterationLimit: 1})
-	tree, err := parser.ParseIncrementalStrict([]byte("package q\nvar x = 1\n"), oldTree)
+	result, err := parser.ParseWithStrict([]byte("package q\nvar x = 1\n"), gotreesitter.WithOldTree(oldTree))
+	tree := result.Tree
 	if tree == nil {
 		t.Fatal("incremental parse returned no partial tree")
 	}

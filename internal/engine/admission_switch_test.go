@@ -5374,29 +5374,23 @@ func scanCalls() []scanCall {
 			res, err := p.ParseWith(src, gts.WithTokenSource(r.source(src)))
 			return res.Tree, err
 		}},
-		{name: "ParseUTF16WithTokenSourceFactory", run: func(p *gts.Parser, r *scanRig, src []byte, _ *gts.Tree) (*gts.Tree, error) {
-			return p.ParseUTF16WithTokenSourceFactory(utf16.Encode([]rune(string(src))), r.factory())
-		}},
 		{name: "ParseIncrementalWithTokenSource", incr: true, run: func(p *gts.Parser, r *scanRig, src []byte, old *gts.Tree) (*gts.Tree, error) {
 			return p.ParseIncrementalWithTokenSource(src, old, r.source(src))
-		}},
-		{name: "ParseIncrementalWithTokenSourceFactory", incr: true, run: func(p *gts.Parser, r *scanRig, src []byte, old *gts.Tree) (*gts.Tree, error) {
-			return p.ParseIncrementalWithTokenSourceFactory(src, old, r.factory())
-		}},
-		{name: "ParseIncrementalWithTokenSourceProfiled", incr: true, run: func(p *gts.Parser, r *scanRig, src []byte, old *gts.Tree) (*gts.Tree, error) {
-			tree, _, err := p.ParseIncrementalWithTokenSourceProfiled(src, old, r.source(src))
-			return tree, err
 		}},
 		{name: "ParseWith_WithOldTree", incr: true, run: func(p *gts.Parser, r *scanRig, src []byte, old *gts.Tree) (*gts.Tree, error) {
 			res, err := p.ParseWith(src, gts.WithOldTree(old), gts.WithTokenSource(r.source(src)))
 			return res.Tree, err
 		}},
+		{name: "ParseWith_WithProfiling", incr: true, run: func(p *gts.Parser, r *scanRig, src []byte, old *gts.Tree) (*gts.Tree, error) {
+			res, err := p.ParseWith(src, gts.WithOldTree(old), gts.WithTokenSource(r.source(src)), gts.WithProfiling())
+			return res.Tree, err
+		}},
 		{name: "ParseIncrementalWithTokenSource_unchanged", incr: true, same: true, run: func(p *gts.Parser, r *scanRig, src []byte, old *gts.Tree) (*gts.Tree, error) {
 			return p.ParseIncrementalWithTokenSource(src, old, r.source(src))
 		}},
-		{name: "ParseIncrementalWithTokenSourceProfiled_unchanged", incr: true, same: true, run: func(p *gts.Parser, r *scanRig, src []byte, old *gts.Tree) (*gts.Tree, error) {
-			tree, _, err := p.ParseIncrementalWithTokenSourceProfiled(src, old, r.source(src))
-			return tree, err
+		{name: "ParseWith_WithProfiling_unchanged", incr: true, same: true, run: func(p *gts.Parser, r *scanRig, src []byte, old *gts.Tree) (*gts.Tree, error) {
+			res, err := p.ParseWith(src, gts.WithOldTree(old), gts.WithTokenSource(r.source(src)), gts.WithProfiling())
+			return res.Tree, err
 		}},
 	}
 }
@@ -6814,7 +6808,8 @@ func TestCcoreStreamTokenSourceEdgeCases(t *testing.T) {
 			})
 			ts2 := makeGoStream(src2)
 			CcoreTestReset()
-			updated, profile, err := p.ParseIncrementalWithTokenSourceProfiled(src2, old, ts2)
+			result, err := p.ParseWith(src2, gts.WithOldTree(old), gts.WithTokenSource(ts2), gts.WithProfiling())
+			updated, profile := result.Tree, result.Profile
 			if err != nil || updated == nil {
 				t.Fatalf("incremental profiled: %v", err)
 			}
@@ -6850,14 +6845,9 @@ func TestCcoreStreamTokenSourceEdgeCases(t *testing.T) {
 				{"ParseIncrementalWithTokenSource", func(ts *streamSliceSource) (*gts.Tree, error) {
 					return p.ParseIncrementalWithTokenSource(src2, old, ts)
 				}},
-				{"ParseIncrementalWithTokenSourceStrict", func(ts *streamSliceSource) (*gts.Tree, error) {
-					return p.ParseIncrementalWithTokenSourceStrict(src2, old, ts)
-				}},
-				{"ParseIncrementalWithTokenSourceFactory", func(ts *streamSliceSource) (*gts.Tree, error) {
-					return p.ParseIncrementalWithTokenSourceFactory(src2, old, func([]byte) (gts.TokenSource, error) { return ts, nil })
-				}},
-				{"ParseIncrementalWithTokenSourceFactoryStrict", func(ts *streamSliceSource) (*gts.Tree, error) {
-					return p.ParseIncrementalWithTokenSourceFactoryStrict(src2, old, func([]byte) (gts.TokenSource, error) { return ts, nil })
+				{"ParseWithStrict_WithOldTree", func(ts *streamSliceSource) (*gts.Tree, error) {
+					res, err := p.ParseWithStrict(src2, gts.WithOldTree(old), gts.WithTokenSource(ts))
+					return res.Tree, err
 				}},
 				{"ParseWith_WithTokenSource", func(ts *streamSliceSource) (*gts.Tree, error) {
 					res, err := p.ParseWith(src2, gts.WithTokenSource(ts))
@@ -7979,9 +7969,9 @@ func TestCcoreScannerCallbacksOutsideBindOnce(t *testing.T) {
 				{"failOnce/ParseIncrementalWithTokenSource", func(ts gts.TokenSource) (*gts.Tree, error) {
 					return p.ParseIncrementalWithTokenSource(src, old, ts)
 				}},
-				{"failOnce/ParseIncrementalWithTokenSourceProfiled", func(ts gts.TokenSource) (*gts.Tree, error) {
-					tr, _, err := p.ParseIncrementalWithTokenSourceProfiled(src, old, ts)
-					return tr, err
+				{"failOnce/ParseWith_WithProfiling", func(ts gts.TokenSource) (*gts.Tree, error) {
+					res, err := p.ParseWith(src, gts.WithOldTree(old), gts.WithTokenSource(ts), gts.WithProfiling())
+					return res.Tree, err
 				}},
 			} {
 				once := &flakyCreateScanner{tokSym: 1}
@@ -8000,9 +7990,9 @@ func TestCcoreScannerCallbacksOutsideBindOnce(t *testing.T) {
 			checkMarked("ParseIncrementalWithTokenSource", func(ts gts.TokenSource) (*gts.Tree, error) {
 				return p.ParseIncrementalWithTokenSource(src, old, ts)
 			})
-			checkMarked("ParseIncrementalWithTokenSourceProfiled", func(ts gts.TokenSource) (*gts.Tree, error) {
-				tr, _, err := p.ParseIncrementalWithTokenSourceProfiled(src, old, ts)
-				return tr, err
+			checkMarked("ParseWith_WithProfiling", func(ts gts.TokenSource) (*gts.Tree, error) {
+				res, err := p.ParseWith(src, gts.WithOldTree(old), gts.WithTokenSource(ts), gts.WithProfiling())
+				return res.Tree, err
 			})
 		})
 	})

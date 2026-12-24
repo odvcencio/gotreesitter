@@ -662,3 +662,37 @@
 - WithDeclarationRules: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
 - WithSignatureRules: removed	#2109	moved to m31labs.dev/canopy/pkg/facts
 - QueryCapture.TextOverride: removed	#2144	call capture.Text(source); it returns the text that #strip! or #offset! left
+- (*Highlighter).HighlightIncrementalUTF16Bytes: removed	#2205	decode with DecodeUTF16Bytes, then call HighlightIncrementalUTF16
+- (*Highlighter).HighlightUTF16Bytes: removed	#2205	decode with DecodeUTF16Bytes, then call HighlightUTF16
+- (*InjectionParser).ParseIncrementalUTF16Bytes: removed	#2205	decode with DecodeUTF16Bytes, then call ParseIncrementalUTF16
+- (*InjectionParser).ParseUTF16Bytes: removed	#2205	decode with DecodeUTF16Bytes, then call ParseUTF16
+- (*Language).KeywordLexAsciiTable: removed	#2205	table of the engine that v1.0.0-rc.1 removed; nothing read it
+- (*Language).LexAsciiTable: removed	#2205	table of the engine that v1.0.0-rc.1 removed; nothing read it
+- (*Language).LexModeStarts: removed	#2205	table of the engine that v1.0.0-rc.1 removed; nothing read it
+- (*Parser).ParseIncrementalStrict: removed	#2205	call ParseWithStrict with WithOldTree
+- (*Parser).ParseIncrementalUTF16Bytes: removed	#2205	decode with DecodeUTF16Bytes, then call ParseIncrementalUTF16
+- (*Parser).ParseIncrementalUTF16BytesWithTokenSourceFactory: removed	#2205	no replacement for UTF-16 with a factory; convert the text to UTF-8 and call ParseWith with WithOldTree and WithTokenSource
+- (*Parser).ParseIncrementalUTF16WithTokenSourceFactory: removed	#2205	no replacement for UTF-16 with a factory; convert the text to UTF-8 and call ParseWith with WithOldTree and WithTokenSource
+- (*Parser).ParseIncrementalWithTokenSourceFactory: removed	#2205	call the factory, then ParseIncrementalWithTokenSource
+- (*Parser).ParseIncrementalWithTokenSourceFactoryStrict: removed	#2205	call the factory, then ParseWithStrict with WithOldTree and WithTokenSource
+- (*Parser).ParseIncrementalWithTokenSourceProfiled: removed	#2205	call ParseWith with WithOldTree, WithTokenSource and WithProfiling
+- (*Parser).ParseIncrementalWithTokenSourceStrict: removed	#2205	call ParseWithStrict with WithOldTree and WithTokenSource
+- (*Parser).ParseUTF16Bytes: removed	#2205	decode with DecodeUTF16Bytes, then call ParseUTF16
+- (*Parser).ParseUTF16BytesWithTokenSourceFactory: removed	#2205	no replacement for UTF-16 with a factory; convert the text to UTF-8 and call ParseWithTokenSourceFactory
+- (*Parser).ParseUTF16WithTokenSourceFactory: removed	#2205	no replacement for UTF-16 with a factory; convert the text to UTF-8 and call ParseWithTokenSourceFactory
+- (*Parser).SetIncludedUTF16ByteRanges: removed	#2205	decode with DecodeUTF16Bytes, then call SetIncludedUTF16Ranges
+- (*ParserPool).ParseIncrementalUTF16Bytes: removed	#2205	decode with DecodeUTF16Bytes, then call ParseIncrementalUTF16
+- (*ParserPool).ParseIncrementalUTF16BytesWithTokenSourceFactory: removed	#2205	no replacement for UTF-16 with a factory; convert the text to UTF-8 and call ParseWith with WithOldTree and WithTokenSource
+- (*ParserPool).ParseIncrementalUTF16WithTokenSourceFactory: removed	#2205	no replacement for UTF-16 with a factory; convert the text to UTF-8 and call ParseWith with WithOldTree and WithTokenSource
+- (*ParserPool).ParseUTF16Bytes: removed	#2205	decode with DecodeUTF16Bytes, then call ParseUTF16
+- (*ParserPool).ParseUTF16BytesWithTokenSourceFactory: removed	#2205	no replacement for UTF-16 with a factory; convert the text to UTF-8 and call ParseWithTokenSourceFactory
+- (*ParserPool).ParseUTF16WithTokenSourceFactory: removed	#2205	no replacement for UTF-16 with a factory; convert the text to UTF-8 and call ParseWithTokenSourceFactory
+- (*Tagger).TagIncrementalUTF16Bytes: removed	#2205	decode with DecodeUTF16Bytes, then call TagIncrementalUTF16
+- (*Tagger).TagUTF16Bytes: removed	#2205	decode with DecodeUTF16Bytes, then call TagUTF16
+- ExternalScannerState: removed	#2205	nothing used this type; a scanner saves its state with Serialize
+- ExternalSymbolResolver: removed	#2205	read Language.ExternalSymbols and Language.SymbolNames
+- IncludedRangesForUTF16Bytes: removed	#2205	decode with DecodeUTF16Bytes, then call IncludedRangesForUTF16
+- IncrementalParseProfile.ReuseCursorNanos: removed	#2205	always 0 since v1.0.0-rc.1; ReparseNanos holds the whole time
+- NewExternalSymbolResolver: removed	#2205	read Language.ExternalSymbols and Language.SymbolNames
+- RunExternalScanner: removed	#2205	call lang.ExternalScanner.Scan
+- Token.ExternalScannerStartByte: removed	#2205	always 0 since v1.0.0-rc.1

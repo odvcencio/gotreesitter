@@ -34,13 +34,10 @@ type Token struct {
 	// anchor table, which records the stack position before padding for a
 	// synthetic recovery token. Real/EOF tokens normally leave it zero; all
 	// bits set marks a dropped unlexable prefix until token commitment.
-	missingStackRef uint32
-	// ExternalScannerStartByte is the byte offset where that scanner call
-	// began, before scanner-side skip advances moved StartByte forward.
-	ExternalScannerStartByte uint32
-	lexerSkippedPrefixStart  uint32
-	Symbol                   Symbol
-	Missing                  bool
+	missingStackRef         uint32
+	lexerSkippedPrefixStart uint32
+	Symbol                  Symbol
+	Missing                 bool
 	// NoLookahead marks a synthetic EOF used to force EOF-table reductions
 	// without consuming input, matching tree-sitter's lex_state = -1.
 	NoLookahead bool

@@ -219,14 +219,6 @@ func TestInjectionParserUTF16(t *testing.T) {
 		t.Fatalf("child tree UTF16 range = [%d,%d), want [%d,%d)",
 			childRange.StartCodeUnit, childRange.EndCodeUnit, inj.Ranges[0].StartCodeUnit, inj.Ranges[0].EndCodeUnit)
 	}
-
-	byteResult, err := ip.ParseUTF16Bytes(utf16BytesForTest(t, "[1+2]", UTF16LittleEndian), "container", UTF16LittleEndian)
-	if err != nil {
-		t.Fatalf("ParseUTF16Bytes failed: %v", err)
-	}
-	if len(byteResult.Injections) != 1 {
-		t.Fatalf("ParseUTF16Bytes injection len = %d, want 1", len(byteResult.Injections))
-	}
 }
 
 func TestInjectionParserIncrementalUTF16(t *testing.T) {
