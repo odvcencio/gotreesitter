@@ -3,6 +3,9 @@
 package grammarruntime
 
 import (
+	"strings"
+	"sync"
+
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
 
@@ -31,34 +34,20 @@ func (c *svelteC) valid(tok int) bool {
 }
 func (c *svelteC) pop() { *c.tags = (*c.tags)[:len(*c.tags)-1] }
 
-// svelteCTagForName is tag_type_for_name and tag_for_name of tag.h:287-316: the table
-// holds lowercase names, and the name is compared as it is.
+// svelteCTypes returns TAG_TYPES_BY_TAG_NAME of tag.h, whose names are lowercase.
+var svelteCTypes = sync.OnceValue(func() map[string]uint32 {
+	types := make(map[string]uint32, len(htmlCTagNames))
+	for name, t := range htmlCTypes() {
+		types[strings.ToLower(name)] = t
+	}
+	return types
+})
+
+// svelteCTagForName is tag_type_for_name and tag_for_name of tag.h:287-316. The name is
+// compared as it is.
 func svelteCTagForName(name []byte) htmlCTag {
-	for i, n := range htmlCTagNames {
-		if len(n) != len(name) {
-			continue
-		}
-		same := true
-		for j := 0; j < len(n); j++ {
-			l := n[j]
-			if l >= 'A' && l <= 'Z' {
-				l += 'a' - 'A'
-			}
-			if l != name[j] {
-				same = false
-				break
-			}
-		}
-		if same {
-			t := uint32(i)
-			if i >= htmlCEndOfVoidTags {
-				t = uint32(i + 1)
-			}
-			if t == htmlCCustom {
-				return htmlCTag{typ: t, name: name}
-			}
-			return htmlCTag{typ: t}
-		}
+	if t, ok := svelteCTypes()[string(name)]; ok && t != htmlCCustom {
+		return htmlCTag{typ: t}
 	}
 	return htmlCTag{typ: htmlCCustom, name: name}
 }

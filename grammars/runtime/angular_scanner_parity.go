@@ -12,75 +12,13 @@ import (
 // Exact port of the pinned tree-sitter-angular C scanner (C/src/scanner.c and
 // C/src/tag.h at commit 38a8014ed5452cd6b7cf1399c00177a1f5374256).
 
-// angularExactTagNames lists TAG_TYPES_BY_TAG_NAME (C/src/tag.h:154-281):
-// 23 void tags (0..22), 102 non-void tags (24..125; END_OF_VOID_TAGS is 23),
-// plus "CUSTOM" mapped separately to CUSTOM (128).
-var angularExactTagNames = [...]string{
-	"AREA", "BASE", "BASEFONT", "BGSOUND", "BR", "COL", "COMMAND", "EMBED", "FRAME", "HR", "IMAGE", "IMG",
-	"INPUT", "ISINDEX", "KEYGEN", "LINK", "MENUITEM", "META", "NEXTID", "PARAM", "SOURCE", "TRACK", "WBR",
-	"A", "ABBR", "ADDRESS", "ARTICLE", "ASIDE", "AUDIO", "B", "BDI", "BDO", "BLOCKQUOTE", "BODY", "BUTTON",
-	"CANVAS", "CAPTION", "CITE", "CODE", "COLGROUP", "DATA", "DATALIST", "DD", "DEL", "DETAILS", "DFN",
-	"DIALOG", "DIV", "DL", "DT", "EM", "FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2",
-	"H3", "H4", "H5", "H6", "HEAD", "HEADER", "HGROUP", "HTML", "I", "IFRAME", "INS", "KBD", "LABEL",
-	"LEGEND", "LI", "MAIN", "MAP", "MARK", "MATH", "MENU", "METER", "NAV", "NOSCRIPT", "OBJECT", "OL",
-	"OPTGROUP", "OPTION", "OUTPUT", "P", "PICTURE", "PRE", "PROGRESS", "Q", "RB", "RP", "RT", "RTC", "RUBY",
-	"S", "SAMP", "SCRIPT", "SECTION", "SELECT", "SLOT", "SMALL", "SPAN", "STRONG", "STYLE", "SUB", "SUMMARY",
-	"SUP", "SVG", "TABLE", "TBODY", "TD", "TEMPLATE", "TEXTAREA", "TFOOT", "TH", "THEAD", "TIME", "TITLE",
-	"TR", "U", "UL", "VAR", "VIDEO",
-}
-
+// TAG_TYPES_BY_TAG_NAME (C/src/tag.h:154-281) has the names of htmlCTagNames in the same order, so
+// the named tags have HTML's types. The types after them differ.
 const (
-	angularExactEndOfVoidTags = 23  // END_OF_VOID_TAGS (C/src/tag.h:29)
 	angularExactInterpolation = 126 // INTERPOLATION (C/src/tag.h:134)
 	angularExactControlFlow   = 127 // CONTROL_FLOW (C/src/tag.h:135)
 	angularExactCustom        = 128 // CUSTOM (C/src/tag.h:137)
 	angularExactEnd           = 129 // END_ (C/src/tag.h:139)
-)
-
-// angularExactType returns the TagType enum value for a named tag in C/src/tag.h:5-140.
-func angularExactType(name string) uint32 {
-	for i, n := range angularExactTagNames {
-		if n == name {
-			if i >= angularExactEndOfVoidTags {
-				return uint32(i + 1)
-			}
-			return uint32(i)
-		}
-	}
-	panic("angular: no exact tag " + name)
-}
-
-var (
-	angularExactScript   = angularExactType("SCRIPT")
-	angularExactStyle    = angularExactType("STYLE")
-	angularExactHTML     = angularExactType("HTML")
-	angularExactHead     = angularExactType("HEAD")
-	angularExactBody     = angularExactType("BODY")
-	angularExactLI       = angularExactType("LI")
-	angularExactDT       = angularExactType("DT")
-	angularExactDD       = angularExactType("DD")
-	angularExactP        = angularExactType("P")
-	angularExactColgroup = angularExactType("COLGROUP")
-	angularExactCol      = angularExactType("COL")
-	angularExactRB       = angularExactType("RB")
-	angularExactRT       = angularExactType("RT")
-	angularExactRP       = angularExactType("RP")
-	angularExactOptgroup = angularExactType("OPTGROUP")
-	angularExactTR       = angularExactType("TR")
-	angularExactTD       = angularExactType("TD")
-	angularExactTH       = angularExactType("TH")
-	angularExactNotInPar = func() map[uint32]bool { // TAG_TYPES_NOT_ALLOWED_IN_PARAGRAPHS (C/src/tag.h:283-288)
-		m := map[uint32]bool{}
-		for _, n := range []string{
-			"ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DETAILS", "DIV", "DL",
-			"FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2",
-			"H3", "H4", "H5", "H6", "HEADER", "HR", "MAIN",
-			"NAV", "OL", "P", "PRE", "SECTION",
-		} {
-			m[angularExactType(n)] = true
-		}
-		return m
-	}()
 )
 
 // angularExactTag mirrors Tag in C/src/tag.h:149-152.
@@ -88,16 +26,8 @@ type angularExactTag = htmlCTag
 
 // angularExactTypeForName ports tag_type_for_name (C/src/tag.h:290-301).
 func angularExactTypeForName(name []byte) uint32 {
-	if string(name) == "CUSTOM" {
-		return angularExactCustom
-	}
-	for i, n := range angularExactTagNames {
-		if string(name) == n {
-			if i >= angularExactEndOfVoidTags {
-				return uint32(i + 1)
-			}
-			return uint32(i)
-		}
+	if t, ok := htmlCTypes()[string(name)]; ok && t != htmlCCustom {
+		return t
 	}
 	return angularExactCustom
 }
@@ -124,29 +54,7 @@ func angularExactTagEq(a, b *angularExactTag) bool {
 
 // angularExactCanContain ports tag_can_contain (C/src/tag.h:353-398).
 func angularExactCanContain(self, other *angularExactTag) bool {
-	child := other.typ
-	if child == angularExactInterpolation {
-		return true
-	}
-	switch self.typ {
-	case angularExactLI:
-		return child != angularExactLI
-	case angularExactDT, angularExactDD:
-		return child != angularExactDT && child != angularExactDD
-	case angularExactP:
-		return !angularExactNotInPar[child]
-	case angularExactColgroup:
-		return child == angularExactCol
-	case angularExactRB, angularExactRT, angularExactRP:
-		return child != angularExactRB && child != angularExactRT && child != angularExactRP
-	case angularExactOptgroup:
-		return child != angularExactOptgroup
-	case angularExactTR:
-		return child != angularExactTR
-	case angularExactTD, angularExactTH:
-		return child != angularExactTD && child != angularExactTH && child != angularExactTR
-	}
-	return true
+	return other.typ == angularExactInterpolation || htmlCCanContain(self, other)
 }
 
 // angularCopyStrncpy mirrors C strncpy(dst, src, len(dst)): stops at the first
@@ -328,7 +236,7 @@ func (a *angularExactScan) scanRawText() bool {
 	}
 	a.mark()
 	endDelim := "</STYLE"
-	if (*a.tags)[len(*a.tags)-1].typ == angularExactScript {
+	if (*a.tags)[len(*a.tags)-1].typ == htmlCScript {
 		endDelim = "</SCRIPT"
 	}
 	idx := 0
@@ -359,7 +267,7 @@ func (a *angularExactScan) scanImplicitEndTag() bool {
 	if a.la() == '/' {
 		isClosing = true
 		a.adv()
-	} else if parent != nil && parent.typ < angularExactEndOfVoidTags {
+	} else if parent != nil && parent.typ < htmlCEndOfVoidTags {
 		a.pop()
 		a.res(angularTokImplicitEndTag)
 		return true
@@ -384,7 +292,7 @@ func (a *angularExactScan) scanImplicitEndTag() bool {
 		}
 	} else if parent != nil &&
 		(!angularExactCanContain(parent, &next) ||
-			((parent.typ == angularExactHTML || parent.typ == angularExactHead || parent.typ == angularExactBody) && a.eof())) {
+			((parent.typ == htmlCHTML || parent.typ == htmlCHead || parent.typ == htmlCBody) && a.eof())) {
 		a.pop()
 		a.res(angularTokImplicitEndTag)
 		return true
@@ -401,9 +309,9 @@ func (a *angularExactScan) scanStartTagName() bool {
 	tag := angularExactTagForName(name)
 	*a.tags = htmlCPush(*a.tags, tag)
 	switch tag.typ {
-	case angularExactScript:
+	case htmlCScript:
 		a.res(angularTokScriptStartTagName)
-	case angularExactStyle:
+	case htmlCStyle:
 		a.res(angularTokStyleStartTagName)
 	default:
 		a.res(angularTokStartTagName)
