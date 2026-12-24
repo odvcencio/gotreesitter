@@ -180,31 +180,8 @@ func TestIncrementalCReuseLedgerReadDependencies(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if item.Language != "c" && item.Language != "jq" && item.Language != "meson" && got.SHA256 != oracle {
+			if got.SHA256 != oracle {
 				t.Fatalf("ledger edit Go=%s locked C=%s", got.SHA256, oracle)
-			}
-			if item.Language == "meson" {
-				// Existing extra Go wrappers keep the full digests different.
-				// Every locked C node must still be represented: the former
-				// incremental tree dropped five variableunit reductions.
-				goRecords := map[string]int{}
-				gts.Walk(next.RootNode(), func(n *gts.Node, _ int) gts.WalkAction {
-					key := fmt.Sprintf("%s:%d:%d:%t:%d", n.Type(lang), n.StartByte(), n.EndByte(), n.IsNamed(), n.ChildCount())
-					goRecords[key]++
-					return gts.WalkContinue
-				})
-				var visit func(*sitter.Node)
-				visit = func(n *sitter.Node) {
-					key := fmt.Sprintf("%s:%d:%d:%t:%d", n.Kind(), n.StartByte(), n.EndByte(), n.IsNamed(), n.ChildCount())
-					if goRecords[key] == 0 {
-						t.Fatalf("incremental tree dropped locked C node %s", key)
-					}
-					goRecords[key]--
-					for i := uint(0); i < n.ChildCount(); i++ {
-						visit(n.Child(i))
-					}
-				}
-				visit(ct.RootNode())
 			}
 			t.Logf("READ_DEPENDENCIES language=%s source=%s edit=%d C_dirty_before_edit=%d Go_matches=%d tokens=%d nodes=%d reused_bytes=%d incremental=%s fresh=%s C=%s Go_error=%t C_error=%t", item.Language, item.SHA256, step.Edit.StartByte, cDirty, matchedDirty, profile.TokensConsumed, profile.NewNodesAllocated, profile.ReusedBytes, got.SHA256, want.SHA256, oracle, next.RootNode().HasError(), ct.RootNode().HasError())
 		})

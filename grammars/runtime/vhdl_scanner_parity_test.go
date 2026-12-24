@@ -52,6 +52,31 @@ func TestVhdlScannerParityReproducers(t *testing.T) {
 		}
 	})
 
+	t.Run("words-with-capitals-never-match", func(t *testing.T) {
+		// C/src/TokenTree.inc:241-263 compares lower-case text with the words as they were
+		// inserted, so it never finds CopyRightNotice (C/src/libraries/ieee/numeric_std.h:19)
+		// nor the directive constants (C/src/core.h:135-140).
+		for _, tc := range []struct {
+			text string
+			also int
+		}{
+			{"CopyRightNotice ", vhdlLIBRARY_CONSTANT},
+			{"copyrightnotice ", vhdlLIBRARY_CONSTANT},
+			{"tool_edition ", vhdlDIRECTIVE_CONSTANT_BUILTIN},
+			{"TOOL_NAME ", vhdlDIRECTIVE_CONSTANT_BUILTIN},
+		} {
+			p := sc.Create()
+			valid := make([]bool, vhdlTokenCount)
+			valid[vhdlIDENTIFIER], valid[tc.also] = true, true
+			lx := newPortParityLexer([]byte(tc.text), 0, 0, 0)
+			portInstallObserver(lx)
+			r := portObserve(lx, sc.Scan(p, lx, valid))
+			if !r.ok || r.sym != vhdlDefaultSymTable[vhdlIDENTIFIER] || int(r.end) != len(tc.text)-1 {
+				t.Errorf("%q: got %+v, want identifier end=%d", tc.text, r, len(tc.text)-1)
+			}
+		}
+	})
+
 	t.Run("nul-inside-comment-not-eof", func(t *testing.T) {
 		// C/src/scanner.c:272 uses lexer->eof(lexer) rather than lookahead != 0.
 		p := sc.Create()

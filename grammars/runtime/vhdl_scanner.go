@@ -3,7 +3,6 @@
 package grammarruntime
 
 import (
-	"strings"
 	"sync"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
@@ -813,13 +812,8 @@ func vhdlRegisterDirectives(t *vhdlTrie) {
 	t.insert("warning", vhdlDIRECTIVE_WARNING)
 	t.insert("error", vhdlDIRECTIVE_ERROR)
 
-	// Case-sensitive directive constants (inserted as-is)
-	for _, name := range []string{
-		"VHDL_VERSION", "TOOL_TYPE", "TOOL_VENDOR",
-		"TOOL_NAME", "TOOL_EDITION", "TOOL_VERSION",
-	} {
-		t.insert(strings.ToLower(name), vhdlDIRECTIVE_CONSTANT_BUILTIN)
-	}
+	// C/src/core.h:135-140 also inserts VHDL_VERSION, TOOL_NAME and so on with capitals. The text is
+	// compared in lower case, so C never finds them.
 
 	t.insert("\r", vhdlDIRECTIVE_NEWLINE)
 	t.insert("\n", vhdlDIRECTIVE_NEWLINE)
@@ -1103,7 +1097,8 @@ func vhdlRegisterIeeeNumericStd(t *vhdlTrie) {
 	} {
 		t.insert(name, vhdlLIBRARY_TYPE)
 	}
-	t.insert("copyrightnotice", vhdlLIBRARY_CONSTANT)
+	// C/src/libraries/ieee/numeric_std.h:19 inserts CopyRightNotice with capitals. The text is compared
+	// in lower case, so C never finds it.
 	for _, name := range []string{
 		"find_leftmost", "find_rightmost", "shift_left", "shift_right",
 		"rotate_left", "rotate_right", "resize", "to_integer",

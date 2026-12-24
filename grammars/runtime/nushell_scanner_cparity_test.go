@@ -10,6 +10,8 @@ func TestNushellScannerCParityReproducers(t *testing.T) {
 	for _, tc := range []scannerGroup1Case{
 		{"nul-content", "\x00#", 0, "010", "\x01", true, 270, 0, 0, 3},
 		{"ordinary-lookahead", "\x7b\xc2\xa0", 1, "111", "", false, 0, 0, 0, 2},
+		{"no-scan-during-error-recovery", "r'", 0, "111", "", false, 0, 0, 0, 1},
+		{"raw-string", "r'", 0, "100", "", true, 269, 0, 2, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) { checkScannerGroup1(t, sc, tc) })
 	}

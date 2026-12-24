@@ -148,7 +148,7 @@ Columns: `Route cells` reports `core/legacy/skip` cells from `route_reachability
 | `java` | top-50 (#5) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | table-v1 | 23/0/0 | fresh | `b67dcbb69f12` |
 | `javascript` | top-50 (#3) | T1 own | ccore | Fresh, Recover, Incr, Scanner, Ranges, Forest, ErrReuse | - | 23/0/0 | own | `098061388e83` |
 | `jinja2` | top-100 (#84) | mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 17/0/6 | fresh | `49d25b4b8be6` |
-| `jq` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | own | `1152fb2ab015` |
+| `jq` | tail | T2 own | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | own | `d6acc07a59fb` |
 | `jsdoc` | top-100 (#58) | mirror | ccore | Fresh, Recover, Incr, Scanner, Ranges, ErrReuse | - | 17/0/6 | fresh | `149e24d9cafa` |
 | `json` | top-50 (#16) | T1 mirror | ccore | Fresh, Recover, Incr, Ranges, ErrReuse | - | 23/0/0 | fresh | `b0042c10b896` |
 | `json5` | top-100 (#51) | mirror | ccore | Fresh, Recover, Incr, Ranges, Forest, ErrReuse | - | 23/0/0 | fresh | `4c161456fb5d` |
