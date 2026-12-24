@@ -211,11 +211,10 @@ type LanguageMetadata struct {
 
 // SymbolMetadata holds display information about a symbol.
 type SymbolMetadata struct {
-	SymbolName         string
-	Visible            bool
-	Named              bool
-	Supertype          bool
-	GeneratedRepeatAux bool
+	SymbolName string
+	Visible    bool
+	Named      bool
+	Supertype  bool
 }
 
 // FieldMapEntry maps a child index to a field name.

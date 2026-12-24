@@ -93,8 +93,8 @@ func TestCSharpInterpolatedStringFirstPassNoStacksAlive(t *testing.T) {
 		t.Fatalf("Parse: %v", err)
 	}
 	rt := tree.ParseRuntime()
-	if rt.StopReason == gotreesitter.ParseStopNoStacksAlive {
-		t.Fatalf("pass-1 ended no_stacks_alive (interpolation-scanner corruption regressed): %s", rt.Summary())
+	if rt.StopReason != gotreesitter.ParseStopAccepted {
+		t.Fatalf("parse stopped early (interpolation-scanner corruption regressed): %s", rt.Summary())
 	}
 	if rt.Truncated {
 		t.Fatalf("pass-1 truncated before EOF: %s", rt.Summary())

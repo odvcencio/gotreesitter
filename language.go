@@ -249,21 +249,19 @@ var (
 
 // SymbolMetadata holds display information about a symbol.
 type SymbolMetadata struct {
-	Name               string
-	Visible            bool
-	Named              bool
-	Supertype          bool
-	GeneratedRepeatAux bool
+	Name      string
+	Visible   bool
+	Named     bool
+	Supertype bool
 }
 
 var (
-	_ [unsafe.Sizeof(SymbolMetadata{})]struct{}                      = [unsafe.Sizeof(engine.SymbolMetadata{})]struct{}{}
-	_ [unsafe.Alignof(SymbolMetadata{})]struct{}                     = [unsafe.Alignof(engine.SymbolMetadata{})]struct{}{}
-	_ [unsafe.Offsetof(SymbolMetadata{}.Name)]struct{}               = [unsafe.Offsetof(engine.SymbolMetadata{}.SymbolName)]struct{}{}
-	_ [unsafe.Offsetof(SymbolMetadata{}.Visible)]struct{}            = [unsafe.Offsetof(engine.SymbolMetadata{}.Visible)]struct{}{}
-	_ [unsafe.Offsetof(SymbolMetadata{}.Named)]struct{}              = [unsafe.Offsetof(engine.SymbolMetadata{}.Named)]struct{}{}
-	_ [unsafe.Offsetof(SymbolMetadata{}.Supertype)]struct{}          = [unsafe.Offsetof(engine.SymbolMetadata{}.Supertype)]struct{}{}
-	_ [unsafe.Offsetof(SymbolMetadata{}.GeneratedRepeatAux)]struct{} = [unsafe.Offsetof(engine.SymbolMetadata{}.GeneratedRepeatAux)]struct{}{}
+	_ [unsafe.Sizeof(SymbolMetadata{})]struct{}             = [unsafe.Sizeof(engine.SymbolMetadata{})]struct{}{}
+	_ [unsafe.Alignof(SymbolMetadata{})]struct{}            = [unsafe.Alignof(engine.SymbolMetadata{})]struct{}{}
+	_ [unsafe.Offsetof(SymbolMetadata{}.Name)]struct{}      = [unsafe.Offsetof(engine.SymbolMetadata{}.SymbolName)]struct{}{}
+	_ [unsafe.Offsetof(SymbolMetadata{}.Visible)]struct{}   = [unsafe.Offsetof(engine.SymbolMetadata{}.Visible)]struct{}{}
+	_ [unsafe.Offsetof(SymbolMetadata{}.Named)]struct{}     = [unsafe.Offsetof(engine.SymbolMetadata{}.Named)]struct{}{}
+	_ [unsafe.Offsetof(SymbolMetadata{}.Supertype)]struct{} = [unsafe.Offsetof(engine.SymbolMetadata{}.Supertype)]struct{}{}
 )
 
 func (l *Language) engine() *engine.Language {

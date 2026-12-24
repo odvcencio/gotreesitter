@@ -191,8 +191,7 @@ func TestCleanRegressionPinGitRebasePick(t *testing.T) {
 // `any_character` is a visible NAMED NONTERMINAL (sym 50) whose sole production
 // is the single anonymous literal '.', which C compiles as a terminal-equiv
 // leaf. Collapsing it safely needs a "token-only nonterminal" signal that is
-// NOT in the exported SymbolMetadata {Name,Visible,Named,Supertype,
-// GeneratedRepeatAux}; a blanket "collapse any nonterminal with one anonymous
+// NOT in the exported SymbolMetadata {Name,Visible,Named,Supertype}; a blanket "collapse any nonterminal with one anonymous
 // terminal child" regresses ruby splat_parameter (the exact case guarded by
 // commit 949d9bdb). Fix options (handoff staged in the debugger scratchpad
 // regex_any_character_handoff.md): (a) grammargen compiles single-anonymous-

@@ -11,14 +11,10 @@ const OutlineDeclineQueryEmpty = "query_empty"
 const ParseStopAccepted ParseStopReason = "accepted"
 const ParseStopAcceptedPrefix ParseStopReason = "accepted_prefix"
 const ParseStopCancelled ParseStopReason = "cancelled"
-const ParseStopInvariantViolation ParseStopReason = "invariant_violation"
 const ParseStopIterationLimit ParseStopReason = "iteration_limit"
 const ParseStopMemoryBudget ParseStopReason = "memory_budget"
-const ParseStopNoStacksAlive ParseStopReason = "no_stacks_alive"
 const ParseStopNodeLimit ParseStopReason = "node_limit"
 const ParseStopNone ParseStopReason = "none"
-const ParseStopReuseBudget ParseStopReason = "reuse_budget"
-const ParseStopStackDepthLimit ParseStopReason = "stack_depth_limit"
 const ParseStopTimeout ParseStopReason = "timeout"
 const ParseStopTokenSourceEOF ParseStopReason = "token_source_eof"
 const ParserLogLex ParserLogType = 1
@@ -196,13 +192,13 @@ func *Query.StringValueForID(id uint32) (string, bool)
 func *QueryCursor.DidExceedMatchLimit() bool
 func *QueryCursor.NextCapture() (QueryCapture, bool)
 func *QueryCursor.NextMatch() (QueryMatch, bool)
-func *QueryCursor.SetByteRange(startByte uint32, endByte uint32)
+func *QueryCursor.SetByteRange(startByte uint32, endByte uint32) bool
 func *QueryCursor.SetContainingByteRange(startByte uint32, endByte uint32) bool
 func *QueryCursor.SetContainingPointRange(startPoint Point, endPoint Point) bool
 func *QueryCursor.SetMatchWorkBudget(limit int)
 func *QueryCursor.SetMaxMatches(limit uint32)
 func *QueryCursor.SetMaxStartDepth(depth uint32)
-func *QueryCursor.SetPointRange(startPoint Point, endPoint Point)
+func *QueryCursor.SetPointRange(startPoint Point, endPoint Point) bool
 func *QueryCursor.SetUTF16Range(tree *Tree, startCodeUnit uint32, endCodeUnit uint32) bool
 func *Rewriter.Apply() (newSource []byte, edits []InputEdit, err error)
 func *Rewriter.ApplyToTree(tree *Tree) ([]byte, error)
@@ -236,7 +232,6 @@ func *Tree.ParseRuntime() ParseRuntime
 func *Tree.ParseStopReason() ParseStopReason
 func *Tree.ParseStoppedEarly() bool
 func *Tree.Release()
-func *Tree.RetryStopReason() ParseStopReason
 func *Tree.RootNode() *Node
 func *Tree.RootNodeWithOffset(offsetBytes uint32, offsetExtent Point) *Node
 func *Tree.Source() []byte
@@ -391,7 +386,7 @@ type Outliner struct { raw engine.Outliner }
 type OutlinerOption func(*Outliner)
 type ParseOption func(*parseConfig)
 type ParseResult struct { Tree *Tree Profile IncrementalParseProfile ProfileAvailable bool }
-type ParseRuntime struct { StopReason ParseStopReason RetryStopReason ParseStopReason IncrementalOldTreeReuseRoute bool SourceLen uint32 ExpectedEOFByte uint32 RootEndByte uint32 Truncated bool TokenSourceEOFEarly bool TokensConsumed uint64 LastTokenEndByte uint32 LastTokenSymbol Symbol LastTokenWasEOF bool IterationLimit int NodeLimit int MemoryBudgetBytes int64 MemoryBudgetStopSource string RuntimeHeapGrowthBytes uint64 RuntimeSysGrowthBytes uint64 Iterations int NodesAllocated int ArenaBytesAllocated int64 MaxStacksSeen int SingleStackTokens uint64 MultiStackTokens uint64 MultiStackIterations int }
+type ParseRuntime struct { StopReason ParseStopReason IncrementalOldTreeReuseRoute bool SourceLen uint32 ExpectedEOFByte uint32 RootEndByte uint32 Truncated bool TokenSourceEOFEarly bool TokensConsumed uint64 LastTokenEndByte uint32 LastTokenSymbol Symbol LastTokenWasEOF bool IterationLimit int NodeLimit int MemoryBudgetBytes int64 MemoryBudgetStopSource string RuntimeHeapGrowthBytes uint64 RuntimeSysGrowthBytes uint64 Iterations int NodesAllocated int ArenaBytesAllocated int64 MaxStacksSeen int SingleStackTokens uint64 MultiStackTokens uint64 MultiStackIterations int }
 type ParseState struct { CurrentByteOffset uint32 HasError bool }
 type ParseStopReason string
 type ParseStoppedEarlyError struct { Reason ParseStopReason Runtime ParseRuntime }
@@ -414,7 +409,7 @@ type Range struct { StartByte uint32 EndByte uint32 StartPoint Point EndPoint Po
 type Rewriter struct { raw engine.Rewriter }
 type StateID uint32
 type Symbol uint16
-type SymbolMetadata struct { Name string Visible bool Named bool Supertype bool GeneratedRepeatAux bool }
+type SymbolMetadata struct { Name string Visible bool Named bool Supertype bool }
 type Tag struct { Kind string Name string Range Range NameRange Range }
 type Tagger struct { raw engine.Tagger }
 type TaggerOption func(*Tagger)
