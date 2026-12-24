@@ -1010,8 +1010,9 @@ func rebaseInjectionTree(tree *Tree, source []byte, span Range) {
 	tree.source = source
 	// The tree now describes the whole document but only the span was parsed:
 	// record it, so that a parser given this tree and source does not take the
-	// tree as an unchanged parse of the full document.
+	// tree as an unchanged parse of the full document, nor as an old tree of it.
 	tree.setIncludedRanges([]Range{span})
+	tree.owner.broken = true
 
 	rt := tree.ParseRuntime()
 	rt.SourceLen = uint32(len(source))

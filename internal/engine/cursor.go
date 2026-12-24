@@ -657,42 +657,6 @@ func (c *TreeCursor) GotoFirstChildForByte(targetByte uint32) int64 {
 		if cur.value.H == 0 {
 			return -1
 		}
-		if o.overlay != nil {
-			states, hasOff := o.overlayChildrenForStack(c.stack)
-			if len(states) == 0 {
-				return -1
-			}
-			i := len(states)
-			if o.offset != nil || hasOff {
-				for j := range states {
-					if states[j].endByte > targetByte {
-						i = j
-						break
-					}
-				}
-			} else {
-				i = sort.Search(len(states), func(i int) bool {
-					return states[i].endByte > targetByte
-				})
-			}
-			if i >= len(states) {
-				return -1
-			}
-			if len(cur.children) > 0 || len(states) <= cursorEagerChildrenThreshold {
-				kids := c.ensureChildren(o, cur)
-				if i >= len(kids) {
-					return -1
-				}
-				c.pushFrame(kids[i], nil)
-				return int64(i)
-			}
-			k, ok := o.rd.Child(cur.value, uint32(i))
-			if !ok {
-				return -1
-			}
-			c.pushFrame(k, nil)
-			return int64(i)
-		}
 		childCount := int(o.rd.ChildCount(cur.value))
 		if childCount == 0 {
 			return -1
@@ -807,42 +771,6 @@ func (c *TreeCursor) GotoFirstChildForPoint(targetPoint Point) int64 {
 		cur := &c.stack[len(c.stack)-1]
 		if cur.value.H == 0 {
 			return -1
-		}
-		if o.overlay != nil {
-			states, hasOff := o.overlayChildrenForStack(c.stack)
-			if len(states) == 0 {
-				return -1
-			}
-			i := len(states)
-			if o.offset != nil || hasOff {
-				for j := range states {
-					if pointGreaterThan(states[j].endPoint, targetPoint) {
-						i = j
-						break
-					}
-				}
-			} else {
-				i = sort.Search(len(states), func(i int) bool {
-					return pointGreaterThan(states[i].endPoint, targetPoint)
-				})
-			}
-			if i >= len(states) {
-				return -1
-			}
-			if len(cur.children) > 0 || len(states) <= cursorEagerChildrenThreshold {
-				kids := c.ensureChildren(o, cur)
-				if i >= len(kids) {
-					return -1
-				}
-				c.pushFrame(kids[i], nil)
-				return int64(i)
-			}
-			k, ok := o.rd.Child(cur.value, uint32(i))
-			if !ok {
-				return -1
-			}
-			c.pushFrame(k, nil)
-			return int64(i)
 		}
 		childCount := int(o.rd.ChildCount(cur.value))
 		if childCount == 0 {
@@ -1042,20 +970,11 @@ func (c *TreeCursor) CurrentNodeText() string {
 	}
 	source := c.tree.Source()
 	if o := c.coreOwner(); o != nil {
-		var sb, eb uint32
-		if o.overlay != nil {
-			st := o.overlayStateForStack(c.stack)
-			if st == nil {
-				return ""
-			}
-			sb, eb = st.startByte, st.endByte
-		} else {
-			val := c.stack[len(c.stack)-1].value
-			if val.H == 0 {
-				return ""
-			}
-			sb, eb = o.valueByteRange(val)
+		val := c.stack[len(c.stack)-1].value
+		if val.H == 0 {
+			return ""
 		}
+		sb, eb := o.valueByteRange(val)
 		if eb < sb || uint64(eb) > uint64(len(source)) {
 			return ""
 		}

@@ -157,8 +157,11 @@ func TestExecuteQueryJSONHandlesEmptyRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compile query: %v", err)
 	}
-	tree := gotreesitter.NewTree(nil, nil, lang)
-	t.Cleanup(tree.Release)
+	tree, err := gotreesitter.NewParser(lang).Parse([]byte("package p"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree.Release() // a released tree has no root
 
 	matches, truncated := executeQueryJSON(query, tree, lang, maxQueryMatches)
 	if len(matches) != 0 || truncated {

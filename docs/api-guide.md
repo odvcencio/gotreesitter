@@ -444,7 +444,8 @@ in a longer file.
 Even so, the work does not depend on the edit alone. `Tree.Edit` goes down the
 path to the change and along the child lists on that path, so it takes longer in
 a very long list. It does not visit the rest of the tree: a `*Node` that you hold
-is brought up to date when you next read it.
+is brought up to date when you next read it. There is no call like C's
+`ts_node_edit`, because a node that you hold needs none.
 
 When no edit has occurred, `ParseIncremental` detects the nil-edit on a pointer check and returns without allocating (`TestIncrementalNoEditAllocations` in `roottest/parse` checks this). It returns the old tree itself and adds a handle to it, so releasing the old tree does not invalidate the result.
 
