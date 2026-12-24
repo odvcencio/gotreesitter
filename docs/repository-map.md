@@ -58,7 +58,7 @@ The root `gotreesitter` package holds 12 Go files:
 
 | File | Generated? | Owns |
 | --- | --- | --- |
-| `external.go` | `cmd/facadegen` | `ExternalLexer`, `ExternalScanner`, `ExternalScannerState`, `ExternalSymbolResolver`, `AdaptExternalScannerByExternalOrder`, and zero-allocation host scanner bridging |
+| `external.go` | `cmd/facadegen` | `ExternalLexer`, `ExternalScanner`, `AdaptExternalScannerByExternalOrder`, and zero-allocation host scanner bridging |
 | `highlight.go` | `cmd/facadegen` | `Highlighter`, `HighlightRange`, `InjectionParser`, `Tagger`, and `Outliner` facades |
 | `language.go` | `cmd/facadegen` | `Language`, `Symbol`, `StateID`, `FieldID`, `LexState`, `LexMode`, `ParseAction`, `SymbolMetadata`, ABI constants (`MinCompatibleLanguageVersion`, `RuntimeLanguageVersion`), and host table bridge |
 | `lexer.go` | `cmd/facadegen` | `Lexer`, `NewLexer`, `Token`, `Point`, `Range`, `TokenSource`, `TokenSourceFactory`, and token-source extension interfaces (`ByteSkippableTokenSource`, `PointSkippableTokenSource`, `IncrementalReuseTokenSource`, `TokenSourceRebuilder`) |

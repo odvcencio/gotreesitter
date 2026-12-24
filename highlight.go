@@ -100,13 +100,6 @@ func (h *Highlighter) HighlightIncrementalUTF16(source []uint16, oldTree *Tree) 
 	return sliceCast[engine.UTF16HighlightRange, UTF16HighlightRange](r0), (*Tree)(unsafe.Pointer(r1))
 }
 
-// HighlightIncrementalUTF16Bytes is like HighlightIncrementalUTF16 for
-// endian-specific UTF-16 bytes.
-func (h *Highlighter) HighlightIncrementalUTF16Bytes(source []byte, oldTree *Tree, order UTF16ByteOrder) ([]UTF16HighlightRange, *Tree, error) {
-	r0, r1, r2 := (*engine.Highlighter)(unsafe.Pointer(h)).HighlightIncrementalUTF16Bytes(source, (*engine.Tree)(unsafe.Pointer(oldTree)), engine.UTF16ByteOrder(order))
-	return sliceCast[engine.UTF16HighlightRange, UTF16HighlightRange](r0), (*Tree)(unsafe.Pointer(r1)), wrapEngineError(r2)
-}
-
 // HighlightTreeRange highlights the bytes from startByte up to endByte of a tree that is
 // already parsed, for example the lines that an editor shows. It returns what Highlight
 // returns for the whole source, cut at both ends of the range. The query goes only
@@ -137,12 +130,6 @@ func (h *Highlighter) HighlightTreeUTF16(tree *Tree) []UTF16HighlightRange {
 func (h *Highlighter) HighlightUTF16(source []uint16) []UTF16HighlightRange {
 	r0 := (*engine.Highlighter)(unsafe.Pointer(h)).HighlightUTF16(source)
 	return sliceCast[engine.UTF16HighlightRange, UTF16HighlightRange](r0)
-}
-
-// HighlightUTF16Bytes is like HighlightUTF16 for endian-specific UTF-16 bytes.
-func (h *Highlighter) HighlightUTF16Bytes(source []byte, order UTF16ByteOrder) ([]UTF16HighlightRange, error) {
-	r0, r1 := (*engine.Highlighter)(unsafe.Pointer(h)).HighlightUTF16Bytes(source, engine.UTF16ByteOrder(order))
-	return sliceCast[engine.UTF16HighlightRange, UTF16HighlightRange](r0), wrapEngineError(r1)
 }
 
 // HighlighterInjectionResolver maps a language hint (for example "go" from a
@@ -219,23 +206,10 @@ func (ip *InjectionParser) ParseIncrementalUTF16(source []uint16, parentLang str
 	return (*UTF16InjectionResult)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
-// ParseIncrementalUTF16Bytes is like ParseIncrementalUTF16 for endian-specific
-// UTF-16 bytes.
-func (ip *InjectionParser) ParseIncrementalUTF16Bytes(source []byte, parentLang string, oldResult *UTF16InjectionResult, order UTF16ByteOrder) (*UTF16InjectionResult, error) {
-	r0, r1 := (*engine.InjectionParser)(unsafe.Pointer(ip)).ParseIncrementalUTF16Bytes(source, parentLang, (*engine.UTF16InjectionResult)(unsafe.Pointer(oldResult)), engine.UTF16ByteOrder(order))
-	return (*UTF16InjectionResult)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
 // ParseUTF16 parses UTF-16 source as parentLang, then recursively parses
 // injected regions. The returned injection ranges are in UTF-16 code units.
 func (ip *InjectionParser) ParseUTF16(source []uint16, parentLang string) (*UTF16InjectionResult, error) {
 	r0, r1 := (*engine.InjectionParser)(unsafe.Pointer(ip)).ParseUTF16(source, parentLang)
-	return (*UTF16InjectionResult)(unsafe.Pointer(r0)), wrapEngineError(r1)
-}
-
-// ParseUTF16Bytes is like ParseUTF16 for endian-specific UTF-16 bytes.
-func (ip *InjectionParser) ParseUTF16Bytes(source []byte, parentLang string, order UTF16ByteOrder) (*UTF16InjectionResult, error) {
-	r0, r1 := (*engine.InjectionParser)(unsafe.Pointer(ip)).ParseUTF16Bytes(source, parentLang, engine.UTF16ByteOrder(order))
 	return (*UTF16InjectionResult)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
@@ -584,13 +558,6 @@ func (tg *Tagger) TagIncrementalUTF16(source []uint16, oldTree *Tree) ([]UTF16Ta
 	return sliceCast[engine.UTF16Tag, UTF16Tag](r0), (*Tree)(unsafe.Pointer(r1))
 }
 
-// TagIncrementalUTF16Bytes is like TagIncrementalUTF16 for endian-specific
-// UTF-16 bytes.
-func (tg *Tagger) TagIncrementalUTF16Bytes(source []byte, oldTree *Tree, order UTF16ByteOrder) ([]UTF16Tag, *Tree, error) {
-	r0, r1, r2 := (*engine.Tagger)(unsafe.Pointer(tg)).TagIncrementalUTF16Bytes(source, (*engine.Tree)(unsafe.Pointer(oldTree)), engine.UTF16ByteOrder(order))
-	return sliceCast[engine.UTF16Tag, UTF16Tag](r0), (*Tree)(unsafe.Pointer(r1)), wrapEngineError(r2)
-}
-
 // TagStrict is like Tag, but rejects a partial tree when parsing stops before
 // it accepts all input. It releases the partial tree and returns an error that
 // wraps ErrParseStoppedEarly.
@@ -615,12 +582,6 @@ func (tg *Tagger) TagTreeUTF16(tree *Tree) []UTF16Tag {
 func (tg *Tagger) TagUTF16(source []uint16) []UTF16Tag {
 	r0 := (*engine.Tagger)(unsafe.Pointer(tg)).TagUTF16(source)
 	return sliceCast[engine.UTF16Tag, UTF16Tag](r0)
-}
-
-// TagUTF16Bytes is like TagUTF16 for endian-specific UTF-16 bytes.
-func (tg *Tagger) TagUTF16Bytes(source []byte, order UTF16ByteOrder) ([]UTF16Tag, error) {
-	r0, r1 := (*engine.Tagger)(unsafe.Pointer(tg)).TagUTF16Bytes(source, engine.UTF16ByteOrder(order))
-	return sliceCast[engine.UTF16Tag, UTF16Tag](r0), wrapEngineError(r1)
 }
 
 // TaggerOption configures a Tagger.

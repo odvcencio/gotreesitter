@@ -9,7 +9,6 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
-	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 type contractScanner struct {
@@ -539,19 +538,6 @@ func (s publicResolvedScanner) Scan(_ any, lexer *gts.ExternalLexer, valid []boo
 
 func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 	srcLang := buildContractLanguage(nil)
-	resolver := gts.NewExternalSymbolResolver(srcLang)
-	if resolver.Count() != 1 {
-		t.Fatalf("ExternalSymbolResolver.Count() = %d, want 1", resolver.Count())
-	}
-	plusByIdx, ok := resolver.ByIndex(0)
-	if !ok || plusByIdx != gts.Symbol(2) {
-		t.Fatalf("ExternalSymbolResolver.ByIndex(0) = (%d, %v), want (2, true)", plusByIdx, ok)
-	}
-	plusByName, ok := resolver.ByName("plus")
-	if !ok || plusByName != plusByIdx {
-		t.Fatalf("ExternalSymbolResolver.ByName(\"plus\") = (%d, %v), want (%d, true)", plusByName, ok, plusByIdx)
-	}
-
 	var (
 		checkpointCalls   int
 		sawRangeStartTrue bool
@@ -561,7 +547,7 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 		sawAtEOFTrue      bool
 	)
 	sc := publicResolvedScanner{
-		plusSym:           plusByName,
+		plusSym:           gts.Symbol(2),
 		checkpointCalls:   &checkpointCalls,
 		sawRangeStartTrue: &sawRangeStartTrue,
 		sawRangeStartFals: &sawRangeStartFals,
@@ -570,29 +556,6 @@ func TestPublicExternalScannerHostBridgeConsumerAndCapabilities(t *testing.T) {
 		sawAtEOFTrue:      &sawAtEOFTrue,
 	}
 	srcLang.ExternalScanner = sc
-
-	// Direct RunExternalScanner through the public facade must allocate 0 times.
-	hashSrc := []byte("#")
-	lx := scanner.NewHostLexer[*gts.ExternalLexer](hashSrc, 0, 0, 0)
-	rawLx := scanner.UnwrapHostLexer(lx)
-	valid := []bool{true}
-	if !gts.RunExternalScanner(srcLang, nil, lx, valid) {
-		t.Fatal("RunExternalScanner returned false")
-	}
-	if !sawAtEOFFalse || !sawAtEOFTrue {
-		t.Fatalf("RunExternalScanner scanmode.AtEOF branches: false=%v true=%v, want true/true", sawAtEOFFalse, sawAtEOFTrue)
-	}
-	if !raceEnabled {
-		allocs := testing.AllocsPerRun(100, func() {
-			rawLx.Reset(hashSrc, 0, 0, 0)
-			if !gts.RunExternalScanner(srcLang, nil, lx, valid) {
-				t.Fatal("RunExternalScanner failed during alloc check")
-			}
-		})
-		if allocs != 0 {
-			t.Fatalf("public RunExternalScanner allocated %v times, want 0", allocs)
-		}
-	}
 
 	// Non-contiguous included ranges across the public hostExternalScanner bridge.
 	// Reset probe flags so both AtEOF branches and both AtRangeStart branches are

@@ -1353,8 +1353,8 @@ func TestCcoreExtScannerSteadyStateZeroAllocs(t *testing.T) {
 
 // TestExternalScannerConsumerCompatibility verifies that custom external
 // scanners written against gotreesitter.{Symbol,Point,ExternalLexer,ExternalScanner}
-// compile and work identically across direct RunExternalScanner calls, full
-// parses, and non-contiguous included ranges.
+// compile and work identically across full parses and non-contiguous included
+// ranges.
 func TestExternalScannerConsumerCompatibility(t *testing.T) {
 	lang := NewLanguage(&LanguageFields{
 		LanguageName:               "consumer_compat_scanner_test",
@@ -1392,12 +1392,6 @@ func TestExternalScannerConsumerCompatibility(t *testing.T) {
 		},
 		LexStates: []LexState{{Default: -1, EOF: -1}},
 	})
-
-	// Direct RunExternalScanner call.
-	lx := newTestExternalLexer([]byte("x"), 0, 0, 0)
-	if !RunExternalScanner(lang, nil, lx, []bool{true}) {
-		t.Fatal("RunExternalScanner returned false")
-	}
 
 	// Full parse and included-range parse through Parser.
 	p := NewParser(lang)

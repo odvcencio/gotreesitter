@@ -248,20 +248,14 @@ type Language struct {
 	symbolMapOnce sync.Once
 	fieldMapOnce  sync.Once
 
-	// cacheMu guards publication of the lazy lookup caches above (and the
-	// lexer tables below) against diagnostic observers such as Size, which
-	// do not participate in those sync.Once instances. Builders hold the
-	// write lock while publishing/populating those fields; Size holds the
-	// read lock while measuring them. Ordinary lookup paths synchronize
-	// through their sync.Once and do not take cacheMu.
+	// cacheMu guards publication of the lazy lookup caches above against
+	// diagnostic observers such as Size, which do not participate in those
+	// sync.Once instances. Builders hold the write lock while
+	// publishing/populating those fields; Size holds the read lock while
+	// measuring them. Ordinary lookup paths synchronize through their
+	// sync.Once and do not take cacheMu.
 	cacheMu sync.RWMutex
 
-	lexAsciiTable        [][128]int32
-	lexAsciiOnce         sync.Once
-	keywordLexAsciiTable [][128]int32
-	keywordLexAsciiOnce  sync.Once
-	lexModeStarts        []LexModeStart
-	lexModeStartOnce     sync.Once
 	keywordPrefilter     keywordLexPrefilter
 	keywordPrefilterOnce sync.Once
 
@@ -290,46 +284,8 @@ type keywordLexPrefilter struct {
 	lengths  [4]uint64
 }
 
-// LexModeStart caches widened DFA start state indices per LexMode.
-type LexModeStart struct {
-	lexState                uint32
-	afterWhitespaceLexState uint32
-}
-
 const lexAsciiNoMatch = lexrun.NoMatch
 const lexAsciiSkipBit = lexrun.SkipBit // bit 31
-
-// LexAsciiTable returns the pre-built ASCII fast-path transition table for the
-// main lexer DFA. The table is built once per Language. Entry format:
-//
-//	bit 31 set  → skip transition (consume and reset token start)
-//	bits 0-30   → next state ID (lexAsciiNoMatch if no transition)
-func (l *Language) LexAsciiTable() [][128]int32 {
-	if l == nil {
-		return nil
-	}
-	l.lexAsciiOnce.Do(func() {
-		table := buildLexAsciiTable(l.lexStates())
-		l.cacheMu.Lock()
-		l.lexAsciiTable = table
-		l.cacheMu.Unlock()
-	})
-	return l.lexAsciiTable
-}
-
-// KeywordLexAsciiTable returns the ASCII fast-path table for the keyword lexer DFA.
-func (l *Language) KeywordLexAsciiTable() [][128]int32 {
-	if l == nil || len(l.keywordLexStates()) == 0 {
-		return nil
-	}
-	l.keywordLexAsciiOnce.Do(func() {
-		table := buildLexAsciiTable(l.keywordLexStates())
-		l.cacheMu.Lock()
-		l.keywordLexAsciiTable = table
-		l.cacheMu.Unlock()
-	})
-	return l.keywordLexAsciiTable
-}
 
 func (l *Language) buildKeywordLexPrefilter() keywordLexPrefilter {
 	if l == nil || len(l.keywordLexStates()) == 0 {
@@ -406,34 +362,6 @@ func (l *Language) buildKeywordLexPrefilter() keywordLexPrefilter {
 		return keywordLexPrefilter{allowAll: true}
 	}
 	return filter
-}
-
-// LexModeStarts returns the DFA start states of every lex mode, indexed like
-// the lex-mode table. The slice is built on the first call and then shared, so
-// callers must not modify it. It returns nil for a nil language or one with no
-// lex modes.
-func (l *Language) LexModeStarts() []LexModeStart {
-	if l == nil || len(l.lexModes()) == 0 {
-		return nil
-	}
-	l.lexModeStartOnce.Do(func() {
-		modes := l.lexModes()
-		starts := make([]LexModeStart, len(modes))
-		for i, mode := range modes {
-			starts[i] = LexModeStart{
-				lexState:                mode.LexStateIndex(),
-				afterWhitespaceLexState: mode.AfterWhitespaceLexStateIndex(),
-			}
-		}
-		l.cacheMu.Lock()
-		l.lexModeStarts = starts
-		l.cacheMu.Unlock()
-	})
-	return l.lexModeStarts
-}
-
-func buildLexAsciiTable(states []LexState) [][128]int32 {
-	return ccore.BuildLexAscii(ccoreLexStates(states, nil))
 }
 
 // Version returns the tree-sitter language ABI version.
@@ -531,9 +459,6 @@ func (l *Language) Size() int64 {
 	size += languageSliceSize(l.publicNamedSymbolMap)
 	size += languageSliceSize(l.publicAnonymousSymbolMap)
 	size += languageFieldMapSize(l.fieldNameMap)
-	size += languageSliceSize(l.lexAsciiTable)
-	size += languageSliceSize(l.keywordLexAsciiTable)
-	size += languageSliceSize(l.lexModeStarts)
 	l.cacheMu.RUnlock()
 	return size
 }

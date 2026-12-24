@@ -130,7 +130,6 @@ func benchmarkParseIncrementalSingleByteEditDFA(b *testing.B, spec dfaBenchmarkS
 	}
 	statsEnabled := strings.TrimSpace(os.Getenv("GOT_STATS")) != ""
 	var editTotalNS uint64
-	var reuseTotalNS uint64
 	var parseTotalNS uint64
 	var reusedSubtrees uint64
 	var reusedBytes uint64
@@ -152,7 +151,6 @@ func benchmarkParseIncrementalSingleByteEditDFA(b *testing.B, spec dfaBenchmarkS
 			editTotalNS += uint64(time.Since(editStart).Nanoseconds())
 			var prof gotreesitter.IncrementalParseProfile
 			tree, prof, err = parser.ParseIncrementalProfiled(src, tree)
-			reuseTotalNS += uint64(prof.ReuseCursorNanos)
 			parseTotalNS += uint64(prof.ReparseNanos)
 			reusedSubtrees += prof.ReusedSubtrees
 			reusedBytes += prof.ReusedBytes
@@ -181,8 +179,8 @@ func benchmarkParseIncrementalSingleByteEditDFA(b *testing.B, spec dfaBenchmarkS
 	}
 	if statsEnabled {
 		fmt.Printf(
-			"STATS_LANG name=%s reuse_unsupported=%t reuse_reason=%q edits=%d edit_ns=%d reuse_ns=%d parse_ns=%d reused_subtrees=%d reused_bytes=%d new_nodes=%d max_stacks=%d\n",
-			spec.name, reuseUnsupported, reuseUnsupportedReason, b.N, editTotalNS, reuseTotalNS, parseTotalNS, reusedSubtrees, reusedBytes, newNodesAllocated, maxStacksSeen,
+			"STATS_LANG name=%s reuse_unsupported=%t reuse_reason=%q edits=%d edit_ns=%d parse_ns=%d reused_subtrees=%d reused_bytes=%d new_nodes=%d max_stacks=%d\n",
+			spec.name, reuseUnsupported, reuseUnsupportedReason, b.N, editTotalNS, parseTotalNS, reusedSubtrees, reusedBytes, newNodesAllocated, maxStacksSeen,
 		)
 	}
 	tree.Release()

@@ -258,7 +258,7 @@ Useful narrow-run knobs:
   selected corpus exposes a known structural mismatch.
 
 The gotreesitter incremental lanes report `edit_ns/op`, `parse_wall_ns/op`,
-`reuse_ns/op`, `reparse_ns/op`, reused subtree and byte counts, new-node
+`reparse_ns/op`, reused subtree and byte counts, new-node
 counts, GLR stack and iteration counts, and token counts. The no-edit lane
 reports zero parser work when the unchanged-tree fast path returns the previous
 tree.

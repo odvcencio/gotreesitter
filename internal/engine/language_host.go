@@ -20,24 +20,6 @@ type ExternalScanner interface {
 	Scan(payload any, lexer *scanner.Lexer, validSymbols []bool) bool
 }
 
-// ExternalScannerState holds serialized state for an external scanner between
-// incremental parse runs.
-type ExternalScannerState struct {
-	Data []byte
-}
-
-// RunExternalScanner invokes the language's external scanner if present.
-func RunExternalScanner(lang *Language, payload any, lexer *scanner.Lexer, validSymbols []bool) bool {
-	if lang == nil {
-		return false
-	}
-	sc := lang.externalScanner()
-	if sc == nil {
-		return false
-	}
-	return sc.Scan(payload, lexer, validSymbols)
-}
-
 // LanguageFields defines the caller-owned exported fields of Language in their
 // exact canonical gob wire order. Root's cmd/facadegen reads this type via
 // go/ast and go/types to emit gotreesitter.Language and its host accessors.

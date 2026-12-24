@@ -2115,7 +2115,6 @@ func topAttribution(suiteMetrics map[string]map[string]float64, limit int) []att
 	names := []string{
 		"parse_wall_ns/op",
 		"reparse_ns/op",
-		"reuse_ns/op",
 		"unattributed_ns/op",
 		"parser_loop_ns/op",
 		"parser_accounted_ns/op",
