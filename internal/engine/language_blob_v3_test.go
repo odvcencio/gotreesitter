@@ -39,7 +39,7 @@ func buildRichTestLanguageFields() *LanguageFields {
 			{SymbolName: "num", Visible: true, Named: true},
 			{SymbolName: "expr", Visible: true, Named: true, Supertype: true},
 			{SymbolName: "stmt", Visible: true, Named: true},
-			{SymbolName: "custom_meta_name", Visible: false, Named: false, GeneratedRepeatAux: true},
+			{SymbolName: "custom_meta_name", Visible: false, Named: false},
 		},
 		FieldNames: []string{"", "left", "right"},
 		ParseTable: [][]uint16{

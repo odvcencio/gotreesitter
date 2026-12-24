@@ -180,8 +180,6 @@ func BuildLanguage(g *ExtractedGrammar) *engine.LanguageFields {
 		}
 	}
 
-	engine.InferGeneratedRepeatAuxMetadata(lang)
-
 	return lang
 }
 

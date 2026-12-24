@@ -418,12 +418,13 @@ func (q *Query) Exec(node *Node, lang *Language, source []byte) *QueryCursor {
 }
 
 // SetByteRange restricts matches to nodes that intersect [startByte, endByte).
-// As in tree-sitter C, endByte == 0 is the unbounded-end sentinel.
-func (c *QueryCursor) SetByteRange(startByte, endByte uint32) {
+// As in tree-sitter C, endByte == 0 is the unbounded-end sentinel. It returns
+// false, and leaves the cursor as it was, when endByte lies before startByte.
+func (c *QueryCursor) SetByteRange(startByte, endByte uint32) bool {
 	if endByte == 0 {
 		endByte = ^uint32(0)
 	}
-	c.setByteRangeExact(startByte, endByte)
+	return c.setByteRangeExact(startByte, endByte)
 }
 
 // setByteRangeExact stores an exact half-open byte range. Unlike the public C-
@@ -492,9 +493,11 @@ func (c *QueryCursor) SetUTF16Range(tree *Tree, startCodeUnit, endCodeUnit uint3
 }
 
 // SetPointRange restricts matches to nodes that intersect [startPoint, endPoint).
-// As in tree-sitter C, an all-zero end point is the unbounded-end sentinel.
-func (c *QueryCursor) SetPointRange(startPoint, endPoint Point) {
-	c.setPointRangeExact(startPoint, pointRangeEndSentinel(endPoint))
+// As in tree-sitter C, an all-zero end point is the unbounded-end sentinel. It
+// returns false, and leaves the cursor as it was, when endPoint lies before
+// startPoint.
+func (c *QueryCursor) SetPointRange(startPoint, endPoint Point) bool {
+	return c.setPointRangeExact(startPoint, pointRangeEndSentinel(endPoint))
 }
 
 // SetContainingByteRange restricts matches to those that lie in [startByte, endByte) with all

@@ -236,12 +236,6 @@ func TestOldFileWithoutLaterFields(t *testing.T) {
 			t.Errorf("lexer state %d: %+v, want no acceptance that the file does not have", i, state)
 		}
 	}
-	// LoadLanguage marks the symbols of repetitions: hidden, unnamed and no token.
-	for i, m := range f.SymbolMetadata {
-		if m.GeneratedRepeatAux != (i == 2) {
-			t.Errorf("%s: GeneratedRepeatAux = %t", f.SymbolNames[i], m.GeneratedRepeatAux)
-		}
-	}
 }
 
 // The file of JSON from v0.50.0 has none of the fields that came later, among

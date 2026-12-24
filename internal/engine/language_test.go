@@ -113,7 +113,7 @@ func TestLexAsciiTableFillsRangesPreservingFirstMatch(t *testing.T) {
 	}
 }
 
-func TestInferGeneratedRepeatAuxMetadata(t *testing.T) {
+func TestIsRepetitionSymbol(t *testing.T) {
 	lang := &LanguageFields{
 		TokenCount: 2,
 		SymbolNames: []string{
@@ -140,17 +140,10 @@ func TestInferGeneratedRepeatAuxMetadata(t *testing.T) {
 		},
 	}
 
-	InferGeneratedRepeatAuxMetadata(lang)
-
-	if !lang.SymbolMetadata[2].GeneratedRepeatAux {
-		t.Fatal("invisible anonymous module_repeat1 was not marked GeneratedRepeatAux")
-	}
-	if !lang.SymbolMetadata[7].GeneratedRepeatAux {
-		t.Fatal("invisible anonymous _statement_repeat12 was not marked GeneratedRepeatAux")
-	}
-	for _, idx := range []int{1, 3, 4, 5, 6, 8} {
-		if lang.SymbolMetadata[idx].GeneratedRepeatAux {
-			t.Fatalf("SymbolMetadata[%d] GeneratedRepeatAux = true, want false", idx)
+	for i, name := range lang.SymbolNames {
+		want := name == "module_repeat1" || name == "_statement_repeat12"
+		if got := isRepetitionSymbol(lang.SymbolMetadata, lang.SymbolNames, lang.TokenCount, i); got != want {
+			t.Errorf("isRepetitionSymbol(%s) = %t, want %t", name, got, want)
 		}
 	}
 }
