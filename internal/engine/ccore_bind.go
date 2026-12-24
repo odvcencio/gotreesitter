@@ -1259,9 +1259,6 @@ func (p *Parser) ccoreAdmitQuietForErr(forStream bool) (ccoreAdmission, int, boo
 	}
 	sha, hasSHA := lang.GrammarBlobSHA256()
 	a.sha = sha
-	if len(p.included) > 0 && len(p.ccoreIncludedRanges()) < len(p.included) {
-		return a, ccoreDeclIncludedRanges, false, errors.New("gotreesitter: included ranges could not be normalized for core")
-	}
 	var cert certified.Cert
 	hasCert := false
 	if hasSHA {
@@ -1853,13 +1850,13 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 				return false
 			}
 		}
-		ct, stop = cp.ParseWithIncludedStream(source, p.ccoreIncludedRanges(), ccore.TokenStreamFunc(stream.nextToken))
+		ct, stop = cp.ParseWithIncludedStream(source, p.ccoreIncluded, ccore.TokenStreamFunc(stream.nextToken))
 	} else {
 		if adm.provider == ccore.TableScanID {
 			tableScan = ccore.NewTableScan(st.base, source)
 			scan = tableScan
 		}
-		ct, stop, resultErr = ccoreParseCore(cp, old, source, scan, p.ccoreIncludedRanges(), adm.modes&ccoreModeErrReuse != 0)
+		ct, stop, resultErr = ccoreParseCore(cp, old, source, scan, p.ccoreIncluded, adm.modes&ccoreModeErrReuse != 0)
 	}
 	if tableScan != nil {
 		ccoreProviderScans.Add(int64(tableScan.Calls()))
@@ -2204,7 +2201,7 @@ func (p *Parser) ccoreUnchangedTreeAllowedFor(oldTree *Tree, kind ccoreSource) (
 	if st.binding != adm.binding {
 		return false, nil
 	}
-	if len(p.included) > 0 && (st.ct == nil || !slices.Equal(st.ct.IncludedRanges(), p.ccoreIncludedRanges())) {
+	if len(p.included) > 0 && (st.ct == nil || !slices.Equal(st.ct.IncludedRanges(), p.ccoreIncluded)) {
 		return false, nil
 	}
 	return true, nil
@@ -2406,91 +2403,6 @@ func (p *Parser) ccoreOldFor(adm ccoreAdmission, old *Tree, source []byte) (*cco
 // ccoreHasError is C's test for a tree with an error: the error cost of the root is above
 // zero.
 func ccoreHasError(t *ccore.Tree) bool { return t.Reader().ErrorCost(t.Root()) > 0 }
-
-// normalizeCcoreIncludedRanges prepares ranges for internal/ccore while
-// preserving contiguous boundaries (r.StartByte == cur.EndByte), matching
-// C/lexer.c:478-504 ts_lexer_set_included_ranges so external scanners see
-// ts_lexer_is_at_included_range_start at contiguous boundaries. Empty ranges
-// are dropped to stay consistent with p.included; unsorted or strictly
-// overlapping ranges are sorted and merged so core range validation succeeds.
-func normalizeCcoreIncludedRanges(ranges []Range) []Range {
-	if len(ranges) == 0 {
-		return nil
-	}
-	tmp := make([]Range, 0, len(ranges))
-	for _, r := range ranges {
-		if r.EndByte <= r.StartByte {
-			continue
-		}
-		tmp = append(tmp, r)
-	}
-	if len(tmp) == 0 {
-		return nil
-	}
-	sort.Slice(tmp, func(i, j int) bool {
-		if tmp[i].StartByte != tmp[j].StartByte {
-			return tmp[i].StartByte < tmp[j].StartByte
-		}
-		return tmp[i].EndByte < tmp[j].EndByte
-	})
-	out := make([]Range, 0, len(tmp))
-	cur := tmp[0]
-	for i := 1; i < len(tmp); i++ {
-		r := tmp[i]
-		if r.StartByte < cur.EndByte {
-			if r.EndByte > cur.EndByte {
-				cur.EndByte = r.EndByte
-				cur.EndPoint = r.EndPoint
-			}
-			continue
-		}
-		out = append(out, cur)
-		cur = r
-	}
-	out = append(out, cur)
-	return out
-}
-
-func (p *Parser) ccoreIncludedMatches(ranges []Range) bool {
-	cur := p.ccoreIncludedRanges()
-	if len(cur) != len(ranges) {
-		return false
-	}
-	for i, r := range ranges {
-		c := cur[i]
-		if c.StartByte != r.StartByte || c.EndByte != r.EndByte ||
-			c.StartRow != r.StartPoint.Row || c.StartCol != r.StartPoint.Column ||
-			c.EndRow != r.EndPoint.Row || c.EndCol != r.EndPoint.Column {
-			return false
-		}
-	}
-	return true
-}
-
-// setCcoreIncludedRanges translates the ranges at configuration time,
-// preserving contiguous boundaries for C parity. A parse can borrow them
-// without allocating an adapter slice.
-func (p *Parser) setCcoreIncludedRanges(ranges []Range) {
-	ranges = normalizeCcoreIncludedRanges(ranges)
-	if len(ranges) == 0 {
-		p.ccoreIncluded = nil
-		return
-	}
-	out := make([]ccore.Range, len(ranges))
-	for i, r := range ranges {
-		out[i] = ccore.Range{StartByte: r.StartByte, EndByte: r.EndByte,
-			StartRow: r.StartPoint.Row, StartCol: r.StartPoint.Column,
-			EndRow: r.EndPoint.Row, EndCol: r.EndPoint.Column}
-	}
-	p.ccoreIncluded = out
-}
-
-func (p *Parser) ccoreIncludedRanges() []ccore.Range {
-	if len(p.included) != 0 {
-		return p.ccoreIncluded
-	}
-	return nil
-}
 
 // ccoreEditOf is a public edit as the core's edit.
 func ccoreEditOf(edit InputEdit) ccore.Edit {

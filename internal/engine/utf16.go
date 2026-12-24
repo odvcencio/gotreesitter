@@ -737,11 +737,7 @@ func (m *utf16SourceMap) includedRangesForUTF16(ranges []UTF16Range) ([]Range, b
 			EndPoint:   endPoint,
 		})
 	}
-	// Keep contiguous ranges separate so the boundary stays
-	// scanner-visible: C/lexer.c:491-492 accepts a range starting
-	// exactly at the previous range's end, and C/lexer.c:360 reports
-	// being at a range start.
-	return normalizeCcoreIncludedRanges(out), true
+	return orderedRanges(out), true
 }
 
 func utf16Boundary(source []uint16, offset uint32) bool {
