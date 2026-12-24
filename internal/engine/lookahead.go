@@ -1,6 +1,11 @@
 package engine
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+
+	"github.com/odvcencio/gotreesitter/internal/ccore"
+)
 
 // LookaheadIterator iterates over valid symbols for a given parse state.
 // It precomputes the full set of symbols that have valid parse actions in
@@ -153,4 +158,18 @@ func collectValidSymbols(lang *Language, state StateID) []Symbol {
 		}
 	}
 	return symbols
+}
+
+// NextState returns the state of the parser after it has read a symbol in a state, or 0 if it
+// does not go on with the symbol there: the grammar does not allow it, or a rule has to end
+// first. So a program can go on from Node.NextParseState with symbols that are not in the text,
+// and a LookaheadIterator then lists what can follow, for example to suggest the next word. The
+// symbol is one of the grammar, as Node.GrammarSymbol returns it.
+//
+// It gives the answers of C's ts_language_next_state (C/language.c:236).
+func (l *Language) NextState(state StateID, symbol Symbol) StateID {
+	if l == nil || state > math.MaxUint16 || uint32(state) >= l.stateCount() || uint32(symbol) >= l.symbolCount() {
+		return 0
+	}
+	return StateID(ccoreTablesFor(l).NextState(uint16(state), ccore.Symbol(symbol)))
 }

@@ -19,7 +19,8 @@ import (
 
 // TestParityQueryAPI compares Query with C for each highlight and tags query that gotreesitter
 // ships: the steps that it compiles to, its patterns and captures, what C says about each
-// pattern, and its matches and captures in a sample of the language, in C's order.
+// pattern and about its captures, and its matches and captures in a sample of the language, in
+// C's order.
 //
 // The exhaustive mode compares all languages, the others those whose C grammar the smoke step
 // needs anyway.
@@ -63,6 +64,15 @@ func TestParityQueryAPI(t *testing.T) {
 		t.Errorf("%d patterns are less certain than in C, want at most 23 in all languages", cautious)
 	}
 	t.Logf("compared %d queries of %d languages with %d patterns and %d matches; %d patterns are less certain than in C", queries, languages, patterns, matches, cautious)
+}
+
+// cQuantifiers holds the quantifiers of the captures in the order of C's TSQuantifier.
+var cQuantifiers = [...]gotreesitter.CaptureQuantifier{
+	sitter.CaptureQuantifierZero:       gotreesitter.CaptureQuantifierZero,
+	sitter.CaptureQuantifierZeroOrOne:  gotreesitter.CaptureQuantifierZeroOrOne,
+	sitter.CaptureQuantifierZeroOrMore: gotreesitter.CaptureQuantifierZeroOrMore,
+	sitter.CaptureQuantifierOne:        gotreesitter.CaptureQuantifierOne,
+	sitter.CaptureQuantifierOneOrMore:  gotreesitter.CaptureQuantifierOneOrMore,
 }
 
 func compareQueryAPI(t *testing.T, source string, lang *gotreesitter.Language, cLang *sitter.Language, goTree *gotreesitter.Tree, cTree *sitter.Tree, src []byte) (matches, patterns, cautious int) {
@@ -119,6 +129,11 @@ func compareQueryAPI(t *testing.T, source string, lang *gotreesitter.Language, c
 		}
 		if got, want := q.IsPatternNonLocal(p), cq.IsPatternNonLocal(uint(p)); got != want {
 			t.Errorf("IsPatternNonLocal(%d) = %v, in C %v: %s", p, got, want, source[start:end])
+		}
+		for id, want := range cq.CaptureQuantifiers(uint(p)) {
+			if got := q.CaptureQuantifierForID(p, uint32(id)); got != cQuantifiers[want] {
+				t.Errorf("CaptureQuantifierForID(%d, %d) = %s, in C %s: %s", p, id, got, cQuantifiers[want], source[start:end])
+			}
 		}
 		for at := start; at < end; at++ {
 			if got, want := q.IsPatternGuaranteedAtStep(at), cq.IsPatternGuaranteedAtStep(uint(at)); got && !want {
