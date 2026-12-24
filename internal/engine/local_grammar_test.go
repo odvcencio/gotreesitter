@@ -189,6 +189,7 @@ var localRules = []struct {
 		n4: $ => '(',`},
 	{rule: "and leaves the scanner in the same state", text: "⟦→ ⟧:\n:", far: true, lang: "yaml"},
 	{rule: "an old token counts only in the lexer mode that it was read in", text: "[]\n[[⟦graph→⟧]]\n1 =\n", lang: "cylc"},
+	{rule: "and at the column that it was read at, if the scanner has asked for the column", text: "let r = f⟦\n→⟧         (a\n          b)\n", lang: "fsharp"},
 	{rule: "no old node is taken whole while there are several versions", text: "b))))))b)))b⟦b→⟧))bb))))", lang: `
 		root: $ => $.n5,
 		n1: $ => seq(')', optional($.n4), repeat(')')),

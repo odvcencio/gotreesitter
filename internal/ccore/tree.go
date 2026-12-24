@@ -33,7 +33,8 @@ type cell struct {
 }
 
 // Local reports whether a local reparse made the tree or one before it that it can have nodes
-// from. Its hidden nodes need not be those of C then. Its visible nodes are.
+// from. Its hidden nodes need not be those of C's reparse then. Its visible nodes differ from them
+// only where C's reparse gives another tree than C's fresh parse.
 func (t *Tree) Local() bool { return t.c.local }
 
 // wholeLine reports whether an edit has to change every node on its line that depends on its
