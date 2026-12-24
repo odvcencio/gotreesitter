@@ -1,4 +1,9 @@
 const BlobRuntimeVersion uint32 = 2
+const CaptureQuantifierOne CaptureQuantifier = "one"
+const CaptureQuantifierOneOrMore CaptureQuantifier = "one_or_more"
+const CaptureQuantifierZero CaptureQuantifier = "zero"
+const CaptureQuantifierZeroOrMore CaptureQuantifier = "zero_or_more"
+const CaptureQuantifierZeroOrOne CaptureQuantifier = "zero_or_one"
 const DefaultBlobGeneratorVersion = "gotreesitter"
 const InputEncodingUTF16 InputEncoding = 1
 const InputEncodingUTF8 InputEncoding = 0
@@ -70,6 +75,7 @@ func *Language.CompatibleWithRuntime() bool
 func *Language.FieldByName(name string) (FieldID, bool)
 func *Language.GrammarBlobSHA256() ([32]byte, bool)
 func *Language.IsSupertype(sym Symbol) bool
+func *Language.NextState(state StateID, symbol Symbol) StateID
 func *Language.Size() int64
 func *Language.SupertypeChildren(sym Symbol) []Symbol
 func *Language.SymbolByName(name string) (Symbol, bool)
@@ -173,6 +179,7 @@ func *ParserPool.ParseWithTokenSourceStrict(source []byte, ts TokenSource) (*Tre
 func *Query.CaptureCount() uint32
 func *Query.CaptureNameForID(id uint32) (string, bool)
 func *Query.CaptureNames() []string
+func *Query.CaptureQuantifierForID(patternIndex uint32, captureID uint32) CaptureQuantifier
 func *Query.DisableCapture(name string)
 func *Query.DisablePattern(patternIndex uint32)
 func *Query.EndByteForPattern(patternIndex uint32) (uint32, bool)
@@ -359,6 +366,7 @@ func hostTokenSource.SkipToByteWithPoint(offset uint32, pt engine.Point) engine.
 func hostTokenSource.SupportsIncrementalReuse() bool
 type BoundTree struct { raw engine.BoundTree }
 type ByteSkippableTokenSource interface { TokenSource SkipToByte(offset uint32) Token }
+type CaptureQuantifier string
 type ExternalLexer struct { raw scanner.Lexer }
 type ExternalScanner interface { Create() any Deserialize(payload any, buf []byte) Destroy(payload any) Scan(payload any, lexer *ExternalLexer, validSymbols []bool) bool Serialize(payload any, buf []byte) int }
 type FieldID uint16

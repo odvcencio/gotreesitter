@@ -835,6 +835,33 @@ func (q *Query) CaptureNameForID(id uint32) (string, bool) {
 	return q.captures[id], true
 }
 
+// CaptureQuantifier says how many nodes a match of a pattern has for one capture name.
+type CaptureQuantifier string
+
+const (
+	// CaptureQuantifierZero means none: the pattern does not have the capture.
+	CaptureQuantifierZero CaptureQuantifier = "zero"
+	// CaptureQuantifierZeroOrOne means one at most, as in (comment)? @doc.
+	CaptureQuantifierZeroOrOne CaptureQuantifier = "zero_or_one"
+	// CaptureQuantifierZeroOrMore means any number, as in (comment)* @doc.
+	CaptureQuantifierZeroOrMore CaptureQuantifier = "zero_or_more"
+	// CaptureQuantifierOne means exactly one, as in (identifier) @name.
+	CaptureQuantifierOne CaptureQuantifier = "one"
+	// CaptureQuantifierOneOrMore means at least one, as in (comment)+ @doc.
+	CaptureQuantifierOneOrMore CaptureQuantifier = "one_or_more"
+)
+
+// CaptureQuantifierForID returns how many nodes a match of a pattern has for the capture with
+// the given id. The id is the place of the name in CaptureNames.
+//
+// It gives the answers of C's ts_query_capture_quantifier_for_id (C/query.c:3288).
+func (q *Query) CaptureQuantifierForID(patternIndex, captureID uint32) CaptureQuantifier {
+	if !q.hasPattern(patternIndex) {
+		return CaptureQuantifierZero
+	}
+	return CaptureQuantifier(q.core.CaptureQuantifierForID(patternIndex, captureID))
+}
+
 // StringCount returns the number of unique strings in the predicates of this query: their
 // names and the arguments that are no captures.
 func (q *Query) StringCount() uint32 {

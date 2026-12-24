@@ -63,7 +63,7 @@ purpose in these cases:
 `TestParityQueryAPI` (`cgo_harness/parity_query_api_test.go`) compares `Query` with
 C for every highlight and tags query that gotreesitter ships: 290 queries with 7,160
 patterns in 206 languages. The compiled steps, the names and positions, and the answers
-of `IsPatternRooted` and `IsPatternNonLocal` are equal. So are the matches and the
+of `IsPatternRooted`, `IsPatternNonLocal` and `CaptureQuantifierForID` are equal. So are the matches and the
 captures in a sample of each language, for the patterns whose predicates the C binding
 evaluates.
 `IsPatternGuaranteedAtStep` is false for 23 patterns for which C says true, because
