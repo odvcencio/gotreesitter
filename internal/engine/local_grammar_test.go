@@ -491,7 +491,7 @@ func randomReparses(t *testing.T, seed int64) (local int) {
 	if err != nil {
 		t.Fatalf("seed %d: %v in\n%s", seed, err, g.js())
 	}
-	name := fmt.Sprintf("seed %d, tables of grammargen %v, with\n%s", seed, old, g.js())
+	name := fmt.Sprintf("seed %d, with\n%s", seed, g.js())
 	lt := &localTester{t: t, name: name, lang: lang, parser: gts.NewParser(lang)}
 	for texts := 3; texts > 0; texts-- {
 		src := g.text()
