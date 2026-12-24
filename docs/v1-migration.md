@@ -445,7 +445,7 @@ if prof.ReuseUnsupported {
 }
 ```
 
-### Replacing the combined parse methods (after `v1.0.0-rc.5`)
+### Replacing the combined parse methods (after `v1.0.0-rc.4`)
 
 Methods that combined several options in their name are gone. `ParseWith` and
 `ParseWithStrict` take the same options one by one, on a `Parser` and on a
