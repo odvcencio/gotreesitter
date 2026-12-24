@@ -21,7 +21,6 @@ FORTRAN_SAFE_CPUS_LIMIT="1"
 FORTRAN_SAFE_PIDS_LIMIT="512"
 FORTRAN_SAFE_GOMAXPROCS_VALUE="1"
 FORTRAN_SAFE_GOFLAGS_VALUE="-p=1"
-FORTRAN_SAFE_LR0_CORE_BUDGET="160000000"
 FORTRAN_SAFE_GENERATE_TIMEOUT="15m"
 
 MODE="all"
@@ -42,8 +41,6 @@ REPORT_ROOT="$REPO_ROOT/cgo_harness/reports/focus_targets"
 SEED_DIR=""
 OFFLINE=0
 BUILD_IMAGE=1
-LR_SPLIT=0
-REAL_LR0_CORE_BUDGET=""
 REAL_GENERATE_TIMEOUT=""
 FORTRAN_SAFE_DEFAULTS=1
 JOBS="$DEFAULT_JOBS"
@@ -55,7 +52,6 @@ CPUS_SET=0
 PIDS_SET=0
 GOMAXPROCS_SET=0
 GOFLAGS_SET=0
-REAL_LR0_CORE_BUDGET_SET=0
 REAL_GENERATE_TIMEOUT_SET=0
 
 usage() {
@@ -81,15 +77,14 @@ Options:
   --pids <count>         Docker PID limit for both paths (default: 512)
   --gomaxprocs <n>       Export GOMAXPROCS inside both containers (default: 1)
   --goflags <value>      Export GOFLAGS inside both containers (default: -p=1)
-  --lr0-core-budget <n>  Export GOT_LALR_LR0_CORE_BUDGET for real-corpus runs
   --generate-timeout <d> Export GTS_GRAMMARGEN_REAL_CORPUS_GENERATE_TIMEOUT
                          for real-corpus runs
   --unsafe-fortran-defaults
                          Disable the default bounded Fortran preset for
                          real-corpus runs. By default, Fortran uses
                          memory=3g, cpus=1, pids=512, GOMAXPROCS=1,
-                         GOFLAGS=-p=1, lr0_core_budget=160000000, and
-                         generate_timeout=15m unless you override them.
+                         GOFLAGS=-p=1, and generate_timeout=15m unless
+                         you override them.
   --real-timeout <dur>   Real-corpus timeout per grammar (default: 15m)
   --real-max-cases <n>   Real-corpus max cases per grammar (default: 25)
   --profile <name>       smoke|balanced|aggressive (default: aggressive)
@@ -99,7 +94,6 @@ Options:
   --report-root <path>   Real-corpus report root (default: cgo_harness/reports/focus_targets)
   --seed-dir <path>      Seed grammar repos from a dir under repo root
   --offline              Do not clone missing grammar repos in containers
-  --lr-split             Enable GTS_GRAMMARGEN_LR_SPLIT for real-corpus runs
   --jobs <n>             Concurrent per-language containers (default: 1).
                          Each language still runs in its own memory/pid-limited
                          container. Aggregate container memory is guarded
@@ -189,7 +183,6 @@ while [[ $# -gt 0 ]]; do
     --pids) PIDS_LIMIT="$2"; PIDS_SET=1; shift 2 ;;
     --gomaxprocs) GOMAXPROCS_VALUE="$2"; GOMAXPROCS_SET=1; shift 2 ;;
     --goflags) GOFLAGS_VALUE="$2"; GOFLAGS_SET=1; shift 2 ;;
-    --lr0-core-budget) REAL_LR0_CORE_BUDGET="$2"; REAL_LR0_CORE_BUDGET_SET=1; shift 2 ;;
     --generate-timeout) REAL_GENERATE_TIMEOUT="$2"; REAL_GENERATE_TIMEOUT_SET=1; shift 2 ;;
     --unsafe-fortran-defaults) FORTRAN_SAFE_DEFAULTS=0; shift ;;
     --real-timeout) REAL_TIMEOUT="$2"; shift 2 ;;
@@ -201,7 +194,6 @@ while [[ $# -gt 0 ]]; do
     --report-root) REPORT_ROOT="$2"; shift 2 ;;
     --seed-dir) SEED_DIR="$2"; shift 2 ;;
     --offline) OFFLINE=1; shift ;;
-    --lr-split) LR_SPLIT=1; shift ;;
     --jobs) JOBS="$2"; shift 2 ;;
     --allow-host-oversubscribe) ALLOW_HOST_OVERSUBSCRIBE=1; shift ;;
     --no-build) BUILD_IMAGE=0; shift ;;
@@ -475,7 +467,6 @@ run_real_corpus_lang() {
   local effective_pids_limit
   local effective_gomaxprocs_value
   local effective_goflags_value
-  local effective_lr0_core_budget
   local effective_generate_timeout
 
   grammar="$(real_corpus_lang "$lang")"
@@ -485,7 +476,6 @@ run_real_corpus_lang() {
   effective_pids_limit="$(resolve_fortran_real_corpus_setting "$lang" "$PIDS_LIMIT" "$PIDS_SET" "$FORTRAN_SAFE_PIDS_LIMIT")"
   effective_gomaxprocs_value="$(resolve_fortran_real_corpus_setting "$lang" "$GOMAXPROCS_VALUE" "$GOMAXPROCS_SET" "$FORTRAN_SAFE_GOMAXPROCS_VALUE")"
   effective_goflags_value="$(resolve_fortran_real_corpus_setting "$lang" "$GOFLAGS_VALUE" "$GOFLAGS_SET" "$FORTRAN_SAFE_GOFLAGS_VALUE")"
-  effective_lr0_core_budget="$(resolve_fortran_real_corpus_setting "$lang" "$REAL_LR0_CORE_BUDGET" "$REAL_LR0_CORE_BUDGET_SET" "$FORTRAN_SAFE_LR0_CORE_BUDGET")"
   effective_generate_timeout="$(resolve_fortran_real_corpus_setting "$lang" "$REAL_GENERATE_TIMEOUT" "$REAL_GENERATE_TIMEOUT_SET" "$FORTRAN_SAFE_GENERATE_TIMEOUT")"
 
   mkdir -p "$REAL_REPORT_DIR"
@@ -505,9 +495,6 @@ run_real_corpus_lang() {
   if [[ -n "$effective_goflags_value" ]]; then
     args+=(--goflags "$effective_goflags_value")
   fi
-  if [[ -n "$effective_lr0_core_budget" ]]; then
-    args+=(--lr0-core-budget "$effective_lr0_core_budget")
-  fi
   if [[ -n "$effective_generate_timeout" ]]; then
     args+=(--generate-timeout "$effective_generate_timeout")
   fi
@@ -516,9 +503,6 @@ run_real_corpus_lang() {
   fi
   if [[ "$OFFLINE" == "1" ]]; then
     args+=(--offline)
-  fi
-  if [[ "$LR_SPLIT" == "1" ]]; then
-    args+=(--lr-split)
   fi
   if [[ "$FORTRAN_SAFE_DEFAULTS" == "0" ]]; then
     args+=(--unsafe-fortran-defaults)
@@ -976,7 +960,7 @@ if [[ "$JOBS" -gt 1 && "$BUILD_IMAGE" == "1" ]]; then
 fi
 
 echo "Focused grammargen targets: ${TARGET_LANGS[*]}"
-echo "mode=$MODE memory=$MEMORY_LIMIT cpus=$CPUS_LIMIT pids=$PIDS_LIMIT gomaxprocs=${GOMAXPROCS_VALUE:-inherit} goflags=${GOFLAGS_VALUE:-inherit} lr0_core_budget=${REAL_LR0_CORE_BUDGET:-inherit} generate_timeout=${REAL_GENERATE_TIMEOUT:-inherit} fortran_safe_defaults=$FORTRAN_SAFE_DEFAULTS offline=$OFFLINE lr_split=$LR_SPLIT jobs=$JOBS allow_host_oversubscribe=$ALLOW_HOST_OVERSUBSCRIBE"
+echo "mode=$MODE memory=$MEMORY_LIMIT cpus=$CPUS_LIMIT pids=$PIDS_LIMIT gomaxprocs=${GOMAXPROCS_VALUE:-inherit} goflags=${GOFLAGS_VALUE:-inherit} generate_timeout=${REAL_GENERATE_TIMEOUT:-inherit} fortran_safe_defaults=$FORTRAN_SAFE_DEFAULTS offline=$OFFLINE jobs=$JOBS allow_host_oversubscribe=$ALLOW_HOST_OVERSUBSCRIBE"
 echo ""
 
 if [[ "$MODE" == "all" || "$MODE" == "real-corpus" ]]; then

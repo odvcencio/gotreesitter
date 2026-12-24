@@ -118,9 +118,9 @@ structured binary blobs (**7.57 MiB** across all 206 shipped blobs, **-51.5%**
 vs legacy gob) under `grammars/grammar_blobs/` (specified in
 [grammar-format-v1.md](grammar-format-v1.md)) and lazy-loaded with an LRU cache.
 Regenerate owned blobs with `cmd/grammargen` (for example,
-`go run ./cmd/grammargen -bin grammars/grammar_blobs/go.bin go`; do not pass
-`-lr-split` for Go — see [grammar-ownership.md](grammar-ownership.md)). When
-loading a raw blob for a built-in language, prefer
+`go run ./cmd/grammargen -bin grammars/grammar_blobs/go.bin go`; see
+[grammar-ownership.md](grammar-ownership.md)). When loading a raw blob for a
+built-in language, prefer
 `grammars.LoadLanguage(name, blob)` over `gotreesitter.LoadLanguage(blob)` so
 registered external scanners and support tables attach automatically.
 

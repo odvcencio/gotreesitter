@@ -31,13 +31,12 @@ The package also provides:
 
 ## Regenerate the blob
 
-Run this command from the repository root:
+Run these commands from the repository root. The second one, which needs
+`pigz`, writes the compact format of the shipped blobs:
 
 ```sh
-go run ./cmd/grammargen emit \
-  -lr-split \
-  -bin grammars/lean/lean.bin \
-  lean
+go run ./cmd/grammargen emit -bin grammars/lean/lean.bin lean
+go run ./cmd/repack_blobs -blobs-dir '' -extra grammars/lean/lean.bin
 ```
 
 `TestPackagedBlobMatchesNativeGrammar` rejects a stale generated blob.
@@ -56,8 +55,8 @@ GOT_LEAN_CORPUS_ROOTS="$LEAN4_ROOT/src:$LEAN4_ROOT/tests/elab:$LEAN4_ROOT/tests/
   -v
 ```
 
-The current gate covers 3,699 files and 15,540,447 bytes. All files parse
-without recovery nodes or early stops.
+The gate covers 5,446 files and 33,976,122 bytes. It does not pass yet: 5,315
+files parse without an error, and 131 have one. No parse stops early.
 
 The grammar remains opt-in. This keeps the default 206-language graduation
 gates unchanged. Promote it to the default registry only after the fleet

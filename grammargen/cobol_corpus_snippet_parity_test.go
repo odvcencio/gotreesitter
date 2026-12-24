@@ -1,6 +1,12 @@
 package grammargen
 
-import "testing"
+import (
+	"os"
+	"testing"
+	"time"
+
+	"github.com/odvcencio/gotreesitter"
+)
 
 func TestCobolCorpusSnippetDeepParity(t *testing.T) {
 	if raceEnabled {
@@ -153,4 +159,60 @@ func TestCobolCorpusSnippetDeepParity(t *testing.T) {
 				"      *aaaa\n",
 		},
 	})
+}
+
+func loadImportedParityLanguages(t *testing.T, grammarName string) (*gotreesitter.Language, *gotreesitter.Language) {
+	t.Helper()
+
+	var grammarSpec importParityGrammar
+	for _, g := range importParityGrammars {
+		if g.name == grammarName {
+			grammarSpec = g
+			break
+		}
+	}
+	if grammarSpec.name == "" {
+		t.Fatalf("%s import parity grammar not found", grammarName)
+	}
+	if grammarSpec.jsonPath != "" {
+		grammarSpec.jsonPath = fallbackParitySeedPath(grammarSpec.jsonPath)
+		if _, err := os.Stat(grammarSpec.jsonPath); err != nil {
+			t.Skipf("%s grammar.json not available: %v", grammarName, err)
+		}
+	} else if grammarSpec.path != "" {
+		grammarSpec.path = fallbackParitySeedPath(grammarSpec.path)
+		if _, err := os.Stat(grammarSpec.path); err != nil {
+			t.Skipf("%s grammar.js not available: %v", grammarName, err)
+		}
+	}
+
+	gram, err := importParityGrammarSource(grammarSpec)
+	if err != nil {
+		t.Fatalf("import %s grammar: %v", grammarName, err)
+	}
+
+	timeout := grammarSpec.genTimeout
+	if timeout == 0 {
+		timeout = 180 * time.Second
+	}
+	genLang, err := generateWithTimeout(gram, timeout)
+	if err != nil {
+		t.Fatalf("generate %s language: %v", grammarName, err)
+	}
+	refLang := grammarSpec.blobFunc()
+	adaptExternalScanner(refLang, genLang)
+	return genLang, refLang
+}
+
+func assertImportedDeepParityCases(t *testing.T, grammarName string, cases []struct {
+	name string
+	src  string
+}) {
+	t.Helper()
+	genLang, refLang := loadImportedParityLanguages(t, grammarName)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertGeneratedAndReferenceDeepParity(t, genLang, refLang, tc.src)
+		})
+	}
 }

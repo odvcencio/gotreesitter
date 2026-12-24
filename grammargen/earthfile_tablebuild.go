@@ -6,8 +6,6 @@ package grammargen
 // internal/tablebuild builds its tables identically to tree-sitter v0.27.1.
 func EarthfileGrammar() *Grammar {
 	g := earthfileUpstreamGrammar()
-	g.TableBuilder = TableBuilderTreeSitter
-	g.TableBuilderExactEOF = true
 	g.Version = [3]uint8{0, 6, 0}
 	return g
 }

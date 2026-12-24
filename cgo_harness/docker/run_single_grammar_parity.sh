@@ -32,7 +32,6 @@ FORTRAN_SAFE_CPUS_LIMIT="1"
 FORTRAN_SAFE_PIDS_LIMIT="512"
 FORTRAN_SAFE_GOMAXPROCS_VALUE="1"
 FORTRAN_SAFE_GOFLAGS_VALUE="-p=1"
-FORTRAN_SAFE_LR0_CORE_BUDGET="160000000"
 FORTRAN_SAFE_GENERATE_TIMEOUT="15m"
 
 IMAGE_TAG="${IMAGE_TAG:-gotreesitter/cgo-harness:go1.25-local}"
@@ -46,10 +45,8 @@ REPORT_DIR="$REPO_ROOT/cgo_harness/reports"
 BUILD_IMAGE=1
 SEED_DIR=""
 OFFLINE=0
-LR_SPLIT=0
 GOMAXPROCS_VALUE="$DEFAULT_GOMAXPROCS_VALUE"
 GOFLAGS_VALUE="$DEFAULT_GOFLAGS_VALUE"
-LR0_CORE_BUDGET=""
 GENERATE_TIMEOUT=""
 FORTRAN_SAFE_DEFAULTS=1
 REQUIRE_PARITY=0
@@ -61,7 +58,6 @@ CPUS_SET=0
 PIDS_SET=0
 GOMAXPROCS_SET=0
 GOFLAGS_SET=0
-LR0_CORE_BUDGET_SET=0
 GENERATE_TIMEOUT_SET=0
 
 # All grammars in the test set (alphabetical order matching importParityGrammars).
@@ -114,18 +110,11 @@ Options:
   --report-dir <path>  Directory for diagnostic logs (default: cgo_harness/reports)
   --seed-dir <path>    Host grammar repos directory (under repo root)
   --offline            Skip network cloning, require --seed-dir
-  --lr-split           Enable LR(1) splitting (GTS_GRAMMARGEN_LR_SPLIT=1)
   --gomaxprocs <n>     Export GOMAXPROCS inside the container
   --goflags <value>    Export GOFLAGS inside the container (for example: -p=1)
-  --lr0-core-budget <n>
-                       Export GOT_LALR_LR0_CORE_BUDGET inside the container.
-                       If unset, fortran defaults to 160000000 so the
-                       compact LALR path can finish while still bounding
-                       runaway LR(0) growth.
   --generate-timeout <dur>
                        Export GTS_GRAMMARGEN_REAL_CORPUS_GENERATE_TIMEOUT.
-                       If unset, fortran defaults to 15m so the memory-safe
-                       LALR path can finish in Docker.
+                       If unset, fortran defaults to 15m.
   --require-parity     Require every eligible sample to have no generated
                        errors and exact S-expression/deep parity. TypeScript
                        enables this automatically.
@@ -133,8 +122,7 @@ Options:
                        Disable the default bounded Fortran preset. By default,
                        Fortran runs that do not set explicit resource controls
                        use memory=3g, cpus=1, pids=512, GOMAXPROCS=1,
-                       GOFLAGS=-p=1, lr0_core_budget=160000000, and
-                       generate_timeout=15m.
+                       GOFLAGS=-p=1, and generate_timeout=15m.
   --jobs <n>           Concurrent per-grammar containers (default: 1).
                        Each grammar still runs in its own memory/pid-limited
                        container. Aggregate container memory is guarded
@@ -256,10 +244,6 @@ while [[ $# -gt 0 ]]; do
       OFFLINE=1
       shift
       ;;
-    --lr-split)
-      LR_SPLIT=1
-      shift
-      ;;
     --gomaxprocs)
       GOMAXPROCS_VALUE="$2"
       GOMAXPROCS_SET=1
@@ -268,11 +252,6 @@ while [[ $# -gt 0 ]]; do
     --goflags)
       GOFLAGS_VALUE="$2"
       GOFLAGS_SET=1
-      shift 2
-      ;;
-    --lr0-core-budget)
-      LR0_CORE_BUDGET="$2"
-      LR0_CORE_BUDGET_SET=1
       shift 2
       ;;
     --generate-timeout)
@@ -708,7 +687,6 @@ run_grammar() {
   local effective_pids_limit
   local effective_gomaxprocs_value
   local effective_goflags_value
-  local effective_lr0_core_budget
   local effective_generate_timeout
   local effective_gomemlimit=""
   local require_parity="$REQUIRE_PARITY"
@@ -718,7 +696,6 @@ run_grammar() {
   effective_pids_limit="$(resolve_fortran_setting "$grammar" "$PIDS_LIMIT" "$PIDS_SET" "$FORTRAN_SAFE_PIDS_LIMIT")"
   effective_gomaxprocs_value="$(resolve_fortran_setting "$grammar" "$GOMAXPROCS_VALUE" "$GOMAXPROCS_SET" "$FORTRAN_SAFE_GOMAXPROCS_VALUE")"
   effective_goflags_value="$(resolve_fortran_setting "$grammar" "$GOFLAGS_VALUE" "$GOFLAGS_SET" "$FORTRAN_SAFE_GOFLAGS_VALUE")"
-  effective_lr0_core_budget="$(resolve_fortran_setting "$grammar" "$LR0_CORE_BUDGET" "$LR0_CORE_BUDGET_SET" "$FORTRAN_SAFE_LR0_CORE_BUDGET")"
   effective_generate_timeout="$(resolve_fortran_setting "$grammar" "$GENERATE_TIMEOUT" "$GENERATE_TIMEOUT_SET" "$FORTRAN_SAFE_GENERATE_TIMEOUT")"
   effective_gomemlimit="$(docker_memory_limit_to_gomemlimit "$effective_memory_limit" || true)"
   case "$grammar" in
@@ -727,14 +704,9 @@ run_grammar() {
       ;;
   esac
 
-  echo "=== Testing: $grammar (memory=$effective_memory_limit cpus=$effective_cpus_limit pids=$effective_pids_limit timeout=$TIMEOUT_PER_GRAMMAR generate_timeout=${effective_generate_timeout:-inherit} gomaxprocs=${effective_gomaxprocs_value:-inherit} goflags=${effective_goflags_value:-inherit} lr0_core_budget=${effective_lr0_core_budget:-inherit} gomemlimit=${effective_gomemlimit:-inherit} require_parity=$require_parity) ==="
+  echo "=== Testing: $grammar (memory=$effective_memory_limit cpus=$effective_cpus_limit pids=$effective_pids_limit timeout=$TIMEOUT_PER_GRAMMAR generate_timeout=${effective_generate_timeout:-inherit} gomaxprocs=${effective_gomaxprocs_value:-inherit} goflags=${effective_goflags_value:-inherit} gomemlimit=${effective_gomemlimit:-inherit} require_parity=$require_parity) ==="
 
   # Build inner command for Docker.
-  local lr_split_env=""
-  if [[ "$LR_SPLIT" == "1" ]]; then
-    lr_split_env="GTS_GRAMMARGEN_LR_SPLIT=1"
-  fi
-
   local seed_block=""
   if [[ -n "$CONTAINER_SEED_DIR" ]]; then
     seed_block="
@@ -828,10 +800,6 @@ $scanner_patch_block
       ;;
   esac
 
-  local lr0_core_budget_env=""
-  if [[ -n "$effective_lr0_core_budget" ]]; then
-    lr0_core_budget_env="GOT_LALR_LR0_CORE_BUDGET=$effective_lr0_core_budget"
-  fi
   local parser_stack_env=""
   case "$grammar" in
     typescript|tsx)
@@ -872,10 +840,8 @@ cd /workspace
   GTS_GRAMMARGEN_REAL_CORPUS_ALLOW_PARTIAL=1 \
   GTS_GRAMMARGEN_REAL_CORPUS_FLOORS_PATH=/tmp/real_corpus_parity_floors.json \
   GTS_GRAMMARGEN_REAL_CORPUS_ONLY=$grammar \
-  $lr0_core_budget_env \
   $parser_stack_env \
   $generate_timeout_env \
-  $lr_split_env \
   go test ./grammargen -run '^TestMultiGrammarImportRealCorpusParity\$' -count=1 -v -timeout $TIMEOUT_PER_GRAMMAR
 INNER_EOF
 

@@ -621,7 +621,6 @@ func FishGrammar() *Grammar {
 	// tokenization via maximal-munch lexical precedence (matching
 	// grammars/patches/tree-sitter-fish-no-word-token.patch).
 	g.Version = [3]uint8{3, 7, 0}
-	g.TableBuilder = TableBuilderTreeSitter
 
 	return g
 }

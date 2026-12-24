@@ -1,7 +1,6 @@
 package grammargen
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 
@@ -45,14 +44,11 @@ func TestImportGrammarJSONKeepsPatternFlags(t *testing.T) {
 func TestTableBuilderFoldsCaseLikeGenerator(t *testing.T) {
 	// The generator's Unicode folding (lexbuild foldASCIISafe) never adds
 	// U+017F or U+212A to an ASCII class, so those two cannot witness the
-	// fold here. É (U+00C9) can: the old ASCII-only import fold left "é"
-	// unfolded, so É did not match before the flags were preserved, while
-	// the faithful builder folds it.
+	// fold here. É (U+00C9) can.
 	g, err := ImportGrammarJSON([]byte(`{"name":"pattern_flags_test","rules":{"source_file":{"type":"PATTERN","value":"[a-zé]+","flags":"i"}}}`))
 	if err != nil {
 		t.Fatalf("ImportGrammarJSON: %v", err)
 	}
-	g.TableBuilder = TableBuilderTreeSitter
 
 	lang, err := GenerateLanguage(g)
 	if err != nil {
@@ -74,40 +70,6 @@ func TestTableBuilderFoldsCaseLikeGenerator(t *testing.T) {
 			t.Fatalf("Parse(%q) has an error node: %s", input, sexp)
 		}
 		tree.Release()
-	}
-}
-
-func TestLegacyBuilderCaseInsensitiveUnchanged(t *testing.T) {
-	imported := importPatternFlagsTestGrammar(t)
-
-	blob, err := Generate(imported)
-	if err != nil {
-		t.Fatalf("Generate(imported): %v", err)
-	}
-	got, err := decodeLanguageBlob(blob)
-	if err != nil {
-		t.Fatalf("decodeLanguageBlob(imported): %v", err)
-	}
-
-	// The caller's grammar must keep its unfolded value and flags.
-	if rule := imported.Rules["source_file"]; rule == nil || rule.Value != "[a-z]+" || rule.Flags != "i" {
-		t.Fatalf("legacy build mutated imported grammar: source_file = %#v, want PatFlags(%q, %q)", rule, "[a-z]+", "i")
-	}
-
-	prefolded := NewGrammar("pattern_flags_test")
-	prefolded.Define("source_file", Pat(makeCaseInsensitivePattern("[a-z]+")))
-
-	blob, err = Generate(prefolded)
-	if err != nil {
-		t.Fatalf("Generate(prefolded): %v", err)
-	}
-	want, err := decodeLanguageBlob(blob)
-	if err != nil {
-		t.Fatalf("decodeLanguageBlob(prefolded): %v", err)
-	}
-
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("legacy build of imported grammar differs from legacy build of pre-folded grammar")
 	}
 }
 

@@ -81,7 +81,7 @@ go run ./cmd/facadegen -check  # verify; also the default
 | Path | Purpose |
 | --- | --- |
 | `grammars/` | Embedded 206-grammar registry, generated blobs (`grammar_blobs/`), standalone `grammars/<name>` packages, Go external scanners (`grammars/runtime/`), and ownership metadata |
-| `grammargen/` | Grammar IR, `grammar.json` importer, LR/LALR table builder, DFA minimizer, and blob generator |
+| `grammargen/` | Grammars as Go values, importers for `grammar.json` and `grammar.js`, and output as a `Language`, a blob, C or Go. `internal/tablebuild` builds the tables |
 | `internal/ccore/` | Pure-stdlib GLR parser core, with `bind/` for runtime hooks and `certified/` for generated blob certificates |
 | `internal/engine/` | Language-agnostic runtime implementation and white-box engine tests |
 | `internal/scanner/` | Pure-stdlib `Lexer` / `Symbol` leaf package behind the root `ExternalLexer` |

@@ -13,12 +13,12 @@ import (
 // is the only caller; see its doc comment for what the resulting analysis
 // does and does not prove.
 //
-// The short version: gotreesitter does not have tree-sitter's original
-// grammar production right-hand sides available for languages decoded from a
-// ts2go blob (Language.ProductionSignatures is a grammargen-only field), so
-// this cannot reproduce C's ts_query__analyze_patterns exactly. Instead it
-// answers a narrower, existence-only question ("can child ever occur
-// somewhere under parent") by walking the compiled automaton's shift/goto
+// The short version: the tables do not hold the right-hand sides of the
+// grammar's productions (Language.ProductionSignatures is filled only in blobs
+// that grammargen wrote up to v1.0.0-rc.4), so this cannot reproduce C's
+// ts_query__analyze_patterns exactly. Instead it answers a narrower,
+// existence-only question ("can child ever occur somewhere under parent") by
+// walking the compiled automaton's shift/goto
 // graph backward from every state that can reduce to `parent`, which is
 // sound in one direction: every signal this collects (raw automaton edges,
 // AliasSequences overrides, and hidden-symbol flattening) can only add

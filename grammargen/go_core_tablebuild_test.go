@@ -111,11 +111,7 @@ func TestGoCoreGrammarEqualsPinnedGrammarJSON(t *testing.T) {
 // TestGoCoreBlobEqualsPinnedTables is layer L6 for the pinned upstream Go
 // baseline, through the blob.
 func TestGoCoreBlobEqualsPinnedTables(t *testing.T) {
-	g := goUpstreamCoreGrammar()
-	if g.TableBuilder != TableBuilderTreeSitter {
-		t.Fatalf("goUpstreamCoreGrammar().TableBuilder = %q, want %q", g.TableBuilder, TableBuilderTreeSitter)
-	}
-	_, blob, err := GenerateLanguageAndBlob(g)
+	_, blob, err := GenerateLanguageAndBlob(goUpstreamCoreGrammar())
 	if err != nil {
 		t.Fatal(err)
 	}

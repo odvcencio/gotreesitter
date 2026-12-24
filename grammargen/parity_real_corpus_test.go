@@ -238,28 +238,6 @@ func TestMultiGrammarImportRealCorpusParity(t *testing.T) {
 				"rules=%d extras=%d externals=%d conflicts=%d inline=%d supertypes=%d",
 				len(gram.Rules), len(gram.Extras), len(gram.Externals), len(gram.Conflicts), len(gram.Inline), len(gram.Supertypes))
 
-			if getenvBool("GTS_GRAMMARGEN_LR_SPLIT") {
-				// LR splitting hurts JS/TS: the split states introduce new
-				// conflicts that break parsing (JS 23→24, TS 17→24 without).
-				switch g.name {
-				case "javascript", "typescript", "tsx":
-					// skip — LR splitting harmful
-				default:
-					gram.EnableLRSplitting = true
-				}
-			}
-			// Enable binary repeat mode for validated grammars that benefit
-			// from tree-sitter's upstream repeat lowering shape.
-			switch g.name {
-			case "graphql", "json", "regex", "toml", "scheme",
-				"csv", "git_rebase", "pem", "eds", "forth",
-				"comment", "eex", "dot", "todotxt", "ssh_config",
-				"properties", "proto", "requirements", "json5",
-				"gitattributes", "git_config", "ini",
-				"python":
-				gram.BinaryRepeatMode = true
-			}
-
 			logRealCorpusDiag("before_generate", g.name, "timeout=%s", timeout)
 			genLang, err := generateWithTimeout(gram, timeout)
 			if err != nil {

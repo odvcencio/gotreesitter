@@ -1,340 +1,11 @@
 package grammargen
 
 import (
+	"strings"
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
-
-func TestFlattenRulePreservesExplicitZeroPrecedence(t *testing.T) {
-	st := newSymbolTable()
-	lhs := st.addSymbol("start", SymbolInfo{Name: "start", Kind: SymbolNonterminal})
-
-	prodID := 0
-	prods := flattenRule2(Prec(0, Str("x")), lhs, st, &prodID)
-	if len(prods) != 1 {
-		t.Fatalf("flattenRule2 produced %d productions, want 1", len(prods))
-	}
-	if prods[0].Prec != 0 {
-		t.Fatalf("production precedence = %d, want 0", prods[0].Prec)
-	}
-	if !prods[0].HasExplicitPrec {
-		t.Fatal("production lost explicit prec(0, ...) metadata")
-	}
-}
-
-func TestFlattenRulePreservesExplicitZeroPrecedenceInsideSeq(t *testing.T) {
-	st := newSymbolTable()
-	lhs := st.addSymbol("start", SymbolInfo{Name: "start", Kind: SymbolNonterminal})
-
-	prodID := 0
-	prods := flattenRule2(Seq(Str("a"), Prec(0, Str("b"))), lhs, st, &prodID)
-	if len(prods) != 1 {
-		t.Fatalf("flattenRule2 produced %d productions, want 1", len(prods))
-	}
-	if prods[0].Prec != 0 {
-		t.Fatalf("production precedence = %d, want 0", prods[0].Prec)
-	}
-	if !prods[0].HasExplicitPrec {
-		t.Fatal("seq production lost explicit inner prec(0, ...) metadata")
-	}
-}
-
-func TestFlattenRuleOuterSequencePrecedenceBeatsInlinedChildPrecedence(t *testing.T) {
-	st := newSymbolTable()
-	lhs := st.addSymbol("binary_expression", SymbolInfo{Name: "binary_expression", Kind: SymbolNonterminal})
-	st.addSymbol("left", SymbolInfo{Name: "left", Kind: SymbolNonterminal})
-	st.addSymbol("+", SymbolInfo{Name: "+", Kind: SymbolTerminal})
-	st.addSymbol("right", SymbolInfo{Name: "right", Kind: SymbolNonterminal})
-
-	prodID := 0
-	prods := flattenRule2(PrecLeft(13, Seq(
-		Prec(1, Sym("left")),
-		Str("+"),
-		Prec(1, Sym("right")),
-	)), lhs, st, &prodID)
-	if len(prods) != 1 {
-		t.Fatalf("flattenRule2 produced %d productions, want 1", len(prods))
-	}
-	if prods[0].Prec != 13 || prods[0].Assoc != AssocLeft || !prods[0].HasExplicitPrec {
-		t.Fatalf("production precedence = %+v, want outer prec.left(13)", prods[0])
-	}
-}
-
-func TestFlattenRuleChoiceAltPrecedenceBeatsInlinedChildPrecedence(t *testing.T) {
-	st := newSymbolTable()
-	lhs := st.addSymbol("expression", SymbolInfo{Name: "expression", Kind: SymbolNonterminal})
-	st.addSymbol("left", SymbolInfo{Name: "left", Kind: SymbolNonterminal})
-	st.addSymbol("+", SymbolInfo{Name: "+", Kind: SymbolTerminal})
-	st.addSymbol("right", SymbolInfo{Name: "right", Kind: SymbolNonterminal})
-	st.addSymbol("number", SymbolInfo{Name: "number", Kind: SymbolTerminal})
-
-	prodID := 0
-	prods := flattenRule2(Choice(
-		PrecLeft(13, Seq(
-			Prec(1, Sym("left")),
-			Str("+"),
-			Prec(1, Sym("right")),
-		)),
-		Str("number"),
-	), lhs, st, &prodID)
-	if len(prods) != 2 {
-		t.Fatalf("flattenRule2 produced %d productions, want 2", len(prods))
-	}
-	for _, prod := range prods {
-		if len(prod.RHS) == 3 {
-			if prod.Prec != 13 || prod.Assoc != AssocLeft || !prod.HasExplicitPrec {
-				t.Fatalf("choice-alt production precedence = %+v, want outer prec.left(13)", prod)
-			}
-			return
-		}
-	}
-	t.Fatalf("missing binary production: %+v", prods)
-}
-
-func TestResolveActionConflictExplicitNegativeShiftBeatsImplicitZeroReduce(t *testing.T) {
-	ng := &NormalizedGrammar{
-		Symbols: []SymbolInfo{
-			{Name: "=", Kind: SymbolTerminal},
-			{Name: "primary_expression", Kind: SymbolNonterminal},
-			{Name: "assignment_expression", Kind: SymbolNonterminal},
-		},
-		Productions: []Production{
-			{LHS: 1},
-		},
-	}
-
-	actions := []lrAction{
-		{kind: lrReduce, prodIdx: 0, lhsSym: 1},
-		{kind: lrShift, state: 7, prec: -2, hasPrec: true, assoc: AssocRight, lhsSym: 2},
-	}
-
-	got, err := resolveActionConflict(0, actions, ng)
-	if err != nil {
-		t.Fatalf("resolveActionConflict: %v", err)
-	}
-	if len(got) != 1 || got[0].kind != lrShift {
-		t.Fatalf("resolved actions = %+v, want single shift", got)
-	}
-}
-
-func TestResolveActionConflictJuliaAssignmentOperatorAliasShift(t *testing.T) {
-	ng := &NormalizedGrammar{
-		Symbols: []SymbolInfo{
-			{Name: "operator", Kind: SymbolTerminal},
-			{Name: "_expression", Kind: SymbolNonterminal},
-			{Name: "assignment", Kind: SymbolNonterminal},
-		},
-		Productions: []Production{
-			{LHS: 1},
-		},
-	}
-
-	actions := []lrAction{
-		{kind: lrReduce, prodIdx: 0, lhsSym: 1},
-		{kind: lrShift, state: 7, prec: -2, hasPrec: true, assoc: AssocRight, lhsSym: 2},
-	}
-
-	got, err := resolveActionConflict(0, actions, ng)
-	if err != nil {
-		t.Fatalf("resolveActionConflict: %v", err)
-	}
-	if len(got) != 1 || got[0].kind != lrShift {
-		t.Fatalf("resolved actions = %+v, want single shift", got)
-	}
-}
-
-func TestResolveActionConflictExplicitZeroReduceStillBeatsNegativeShift(t *testing.T) {
-	ng := &NormalizedGrammar{
-		Symbols: []SymbolInfo{
-			{Name: "=", Kind: SymbolTerminal},
-			{Name: "primary_expression", Kind: SymbolNonterminal},
-			{Name: "expression_list", Kind: SymbolNonterminal},
-		},
-		Productions: []Production{
-			{LHS: 1, HasExplicitPrec: true},
-		},
-	}
-
-	actions := []lrAction{
-		{kind: lrReduce, prodIdx: 0, lhsSym: 1},
-		{kind: lrShift, state: 9, prec: -1, hasPrec: true, assoc: AssocRight, lhsSym: 2},
-	}
-
-	got, err := resolveActionConflict(0, actions, ng)
-	if err != nil {
-		t.Fatalf("resolveActionConflict: %v", err)
-	}
-	if len(got) != 1 || got[0].kind != lrReduce {
-		t.Fatalf("resolved actions = %+v, want single reduce", got)
-	}
-}
-
-func TestResolveActionConflictNegativeShiftGuardIsAssignmentOnly(t *testing.T) {
-	ng := &NormalizedGrammar{
-		Symbols: []SymbolInfo{
-			{Name: ":", Kind: SymbolTerminal},
-			{Name: "primary_expression", Kind: SymbolNonterminal},
-			{Name: "conditional_expression", Kind: SymbolNonterminal},
-		},
-		Productions: []Production{
-			{LHS: 1},
-		},
-	}
-
-	actions := []lrAction{
-		{kind: lrReduce, prodIdx: 0, lhsSym: 1},
-		{kind: lrShift, state: 11, prec: -1, hasPrec: true, assoc: AssocRight, lhsSym: 2},
-	}
-
-	got, err := resolveActionConflict(0, actions, ng)
-	if err != nil {
-		t.Fatalf("resolveActionConflict: %v", err)
-	}
-	if len(got) != 1 || got[0].kind != lrReduce {
-		t.Fatalf("resolved actions = %+v, want single reduce", got)
-	}
-}
-
-func TestResolveReduceReduceExplicitZeroBeatsImplicitZero(t *testing.T) {
-	ng := &NormalizedGrammar{
-		Symbols: []SymbolInfo{
-			{Name: ")", Kind: SymbolTerminal},
-			{Name: "primary_expression", Kind: SymbolNonterminal},
-			{Name: "type_query", Kind: SymbolNonterminal},
-		},
-		Productions: []Production{
-			{LHS: 1},
-			{LHS: 2, HasExplicitPrec: true, Assoc: AssocRight},
-		},
-	}
-
-	actions := []lrAction{
-		{kind: lrReduce, prodIdx: 0, lhsSym: 1},
-		{kind: lrReduce, prodIdx: 1, lhsSym: 2},
-	}
-
-	got, err := resolveActionConflict(0, actions, ng)
-	if err != nil {
-		t.Fatalf("resolveActionConflict: %v", err)
-	}
-	if len(got) != 1 || got[0].kind != lrReduce || got[0].prodIdx != 1 {
-		t.Fatalf("resolved actions = %+v, want explicit reduce prod 1", got)
-	}
-}
-
-func TestFlattenRuleSeqBlankChoiceDoesNotInheritExplicitZeroPrecedence(t *testing.T) {
-	st := newSymbolTable()
-	lhs := st.addSymbol("start", SymbolInfo{Name: "start", Kind: SymbolNonterminal})
-	st.addSymbol("a", SymbolInfo{Name: "a", Kind: SymbolTerminal})
-	st.addSymbol("x", SymbolInfo{Name: "x", Kind: SymbolTerminal})
-
-	prodID := 0
-	prods := flattenRule2(PrecRight(0, Seq(Str("a"), Choice(Str("x"), Blank()))), lhs, st, &prodID)
-	if len(prods) != 2 {
-		t.Fatalf("flattenRule2 produced %d productions, want 2", len(prods))
-	}
-
-	var sawConcrete, sawBlankArm bool
-	for _, p := range prods {
-		switch len(p.RHS) {
-		case 2:
-			sawConcrete = true
-			if !p.HasExplicitPrec || p.Assoc != AssocRight {
-				t.Fatalf("concrete alternative lost explicit precedence metadata: %+v", p)
-			}
-		case 1:
-			sawBlankArm = true
-			if p.HasExplicitPrec || p.Assoc != AssocNone || p.Prec != 0 {
-				t.Fatalf("blank-arm alternative inherited explicit zero precedence unexpectedly: %+v", p)
-			}
-		default:
-			t.Fatalf("unexpected production shape: %+v", p)
-		}
-	}
-	if !sawConcrete || !sawBlankArm {
-		t.Fatalf("missing expected concrete/blank-arm productions: %+v", prods)
-	}
-}
-
-func TestFlattenRuleSeqTrailingAutomaticSemicolonKeepsExplicitZeroPrecedence(t *testing.T) {
-	st := newSymbolTable()
-	lhs := st.addSymbol("statement_block", SymbolInfo{Name: "statement_block", Kind: SymbolNonterminal})
-	st.addSymbol("{", SymbolInfo{Name: "{", Kind: SymbolTerminal})
-	st.addSymbol("}", SymbolInfo{Name: "}", Kind: SymbolTerminal})
-	st.addSymbol("statement", SymbolInfo{Name: "statement", Kind: SymbolNonterminal})
-	st.addSymbol("_automatic_semicolon", SymbolInfo{Name: "_automatic_semicolon", Kind: SymbolTerminal})
-
-	prodID := 0
-	prods := flattenRule2(PrecRight(0, Seq(
-		Str("{"),
-		Sym("statement"),
-		Str("}"),
-		Choice(Sym("_automatic_semicolon"), Blank()),
-	)), lhs, st, &prodID)
-	if len(prods) != 2 {
-		t.Fatalf("flattenRule2 produced %d productions, want 2", len(prods))
-	}
-
-	var sawWithSemi, sawWithoutSemi bool
-	for _, p := range prods {
-		switch len(p.RHS) {
-		case 4:
-			sawWithSemi = true
-			if !p.HasExplicitPrec || p.Assoc != AssocRight {
-				t.Fatalf("semicolon alternative lost explicit zero precedence metadata: %+v", p)
-			}
-		case 3:
-			sawWithoutSemi = true
-			if !p.HasExplicitPrec || p.Assoc != AssocRight {
-				t.Fatalf("blank-suffix alternative lost explicit zero precedence metadata: %+v", p)
-			}
-		default:
-			t.Fatalf("unexpected production shape: %+v", p)
-		}
-	}
-	if !sawWithSemi || !sawWithoutSemi {
-		t.Fatalf("missing expected trailing-semicolon alternatives: %+v", prods)
-	}
-}
-
-func TestFlattenRuleChoiceNonterminalWrapperDoesNotInheritExplicitZeroAssoc(t *testing.T) {
-	st := newSymbolTable()
-	lhs := st.addSymbol("_string", SymbolInfo{Name: "_string", Kind: SymbolNonterminal})
-	st.addSymbol("string_literal", SymbolInfo{Name: "string_literal", Kind: SymbolTerminal})
-	st.addSymbol("concatenated_string", SymbolInfo{Name: "concatenated_string", Kind: SymbolNonterminal})
-
-	prodID := 0
-	prods := flattenRule2(PrecLeft(0, Choice(Sym("string_literal"), Sym("concatenated_string"))), lhs, st, &prodID)
-	if len(prods) != 2 {
-		t.Fatalf("flattenRule2 produced %d productions, want 2", len(prods))
-	}
-
-	var sawTerminal, sawNonterminal bool
-	for _, p := range prods {
-		if len(p.RHS) != 1 {
-			t.Fatalf("unexpected production shape: %+v", p)
-		}
-		rhsName := st.symbols[p.RHS[0]].Name
-		switch rhsName {
-		case "string_literal":
-			sawTerminal = true
-			if !p.HasExplicitPrec || p.Assoc != AssocLeft {
-				t.Fatalf("terminal wrapper lost explicit zero precedence metadata: %+v", p)
-			}
-		case "concatenated_string":
-			sawNonterminal = true
-			if p.HasExplicitPrec || p.Assoc != AssocNone {
-				t.Fatalf("nonterminal wrapper inherited explicit zero precedence unexpectedly: %+v", p)
-			}
-		default:
-			t.Fatalf("unexpected rhs %q in production %+v", rhsName, p)
-		}
-	}
-	if !sawTerminal || !sawNonterminal {
-		t.Fatalf("missing expected wrapper productions: %+v", prods)
-	}
-}
 
 func TestParseExplicitZeroOptionalBlankStillShiftsConcreteBranch(t *testing.T) {
 	g := NewGrammar("explicit_zero_optional_blank")
@@ -354,5 +25,78 @@ func TestParseExplicitZeroOptionalBlankStillShiftsConcreteBranch(t *testing.T) {
 	}
 	if tree.RootNode().HasError() {
 		t.Fatalf("parse has error: %s", tree.ParseRuntime().Summary())
+	}
+}
+
+// TestHiddenRuleKeepsItsPrecedence checks that a hidden rule with one child keeps
+// its precedence. _app and compound compete with precedence 7 and left
+// associativity; tree-sitter reduces _app before "&", so no compound appears.
+func TestHiddenRuleKeepsItsPrecedence(t *testing.T) {
+	g := NewGrammar("hidden_passthrough_precedence")
+	g.Define("source_file", Sym("_apps"))
+	g.Define("_apps", PrecLeft(0, Choice(
+		Seq(Sym("_app"), Repeat(Seq(Str(","), Sym("_app")))),
+		Seq(Sym("_app"), Repeat(Seq(Str("&"), Sym("_app")))),
+	)))
+	g.Define("_app", PrecLeft(7, Choice(
+		Sym("_atom"), Sym("compound"), Seq(Sym("_atom"), Str("("), Str(")")),
+	)))
+	g.Define("_atom", Sym("identifier"))
+	g.Define("compound", PrecLeft(7, Seq(Sym("_atom"), Repeat1(Seq(Str("&"), Sym("_atom"))))))
+	g.Define("identifier", Pat(`[A-Z]`))
+	lang := mustGenerate(t, g)
+	for src, want := range map[string]string{
+		"A":     "(source_file (identifier))",
+		"A&B":   "(source_file (identifier) (identifier))",
+		"A,B":   "(source_file (identifier) (identifier))",
+		"A&B&C": "(source_file (identifier) (identifier) (identifier))",
+	} {
+		root := mustParseClean(t, lang, src)
+		if got := root.SExpr(lang); got != want || root.ChildCount() != len(src) {
+			t.Errorf("%q: %s with %d children, want %s with %d", src, got, root.ChildCount(), want, len(src))
+		}
+	}
+}
+
+// splatGrammar has the shape of HCL's attribute splat: in `a.*.b` the
+// attribute `.b` can belong to the splat's repeat or to the term as a whole.
+func splatGrammar(wrap func(int, *Rule) *Rule) *Grammar {
+	g := NewGrammar("splat")
+	g.Define("source_file", Sym("_term"))
+	g.Define("_term", Choice(
+		Sym("identifier"),
+		Seq(Sym("_term"), Sym("get_attr")),
+		Seq(Sym("_term"), Sym("splat")),
+	))
+	g.Define("get_attr", Seq(Str("."), Sym("identifier")))
+	g.Define("splat", wrap(0, Seq(Str(".*"), Repeat(Sym("get_attr")))))
+	g.Define("identifier", Pat(`[a-z]+`))
+	return g
+}
+
+// TestRepeatAssociativity checks that the associativity of a rule that ends in
+// a repeat decides who takes the next item: right keeps it in the repeat, left
+// ends the rule first. Without associativity the conflict is an error. The
+// trees and the error are those of tree-sitter 0.27.1.
+func TestRepeatAssociativity(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		wrap func(int, *Rule) *Rule
+		want string
+	}{
+		{"right", PrecRight, "(source_file (identifier) (splat (get_attr (identifier)) (get_attr (identifier))))"},
+		{"left", PrecLeft, "(source_file (identifier) (splat) (get_attr (identifier)) (get_attr (identifier)))"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkTrees(t, func() *Grammar { return splatGrammar(tc.wrap) }, []builderTreeCase{
+				{"a", "(source_file (identifier))"},
+				{"a.*", "(source_file (identifier) (splat))"},
+				{"a.*.b.c", tc.want},
+			})
+		})
+	}
+	_, err := GenerateLanguage(splatGrammar(Prec))
+	if err == nil || !strings.Contains(err.Error(), "Unresolved conflict") {
+		t.Errorf("no associativity: error %v, want an unresolved conflict", err)
 	}
 }

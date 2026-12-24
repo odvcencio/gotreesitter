@@ -300,7 +300,6 @@ func DotGrammar() *Grammar {
 
 	g.SetWord("identifier")
 
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{0, 1, 5}
 
 	return g

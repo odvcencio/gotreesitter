@@ -3,10 +3,9 @@ package grammargen
 // HeexGrammar returns the owned HEEx grammar.
 //
 // Baseline: https://github.com/phoenixframework/tree-sitter-heex b5a7cb5f74dc695a9ff5f04919f872ebc7a895e9 (0.8.1, MIT).
-// Tables are built by internal/tablebuild (TableBuilderTreeSitter).
+// Tables are built by internal/tablebuild.
 func HeexGrammar() *Grammar {
 	g := NewGrammar("heex")
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{0, 8, 1}
 
 	g.Define("fragment",
