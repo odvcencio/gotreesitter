@@ -1,6 +1,7 @@
 package grammars
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
@@ -159,5 +160,71 @@ func TestOrgBlobPreservesAliasedExpressionWrappers(t *testing.T) {
 				t.Fatalf("alias map for %q at %d = %q, want %q", name, i, got, want[i])
 			}
 		}
+	}
+}
+
+// After a comment that is a rule of its own, the parser must reduce before it reads
+// the next token. Without that knowledge the next token is a syntax error.
+func TestLoadedFileReadsComments(t *testing.T) {
+	for name, src := range map[string]string{
+		"ini":  "; note\n[a]\nb = c\n",
+		"lua":  "-- note\nlocal x = 1\n",
+		"rust": "// note\nfn main() {}\n",
+		"wat":  "(module (; note ;) (func))\n",
+	} {
+		lang, err := gotreesitter.LoadLanguage(BlobByName(name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		AttachLanguageSupport(name, lang)
+		tree, err := gotreesitter.NewParser(lang).Parse([]byte(src))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if root := tree.RootNode(); root.HasError() {
+			t.Errorf("%s: %s", name, root.SExpr(lang))
+		}
+		tree.Release()
+	}
+}
+
+// TestLoadedFileReusesTheTree: a program that loads a grammar file with
+// gotreesitter.LoadLanguage gets the certified tables, so an edit reuses the
+// old tree. A grammar with an external scanner needs LoadLanguage of this
+// package, which attaches it.
+func TestLoadedFileReusesTheTree(t *testing.T) {
+	compared := 0
+	for _, entry := range AllLanguages() {
+		lang, err := gotreesitter.LoadLanguage(BlobByName(entry.Name))
+		if err != nil {
+			t.Fatalf("%s: %v", entry.Name, err)
+		}
+		if lang.ExternalTokenCount > 0 {
+			continue
+		}
+		compared++
+		src := []byte(ParseSmokeSample(entry.Name))
+		parser := gotreesitter.NewParser(lang)
+		tree, err := parser.Parse(src)
+		if err != nil {
+			t.Fatalf("%s: %v", entry.Name, err)
+		}
+		end, at := uint32(len(src)), tree.RootNode().EndPoint()
+		tree.Edit(gotreesitter.InputEdit{
+			StartByte: end, OldEndByte: end, NewEndByte: end + 1,
+			StartPoint: at, OldEndPoint: at, NewEndPoint: gotreesitter.Point{Row: at.Row + 1},
+		})
+		edited, profile, err := parser.ParseIncrementalProfiled(append(slices.Clone(src), '\n'), tree)
+		if err != nil {
+			t.Fatalf("%s: %v", entry.Name, err)
+		}
+		if profile.ReuseUnsupported {
+			t.Errorf("%s: an edit parses the whole text: %s", entry.Name, profile.ReuseUnsupportedReason)
+		}
+		edited.Release()
+		tree.Release()
+	}
+	if compared == 0 {
+		t.Fatal("no grammar without an external scanner")
 	}
 }

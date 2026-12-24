@@ -38,7 +38,7 @@ The relevant functions are all public:
 | `grammargen.GenerateLanguageAndBlob(g *Grammar) (*gotreesitter.Language, []byte, error)` | `grammargen/encode.go` | Same, plus a serialized Grammar Format v1 blob in one pass (`GTSVER1\0` header, optional `GTSLEX\x01\x00` end-state extension, optional `GTSBLOB\0` envelope + sorted `LargeStateGotos` trailer, gzipped gob payload; see [grammar-format-v1.md](grammar-format-v1.md)). Load with `gotreesitter.LoadLanguage`. `...WithContext` variants exist for cancellation. |
 | `grammargen.EmitGrammarGo(g *Grammar, pkgName, funcName string) ([]byte, error)` | `grammargen/emit_grammar_go.go` | Emit Go DSL source that reconstructs the grammar (useful for vendoring the grammar as reviewable Go code instead of JSON). |
 | `gotreesitter.LoadLanguage(data []byte) (*Language, error)` | `load_language.go` | Deserialize a blob at runtime. The only function needed to load a pre-compiled grammar — no grammargen import, no registry. |
-| `grammars.LoadLanguage(name string, data []byte)` | `grammars/runtime/embedded_loader.go` | Decodes with the same repairs as the built-in loaders, then attaches the external scanner registered for `name`. |
+| `grammars.LoadLanguage(name string, data []byte)` | `grammars/runtime/embedded_loader.go` | Decodes like `gotreesitter.LoadLanguage`, then attaches the external scanner registered for `name`. |
 | `grammars.Register` / `grammars.RegisterExtension` | `grammars/registry.go` | Put your language into the shared registry: file-extension detection, markdown fence aliases, highlight queries. |
 | `taproot.Parse` / `taproot.ParseFromBlob` | `taproot/taproot.go` | One-call front-end: language generation + caching + parse + syntax-error formatting. |
 
@@ -498,9 +498,6 @@ specification and [versioning.md](versioning.md) for `v1.x` compatibility rules.
   raw bytes passed to `LoadLanguage`). `Language.CompatibleWithRuntime()` checks
   only the grammar ABI version (`LanguageVersion`, 13–15, where 0 is treated as
   compatible), and `Language.BlobInfo()` reports header metadata.
-- Decode paths differ: `gotreesitter.LoadLanguage` decodes and validates the
-  blob standalone (running `InferGeneratedRepeatAuxMetadata`).
-  `grammars.LoadLanguage(name, data)` and the built-in embedded loaders
-  (`grammars.<Lang>Language()`, `grammars/<name>.Language()`) decode through
-  `decodeLanguageBlobData`, which also runs `repairNoLookaheadLexModes` and
-  built-in decode repairs, and then attach the registered external scanner.
+- All loaders give the same tables. `grammars.LoadLanguage(name, data)` and the
+  built-in embedded loaders (`grammars.<Lang>Language()`,
+  `grammars/<name>.Language()`) also attach the registered external scanner.

@@ -49,12 +49,14 @@ func LoadLanguage(data []byte) (*Language, error) {
 	lang.grammarBlobSHA256Valid = true
 	lang.blobInfo = blobInfo
 	InferGeneratedRepeatAuxMetadata(lang)
+	markExtraEndStates(lang)
 
 	return lang, nil
 }
 
 // DecodeLanguageBlobContent decodes a grammar blob's table content without
-// running load-time validation, per-blob SHA-256 stamping, or repeat-aux inference.
+// running load-time validation, per-blob SHA-256 stamping, or the additions that
+// LoadLanguage makes to older files.
 // It is used by grammargen and repack tooling to assert table-for-table equality
 // across blob encodings.
 func DecodeLanguageBlobContent(data []byte) (*Language, error) {
