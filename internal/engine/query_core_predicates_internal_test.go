@@ -44,7 +44,7 @@ func TestCoreNodePredicatesMatchPublic(t *testing.T) {
 			for i, start := range starts {
 				cur := query.NewCursor()
 				cur.Exec(cq, o.rd, *start.core())
-				nodes := captureNodes{o: o, cur: cur, start: start}
+				nodes := newCaptureNodes(o, cur, start)
 				for {
 					m, ok := cur.NextMatch()
 					if !ok {

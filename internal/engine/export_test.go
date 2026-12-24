@@ -508,6 +508,16 @@ func CcoreTestViewTable(t *Tree) (nodes int) {
 	return nodes
 }
 
+// CcoreTestNodePlaces returns how many places for nodes below the root were given out. Some of
+// them can be unused, and then there are fewer nodes.
+func CcoreTestNodePlaces(t *Tree) (places int) {
+	s := t.owner.nodes.Load()
+	for _, block := range s.nodes.local[1 : s.nodes.last+1] {
+		places += len(block)
+	}
+	return places - len(s.nodes.spare)
+}
+
 // CcoreTestNodeBlocks returns the first node of each block of memory.
 func CcoreTestNodeBlocks(t *Tree) (first []*Node) {
 	s := t.owner.nodes.Load()

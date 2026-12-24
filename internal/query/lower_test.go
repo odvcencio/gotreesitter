@@ -55,7 +55,7 @@ func (tc *synthCursor) Start(v *NodeView) {
 	}
 }
 
-func (tc *synthCursor) Down(v *NodeView) TreeStep {
+func (tc *synthCursor) Down(v *NodeView, _ bool) TreeStep {
 	top := tc.node()
 	if len(top.children) == 0 {
 		return TreeStepNone
@@ -68,7 +68,7 @@ func (tc *synthCursor) Down(v *NodeView) TreeStep {
 	return TreeStepVisible
 }
 
-func (tc *synthCursor) Next(v *NodeView) TreeStep {
+func (tc *synthCursor) Next(v *NodeView, _ bool) TreeStep {
 	if tc.AtStart() {
 		return TreeStepNone
 	}

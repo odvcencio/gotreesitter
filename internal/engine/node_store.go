@@ -11,7 +11,10 @@ import (
 // it, and is from then on the one for its place in the tree. The store finds it by
 // ccore.Node.Index.
 //
-// treeOwner.mu guards making Nodes and bringing them up to date. Finding one takes no lock.
+// treeOwner.mu guards making Nodes and bringing them up to date. Finding one takes no lock, and
+// neither does making one from places that a nodeMaker took under the lock. So a new Node
+// becomes the one for its Index only by a CompareAndSwap from 0: see publish.
+//
 // The Nodes are in blocks and name each other by number, so a caller that holds a Node of a
 // released tree keeps one block and no more.
 type nodeStore struct {
@@ -94,6 +97,14 @@ func (l *blockList[T]) take(n, limit int) (values []T, place uint32) {
 	return values, place
 }
 
+// giveBack takes back the values from a place on, which take gave out and nobody used. It
+// leaves them if something behind them was given out since.
+func (l *blockList[T]) giveBack(place uint32, n int) {
+	if place+uint32(n) == l.next {
+		l.spare, l.next = l.runLocked(place), place
+	}
+}
+
 // place returns where the Node with an Index is, or 0.
 func (s *nodeStore) place(index uint32) uint32 {
 	number := index / uint32(len(nodePage{}))
@@ -160,6 +171,16 @@ func (o *treeOwner) unlockNodes(s *nodeStore) {
 	ccoreCount(&ccoreViewsMade, made)
 }
 
+// publish makes the Node at a place the one for its slot. It returns the Node that the slot
+// has then, and its place: another goroutine can have been faster.
+func (s *nodeStore) publish(slot *atomic.Uint32, n *Node, place uint32) (*Node, uint32) {
+	if slot.CompareAndSwap(0, place) {
+		return n, place
+	}
+	place = slot.Load()
+	return s.nodes.at(place), place
+}
+
 // newLocked returns a new Node and its place. The caller fills in val and up, and then
 // publishes the Node.
 func (o *treeOwner) newLocked(s *nodeStore) (*Node, uint32) {
@@ -179,8 +200,7 @@ func (o *treeOwner) placeLocked(s *nodeStore, c *ccore.Node, up uint32) (*Node, 
 	}
 	n, place := o.newLocked(s)
 	n.val, n.up = *c, up
-	slot.Store(place)
-	return n, place
+	return s.publish(slot, n, place)
 }
 
 // nodeOf returns the Node for c, which a reader gave as a child of the node with the Index up.
@@ -216,8 +236,95 @@ func (o *treeOwner) hereLocked(s *nodeStore, walk *ccore.Walk) (*Node, uint32) {
 	}
 	n, place := o.newLocked(s)
 	n.up = walk.Read(walk.Level(), &n.val)
-	slot.Store(place)
-	return n, place
+	return s.publish(slot, n, place)
+}
+
+// nodeMaker makes Nodes for one query run. It takes the lock of the tree only for a new page
+// and for places, of which it gets more each time. So a query that returns thousands of nodes
+// takes the lock a few times, and one that stops early leaves no more places unused than it
+// used.
+type nodeMaker struct {
+	o      *treeOwner
+	s      *nodeStore
+	page   *nodePage // the page with number, or nil before the first Node
+	number uint32
+	first  uint32 // the place of nodes[0]
+	nodes  []Node // the places that it took last
+	used   int    // how many of them are Nodes by now
+	taken  int    // how many places it took in all
+}
+
+// slot returns the slot of an Index, which is not 0.
+func (m *nodeMaker) slot(index uint32) *atomic.Uint32 {
+	number, i := index/uint32(len(nodePage{})), index%uint32(len(nodePage{}))
+	if m.page == nil || m.number != number {
+		m.turn(index)
+	}
+	return &m.page[i]
+}
+
+// turn goes to the page of an Index.
+func (m *nodeMaker) turn(index uint32) {
+	m.number = index / uint32(len(nodePage{}))
+	if m.s != nil {
+		if m.page = m.s.pages[m.number].Load(); m.page != nil {
+			return
+		}
+	}
+	m.s = m.o.lockNodes()
+	m.s.slotLocked(index)
+	m.page = m.s.pages[m.number].Load()
+	m.o.unlockNodes(m.s)
+}
+
+// spare returns a Node that nobody has yet. The caller fills in val and up, and then calls
+// publish. The caller must have called slot before.
+func (m *nodeMaker) spare() *Node {
+	if m.used == len(m.nodes) {
+		m.take()
+	}
+	return &m.nodes[m.used]
+}
+
+// take gets as many places as it got before in all, but not more than the last block has left:
+// blockList.take would leave those out for a new block.
+func (m *nodeMaker) take() {
+	m.o.lockNodes()
+	n := max(1, min(m.taken, maxNodeBlock))
+	if left := len(m.s.nodes.spare); left != 0 {
+		n = min(n, left)
+	}
+	m.nodes, m.first = m.s.nodes.take(n, maxNodeBlock)
+	m.o.unlockNodes(m.s)
+	m.used, m.taken = 0, m.taken+n
+	for i := range m.nodes {
+		m.nodes[i].owner, m.nodes[i].edits = m.o, m.o.nodeEdits
+	}
+}
+
+// publish returns the Node for a slot, which is n unless another goroutine was faster.
+func (m *nodeMaker) publish(slot *atomic.Uint32, n *Node) *Node {
+	if !slot.CompareAndSwap(0, m.first+uint32(m.used)) {
+		return m.s.nodes.at(slot.Load())
+	}
+	m.used++
+	ccoreCount(&ccoreViewsMade, 1)
+	return n
+}
+
+// finish gives back the places that are left. It is for the end of a run; one that stops
+// earlier keeps them.
+func (m *nodeMaker) finish() {
+	left := len(m.nodes) - m.used
+	if left == 0 {
+		return
+	}
+	m.o.mu.Lock()
+	if m.s == m.o.nodesLocal {
+		m.s.nodes.giveBack(m.first+uint32(m.used), left)
+	}
+	m.o.mu.Unlock()
+	m.nodes = m.nodes[:m.used]
 }
 
 // next returns the sibling after n. It comes right after n and all that is below n.
