@@ -22,6 +22,53 @@ type ConflictError struct {
 	PossibleResolutions     []Resolution
 }
 
+// UndeclaredConflictsError holds the conflicts that a grammar neither resolves
+// nor declares, one for each set of rules, in the order in which the builder
+// meets them. The generator stops at the first one, so its user has to build
+// once for each. A conflict adds no state and removes none, so the other
+// conflicts are the same whether or not the grammar declares this one.
+type UndeclaredConflictsError struct {
+	Conflicts []*ConflictError
+}
+
+// Rules returns the rules of each conflict, as the grammar would declare them.
+func (e *UndeclaredConflictsError) Rules() [][]string {
+	rules := make([][]string, len(e.Conflicts))
+	for i, c := range e.Conflicts {
+		rules[i] = c.PossibleResolutions[len(c.PossibleResolutions)-1].Symbols
+	}
+	return rules
+}
+
+// Unwrap gives errors.As each conflict.
+func (e *UndeclaredConflictsError) Unwrap() []error {
+	errs := make([]error, len(e.Conflicts))
+	for i, c := range e.Conflicts {
+		errs[i] = c
+	}
+	return errs
+}
+
+// Error is the generator's message for the first conflict, and then the rules
+// of the others.
+func (e *UndeclaredConflictsError) Error() string {
+	first := e.Conflicts[0].Error()
+	if len(e.Conflicts) == 1 {
+		return first
+	}
+	var f strings.Builder
+	f.WriteString(strings.TrimRight(first, "\n"))
+	if n := len(e.Conflicts) - 1; n == 1 {
+		f.WriteString("\n\n1 more conflict is neither resolved nor declared, between these rules:\n\n")
+	} else {
+		fmt.Fprintf(&f, "\n\n%d more conflicts are neither resolved nor declared, between these rules:\n\n", n)
+	}
+	for _, rules := range e.Rules()[1:] {
+		fmt.Fprintf(&f, "  `%s`\n", strings.Join(rules, "`, `"))
+	}
+	return f.String()
+}
+
 // Interpretation is build_parse_table.rs: struct Interpretation. Precedence
 // and Associativity are empty for None.
 type Interpretation struct {
@@ -228,7 +275,9 @@ func (a shiftPrecedence) cmp(b shiftPrecedence) int {
 }
 
 // handleConflict is build_parse_table.rs: fn ParseTableBuilder::handle_conflict.
-func (b *parseTableBuilder) handleConflict(itemSet *ParseItemSet, stateID uint32, precedingSymbols []Symbol, precedingAuxiliarySymbols []auxiliarySymbolInfo, conflictingLookahead Symbol, reductionInfo *reductionInfo) error {
+// It returns the conflict if the grammar neither resolves nor declares it and no
+// earlier conflict had the same rules.
+func (b *parseTableBuilder) handleConflict(itemSet *ParseItemSet, stateID uint32, precedingSymbols []Symbol, precedingAuxiliarySymbols []auxiliarySymbolInfo, conflictingLookahead Symbol, reductionInfo *reductionInfo) *ConflictError {
 	sg := b.sg
 	if reductionInfo == nil {
 		panicLikeGenerator("no reduction info for a conflicting lookahead (reduction_infos.get(&symbol).unwrap())")
@@ -372,6 +421,9 @@ func (b *parseTableBuilder) handleConflict(itemSet *ParseItemSet, stateID uint32
 			delete(b.actualConflicts, conflictKey(actualConflict))
 			return nil
 		}
+	}
+	if _, reported := b.actualConflicts[conflictKey(actualConflict)]; reported {
+		return nil
 	}
 
 	conflictError := &ConflictError{}

@@ -66,6 +66,7 @@ versioning.
 - More queries written for Neovim compile. New are `#not-lua-match?`, `#contains?` and `#not-contains?`, which look for a plain text, and `(#set! @capture key value)`. Such a `#set!` belongs to one capture, so `SetValues` and highlight priorities ignore it. Of nvim-treesitter's 189 highlight queries for languages of this module, 176 compile instead of 163.
 - A Markdown code fence can name its language by a file extension, such as `kt`, `cs`, `jsx`, `hs` or `tf`. Such code used to stay plain.
 - **Tags find calls in 25 more languages**, among them Bash, Dart, Kotlin, Lua, OCaml, PHP, PowerShell, Ruby, Scala, SQL and Swift. They had definitions only. They also find more definitions: Kotlin classes without a body, `class A::B`, operators and setters in Ruby, `init` in Swift, `const` and `factory` constructors in Dart, functions and records in Teal. Elixir's `def`, `defp` and `defmodule` no longer count as calls.
+- `grammargen` with the tree-sitter table builder names every conflict that a grammar neither resolves nor declares in one error. The generator of tree-sitter stops at the first, so a grammar with 20 of them took 20 builds.
 
 ### Fixed
 
