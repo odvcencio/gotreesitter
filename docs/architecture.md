@@ -62,8 +62,8 @@ In a file without a syntax error, the parser usually starts next to the change a
 stops as soon as the rest of the old tree fits again (a local reparse,
 `internal/ccore/local.go`). C goes through the whole file instead, and so does this
 parser when a local reparse is not possible: when there is a syntax error before or
-after the edit, when the grammar was ambiguous at the change, or when the change
-reaches far, such as an opened comment.
+after the edit, when the grammar was ambiguous at the change, when it is ambiguous
+over long parts of the file, or when the change reaches far, such as an opened comment.
 `Tree.Edit` still goes along the child lists on the path to the change, so
 incremental parsing is not an absolute `O(edit)` guarantee.
 

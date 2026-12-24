@@ -39,6 +39,14 @@ const (
 	lastPlace = ^place(0)
 
 	choiceDepth = 64 // the levels that noteChoice goes down
+
+	// The notes of a parse may take minNoteWork steps, and noteWork more for each byte of the
+	// text. A step takes about 4 ns. Without a limit, the notes can take most of the time in a
+	// text that has several meanings over a long way, because the parser goes back over it again
+	// and again. One of 2,210 files from public projects needs more than this, and none of
+	// 26,520 random edits in them does.
+	noteWork    = 16
+	minNoteWork = 1 << 12
 )
 
 func placeAt(b uint32) place { return 2 * place(b) }
@@ -152,8 +160,9 @@ func hasSpan(spans []placeSpan, from, to place) bool {
 
 // noteTaker takes the notes of a parse while it runs.
 type noteTaker struct {
-	on  bool  // this parse takes notes
-	now notes // the notes so far
+	on   bool  // this parse takes notes
+	now  notes // the notes so far
+	left int64 // the steps that it may still take for them (noteCost)
 
 	several bool   // there are several versions
 	broken  bool   // all of them have an error, and none has gone on in two ways since
@@ -182,6 +191,15 @@ func (p *Parser) startNotes(at uint32) {
 	}
 }
 
+// noteCost takes n of the steps that the parse may use for its notes. If there are none left,
+// it goes on without notes. No local reparse starts from its tree then, nor from a tree that
+// takes nodes from that one.
+func (p *Parser) noteCost(n int) {
+	if p.notes.left -= int64(n); p.notes.left < 0 {
+		p.notes.on = false
+	}
+}
+
 // note adds the places from from up to, but without, to.
 func (p *Parser) note(kind int, from, to place) {
 	p.notes.now[kind] = p.addSpan(p.notes.now[kind], from, to)
@@ -199,6 +217,8 @@ func (p *Parser) addSpan(spans []placeSpan, from, to place) []placeSpan {
 			j = i
 		}
 	}
+	// To go back over 16 spans takes about as long as one step elsewhere.
+	p.noteCost(1 + (len(spans)-i)/16)
 	if i == j { // no other span meets it
 		spans = push(&p.led, spans, placeSpan{})
 		copy(spans[i+1:], spans[i:])
@@ -466,6 +486,7 @@ func (p *Parser) inCommon(kids, others []Handle, end bool) (n uint32) {
 			}
 			n += p.totalSize(a).bytes
 		}
+		p.noteCost(1 + i)
 		if i == last || p.childCount(a) == 0 || p.childCount(b) == 0 {
 			break
 		}
