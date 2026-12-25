@@ -118,6 +118,9 @@ func (commentExternalScanner) Create() any                           { return ni
 func (commentExternalScanner) Destroy(payload any)                   {}
 func (commentExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (commentExternalScanner) Deserialize(payload any, buf []byte)   {}
+
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (commentExternalScanner) PreservesStateOnScanFailure() bool { return true }
 func (commentExternalScanner) SupportsIncrementalReuse() bool        { return true }
 func (commentExternalScanner) ExternalScannerIsStateless() bool      { return true }
 

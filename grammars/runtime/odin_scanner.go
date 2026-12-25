@@ -120,6 +120,9 @@ func (odinExternalScanner) Create() any                           { return nil }
 func (odinExternalScanner) Destroy(payload any)                   {}
 func (odinExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (odinExternalScanner) Deserialize(payload any, buf []byte)   {}
+
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (odinExternalScanner) PreservesStateOnScanFailure() bool { return true }
 func (odinExternalScanner) SupportsIncrementalReuse() bool        { return true }
 func (odinExternalScanner) ExternalScannerIsStateless() bool      { return true }
 

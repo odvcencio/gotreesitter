@@ -121,6 +121,9 @@ func (typeScriptExternalScanner) Create() any                           { return
 func (typeScriptExternalScanner) Destroy(payload any)                   {}
 func (typeScriptExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (typeScriptExternalScanner) Deserialize(payload any, buf []byte)   {}
+
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (typeScriptExternalScanner) PreservesStateOnScanFailure() bool { return true }
 func (typeScriptExternalScanner) SupportsIncrementalReuse() bool        { return true }
 
 // symbolTable returns the per-Language-bound result-symbol table, falling

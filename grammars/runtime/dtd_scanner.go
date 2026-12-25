@@ -109,6 +109,9 @@ func (dtdExternalScanner) Create() any                           { return nil }
 func (dtdExternalScanner) Destroy(payload any)                   {}
 func (dtdExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (dtdExternalScanner) Deserialize(payload any, buf []byte)   {}
+
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (dtdExternalScanner) PreservesStateOnScanFailure() bool { return true }
 func (dtdExternalScanner) SupportsIncrementalReuse() bool        { return true }
 func (dtdExternalScanner) ExternalScannerIsStateless() bool      { return true }
 

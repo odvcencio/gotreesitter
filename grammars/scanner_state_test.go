@@ -97,7 +97,7 @@ func TestFailedScansPreserveTheStateWhereDeclared(t *testing.T) {
 			t.Errorf("%s: no scan failed, so the test shows nothing", entry.Name)
 		}
 	}
-	if declared < 41 {
-		t.Errorf("%d scanners declare that they preserve their state, want at least 41", declared)
+	if declared < 58 {
+		t.Errorf("%d scanners declare that they preserve their state, want at least 58", declared)
 	}
 }

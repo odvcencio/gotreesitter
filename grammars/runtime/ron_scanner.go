@@ -104,6 +104,9 @@ func (ronExternalScanner) Create() any                           { return nil }
 func (ronExternalScanner) Destroy(payload any)                   {}
 func (ronExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (ronExternalScanner) Deserialize(payload any, buf []byte)   {}
+
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (ronExternalScanner) PreservesStateOnScanFailure() bool { return true }
 func (ronExternalScanner) SupportsIncrementalReuse() bool        { return true }
 func (ronExternalScanner) ExternalScannerIsStateless() bool      { return true }
 

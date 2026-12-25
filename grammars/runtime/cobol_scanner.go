@@ -130,6 +130,9 @@ func (cobolExternalScanner) Destroy(payload any)                   {}
 func (cobolExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (cobolExternalScanner) Deserialize(payload any, buf []byte)   {}
 
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (cobolExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 // Scan uses immutable token bindings and the lexer, with no mutable payload.
 func (cobolExternalScanner) ExternalScannerIsStateless() bool { return true }
 
