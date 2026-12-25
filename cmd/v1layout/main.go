@@ -27,7 +27,8 @@ const rootBudget = 12
 // retired because the subsystem they tested was removed or moved out of this
 // repository. Keys are "<file>:<TestFunc>" and values record the reason / PR.
 var retiredRootTests = map[string]string{
-	"parser_test.go:TestFactWalkLinearArenaPeakCap": "syntax-fact extraction moved to m31labs.dev/canopy/pkg/facts (#2109)",
+	"parser_test.go:TestFactWalkLinearArenaPeakCap":               "syntax-fact extraction moved to m31labs.dev/canopy/pkg/facts (#2109)",
+	"parser_test.go:TestLanguageExportedMapFieldAndBlobRoundTrip": "it is TestLanguageBlobRoundTrip since Language has no exported map field",
 }
 
 // adapterFiles is the named exception to "root files may only shrink" (owner

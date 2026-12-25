@@ -2,14 +2,12 @@ package grammargen
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // Generate compiles a Grammar definition into a binary blob that
-// gotreesitter can load via DecodeLanguageBlob / loadEmbeddedLanguage.
+// gotreesitter.LoadLanguage reads.
 //
 // internal/tablebuild builds the tables the way the tree-sitter generator
 // (release v0.27.1) does. Like that generator, it refuses a grammar with a
@@ -65,44 +63,4 @@ func GenerateLanguageAndBlobWithContext(ctx context.Context, g *Grammar) (*gotre
 		return nil, nil, err
 	}
 	return report.Language, report.Blob, nil
-}
-
-// encodeLanguageBlob keeps grammargen's internal call sites stable while the
-// root package owns the single blob-format encoder shared with ts2go.
-func encodeLanguageBlob(lang *gotreesitter.Language) ([]byte, error) {
-	return gotreesitter.EncodeLanguageBlob(lang)
-}
-
-// decodeLanguageBlob deserializes a legacy gob+gzip Language blob, a
-// version-enveloped blob containing the LargeStateGotos trailer, or a
-// version-header-wrapped blob (all written by encodeLanguageBlob). Envelope
-// and header detection are cheap no-ops for a legacy blob that has neither.
-//
-// This intentionally does not delegate to gotreesitter.LoadLanguage: this
-// package's reproducibility test (TestGrammargenOwnedBlobsAreReproducible)
-// compares two independently decoded *gotreesitter.Language values
-// field-for-field to prove a regenerated blob's *content* matches a
-// checked-in one. LoadLanguage stamps
-// each decode with per-blob identity (GrammarBlobSHA256, BlobInfo) that
-// legitimately differs between two separately encoded blobs of identical
-// content -- gob's process-global type-ID counter alone can change a
-// re-encoded blob's byte length -- which would make that comparison fail on
-// identity metadata having nothing to do with grammar content. Keeping this
-// decoder scoped to exactly what it decoded before (content, not identity)
-// keeps that comparison meaningful. It still uses the same envelope and
-// version-header unwrap functions LoadLanguage uses, so the wire format
-// itself cannot drift between the two decoders.
-func decodeLanguageBlob(data []byte) (*gotreesitter.Language, error) {
-	engLang, err := engine.DecodeLanguageBlobContent(data)
-	if err != nil {
-		return nil, err
-	}
-	if engLang == nil {
-		return nil, fmt.Errorf("decode language blob: nil language")
-	}
-	ptr := engLang.HostPtr()
-	if ptr == nil {
-		return nil, fmt.Errorf("decode language blob: host language unavailable")
-	}
-	return (*gotreesitter.Language)(ptr), nil
 }

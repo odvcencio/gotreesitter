@@ -445,7 +445,7 @@ func TestInjectionErrorPathReleasesTrees(t *testing.T) {
 		if result != nil {
 			t.Fatalf("result = %+v, want nil on error", result)
 		}
-		if !strings.Contains(err.Error(), "arithmetic") || !strings.Contains(err.Error(), "no DFA") {
+		if !strings.Contains(err.Error(), "arithmetic") || !strings.Contains(err.Error(), "no lexer tables") {
 			t.Fatalf("error %q does not identify language and cause", err)
 		}
 		if ip.prevResult != nil {

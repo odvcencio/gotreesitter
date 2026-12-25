@@ -15,6 +15,7 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/ccore"
 	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	"github.com/odvcencio/gotreesitter/internal/query"
 	"github.com/odvcencio/gotreesitter/internal/querylangtest"
 )
@@ -32,13 +33,13 @@ var (
 )
 
 func buildTablesFromGoLang(lang *gotreesitter.Language) *ccore.Tables {
-	denseLimit := len(lang.ParseTable)
-	smallBase := int(lang.LargeStateCount)
+	denseLimit := len(langtables.Fields(lang).ParseTable)
+	smallBase := int(langtables.Fields(lang).LargeStateCount)
 	if smallBase == 0 {
 		smallBase = denseLimit
 	}
-	actions := make([]ccore.ActionEntry, len(lang.ParseActions))
-	for i, e := range lang.ParseActions {
+	actions := make([]ccore.ActionEntry, len(langtables.Fields(lang).ParseActions))
+	for i, e := range langtables.Fields(lang).ParseActions {
 		row := make([]ccore.Action, len(e.Actions))
 		for j, a := range e.Actions {
 			row[j] = ccore.Action{
@@ -55,21 +56,21 @@ func buildTablesFromGoLang(lang *gotreesitter.Language) *ccore.Tables {
 		actions[i] = ccore.ActionEntry{Reusable: e.Reusable, Actions: row}
 	}
 	var large map[uint64]uint32
-	if len(lang.LargeStateGotos) > 0 {
-		large = make(map[uint64]uint32, len(lang.LargeStateGotos))
-		for k, v := range lang.LargeStateGotos {
+	if len(langtables.Fields(lang).LargeStateGotos) > 0 {
+		large = make(map[uint64]uint32, len(langtables.Fields(lang).LargeStateGotos))
+		for k, v := range langtables.Fields(lang).LargeStateGotos {
 			large[k] = uint32(v)
 		}
 	}
 	return &ccore.Tables{
 		TokenCount:      lang.TokenCount,
 		StateCount:      lang.StateCount,
-		InitialState:    uint32(lang.InitialState),
+		InitialState:    uint32(langtables.Fields(lang).InitialState),
 		DenseLimit:      denseLimit,
 		SmallBase:       smallBase,
-		Dense:           lang.ParseTable,
-		SmallMap:        lang.SmallParseTableMap,
-		Small:           lang.SmallParseTable,
+		Dense:           langtables.Fields(lang).ParseTable,
+		SmallMap:        langtables.Fields(lang).SmallParseTableMap,
+		Small:           langtables.Fields(lang).SmallParseTable,
 		LargeStateGotos: large,
 		Actions:         actions,
 	}

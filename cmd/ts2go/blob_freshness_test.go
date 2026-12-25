@@ -34,6 +34,8 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 const (
@@ -127,13 +129,14 @@ func (d *freshnessDiff) sample(format string, args ...any) {
 
 // compareDecodedTables lists the differences between every exported table of
 // two decoded languages, sorted by field and kind.
-func compareDecodedTables(shipped, fresh *gotreesitter.Language) []freshnessDiff {
+func compareDecodedTables(shipped, fresh *engine.LanguageFields) []freshnessDiff {
 	var diffs []freshnessDiff
 	va, vb := reflect.ValueOf(shipped).Elem(), reflect.ValueOf(fresh).Elem()
 	t := va.Type()
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if !f.IsExported() || f.Name == "ExternalScanner" {
+		// diffLexStates compares LexerEndStates.
+		if f.Name == "ExternalScanner" || f.Name == "LexerEndStates" {
 			continue
 		}
 		switch f.Name {
@@ -210,7 +213,7 @@ func mapDifferenceCount(a, b reflect.Value) int {
 // diffLexStates compares lexer states field by field. Transitions that match
 // the same characters to the same targets in another order or split count as
 // equal.
-func diffLexStates(field string, a, b []gotreesitter.LexState, la, lb *gotreesitter.Language, main bool) []freshnessDiff {
+func diffLexStates(field string, a, b []engine.LexState, la, lb *engine.LanguageFields, main bool) []freshnessDiff {
 	byKind := map[string]*freshnessDiff{}
 	add := func(kind, class string, state int, format string, args ...any) {
 		d := byKind[kind]
@@ -267,9 +270,9 @@ func diffLexStates(field string, a, b []gotreesitter.LexState, la, lb *gotreesit
 
 // transitionsEquivalent reports whether two transition lists send every
 // character to the same target with the same skip flag (first match wins).
-func transitionsEquivalent(a, b []gotreesitter.LexTransition) bool {
+func transitionsEquivalent(a, b []engine.LexTransition) bool {
 	points := map[rune]bool{0: true}
-	for _, list := range [][]gotreesitter.LexTransition{a, b} {
+	for _, list := range [][]engine.LexTransition{a, b} {
 		for _, t := range list {
 			points[t.Lo] = true
 			points[t.Hi+1] = true
@@ -280,7 +283,7 @@ func transitionsEquivalent(a, b []gotreesitter.LexTransition) bool {
 		keys = append(keys, k)
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-	look := func(list []gotreesitter.LexTransition, r rune) (int, bool, bool) {
+	look := func(list []engine.LexTransition, r rune) (int, bool, bool) {
 		for _, t := range list {
 			if r >= t.Lo && r <= t.Hi {
 				return t.NextState, t.Skip, true
@@ -300,17 +303,17 @@ func transitionsEquivalent(a, b []gotreesitter.LexTransition) bool {
 
 // diffSymbolMetadata puts name differences in SYMNAME and flag differences in
 // STRUCT.
-func diffSymbolMetadata(a, b []gotreesitter.SymbolMetadata) []freshnessDiff {
+func diffSymbolMetadata(a, b []engine.SymbolMetadata) []freshnessDiff {
 	names := freshnessDiff{Field: "SymbolMetadata", Kind: "name", Class: "SYMNAME", Shipped: len(a), Fresh: len(b)}
 	flags := freshnessDiff{Field: "SymbolMetadata", Kind: "flags", Class: "STRUCT", Shipped: len(a), Fresh: len(b)}
 	n := min(len(a), len(b))
 	for i := 0; i < n; i++ {
 		x, y := a[i], b[i]
-		if x.Name != y.Name {
+		if x.SymbolName != y.SymbolName {
 			names.Count++
-			names.sample("%d: %q -> %q", i, x.Name, y.Name)
+			names.sample("%d: %q -> %q", i, x.SymbolName, y.SymbolName)
 		}
-		x.Name, y.Name = "", ""
+		x.SymbolName, y.SymbolName = "", ""
 		if x != y {
 			flags.Count++
 			flags.sample("%d: %+v -> %+v", i, x, y)
@@ -355,7 +358,7 @@ func compareBlobs(name string, shippedBlob, freshBlob []byte) freshnessResult {
 		r.Error = "decode fresh blob: " + err.Error()
 		return r
 	}
-	r.Diffs = compareDecodedTables(shipped, fresh)
+	r.Diffs = compareDecodedTables(langtables.Fields(shipped), langtables.Fields(fresh))
 	r.Classes = classesOf(r.Diffs)
 	return r
 }
@@ -872,7 +875,14 @@ func TestBlobFreshnessClassifiesTableDifferences(t *testing.T) {
 	if r := compareBlobs("json", blob, blob); r.Error != "" || r.stale() || len(r.Diffs) != 0 {
 		t.Fatalf("a blob compared with itself: %+v", r)
 	}
-	plainState := func(l *gotreesitter.Language) int {
+	load := func() *engine.LanguageFields {
+		lang, err := gotreesitter.LoadLanguage(blob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return langtables.Fields(lang)
+	}
+	plainState := func(l *engine.LanguageFields) int {
 		for i, s := range l.LexStates {
 			if s.AcceptToken == 0 && !s.Skip && !s.AcceptEOF && len(s.Transitions) > 0 {
 				return i
@@ -881,63 +891,56 @@ func TestBlobFreshnessClassifiesTableDifferences(t *testing.T) {
 		t.Fatal("json has no plain lexer state")
 		return -1
 	}
-	copyStates := func(states []gotreesitter.LexState) []gotreesitter.LexState {
-		out := append([]gotreesitter.LexState(nil), states...)
+	copyStates := func(states []engine.LexState) []engine.LexState {
+		out := append([]engine.LexState(nil), states...)
 		for i := range out {
-			out[i].Transitions = append([]gotreesitter.LexTransition(nil), out[i].Transitions...)
+			out[i].Transitions = append([]engine.LexTransition(nil), out[i].Transitions...)
 		}
 		return out
 	}
 	cases := []struct {
 		name   string
-		mutate func(l *gotreesitter.Language)
+		mutate func(l *engine.LanguageFields)
 		want   string
 	}{
-		{"language version", func(l *gotreesitter.Language) { l.LanguageVersion++ }, "ABI"},
-		{"end-of-input acceptance", func(l *gotreesitter.Language) {
+		{"language version", func(l *engine.LanguageFields) { l.LanguageVersion++ }, "ABI"},
+		{"end-of-input acceptance", func(l *engine.LanguageFields) {
 			l.LexStates = copyStates(l.LexStates)
 			l.LexStates[plainState(l)].AcceptEOF = true
 		}, "EOFACC"},
-		{"unconditional end acceptance", func(l *gotreesitter.Language) {
+		{"unconditional end acceptance", func(l *engine.LanguageFields) {
 			if err := l.SetLexerEndStates([]uint32{uint32(plainState(l))}); err != nil {
 				t.Fatal(err)
 			}
 		}, "EOFACC"},
-		{"keyword lexer added", func(l *gotreesitter.Language) {
-			l.KeywordLexStates = []gotreesitter.LexState{{Default: -1, EOF: -1, AcceptEOF: true}}
+		{"keyword lexer added", func(l *engine.LanguageFields) {
+			l.KeywordLexStates = []engine.LexState{{Default: -1, EOF: -1, AcceptEOF: true}}
 		}, "STRUCT"},
-		{"transition target", func(l *gotreesitter.Language) {
+		{"transition target", func(l *engine.LanguageFields) {
 			l.LexStates = copyStates(l.LexStates)
 			l.LexStates[plainState(l)].Transitions[0].NextState++
 		}, "CHARSET"},
-		{"external lex states", func(l *gotreesitter.Language) { l.ExternalLexStates = [][]bool{{false}, {true}} }, "ELS"},
-		{"alias map", func(l *gotreesitter.Language) { l.NonTerminalAliasMap = [][]gotreesitter.Symbol{{1}} }, "NTAM"},
-		{"reserved words", func(l *gotreesitter.Language) { l.MaxReservedWordSetSize++ }, "RW"},
-		{"supertype entries", func(l *gotreesitter.Language) {
-			l.SupertypeMapEntries = append(append([]gotreesitter.Symbol(nil), l.SupertypeMapEntries...), 1)
+		{"external lex states", func(l *engine.LanguageFields) { l.ExternalLexStates = [][]bool{{false}, {true}} }, "ELS"},
+		{"alias map", func(l *engine.LanguageFields) { l.NonTerminalAliasMap = [][]engine.Symbol{{1}} }, "NTAM"},
+		{"reserved words", func(l *engine.LanguageFields) { l.MaxReservedWordSetSize++ }, "RW"},
+		{"supertype entries", func(l *engine.LanguageFields) {
+			l.SupertypeMapEntries = append(append([]engine.Symbol(nil), l.SupertypeMapEntries...), 1)
 		}, "SUPT"},
-		{"symbol name", func(l *gotreesitter.Language) {
+		{"symbol name", func(l *engine.LanguageFields) {
 			l.SymbolNames = append([]string(nil), l.SymbolNames...)
-			l.SymbolMetadata = append([]gotreesitter.SymbolMetadata(nil), l.SymbolMetadata...)
+			l.SymbolMetadata = append([]engine.SymbolMetadata(nil), l.SymbolMetadata...)
 			l.SymbolNames[1] += "x"
-			l.SymbolMetadata[1].Name += "x"
+			l.SymbolMetadata[1].SymbolName += "x"
 		}, "SYMNAME"},
-		{"symbol flag", func(l *gotreesitter.Language) {
-			l.SymbolMetadata = append([]gotreesitter.SymbolMetadata(nil), l.SymbolMetadata...)
+		{"symbol flag", func(l *engine.LanguageFields) {
+			l.SymbolMetadata = append([]engine.SymbolMetadata(nil), l.SymbolMetadata...)
 			l.SymbolMetadata[1].Visible = !l.SymbolMetadata[1].Visible
 		}, "STRUCT"},
-		{"state count", func(l *gotreesitter.Language) { l.StateCount++ }, "STRUCT"},
+		{"state count", func(l *engine.LanguageFields) { l.StateCount++ }, "STRUCT"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			shipped, err := gotreesitter.LoadLanguage(blob)
-			if err != nil {
-				t.Fatal(err)
-			}
-			fresh, err := gotreesitter.LoadLanguage(blob)
-			if err != nil {
-				t.Fatal(err)
-			}
+			shipped, fresh := load(), load()
 			tc.mutate(fresh)
 			diffs := compareDecodedTables(shipped, fresh)
 			if got := strings.Join(classesOf(diffs), ","); got != tc.want {
@@ -947,17 +950,16 @@ func TestBlobFreshnessClassifiesTableDifferences(t *testing.T) {
 	}
 	// A keyword lexer present on both sides that differs only in end-of-input
 	// acceptance is KWEOF.
-	shipped, _ := gotreesitter.LoadLanguage(blob)
-	fresh, _ := gotreesitter.LoadLanguage(blob)
-	shipped.KeywordLexStates = []gotreesitter.LexState{{Default: -1, EOF: -1}}
-	fresh.KeywordLexStates = []gotreesitter.LexState{{Default: -1, EOF: -1, AcceptEOF: true}}
+	shipped, fresh := load(), load()
+	shipped.KeywordLexStates = []engine.LexState{{Default: -1, EOF: -1}}
+	fresh.KeywordLexStates = []engine.LexState{{Default: -1, EOF: -1, AcceptEOF: true}}
 	if got := strings.Join(classesOf(compareDecodedTables(shipped, fresh)), ","); got != "KWEOF" {
 		t.Fatalf("keyword end acceptance: %q", got)
 	}
 	// Transitions that split one range into two with the same target are the
 	// same lexer state.
-	a := []gotreesitter.LexTransition{{Lo: 'a', Hi: 'z', NextState: 3}}
-	b := []gotreesitter.LexTransition{{Lo: 'a', Hi: 'm', NextState: 3}, {Lo: 'n', Hi: 'z', NextState: 3}}
+	a := []engine.LexTransition{{Lo: 'a', Hi: 'z', NextState: 3}}
+	b := []engine.LexTransition{{Lo: 'a', Hi: 'm', NextState: 3}, {Lo: 'n', Hi: 'z', NextState: 3}}
 	if !transitionsEquivalent(a, b) {
 		t.Fatal("a split range must be equivalent")
 	}
@@ -966,9 +968,8 @@ func TestBlobFreshnessClassifiesTableDifferences(t *testing.T) {
 		t.Fatal("a changed target must differ")
 	}
 	// A nil and an empty table are the same table.
-	shipped, _ = gotreesitter.LoadLanguage(blob)
-	fresh, _ = gotreesitter.LoadLanguage(blob)
-	shipped.SupertypeMapEntries, fresh.SupertypeMapEntries = nil, []gotreesitter.Symbol{}
+	shipped, fresh = load(), load()
+	shipped.SupertypeMapEntries, fresh.SupertypeMapEntries = nil, []engine.Symbol{}
 	if diffs := compareDecodedTables(shipped, fresh); len(diffs) != 0 {
 		t.Fatalf("nil and empty slices differ: %+v", diffs)
 	}

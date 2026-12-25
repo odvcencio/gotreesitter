@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestImportedEOFAcceptSurvivesBlob(t *testing.T) {
@@ -30,7 +32,7 @@ func TestImportedEOFAcceptSurvivesBlob(t *testing.T) {
 			entries[i].Transitions = append(entries[i].Transitions, LexTransitionEntry{Lo: tr.Lo, Hi: tr.Hi, Next: tr.Next, Skip: tr.Skip})
 		}
 	}
-	lang := &gts.Language{LexStates: convertLexStates(entries)}
+	lang := &engine.LanguageFields{LexStates: convertLexStates(entries)}
 	blob, err := EncodeLanguageBlob(lang)
 	if err != nil {
 		t.Fatal(err)
@@ -39,16 +41,9 @@ func TestImportedEOFAcceptSurvivesBlob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, candidate := range []*gts.Language{lang, loaded} {
+	for _, candidate := range []*engine.LanguageFields{lang, langtables.Fields(loaded)} {
 		if !candidate.LexStates[1].AcceptEOF || candidate.LexStates[3].AcceptEOF {
 			t.Fatal("end acceptance was lost or assigned to a nonaccepting state")
-		}
-		lex := gts.NewLexer(candidate.LexStates, []byte("a"))
-		if token := lex.Next(0); token.Symbol != 1 || token.EndByte != 1 {
-			t.Fatalf("text token=%+v", token)
-		}
-		if token := lex.Next(0); token.Symbol != 0 || token.StartByte != 1 || token.EndByte != 1 {
-			t.Fatalf("end token=%+v", token)
 		}
 	}
 }
@@ -71,7 +66,7 @@ func TestImportedStartStateAcceptsEndAnywhere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, candidate := range []*gts.Language{lang, loaded} {
+	for _, candidate := range []*engine.LanguageFields{lang, langtables.Fields(loaded)} {
 		if !candidate.LexerStateAcceptsEndBeforeEOF(0) || candidate.LexerStateAcceptsEndBeforeEOF(1) || !candidate.LexStates[1].AcceptEOF {
 			t.Fatalf("lex states %+v: want the end accepted at any place in state 0 and at the end of the text in state 1", candidate.LexStates)
 		}

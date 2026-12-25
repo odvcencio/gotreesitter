@@ -91,12 +91,10 @@ func (s *TableScan) scanIncludedWithImmediate(lexState uint32, cursor ScannerCur
 // lenSub(end, start), matching C/parser.c:648-655.
 type StreamToken struct {
 	Token
-	Missing         bool // synthetic missing leaf (C/subtree.c ts_subtree_new_missing_leaf)
-	NoLookahead     bool // synthetic no-lookahead marker (C lex_state == 0xFFFF)
-	External        bool // token produced by an external scanner
-	Keyword         bool // token produced by keyword promotion (C/parser.c:1764)
-	DependsOnColumn bool // token depended on column (C Lexer.did_get_column)
-	Error           bool // explicit error leaf (symError)
+	Missing     bool // synthetic missing leaf (C/subtree.c ts_subtree_new_missing_leaf)
+	NoLookahead bool // synthetic no-lookahead marker (C lex_state == 0xFFFF)
+	External    bool // token produced by an external scanner
+	Error       bool // explicit error leaf (symError)
 }
 
 // TokenStream supplies pre-tokenized tokens to Parser in place of the

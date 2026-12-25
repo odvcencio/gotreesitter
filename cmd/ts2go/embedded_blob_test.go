@@ -5,19 +5,25 @@ import (
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
-func ts2goMapBearingLanguage() *gotreesitter.Language {
-	largeGotos := make(map[uint64]gotreesitter.StateID, 2048)
+func ts2goMapBearingLanguage() *engine.LanguageFields {
+	largeGotos := make(map[uint64]engine.StateID, 2048)
 	for i := 0; i < 2048; i++ {
 		key := uint64(70_000+i)<<32 | uint64(i%257)
-		largeGotos[key] = gotreesitter.StateID(80_000 + i*3)
+		largeGotos[key] = engine.StateID(80_000 + i*3)
 	}
-	return &gotreesitter.Language{
-		Name:            "ts2go_map_bearing",
+	return &engine.LanguageFields{
+		LanguageName:    "ts2go_map_bearing",
 		SymbolNames:     []string{"end", "identifier", "class_declaration"},
 		StateCount:      90_000,
 		LargeStateGotos: largeGotos,
+
+		// All states share one row, which has no group.
+		SmallParseTable:    []uint16{0},
+		SmallParseTableMap: make([]uint32, 90_000),
 	}
 }
 
@@ -41,12 +47,13 @@ func TestEncodeLanguageBlobDeterministicMapBearingRoundTrip(t *testing.T) {
 		}
 	}
 
-	loaded, err := gotreesitter.LoadLanguage(first)
+	language, err := gotreesitter.LoadLanguage(first)
 	if err != nil {
 		t.Fatalf("gotreesitter.LoadLanguage: %v", err)
 	}
-	if loaded.Name != lang.Name {
-		t.Fatalf("loaded Name = %q, want %q", loaded.Name, lang.Name)
+	loaded := langtables.Fields(language)
+	if loaded.LanguageName != lang.LanguageName {
+		t.Fatalf("loaded Name = %q, want %q", loaded.LanguageName, lang.LanguageName)
 	}
 	if len(loaded.LargeStateGotos) != len(lang.LargeStateGotos) {
 		t.Fatalf("loaded LargeStateGotos = %d entries, want %d", len(loaded.LargeStateGotos), len(lang.LargeStateGotos))

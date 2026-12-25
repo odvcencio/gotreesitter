@@ -60,9 +60,9 @@ The root `gotreesitter` package holds 12 Go files:
 | --- | --- | --- |
 | `external.go` | `cmd/facadegen` | `ExternalLexer`, `ExternalScanner`, `AdaptExternalScannerByExternalOrder`, and zero-allocation host scanner bridging |
 | `highlight.go` | `cmd/facadegen` | `Highlighter`, `HighlightRange`, `InjectionParser`, `Tagger`, and `Outliner` facades |
-| `language.go` | `cmd/facadegen` | `Language`, `Symbol`, `StateID`, `FieldID`, `LexState`, `LexMode`, `ParseAction`, `SymbolMetadata`, ABI constants (`MinCompatibleLanguageVersion`, `RuntimeLanguageVersion`), and host table bridge |
-| `lexer.go` | `cmd/facadegen` | `Lexer`, `NewLexer`, `Token`, `Point`, `Range`, `TokenSource`, `TokenSourceFactory`, and token-source extension interfaces (`ByteSkippableTokenSource`, `PointSkippableTokenSource`, `IncrementalReuseTokenSource`, `TokenSourceRebuilder`) |
-| `load_language.go` | `cmd/facadegen` | `LoadLanguage` (decodes GTSV3 structured blobs and legacy gob blobs), `EncodeLanguageBlob*`, `BlobRuntimeVersion`, `MaxDecompressedBlobSize`, `ErrDecompressedBlobTooLarge`, `LanguageBlobInfo`, version-header/envelope/trailer helpers |
+| `language.go` | `cmd/facadegen` | `Language`, `Symbol`, `StateID`, `FieldID`, `SymbolMetadata`, ABI constants (`MinCompatibleLanguageVersion`, `RuntimeLanguageVersion`), and the bridge from the public fields to the engine |
+| `lexer.go` | `cmd/facadegen` | `Token`, `Point`, `Range`, `TokenSource`, `TokenSourceFactory`, and token-source extension interfaces (`ByteSkippableTokenSource`, `PointSkippableTokenSource`, `IncrementalReuseTokenSource`, `TokenSourceRebuilder`) |
+| `load_language.go` | `cmd/facadegen` | `LoadLanguage`, `EncodeLanguageBlob*`, `BlobRuntimeVersion`, `MaxDecompressedBlobSize`, `ErrDecompressedBlobTooLarge`, `LanguageBlobInfo` |
 | `parser_api.go` | `cmd/facadegen` | `Parser`, `ParserPool`, parser configuration setters/getters (`SetLogger`, `SetProgressCallback`, `SetIncludedRanges`, `SetMemoryBudgetBytes`, `SetTimeoutMicros`, `SetParseWorkLimits`, `SetCancellationFlag`), `ParseRuntime`, `IncrementalParseProfile`, `ParseWorkLimits`, `ParseStopReason`, `ParseState`, `ParseResult`, and parse options |
 | `parser_config.go` | `cmd/facadegen` | `GOT_PARSE_MEMORY_BUDGET_MB` and `GOT_PARSE_MEMORY_HARD_CEILING_MB` environment-provider registration and Go markdown-fence highlight wrapper registration for `internal/engine` |
 | `query.go` | `cmd/facadegen` | `Query`, `QueryCursor`, `QueryMatch`, `QueryCapture`, `QueryPredicate`, `QueryOption`, and `LookaheadIterator` |

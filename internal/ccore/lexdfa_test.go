@@ -31,6 +31,75 @@ func TestScanSkipKeepsAccept(t *testing.T) {
 	}
 }
 
+// TestScanAcceptRules: which of the accepting states on a path gives the token.
+func TestScanAcceptRules(t *testing.T) {
+	to := func(c rune, next int) []LexTrans { return []LexTrans{{Lo: c, Hi: c, Next: next}} }
+	// "a" is token 1, and at the end of the text a step leads to the state end.
+	atEnd := func(end LexDFAState) []LexDFAState {
+		end.Default, end.EOF = -1, -1
+		return []LexDFAState{
+			{Default: -1, EOF: -1, Trans: to('a', 1)},
+			{AcceptToken: 1, Default: -1, EOF: 2},
+			end,
+		}
+	}
+	word := []LexDFAState{ // token 1 is "if", token 2 every other word
+		{Default: -1, EOF: -1, Trans: []LexTrans{{Lo: 'a', Hi: 'h', Next: 3}, {Lo: 'i', Hi: 'i', Next: 1}, {Lo: 'j', Hi: 'z', Next: 3}}},
+		{AcceptToken: 2, Default: -1, EOF: -1, Trans: []LexTrans{{Lo: 'a', Hi: 'e', Next: 3}, {Lo: 'f', Hi: 'f', Next: 2}, {Lo: 'g', Hi: 'z', Next: 3}}},
+		{AcceptToken: 1, Default: -1, EOF: -1, Trans: []LexTrans{{Lo: 'a', Hi: 'z', Next: 3}}},
+		{AcceptToken: 2, Default: -1, EOF: -1, Trans: []LexTrans{{Lo: 'a', Hi: 'z', Next: 3}}},
+	}
+	ranked := func(short, long int16) []LexDFAState { // token 1 is "a", token 2 "ab"
+		return []LexDFAState{
+			{Default: -1, EOF: -1, Trans: to('a', 1)},
+			{AcceptToken: 1, AcceptPriority: short, Default: -1, EOF: -1, Trans: to('b', 2)},
+			{AcceptToken: 2, AcceptPriority: long, Default: -1, EOF: -1},
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		states []LexDFAState
+		src    string
+		symbol Symbol
+		end    uint32
+	}{
+		{"the shorter word", word, "if", 1, 2},
+		{"the longer word", word, "iffy", 2, 4},
+		{"longest at equal priority", ranked(3, 3), "ab", 2, 2},
+		{"a better priority beats length", ranked(1, 2), "ab", 1, 1},
+		{"length and priority", ranked(2, 1), "ab", 2, 2},
+		{"a character without a range takes the default step", []LexDFAState{
+			{Default: 1, EOF: -1, Trans: to('a', 2)}, {AcceptToken: 1, Default: -1, EOF: -1}, {AcceptToken: 2, Default: -1, EOF: -1},
+		}, "x", 1, 1},
+		{"one with a range does not", []LexDFAState{
+			{Default: 1, EOF: -1, Trans: to('a', 2)}, {AcceptToken: 1, Default: -1, EOF: -1}, {AcceptToken: 2, Default: -1, EOF: -1},
+		}, "a", 2, 1},
+		{"no end step before the end", atEnd(LexDFAState{AcceptEOF: true}), "ab", 1, 1},
+		{"the end replaces a token", atEnd(LexDFAState{AcceptEOF: true}), "a", 0, 1},
+		{"another token replaces it", atEnd(LexDFAState{AcceptToken: 2}), "a", 2, 1},
+		{"a token of a worse priority does not", atEnd(LexDFAState{AcceptToken: 2, AcceptPriority: 1}), "a", 1, 1},
+		// Old grammar files do not say that the state accepts the end.
+		{"the end without its mark", atEnd(LexDFAState{}), "a", 0, 1},
+	} {
+		ascii := BuildLexAscii(tc.states)
+		flat, ascii16 := flattenLexStates(tc.states), BuildLexAscii16(tc.states)
+		for form, scan := range map[string]func(tok *Token, fail *[2]Length) bool{
+			"scanDFA": func(tok *Token, fail *[2]Length) bool {
+				return scanDFA(tc.states, ascii, []byte(tc.src), 0, 0, 0, 0, tok, fail)
+			},
+			"scanDFA16": func(tok *Token, fail *[2]Length) bool {
+				return scanDFA16(flat, tc.states, ascii16, []byte(tc.src), 0, 0, 0, 0, tok, fail)
+			},
+		} {
+			var tok Token
+			var fail [2]Length
+			if !scan(&tok, &fail) || tok.Symbol != tc.symbol || tok.StartByte != 0 || tok.EndByte != tc.end {
+				t.Errorf("%s, %s: %q gives %+v, want symbol %d over bytes 0..%d", form, tc.name, tc.src, tok, tc.symbol, tc.end)
+			}
+		}
+	}
+}
+
 // C/lexer.c:438-441 ts_lexer_start: U+FEFF at byte 0 is skipped as padding.
 func TestScanByteOrderMark(t *testing.T) {
 	states := []LexDFAState{

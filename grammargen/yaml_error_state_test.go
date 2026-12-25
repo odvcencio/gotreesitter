@@ -3,7 +3,8 @@ package grammargen
 import (
 	"testing"
 
-	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestYAMLErrorStateRecoversExternalTokens(t *testing.T) {
@@ -11,10 +12,10 @@ func TestYAMLErrorStateRecoversExternalTokens(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate yaml language: %v", err)
 	}
-	if len(lang.ParseTable) == 0 {
+	if len(langtables.Fields(lang).ParseTable) == 0 {
 		t.Fatal("yaml language has empty ParseTable")
 	}
-	row0 := lang.ParseTable[0]
+	row0 := langtables.Fields(lang).ParseTable[0]
 	// Mirror tree-sitter build_tables.rs populate_error_state:
 	// terminal extra `comment` keeps SHIFT_EXTRA, while builtin EOF (sym 0)
 	// and every other external token receive RECOVER so incremental error
@@ -30,14 +31,14 @@ func TestYAMLErrorStateRecoversExternalTokens(t *testing.T) {
 		t.Fatal("yaml missing comment terminal")
 	}
 	commentIdx := row0[commentSym]
-	if commentIdx == 0 || len(lang.ParseActions[commentIdx].Actions) != 1 ||
-		lang.ParseActions[commentIdx].Actions[0].Type != gotreesitter.ParseActionShift || !lang.ParseActions[commentIdx].Actions[0].Extra {
-		t.Fatalf("state 0 comment (sym=%d) action = %+v, want single SHIFT_EXTRA", commentSym, lang.ParseActions[commentIdx])
+	if commentIdx == 0 || len(langtables.Fields(lang).ParseActions[commentIdx].Actions) != 1 ||
+		langtables.Fields(lang).ParseActions[commentIdx].Actions[0].Type != engine.ParseActionShift || !langtables.Fields(lang).ParseActions[commentIdx].Actions[0].Extra {
+		t.Fatalf("state 0 comment (sym=%d) action = %+v, want single SHIFT_EXTRA", commentSym, langtables.Fields(lang).ParseActions[commentIdx])
 	}
 	eofIdx := row0[0]
-	if eofIdx == 0 || len(lang.ParseActions[eofIdx].Actions) != 1 ||
-		lang.ParseActions[eofIdx].Actions[0].Type != gotreesitter.ParseActionRecover {
-		t.Fatalf("state 0 EOF action = %+v, want single RECOVER", lang.ParseActions[eofIdx])
+	if eofIdx == 0 || len(langtables.Fields(lang).ParseActions[eofIdx].Actions) != 1 ||
+		langtables.Fields(lang).ParseActions[eofIdx].Actions[0].Type != engine.ParseActionRecover {
+		t.Fatalf("state 0 EOF action = %+v, want single RECOVER", langtables.Fields(lang).ParseActions[eofIdx])
 	}
 	recoverCount := 0
 	for _, sym := range lang.ExternalSymbols {
@@ -46,10 +47,10 @@ func TestYAMLErrorStateRecoversExternalTokens(t *testing.T) {
 			continue
 		}
 		idx := row0[s]
-		if idx == 0 || len(lang.ParseActions[idx].Actions) != 1 ||
-			lang.ParseActions[idx].Actions[0].Type != gotreesitter.ParseActionRecover {
+		if idx == 0 || len(langtables.Fields(lang).ParseActions[idx].Actions) != 1 ||
+			langtables.Fields(lang).ParseActions[idx].Actions[0].Type != engine.ParseActionRecover {
 			t.Fatalf("state 0 external %q (sym=%d) action = %+v, want single RECOVER",
-				lang.SymbolNames[s], s, lang.ParseActions[idx])
+				lang.SymbolNames[s], s, langtables.Fields(lang).ParseActions[idx])
 		}
 		recoverCount++
 	}

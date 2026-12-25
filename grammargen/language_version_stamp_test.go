@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // TestLanguageVersionStampedForSupertypeMapWithoutReservedWords checks that a
@@ -30,10 +32,10 @@ func TestLanguageVersionStampedForSupertypeMapWithoutReservedWords(t *testing.T)
 	if err != nil {
 		t.Fatalf("GenerateLanguage: %v", err)
 	}
-	if len(lang.SupertypeMapEntries) == 0 {
+	if len(langtables.Fields(lang).SupertypeMapEntries) == 0 {
 		t.Fatal("test grammar did not exercise SupertypeMapEntries; test is not testing what it claims")
 	}
-	if len(lang.ReservedWords) != 0 {
+	if len(langtables.Fields(lang).ReservedWords) != 0 {
 		t.Fatal("test grammar unexpectedly populated ReservedWords; test is not isolating the supertype-map surface")
 	}
 	if lang.LanguageVersion != 15 {
@@ -57,8 +59,8 @@ func TestGeneratedCABI14LexModesRuntime(t *testing.T) {
 		t.Fatalf("GenerateLanguage: %v", err)
 	}
 	lang.LanguageVersion = 14
-	if len(lang.LexModes) < 2 {
-		t.Fatalf("LexModes = %d, want a multi-state table", len(lang.LexModes))
+	if len(langtables.Fields(lang).LexModes) < 2 {
+		t.Fatalf("LexModes = %d, want a multi-state table", len(langtables.Fields(lang).LexModes))
 	}
 	code, err := EmitC(g.Name, lang)
 	if err != nil {
@@ -121,41 +123,30 @@ func TestEmitCRejectsMalformedSupertypeSurfaces(t *testing.T) {
 	g.Define("number_literal", Str("1"))
 	g.Define("string_literal", Str("x"))
 	g.SetSupertypes("expression")
-	base, err := GenerateLanguageForC(g)
-	if err != nil {
-		t.Fatalf("GenerateLanguage: %v", err)
-	}
-	clone := func() *gotreesitter.Language {
-		fresh, err := GenerateLanguageForC(g)
-		if err != nil {
-			t.Fatalf("GenerateLanguage clone: %v", err)
-		}
-		return fresh
-	}
-	supertype := base.SupertypeSymbols[0]
+	supertype := tablesForC(t, g).SupertypeSymbols[0]
 	tests := []struct {
 		name string
-		edit func(*gotreesitter.Language)
+		edit func(*engine.LanguageFields)
 		want string
 	}{
-		{"ABI 14", func(l *gotreesitter.Language) { l.LanguageVersion = 14 }, "requires ABI 15"},
-		{"missing symbols", func(l *gotreesitter.Language) { l.SupertypeSymbols = nil }, "incomplete"},
-		{"missing slices", func(l *gotreesitter.Language) { l.SupertypeMapSlices = nil }, "incomplete"},
-		{"missing entries", func(l *gotreesitter.Language) { l.SupertypeMapEntries = nil }, "incomplete"},
-		{"short slice table", func(l *gotreesitter.Language) { l.SupertypeMapSlices = l.SupertypeMapSlices[:1] }, "slices"},
-		{"supertype outside symbols", func(l *gotreesitter.Language) { l.SupertypeSymbols[0] = gotreesitter.Symbol(len(l.SymbolNames)) }, "outside symbol tables"},
-		{"missing supertype metadata", func(l *gotreesitter.Language) { l.SymbolMetadata[supertype].Supertype = false }, "without supertype metadata"},
-		{"zero-length slice", func(l *gotreesitter.Language) { l.SupertypeMapSlices[supertype][1] = 0 }, "invalid supertype slice"},
-		{"out-of-bounds slice", func(l *gotreesitter.Language) {
+		{"ABI 14", func(l *engine.LanguageFields) { l.LanguageVersion = 14 }, "requires ABI 15"},
+		{"missing symbols", func(l *engine.LanguageFields) { l.SupertypeSymbols = nil }, "incomplete"},
+		{"missing slices", func(l *engine.LanguageFields) { l.SupertypeMapSlices = nil }, "incomplete"},
+		{"missing entries", func(l *engine.LanguageFields) { l.SupertypeMapEntries = nil }, "incomplete"},
+		{"short slice table", func(l *engine.LanguageFields) { l.SupertypeMapSlices = l.SupertypeMapSlices[:1] }, "slices"},
+		{"supertype outside symbols", func(l *engine.LanguageFields) { l.SupertypeSymbols[0] = engine.Symbol(len(l.SymbolNames)) }, "outside symbol tables"},
+		{"missing supertype metadata", func(l *engine.LanguageFields) { l.SymbolMetadata[supertype].Supertype = false }, "without supertype metadata"},
+		{"zero-length slice", func(l *engine.LanguageFields) { l.SupertypeMapSlices[supertype][1] = 0 }, "invalid supertype slice"},
+		{"out-of-bounds slice", func(l *engine.LanguageFields) {
 			l.SupertypeMapSlices[supertype] = [2]uint16{uint16(len(l.SupertypeMapEntries)), 1}
 		}, "invalid supertype slice"},
-		{"subtype outside symbols", func(l *gotreesitter.Language) { l.SupertypeMapEntries[0] = gotreesitter.Symbol(len(l.SymbolNames)) }, "outside symbol names"},
+		{"subtype outside symbols", func(l *engine.LanguageFields) { l.SupertypeMapEntries[0] = engine.Symbol(len(l.SymbolNames)) }, "outside symbol names"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			lang := clone()
+			lang := tablesForC(t, g)
 			tt.edit(lang)
-			_, err := EmitC(g.Name, lang)
+			_, err := emitC(g.Name, lang)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("EmitC error = %v, want substring %q", err, tt.want)
 			}

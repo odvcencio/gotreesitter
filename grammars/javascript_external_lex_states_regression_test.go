@@ -1,6 +1,9 @@
 package grammars
 
-import "testing"
+import (
+	"github.com/odvcencio/gotreesitter/internal/langtables"
+	"testing"
+)
 
 // TestJavascriptExternalLexStatesRegression guards the default javascript
 // ExternalLexStates table against drift from the pinned
@@ -42,7 +45,7 @@ func TestJavascriptExternalLexStatesRegression(t *testing.T) {
 	}
 
 	maxELS := 0
-	for _, lm := range lang.LexModes {
+	for _, lm := range langtables.Fields(lang).LexModes {
 		if int(lm.ExternalLexState) > maxELS {
 			maxELS = int(lm.ExternalLexState)
 		}

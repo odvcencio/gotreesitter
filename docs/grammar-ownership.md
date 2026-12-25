@@ -87,6 +87,10 @@ Its canonical external scanner is
 
 The source is tree-sitter-yaml commit
 `a1c4812a73ec5e089de8e441fdea3a921e8d5079`, under the MIT license.
+`yaml_grammar.go` is generated from it, so put a change of our own to the rules
+into `YAMLGrammar()`, as `JavaScriptGrammar()` and `PythonGrammar()` do. So far
+YAML has no such change in its rules, only the one in its scanner that is
+described below.
 
 `yamlExternalScannerSpec` in
 [yaml_scanner.go](../grammars/runtime/yaml_scanner.go) pins that commit and the
@@ -128,11 +132,10 @@ bash cgo_harness/docker/run_parity_in_docker.sh --no-build -- \
   -run '^TestYAMLOwnedGrammarLockedCParity$' -count=1 -parallel 1"
 ```
 
-The reproducibility test requires the regenerated blob to decode to the same
-`*gotreesitter.Language` as the shipped blob (see
-`grammargen/blob_reproducibility_test.go` for why the check compares decoded
-tables, not raw bytes). The C test requires matching tree shape, spans,
-fields, and node names.
+The reproducibility test requires the regenerated blob to hold the same tables as
+the shipped blob (see `grammargen/blob_reproducibility_test.go` for why the check
+compares decoded tables, not raw bytes). The C test requires matching tree shape,
+spans, fields, and node names.
 
 ## Go ownership
 
@@ -177,7 +180,7 @@ bash cgo_harness/docker/run_single_grammar_parity.sh go_lang --no-build
 ```
 
 `TestGrammargenOwnedBlobsAreReproducible` requires the regenerated blob to
-decode to the same `*gotreesitter.Language` as the shipped blob. The Docker
+hold the same tables as the shipped blob. The Docker
 suite requires matching tree shape, spans, fields, and node names against pinned
 C. Any blob change must also update that blob's record in
 `testdata/ccore_certificates.json` through the
@@ -252,7 +255,7 @@ bash cgo_harness/docker/run_single_grammar_parity.sh regex
 ```
 
 `TestGrammargenOwnedBlobsAreReproducible` requires the regenerated blob to
-decode to the same `*gotreesitter.Language` as the shipped blob. The Docker
+hold the same tables as the shipped blob. The Docker
 run compares the imported grammar's real-corpus parse output against the
 tree-sitter C parser for 25 regex-pattern samples.
 

@@ -12,15 +12,13 @@ import "testing"
 func utf16AfterEditLanguage(t *testing.T) *Language {
 	t.Helper()
 	lang := buildArithmeticLanguage()
-	if lang == nil || lang.standalone == nil || len(lang.standalone.LexStates) <= 3 {
-		t.Fatalf("arithmetic test language has no mutable lex states")
-	}
+	states := lang.tables().LexStates
 	extra := []LexTransition{
 		{Lo: 'é', Hi: 'é', NextState: 3},
 		{Lo: '😀', Hi: '😀', NextState: 3},
 	}
-	lang.standalone.LexStates[0].Transitions = append(lang.standalone.LexStates[0].Transitions, extra...)
-	lang.standalone.LexStates[3].Transitions = append(lang.standalone.LexStates[3].Transitions, extra...)
+	states[0].Transitions = append(states[0].Transitions, extra...)
+	states[3].Transitions = append(states[3].Transitions, extra...)
 	return lang
 }
 

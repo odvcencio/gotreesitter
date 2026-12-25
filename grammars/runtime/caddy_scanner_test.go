@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // TestCaddyDeserializeCapsIndentDepth pins tree-sitter-caddy commit f784fd1
@@ -55,14 +57,14 @@ func TestCaddyDeserializeCapsIndentDepth(t *testing.T) {
 // port's cap logic can be exercised end to end with a real ExternalLexer.
 func caddyIndentProbeLanguage() *gotreesitter.Language {
 	const (
-		symNewline gotreesitter.Symbol = 1
-		symIndent  gotreesitter.Symbol = 2
-		symDedent  gotreesitter.Symbol = 3
-		symSpaces  gotreesitter.Symbol = 4
-		symList    gotreesitter.Symbol = 5
+		symNewline engine.Symbol = 1
+		symIndent  engine.Symbol = 2
+		symDedent  engine.Symbol = 3
+		symSpaces  engine.Symbol = 4
+		symList    engine.Symbol = 5
 	)
-	return &gotreesitter.Language{
-		Name:               "caddy_indent_probe",
+	return langtables.New(&engine.LanguageFields{
+		LanguageName:       "caddy_indent_probe",
 		SymbolCount:        6,
 		TokenCount:         5,
 		ExternalTokenCount: 3,
@@ -71,29 +73,29 @@ func caddyIndentProbeLanguage() *gotreesitter.Language {
 		InitialState:       1,
 
 		SymbolNames: []string{"EOF", "_newline", "_indent", "_dedent", "spaces", "list"},
-		SymbolMetadata: []gotreesitter.SymbolMetadata{
-			{Name: "EOF", Visible: false, Named: false},
-			{Name: "_newline", Visible: true, Named: false},
-			{Name: "_indent", Visible: true, Named: false},
-			{Name: "_dedent", Visible: true, Named: false},
-			{Name: "spaces", Visible: false, Named: false},
-			{Name: "list", Visible: true, Named: true},
+		SymbolMetadata: []engine.SymbolMetadata{
+			{SymbolName: "EOF", Visible: false, Named: false},
+			{SymbolName: "_newline", Visible: true, Named: false},
+			{SymbolName: "_indent", Visible: true, Named: false},
+			{SymbolName: "_dedent", Visible: true, Named: false},
+			{SymbolName: "spaces", Visible: false, Named: false},
+			{SymbolName: "list", Visible: true, Named: true},
 		},
 		FieldNames: []string{""},
 
-		ExternalSymbols: []gotreesitter.Symbol{symNewline, symIndent, symDedent},
+		ExternalSymbols: []engine.Symbol{symNewline, symIndent, symDedent},
 		ExternalLexStates: [][]bool{
 			nil,
 			{true, true, true},
 		},
 
-		ParseActions: []gotreesitter.ParseActionEntry{
+		ParseActions: []engine.ParseActionEntry{
 			{Actions: nil}, // 0: error
-			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionShift, State: 2}}},                                         // 1: shift token -> S2
-			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionReduce, Symbol: symList, ChildCount: 1, ProductionID: 0}}}, // 2: reduce list -> token
-			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionShift, State: 4}}},                                         // 3: shift token -> S4
-			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionAccept}}},                                                  // 4: accept
-			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionReduce, Symbol: symList, ChildCount: 2, ProductionID: 1}}}, // 5: reduce list -> list token
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},                                         // 1: shift token -> S2
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: symList, ChildCount: 1, ProductionID: 0}}}, // 2: reduce list -> token
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 4}}},                                         // 3: shift token -> S4
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},                                                  // 4: accept
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: symList, ChildCount: 2, ProductionID: 1}}}, // 5: reduce list -> list token
 		},
 
 		// Columns: EOF, _newline, _indent, _dedent, spaces, list (goto target state).
@@ -105,21 +107,21 @@ func caddyIndentProbeLanguage() *gotreesitter.Language {
 			{5, 5, 5, 5, 5, 0}, // S4: reduce list->list token on any lookahead
 		},
 
-		LexModes: []gotreesitter.LexMode{
+		LexModes: []engine.LexMode{
 			{LexState: 0, ExternalLexState: 0},
 			{LexState: 0, ExternalLexState: 1},
 			{LexState: 0, ExternalLexState: 1},
 			{LexState: 0, ExternalLexState: 1},
 			{LexState: 0, ExternalLexState: 1},
 		},
-		LexStates: []gotreesitter.LexState{
+		LexStates: []engine.LexState{
 			// Consume runs of spaces as a regular token after the zero-width
 			// _indent/_dedent external tokens (C/src/scanner.c:119-120).
 			{
 				AcceptToken: 0,
 				Default:     -1,
 				EOF:         -1,
-				Transitions: []gotreesitter.LexTransition{
+				Transitions: []engine.LexTransition{
 					{Lo: ' ', Hi: ' ', NextState: 1},
 				},
 			},
@@ -127,12 +129,12 @@ func caddyIndentProbeLanguage() *gotreesitter.Language {
 				AcceptToken: symSpaces,
 				Default:     -1,
 				EOF:         -1,
-				Transitions: []gotreesitter.LexTransition{
+				Transitions: []engine.LexTransition{
 					{Lo: ' ', Hi: ' ', NextState: 1},
 				},
 			},
 		},
-	}
+	})
 }
 
 // TestCaddyScanCapsIndentDepthUnderProbeGrammar verifies both:
