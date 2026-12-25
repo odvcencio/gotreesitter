@@ -290,16 +290,18 @@ func scanSqlDollarContent(lexer *gotreesitter.ExternalLexer, tag string, content
 // C appends each lookahead to a string of chars, which keeps its low eight bits,
 // and counts characters, not bytes. An empty tag matches with nothing read.
 func scanSqlDollarEndTag(lexer *gotreesitter.ExternalLexer, tag string) bool {
-	word := make([]byte, 0, len(tag))
-	for {
+	match := true
+	for i := 0; i < len(tag); i++ {
 		ch := cLookahead(lexer)
-		if ch == 0 || len(word) >= len(tag) {
-			break
+		if ch == 0 {
+			return false
 		}
-		word = append(word, byte(ch))
+		if byte(ch) != tag[i] {
+			match = false
+		}
 		lexer.Advance(false)
 	}
-	return string(word) == tag
+	return match
 }
 
 func isSqlASCIILetter(ch int32) bool {

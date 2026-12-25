@@ -385,7 +385,8 @@ func xmlPushTag(tags [][]byte, name []byte) [][]byte {
 }
 
 func xmlScanStartTagName(s *xmlScannerState, lexer *gotreesitter.ExternalLexer, startTagNameSym gotreesitter.Symbol) bool {
-	name := xmlScanTagName(lexer, make([]byte, 0, 64))
+	var buf [64]byte
+	name := xmlScanTagName(lexer, buf[:0])
 	if len(name) == 0 {
 		return false
 	}
@@ -397,7 +398,8 @@ func xmlScanStartTagName(s *xmlScannerState, lexer *gotreesitter.ExternalLexer, 
 }
 
 func xmlScanEndTagName(s *xmlScannerState, lexer *gotreesitter.ExternalLexer, endTagNameSym, errEndNameSym gotreesitter.Symbol) bool {
-	name := xmlScanTagName(lexer, make([]byte, 0, 64))
+	var buf [64]byte
+	name := xmlScanTagName(lexer, buf[:0])
 	if len(name) == 0 {
 		return false
 	}
