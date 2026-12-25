@@ -102,9 +102,6 @@ func TestPythonGeneratedLanguageMarksImportedRepeatAux(t *testing.T) {
 	if int(sym) >= len(lang.SymbolMetadata) {
 		t.Fatalf("module_repeat1 symbol %d outside metadata len %d", sym, len(lang.SymbolMetadata))
 	}
-	if !lang.SymbolMetadata[sym].GeneratedRepeatAux {
-		t.Fatal("module_repeat1 GeneratedRepeatAux = false, want true")
-	}
 	if !hasGeneratedRepeatBoundaryConflictForTest(lang) {
 		t.Fatal("generated Python language has no generated repeat boundary conflict")
 	}
@@ -126,7 +123,7 @@ func hasGeneratedRepeatBoundaryConflictForTest(lang *gotreesitter.Language) bool
 				}
 				shiftFound = true
 			case engine.ParseActionReduce:
-				if int(act.Symbol) >= len(lang.SymbolMetadata) || !lang.SymbolMetadata[act.Symbol].GeneratedRepeatAux {
+				if int(act.Symbol) >= len(lang.SymbolMetadata) || !strings.Contains(lang.SymbolNames[act.Symbol], "_repeat") {
 					ok = false
 				}
 				reduceFound = true

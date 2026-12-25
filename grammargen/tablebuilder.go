@@ -56,8 +56,6 @@ func generate(ctx context.Context, g *Grammar, withBlob, keepPrimaryStateIDs boo
 //   - adjacent lex ranges with one target merge (cmd/ts2go/compact.go: fn
 //     compactTransitions; the C text spells each range apart, and the merge
 //     changes no step);
-//   - generated repeat helpers are marked (InferGeneratedRepeatAuxMetadata,
-//     which the loader also runs);
 //   - the primary state ids are left out for blob builds: no runtime code
 //     reads them (the C emitter reads them when keepPrimaryStateIDs is true,
 //     and the layout check of internal/tablebuild compares them before this
@@ -69,7 +67,6 @@ func finishBlobLanguage(lang *engine.LanguageFields, keepPrimaryStateIDs bool) {
 	for i := range lang.KeywordLexStates {
 		lang.KeywordLexStates[i].Transitions = mergeLexRanges(lang.KeywordLexStates[i].Transitions)
 	}
-	engine.InferGeneratedRepeatAuxMetadata(lang)
 	if !keepPrimaryStateIDs {
 		lang.PrimaryStateIDs = nil
 	}

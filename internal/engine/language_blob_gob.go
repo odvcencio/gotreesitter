@@ -112,11 +112,10 @@ type gobLanguage struct {
 }
 
 type gobSymbolMetadata struct {
-	Name               string
-	Visible            bool
-	Named              bool
-	Supertype          bool
-	GeneratedRepeatAux bool
+	Name      string
+	Visible   bool
+	Named     bool
+	Supertype bool
 }
 
 // decodeGobLanguage reads the struct and the gotos behind it.

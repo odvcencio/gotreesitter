@@ -255,10 +255,7 @@ parsing:
   most 4,000,000 entries, or as many as the table has, if that is more. Without this
   bound a file of some hundred bytes could take gigabytes when its rows are expanded.
 
-After validation, `LoadLanguage` fills in `SymbolMetadata.GeneratedRepeatAux` on older
-blobs that predate that field.
-
-It also completes blobs that `ts2go` wrote. At the end of an extra that is a rule
+After validation, `LoadLanguage` completes blobs that `ts2go` wrote. At the end of an extra that is a rule
 of its own, such as a nested comment, the parser reduces without reading a token.
 `parser.c` says so with the lexer state `(TSStateId)(-1)`; `ts2go` stores 0, and
 `LoadLanguage` finds these states from the parse table. A blob that stores the mark

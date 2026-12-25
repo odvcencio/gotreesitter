@@ -2313,6 +2313,41 @@ func TestQueryCursorZeroRangeEndsUseLockedCUnboundedSentinel(t *testing.T) {
 	}
 }
 
+// A range that ends before it starts is ignored, and the caller hears about it, as in C
+// (C/query.c:3545-3575).
+func TestQueryCursorReportsInvalidRange(t *testing.T) {
+	lang := queryTestLanguage()
+	tree := buildSimpleTree(lang)
+	query, err := NewQuery(`[(identifier) (number)] @value`, lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, set := range map[string]func(c *QueryCursor, start, end uint32) bool{
+		"SetByteRange": func(c *QueryCursor, start, end uint32) bool { return c.SetByteRange(start, end) },
+		"SetPointRange": func(c *QueryCursor, start, end uint32) bool {
+			return c.SetPointRange(Point{Column: start}, Point{Column: end})
+		},
+	} {
+		c := query.Exec(tree.RootNode(), lang, tree.Source())
+		if !set(c, 0, 10) || !set(c, 5, 5) || !set(c, 5, 0) || !set(c, 0, 10) {
+			t.Errorf("%s: a valid range is refused", name)
+		}
+		if set(c, 10, 5) {
+			t.Errorf("%s: a range that ends before it starts is accepted", name)
+		}
+		var got []string
+		for capture, ok := c.NextCapture(); ok; capture, ok = c.NextCapture() {
+			got = append(got, capture.Node.Text(tree.Source()))
+		}
+		if len(got) != 1 || got[0] != "main" {
+			t.Errorf("%s: captures %q after an invalid range, want those of the range before it: [main]", name, got)
+		}
+		if set(nil, 0, 10) {
+			t.Errorf("%s: a nil cursor accepts a range", name)
+		}
+	}
+}
+
 func TestQueryCursorPointRangeUsesLockedCEmptyNodeBoundaries(t *testing.T) {
 	lang := queryTestLanguage()
 	zero := leaf(Symbol(1), true, 5, 5)

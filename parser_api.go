@@ -11,19 +11,15 @@ import (
 )
 
 const (
-	ParseStopAccepted           ParseStopReason = "accepted"
-	ParseStopAcceptedPrefix     ParseStopReason = "accepted_prefix"
-	ParseStopCancelled          ParseStopReason = "cancelled"
-	ParseStopInvariantViolation ParseStopReason = "invariant_violation"
-	ParseStopIterationLimit     ParseStopReason = "iteration_limit"
-	ParseStopMemoryBudget       ParseStopReason = "memory_budget"
-	ParseStopNoStacksAlive      ParseStopReason = "no_stacks_alive"
-	ParseStopNodeLimit          ParseStopReason = "node_limit"
-	ParseStopNone               ParseStopReason = "none"
-	ParseStopReuseBudget        ParseStopReason = "reuse_budget"
-	ParseStopStackDepthLimit    ParseStopReason = "stack_depth_limit"
-	ParseStopTimeout            ParseStopReason = "timeout"
-	ParseStopTokenSourceEOF     ParseStopReason = "token_source_eof"
+	ParseStopAccepted       ParseStopReason = "accepted"
+	ParseStopAcceptedPrefix ParseStopReason = "accepted_prefix"
+	ParseStopCancelled      ParseStopReason = "cancelled"
+	ParseStopIterationLimit ParseStopReason = "iteration_limit"
+	ParseStopMemoryBudget   ParseStopReason = "memory_budget"
+	ParseStopNodeLimit      ParseStopReason = "node_limit"
+	ParseStopNone           ParseStopReason = "none"
+	ParseStopTimeout        ParseStopReason = "timeout"
+	ParseStopTokenSourceEOF ParseStopReason = "token_source_eof"
 	// ParserLogLex emits token-source and token-consumption logs.
 	ParserLogLex ParserLogType = 1
 	// ParserLogParse emits parser-loop lifecycle and control-flow logs.
@@ -106,7 +102,6 @@ var (
 // ParseRuntime captures parser-loop diagnostics for a completed tree.
 type ParseRuntime struct {
 	StopReason                   ParseStopReason
-	RetryStopReason              ParseStopReason
 	IncrementalOldTreeReuseRoute bool
 	SourceLen                    uint32
 	ExpectedEOFByte              uint32
@@ -136,7 +131,6 @@ var (
 	_ [unsafe.Sizeof(ParseRuntime{})]struct{}                                = [unsafe.Sizeof(engine.ParseRuntime{})]struct{}{}
 	_ [unsafe.Alignof(ParseRuntime{})]struct{}                               = [unsafe.Alignof(engine.ParseRuntime{})]struct{}{}
 	_ [unsafe.Offsetof(ParseRuntime{}.StopReason)]struct{}                   = [unsafe.Offsetof(engine.ParseRuntime{}.StopReason)]struct{}{}
-	_ [unsafe.Offsetof(ParseRuntime{}.RetryStopReason)]struct{}              = [unsafe.Offsetof(engine.ParseRuntime{}.RetryStopReason)]struct{}{}
 	_ [unsafe.Offsetof(ParseRuntime{}.IncrementalOldTreeReuseRoute)]struct{} = [unsafe.Offsetof(engine.ParseRuntime{}.IncrementalOldTreeReuseRoute)]struct{}{}
 	_ [unsafe.Offsetof(ParseRuntime{}.SourceLen)]struct{}                    = [unsafe.Offsetof(engine.ParseRuntime{}.SourceLen)]struct{}{}
 	_ [unsafe.Offsetof(ParseRuntime{}.ExpectedEOFByte)]struct{}              = [unsafe.Offsetof(engine.ParseRuntime{}.ExpectedEOFByte)]struct{}{}
@@ -666,11 +660,9 @@ func WithParserPoolParseWorkLimits(limits ParseWorkLimits) ParserPoolOption {
 	}
 }
 
-// WithParserPoolTimeoutMicros sets the parse timeout for pooled parsers. It has
-// the effect of Parser.SetTimeoutMicros, including for the retry passes: when
-// the timeout cuts that work short, the tree keeps the stop reason of the pass
-// that produced it (usually ParseStopAccepted) and tree.RetryStopReason()
-// returns ParseStopTimeout.
+// WithParserPoolTimeoutMicros sets the parse timeout for pooled parsers, as
+// Parser.SetTimeoutMicros does. When the timeout ends a parse, the tree's
+// ParseStopReason is ParseStopTimeout.
 func WithParserPoolTimeoutMicros(timeoutMicros uint64) ParserPoolOption {
 	opt := engine.WithParserPoolTimeoutMicros(timeoutMicros)
 	return func(cfg *parserPoolConfig) {

@@ -10,33 +10,10 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
 )
 
-// TestIssue454CIncrementalDeleteMatchesFresh is the named regression case for
-// issue #454's C incremental-delete defect: ParseIncremental on a ~137 KiB
-// repeated-function C fixture, after a single-byte delete at the first "x0"
-// identifier (a transient-error edit: "x0" loses its leading letter and
-// becomes the bare integer literal "0") that defeats incremental reuse,
-// returned a 1-node ERROR tree against a fresh parse of tens of thousands of
-// nodes.
-//
-// Root cause: the incremental GLR loop explored pathological ambiguity near
-// the malformed declaration (observed ~3.08M allocated nodes for a ~64K-node
-// file -- about 48x a clean parse) and tripped ParseStopMemoryBudget. The
-// plain (DFA) ParseIncremental / ParseIncrementalProfiled entry points had no
-// fail-closed fallback for that stop reason at all; the TokenSource entry
-// points had a retry-as-full ladder (shouldRetryIncrementalParseAsFull) but
-// it never triggers for ParseStopMemoryBudget either, since neither
-// fullParseRetryMaxStacksOverrideForOrigin nor fullParseRetryNodeLimitOverride
-// key off that stop reason (and widening the GLR stack/node cap is the wrong
-// direction for a runaway-allocation failure regardless). The fix
-// (shouldRetryIncrementalMemoryBudgetAsPlainFull and its DFA/TokenSource
-// fallbacks, parser_retry.go) discards a memory-budget-aborted incremental
-// attempt and substitutes exactly one plain, default-budget full parse. This
-// test proves the result converges to a byte-identical tree (full deep-digest
-// comparison, the same digest stream the cgo oracle uses) and that the other
-// two single-byte edit classes at the same site keep genuine old-tree reuse
-// (this fix is scoped narrower than c_sharp/php's blanket reuse decline).
-// The core keeps the suffix and completes its long EOF list reduction. It must
-// accept and match the complete fresh digest.
+// TestIssue454CIncrementalDeleteMatchesFresh: in a C file of 137 KiB a deleted byte turns the name
+// "x0" into the number 0, which is an error there. The reparse once ran into its memory budget and
+// returned a tree of one ERROR node (#454). It must give the tree of a fresh parse, and the other two
+// edits of one byte at the same place must reuse the old tree.
 func TestIssue454CIncrementalDeleteMatchesFresh(t *testing.T) {
 	runIssue454CRecoveryRoutes(t, testIssue454CIncrementalDeleteMatchesFresh)
 }
@@ -144,29 +121,10 @@ func testIssue454CIncrementalDeleteMatchesFresh(t *testing.T, lang *gotreesitter
 	}
 }
 
-// TestIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry is the
-// downstream #454 follow-up report's §6 finding: on the same reuse-hostile C
-// delete that trips the incremental_parse_reuse_budget_full_retry fallback,
-// plain ParseIncremental took 3.56s and ParseIncrementalProfiled took 512ms
-// on the same edited old tree, producing the same resulting tree. Both entry
-// points share one GLR loop (parseInternal); the only difference is whether a
-// caller-visible *incrementalParseTiming record exists.
-//
-// Root cause: incrementalReuseHostile (parser_reuse_budget.go), the guard
-// that arms the reuse-budget stop (ParseStopReuseBudget), read
-// timing.reusedBytes and returned false unconditionally when timing was nil.
-// Plain ParseIncremental never allocates a timing record, so the reuse-budget
-// stop -- and the cheap single-full-parse fallback behind it
-// (shouldRetryIncrementalMemoryBudgetAsPlainFull) -- never armed on that path.
-// The unbudgeted incremental attempt kept exploring until some other, more
-// expensive stop condition (or ladder) took over. Profiling was choosing the
-// route, not only observing it.
-//
-// The fix threads reused-byte tracking through a local accumulator that both
-// entry points populate unconditionally, so the same budget stop -- and the
-// same cheap fallback -- fires regardless of whether the caller wants
-// profiling output.
-// The core must keep positive reuse without changing the profiling decision.
+// TestIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry: after the same edit ParseIncremental
+// once took 3.56 s and ParseIncrementalProfiled 512 ms, because only the call with a profile gave up
+// a hopeless reparse (#454). Both must give the same tree, and the plain call must not take more than
+// three times as long.
 func TestIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry(t *testing.T) {
 	runIssue454CRecoveryRoutes(t, testIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry)
 }
