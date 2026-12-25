@@ -99,7 +99,13 @@ func (s *Store) claim() Handle {
 }
 
 // fill sets the record that claim gave out.
-func (s *Store) fill(h Handle, r rec) { *s.recAt(uint32(h >> 1)) = r }
+func (s *Store) fill(h Handle, r rec) {
+	*s.recAt(uint32(h >> 1)) = r
+	if s.logging && r.childCount > 0 {
+		m, bit := s.marksOf(h)
+		m.hasKids |= bit
+	}
+}
 
 // add is claim and fill for a record that owns no storage.
 func (s *Store) add(r rec) Handle {
@@ -727,6 +733,10 @@ func (p *Parser) newNodeRec(sym Symbol, children []Handle, productionID uint16) 
 	self := p.rec(h)
 	self.symbol = sym
 	self.childCount = uint32(len(children))
+	if p.logging && len(children) > 0 {
+		m, bit := p.marksOf(h)
+		m.hasKids |= bit
+	}
 	self.childrenStart = start
 	self.flags = fl
 	self.parseState = 0
@@ -1344,6 +1354,9 @@ func (p *Parser) findMultiWalkInto() (repeats []Handle, hasRepeats bool, ok bool
 			continue
 		}
 		m.reached |= bit
+		if !p.fresh && m.hasKids&bit == 0 {
+			continue
+		}
 		r := p.rec(h)
 		if ledActive && r.childCount > 0 {
 			discoveryWork++
