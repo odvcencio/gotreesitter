@@ -40,6 +40,17 @@ func TestGenerateAllDeterministicAndCleanOnRepo(t *testing.T) {
 			t.Errorf("%s missing generated header", name)
 		}
 	}
+	// The comments of fields and interface methods come along, with the public name of a renamed field.
+	for name, want := range map[string]string{
+		"language.go":   "\t// Name is the name of the language, such as \"go\".\n\tName string\n",
+		"query.go":      "\t// Name is the name in the query, without the @.\n\tName ",
+		"parser_api.go": "\t// StopReason is why the parse ended.",
+		"external.go":   "\t// Create returns the state of a scanner at the start of a text.",
+	} {
+		if !bytes.Contains(first[name], []byte(want)) {
+			t.Errorf("%s has no %q", name, want)
+		}
+	}
 	if err := run(root, false); err != nil {
 		t.Fatalf("repo root facade out of sync with facadegen: %v", err)
 	}

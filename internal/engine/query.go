@@ -163,12 +163,14 @@ func (p QueryPredicate) PropertyPredicate() (property QueryPropertyPredicate, ok
 
 // QueryMatch represents a successful pattern match with its captures.
 type QueryMatch struct {
+	// PatternIndex is the number of the pattern in the query, from 0.
 	PatternIndex int
 	Captures     []QueryCapture
 }
 
 // QueryCapture is a single captured node within a match.
 type QueryCapture struct {
+	// CaptureName is the name in the query, without the @.
 	CaptureName string
 	Node        *Node
 	// override is what a directive replaced; nil for most captures.
@@ -559,11 +561,13 @@ func (c *QueryCursor) DidExceedMatchLimit() bool {
 	return c.didExceedMatchLim
 }
 
-// SetMatchWorkBudget bounds the number of enumeration steps the matcher may
-// take per (pattern,node) attempt, guarding against pathological O(2^n)
-// queries. A limit of 0 means unlimited. The default is defaultQueryMatchWorkBudget.
-// On exhaustion the cursor returns bounded partial results and DidExceedMatchLimit
-// reports true, mirroring C tree-sitter's over-limit behavior.
+// SetMatchWorkBudget limits the steps that the cursor takes in its whole run. 0 means no limit.
+// At the limit the cursor stops: it returns the matches that it has found, and
+// DidExceedMatchLimit reports true.
+//
+// A cursor on which this is not called limits the attempt to match one pattern at one node
+// instead, to 1,000,000 steps. That stops a query whose work grows exponentially, and an ordinary
+// query never gets there, however large the tree is.
 func (c *QueryCursor) SetMatchWorkBudget(limit int) {
 	if c == nil {
 		return

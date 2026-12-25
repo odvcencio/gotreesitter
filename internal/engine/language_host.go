@@ -7,15 +7,25 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
-// ExternalScanner is the engine-internal external scanner interface.
-// Its Scan method accepts *scanner.Lexer directly; root's host bridge adapts
-// public gotreesitter.ExternalScanner values with zero allocations via an
-// offset-0 pointer conversion on ExternalLexer.
+// In the facade, Scan takes an *ExternalLexer. The bridge converts the pointer without an
+// allocation, because the *scanner.Lexer stands at offset 0 of an ExternalLexer.
+
+// ExternalScanner reads the external tokens of a grammar, as the scanner.c of a C grammar does.
+// docs/external-scanners.md shows how to write one.
 type ExternalScanner interface {
+	// Create returns the state of a scanner at the start of a text. The other methods get it as
+	// payload.
 	Create() any
+	// Destroy ends the use of a state.
 	Destroy(payload any)
+	// Serialize writes the state into buf, which has 1024 bytes, and returns how many bytes it used.
 	Serialize(payload any, buf []byte) int
+	// Deserialize sets the state to what Serialize wrote. An empty buf is the state at the start of
+	// a text.
 	Deserialize(payload any, buf []byte)
+	// Scan looks for an external token at the position of lexer. validSymbols[i] tells whether the
+	// parser can use token i there. When Scan finds one, it gives Language.ExternalSymbols[i] to
+	// lexer.SetResultSymbol and returns true.
 	Scan(payload any, lexer *scanner.Lexer, validSymbols []bool) bool
 }
 
@@ -24,50 +34,70 @@ type ExternalScanner interface {
 // list publicLanguageFields names. The other ones are the tables, whose layout
 // can change: outside the engine, internal/langtables reads and makes them.
 type LanguageFields struct {
-	LanguageName                   string
-	GeneratedByGrammargen          bool
-	LanguageVersion                uint32
-	SymbolCount                    uint32
-	TokenCount                     uint32
-	ExternalTokenCount             uint32
-	StateCount                     uint32
-	LargeStateCount                uint32
-	FieldCount                     uint32
-	ProductionIDCount              uint32
-	SymbolNames                    []string
-	SymbolMetadata                 []SymbolMetadata
-	FieldNames                     []string
-	ParseTable                     [][]uint16
-	SmallParseTable                []uint16
-	SmallParseTableMap             []uint32
-	ParseActions                   []ParseActionEntry
-	LargeStateGotos                map[uint64]StateID
-	LexModes                       []LexMode
-	LexStates                      []LexState
-	KeywordLexStates               []LexState
-	KeywordCaptureToken            Symbol
-	LayoutFallbackLexState         uint16
-	HasLayoutFallbackLexState      bool
-	FieldMapSlices                 [][2]uint16
-	FieldMapEntries                []FieldMapEntry
-	AliasSequences                 [][]Symbol
-	ProductionSignatures           []ProductionSignature
-	PrimaryStateIDs                []StateID
-	ReservedWords                  []Symbol
-	MaxReservedWordSetSize         uint16
+	// LanguageName is the name of the language, such as "go".
+	LanguageName          string
+	GeneratedByGrammargen bool
+	// LanguageVersion is the ABI version of the grammar.
+	LanguageVersion uint32
+	// SymbolCount is the number of symbols without the aliases. The first TokenCount of them are the
+	// tokens.
+	SymbolCount uint32
+	TokenCount  uint32
+	// ExternalTokenCount is the number of tokens that the ExternalScanner reads.
+	ExternalTokenCount uint32
+	// StateCount is the number of parse states.
+	StateCount      uint32
+	LargeStateCount uint32
+	// FieldCount is the number of fields. They are numbered from 1.
+	FieldCount        uint32
+	ProductionIDCount uint32
+	// SymbolNames has the name of each symbol. Symbol 0 is the end of the text. The aliases follow
+	// after SymbolCount.
+	SymbolNames []string
+	// SymbolMetadata has the kind of each symbol, in the order of SymbolNames.
+	SymbolMetadata []SymbolMetadata
+	// FieldNames has the name of each field. FieldNames[0] is empty. A grammar without fields has
+	// no names at all.
+	FieldNames                []string
+	ParseTable                [][]uint16
+	SmallParseTable           []uint16
+	SmallParseTableMap        []uint32
+	ParseActions              []ParseActionEntry
+	LargeStateGotos           map[uint64]StateID
+	LexModes                  []LexMode
+	LexStates                 []LexState
+	KeywordLexStates          []LexState
+	KeywordCaptureToken       Symbol
+	LayoutFallbackLexState    uint16
+	HasLayoutFallbackLexState bool
+	FieldMapSlices            [][2]uint16
+	FieldMapEntries           []FieldMapEntry
+	AliasSequences            [][]Symbol
+	ProductionSignatures      []ProductionSignature
+	PrimaryStateIDs           []StateID
+	ReservedWords             []Symbol
+	MaxReservedWordSetSize    uint16
+	// SupertypeSymbols lists the symbols that stand for a group of others, such as "expression".
+	// Grammars below version 15 do not have this list: there, look at SymbolMetadata.Supertype.
 	SupertypeSymbols               []Symbol
 	SupertypeMapSlices             [][2]uint16
 	SupertypeMapEntries            []Symbol
 	HiddenChoicePassthroughSymbols []bool
-	Metadata                       LanguageMetadata
-	ExternalScanner                ExternalScanner
-	ExternalSymbols                []Symbol
-	ImmediateTokens                []bool
-	ZeroWidthTokens                []bool
-	ExternalLexStates              [][]bool
-	InitialState                   StateID
-	NonTerminalAliasMap            [][]Symbol
-	LexerEndStates                 []bool // see SetLexerEndStates
+	// Metadata is the version of the grammar.
+	Metadata LanguageMetadata
+	// ExternalScanner reads the tokens that the tables cannot describe. LoadLanguage leaves it nil:
+	// set it before the first parse, or use grammars.LoadLanguage.
+	ExternalScanner ExternalScanner
+	// ExternalSymbols has the symbol of each external token, for ExternalLexer.SetResultSymbol.
+	ExternalSymbols []Symbol
+	ImmediateTokens []bool
+	ZeroWidthTokens []bool
+	// ExternalLexStates tells which external tokens are possible in each state of the scanner. A row
+	// of it is the argument validSymbols of ExternalScanner.Scan.
+	ExternalLexStates   [][]bool
+	InitialState        StateID
+	NonTerminalAliasMap [][]Symbol
+	LexerEndStates      []bool // see SetLexerEndStates
 }
 
 // LanguageHost reads the fields that gotreesitter.Language has too. A program

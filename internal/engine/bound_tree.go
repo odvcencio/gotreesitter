@@ -6,9 +6,8 @@ type BoundTree struct {
 	tree *Tree
 }
 
-// Bind creates a BoundTree from a Tree. The Tree must have been created with
-// a Language (via NewTree or a Parser). Returns a BoundTree that delegates to
-// the underlying Tree's Language and Source.
+// Bind returns a BoundTree for a tree that a parser returned. It takes the language and the
+// source from the tree.
 func Bind(tree *Tree) *BoundTree {
 	return &BoundTree{tree: tree}
 }

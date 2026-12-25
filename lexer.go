@@ -23,7 +23,8 @@ type IncrementalReuseTokenSource interface {
 	SupportsIncrementalReuse() bool
 }
 
-// Point is a row/column position in source text.
+// Point is a position in the source text. Row and Column count from 0. Column counts bytes, or
+// UTF-16 code units where the function or the type says so.
 type Point struct {
 	Row    uint32
 	Column uint32
@@ -43,7 +44,7 @@ type PointSkippableTokenSource interface {
 	SkipToByteWithPoint(offset uint32, pt Point) Token
 }
 
-// Range is a span of source text.
+// Range is a span of source text. EndByte is the byte after the span, and EndPoint is its position.
 type Range struct {
 	StartByte  uint32
 	EndByte    uint32
@@ -60,16 +61,24 @@ var (
 	_ [unsafe.Offsetof(Range{}.EndPoint)]struct{}   = [unsafe.Offsetof(engine.Range{}.EndPoint)]struct{}{}
 )
 
-// Token is a lexed token with position info.
+// Token is a token that a TokenSource gives to the parser.
 type Token struct {
-	Text                 string
-	StartByte            uint32
-	EndByte              uint32
-	StartPoint           Point
-	EndPoint             Point
-	Symbol               Symbol
-	Missing              bool
-	NoLookahead          bool
+	// Text is for the TokenSource itself. The parser does not read it.
+	Text      string
+	StartByte uint32
+	// EndByte is the byte after the token.
+	EndByte    uint32
+	StartPoint Point
+	EndPoint   Point
+	// Symbol is the token of the Language. 0 is the end of the text.
+	Symbol Symbol
+	// Missing marks a token that the text does not have and that the TokenSource adds. The tree gets a
+	// MISSING node for it.
+	Missing bool
+	// NoLookahead marks a synthetic EOF used to force EOF-table reductions
+	// without consuming input, matching tree-sitter's lex_state = -1.
+	NoLookahead bool
+	// ExternalScannerToken marks tokens produced by an external scanner.
 	ExternalScannerToken bool
 }
 
@@ -89,6 +98,8 @@ var (
 
 // TokenSource provides tokens to the parser.
 type TokenSource interface {
+	// Next returns the next token. It should skip whitespace and comments
+	// as appropriate for the language. Returns a zero-Symbol token at EOF.
 	Next() Token
 }
 
