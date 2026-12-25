@@ -147,10 +147,7 @@ func loadGeneratedYAMLLanguagesForParity(t *testing.T) (*gotreesitter.Language, 
 	t.Helper()
 
 	if yamlOwnedGrammarCache.lang == nil && yamlOwnedGrammarCache.err == nil {
-		// Use the ccore YAML recipe (YAMLCoreGrammar, which sets BinaryRepeatMode
-		// so C-faithful subtree balancing never rotates a repeat subtree into a
-		// block_sequence_item alias slot, matching shipped grammars/grammar_blobs/yaml.bin).
-		yamlOwnedGrammarCache.lang, yamlOwnedGrammarCache.err = generateWithTimeout(YAMLCoreGrammar(), 90*time.Second)
+		yamlOwnedGrammarCache.lang, yamlOwnedGrammarCache.err = generateWithTimeout(YAMLGrammar(), 90*time.Second)
 	}
 	if yamlOwnedGrammarCache.err != nil {
 		t.Fatalf("generate owned YAML grammar: %v", yamlOwnedGrammarCache.err)
@@ -158,4 +155,28 @@ func loadGeneratedYAMLLanguagesForParity(t *testing.T) (*gotreesitter.Language, 
 	refLang := grammars.YamlLanguage()
 	adaptExternalScanner(refLang, yamlOwnedGrammarCache.lang)
 	return yamlOwnedGrammarCache.lang, refLang
+}
+
+func assertGeneratedAndReferenceDeepParity(t *testing.T, genLang, refLang *gotreesitter.Language, src string) {
+	t.Helper()
+
+	data := []byte(src)
+	genTree, err := gotreesitter.NewParser(genLang).Parse(data)
+	if err != nil {
+		t.Fatalf("generated parse: %v", err)
+	}
+	refTree, err := gotreesitter.NewParser(refLang).Parse(data)
+	if err != nil {
+		t.Fatalf("reference parse: %v", err)
+	}
+
+	genRoot := genTree.RootNode()
+	refRoot := refTree.RootNode()
+	if genRoot.HasError() != refRoot.HasError() {
+		t.Fatalf("error mismatch: gen=%v ref=%v\nGEN: %s\nREF: %s", genRoot.HasError(), refRoot.HasError(), safeSExpr(genRoot, genLang, 256), safeSExpr(refRoot, refLang, 256))
+	}
+	divs := compareTreesDeep(genRoot, genLang, refRoot, refLang, "root", 10)
+	if len(divs) > 0 {
+		t.Fatalf("deep mismatch\nGEN: %s\nREF: %s\nDIVS: %v", safeSExpr(genRoot, genLang, 256), safeSExpr(refRoot, refLang, 256), divs)
+	}
 }

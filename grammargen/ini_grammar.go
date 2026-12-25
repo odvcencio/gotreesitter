@@ -30,11 +30,12 @@ func INIGrammar() *Grammar {
 	// Newline as explicit token (line boundaries matter in INI)
 	g.Define("_newline", Token(Repeat1(Pat(`[\r\n]`))))
 
-	// section: header followed by pairs/comments until next section
-	g.Define("section", Seq(
+	// section: header followed by pairs/comments until next section. A line
+	// after a section belongs to the section, not to the document.
+	g.Define("section", PrecRight(0, Seq(
 		Sym("section_header"),
 		Repeat(Sym("_section_body")),
-	))
+	)))
 
 	g.Define("_section_body", Choice(
 		Sym("pair"),

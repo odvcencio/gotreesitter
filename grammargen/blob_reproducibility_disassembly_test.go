@@ -7,6 +7,5 @@ func init() {
 	blobReproducibilityCases = append(blobReproducibilityCases, blobReproducibilityCase{
 		name:     "disassembly",
 		blobPath: "../grammars/grammar_blobs/disassembly.bin",
-		lrSplit:  false,
 	})
 }

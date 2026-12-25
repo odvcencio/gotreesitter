@@ -13,8 +13,6 @@ import (
 
 func tablebuildEmitCTestGrammar() *Grammar {
 	g := NewGrammar("emitc_tablebuild_full")
-	g.TableBuilder = TableBuilderTreeSitter
-	g.TableBuilderExactEOF = true
 	g.SetWord("identifier")
 	g.SetExtras(Pat(`\s`))
 	g.SetSupertypes("expression")
@@ -56,7 +54,7 @@ func TestEmitCTableBuilderSupertypesAliasesAndQueriesOnCRuntime(t *testing.T) {
 		t.Fatalf("GenerateLanguageForC: %v", err)
 	}
 	if len(lang.PrimaryStateIDs) != int(lang.StateCount) {
-		t.Fatalf("GenerateLanguageForC(TableBuilderTreeSitter) len(PrimaryStateIDs) = %d, want %d", len(lang.PrimaryStateIDs), lang.StateCount)
+		t.Fatalf("GenerateLanguageForC len(PrimaryStateIDs) = %d, want %d", len(lang.PrimaryStateIDs), lang.StateCount)
 	}
 	if len(lang.SymbolNames) <= int(lang.SymbolCount) {
 		t.Fatalf("fixture must have unique aliases: len(SymbolNames)=%d SymbolCount=%d", len(lang.SymbolNames), lang.SymbolCount)
@@ -232,17 +230,5 @@ func TestEmitCLegacyUnsortedFieldIDsMatchCRuntime(t *testing.T) {
 	}
 	if len(want) != 4 {
 		t.Fatalf("want 4 captures, got %d:\n%s", len(want), strings.Join(want, "\n"))
-	}
-}
-
-func TestExtendGrammarPreservesTableBuilderExactEOF(t *testing.T) {
-	base := NewGrammar("base")
-	base.TableBuilder = TableBuilderTreeSitter
-	base.TableBuilderExactEOF = true
-	base.Define("root", Str("a"))
-
-	ext := ExtendGrammar("ext", base, func(g *Grammar) {})
-	if !ext.TableBuilderExactEOF {
-		t.Fatal("ExtendGrammar dropped TableBuilderExactEOF")
 	}
 }

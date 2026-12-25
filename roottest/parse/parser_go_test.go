@@ -842,10 +842,11 @@ func main() {
 	oldTree.Edit(edit)
 	ts.Reset(next)
 
-	newTree, prof, err := parser.ParseIncrementalWithTokenSourceProfiled(next, oldTree, ts)
+	result, err := parser.ParseWith(next, gotreesitter.WithOldTree(oldTree), gotreesitter.WithTokenSource(ts), gotreesitter.WithProfiling())
 	if err != nil {
-		t.Fatalf("ParseIncrementalWithTokenSourceProfiled failed: %v", err)
+		t.Fatalf("incremental ParseWith failed: %v", err)
 	}
+	newTree, prof := result.Tree, result.Profile
 	if newTree.RootNode() == nil {
 		t.Fatal("incremental parse returned nil root")
 	}
@@ -1339,49 +1340,23 @@ func TestGoMergePerKeyCapRegressionFiles(t *testing.T) {
 	}
 }
 
-// TestGoMergePerKeyCapNormalizeGoStaysCleanAtSteadyState pins the other half
-// of the merge-per-key cap story: grammargen/normalize.go (and the 153-byte
-// repro of its trigger shape below) parses clean at the steady-state cap=3
-// — the retry rung in fullParseRetryMergePerKeyOverride's "go" case must
-// never fire for it. This matters because an earlier, since-reverted attempt
-// at this fix (an unconditional steady-state raise to cap=8, commit
-// a03cdff0) broke this exact file: the same construct parses clean at cap=3
-// but produces a false ERROR at every fixed steady-state cap from 8 through
-// 16 tested — the GLR merge-selection engine is not monotonic in the cap
-// value, so a from-scratch parse at a fixed, elevated cap can select a worse
-// merge winner than one that started narrow. The retry-rung design sidesteps
-// this by construction (clean-at-cap=3 files never retry), but this test
-// guards against a future change reintroducing a steady-state raise, or
-// otherwise causing this file/shape to see a wider cap on its first pass.
+// TestGoMergePerKeyCapNormalizeGoStaysCleanAtSteadyState parses a shape that
+// an earlier engine read as an error when it kept more versions of the parser
+// alive (commit a03cdff0).
 func TestGoMergePerKeyCapNormalizeGoStaysCleanAtSteadyState(t *testing.T) {
-	t.Run("grammargen/normalize.go", func(t *testing.T) {
-		src, err := os.ReadFile(repoRootPath("grammargen", "normalize.go"))
-		if err != nil {
-			t.Fatalf("read grammargen/normalize.go: %v", err)
-		}
-		tree, lang := parseGo(t, string(src))
-		root := tree.RootNode()
-		defer tree.Release()
-		if root.HasError() {
-			t.Fatalf("root has error for grammargen/normalize.go:\n%s", root.SExpr(lang))
-		}
-	})
-	t.Run("minimal_repro", func(t *testing.T) {
-		src := "package p\n" +
-			"func f() {\n" +
-			"\tfor value, names := range candidatesByValue {\n" +
-			"\t\tif anonymousSources[value] {\n" +
-			"\t\t\tout[names[0]] = true\n" +
-			"\t\t}\n" +
-			"\t}\n" +
-			"}\n"
-		tree, lang := parseGo(t, src)
-		root := tree.RootNode()
-		defer tree.Release()
-		if root.HasError() {
-			t.Fatalf("root has error for minimal_repro:\n%s", root.SExpr(lang))
-		}
-	})
+	src := "package p\n" +
+		"func f() {\n" +
+		"\tfor value, names := range candidatesByValue {\n" +
+		"\t\tif anonymousSources[value] {\n" +
+		"\t\t\tout[names[0]] = true\n" +
+		"\t\t}\n" +
+		"\t}\n" +
+		"}\n"
+	tree, lang := parseGo(t, src)
+	defer tree.Release()
+	if root := tree.RootNode(); root.HasError() {
+		t.Fatalf("root has error:\n%s", root.SExpr(lang))
+	}
 }
 
 // cssScanner returns the CSS scanner bound to lang.

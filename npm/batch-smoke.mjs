@@ -23,7 +23,7 @@ assert.deepEqual(await queryBatch(documents, kotlin), expected);
 const budget = process.env.GOT_PARSE_MEMORY_BUDGET_MB;
 try {
   process.env.GOT_PARSE_MEMORY_BUDGET_MB = '1';
-  await assert.rejects(queryBatch(['first = 1\n', 'value = 1\n'.repeat(1024)], {
+  await assert.rejects(queryBatch(['first = 1\n', 'value = 1\n'.repeat(4096)], {
     language: 'python',
     query: '(identifier) @name',
   }), (error) => {

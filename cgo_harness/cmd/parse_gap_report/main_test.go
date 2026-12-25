@@ -230,8 +230,8 @@ func TestRunGoEditReportsIncrementalAttribution(t *testing.T) {
 	if stats.TreeEditNS <= 0 {
 		t.Fatalf("TreeEditNS = %d, want > 0", stats.TreeEditNS)
 	}
-	if stats.ParseWallNS != stats.IncrementalReuseNS+stats.IncrementalReparseNS {
-		t.Fatalf("ParseWallNS = %d, want reuse + reparse = %d", stats.ParseWallNS, stats.IncrementalReuseNS+stats.IncrementalReparseNS)
+	if stats.ParseWallNS != stats.IncrementalReparseNS {
+		t.Fatalf("ParseWallNS = %d, want the reparse time %d", stats.ParseWallNS, stats.IncrementalReparseNS)
 	}
 	if stats.EditFixture != "function_body_single_byte" || stats.EditReplacement != "x" {
 		t.Fatalf("edit fixture = %q replacement=%q, want function_body_single_byte/x", stats.EditFixture, stats.EditReplacement)

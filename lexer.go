@@ -92,35 +92,33 @@ var (
 
 // Token is a lexed token with position info.
 type Token struct {
-	Text                     string
-	StartByte                uint32
-	EndByte                  uint32
-	StartPoint               Point
-	EndPoint                 Point
-	lexerLookaheadEndByte    uint32
-	missingStackRef          uint32
-	ExternalScannerStartByte uint32
-	lexerSkippedPrefixStart  uint32
-	Symbol                   Symbol
-	Missing                  bool
-	NoLookahead              bool
-	ExternalScannerToken     bool
-	lexFlags                 uint8
+	Text                    string
+	StartByte               uint32
+	EndByte                 uint32
+	StartPoint              Point
+	EndPoint                Point
+	lexerLookaheadEndByte   uint32
+	missingStackRef         uint32
+	lexerSkippedPrefixStart uint32
+	Symbol                  Symbol
+	Missing                 bool
+	NoLookahead             bool
+	ExternalScannerToken    bool
+	lexFlags                uint8
 }
 
 var (
-	_ [unsafe.Sizeof(Token{})]struct{}                            = [unsafe.Sizeof(engine.Token{})]struct{}{}
-	_ [unsafe.Alignof(Token{})]struct{}                           = [unsafe.Alignof(engine.Token{})]struct{}{}
-	_ [unsafe.Offsetof(Token{}.Text)]struct{}                     = [unsafe.Offsetof(engine.Token{}.Text)]struct{}{}
-	_ [unsafe.Offsetof(Token{}.StartByte)]struct{}                = [unsafe.Offsetof(engine.Token{}.StartByte)]struct{}{}
-	_ [unsafe.Offsetof(Token{}.EndByte)]struct{}                  = [unsafe.Offsetof(engine.Token{}.EndByte)]struct{}{}
-	_ [unsafe.Offsetof(Token{}.StartPoint)]struct{}               = [unsafe.Offsetof(engine.Token{}.StartPoint)]struct{}{}
-	_ [unsafe.Offsetof(Token{}.EndPoint)]struct{}                 = [unsafe.Offsetof(engine.Token{}.EndPoint)]struct{}{}
-	_ [unsafe.Offsetof(Token{}.ExternalScannerStartByte)]struct{} = [unsafe.Offsetof(engine.Token{}.ExternalScannerStartByte)]struct{}{}
-	_ [unsafe.Offsetof(Token{}.Symbol)]struct{}                   = [unsafe.Offsetof(engine.Token{}.Symbol)]struct{}{}
-	_ [unsafe.Offsetof(Token{}.Missing)]struct{}                  = [unsafe.Offsetof(engine.Token{}.Missing)]struct{}{}
-	_ [unsafe.Offsetof(Token{}.NoLookahead)]struct{}              = [unsafe.Offsetof(engine.Token{}.NoLookahead)]struct{}{}
-	_ [unsafe.Offsetof(Token{}.ExternalScannerToken)]struct{}     = [unsafe.Offsetof(engine.Token{}.ExternalScannerToken)]struct{}{}
+	_ [unsafe.Sizeof(Token{})]struct{}                        = [unsafe.Sizeof(engine.Token{})]struct{}{}
+	_ [unsafe.Alignof(Token{})]struct{}                       = [unsafe.Alignof(engine.Token{})]struct{}{}
+	_ [unsafe.Offsetof(Token{}.Text)]struct{}                 = [unsafe.Offsetof(engine.Token{}.Text)]struct{}{}
+	_ [unsafe.Offsetof(Token{}.StartByte)]struct{}            = [unsafe.Offsetof(engine.Token{}.StartByte)]struct{}{}
+	_ [unsafe.Offsetof(Token{}.EndByte)]struct{}              = [unsafe.Offsetof(engine.Token{}.EndByte)]struct{}{}
+	_ [unsafe.Offsetof(Token{}.StartPoint)]struct{}           = [unsafe.Offsetof(engine.Token{}.StartPoint)]struct{}{}
+	_ [unsafe.Offsetof(Token{}.EndPoint)]struct{}             = [unsafe.Offsetof(engine.Token{}.EndPoint)]struct{}{}
+	_ [unsafe.Offsetof(Token{}.Symbol)]struct{}               = [unsafe.Offsetof(engine.Token{}.Symbol)]struct{}{}
+	_ [unsafe.Offsetof(Token{}.Missing)]struct{}              = [unsafe.Offsetof(engine.Token{}.Missing)]struct{}{}
+	_ [unsafe.Offsetof(Token{}.NoLookahead)]struct{}          = [unsafe.Offsetof(engine.Token{}.NoLookahead)]struct{}{}
+	_ [unsafe.Offsetof(Token{}.ExternalScannerToken)]struct{} = [unsafe.Offsetof(engine.Token{}.ExternalScannerToken)]struct{}{}
 )
 
 // TokenSource provides tokens to the parser.

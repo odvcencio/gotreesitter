@@ -54,7 +54,6 @@ func runPublicNullableSiblingRepeatWitness(t *testing.T) {
 
 	// The unsupported nullable repetition itself.
 	source := "(number)\n((number)? (string)?)+"
-	plusPos := strings.Index(source, "+")
 	q, err := gotreesitter.NewQuery(source, lang)
 	if err == nil {
 		// Unfixed code accepts the query and hangs when the first cursor
@@ -76,9 +75,8 @@ func runPublicNullableSiblingRepeatWitness(t *testing.T) {
 		}
 		t.Fatalf("NewQuery(nullable sibling repeat) unexpectedly succeeded")
 	}
-	wantPosition := fmt.Sprintf("position %d", plusPos)
-	if !strings.Contains(err.Error(), wantPosition) {
-		t.Fatalf("NewQuery(nullable sibling repeat) error = %q, want it to contain %q", err.Error(), wantPosition)
+	if want := "at line 2, column 22: +"; !strings.Contains(err.Error(), want) {
+		t.Fatalf("NewQuery(nullable sibling repeat) error = %q, want it to contain %q", err.Error(), want)
 	}
 
 	// Controls: consuming repetition, an ordinary optional sibling with
@@ -168,20 +166,17 @@ func checkPublicRepeats(t *testing.T, valid, invalid []string) {
 	}
 	for _, source := range invalid {
 		_, err := gotreesitter.NewQuery(source, lang)
-		want := fmt.Sprintf("position %d", strings.Index(source, "+"))
+		want := fmt.Sprintf("at line 1, column %d: +", strings.Index(source, "+")+1)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("NewQuery(%q): %v, want %s", source, err, want)
 		}
 	}
 }
 
-func TestPublicRepeatTerminationFollowsCAndLoweredPlan(t *testing.T) {
+func TestPublicRepeatTermination(t *testing.T) {
 	if !publicTerminationWitnessChild(t) {
 		return
 	}
-	// These rows check termination only. For [((number)? (string)?)+ (pair)]
-	// lowering rewires the repeat step to the next arm, losing the repetition
-	// and gaining pattern-map entries. This existing behavior differs from C.
 	checkPublicRepeats(t, []string{
 		`((number)? (string)?)*`,
 		`[(number) (string)?]*`,
@@ -199,11 +194,11 @@ func TestPublicRepeatTerminationFollowsCAndLoweredPlan(t *testing.T) {
 		`[(document (((number)? (string)?)+ (pair)) .) (string)]`,
 		`(((number)?)+)?`,
 	})
-	// Stricter than the old public parser. C loops in the wildcard root walk.
+	// C loops in the walk over the wildcard root.
 	checkPublicRepeats(t, nil, []string{"(_ (number)?)+"})
 }
 
-func TestPublicAlternationArmRepeatFollowsCAndLoweredPlan(t *testing.T) {
+func TestPublicAlternationArmRepeatTermination(t *testing.T) {
 	if !publicTerminationWitnessChild(t) {
 		return
 	}

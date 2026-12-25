@@ -193,17 +193,6 @@ func (h *Highlighter) HighlightIncrementalUTF16(source []uint16, oldTree *Tree) 
 	return h.highlightTreeUTF16(tree), tree
 }
 
-// HighlightIncrementalUTF16Bytes is like HighlightIncrementalUTF16 for
-// endian-specific UTF-16 bytes.
-func (h *Highlighter) HighlightIncrementalUTF16Bytes(source []byte, oldTree *Tree, order UTF16ByteOrder) ([]UTF16HighlightRange, *Tree, error) {
-	units, err := DecodeUTF16Bytes(source, order)
-	if err != nil {
-		return nil, nil, err
-	}
-	ranges, tree := h.HighlightIncrementalUTF16(units, oldTree)
-	return ranges, tree, nil
-}
-
 // Highlight parses the source code and executes the highlight query, returning
 // a slice of HighlightRange sorted by StartByte. When ranges overlap, the
 // higher (#set! priority N) wins. At equal priority the inner (narrower) capture
@@ -285,15 +274,6 @@ func (h *Highlighter) HighlightTreeRangeUTF16(tree *Tree, startCodeUnit, endCode
 		endByte, _ = tree.UTF8ByteForUTF16Offset(endCodeUnit + 1)
 	}
 	return highlightRangesToUTF16(tree, h.HighlightTreeRange(tree, startByte, endByte))
-}
-
-// HighlightUTF16Bytes is like HighlightUTF16 for endian-specific UTF-16 bytes.
-func (h *Highlighter) HighlightUTF16Bytes(source []byte, order UTF16ByteOrder) ([]UTF16HighlightRange, error) {
-	units, err := DecodeUTF16Bytes(source, order)
-	if err != nil {
-		return nil, err
-	}
-	return h.HighlightUTF16(units), nil
 }
 
 func (h *Highlighter) parse(source []byte, oldTree *Tree) *Tree {

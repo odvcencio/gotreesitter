@@ -9,6 +9,7 @@ import (
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // External token indexes for the XML grammar. This is the external index
@@ -250,10 +251,10 @@ func (xMLExternalScanner) Deserialize(payload any, buf []byte) {
 		// scanner.c:258-263
 		nameLen := int(at(pos))
 		pos++
-		s.tags = xmlPushTag(s.tags, nil)
-		name := &s.tags[len(s.tags)-1]
-		for k := range nameLen {
-			*name = append(*name, at(pos+k))
+		rest := buf[min(pos, len(buf)):]
+		s.tags = xmlPushTag(s.tags, rest[:min(nameLen, len(rest))])
+		for name := &s.tags[len(s.tags)-1]; len(*name) < nameLen; {
+			*name = append(*name, 0)
 		}
 		pos += nameLen
 	}
@@ -263,6 +264,10 @@ func (xMLExternalScanner) Deserialize(payload any, buf []byte) {
 		s.tags = xmlPushTag(s.tags, nil)
 	}
 }
+
+// PreservesStateOnScanFailure holds because the tag stack changes only right before Scan
+// returns true.
+func (xMLExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (s xMLExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*xmlScannerState)
@@ -426,6 +431,12 @@ func xmlScanSelfClosingTagDelimiter(s *xmlScannerState, lexer *gotreesitter.Exte
 // CharData, CData, Comment, PI scanning
 // ---------------------------------------------------------------------------
 
+var (
+	xmlCharDataStops = scanner.NewByteSet("<&]")
+	xmlCDataStops    = scanner.NewByteSet("]")
+	xmlCommentStops  = scanner.NewByteSet("-")
+)
+
 func xmlInCharData(lexer *gotreesitter.ExternalLexer) bool {
 	return !lexer.EOF() && lexer.Lookahead() != '<' && lexer.Lookahead() != '&'
 }
@@ -435,6 +446,10 @@ func xmlScanCharData(lexer *gotreesitter.ExternalLexer, charDataSym gotreesitter
 
 	// xml/src/scanner.c:79-81 in_char_data tests lexer->eof, so a NUL byte does not stop it.
 	for xmlInCharData(lexer) {
+		if coreLexer(lexer).AdvanceUntil(xmlCharDataStops) {
+			advancedOnce = true
+			continue
+		}
 		if lexer.Lookahead() == ']' {
 			lexer.MarkEnd()
 			lexer.Advance(false)
@@ -469,6 +484,10 @@ func xmlScanCData(lexer *gotreesitter.ExternalLexer, cDataSym gotreesitter.Symbo
 
 	// scanner.c:120 tests lexer->eof, not a NUL byte.
 	for !lexer.EOF() {
+		if coreLexer(lexer).AdvanceUntil(xmlCDataStops) {
+			advancedOnce = true
+			continue
+		}
 		if lexer.Lookahead() == ']' {
 			lexer.MarkEnd()
 			lexer.Advance(false)
@@ -500,6 +519,7 @@ func xmlScanComment(lexer *gotreesitter.ExternalLexer, commentSym gotreesitter.S
 
 	// common/scanner.h:135 tests lexer->eof, not a NUL byte.
 	for !lexer.EOF() {
+		coreLexer(lexer).AdvanceUntil(xmlCommentStops)
 		if lexer.Lookahead() == '-' {
 			lexer.Advance(false)
 			if lexer.Lookahead() == '-' {

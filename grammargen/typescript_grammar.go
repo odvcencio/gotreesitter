@@ -4765,7 +4765,5 @@ func typescriptUpstreamGrammar() *Grammar {
 		},
 	}
 
-	g.BinaryRepeatMode = true
-
 	return g
 }

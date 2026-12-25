@@ -242,7 +242,7 @@ func TestChildrenHiddenBoolean(t *testing.T) {
 	}
 }
 
-// A node with more than 4,096 children keeps its child list on a page of its own; every
+// A node with more children than a child page holds keeps its child list on a page of its own; every
 // index reads the right child there.
 func TestWideNodeUsesALargeListAndReadsEveryIndex(t *testing.T) {
 	p := nodeTestParser(t, namedTestMeta(), nil)

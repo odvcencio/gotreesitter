@@ -1467,13 +1467,11 @@ func parseIncremental(entry grammars.LangEntry, lang *gotreesitter.Language, par
 	if entry.TokenSourceFactory == nil {
 		return parser.ParseIncremental(source, oldTree)
 	}
-	return parser.ParseIncrementalWithTokenSourceFactory(source, oldTree, func(input []byte) (gotreesitter.TokenSource, error) {
-		tokenSource := entry.TokenSourceFactory(input, lang)
-		if tokenSource == nil {
-			return nil, fmt.Errorf("grammar %s token source factory returned nil", entry.Name)
-		}
-		return tokenSource, nil
-	})
+	tokenSource := entry.TokenSourceFactory(source, lang)
+	if tokenSource == nil {
+		return nil, fmt.Errorf("grammar %s token source factory returned nil", entry.Name)
+	}
+	return parser.ParseIncrementalWithTokenSource(source, oldTree, tokenSource)
 }
 
 func rootCovers(root *gotreesitter.Node, length int) bool {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -30,8 +31,6 @@ const (
 	nodeFlagHasError
 	nodeFlagDirty
 	nodeFlagExternalScannerToken
-	nodeFlagDependsOnColumn
-	nodeFlagExtendAtEndBoundary
 	nodeFlagHasOffset
 )
 
@@ -60,20 +59,44 @@ func (n *Node) core() *ccore.Node {
 	return &n.val
 }
 
-// treeOffset stores a chained RootNodeWithOffset coordinate transform using
-// C's wrapping uint32 point_add arithmetic.
+// treeOffset is what RootNodeWithOffset adds to every place, with C's point_add
+// on uint32, which wraps.
 type treeOffset struct {
 	byteDelta uint32
 	point     Point
-	prev      *treeOffset
+}
+
+// edit splits an edit of a text into the new place of the tree in it and the edit of the tree,
+// which has places from 0. In C the text in front belongs to the first leaf: an edit there marks
+// the nodes that begin with that leaf, and the end of an edit across the start of the tree is
+// where the tree begins.
+func (o treeOffset) edit(e InputEdit) (treeOffset, InputEdit) {
+	inTree := func(b *uint32, p *Point) {
+		if *b <= o.byteDelta {
+			*b, *p = 0, Point{}
+		} else {
+			*b, *p = *b-o.byteDelta, subtractPointDelta(*p, o.point)
+		}
+	}
+	at, in := o, e
+	inTree(&in.StartByte, &in.StartPoint)
+	inTree(&in.OldEndByte, &in.OldEndPoint)
+	if e.StartByte >= o.byteDelta {
+		inTree(&in.NewEndByte, &in.NewEndPoint)
+		return at, in
+	}
+	in.NewEndByte, in.NewEndPoint = 0, Point{}
+	at.byteDelta, at.point = e.NewEndByte, e.NewEndPoint
+	if e.OldEndByte < o.byteDelta {
+		at.byteDelta += o.byteDelta - e.OldEndByte
+		at.point = addPointDelta(at.point, subtractPointDelta(o.point, e.OldEndPoint))
+	}
+	return at, in
 }
 
 func (o *treeOffset) applyByte(b uint32) uint32 {
 	if o == nil {
 		return b
-	}
-	if o.prev != nil {
-		b = o.prev.applyByte(b)
 	}
 	return b + o.byteDelta
 }
@@ -82,519 +105,12 @@ func (o *treeOffset) applyPoint(p Point) Point {
 	if o == nil {
 		return p
 	}
-	if o.prev != nil {
-		p = o.prev.applyPoint(p)
-	}
 	originalRow := p.Row
 	p.Row += o.point.Row
 	if originalRow == 0 {
 		p.Column += o.point.Column
 	}
 	return p
-}
-
-// overlayEditKind records the effect an overlay operation had on a node so its
-// children can lazily replay the exact same operation when discovered later.
-type overlayEditKind uint8
-
-const (
-	overlayEditNone overlayEditKind = iota
-	overlayEditShift
-	overlayEditColumnMark
-	overlayEditShiftAndMark
-	overlayEditRecurse
-	overlayEditOffset
-	overlayEditNoopMark
-)
-
-type overlayOp struct {
-	isOffset       bool
-	includePadding bool
-	edit           InputEdit
-	offsetBytes    uint32
-	offsetPoint    Point
-}
-
-type overlayNodeState struct {
-	padStartByte uint32
-	startByte    uint32
-	endByte      uint32
-	startPoint   Point
-	endPoint     Point
-	dirty        bool
-	// visibleFirstChild records whether this node is its visible
-	// parent's first child (the root counts as reached); it is only
-	// used by the fallback in editHitsPadding when no first-edit
-	// value is available for this edit step.
-	visibleFirstChild bool
-	dependsOnCol      bool
-	hasError          bool
-	isMissing         bool
-	kidsBuilt         bool
-	// kidsFirstEditAssigned records that the first-edit values of this
-	// node's kids have been decided (assigned, or conclusively not
-	// assignable) in overlayChildrenAtLocked.
-	kidsFirstEditAssigned bool
-	syncedEdits           int
-	actions               []overlayEditKind
-	postStartRow          []uint32
-	kids                  []*overlayNodeState
-	// handle and store identify the pinned core record this state was
-	// built from, for deriving its lookahead bytes (see lookaheadBytes).
-	handle ccore.Handle
-	store  *ccore.Store
-	// firstEdit is the first edit (op 0, when it can touch padding) as
-	// C hands it to this node, in this node's raw coordinates; it is
-	// valid only when hasFirstEdit is set. firstReached reports whether
-	// C's descent reaches and marks this node for that edit. See
-	// editHitsPadding and treeOwner.overlayAssignFirstEditKids.
-	firstEdit    overlayRawEdit
-	hasFirstEdit bool
-	firstReached bool
-	isRoot       bool
-}
-
-// overlayRawLen is a C Length (bytes plus row/column extent) kept as plain
-// numbers so the overlay can replay C's length_add/length_sub/
-// length_saturating_sub (C/length.h) on raw child offsets.
-type overlayRawLen struct {
-	bytes uint32
-	row   uint32
-	col   uint32
-}
-
-func overlayRawLenAdd(a, b overlayRawLen) overlayRawLen {
-	r := overlayRawLen{bytes: a.bytes + b.bytes}
-	if b.row > 0 {
-		r.row, r.col = a.row+b.row, b.col
-	} else {
-		r.row, r.col = a.row, a.col+b.col
-	}
-	return r
-}
-
-func overlayRawLenSub(a, b overlayRawLen) overlayRawLen {
-	var r overlayRawLen
-	if a.bytes >= b.bytes {
-		r.bytes = a.bytes - b.bytes
-	}
-	if a.row > b.row {
-		r.row, r.col = a.row-b.row, a.col
-	} else if a.col >= b.col {
-		r.col = a.col - b.col
-	}
-	return r
-}
-
-func overlayRawLenSatSub(a, b overlayRawLen) overlayRawLen {
-	if a.bytes > b.bytes {
-		return overlayRawLenSub(a, b)
-	}
-	return overlayRawLen{}
-}
-
-func overlayRawLenOf(l ccore.Length) overlayRawLen {
-	return overlayRawLen{bytes: l.Bytes(), row: l.Row(), col: l.Col()}
-}
-
-// overlayRawEdit is an edit in one raw node's padded-start coordinates:
-// C's Edit struct (C/subtree.c:16-20).
-type overlayRawEdit struct {
-	start  overlayRawLen
-	oldEnd overlayRawLen
-	newEnd overlayRawLen
-}
-
-func (s *overlayNodeState) recordStep(kind overlayEditKind) {
-	s.actions = append(s.actions, kind)
-	s.postStartRow = append(s.postStartRow, s.startPoint.Row)
-	s.syncedEdits++
-}
-
-// noopEditMarks reports whether C would mark s changed for a no-op edit
-// at edit.StartByte: C/subtree.c:788 visits a child whose
-// childRight+lookahead_bytes reaches the edit start, gives it a no-op
-// edit (C/subtree.c:826-827), and drops that edit only when the start is
-// exactly the node's end plus its lookahead (C/subtree.c:716). The
-// caller handles insertions that resize the touching child separately.
-func (s *overlayNodeState) noopEditMarks(edit InputEdit) bool {
-	cur := overlayRawEditOf(edit)
-	cur.oldEnd = cur.start
-	cur.newEnd = cur.start
-	return overlayRawEditReachesNode(s.endByte, s.lookaheadBytes(), cur)
-}
-
-// rootEditMarks reports whether C would mark the root changed for edit:
-// C/subtree.c:706,715-716 drops the edit only when the start is past
-// end+lookahead, or when the edit is a no-op (old_end == new_end ==
-// start) and the start is exactly end+lookahead; every node C does not
-// drop is marked at C/subtree.c:777. Unlike a child before the edit,
-// which C hands a no-op child edit (C/subtree.c:826-827) and which
-// therefore keeps the strict < in noopEditMarks, the root receives the
-// edit itself, so a real edit starting exactly at end+lookahead still
-// marks it.
-func (s *overlayNodeState) rootEditMarks(edit InputEdit) bool {
-	return overlayRawEditReachesNode(s.endByte, s.lookaheadBytes(), overlayRawEditOf(edit))
-}
-
-// lookaheadBytes reads the pinned subtree's lookahead (C/subtree.h:246).
-func (s *overlayNodeState) lookaheadBytes() uint32 {
-	if s.store == nil || s.handle == 0 {
-		return 0
-	}
-	return s.store.LookaheadBytes(s.handle)
-}
-
-// editHitsPadding reports whether C's ts_subtree_edit descent reaches s
-// for an edit with OldEndByte <= s.startByte (the call sites keep kid
-// states synced to the previous step, so edit is in that step's
-// coordinates). The visible index of s must not decide this: the raw
-// descent to s may pass through hidden nodes and past invisible
-// siblings, and C applies its conditions at every raw level
-// (C/subtree.c:703-830: the no-op early skip at C/subtree.c:716, the
-// padding rewrite at C/subtree.c:720-729, has_changes being set on
-// every visited node at C/subtree.c:777, the ends-before-the-edit skip
-// at C/subtree.c:788, the break at C/subtree.c:793-805 including its
-// two column clauses, the child-coordinate transform at
-// C/subtree.c:807-812, the new_end rewrite after the first child that
-// touches the edit at C/subtree.c:820-821, and the no-op child edit
-// for a child before the edit at C/subtree.c:824-827). The
-// C/subtree.c:716 check on a kid and the C/subtree.c:824-827 no-op
-// child edit cannot be observed through any current call site; both
-// are kept to mirror C.
-//
-// That descent is not replayed per node. treeOwner.overlayAssignFirstEditKids
-// runs C's loop once per reached parent for the first edit and stores
-// only the resulting O(1) value on each kid: the edit as C hands it to
-// the kid (s.firstEdit) and whether the descent reaches the kid at all
-// (s.firstReached, which includes the C/subtree.c:716 check on the kid
-// itself). The replay is in the pinned tree's original coordinates, so
-// it is used only while s is synced to step 0, only for owners rooted
-// at the tree root with no offset, and only when op 0 can touch padding
-// (includePadding). In every other case -- later steps (whose edits
-// have already resized raw siblings the overlay does not track),
-// subtree-rooted or offset owners, and a non-root state with no
-// first-edit value -- the visible fallback on padStartByte,
-// visibleFirstChild and zero total size decides. The root has no
-// incoming child edit; C always queues it, so it is reached exactly
-// when the edit ends at or after its padded start (its own early skip
-// is handled by the root call sites), which is what the fallback gives
-// for the root because visibleFirstChild is set on it.
-func (s *overlayNodeState) editHitsPadding(edit InputEdit) bool {
-	if edit.OldEndByte > s.startByte {
-		return false
-	}
-	// hasFirstEdit is set only on kid states (overlayAssignFirstEditKids),
-	// never on the root state, so this branch needs no root check.
-	// Behaviour is the same as with the former !s.isRoot condition,
-	// which could never be false here.
-	if s.hasFirstEdit && s.syncedEdits == 0 {
-		return s.firstReached
-	}
-	if s.padStartByte < edit.OldEndByte {
-		return true
-	}
-	return s.padStartByte == edit.OldEndByte &&
-		(s.visibleFirstChild || s.endByte == s.padStartByte)
-}
-
-// overlayRawEditOf converts an InputEdit to the overlayRawEdit C hands the
-// root: C's Edit struct (C/subtree.c:16-20) in the root's coordinates.
-func overlayRawEditOf(edit InputEdit) overlayRawEdit {
-	return overlayRawEdit{
-		start:  overlayRawLen{bytes: edit.StartByte, row: edit.StartPoint.Row, col: edit.StartPoint.Column},
-		oldEnd: overlayRawLen{bytes: edit.OldEndByte, row: edit.OldEndPoint.Row, col: edit.OldEndPoint.Column},
-		newEnd: overlayRawLen{bytes: edit.NewEndByte, row: edit.NewEndPoint.Row, col: edit.NewEndPoint.Column},
-	}
-}
-
-// overlayRawEditReachesNode applies the early skip at C/subtree.c:716 to a
-// raw node with the given total size (padding plus size) and lookahead:
-// drop a no-op edit at exactly the node's end, or any edit starting past
-// it. Passing it means C/subtree.c:777 marks the node.
-func overlayRawEditReachesNode(totalBytes, lookahead uint32, cur overlayRawEdit) bool {
-	endByte := totalBytes + lookahead
-	if cur.start.bytes > endByte {
-		return false
-	}
-	if cur.oldEnd.bytes == cur.start.bytes && cur.newEnd.bytes == cur.start.bytes && cur.start.bytes == endByte {
-		return false
-	}
-	return true
-}
-
-// overlayRawChildInfo describes one raw child of a raw parent in the
-// parent's padded-start coordinates, the space C's loop at
-// C/subtree.c:781-830 works in. relevant matches the visible-children
-// flattening (visible, or aliased); descend marks a hidden child whose
-// visible descendants are visible kids of this parent.
-type overlayRawChildInfo struct {
-	handle    ccore.Handle
-	left      overlayRawLen
-	total     overlayRawLen
-	lookahead uint32
-	depends   bool
-	relevant  bool
-	descend   bool
-}
-
-func (o *treeOwner) overlayRawChildren(parent ccore.Handle) []overlayRawChildInfo {
-	s := o.rd.S
-	if s == nil || parent == 0 {
-		return nil
-	}
-	list, count := s.ChildSlots(parent)
-	if count == 0 {
-		return nil
-	}
-	var seq []ccore.Symbol
-	if o.rd.T != nil && o.rd.T.Base != nil {
-		if prod := s.ProductionID(parent); prod != 0 && int(prod) < len(o.rd.T.Base.Alias) {
-			seq = o.rd.T.Base.Alias[prod]
-		}
-	}
-	infos := make([]overlayRawChildInfo, 0, count)
-	left := overlayRawLen{}
-	structural := uint32(0)
-	for i := uint32(0); i < count; i++ {
-		child := s.ChildHandle(list, count, i)
-		var alias ccore.Symbol
-		if !s.Extra(child) {
-			if int(structural) < len(seq) {
-				alias = seq[structural]
-			}
-			structural++
-		}
-		total := overlayRawLenAdd(overlayRawLenOf(s.Padding(child)), overlayRawLenOf(s.Size(child)))
-		relevant := s.Visible(child) || alias != 0
-		infos = append(infos, overlayRawChildInfo{
-			handle:    child,
-			left:      left,
-			total:     total,
-			lookahead: s.LookaheadBytes(child),
-			depends:   s.DependsOnColumn(child),
-			relevant:  relevant,
-			descend:   !relevant && s.VisibleChildCount(child) > 0,
-		})
-		left = overlayRawLenAdd(left, total)
-	}
-	return infos
-}
-
-// overlayRawFrame is one raw level of C's ts_subtree_edit loop for a node
-// whose kids are being assigned their first-edit values. In mark mode the
-// level only enumerates visible targets to record them as not reached.
-type overlayRawFrame struct {
-	infos         []overlayRawChildInfo
-	idx           int
-	cur           overlayRawEdit
-	padding       overlayRawLen
-	depends       bool
-	pureInsertion bool
-	columnShifted bool
-	mark          bool
-}
-
-// overlayRawEditFrame prepares the frame for the raw node handle receiving
-// cur, applying the early skip at C/subtree.c:706-716 and the padding
-// rewrite at C/subtree.c:720-729. It reports false when C drops the node,
-// in which case its visible descendants are not reached.
-func (o *treeOwner) overlayRawEditFrame(handle ccore.Handle, cur overlayRawEdit) (overlayRawFrame, bool) {
-	s := o.rd.S
-	if s == nil || handle == 0 {
-		return overlayRawFrame{}, false
-	}
-	total := overlayRawLenAdd(overlayRawLenOf(s.Padding(handle)), overlayRawLenOf(s.Size(handle)))
-	if !overlayRawEditReachesNode(total.bytes, s.LookaheadBytes(handle), cur) {
-		return overlayRawFrame{}, false
-	}
-	padding := overlayRawLenOf(s.Padding(handle))
-	if cur.oldEnd.bytes <= padding.bytes {
-		padding = overlayRawLenAdd(cur.newEnd, overlayRawLenSub(padding, cur.oldEnd))
-	} else if cur.start.bytes < padding.bytes {
-		padding = cur.newEnd
-	}
-	return overlayRawFrame{
-		infos:         o.overlayRawChildren(handle),
-		cur:           cur,
-		padding:       padding,
-		depends:       s.DependsOnColumn(handle),
-		pureInsertion: cur.oldEnd.bytes == cur.start.bytes,
-		columnShifted: cur.newEnd.col != cur.oldEnd.col,
-	}, true
-}
-
-// overlayAssignFirstEditKids records, for every visible kid of pState, the
-// first edit (op 0) exactly as C's ts_subtree_edit (C/subtree.c:716-830)
-// hands it to that kid, plus whether the descent reaches the kid. It runs
-// C's loop once over pState's raw children (descending hidden children on
-// a small explicit stack, in the same flattening order the visible kids
-// are built in), so the cost is O(raw children) once per parent and
-// nothing proportional to depth. It reports whether the decision is
-// conclusive: false only while op 0 does not exist yet, or while a
-// non-root parent has no first-edit value yet (first-edit data is never
-// attached under a parent that has none, except the root, which gets
-// op 0 as given). Owners that are subtree-rooted or carry an offset use
-// no raw replay at all: their kids keep no first-edit value and
-// editHitsPadding falls back to the visible rule. Kids of a parent C
-// never reaches are recorded as not reached without running C's loop.
-func (o *treeOwner) overlayAssignFirstEditKids(ov *treeEditOverlay, pVal ccore.Node, pState *overlayNodeState, kids []*overlayNodeState) bool {
-	if ov == nil || len(ov.ops) == 0 {
-		return false
-	}
-	if o.subtreeRooted || o.offset != nil {
-		return true
-	}
-	op := ov.ops[0]
-	if op.isOffset || !op.includePadding {
-		return true
-	}
-	markAllNotReached := func() {
-		for _, k := range kids {
-			k.hasFirstEdit = true
-			k.firstEdit = overlayRawEdit{}
-			k.firstReached = false
-		}
-	}
-	var cur overlayRawEdit
-	if pState.isRoot {
-		cur = overlayRawEditOf(op.edit)
-	} else {
-		if !pState.hasFirstEdit {
-			return false
-		}
-		if !pState.firstReached {
-			markAllNotReached()
-			return true
-		}
-		cur = pState.firstEdit
-	}
-	frame, ok := o.overlayRawEditFrame(pVal.H, cur)
-	if !ok {
-		markAllNotReached()
-		return true
-	}
-	nextKid := 0
-	assign := func(info overlayRawChildInfo, ce overlayRawEdit, reached bool) {
-		if nextKid >= len(kids) {
-			return
-		}
-		if kids[nextKid].handle == info.handle {
-			kids[nextKid].hasFirstEdit = true
-			kids[nextKid].firstEdit = ce
-			kids[nextKid].firstReached = reached
-		}
-		nextKid++
-	}
-	markFrame := func(handle ccore.Handle) overlayRawFrame {
-		return overlayRawFrame{infos: o.overlayRawChildren(handle), mark: true}
-	}
-	stack := []overlayRawFrame{frame}
-	for len(stack) > 0 {
-		top := &stack[len(stack)-1]
-		if top.idx >= len(top.infos) {
-			stack = stack[:len(stack)-1]
-			continue
-		}
-		info := top.infos[top.idx]
-		if top.mark {
-			top.idx++
-			if info.relevant {
-				assign(info, overlayRawEdit{}, false)
-			} else if info.descend {
-				stack = append(stack, markFrame(info.handle))
-			}
-			continue
-		}
-		rightBytes := info.left.bytes + info.total.bytes
-		if rightBytes+info.lookahead < top.cur.start.bytes {
-			// C/subtree.c:788: this child ends before the edit.
-			top.idx++
-			if info.relevant {
-				assign(info, overlayRawEdit{}, false)
-			} else if info.descend {
-				stack = append(stack, markFrame(info.handle))
-			}
-			continue
-		}
-		if (info.left.bytes > top.cur.oldEnd.bytes || (info.left.bytes == top.cur.oldEnd.bytes && info.total.bytes > 0 && top.idx > 0)) &&
-			(!top.depends || info.left.row > top.padding.row) &&
-			(!info.depends || !top.columnShifted || info.left.row > top.cur.oldEnd.row) {
-			// C/subtree.c:793-805: break out of this level's loop; this
-			// and later raw siblings are not queued from this level.
-			top.mark = true
-			continue
-		}
-		top.idx++
-		// C/subtree.c:807-812: transform into the child's space.
-		ce := overlayRawEdit{
-			start:  overlayRawLenSatSub(top.cur.start, info.left),
-			oldEnd: overlayRawLenSatSub(top.cur.oldEnd, info.left),
-			newEnd: overlayRawLenSatSub(top.cur.newEnd, info.left),
-		}
-		if rightBytes > top.cur.start.bytes || (rightBytes == top.cur.start.bytes && top.pureInsertion) {
-			// C/subtree.c:820-821: later siblings get no inserted text.
-			top.cur.newEnd = top.cur.start
-		} else {
-			// C/subtree.c:824-827: a child before the edit gets a no-op edit.
-			ce.oldEnd = ce.start
-			ce.newEnd = ce.start
-		}
-		if info.relevant {
-			assign(info, ce, overlayRawEditReachesNode(info.total.bytes, info.lookahead, ce))
-			continue
-		}
-		if info.descend {
-			if hidden, reached := o.overlayRawEditFrame(info.handle, ce); reached {
-				stack = append(stack, hidden)
-			} else {
-				stack = append(stack, markFrame(info.handle))
-			}
-			continue
-		}
-		// An invisible leaf queued by C has no visible target to record.
-	}
-	return true
-}
-
-func (s *overlayNodeState) shift(edit InputEdit, byteDelta, rowDelta int64) {
-	if s.padStartByte >= edit.OldEndByte {
-		s.padStartByte = addUint32Delta(s.padStartByte, byteDelta)
-	} else if s.padStartByte > edit.StartByte {
-		s.padStartByte = edit.NewEndByte
-	}
-	s.startByte = addUint32Delta(s.startByte, byteDelta)
-	s.endByte = addUint32Delta(s.endByte, byteDelta)
-	s.startPoint = shiftPointAfterEdit(s.startPoint, edit, rowDelta)
-	s.endPoint = shiftPointAfterEdit(s.endPoint, edit, rowDelta)
-}
-
-func (s *overlayNodeState) applyOffset(offsetBytes uint32, offsetPoint Point) {
-	s.padStartByte += offsetBytes
-	s.startByte += offsetBytes
-	s.endByte += offsetBytes
-	sOrig := s.startPoint.Row
-	s.startPoint.Row += offsetPoint.Row
-	if sOrig == 0 {
-		s.startPoint.Column += offsetPoint.Column
-	}
-	eOrig := s.endPoint.Row
-	s.endPoint.Row += offsetPoint.Row
-	if eOrig == 0 {
-		s.endPoint.Column += offsetPoint.Column
-	}
-}
-
-// treeEditOverlay lazily computes post-edit spans and HasChanges flags on top
-// of a pinned pre-edit core tree when a core edit was refused, invalid,
-// unrepresentable, or invoked via Node.Edit. Both previously held pointers and
-// newly discovered siblings observe identical accumulated edits.
-type treeEditOverlay struct {
-	mu                  sync.RWMutex
-	ops                 []overlayOp
-	root                *overlayNodeState
-	extendAtEndBoundary bool
-	hasOffset           bool
 }
 
 // syntheticNode backs hand-built test nodes created outside the core parser.
@@ -620,7 +136,7 @@ type syntheticNode struct {
 }
 
 // treeOwner owns the backing store, occurrence interning cache, lifecycle state,
-// and optional offset/overlay/synthetic backing for one published public tree.
+// and optional offset or synthetic backing for one published public tree.
 // Held *Node and *TreeCursor values reference treeOwner, keeping its core tree
 // cell reachable until all references drop or Tree.Release runs.
 type treeOwner struct {
@@ -639,7 +155,6 @@ type treeOwner struct {
 	reusedBytes uint64
 
 	offset    *treeOffset
-	overlay   *treeEditOverlay
 	synthetic *syntheticNode
 
 	mu         sync.Mutex
@@ -650,10 +165,9 @@ type treeOwner struct {
 	released          atomic.Bool
 	rootForceHasError atomic.Bool
 
-	subtreeRooted bool
-	broken        bool
-	incremental   bool
-	fromStream    bool
+	broken      bool
+	incremental bool
+	fromStream  bool
 }
 
 func (o *treeOwner) isLiveCore() bool {
@@ -661,11 +175,7 @@ func (o *treeOwner) isLiveCore() bool {
 }
 
 func (o *treeOwner) canUseDirectCore() bool {
-	return o.isLiveCore() && o.overlay == nil && o.offset == nil
-}
-
-func (o *treeOwner) hasEditOverlay() bool {
-	return o != nil && o.overlay != nil
+	return o.isLiveCore() && o.offset == nil
 }
 
 func (o *treeOwner) onlyRoot() bool {
@@ -688,7 +198,6 @@ func (o *treeOwner) release() {
 	}
 	o.nodesLocal = nil
 	o.nodes.Store(nil)
-	o.overlay = nil
 	o.root = nil
 	o.mu.Unlock()
 }
@@ -745,545 +254,6 @@ func (o *treeOwner) valueRange(c ccore.Node) Range {
 	return Range{StartByte: sb, EndByte: eb, StartPoint: sp, EndPoint: ep}
 }
 
-func (o *treeOwner) baseOverlayNodeState(c ccore.Node, isRoot bool) *overlayNodeState {
-	rng := o.valueRange(c)
-	hasErr := o.rd.HasError(c)
-	if isRoot && o.rootForceHasError.Load() {
-		hasErr = true
-	}
-	padBytes := o.rd.S.Padding(c.H).Bytes()
-	padStart := uint32(0)
-	if rng.StartByte >= padBytes {
-		padStart = rng.StartByte - padBytes
-	}
-	return &overlayNodeState{
-		padStartByte:      padStart,
-		startByte:         rng.StartByte,
-		endByte:           rng.EndByte,
-		startPoint:        rng.StartPoint,
-		endPoint:          rng.EndPoint,
-		dirty:             o.rd.HasChanges(c),
-		visibleFirstChild: isRoot,
-		dependsOnCol:      o.rd.S.DependsOnColumn(c.H),
-		hasError:          hasErr,
-		isMissing:         o.rd.Missing(c),
-		handle:            c.H,
-		store:             o.rd.S,
-		isRoot:            isRoot,
-	}
-}
-
-func (o *treeOwner) ensureOverlay() *treeEditOverlay {
-	if o.overlay != nil {
-		return o.overlay
-	}
-	if !o.isLiveCore() || o.root == nil {
-		return nil
-	}
-	ov := &treeEditOverlay{
-		root:                o.baseOverlayNodeState(o.root.val, true),
-		extendAtEndBoundary: true,
-	}
-	o.overlay = ov
-	return ov
-}
-
-func (o *treeOwner) applyOverlayOp(op overlayOp) {
-	ov := o.ensureOverlay()
-	if ov == nil {
-		return
-	}
-	ov.mu.Lock()
-	if op.isOffset {
-		ov.hasOffset = true
-	}
-	ov.ops = append(ov.ops, op)
-	applyOverlayOpToRoot(ov.root, op, ov.extendAtEndBoundary)
-	ov.mu.Unlock()
-}
-
-func (o *treeOwner) applyOverlayEdit(edit InputEdit) {
-	o.applyOverlayOp(overlayOp{edit: edit, includePadding: true})
-}
-
-func (o *treeOwner) applyOverlayNodeEdit(edit InputEdit) {
-	o.applyOverlayOp(overlayOp{edit: edit, includePadding: false})
-}
-
-func applyOverlayOpToRoot(st *overlayNodeState, op overlayOp, extendAtEndBoundary bool) {
-	if op.isOffset {
-		st.applyOffset(op.offsetBytes, op.offsetPoint)
-		st.recordStep(overlayEditOffset)
-		return
-	}
-	edit := op.edit
-	if inputEditIsSingleByteReplacement(edit) {
-		if st.endByte <= edit.StartByte {
-			// C/subtree.c:716: at the root a real edit starting
-			// exactly at end+lookahead still marks (see rootEditMarks).
-			if st.rootEditMarks(edit) {
-				st.dirty = true
-				st.recordStep(overlayEditNoopMark)
-				return
-			}
-			st.recordStep(overlayEditNone)
-			return
-		}
-		if st.startByte >= edit.OldEndByte && !(op.includePadding && st.editHitsPadding(edit)) {
-			st.recordStep(overlayEditNone)
-			return
-		}
-		st.dirty = true
-		st.recordStep(overlayEditRecurse)
-		return
-	}
-	byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
-	rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
-	hasTailShift := byteDelta != 0 || edit.NewEndPoint != edit.OldEndPoint
-	applyOverlayEditOverlap(st, edit, byteDelta, rowDelta, hasTailShift, extendAtEndBoundary, op.includePadding)
-}
-
-func applyOverlayEditOverlap(st *overlayNodeState, edit InputEdit, byteDelta, rowDelta int64, hasTailShift, extendAtEndBoundary, includePadding bool) {
-	// C/subtree.c:707,732-735,817-828: only a pure insertion may resize
-	// a node ending exactly at the edit start.
-	isPureInsertion := edit.OldEndByte == edit.StartByte
-	if st.isRoot && !st.rootEditMarks(edit) {
-		st.recordStep(overlayEditNone)
-		return
-	}
-	if st.endByte <= edit.StartByte && !(hasTailShift && extendAtEndBoundary && isPureInsertion && st.endByte == edit.StartByte) {
-		// C/subtree.c:716,788,826-827: a node before the edit can
-		// still be marked through lookahead without changing its span.
-		// The root reaches here only when rootEditMarks passed above,
-		// so it is always marked.
-		marks := st.isRoot || st.noopEditMarks(edit)
-		if marks {
-			st.dirty = true
-			st.recordStep(overlayEditNoopMark)
-			return
-		}
-		st.recordStep(overlayEditNone)
-		return
-	}
-	if st.startByte >= edit.OldEndByte {
-		if includePadding && st.editHitsPadding(edit) {
-			if hasTailShift {
-				st.shift(edit, byteDelta, rowDelta)
-			}
-			st.dirty = true
-			st.recordStep(overlayEditRecurse)
-			return
-		}
-		if !hasTailShift {
-			st.recordStep(overlayEditNone)
-			return
-		}
-		st.shift(edit, byteDelta, rowDelta)
-		st.recordStep(overlayEditShift)
-		return
-	}
-	st.dirty = true
-	if st.padStartByte > edit.StartByte {
-		st.padStartByte = edit.NewEndByte
-	}
-	if st.startByte > edit.StartByte {
-		st.startByte = edit.NewEndByte
-		st.startPoint = edit.NewEndPoint
-	}
-	if st.endByte <= edit.OldEndByte {
-		st.endByte = edit.NewEndByte
-		st.endPoint = edit.NewEndPoint
-	} else {
-		st.endByte = addUint32Delta(st.endByte, byteDelta)
-		st.endPoint = shiftPointAfterEdit(st.endPoint, edit, rowDelta)
-	}
-	st.recordStep(overlayEditRecurse)
-}
-
-func applyOverlayOpToChildren(pState *overlayNodeState, kids []*overlayNodeState, op overlayOp, step int, extendAtEndBoundary bool) {
-	pAction := pState.actions[step]
-	pStartRow := pState.postStartRow[step]
-	switch pAction {
-	case overlayEditNone:
-		for _, c := range kids {
-			c.recordStep(overlayEditNone)
-		}
-	case overlayEditOffset:
-		for _, c := range kids {
-			c.applyOffset(op.offsetBytes, op.offsetPoint)
-			c.recordStep(overlayEditOffset)
-		}
-	case overlayEditShift:
-		edit := op.edit
-		byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
-		rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
-		for _, c := range kids {
-			c.shift(edit, byteDelta, rowDelta)
-			c.recordStep(overlayEditShift)
-		}
-	case overlayEditColumnMark:
-		prevEndRow := pStartRow
-		stopped := false
-		for i, c := range kids {
-			if !stopped && i > 0 && (!pState.dependsOnCol || prevEndRow > pStartRow) {
-				stopped = true
-			}
-			if stopped {
-				c.recordStep(overlayEditNone)
-				continue
-			}
-			endRow := c.endPoint.Row
-			c.dirty = true
-			c.recordStep(overlayEditColumnMark)
-			prevEndRow = endRow
-		}
-	case overlayEditShiftAndMark:
-		edit := op.edit
-		byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
-		rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
-		prevEndRow := pStartRow
-		stopped := false
-		for i, c := range kids {
-			c.shift(edit, byteDelta, rowDelta)
-			if !stopped && i > 0 && (!pState.dependsOnCol || prevEndRow > pStartRow) {
-				stopped = true
-			}
-			if stopped {
-				c.recordStep(overlayEditShift)
-				continue
-			}
-			endRow := c.endPoint.Row
-			c.dirty = true
-			c.recordStep(overlayEditShiftAndMark)
-			prevEndRow = endRow
-		}
-	case overlayEditNoopMark:
-		for _, c := range kids {
-			if c.noopEditMarks(op.edit) {
-				c.dirty = true
-				c.recordStep(overlayEditNoopMark)
-			} else {
-				c.recordStep(overlayEditNone)
-			}
-		}
-	case overlayEditRecurse:
-		edit := op.edit
-		if inputEditIsSingleByteReplacement(edit) {
-			rule := editColumnRule{
-				parentDependsOnColumn: pState.dependsOnCol,
-				columnShifted:         editShiftsTextAfterIt(edit),
-				parentStartRow:        pStartRow,
-				editOldEndRow:         edit.OldEndPoint.Row,
-			}
-			prevEndRow := pStartRow
-			broke := false
-			for _, c := range kids {
-				if broke {
-					c.recordStep(overlayEditNone)
-					continue
-				}
-				childLeftRow := prevEndRow
-				prevEndRow = c.endPoint.Row
-				if c.endByte <= edit.StartByte {
-					if c.noopEditMarks(edit) {
-						c.dirty = true
-						c.recordStep(overlayEditNoopMark)
-						continue
-					}
-					c.recordStep(overlayEditNone)
-					continue
-				}
-				if c.startByte >= edit.OldEndByte {
-					if op.includePadding && c.editHitsPadding(edit) {
-						c.dirty = true
-						c.recordStep(overlayEditRecurse)
-						continue
-					}
-					if op.includePadding && c.hasFirstEdit && c.syncedEdits == 0 {
-						// The memoized first-edit value (including the column
-						// clauses at C/subtree.c:793-805) says C breaks or
-						// skips before this kid at some raw level, so the
-						// visible column rule must not mark it through a
-						// hidden sibling. The break is inside that raw
-						// level's own loop (C/subtree.c:781), so later
-						// visible siblings are judged on their own raw
-						// paths, not stopped here.
-						c.recordStep(overlayEditNone)
-						continue
-					}
-					if !rule.active() || rule.breaksAt(c.dependsOnCol, childLeftRow) {
-						broke = true
-						c.recordStep(overlayEditNone)
-						continue
-					}
-					c.dirty = true
-					c.recordStep(overlayEditColumnMark)
-					continue
-				}
-				c.dirty = true
-				c.recordStep(overlayEditRecurse)
-			}
-			return
-		}
-		byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
-		rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
-		hasTailShift := byteDelta != 0 || edit.NewEndPoint != edit.OldEndPoint
-		// C/subtree.c:707,732-735,817-828: only a pure insertion may
-		// resize a child ending exactly at the edit start.
-		isPureInsertion := edit.OldEndByte == edit.StartByte
-		rule := editColumnRule{
-			parentDependsOnColumn: pState.dependsOnCol,
-			columnShifted:         hasTailShift,
-			parentStartRow:        pStartRow,
-			editOldEndRow:         edit.OldEndPoint.Row,
-		}
-		prevEndRow := pStartRow
-		broke := false
-		for _, c := range kids {
-			if broke {
-				c.recordStep(overlayEditNone)
-				continue
-			}
-			childLeftRow := prevEndRow
-			prevEndRow = c.endPoint.Row
-			if c.endByte <= edit.StartByte && !(hasTailShift && extendAtEndBoundary && isPureInsertion && c.endByte == edit.StartByte) {
-				if c.noopEditMarks(edit) {
-					c.dirty = true
-					c.recordStep(overlayEditNoopMark)
-					continue
-				}
-				c.recordStep(overlayEditNone)
-				continue
-			}
-			if c.startByte >= edit.OldEndByte {
-				if op.includePadding && c.editHitsPadding(edit) {
-					if hasTailShift {
-						c.shift(edit, byteDelta, rowDelta)
-					}
-					c.dirty = true
-					c.recordStep(overlayEditRecurse)
-					continue
-				}
-				if op.includePadding && c.hasFirstEdit && c.syncedEdits == 0 {
-					// The memoized first-edit value says C does not reach
-					// this kid (see the single-byte branch above); shift
-					// its range without marking it, and judge later
-					// siblings on their own raw paths.
-					if hasTailShift {
-						c.shift(edit, byteDelta, rowDelta)
-						c.recordStep(overlayEditShift)
-					} else {
-						c.recordStep(overlayEditNone)
-					}
-					continue
-				}
-				invalidate := rule.active() && !rule.breaksAt(c.dependsOnCol, childLeftRow)
-				if !invalidate && !hasTailShift {
-					broke = true
-					c.recordStep(overlayEditNone)
-					continue
-				}
-				if hasTailShift {
-					c.shift(edit, byteDelta, rowDelta)
-				}
-				if invalidate {
-					c.dirty = true
-					if hasTailShift {
-						c.recordStep(overlayEditShiftAndMark)
-					} else {
-						c.recordStep(overlayEditColumnMark)
-					}
-				} else {
-					c.recordStep(overlayEditShift)
-				}
-				continue
-			}
-			applyOverlayEditOverlap(c, edit, byteDelta, rowDelta, hasTailShift, extendAtEndBoundary, op.includePadding)
-		}
-	}
-}
-
-// overlayState returns the synchronized overlay state for n, evaluating any
-// unsynced ancestor levels iteratively top-down so deep trees never recurse.
-func (o *treeOwner) overlayState(n *Node) *overlayNodeState {
-	ov := o.overlay
-	if ov == nil || n == nil {
-		return nil
-	}
-	ov.mu.RLock()
-	totalOps := len(ov.ops)
-	if n == o.root {
-		st := ov.root
-		ov.mu.RUnlock()
-		return st
-	}
-	var ordBuf [64]uint32
-	ords := ordBuf[:0]
-	cur := n
-	for cur != nil && cur != o.root {
-		ords = append(ords, cur.val.Ordinal)
-		cur = cur.Parent()
-	}
-	if cur != nil {
-		st := ov.root
-		found := true
-		for i := len(ords) - 1; i >= 0; i-- {
-			ord := int(ords[i])
-			if !st.kidsBuilt || ord < 0 || ord >= len(st.kids) {
-				found = false
-				break
-			}
-			st = st.kids[ord]
-		}
-		if found && st.syncedEdits == totalOps {
-			ov.mu.RUnlock()
-			return st
-		}
-	}
-	ov.mu.RUnlock()
-
-	ov.mu.Lock()
-	defer ov.mu.Unlock()
-	return o.overlayStateLocked(ov, n)
-}
-
-func (o *treeOwner) overlayStateLocked(ov *treeEditOverlay, n *Node) *overlayNodeState {
-	if n == o.root {
-		return ov.root
-	}
-	var chainBuf [64]*Node
-	chain := chainBuf[:0]
-	cur := n
-	for cur != nil && cur != o.root {
-		chain = append(chain, cur)
-		cur = cur.Parent()
-	}
-	if cur == nil {
-		return ov.root
-	}
-	var scratch [16]ccore.Node
-	pState := ov.root
-	for i := len(chain) - 1; i >= 0; i-- {
-		kids := o.overlayChildrenAtLocked(ov, *cur.core(), pState, scratch[:0])
-		cur = chain[i]
-		idx := int(cur.val.Ordinal)
-		if idx < 0 || idx >= len(kids) {
-			return pState
-		}
-		pState = kids[idx]
-	}
-	return pState
-}
-
-func (o *treeOwner) overlayChildrenAtLocked(ov *treeEditOverlay, pVal ccore.Node, pState *overlayNodeState, scratch []ccore.Node) []*overlayNodeState {
-	totalOps := len(ov.ops)
-	if !pState.kidsBuilt {
-		rawKids := o.rd.Children(pVal, scratch[:0])
-		kids := make([]*overlayNodeState, len(rawKids))
-		for i := range rawKids {
-			kids[i] = o.baseOverlayNodeState(rawKids[i], false)
-			kids[i].visibleFirstChild = i == 0
-		}
-		pState.kids = kids
-		pState.kidsBuilt = true
-	}
-	kids := pState.kids
-	if len(kids) == 0 {
-		return kids
-	}
-	// Record each kid's first-edit value before step 0 is applied to
-	// them, so editHitsPadding can consult it during that sync. This is
-	// also where kids built before op 0 existed get their values.
-	if !pState.kidsFirstEditAssigned && kids[0].syncedEdits == 0 && totalOps > 0 {
-		if o.overlayAssignFirstEditKids(ov, pVal, pState, kids) {
-			pState.kidsFirstEditAssigned = true
-		}
-	}
-	synced := kids[0].syncedEdits
-	for step := synced; step < totalOps; step++ {
-		applyOverlayOpToChildren(pState, kids, ov.ops[step], step, ov.extendAtEndBoundary)
-	}
-	return kids
-}
-
-func (o *treeOwner) overlayStateForStackLocked(ov *treeEditOverlay, stack []cursorFrame) *overlayNodeState {
-	if len(stack) == 0 {
-		return nil
-	}
-	pState := ov.root
-	if rootNode := stack[0].exposed; rootNode != nil && rootNode != o.root {
-		pState = o.overlayStateLocked(ov, rootNode)
-	}
-	if pState == nil || len(stack) == 1 {
-		return pState
-	}
-	var scratch [16]ccore.Node
-	for i := 1; i < len(stack); i++ {
-		kids := o.overlayChildrenAtLocked(ov, stack[i-1].value, pState, scratch[:0])
-		idx := int(stack[i].value.Ordinal)
-		if idx < 0 || idx >= len(kids) {
-			return nil
-		}
-		pState = kids[idx]
-	}
-	return pState
-}
-
-// overlayStateForStack returns the synchronized overlay state for the cursor's
-// top frame without interning any public *Node headers.
-func (o *treeOwner) overlayStateForStack(stack []cursorFrame) *overlayNodeState {
-	ov := o.overlay
-	if ov == nil || len(stack) == 0 {
-		return nil
-	}
-	ov.mu.RLock()
-	totalOps := len(ov.ops)
-	if len(stack) == 1 && (stack[0].exposed == nil || stack[0].exposed == o.root) {
-		st := ov.root
-		ov.mu.RUnlock()
-		return st
-	}
-	if stack[0].exposed == nil || stack[0].exposed == o.root {
-		st := ov.root
-		found := true
-		for i := 1; i < len(stack); i++ {
-			ord := int(stack[i].value.Ordinal)
-			if !st.kidsBuilt || ord < 0 || ord >= len(st.kids) {
-				found = false
-				break
-			}
-			st = st.kids[ord]
-		}
-		if found && st.syncedEdits == totalOps {
-			ov.mu.RUnlock()
-			return st
-		}
-	}
-	ov.mu.RUnlock()
-
-	ov.mu.Lock()
-	defer ov.mu.Unlock()
-	return o.overlayStateForStackLocked(ov, stack)
-}
-
-// overlayChildrenForStack returns the synchronized overlay child states for the
-// cursor's top frame without interning any public *Node headers, along with
-// whether any offset op was applied to this overlay.
-func (o *treeOwner) overlayChildrenForStack(stack []cursorFrame) ([]*overlayNodeState, bool) {
-	ov := o.overlay
-	if ov == nil || len(stack) == 0 {
-		return nil, false
-	}
-	ov.mu.Lock()
-	defer ov.mu.Unlock()
-	pState := o.overlayStateForStackLocked(ov, stack)
-	if pState == nil {
-		return nil, ov.hasOffset
-	}
-	var scratch [16]ccore.Node
-	return o.overlayChildrenAtLocked(ov, stack[len(stack)-1].value, pState, scratch[:0]), ov.hasOffset
-}
-
 func newSyntheticOwner(s *syntheticNode) *treeOwner {
 	return &treeOwner{synthetic: s, lang: s.lang}
 }
@@ -1300,17 +270,6 @@ func (n *Node) supertypeMask() uint32 {
 	}
 	return n.core().Mask
 }
-
-func (n *Node) hasSupertype(lang *Language, supertype Symbol) bool {
-	bit := lang.supertypeBit(supertype)
-	return bit != 0 && n.supertypeMask()&bit != 0
-}
-
-func (n *Node) isNamed() bool   { return n.IsNamed() }
-func (n *Node) isExtra() bool   { return n.IsExtra() }
-func (n *Node) isMissing() bool { return n.IsMissing() }
-func (n *Node) hasError() bool  { return n.HasError() }
-func (n *Node) dirty() bool     { return n.HasChanges() }
 
 func (n *Node) setSyntheticFlag(flag nodeFlags, enabled bool) {
 	if n == nil {
@@ -1353,20 +312,6 @@ func nodeParentLink(n *Node) (*Node, int, bool) {
 	return s.parent, int(s.childIndex), s.childIndex >= 0
 }
 
-func nodeEditRoot(n *Node) *Node {
-	if n == nil {
-		return nil
-	}
-	if o := n.owner; o != nil && o.synthetic == nil && o.root != nil {
-		return o.root
-	}
-	root := n
-	for up := root.Parent(); up != nil; up = root.Parent() {
-		root = up
-	}
-	return root
-}
-
 type materializeReason uint8
 
 const (
@@ -1376,24 +321,10 @@ const (
 	materializeForEdit
 )
 
-type stackEntry struct {
-	node *Node
-}
-
-func stackEntryNode(entry stackEntry) *Node       { return entry.node }
-func stackEntryNodeIsNamed(entry stackEntry) bool { return entry.node.IsNamed() }
-func nodeChildCountNoMaterialize(n *Node) int     { return n.ChildCount() }
+func nodeChildCountNoMaterialize(n *Node) int { return n.ChildCount() }
 
 func nodeChildAtForReason(n *Node, i int, _ materializeReason) *Node {
 	return n.Child(i)
-}
-
-func nodeChildEntryAtNoMaterialize(n *Node, i int) (stackEntry, bool) {
-	child := n.Child(i)
-	if child == nil {
-		return stackEntry{}, false
-	}
-	return stackEntry{node: child}, true
 }
 
 func nodeFieldIDAt(n *Node, i int) FieldID {
@@ -1737,11 +668,6 @@ func (n *Node) HasChanges() bool {
 	if !o.isLiveCore() || n.core().H == 0 {
 		return false
 	}
-	if o.overlay != nil {
-		if st := o.overlayState(n); st != nil {
-			return st.dirty
-		}
-	}
 	return o.rd.HasChanges(*n.core())
 }
 
@@ -1756,11 +682,6 @@ func (n *Node) StartByte() uint32 {
 	o := n.owner
 	if !o.isLiveCore() || n.core().H == 0 {
 		return 0
-	}
-	if o.overlay != nil {
-		if st := o.overlayState(n); st != nil {
-			return st.startByte
-		}
 	}
 	sb := n.core().Start.Bytes()
 	if o.offset != nil {
@@ -1781,11 +702,6 @@ func (n *Node) EndByte() uint32 {
 	if !o.isLiveCore() || n.core().H == 0 {
 		return 0
 	}
-	if o.overlay != nil {
-		if st := o.overlayState(n); st != nil {
-			return st.endByte
-		}
-	}
 	eb := o.rd.EndByte(*n.core())
 	if o.offset != nil {
 		eb = o.offset.applyByte(eb)
@@ -1805,11 +721,6 @@ func (n *Node) StartPoint() Point {
 	if !o.isLiveCore() || n.core().H == 0 {
 		return Point{}
 	}
-	if o.overlay != nil {
-		if st := o.overlayState(n); st != nil {
-			return st.startPoint
-		}
-	}
 	return o.valueStartPoint(*n.core())
 }
 
@@ -1824,11 +735,6 @@ func (n *Node) EndPoint() Point {
 	o := n.owner
 	if !o.isLiveCore() || n.core().H == 0 {
 		return Point{}
-	}
-	if o.overlay != nil {
-		if st := o.overlayState(n); st != nil {
-			return st.endPoint
-		}
 	}
 	return o.valueEndPoint(*n.core())
 }
@@ -1849,16 +755,6 @@ func (n *Node) Range() Range {
 	o := n.owner
 	if !o.isLiveCore() || n.core().H == 0 {
 		return Range{}
-	}
-	if o.overlay != nil {
-		if st := o.overlayState(n); st != nil {
-			return Range{
-				StartByte:  st.startByte,
-				EndByte:    st.endByte,
-				StartPoint: st.startPoint,
-				EndPoint:   st.endPoint,
-			}
-		}
 	}
 	return o.valueRange(*n.core())
 }
@@ -2036,7 +932,16 @@ func (n *Node) ChildByFieldName(name string, lang *Language) *Node {
 		return nil
 	}
 	fid, ok := lang.FieldByName(name)
-	if !ok || fid == 0 {
+	if !ok {
+		return nil
+	}
+	return n.ChildByFieldID(fid)
+}
+
+// ChildByFieldID returns the first child assigned to the field with the given
+// number, or nil if no child has that field. Language.FieldByName gives the number.
+func (n *Node) ChildByFieldID(fid FieldID) *Node {
+	if n == nil || n.owner == nil || fid == 0 {
 		return nil
 	}
 	o := n.owner
@@ -2242,13 +1147,6 @@ func pointLessThan(a, b Point) bool {
 	return a.Column < b.Column
 }
 
-func pointLessOrEqual(a, b Point) bool {
-	if a.Row != b.Row {
-		return a.Row < b.Row
-	}
-	return a.Column <= b.Column
-}
-
 // nodePlace is the range that a lookup is for: two bytes, or two points as pointKey
 // gives them.
 type nodePlace struct {
@@ -2286,7 +1184,7 @@ func (n *Node) descendantAt(place nodePlace, namedOnly bool) *Node {
 		return nil
 	}
 	found := n
-	if o := n.owner; o != nil && o.synthetic == nil && o.overlay == nil && o.isLiveCore() && n.core().H != 0 {
+	if o := n.owner; o != nil && o.synthetic == nil && o.isLiveCore() && n.core().H != 0 {
 		var pathBuf [32]ccore.Node
 		path := o.rd.Descend(*n.core(), !namedOnly, func(start, end ccore.Length) int {
 			if place.points {
@@ -2304,7 +1202,7 @@ func (n *Node) descendantAt(place nodePlace, namedOnly bool) *Node {
 			return o.nodeOf(&path[last], path[last-1].Index)
 		}
 	}
-	// A tree that was edited node by node, or made by hand, has no core nodes to go through.
+	// A tree made by hand has no core nodes to go through.
 	for node, i := n, 0; i < node.ChildCount(); i++ {
 		child := node.Child(i)
 		if child == nil {
@@ -2616,84 +1514,50 @@ func (t *Tree) RootNodeWithOffset(offsetBytes uint32, offsetExtent Point) *Node 
 	if offsetBytes == 0 && offsetExtent == (Point{}) {
 		return t.root
 	}
-	return cloneNodeWithOffset(t.root, offsetBytes, offsetExtent)
-}
-
-func cloneNodeWithOffset(root *Node, offsetBytes uint32, offsetExtent Point) *Node {
-	if root == nil {
+	offset := &treeOffset{byteDelta: offsetBytes, point: offsetExtent}
+	if t.owner == nil {
+		return cloneSyntheticSubtree(t.root, offset)
+	}
+	o := t.owner.copy()
+	if o == nil {
 		return nil
 	}
-	o := root.owner
-	if o != nil && o.synthetic == nil {
-		if !o.isLiveCore() || root.core().H == 0 {
-			return nil
-		}
-		if o.overlay != nil && root != o.root {
-			// Borrowed subtree from an overlay-edited tree: snapshot effective
-			// spans before applying the offset so ancestor column-dependent
-			// changes remain exact.
-			return cloneSyntheticSubtree(snapshotNodeToSynthetic(root), &treeOffset{byteDelta: offsetBytes, point: offsetExtent})
-		}
-		cpCT := o.ct.Copy()
-		if cpCT == nil {
-			return nil
-		}
-		rd := ccore.NewNodeReader(cpCT.Reader(), o.rd.T)
-		subtreeRooted := o.subtreeRooted || root != o.root
-		newOwner := &treeOwner{
-			ct:            cpCT,
-			rd:            rd,
-			tables:        o.tables,
-			binding:       o.binding,
-			lang:          o.lang,
-			curLen:        o.curLen,
-			budget:        o.budget,
-			subtreeRooted: subtreeRooted,
-			broken:        true,
-		}
-		if root == o.root && o.rootForceHasError.Load() {
-			newOwner.rootForceHasError.Store(true)
-		}
-		rootVal := *root.core()
-		if !subtreeRooted {
-			rootVal = rd.RootNode(cpCT.Root())
-		} else {
-			rootVal.Ordinal, rootVal.Index = 0, 0
-		}
-		newRoot := &Node{
-			owner: newOwner,
-			val:   rootVal,
-		}
-		newOwner.root = newRoot
-		if o.overlay != nil {
-			// Preserve existing pre-overlay offset and replay all overlay ops, then
-			// append the new offset op so arbitrary edit/offset sequences stay exact.
-			newOwner.offset = o.offset
-			o.overlay.mu.RLock()
-			ops := append([]overlayOp(nil), o.overlay.ops...)
-			o.overlay.mu.RUnlock()
-			ov := newOwner.ensureOverlay()
-			ov.hasOffset = true
-			ov.ops = make([]overlayOp, 0, len(ops)+1)
-			for _, op := range ops {
-				ov.ops = append(ov.ops, op)
-				applyOverlayOpToRoot(ov.root, op, ov.extendAtEndBoundary)
-			}
-			offOp := overlayOp{isOffset: true, offsetBytes: offsetBytes, offsetPoint: offsetExtent}
-			ov.ops = append(ov.ops, offOp)
-			applyOverlayOpToRoot(ov.root, offOp, ov.extendAtEndBoundary)
-		} else {
-			newOwner.offset = &treeOffset{
-				byteDelta: offsetBytes,
-				point:     offsetExtent,
-				prev:      o.offset,
-			}
-		}
-		markPublishedRootError(newRoot)
-		ccoreViewConversions[ccoreViewConvOffsetRoot].Add(1)
-		return newRoot
+	if first := o.offset; first != nil {
+		offset.byteDelta, offset.point = first.byteDelta+offsetBytes, offset.applyPoint(first.point)
 	}
-	return cloneSyntheticSubtree(root, &treeOffset{byteDelta: offsetBytes, point: offsetExtent})
+	o.offset = offset
+	o.broken = true // the places in the core tree are not those in the text, so no parse can use it
+	ccoreViewConversions[ccoreViewConvOffsetRoot].Add(1)
+	return o.root
+}
+
+// copy returns an owner of the same core tree with nodes of its own. It returns nil if the
+// tree is released.
+func (o *treeOwner) copy() *treeOwner {
+	if !o.isLiveCore() {
+		return nil
+	}
+	ct := o.ct.Copy()
+	if ct == nil {
+		return nil
+	}
+	c := &treeOwner{
+		ct:         ct,
+		rd:         ccore.NewNodeReader(ct.Reader(), o.rd.T),
+		tables:     o.tables,
+		binding:    o.binding,
+		lang:       o.lang,
+		edits:      o.edits,
+		curLen:     o.curLen,
+		budget:     o.budget,
+		offset:     o.offset,
+		broken:     o.broken,
+		fromStream: o.fromStream,
+	}
+	c.rootForceHasError.Store(o.rootForceHasError.Load())
+	c.root = &Node{owner: c, val: c.rd.RootNode(ct.Root())}
+	markPublishedRootError(c.root)
+	return c
 }
 
 func cloneSyntheticSubtree(root *Node, off *treeOffset) *Node {
@@ -3009,36 +1873,32 @@ func (t *Tree) Copy() *Tree {
 	if t == nil {
 		return nil
 	}
-	var out *Tree
-	if t.owner != nil && t.owner.synthetic == nil {
-		out = t.owner.copyForTree(t)
-	} else if t.root != nil && t.root.owner != nil && t.root.owner.synthetic == nil {
-		// Borrowed wrapper created via NewTree(parsedNode, source, lang).
-		// Copy from the root's core owner so the copy is independent and owns its cell.
-		out = t.root.owner.copyForBorrowedTree(t)
-	} else {
-		out = &Tree{
-			source:         t.source,
-			sourceEncoding: t.sourceEncoding,
-			utf16Map:       t.utf16Map,
-			language:       t.language,
-			parseRuntime:   acquireParseRuntime(),
+	root, owner := t.root, t.owner
+	switch {
+	case owner != nil:
+		if owner = owner.copy(); owner == nil {
+			return nil
 		}
-		*out.parseRuntime = *t.rawParseRuntime()
-		out.setIncludedRanges(t.includedRanges)
-		if len(t.edits) > 0 {
-			out.edits = make([]InputEdit, len(t.edits))
-			copy(out.edits, t.edits)
-		}
-		if t.root != nil {
-			out.root = cloneSyntheticSubtree(t.root, nil)
-		}
+		root = owner.root
+		ccoreViewTrees.Add(1)
+		ccoreCount(&ccoreViewsMade, 1)
+	case root != nil:
+		root = cloneSyntheticSubtree(root, nil)
 	}
-	if out != nil && t.utf16Map != nil {
-		// Give the copy its own UTF-16 holder through every copy route
-		// (core, borrowed and synthetic) at this common exit: the shallow
-		// clone snapshots current/currentStale while sharing the read-only
-		// coordinate slices, so later edits on either tree stay independent.
+	out := &Tree{
+		root:           root,
+		owner:          owner,
+		source:         t.source,
+		sourceEncoding: t.sourceEncoding,
+		language:       t.language,
+		parseRuntime:   acquireParseRuntime(),
+		edits:          slices.Clone(t.edits),
+	}
+	*out.parseRuntime = *t.rawParseRuntime()
+	out.setIncludedRanges(t.includedRanges)
+	if t.utf16Map != nil {
+		// The copy shares the coordinates, which nobody writes, and has its own record of
+		// which are current. So an edit of one tree leaves the other alone.
 		holder := *t.utf16Map
 		holder.currentPrivate = true
 		out.utf16Map = &holder
@@ -3289,40 +2149,6 @@ func (t *Tree) EditUTF16(edit UTF16Edit, newSource []uint16) bool {
 	return true
 }
 
-// Edit adjusts this node's byte/point span for a source edit.
-// Unlike Tree.Edit, Node.Edit ignores trivial no-op edits and does not append
-// to Tree.Edits(), while dropping core incremental reuse on core-backed trees.
-func (n *Node) Edit(edit InputEdit) {
-	if n == nil || inputEditIsNoop(edit) {
-		return
-	}
-	if n.owner == nil {
-		n.owner = newSyntheticOwner(&syntheticNode{childIndex: -1})
-	}
-	o := n.owner
-	if o.synthetic == nil {
-		if !o.isLiveCore() {
-			return
-		}
-		if o.overlay == nil {
-			ccoreViewConversions[ccoreViewConvNodeEdit].Add(1)
-		}
-		o.broken = true
-		o.applyOverlayNodeEdit(edit)
-		return
-	}
-	if root := nodeEditRoot(n); root != nil {
-		editSyntheticNode(root, edit)
-	}
-}
-
-func inputEditIsNoop(edit InputEdit) bool {
-	return edit.StartByte == edit.OldEndByte &&
-		edit.OldEndByte == edit.NewEndByte &&
-		edit.StartPoint == edit.OldEndPoint &&
-		edit.OldEndPoint == edit.NewEndPoint
-}
-
 func subtractPointDelta(a, b Point) Point {
 	if a.Row > b.Row {
 		return Point{Row: a.Row - b.Row, Column: a.Column}
@@ -3369,15 +2195,13 @@ func (t *Tree) editIncludedRanges(edit InputEdit) {
 	}
 }
 
-func inputEditIsSingleByteReplacement(edit InputEdit) bool {
-	return edit.NewEndByte == edit.OldEndByte &&
-		edit.OldEndByte > edit.StartByte &&
-		edit.OldEndByte-edit.StartByte == 1 &&
-		edit.NewEndPoint == edit.OldEndPoint
-}
-
-// Edit records an edit on this tree. Call this before ParseIncremental to
-// inform the parser which regions changed.
+// Edit tells the tree about an edit of its text. Call it for each edit before
+// ParseIncremental. The nodes of the tree, also those that the caller holds, move with
+// the text.
+//
+// An edit may reach past the end of the text, as in C. An edit that ends before it starts,
+// or that makes the text longer than 4 GiB, is recorded but does not move the nodes, and
+// the next parse does not use the tree.
 func (t *Tree) Edit(edit InputEdit) {
 	if t == nil {
 		return
@@ -3391,54 +2215,9 @@ func (t *Tree) Edit(edit InputEdit) {
 		t.utf16Map.currentStale = true
 		t.utf16Map.current = nil
 	}
-	if o := t.owner; o != nil && o.synthetic == nil {
-		if o.isLiveCore() {
-			if o.overlay == nil && !o.broken && o.offset == nil {
-				onlyRoot := o.onlyRoot()
-				if (onlyRoot || !ccoreTestSparseOff.Load()) && t.ccoreEdit(edit) {
-					if onlyRoot {
-						ccoreViewRootEdits.Add(1)
-					} else {
-						// The nodes below the root are refreshed when they are read.
-						o.nodeEdits++
-						ccoreViewSparseEdits.Add(1)
-					}
-					o.refreshRoot()
-					t.edits = append(t.edits, edit)
-					t.editIncludedRanges(edit)
-					return
-				}
-				// The core refused the edit. Its tree is as it was, so apply the
-				// edit on top of it through the public overlay.
-				if !onlyRoot {
-					ccoreViewConversions[ccoreViewConvEditWithViews].Add(1)
-				}
-			}
-			o.broken = true
-			o.applyOverlayEdit(edit)
-		}
-		t.edits = append(t.edits, edit)
-		t.editIncludedRanges(edit)
-		return
-	}
 	t.edits = append(t.edits, edit)
 	t.editIncludedRanges(edit)
-	if t.root == nil {
-		return
-	}
-	if o := t.root.owner; o != nil && o.synthetic == nil {
-		// Borrowed core-backed root wrapped in NewTree: keep base store pinned
-		// and apply observable edits through the public overlay.
-		if o.isLiveCore() {
-			if o.overlay == nil {
-				ccoreViewConversions[ccoreViewConvEditWithViews].Add(1)
-			}
-			o.broken = true
-			o.applyOverlayEdit(edit)
-		}
-		return
-	}
-	editSyntheticNode(t.root, edit)
+	t.owner.edit(edit)
 }
 
 // Edits returns the pending edits recorded on this tree.
@@ -3531,21 +2310,6 @@ func coalesceRanges(in []Range) []Range {
 	return out
 }
 
-func editSyntheticNode(n *Node, edit InputEdit) {
-	if n == nil || n.owner == nil || n.owner.synthetic == nil {
-		return
-	}
-	if inputEditIsSingleByteReplacement(edit) {
-		editSyntheticSingleByteReplacement(n, edit)
-		return
-	}
-	byteDelta := int64(edit.NewEndByte) - int64(edit.OldEndByte)
-	rowDelta := int64(edit.NewEndPoint.Row) - int64(edit.OldEndPoint.Row)
-	hasTailShift := byteDelta != 0 || edit.NewEndPoint != edit.OldEndPoint
-	var shiftScratch []*Node
-	editSyntheticWithDelta(n, edit, byteDelta, rowDelta, hasTailShift, &shiftScratch)
-}
-
 func addUint32Delta(value uint32, delta int64) uint32 {
 	next := int64(value) + delta
 	if next < 0 {
@@ -3555,187 +2319,6 @@ func addUint32Delta(value uint32, delta int64) uint32 {
 		return ^uint32(0)
 	}
 	return uint32(next)
-}
-
-type editColumnRule struct {
-	parentDependsOnColumn bool
-	columnShifted         bool
-	parentStartRow        uint32
-	editOldEndRow         uint32
-}
-
-func (r editColumnRule) active() bool {
-	return r.parentDependsOnColumn || r.columnShifted
-}
-
-func (r editColumnRule) breaksAt(childDependsOnColumn bool, childLeftRow uint32) bool {
-	if r.parentDependsOnColumn && childLeftRow <= r.parentStartRow {
-		return false
-	}
-	if childDependsOnColumn && r.columnShifted && childLeftRow <= r.editOldEndRow {
-		return false
-	}
-	return true
-}
-
-func editShiftsTextAfterIt(edit InputEdit) bool {
-	return edit.NewEndByte != edit.OldEndByte || edit.NewEndPoint != edit.OldEndPoint
-}
-
-func markSyntheticColumnDependentSubtreeChanged(n *Node) {
-	if n == nil || n.owner == nil || n.owner.synthetic == nil {
-		return
-	}
-	s := n.owner.synthetic
-	s.flags |= nodeFlagDirty
-	if len(s.children) == 0 {
-		return
-	}
-	parentDependsOnColumn := s.flags&nodeFlagDependsOnColumn != 0
-	prevEndRow := s.startPoint.Row
-	for i, c := range s.children {
-		if c == nil || c.owner == nil || c.owner.synthetic == nil {
-			continue
-		}
-		if i > 0 && (!parentDependsOnColumn || prevEndRow > s.startPoint.Row) {
-			break
-		}
-		endRow := c.owner.synthetic.endPoint.Row
-		markSyntheticColumnDependentSubtreeChanged(c)
-		prevEndRow = endRow
-	}
-}
-
-func editSyntheticSingleByteReplacement(n *Node, edit InputEdit) {
-	s := n.owner.synthetic
-	if s.endByte <= edit.StartByte || s.startByte >= edit.OldEndByte {
-		return
-	}
-	s.flags |= nodeFlagDirty
-	rule := editColumnRule{
-		parentDependsOnColumn: s.flags&nodeFlagDependsOnColumn != 0,
-		columnShifted:         editShiftsTextAfterIt(edit),
-		parentStartRow:        s.startPoint.Row,
-		editOldEndRow:         edit.OldEndPoint.Row,
-	}
-	prevEndRow := s.startPoint.Row
-	for _, child := range s.children {
-		if child == nil || child.owner == nil || child.owner.synthetic == nil {
-			continue
-		}
-		cs := child.owner.synthetic
-		childLeftRow := prevEndRow
-		prevEndRow = cs.endPoint.Row
-		if cs.endByte <= edit.StartByte {
-			continue
-		}
-		if cs.startByte >= edit.OldEndByte {
-			if !rule.active() || rule.breaksAt(cs.flags&nodeFlagDependsOnColumn != 0, childLeftRow) {
-				break
-			}
-			markSyntheticColumnDependentSubtreeChanged(child)
-			continue
-		}
-		editSyntheticSingleByteReplacement(child, edit)
-	}
-}
-
-func editSyntheticWithDelta(n *Node, edit InputEdit, byteDelta, rowDelta int64, hasTailShift bool, shiftScratch *[]*Node) {
-	s := n.owner.synthetic
-	if s.endByte < edit.StartByte && s.flags&(nodeFlagHasError|nodeFlagMissing) == 0 {
-		return
-	}
-	extendAtEnd := s.flags&nodeFlagExtendAtEndBoundary != 0
-	if s.endByte <= edit.StartByte && !(hasTailShift && s.endByte == edit.StartByte && extendAtEnd) {
-		return
-	}
-	if s.startByte >= edit.OldEndByte {
-		if !hasTailShift {
-			return
-		}
-		s.startByte = addUint32Delta(s.startByte, byteDelta)
-		s.endByte = addUint32Delta(s.endByte, byteDelta)
-		s.startPoint = shiftPointAfterEdit(s.startPoint, edit, rowDelta)
-		s.endPoint = shiftPointAfterEdit(s.endPoint, edit, rowDelta)
-		shiftSyntheticSubtreeAfterEdit(s.children, edit, byteDelta, rowDelta, shiftScratch)
-		return
-	}
-
-	s.flags |= nodeFlagDirty
-	if s.startByte > edit.StartByte {
-		s.startByte = edit.NewEndByte
-		s.startPoint = edit.NewEndPoint
-	}
-	if s.endByte <= edit.OldEndByte {
-		s.endByte = edit.NewEndByte
-		s.endPoint = edit.NewEndPoint
-	} else {
-		s.endByte = addUint32Delta(s.endByte, byteDelta)
-		s.endPoint = shiftPointAfterEdit(s.endPoint, edit, rowDelta)
-	}
-
-	rule := editColumnRule{
-		parentDependsOnColumn: s.flags&nodeFlagDependsOnColumn != 0,
-		columnShifted:         hasTailShift,
-		parentStartRow:        s.startPoint.Row,
-		editOldEndRow:         edit.OldEndPoint.Row,
-	}
-	prevEndRow := s.startPoint.Row
-	for _, c := range s.children {
-		if c == nil || c.owner == nil || c.owner.synthetic == nil {
-			continue
-		}
-		cs := c.owner.synthetic
-		childLeftRow := prevEndRow
-		prevEndRow = cs.endPoint.Row
-		cExtend := cs.flags&nodeFlagExtendAtEndBoundary != 0
-		if cs.endByte <= edit.StartByte && !(hasTailShift && cs.endByte == edit.StartByte && cExtend) {
-			continue
-		}
-		if cs.startByte >= edit.OldEndByte {
-			invalidate := rule.active() && !rule.breaksAt(cs.flags&nodeFlagDependsOnColumn != 0, childLeftRow)
-			if !invalidate && !hasTailShift {
-				break
-			}
-			if hasTailShift {
-				var roots [1]*Node
-				roots[0] = c
-				shiftSyntheticSubtreeAfterEdit(roots[:], edit, byteDelta, rowDelta, shiftScratch)
-			}
-			if invalidate {
-				markSyntheticColumnDependentSubtreeChanged(c)
-			}
-			continue
-		}
-		editSyntheticWithDelta(c, edit, byteDelta, rowDelta, hasTailShift, shiftScratch)
-	}
-}
-
-func shiftSyntheticSubtreeAfterEdit(roots []*Node, edit InputEdit, byteDelta, rowDelta int64, shiftScratch *[]*Node) {
-	if len(roots) == 0 {
-		return
-	}
-	var stack []*Node
-	if shiftScratch != nil {
-		stack = (*shiftScratch)[:0]
-	}
-	stack = append(stack, roots...)
-	for len(stack) > 0 {
-		n := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if n == nil || n.owner == nil || n.owner.synthetic == nil {
-			continue
-		}
-		s := n.owner.synthetic
-		s.startByte = addUint32Delta(s.startByte, byteDelta)
-		s.endByte = addUint32Delta(s.endByte, byteDelta)
-		s.startPoint = shiftPointAfterEdit(s.startPoint, edit, rowDelta)
-		s.endPoint = shiftPointAfterEdit(s.endPoint, edit, rowDelta)
-		stack = append(stack, s.children...)
-	}
-	if shiftScratch != nil {
-		*shiftScratch = stack[:0]
-	}
 }
 
 func shiftPointAfterEdit(p Point, edit InputEdit, rowDelta int64) Point {
@@ -3835,8 +2418,7 @@ func (n coreDiffNode) childCount() uint32 { return n.owner.rd.ChildCount(n.val) 
 // coreDiffChangedRanges runs the structural pair rules of diffNodes,
 // diffChildLists and nodesStructurallyEqual directly on core records,
 // so comparing two unedited core trees interns no public Node. It
-// declines (ok=false) for synthetic, overlay, offset or otherwise
-// non-direct trees, whose public spans the core values do not describe.
+// declines (ok=false) for trees that were made by hand or released.
 func coreDiffChangedRanges(oldTree, newTree *Tree) ([]Range, bool) {
 	if oldTree == newTree {
 		return nil, true

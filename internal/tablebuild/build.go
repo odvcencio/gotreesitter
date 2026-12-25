@@ -1,6 +1,8 @@
 package tablebuild
 
 import (
+	"context"
+
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
 
@@ -13,18 +15,26 @@ import (
 // the generator reports is returned; the build never falls back to another
 // method.
 func BuildLanguage(grammarJSON []byte, name string, abiVersion int) (*gotreesitter.Language, error) {
-	layout, err := buildLayout(grammarJSON, abiVersion)
+	return BuildLanguageContext(context.Background(), grammarJSON, name, abiVersion)
+}
+
+// BuildLanguageContext is BuildLanguage with a context. If ctx is done before
+// the build is, the build ends with the error of ctx. Only Prepare, which reads
+// the grammar, does not look at ctx.
+func BuildLanguageContext(ctx context.Context, grammarJSON []byte, name string, abiVersion int) (*gotreesitter.Language, error) {
+	layout, err := buildLayout(ctx, grammarJSON, abiVersion)
 	if err != nil {
 		return nil, err
 	}
 	return layout.Language(name)
 }
 
-func buildLayout(grammarJSON []byte, abiVersion int) (*Layout, error) {
+func buildLayout(ctx context.Context, grammarJSON []byte, abiVersion int) (*Layout, error) {
 	g, err := Prepare(grammarJSON)
 	if err != nil {
 		return nil, err
 	}
+	g.Lex.Stop = ctx.Err
 	info, err := GetVariableInfo(g.Syntax, g.Lex, g.DefaultAliases)
 	if err != nil {
 		return nil, err

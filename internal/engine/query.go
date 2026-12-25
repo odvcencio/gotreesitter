@@ -1,10 +1,9 @@
 package engine
 
 import (
-	"fmt"
 	"regexp"
 	"slices"
-	"sync"
+	"sync/atomic"
 
 	"github.com/odvcencio/gotreesitter/internal/query"
 )
@@ -13,75 +12,59 @@ import (
 // It can be executed against a syntax tree to find matching nodes and
 // return captured names.
 //
+// A query also runs on trees of another *Language than the one that it was compiled for. Its
+// names then mean the node types and fields of that language. A name that the language does
+// not have matches nothing.
+//
 // Query is safe for concurrent calls to Execute, ExecuteInto, ExecuteNode, and
 // Exec after construction. Each goroutine must use its own QueryCursor and any
 // ExecuteInto destination slice must remain caller-owned. The mutating methods
 // DisableCapture and DisablePattern are NOT safe to call concurrently with
 // execution (or with each other); call them before sharing the Query.
 type Query struct {
-	patterns []Pattern
-	captures []string // capture name by index
-	strings  []string // string literals by index
+	source   string
+	lang     *Language
+	core     *query.Query // source, compiled for lang
+	captures []string     // capture name by index
+	patterns []queryPattern
 
-	disabledPatternIdx  map[int]struct{}
+	disabledPatterns    []uint32
 	disabledCaptureName map[string]struct{}
 
-	source       string
-	lang         *Language
-	coreOnce     sync.Once
-	coreQuery    *query.Query
-	coreMeta     []corePatternMeta
-	coreArmPreds []coreArmPredGroup
-	coreOK       bool
+	other atomic.Pointer[queryForLanguage]
 }
 
-// Pattern is a single top-level S-expression pattern in a query.
-type Pattern struct {
-	startByte  uint32
-	endByte    uint32
-	steps      []QueryStep
-	predicates []QueryPredicate
+// queryForLanguage is a query compiled for the last tree that did not have the language of
+// the query.
+type queryForLanguage struct {
+	lang *Language
+	core *query.Query
 }
 
-// QueryStep is one matching instruction within a pattern.
-type QueryStep struct {
-	symbol Symbol  // node type to match, or 0 for wildcard
-	field  FieldID // required field on parent, or 0
-	// supertype, when set, requires the node to sit under that hidden
-	// supertype (Node.hasSupertype). A supertype node pattern compiles to a
-	// wildcard step with supertype set, and `super/sub` keeps symbol = sub,
-	// as in the C query parser.
-	supertype       Symbol
-	absentFields    []FieldID       // fields that must be absent on this node
-	captureIDs      []int           // all captures in declaration order
-	groupCaptureIDs []int           // outer captures attached to a synthetic grouped-sibling root
-	isNamed         bool            // whether we expect a named node
-	depth           int             // nesting depth (0 = top-level node in pattern)
-	quantifier      queryQuantifier // ?, *, + (default: exactly one)
-	anchorBefore    bool            // '.' before this step (first child / immediate sibling)
-	anchorAfter     bool            // '.' after this step (last child)
-	synthetic       bool            // true for grouping roots that do not correspond to a query node
-	// For alternation steps, alternatives lists the alternative symbols
-	// that can match at this position. If non-nil, symbol is ignored.
-	alternatives []alternativeSymbol
-	// textMatch is for string literal matching ("func", "return", etc.).
-	// When non-empty, we match anonymous nodes whose symbol name equals this.
-	textMatch string
-	// isMissing marks a step compiled from the special "MISSING" node
-	// pattern ((MISSING), (MISSING kind), or (MISSING "token")). Such a
-	// step only matches nodes for which Node.IsMissing() is true, in
-	// addition to any symbol/textMatch constraint carried above.
-	isMissing bool
+// coreFor returns the query for trees of lang, or nil if it cannot run on them.
+func (q *Query) coreFor(lang *Language) *query.Query {
+	if q == nil || lang == nil {
+		return nil
+	}
+	if lang == q.lang {
+		return q.core
+	}
+	if other := q.other.Load(); other != nil && other.lang == lang {
+		return other.core
+	}
+	view, _, _ := ccoreQueryLanguageFor(lang)
+	core, err := query.CompileWithOptions(view, q.source, query.CompileOptions{
+		AllowImpossiblePatterns: true, AllowUnknownNames: true, KeepNestedBranches: true,
+	})
+	if err != nil { // the ABI version of lang
+		return nil
+	}
+	for _, pattern := range q.disabledPatterns {
+		core.DisablePattern(pattern)
+	}
+	q.other.Store(&queryForLanguage{lang, core})
+	return core
 }
-
-type queryQuantifier uint8
-
-const (
-	queryQuantifierOne queryQuantifier = iota
-	queryQuantifierZeroOrOne
-	queryQuantifierZeroOrMore
-	queryQuantifierOneOrMore
-)
 
 type queryPredicateType uint8
 
@@ -135,8 +118,11 @@ const (
 //   - (#not-has-parent? @a type ...)
 //   - (#is? ...), (#is-not? ...)
 //   - (#set! key value), (#set! @a key value), (#offset! @cap ...)
-//   - (#count? @a op value)       -- op: >, <, >=, <=, ==, !=
+//   - (#count? @a "op" value)     -- op: >, <, >=, <=, ==, !=
 //   - (#is-exported? @a)
+//
+// A predicate stands inside the parentheses of its pattern and applies to the whole match.
+// Every predicate but #count? passes if the match does not have the capture.
 type QueryPredicate struct {
 	kind queryPredicateType
 
@@ -150,8 +136,6 @@ type QueryPredicate struct {
 	offset     [4]int // #offset! start_row start_col end_row end_col
 	countOp    string // for #count?: ">", "<", ">=", "<=", "==", "!="
 	countValue int    // for #count?
-
-	allowMissing bool // true when scoped under a child pattern that may match zero times
 }
 
 // QueryPropertyPredicate is host-consumable metadata for an inert #is? or
@@ -177,25 +161,6 @@ func (p QueryPredicate) PropertyPredicate() (property QueryPropertyPredicate, ok
 	}
 }
 
-// alternativeSymbol is one branch of an alternation like [(true) (false)].
-type alternativeSymbol struct {
-	symbol    Symbol
-	isNamed   bool
-	isMissing bool
-	// supertype mirrors QueryStep.supertype for a branch.
-	supertype Symbol
-	// field constrains this branch to a child with the given parent field ID.
-	// It is only evaluated when the alternation step is matched as a child.
-	field FieldID
-	// textMatch for string alternatives like "func"
-	textMatch  string
-	captureIDs []int
-	// steps/predicates represent a complex branch like
-	// [(function_declaration name: (identifier) @name) ...].
-	steps      []QueryStep
-	predicates []QueryPredicate
-}
-
 // QueryMatch represents a successful pattern match with its captures.
 type QueryMatch struct {
 	PatternIndex int
@@ -218,8 +183,18 @@ type captureOverride struct {
 	startPoint, endPoint Point
 }
 
-// Text returns the effective text for this capture. If TextOverride is set
-// (e.g. by the #strip! directive), it is returned. Otherwise, if the
+// setText replaces the text of the capture.
+func (c *QueryCapture) setText(text string) {
+	o := captureOverride{}
+	if c.override != nil {
+		o = *c.override
+	}
+	o.text = text
+	c.override = &o
+}
+
+// Text returns the effective text for this capture. If the #strip! directive
+// changed the text, the new text is returned. Otherwise, if the
 // #offset! directive adjusted the capture's range, the source text for that
 // adjusted range is returned. Otherwise the node's own source text is
 // returned.
@@ -294,14 +269,6 @@ func (c QueryCapture) UTF16Range(tree *Tree) (UTF16Range, bool) {
 	return tree.UTF16RangeForNode(c.Node)
 }
 
-type queryUnknownNodeTypeError struct {
-	name string
-}
-
-func (e queryUnknownNodeTypeError) Error() string {
-	return fmt.Sprintf("query: unknown node type %q", e.name)
-}
-
 // QueryCursor incrementally walks a node subtree and yields matches one by one.
 // It is the streaming counterpart to Query.Execute and avoids materializing all
 // matches up front.
@@ -318,6 +285,11 @@ type QueryCursor struct {
 	hasPointRange bool
 	startPoint    Point
 	endPoint      Point
+
+	// What SetContainingByteRange and SetContainingPointRange got: start and end. The zero
+	// value is the whole text.
+	containingBytes  [2]uint32
+	containingPoints [2]query.Point
 
 	// captureStarted is true once NextCapture has run since the last
 	// NextMatch; NextMatch then removes the matches it started.
@@ -355,9 +327,6 @@ type QueryCursor struct {
 
 	coreOwner      *treeOwner
 	coreStartNode  *Node
-	coreQuery      *query.Query
-	coreMeta       []corePatternMeta
-	coreArmPreds   []coreArmPredGroup
 	coreCursor     *query.Cursor
 	coreNodeCursor *rootNodeQueryCursor
 	coreNodes      captureNodes
@@ -376,19 +345,12 @@ type queryExecBuffer struct {
 
 // NewQuery compiles query source (tree-sitter .scm format) against a language.
 // It returns an error if the query syntax is invalid or references unknown
-// node types or field names.
-//
-// NewQuery is a thin call to NewQueryWithOptions with no options; its
-// signature and behavior are unchanged from before NewQueryWithOptions
-// existed. See NewQueryWithOptions to opt into WithStrictPatternValidation.
+// node types or field names. See WithStrictPatternValidation for a stricter check.
 func NewQuery(source string, lang *Language) (*Query, error) {
-	return NewQueryWithOptions(source, lang)
+	return compileQuery(source, lang, queryCompileOptions{})
 }
 
-// NewQueryWithOptions compiles query source the same way NewQuery does, plus
-// any QueryOptions. opts is empty in every existing call site through
-// NewQuery and defaults to NewQuery's exact behavior; see
-// WithStrictPatternValidation for the one option currently defined.
+// NewQueryWithOptions is NewQuery with options.
 func NewQueryWithOptions(source string, lang *Language, opts ...QueryOption) (*Query, error) {
 	var cfg queryCompileOptions
 	for _, opt := range opts {
@@ -396,25 +358,7 @@ func NewQueryWithOptions(source string, lang *Language, opts ...QueryOption) (*Q
 			opt(&cfg)
 		}
 	}
-
-	p := &queryParser{
-		input: source,
-		lang:  lang,
-		q: &Query{
-			captures: []string{},
-			source:   source,
-			lang:     lang,
-		},
-	}
-	if err := p.parse(); err != nil {
-		return nil, err
-	}
-	if cfg.strictPatternValidation {
-		if issues := ValidateQueryPatterns(lang, p.q); len(issues) > 0 {
-			return nil, fmt.Errorf("%s", issues[0].String())
-		}
-	}
-	return p.q, nil
+	return compileQuery(source, lang, cfg)
 }
 
 // Execute runs the query against a syntax tree and returns all matches.
@@ -450,6 +394,11 @@ func (q *Query) ExecuteInto(tree *Tree, dst []QueryMatch) []QueryMatch {
 func (q *Query) ExecuteNode(node *Node, lang *Language, source []byte) []QueryMatch {
 	return q.executeNode(node, lang, source)
 }
+
+// defaultQueryMatchWorkBudget bounds the steps of the attempt to match one pattern at one node.
+// It is far above what any sensible pattern needs on a node with fewer than 64 children, and
+// ends an exponential search within a few milliseconds.
+const defaultQueryMatchWorkBudget = 1_000_000
 
 // Exec creates a streaming cursor over matches rooted at node.
 func (q *Query) Exec(node *Node, lang *Language, source []byte) *QueryCursor {
@@ -546,6 +495,41 @@ func (c *QueryCursor) SetUTF16Range(tree *Tree, startCodeUnit, endCodeUnit uint3
 // As in tree-sitter C, an all-zero end point is the unbounded-end sentinel.
 func (c *QueryCursor) SetPointRange(startPoint, endPoint Point) {
 	c.setPointRangeExact(startPoint, pointRangeEndSentinel(endPoint))
+}
+
+// SetContainingByteRange restricts matches to those that lie in [startByte, endByte) with all
+// their nodes. SetByteRange only asks that a match touches its range. The two work together: to
+// find what touches line 5000 without looking at a match that is longer than some hundred lines,
+// set lines 4500 to 5500 here. An endByte of 0 stands for the end of the text. If the range ends
+// before it starts, SetContainingByteRange returns false and changes nothing.
+func (c *QueryCursor) SetContainingByteRange(startByte, endByte uint32) bool {
+	if c == nil || endByte != 0 && endByte < startByte {
+		return false
+	}
+	c.containingBytes = [2]uint32{startByte, endByte}
+	if c.coreCursor != nil {
+		c.coreCursor.SetContainingByteRange(startByte, endByte)
+	}
+	if c.coreNodeCursor != nil {
+		c.coreNodeCursor.SetContainingByteRange(startByte, endByte)
+	}
+	return true
+}
+
+// SetContainingPointRange is SetContainingByteRange for the range [startPoint, endPoint). An
+// endPoint of row 0 and column 0 stands for the end of the text.
+func (c *QueryCursor) SetContainingPointRange(startPoint, endPoint Point) bool {
+	if c == nil || endPoint != (Point{}) && pointLessThan(endPoint, startPoint) {
+		return false
+	}
+	c.containingPoints = [2]query.Point{{Row: startPoint.Row, Column: startPoint.Column}, {Row: endPoint.Row, Column: endPoint.Column}}
+	if c.coreCursor != nil {
+		c.coreCursor.SetContainingPointRange(c.containingPoints[0], c.containingPoints[1])
+	}
+	if c.coreNodeCursor != nil {
+		c.coreNodeCursor.SetContainingPointRange(c.containingPoints[0], c.containingPoints[1])
+	}
+	return true
 }
 
 // SetMaxMatches sets the maximum number of matches this cursor returns.
@@ -844,56 +828,49 @@ func (q *Query) CaptureNameForID(id uint32) (string, bool) {
 	return q.captures[id], true
 }
 
-// StringCount returns the number of unique string literals in this query.
+// StringCount returns the number of unique strings in the predicates of this query: their
+// names and the arguments that are no captures.
 func (q *Query) StringCount() uint32 {
 	if q == nil {
 		return 0
 	}
-	return uint32(len(q.strings))
+	return q.core.StringCount()
 }
 
-// StringValueForID returns the string literal for the given string id.
+// StringValueForID returns the string with the given id.
 func (q *Query) StringValueForID(id uint32) (string, bool) {
-	if q == nil || int(id) >= len(q.strings) {
+	if id >= q.StringCount() {
 		return "", false
 	}
-	return q.strings[id], true
+	return q.core.StringValueForID(id), true
 }
 
 // StartByteForPattern returns the query-source start byte for patternIndex.
 func (q *Query) StartByteForPattern(patternIndex uint32) (uint32, bool) {
-	if q == nil {
+	if !q.hasPattern(patternIndex) {
 		return 0, false
 	}
-	idx := int(patternIndex)
-	if idx < 0 || idx >= len(q.patterns) {
-		return 0, false
-	}
-	return q.patterns[idx].startByte, true
+	return q.core.PatternStartByte(patternIndex), true
 }
 
 // EndByteForPattern returns the query-source end byte for patternIndex.
 func (q *Query) EndByteForPattern(patternIndex uint32) (uint32, bool) {
-	if q == nil {
+	if !q.hasPattern(patternIndex) {
 		return 0, false
 	}
-	idx := int(patternIndex)
-	if idx < 0 || idx >= len(q.patterns) {
-		return 0, false
-	}
-	return q.patterns[idx].endByte, true
+	return q.core.PatternEndByte(patternIndex), true
+}
+
+func (q *Query) hasPattern(index uint32) bool {
+	return q != nil && int64(index) < int64(len(q.patterns))
 }
 
 // PredicatesForPattern returns a copy of predicates attached to patternIndex.
 func (q *Query) PredicatesForPattern(patternIndex uint32) ([]QueryPredicate, bool) {
-	if q == nil {
+	if !q.hasPattern(patternIndex) {
 		return nil, false
 	}
-	idx := int(patternIndex)
-	if idx < 0 || idx >= len(q.patterns) {
-		return nil, false
-	}
-	preds := q.patterns[idx].predicates
+	preds := q.patterns[patternIndex].predicates
 	if len(preds) == 0 {
 		return nil, true
 	}
@@ -919,89 +896,25 @@ func (q *Query) PropertyPredicatesForPattern(patternIndex uint32) ([]QueryProper
 	return properties, true
 }
 
-// IsPatternRooted reports whether the pattern has exactly one root step at
-// depth 0 and that step is not quantified. Quantified roots span siblings.
-// Rooted patterns start matching from a single concrete root.
+// IsPatternRooted reports whether every match of the pattern has a single root node. A
+// pattern whose top level holds several nodes, such as a sequence of siblings, is not rooted.
 func (q *Query) IsPatternRooted(patternIndex uint32) bool {
-	if q == nil {
-		return false
-	}
-	idx := int(patternIndex)
-	if idx < 0 || idx >= len(q.patterns) {
-		return false
-	}
-	steps := q.patterns[idx].steps
-	if len(steps) == 0 {
-		return false
-	}
-	rootCount := 0
-	for _, step := range steps {
-		if step.depth == 0 {
-			rootCount++
-		}
-	}
-	return rootCount == 1 && steps[0].quantifier == queryQuantifierOne
+	return q.hasPattern(patternIndex) && q.core.IsPatternRooted(patternIndex)
 }
 
-// IsPatternNonLocal reports whether the pattern can begin at multiple roots.
+// IsPatternNonLocal reports whether the pattern is not rooted and can match across a
+// repetition of siblings that is split over several subtrees. A cursor with a byte range must
+// look at more of the tree for such a pattern.
 func (q *Query) IsPatternNonLocal(patternIndex uint32) bool {
-	return !q.IsPatternRooted(patternIndex)
+	return q.hasPattern(patternIndex) && q.core.IsPatternNonLocal(patternIndex)
 }
 
-// StepIsDefinite reports whether a pattern step matches a definite symbol
-// (i.e. not wildcard).
-func (q *Query) StepIsDefinite(patternIndex uint32, stepIndex uint32) bool {
-	if q == nil {
-		return false
-	}
-	pi := int(patternIndex)
-	if pi < 0 || pi >= len(q.patterns) {
-		return false
-	}
-	si := int(stepIndex)
-	steps := q.patterns[pi].steps
-	if si < 0 || si >= len(steps) {
-		return false
-	}
-	step := steps[si]
-	if step.symbol == 0 {
-		return false
-	}
-	if len(step.alternatives) > 0 {
-		for _, alt := range step.alternatives {
-			if alt.symbol == 0 || alt.textMatch != "" {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// IsPatternGuaranteedAtStep reports whether all steps through stepIndex are
-// definite and non-quantified.
-func (q *Query) IsPatternGuaranteedAtStep(patternIndex uint32, stepIndex uint32) bool {
-	if q == nil {
-		return false
-	}
-	pi := int(patternIndex)
-	if pi < 0 || pi >= len(q.patterns) {
-		return false
-	}
-	si := int(stepIndex)
-	steps := q.patterns[pi].steps
-	if si < 0 || si >= len(steps) {
-		return false
-	}
-	for i := 0; i <= si; i++ {
-		step := steps[i]
-		if step.quantifier != queryQuantifierOne {
-			return false
-		}
-		if !q.StepIsDefinite(patternIndex, uint32(i)) {
-			return false
-		}
-	}
-	return true
+// IsPatternGuaranteedAtStep reports whether a match that has got to the step at byteOffset of
+// the query source is certain to be completed. It can be false where C's
+// ts_query_is_pattern_guaranteed_at_step is true, because grammar files do not hold all that
+// C's analysis reads. In the bundled queries that is so for 23 of 7,160 patterns.
+func (q *Query) IsPatternGuaranteedAtStep(byteOffset uint32) bool {
+	return q != nil && q.core.IsPatternGuaranteedAtStep(byteOffset)
 }
 
 // DisableCapture removes captures with the given name from future query
@@ -1018,20 +931,12 @@ func (q *Query) DisableCapture(name string) {
 
 // DisablePattern disables a pattern by index.
 func (q *Query) DisablePattern(patternIndex uint32) {
-	if q == nil {
+	if !q.hasPattern(patternIndex) {
 		return
 	}
-	idx := int(patternIndex)
-	if idx < 0 || idx >= len(q.patterns) {
-		return
-	}
-	if q.disabledPatternIdx == nil {
-		q.disabledPatternIdx = make(map[int]struct{})
-	}
-	q.disabledPatternIdx[idx] = struct{}{}
-	if q.coreQuery != nil {
-		q.coreQuery.DisablePattern(patternIndex)
-	}
+	q.core.DisablePattern(patternIndex)
+	q.disabledPatterns = append(q.disabledPatterns, patternIndex)
+	q.other.Store(nil)
 }
 
 func (q *Query) isCaptureDisabled(name string) bool {
@@ -1039,14 +944,6 @@ func (q *Query) isCaptureDisabled(name string) bool {
 		return false
 	}
 	_, disabled := q.disabledCaptureName[name]
-	return disabled
-}
-
-func (q *Query) isPatternDisabled(patternIndex int) bool {
-	if q == nil || q.disabledPatternIdx == nil {
-		return false
-	}
-	_, disabled := q.disabledPatternIdx[patternIndex]
 	return disabled
 }
 
@@ -1075,9 +972,3 @@ func (m QueryMatch) setDirective(q *Query, key string) *QueryPredicate {
 	}
 	return nil
 }
-
-// --------------------------------------------------------------------------
-// S-expression parser
-// --------------------------------------------------------------------------
-
-// queryParser parses tree-sitter .scm query files into a Query.

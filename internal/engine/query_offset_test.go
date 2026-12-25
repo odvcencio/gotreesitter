@@ -2,9 +2,8 @@ package engine
 
 import "testing"
 
-// TestOffsetDirectiveShrinksRangeExecutePath exercises #offset! through the
-// reader/non-streaming matcher path (Query.Execute -> executeQueryWithReader
-// in query_reader.go / query_matcher_generic.go). It shrinks the identifier
+// TestOffsetDirectiveShrinksRangeExecutePath exercises #offset! through
+// Query.Execute. It shrinks the identifier
 // "main" (bytes [5,9)) by one column at each end, expecting the reported
 // capture range to become bytes [6,8) ("ai") while the underlying node keeps
 // its own, unmodified range.
@@ -46,8 +45,7 @@ func TestOffsetDirectiveShrinksRangeExecutePath(t *testing.T) {
 }
 
 // TestOffsetDirectiveShrinksRangeCursorPath exercises the same #offset!
-// directive through the streaming cursor path (Query.Exec / NextMatch in
-// query_matcher.go).
+// directive through Query.Exec and NextMatch.
 func TestOffsetDirectiveShrinksRangeCursorPath(t *testing.T) {
 	lang := queryTestLanguage()
 	tree := buildSimpleTree(lang)

@@ -133,28 +133,6 @@ positive integer is ignored and the default applies.
 tests and `cgo_harness/docker` scripts still set or forward it. Setting it
 does not change what `Parser.Parse` does.
 
-## grammargen diagnostics and budgets
-
-`grammargen` reads these during generation. They do not affect parsing with a
-built blob.
-
-- `GTS_GRAMMARGEN_DISABLE_LEX_MINIMIZE=1` skips lexer DFA minimization.
-  Default: minimization on.
-- `GTS_GRAMMARGEN_TRACE_PHASES=1` prints phase timings to stderr. Default: off.
-- `GOT_DEBUG_SPLIT=1` and `GOT_DEBUG_LALR=1` print traces to stderr.
-  Default: off.
-- `GOT_DEBUG_LALR_LOOKAHEADS=1` tracks LALR lookahead contributors when
-  provenance tracking is on. Default: off.
-- `GOT_LALR_LR0_STATE_BUDGET` and `GOT_LALR_LR0_CORE_BUDGET` set the LALR
-  LR(0) state budget and core budget. Default: 0, which turns that budget
-  off. A value that is not a non-negative integer is ignored.
-- `GOT_LR_EXTRA_CHAIN_STATE_BUDGET` overrides the synthetic-state budget for
-  nonterminal extras. Default: the larger of 24 times the main state count
-  and 50000. Only a positive integer applies.
-- `GOT_LR_PRECISE_EXTERNAL_STATE_BUDGET` sets the precise external state
-  budget. Default: 20000 when the grammar has external symbols. A value that
-  is not a non-negative integer is ignored.
-
 ## Diagnostic environment variables
 
 - `GOT_DEBUG_EXTERNAL_BINDING=1` prints external-symbol binding drift from

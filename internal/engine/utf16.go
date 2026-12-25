@@ -102,21 +102,6 @@ func IncludedRangesForUTF16(source []uint16, ranges []UTF16Range) ([]Range, bool
 	return out, true
 }
 
-// IncludedRangesForUTF16Bytes converts endian-specific UTF-16 byte ranges into
-// the parser's internal UTF-8 byte ranges. The returned Range points use UTF-8
-// columns.
-func IncludedRangesForUTF16Bytes(source []byte, order UTF16ByteOrder, ranges []UTF16Range) ([]Range, error) {
-	units, err := DecodeUTF16Bytes(source, order)
-	if err != nil {
-		return nil, err
-	}
-	out, ok := IncludedRangesForUTF16(units, ranges)
-	if !ok {
-		return nil, ErrInvalidUTF16Range
-	}
-	return out, nil
-}
-
 // UTF16Range is a source range in UTF-16 code units.
 //
 // StartPoint and EndPoint use UTF-16 code-unit columns, matching the coordinate

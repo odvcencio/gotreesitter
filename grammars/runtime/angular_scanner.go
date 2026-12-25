@@ -149,6 +149,10 @@ func (angularExternalScanner) Deserialize(payload any, buf []byte) {
 	s.exactTags = angularDeserializeExact(s.exactTags, buf)
 }
 
+// PreservesStateOnScanFailure holds because the tag stack changes only right before Scan
+// returns true.
+func (angularExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (s angularExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	st := payload.(*angularState)
 

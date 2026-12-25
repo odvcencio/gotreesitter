@@ -90,14 +90,13 @@ func TestIssue454PHPWholeTreeFallbackMatchesFresh(t *testing.T) {
 		t.Fatalf("incremental shape = %+v, fresh shape = %+v", got, want)
 	}
 	t.Logf(
-		"base_fresh=%s edited_fresh=%s edit=%s incremental=%s ratio_to_base=%.2fx ratio_to_edited_fresh=%.2fx reuse_cursor=%s reparse=%s tokens=%d nodes=%d max_stacks=%d arena=%d",
+		"base_fresh=%s edited_fresh=%s edit=%s incremental=%s ratio_to_base=%.2fx ratio_to_edited_fresh=%.2fx reparse=%s tokens=%d nodes=%d max_stacks=%d arena=%d",
 		baseDuration,
 		freshDuration,
 		editDuration,
 		incrementalDuration,
 		float64(incrementalDuration)/float64(baseDuration),
 		float64(incrementalDuration)/float64(freshDuration),
-		time.Duration(profile.ReuseCursorNanos),
 		time.Duration(profile.ReparseNanos),
 		profile.TokensConsumed,
 		profile.NewNodesAllocated,

@@ -62,5 +62,5 @@ This cross-compiles all 6 `CGO_ENABLED=0` Go binaries with
 Nim: their tables, highlight queries, and scanners are not in the binary; see
 [licensing](../docs/licensing.md). It packs all 8
 platform wheels (`manylinux2014` & `musllinux_1_1` x64/arm64,
-`macosx` arm64/x64, `win` amd64/arm64) plus `SHA256SUMS` using only the Python
+`macosx_12_0` arm64/x64, `win` amd64/arm64) plus `SHA256SUMS` using only the Python
 standard library. Pass `--targets manylinux_x64` to build a single target.

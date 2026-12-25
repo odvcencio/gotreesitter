@@ -11,52 +11,6 @@ import (
 	"github.com/odvcencio/gotreesitter"
 )
 
-func TestImportGrammarJSON_CaseInsensitiveMixedRangeBeforeHyphen(t *testing.T) {
-	for _, tc := range []struct {
-		pattern string
-		match   []rune
-	}{
-		{`[Z-a-0]`, []rune{'-', '0', 'z', 'Z', 'a', 'A', '_'}},
-		{`[-Z-a]`, []rune{'-', 'z', 'Z', 'a', 'A', '_'}},
-		{`[Z-a-]`, []rune{'-', 'z', 'Z', 'a', 'A', '_'}},
-	} {
-		t.Run(tc.pattern, func(t *testing.T) {
-			src := fmt.Sprintf(`{"name":"ci_hyphen_test","rules":{"source_file":{"type":"PATTERN","value":%q,"flags":"i"}}}`, tc.pattern)
-			g, err := ImportGrammarJSON([]byte(src))
-			if err != nil {
-				t.Fatalf("ImportGrammarJSON: %v", err)
-			}
-			rule := g.Rules["source_file"]
-			if rule == nil || rule.Kind != RulePattern {
-				t.Fatalf("source_file = %#v, want a pattern", rule)
-			}
-			// Import keeps the pattern and its flags; the legacy fold is
-			// applied explicitly here (the legacy builder does it on a copy).
-			if rule.Value != tc.pattern || rule.Flags != "i" {
-				t.Fatalf("source_file = %#v, want PatFlags(%q, \"i\")", rule, tc.pattern)
-			}
-			folded := makeCaseInsensitivePattern(rule.Value)
-			node, err := parseRegex(folded)
-			if err != nil {
-				t.Fatalf("parseRegex(%q): %v", folded, err)
-			}
-			for _, r := range tc.match {
-				if !classContainsRune(t, node, r) {
-					t.Errorf("pattern %q must match %q, but it did not", folded, string(r))
-				}
-			}
-			for _, r := range []rune{'B', 'b', '1'} {
-				if classContainsRune(t, node, r) {
-					t.Errorf("pattern %q must not match %q, but it did", folded, string(r))
-				}
-			}
-			if _, err := GenerateLanguage(g); err != nil {
-				t.Fatalf("GenerateLanguage with pattern %q: %v", rule.Value, err)
-			}
-		})
-	}
-}
-
 func TestImportGrammarJS_TemplateStringEscapes(t *testing.T) {
 	for _, tc := range []struct {
 		template string
@@ -141,79 +95,6 @@ func TestParseGrammarFile_UnmatchedInnerBracketInList(t *testing.T) {
 }
 
 // --- A7-26: mixed character ranges keep their original endpoints ---
-
-func TestCaseInsensitiveRangeWithNonLetterEndpoint(t *testing.T) {
-	cases := []struct {
-		pattern string
-		ranges  [][2]rune
-		singles []rune
-		negate  bool
-	}{
-		{pattern: `[a-~]`, ranges: [][2]rune{{'a', '~'}}},
-		{pattern: `[^a-~]`, ranges: [][2]rune{{'a', '~'}}, negate: true},
-		{pattern: `[0-Z]`, ranges: [][2]rune{{'0', 'Z'}}},
-		{pattern: `[^0-Z]`, ranges: [][2]rune{{'0', 'Z'}}, negate: true},
-		{pattern: `[A-z]`, ranges: [][2]rune{{'A', 'z'}}},
-		{pattern: `[^A-z]`, ranges: [][2]rune{{'A', 'z'}}, negate: true},
-		{pattern: `[Z-a-0]`, ranges: [][2]rune{{'Z', 'a'}}, singles: []rune{'-', '0'}},
-		{pattern: `[^Z-a-0]`, ranges: [][2]rune{{'Z', 'a'}}, singles: []rune{'-', '0'}, negate: true},
-		{pattern: `[\x61-\x7e]`, ranges: [][2]rune{{'a', '~'}}},
-		{pattern: `[\--Z]`, ranges: [][2]rune{{'-', 'Z'}}},
-		{pattern: `[^\--Z]`, ranges: [][2]rune{{'-', 'Z'}}, negate: true},
-		{pattern: `[\]-\x7e]`, ranges: [][2]rune{{']', '~'}}},
-		{pattern: `[a\-z]`, singles: []rune{'a', '-', 'z'}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.pattern, func(t *testing.T) {
-			inOriginal := func(r rune) bool {
-				for _, rg := range tc.ranges {
-					if r >= rg[0] && r <= rg[1] {
-						return true
-					}
-				}
-				for _, s := range tc.singles {
-					if r == s {
-						return true
-					}
-				}
-				return false
-			}
-			// Import keeps the original pattern and its i flag untouched.
-			src := fmt.Sprintf(`{"name":"ci_range_test","rules":{"source_file":{"type":"PATTERN","value":%q,"flags":"i"}}}`, tc.pattern)
-			g, err := ImportGrammarJSON([]byte(src))
-			if err != nil {
-				t.Fatalf("ImportGrammarJSON: %v", err)
-			}
-			rule := g.Rules["source_file"]
-			if rule == nil || rule.Value != tc.pattern || rule.Flags != "i" {
-				t.Fatalf("source_file = %#v, want PatFlags(%q, \"i\")", rule, tc.pattern)
-			}
-			if _, err := GenerateLanguage(g); err != nil {
-				t.Fatalf("GenerateLanguage with pattern %q: %v", tc.pattern, err)
-			}
-
-			folded := makeCaseInsensitivePattern(tc.pattern)
-			node, err := parseRegex(folded)
-			if err != nil {
-				t.Fatalf("parseRegex(folded %q from %q): %v", folded, tc.pattern, err)
-			}
-			for r := rune(0); r < 128; r++ {
-				want := inOriginal(r)
-				if r >= 'A' && r <= 'Z' {
-					want = want || inOriginal(r+32)
-				} else if r >= 'a' && r <= 'z' {
-					want = want || inOriginal(r-32)
-				}
-				if tc.negate {
-					want = !want
-				}
-				if got := classContainsRune(t, node, r); got != want {
-					t.Errorf("pattern %q folded to %q: membership of %q (%U) = %v, want %v", tc.pattern, folded, string(r), r, got, want)
-				}
-			}
-		})
-	}
-}
 
 // --- A7-27: JavaScript string decoding and regex flags ---
 
@@ -301,7 +182,6 @@ func TestImportGrammarJSLiteralSemantics(t *testing.T) {
 		if !reflect.DeepEqual(rule, jg.Rules["source_file"]) {
 			t.Fatalf("JS rule %#v != JSON rule %#v", rule, jg.Rules["source_file"])
 		}
-		g.TableBuilder = TableBuilderTreeSitter
 		lang, err := GenerateLanguage(g)
 		if err != nil {
 			t.Fatalf("GenerateLanguage: %v", err)

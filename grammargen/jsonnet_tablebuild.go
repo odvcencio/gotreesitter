@@ -6,7 +6,6 @@ package grammargen
 // to tree-sitter v0.27.1.
 func JsonnetGrammar() *Grammar {
 	g := jsonnetUpstreamGrammar()
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{0, 0, 1}
 	return g
 }

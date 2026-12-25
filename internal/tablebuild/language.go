@@ -19,7 +19,7 @@ import (
 // scanner tables.
 //
 // A lex state becomes what cmd/ts2go reads from the C code of the state: the
-// accept token (AcceptEOF for ts_builtin_sym_end), C's actual end-of-input
+// accept token (AcceptEOF for ts_builtin_sym_end; see MarkEndStates), C's actual end-of-input
 // step (the "if (eof) ADVANCE(n);" edge, or the ADVANCE_MAP(0, ...) step C
 // takes at the end of input without such a statement) and the ranges of the
 // steps on code points. Skip and AcceptPriority stay false and 0 and Default
@@ -59,7 +59,7 @@ func (l *Layout) language(name string) (*gotreesitter.Language, error) {
 		lang.FieldMapEntries = make([]gotreesitter.FieldMapEntry, len(l.FieldMapEntries))
 		for i, e := range l.FieldMapEntries {
 			if e.ChildIndex > math.MaxUint8 {
-				return nil, fmt.Errorf("tablebuild: field map entry %d: child index %d does not fit a Language", i, e.ChildIndex)
+				return nil, fmt.Errorf("Field `%s` is on child %d of a sequence, and a Language holds at most %d children", lang.FieldNames[e.FieldID], e.ChildIndex+1, math.MaxUint8)
 			}
 			lang.FieldMapEntries[i] = gotreesitter.FieldMapEntry{FieldID: gotreesitter.FieldID(e.FieldID), ChildIndex: uint8(e.ChildIndex), Inherited: e.Inherited}
 		}
@@ -113,8 +113,11 @@ func (l *Layout) language(name string) (*gotreesitter.Language, error) {
 			case ActionShiftExtra:
 				act = gotreesitter.ParseAction{Type: gotreesitter.ParseActionShift, Extra: true}
 			case ActionReduce:
-				if a.ChildCount > math.MaxUint8 || a.DynamicPrecedence < math.MinInt16 || a.DynamicPrecedence > math.MaxInt16 {
-					return nil, fmt.Errorf("tablebuild: reduce at action list offset %d: child count %d or dynamic precedence %d does not fit a Language", e.Offset, a.ChildCount, a.DynamicPrecedence)
+				if a.ChildCount > math.MaxUint8 {
+					return nil, fmt.Errorf("Rule `%s` has a sequence of %d children, and a Language holds at most %d", lang.SymbolNames[a.Symbol], a.ChildCount, math.MaxUint8)
+				}
+				if a.DynamicPrecedence < math.MinInt16 || a.DynamicPrecedence > math.MaxInt16 {
+					return nil, fmt.Errorf("Rule `%s` has a dynamic precedence of %d, which does not fit 16 bits", lang.SymbolNames[a.Symbol], a.DynamicPrecedence)
 				}
 				act = gotreesitter.ParseAction{
 					Type:              gotreesitter.ParseActionReduce,
@@ -152,12 +155,12 @@ func (l *Layout) languageLex(lang *gotreesitter.Language) error {
 			lex := uint16(math.MaxUint16)
 			if m.LexState != NoLexState {
 				if m.LexState >= math.MaxUint16 {
-					return fmt.Errorf("tablebuild: parse state %d: lex state %d does not fit a Language", i, m.LexState)
+					return fmt.Errorf("parse state %d: lex state %d does not fit a Language", i, m.LexState)
 				}
 				lex = uint16(m.LexState)
 			}
 			if m.ExternalLexState > math.MaxUint16 || m.ReservedWordSetID > math.MaxUint16 {
-				return fmt.Errorf("tablebuild: parse state %d: external lex state %d or reserved word set %d does not fit a Language", i, m.ExternalLexState, m.ReservedWordSetID)
+				return fmt.Errorf("parse state %d: external lex state %d or reserved word set %d does not fit a Language", i, m.ExternalLexState, m.ReservedWordSetID)
 			}
 			lang.LexModes[i] = gotreesitter.LexMode{LexState: lex, ExternalLexState: uint16(m.ExternalLexState), ReservedWordSetID: uint16(m.ReservedWordSetID)}
 		}
@@ -169,6 +172,9 @@ func (l *Layout) languageLex(lang *gotreesitter.Language) error {
 	if lang.KeywordLexStates, err = languageLexStates(l.KeywordLex); err != nil {
 		return err
 	}
+	if err := MarkEndStates(lang); err != nil {
+		return err
+	}
 	if len(l.KeywordLex) > 0 {
 		lang.KeywordCaptureToken = gotreesitter.Symbol(l.KeywordCaptureToken)
 	}
@@ -177,7 +183,7 @@ func (l *Layout) languageLex(lang *gotreesitter.Language) error {
 	// dimensions.
 	if len(l.ReservedWords) > 0 {
 		if l.MaxReservedWordSetSize > math.MaxUint16 {
-			return fmt.Errorf("tablebuild: max reserved word set size %d exceeds uint16 limit", l.MaxReservedWordSetSize)
+			return fmt.Errorf("max reserved word set size %d exceeds uint16 limit", l.MaxReservedWordSetSize)
 		}
 		lang.MaxReservedWordSetSize = uint16(l.MaxReservedWordSetSize)
 		lang.ReservedWords = make([]gotreesitter.Symbol, 0, len(l.ReservedWords)*l.MaxReservedWordSetSize)
@@ -197,6 +203,28 @@ func (l *Layout) languageLex(lang *gotreesitter.Language) error {
 	return nil
 }
 
+// MarkEndStates marks the states of the main lexer that accept the end token at
+// any place in the text (Language.SetLexerEndStates).
+//
+// C runs ACCEPT_TOKEN(ts_builtin_sym_end) whenever its lexer comes to a state
+// that has it (C/parser.h:219). LexState.AcceptEOF stands for that only where
+// the text ends, which is right for a state that "if (eof) ADVANCE(n);" leads
+// to. A lexer that starts in such a state is there at any place. This happens
+// when all tokens of a grammar come from its external scanner: otherwise a
+// parse state without lexer tokens shares the start of the error state, which
+// has them all (build_lex_table.rs: fn build_lex_table).
+func MarkEndStates(lang *gotreesitter.Language) error {
+	var ends []uint32
+	for _, m := range lang.LexModes {
+		start := m.LexStateIndex()
+		if uint64(start) < uint64(len(lang.LexStates)) && lang.LexStates[start].AcceptEOF {
+			lang.LexStates[start].AcceptEOF = false // the mark takes its place
+			ends = append(ends, start)
+		}
+	}
+	return lang.SetLexerEndStates(ends)
+}
+
 // languageLexStates converts the states of one lex function.
 func languageLexStates(states []LexState) ([]gotreesitter.LexState, error) {
 	if len(states) == 0 {
@@ -214,7 +242,7 @@ func languageLexStates(states []LexState) ([]gotreesitter.LexState, error) {
 			st.AcceptEOF = true
 		case s.Accept > 1:
 			if s.Accept-1 > math.MaxUint16 {
-				return nil, fmt.Errorf("tablebuild: lex state %d accepts symbol %d, which does not fit a Language", i, s.Accept-1)
+				return nil, fmt.Errorf("lex state %d accepts symbol %d, which does not fit a Language", i, s.Accept-1)
 			}
 			st.AcceptToken = gotreesitter.Symbol(s.Accept - 1)
 		}

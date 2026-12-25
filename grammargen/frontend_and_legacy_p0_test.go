@@ -39,10 +39,8 @@ func TestImportGrammarJSONKeyOrderLargeObjectAndDedup(t *testing.T) {
 	}
 }
 
-func TestEmitGrammarGoPreservesCRAndTableBuilderExactEOF(t *testing.T) {
+func TestEmitGrammarGoPreservesCR(t *testing.T) {
 	g := NewGrammar("cr_pattern_test")
-	g.TableBuilder = TableBuilderTreeSitter
-	g.TableBuilderExactEOF = true
 	g.Define("root", Pat("[^\r]+"))
 
 	srcBytes, err := EmitGrammarGo(g, "grammargen", "CRPatternGrammar")
@@ -55,9 +53,6 @@ func TestEmitGrammarGoPreservesCRAndTableBuilderExactEOF(t *testing.T) {
 	}
 	if !strings.Contains(src, `Pat("[^\r]+")`) {
 		t.Fatalf("EmitGrammarGo did not quote CR pattern with strconv.Quote:\n%s", src)
-	}
-	if !strings.Contains(src, "g.TableBuilderExactEOF = true") {
-		t.Fatalf("EmitGrammarGo omitted TableBuilderExactEOF:\n%s", src)
 	}
 }
 
@@ -75,9 +70,8 @@ func TestRunTestsUsesTreeErrorStateNotSExprSubstring(t *testing.T) {
 	}
 }
 
-func TestGenerateWithTableBuilderPropagatesValidationAndCancellation(t *testing.T) {
+func TestGeneratePropagatesValidationAndCancellation(t *testing.T) {
 	g := NewGrammar("tb_validate_cancel")
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Define("source_file", Str("ok"))
 	g.Define("unused_rule", Str("never"))
 
@@ -86,29 +80,35 @@ func TestGenerateWithTableBuilderPropagatesValidationAndCancellation(t *testing.
 		t.Fatalf("GenerateWithReport: %v", err)
 	}
 	if len(report.Warnings) == 0 {
-		t.Fatalf("GenerateWithReport(TableBuilderTreeSitter) returned 0 warnings, want unused_rule warning")
+		t.Fatalf("GenerateWithReport returned 0 warnings, want unused_rule warning")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := GenerateLanguageWithContext(ctx, g); err == nil {
-		t.Fatal("GenerateLanguageWithContext(TableBuilderTreeSitter) ignored cancelled context")
+		t.Fatal("GenerateLanguageWithContext ignored cancelled context")
+	}
+
+	// A deadline that passes during the build ends it with that error.
+	if _, _, err := GenerateLanguageAndBlobWithContext(&expiringContext{Context: context.Background(), asks: 5}, g); err != context.DeadlineExceeded {
+		t.Fatalf("GenerateLanguageAndBlobWithContext with a deadline that passes during the build: %v", err)
 	}
 }
 
-func TestRegexQuantifierBoundsAndNegatedPropertyInCharClass(t *testing.T) {
-	// Invalid {min,max} quantifiers must not produce regexCount nodes that
-	// panic in expandRegexToRule (index out of range or negative slice length).
-	for _, pat := range []string{"a{2,1}", "a{-1}", "a{-1,2}"} {
-		node, err := parseRegex(pat)
-		if err != nil {
-			continue
-		}
-		if rule := expandRegexToRule(node); rule == nil {
-			t.Errorf("expandRegexToRule(%q) returned nil", pat)
-		}
-	}
+// expiringContext passes its deadline after it was asked for its error asks times.
+type expiringContext struct {
+	context.Context
+	asks int
+}
 
+func (c *expiringContext) Err() error {
+	if c.asks--; c.asks < 0 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestNegatedPropertyInCharClass(t *testing.T) {
 	// [\P{L}] inside a character class must match non-letters (e.g. digits)
 	// and reject letters.
 	g := NewGrammar("negated_prop_class")
@@ -139,8 +139,8 @@ func TestRegexQuantifierBoundsAndNegatedPropertyInCharClass(t *testing.T) {
 }
 
 func TestAssembleNeverEmitsSoloShiftRepeat(t *testing.T) {
-	// Verify serializeActionGroupKey and buildParseTables clear Repetition on a
-	// shift when no reduce action shares the same action group.
+	// Only a shift that shares its action group with a reduction may be marked
+	// as a repetition.
 	g := NewGrammar("solo_shift_repeat")
 	g.SetExtras(Pat(`\s`))
 	g.Define("source_file", Repeat1(Sym("item")))

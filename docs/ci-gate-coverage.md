@@ -99,7 +99,7 @@ when `build` does not bind a job's result.
 | `ts2go_blob_freshness` | heavy | PR with `ci:full`, manual run, nightly | yes | a source cache miss fetches about 200 pinned grammars |
 | `perf-regression` | heavy | PR with `ci:full` | no |  |
 | `nightly_failure_issue` | reporting | nightly, after `build` | no | never changes the verdict |
-| `census` (`tablebuild-census.yml`) | scheduled | weekly (Monday 06:00 UTC), manual dispatch | no | runs `cgo_harness/docker/tablebuild_census.sh --strict` in the parity container |
+| `census` (`tablebuild-census.yml`) | scheduled | weekly (Monday 06:00 UTC), manual dispatch | no | runs `cgo_harness/docker/tablebuild_census.sh --strict` in the parity container for every grammar of `grammars/languages.lock`; the `misc` shard of `parity-cgo` runs it for eleven of them on every pull request |
 
 ### Moved tests and the pass-event check
 
@@ -269,7 +269,7 @@ critical path:
 - **EmitC lexer parity** (`grammargen_stable`, heavy tier, step
   "EmitC lexer parity ran (no skips)"): runs
   `go test ./grammargen -run '^TestEmitC' -count=1 -v` without `-race` and
-  requires a top-level PASS line for each of 17 named tests through
+  requires a top-level PASS line for each of 30 named tests through
   `require_test_passes.py`, so a failed, skipped, or missing test fails
   the step.
 - **`parity_report -strict`** (`parity_report`, light tier, step
@@ -289,9 +289,9 @@ critical path:
   JavaScript names after it.
 - **Superseded-issue witnesses** (`parity-cgo`, light tier,
   witnesses shard, step "Witnesses of superseded issues against locked
-  C"): runs **14** witness entries including `overlay-padding-edits`
-  (`TestCcoreRouteOverlayPaddingEditsMatchC`, tags `cgo treesitter_c_parity
-  gts_ccore_test_certify`), admission-split witnesses (`#2118`, `06261ff29`),
+  C"): runs **22** witness entries including `tree-edits`
+  (`TestParityTreeEdit`, tags `cgo treesitter_c_parity`: every node after
+  `Tree.Edit` against C), admission-split witnesses (`#2118`, `06261ff29`),
   and D8 error-split replay witnesses (`f964e7086`). Each fails when the test
   exits non-zero or prints no `--- PASS:` line.
   The docker output is also teed to
@@ -385,7 +385,8 @@ that compare query results with pinned C:
 |---|---|
 | `TestQueryCorpus` | Every record of `internal/query/testdata/cases.jsonl` (258 cases in 8 languages) against pinned C. It also checks that the corpus holds every guard case and every semantics case. |
 | `TestParityQueryMatchOrderGuard` | The ordered matches of the 31 guard cases equal pinned C (0 known differences). |
-| `TestParityQueryNextCaptureOrder` | The public `NextCapture` stream equals pinned C's `ts_query_cursor_next_capture` stream, unsorted, on 11 cases. |
+| `TestParityQueryNextCaptureOrder` | The public `NextCapture` stream equals pinned C's `ts_query_cursor_next_capture` stream, unsorted, on 12 cases. |
+| `TestParityQueryAPI` | `Query` equals pinned C for the highlight and tags queries that gotreesitter ships, from the compiled steps to the matches and captures: 16 languages here, all 206 in the highlight step of `parity-cgo-exhaustive`. |
 | `TestParityQueryPointRangeEmptyNodeBoundaries` | Capture streams and match sets at empty-node range boundaries equal pinned C. |
 | `TestParityQuerySemantics` | The 107 query-semantics cases (104 agree, 3 known differences skip). |
 | `TestParityQueryExactKeywordStringPatterns`, `TestParityQueryExactAlternationResults`, `TestParityQueryExactJavaScriptEcosystemPatterns`, `TestParityQueryExactMissing`, `TestParityQueryQuoteLedSiblings` | The captures of single patterns equal pinned C: quoted tokens, alternations, `MISSING`, anchored siblings. |
@@ -396,6 +397,24 @@ These tests add five grammars to the smoke step: json, hare, luau, prolog and sq
 `internal/query` and the pure-Go tier `TestQueryCorpusCurrentMatcher`
 (`roottest/query`) run in the `query` race lane: in `packages_no_race`
 (light tier) and in `race_packages` (heavy tier).
+
+## Tree cursor and node lookups against pinned C
+
+The smoke step of `parity-cgo` runs two tests on 17 languages. Each uses a sample, the sample
+with one byte less, and a tree that was edited but not parsed again.
+
+- `TestParityTreeCursor` makes random moves with `TreeCursor` and checks the node, field, depth,
+  child index and number of the node after each move. It also uses long files and roots with an
+  offset. The reference is C's tree, read with C's cursor from the first child forward: C's move
+  to the previous sibling can name the wrong field, and its move to a byte or point can miss a
+  child.
+- `TestParityDescendantLookups` compares the smallest node at a range of bytes or points, and the
+  lookups that go from a node to one near it: siblings, children by byte or by field number, field
+  names, the number of nodes below, and the child that a deeper node lies in.
+
+The same step runs `TestQueryEngineParityLimits`, which gives the query cursor random byte, point
+and containing ranges in the same 17 languages, and `TestIncludedRangesGoRootParity`, which
+compares the included ranges that a Go tree keeps, also after edits.
 
 ## Symbol names against pinned C
 

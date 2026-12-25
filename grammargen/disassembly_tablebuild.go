@@ -11,7 +11,6 @@ package grammargen
 // internal/tablebuild builds its tables identically to tree-sitter v0.27.1.
 func DisassemblyGrammar() *Grammar {
 	g := disassemblyUpstreamGrammar()
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{1, 3, 1}
 	return g
 }

@@ -92,15 +92,9 @@ type Parser struct {
 	NormNames bool
 
 	// linear reduction (reduce_linear.go)
-	reduceCheck      bool
-	fastReductions   int
-	noLinear         bool // tests: take the general path
-	shortcutOn       bool
-	lengthShortcutOn bool
-	shortcutTaken    bool
-	shortcutWhy      string
-	shortcutCounts   [10]uint64
-	shortcutMemo     shortcutMemo
+	reduceCheck    bool
+	fastReductions int
+	noLinear       bool // tests: take the general path
 
 	// Counters, always on.
 	shifts, reductions, lexCalls, tokens, maxVersions, multiTokens int
@@ -499,10 +493,13 @@ func (p *Parser) accept(version int, lookahead Handle) {
 		}
 		p.accepts++
 		if p.finished != 0 {
-			finBytes, rootBytes := p.totalSize(p.finished).bytes, p.totalSize(root).bytes
-			if rootBytes > finBytes {
+			longer := 0
+			if p.acceptedNonEOF { // tables of grammargen's older builder: the tree of more text wins
+				longer = int(p.totalSize(root).bytes) - int(p.totalSize(p.finished).bytes)
+			}
+			if longer > 0 {
 				p.finished = root
-			} else if rootBytes == finBytes {
+			} else if longer == 0 {
 				if p.errorCost(p.finished) == 0 || p.errorCost(root) == 0 {
 					p.noteChoice(p.children(p.finished), p.children(root), 0)
 				}
@@ -1087,19 +1084,6 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 			return p.stop
 		}
 	}
-	if old != 0 && !p.local.allowed && (p.shortcutOn || p.lengthShortcutOn) && p.includedRanges == nil {
-		p.stop = ""
-		// A taken shortcut returns before the resets below, so the counters it
-		// does not set itself start at zero here.
-		p.lexCalls, p.tokens, p.compressions = 0, 0, 0
-		if p.tryShortcut(src, old) {
-			return ""
-		}
-		attemptTokens, attemptCalls = p.tokens, p.lexCalls
-		if p.stop == stopProgress {
-			return p.stop
-		}
-	}
 	if p.led.Active() || p.progress != nil {
 		p.opCount = 0
 	}
@@ -1364,15 +1348,10 @@ func (p *Parser) bufferBytes() int {
 	return n
 }
 
-// BufferBytes is the memory the parser's own buffers hold (Footprint without the
-// store's pages). A pooled parser is judged by this number: the store's pages
+// BufferBytes is the memory the parser's own buffers hold, by capacity, without the
+// store's pages. A pooled parser is judged by this number: the store's pages
 // belong to the trees that keep them.
 func (p *Parser) BufferBytes() int { return p.bufferBytes() }
-
-// Footprint is the complete memory the parser holds during or after a parse:
-// the store's pages plus every buffer of the parser, by capacity. (The ledger, not this
-// number, counts the arrays that growth abandoned during a request.)
-func (p *Parser) Footprint() int { return p.capBytes() + p.bufferBytes() }
 
 // FinishScanner destroys the external scanner's payload and lets it drop its
 // reference to the source. A parse does it when it ends; the caller repeats it

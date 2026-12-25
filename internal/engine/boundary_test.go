@@ -176,10 +176,6 @@ func CcoreTestStripCore(t *gts.Tree) {
 	engine.CcoreTestStripCore(engTree(t))
 }
 
-func CcoreTestOwnerOverlayActive(t *gts.Tree) bool {
-	return engine.CcoreTestOwnerOverlayActive(engTree(t))
-}
-
 func CcoreTestEditsDescribe(oldSrc, newSrc []byte, edits []gts.InputEdit) bool {
 	var engEdits []engine.InputEdit
 	if edits != nil {
@@ -200,10 +196,6 @@ func CcoreTestCoreWalk(ct *ccore.Tree) int {
 	return engine.CcoreTestCoreWalk(ct)
 }
 
-func CcoreTestSeamEdit(t *gts.Tree, e gts.InputEdit) bool {
-	return engine.CcoreTestSeamEdit(engTree(t), *(*engine.InputEdit)(unsafe.Pointer(&e)))
-}
-
 func CcoreTestSeamRoot(t *gts.Tree) (root uint32, ok bool) {
 	return engine.CcoreTestSeamRoot(engTree(t))
 }
@@ -216,8 +208,8 @@ func CcoreTestEditBudget(t *gts.Tree, budget int64) (pageBytes int) {
 	return engine.CcoreTestEditBudget(engTree(t), budget)
 }
 
-func CcoreTestViewsOn(on bool, shortcutOff ...bool) func() {
-	return engine.CcoreTestViewsOn(on, shortcutOff...)
+func CcoreTestViewsOn(on bool, wholeText ...bool) func() {
+	return engine.CcoreTestViewsOn(on, wholeText...)
 }
 
 func CcoreTestViewCounters() (int64, int64, map[string]int64) {
@@ -239,8 +231,8 @@ func CcoreTestSupportedViewSelection(selection string) (bool, error) {
 	return engine.CcoreTestSupportedViewSelection(selection)
 }
 
-func CcoreTestShortcutOffForTest() bool {
-	return engine.CcoreTestShortcutOffForTest()
+func CcoreTestWholeText() bool {
+	return engine.CcoreTestWholeText()
 }
 
 func CcoreTestQuickReparses() int64 { return engine.CcoreTestQuickReparses() }
@@ -268,10 +260,6 @@ func HighlighterTestTree(h *gts.Highlighter, tree *gts.Tree) []gts.HighlightRang
 		return nil
 	}
 	return unsafe.Slice((*gts.HighlightRange)(unsafe.Pointer(unsafe.SliceData(r))), len(r))
-}
-
-func CcoreTestSparseOff() func() {
-	return engine.CcoreTestSparseOff()
 }
 
 func CcoreTestViewTable(t *gts.Tree) (nodes int) {

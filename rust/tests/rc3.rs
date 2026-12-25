@@ -97,7 +97,7 @@ fn kotlin_batch_matches_rc3() {
 fn rejects_early_stop_after_complete_result() {
     assert_eq!(env::var("GOT_PARSE_MEMORY_BUDGET_MB").as_deref(), Ok("1"));
     let client = Client::new(executable());
-    let input = "value = 1\n".repeat(1024);
+    let input = "value = 1\n".repeat(4096);
     let trailing = "tail = 0\n".repeat(16384);
     let error = client
         .query_batch(

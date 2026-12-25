@@ -99,9 +99,6 @@ func TestGenerateLanguageExternalLexStatesValid(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GenerateLanguage failed: %v", err)
 			}
-			if !lang.GeneratedByGrammargen {
-				t.Fatal("GeneratedByGrammargen = false")
-			}
 			if len(lang.ExternalSymbols) > 0 {
 				if len(lang.ExternalLexStates) == 0 {
 					t.Fatal("external generated language was built without ExternalLexStates")
@@ -166,57 +163,6 @@ func TestJSONParseRoundTrip(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestJSONNormalize(t *testing.T) {
-	g := JSONGrammar()
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize failed: %v", err)
-	}
-
-	t.Logf("Symbols: %d", len(ng.Symbols))
-	t.Logf("Productions: %d", len(ng.Productions))
-	t.Logf("Terminals: %d", len(ng.Terminals))
-	t.Logf("ExtraSymbols: %v", ng.ExtraSymbols)
-	t.Logf("FieldNames: %v", ng.FieldNames)
-	t.Logf("TokenCount: %d", ng.TokenCount())
-
-	for i, sym := range ng.Symbols {
-		t.Logf("  sym[%d] = %q kind=%d visible=%v named=%v",
-			i, sym.Name, sym.Kind, sym.Visible, sym.Named)
-	}
-
-	for i, prod := range ng.Productions {
-		lhsName := "?"
-		if prod.LHS < len(ng.Symbols) {
-			lhsName = ng.Symbols[prod.LHS].Name
-		}
-		var rhsNames []string
-		for _, sym := range prod.RHS {
-			if sym < len(ng.Symbols) {
-				rhsNames = append(rhsNames, ng.Symbols[sym].Name)
-			}
-		}
-		t.Logf("  prod[%d] (id=%d): %s → %s", i, prod.ProductionID, lhsName, strings.Join(rhsNames, " "))
-	}
-}
-
-func TestJSONLRTables(t *testing.T) {
-	g := JSONGrammar()
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize failed: %v", err)
-	}
-
-	tables, err := buildLRTables(ng)
-	if err != nil {
-		t.Fatalf("buildLRTables failed: %v", err)
-	}
-
-	t.Logf("StateCount: %d", tables.StateCount)
-	t.Logf("ActionTable states: %d", len(tables.ActionTable))
-	t.Logf("GotoTable states: %d", len(tables.GotoTable))
 }
 
 func TestJSONLexer(t *testing.T) {
@@ -455,37 +401,6 @@ func TestCalcPrecedence(t *testing.T) {
 	}
 }
 
-func TestCalcNormalize(t *testing.T) {
-	g := CalcGrammar()
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize failed: %v", err)
-	}
-
-	t.Logf("Symbols: %d, Productions: %d, Terminals: %d", len(ng.Symbols), len(ng.Productions), len(ng.Terminals))
-	t.Logf("FieldNames: %v", ng.FieldNames)
-
-	for i, sym := range ng.Symbols {
-		t.Logf("  sym[%d] = %q kind=%d visible=%v named=%v",
-			i, sym.Name, sym.Kind, sym.Visible, sym.Named)
-	}
-
-	for i, prod := range ng.Productions {
-		lhsName := "?"
-		if prod.LHS < len(ng.Symbols) {
-			lhsName = ng.Symbols[prod.LHS].Name
-		}
-		var rhsNames []string
-		for _, sym := range prod.RHS {
-			if sym < len(ng.Symbols) {
-				rhsNames = append(rhsNames, ng.Symbols[sym].Name)
-			}
-		}
-		t.Logf("  prod[%d] (id=%d, prec=%d, assoc=%d): %s -> %s",
-			i, prod.ProductionID, prod.Prec, prod.Assoc, lhsName, strings.Join(rhsNames, " "))
-	}
-}
-
 // --- GLR grammar tests (Milestone 3: GLR Conflicts) ---
 
 func TestGLRGenerate(t *testing.T) {
@@ -509,32 +424,6 @@ func TestGLRGenerate(t *testing.T) {
 	}
 	if multiActionCount == 0 {
 		t.Error("expected at least one ParseActionEntry with multiple actions for GLR")
-	}
-}
-
-func TestGLRNormalize(t *testing.T) {
-	g := GLRGrammar()
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize failed: %v", err)
-	}
-
-	t.Logf("Symbols: %d, Productions: %d, Conflicts: %v", len(ng.Symbols), len(ng.Productions), ng.Conflicts)
-	for i, sym := range ng.Symbols {
-		t.Logf("  sym[%d] = %q kind=%d", i, sym.Name, sym.Kind)
-	}
-	for i, prod := range ng.Productions {
-		lhsName := "?"
-		if prod.LHS < len(ng.Symbols) {
-			lhsName = ng.Symbols[prod.LHS].Name
-		}
-		var rhsNames []string
-		for _, sym := range prod.RHS {
-			if sym < len(ng.Symbols) {
-				rhsNames = append(rhsNames, ng.Symbols[sym].Name)
-			}
-		}
-		t.Logf("  prod[%d] (id=%d): %s -> %s", i, prod.ProductionID, lhsName, strings.Join(rhsNames, " "))
 	}
 }
 
@@ -600,34 +489,6 @@ func TestKeywordGenerate(t *testing.T) {
 	t.Logf("KeywordCaptureToken symbol: %q", captureName)
 	if captureName != "identifier" {
 		t.Errorf("KeywordCaptureToken points to %q, want %q", captureName, "identifier")
-	}
-}
-
-func TestKeywordNormalize(t *testing.T) {
-	g := KeywordGrammar()
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize failed: %v", err)
-	}
-
-	t.Logf("Keywords: %v", ng.KeywordSymbols)
-	t.Logf("WordSymbolID: %d", ng.WordSymbolID)
-	t.Logf("KeywordEntries: %d", len(ng.KeywordEntries))
-
-	for i, sym := range ng.Symbols {
-		t.Logf("  sym[%d] = %q kind=%d visible=%v named=%v",
-			i, sym.Name, sym.Kind, sym.Visible, sym.Named)
-	}
-
-	// Verify that "var" and "return" are identified as keywords.
-	if len(ng.KeywordSymbols) != 2 {
-		t.Errorf("expected 2 keywords, got %d", len(ng.KeywordSymbols))
-	}
-
-	// Verify "=" and ";" and "+" are NOT keywords.
-	for _, entry := range ng.KeywordEntries {
-		name := ng.Symbols[entry.SymbolID].Name
-		t.Logf("  keyword: %q (sym %d)", name, entry.SymbolID)
 	}
 }
 
@@ -715,191 +576,6 @@ func TestExtGenerate(t *testing.T) {
 	}
 }
 
-func TestExtNormalize(t *testing.T) {
-	g := ExtScannerGrammar()
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize failed: %v", err)
-	}
-
-	// Should have 3 external symbols.
-	if len(ng.ExternalSymbols) != 3 {
-		t.Fatalf("len(ExternalSymbols) = %d, want 3", len(ng.ExternalSymbols))
-	}
-
-	// External symbols should be in the symbol table with Kind=SymbolExternal.
-	for _, extID := range ng.ExternalSymbols {
-		if extID < 0 || extID >= len(ng.Symbols) {
-			t.Errorf("external symbol ID %d out of range", extID)
-			continue
-		}
-		sym := ng.Symbols[extID]
-		if sym.Kind != SymbolExternal {
-			t.Errorf("symbol %q (id %d) has Kind=%d, want SymbolExternal(%d)",
-				sym.Name, extID, sym.Kind, SymbolExternal)
-		}
-	}
-
-	// Check names.
-	names := make([]string, len(ng.ExternalSymbols))
-	for i, id := range ng.ExternalSymbols {
-		names[i] = ng.Symbols[id].Name
-	}
-	t.Logf("external symbols: %v (ids: %v)", names, ng.ExternalSymbols)
-
-	if names[0] != "indent" || names[1] != "dedent" || names[2] != "newline" {
-		t.Errorf("unexpected external symbol names: %v", names)
-	}
-}
-
-func TestNormalizeExternalStartSymbolDoesNotCollideWithAugmentedStart(t *testing.T) {
-	g := NewGrammar("external_start")
-	g.SetExternals(Sym("_start"))
-	g.Define("program", Seq(Sym("_start"), Sym("item")))
-	g.Define("item", Str("x"))
-
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize failed: %v", err)
-	}
-	if len(ng.ExternalSymbols) != 1 {
-		t.Fatalf("len(ExternalSymbols) = %d, want 1", len(ng.ExternalSymbols))
-	}
-	externalStart := ng.ExternalSymbols[0]
-	if got := ng.Symbols[externalStart]; got.Name != "_start" || got.Kind != SymbolExternal {
-		t.Fatalf("external start symbol = %+v, want external _start", got)
-	}
-	if got := ng.Symbols[ng.StartSymbol]; got.Name == "_start" {
-		t.Fatalf("augmented start symbol reused external name: %+v", got)
-	}
-
-	programSym := -1
-	for i, sym := range ng.Symbols {
-		if sym.Name == "program" && sym.Kind == SymbolNonterminal {
-			programSym = i
-			break
-		}
-	}
-	if programSym == -1 {
-		t.Fatal("program symbol not found")
-	}
-	for _, prod := range ng.Productions {
-		if prod.LHS != programSym || len(prod.RHS) == 0 {
-			continue
-		}
-		if prod.RHS[0] != externalStart {
-			t.Fatalf("program first RHS symbol = %d (%+v), want external _start %d", prod.RHS[0], ng.Symbols[prod.RHS[0]], externalStart)
-		}
-		return
-	}
-	t.Fatal("program production not found")
-}
-
-func TestNormalizeCanonicalizesConsistentlyAliasedExternalSymbol(t *testing.T) {
-	g := NewGrammar("ext_alias")
-	g.SetExternals(Sym("_layout_start_explicit"))
-	g.Define("source_file", Seq(
-		Alias(Sym("_layout_start_explicit"), "{", false),
-		Str("x"),
-	))
-
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize failed: %v", err)
-	}
-	if len(ng.ExternalSymbols) != 1 {
-		t.Fatalf("len(ExternalSymbols) = %d, want 1", len(ng.ExternalSymbols))
-	}
-
-	sym := ng.Symbols[ng.ExternalSymbols[0]]
-	if got, want := sym.Name, "{"; got != want {
-		t.Fatalf("external symbol name = %q, want %q", got, want)
-	}
-	if !sym.Visible {
-		t.Fatal("external symbol should be visible after canonical aliasing")
-	}
-	if sym.Named {
-		t.Fatal("external symbol should be anonymous after canonical aliasing")
-	}
-}
-
-func TestNormalizeImmediateInlinePrefixDoesNotBeatLongerStringToken(t *testing.T) {
-	g := NewGrammar("immediate_prefix")
-	g.Define("source_file", Choice(
-		Sym("close"),
-		Seq(ImmToken(Str("#")), Sym("rest")),
-	))
-	g.Define("close", Token(Str("#)")))
-	g.Define("rest", Token(Str("x")))
-
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize failed: %v", err)
-	}
-
-	hashPriority := 0
-	closePriority := 0
-	foundHash := false
-	foundClose := false
-	for _, term := range ng.Terminals {
-		if term.Rule == nil || term.Rule.Kind != RuleString {
-			continue
-		}
-		switch term.Rule.Value {
-		case "#":
-			if term.Immediate {
-				hashPriority = term.Priority
-				foundHash = true
-			}
-		case "#)":
-			closePriority = term.Priority
-			foundClose = true
-		}
-	}
-	if !foundHash || !foundClose {
-		t.Fatalf("missing expected terminals: foundHash=%v foundClose=%v", foundHash, foundClose)
-	}
-	// With prec-based priority, equal priority is acceptable: the runtime's
-	// greedy tiebreaker ensures "#)" (2 chars) beats "#" (1 char) at the same
-	// priority. Strict less-than is not required; ">=" would mean IMMTOKEN beats
-	// the longer string, which is wrong.
-	if closePriority > hashPriority {
-		t.Fatalf("\"#)\" priority = %d, want <= immediate \"#\" priority %d (greedy handles equal-priority)", closePriority, hashPriority)
-	}
-}
-
-func TestNormalizeKeepsMatchingExternalPatternAsExtra(t *testing.T) {
-	g := NewGrammar("ext_pattern_extra")
-	g.Externals = []*Rule{Pat("\n")}
-	g.Extras = []*Rule{Pat("\n")}
-	g.Define("source_file", Repeat(Str("x")))
-
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize failed: %v", err)
-	}
-
-	seenWhitespace := false
-	seenExternalPattern := false
-	for _, symID := range ng.ExtraSymbols {
-		if symID < 0 || symID >= len(ng.Symbols) {
-			continue
-		}
-		switch ng.Symbols[symID].Name {
-		case "_whitespace":
-			seenWhitespace = true
-		case "_token1":
-			seenExternalPattern = true
-		}
-	}
-	if !seenWhitespace {
-		t.Fatal("expected _whitespace in ExtraSymbols")
-	}
-	if !seenExternalPattern {
-		t.Fatal("expected matching external pattern _token1 in ExtraSymbols")
-	}
-}
-
 func TestExtExternalLexStates(t *testing.T) {
 	g := ExtScannerGrammar()
 	lang, err := GenerateLanguage(g)
@@ -977,34 +653,6 @@ func TestExternalExtraLexStateValidInAllParserStates(t *testing.T) {
 			t.Fatalf("state %d external row %d = %v, want _comment valid", state, extState, row)
 		}
 	}
-}
-
-func TestNormalizeKeepsExternalSymbolExtra(t *testing.T) {
-	g := NewGrammar("external_symbol_extra")
-	g.SetExternals(Sym("_comment"))
-	g.Define("source_file", Seq(Str("a"), Str("b")))
-	g.SetExtras(Sym("_comment"))
-
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize failed: %v", err)
-	}
-	if len(ng.ExternalSymbols) != 1 {
-		t.Fatalf("len(ExternalSymbols) = %d, want 1", len(ng.ExternalSymbols))
-	}
-	external := ng.ExternalSymbols[0]
-	if external < 0 || external >= len(ng.Symbols) {
-		t.Fatalf("external symbol %d outside symbols", external)
-	}
-	if got := ng.Symbols[external]; got.Name != "_comment" || got.Kind != SymbolExternal {
-		t.Fatalf("external symbol = %+v, want external _comment", got)
-	}
-	for _, extra := range ng.ExtraSymbols {
-		if extra == external {
-			return
-		}
-	}
-	t.Fatalf("external symbol %d (%s) missing from ExtraSymbols %v", external, ng.Symbols[external].Name, ng.ExtraSymbols)
 }
 
 func TestExtParse(t *testing.T) {
@@ -1216,39 +864,6 @@ func TestAliasSuperGenerate(t *testing.T) {
 
 	if lang.SymbolCount == 0 {
 		t.Error("SymbolCount is 0")
-	}
-}
-
-func TestAliasSuperNormalize(t *testing.T) {
-	g := AliasSuperGrammar()
-	ng, err := Normalize(g)
-	if err != nil {
-		t.Fatalf("Normalize failed: %v", err)
-	}
-
-	// Check that some productions have aliases.
-	hasAlias := false
-	for _, prod := range ng.Productions {
-		if len(prod.Aliases) > 0 {
-			hasAlias = true
-			for _, ai := range prod.Aliases {
-				t.Logf("prod %d (LHS=%s): child %d aliased to %q (named=%v)",
-					prod.ProductionID, ng.Symbols[prod.LHS].Name,
-					ai.ChildIndex, ai.Name, ai.Named)
-			}
-		}
-	}
-	if !hasAlias {
-		t.Error("no productions have aliases")
-	}
-
-	// Check supertypes.
-	if len(ng.Supertypes) == 0 {
-		t.Error("no supertypes declared")
-	} else {
-		for _, stID := range ng.Supertypes {
-			t.Logf("supertype: %s (id=%d)", ng.Symbols[stID].Name, stID)
-		}
 	}
 }
 
@@ -1485,48 +1100,6 @@ func TestGenerateCAlias(t *testing.T) {
 	t.Logf("generated C code: %d bytes", len(code))
 }
 
-func TestRegexParser(t *testing.T) {
-	tests := []struct {
-		pattern string
-		wantErr bool
-	}{
-		{`[0-9]`, false},
-		{`[a-zA-Z]`, false},
-		{`[^\\"]+`, false},
-		{`[1-9]`, false},
-		{`[eE]`, false},
-		{`[+\-]`, false},
-		{`[0-9a-fA-F]`, false},
-		{`[\"\\\/bfnrt]`, false},
-		{`\s`, false},
-		// Patterns that previously failed (regex feature gaps)
-		{`u{[0-9a-fA-F]+}`, false},            // wat: u{hex} literal braces
-		{`[\pL\p{Mn}\pN_']*`, false},          // haskell: \pL shorthand
-		{`\p{White_Space}|\\\\\\r?\n`, false}, // perl: White_Space property
-		{`[\p{L}\p{M}\p{N}\p{Emoji}]`, false}, // kdl: Emoji property
-		{`[\U00010400-\U00010427]`, false},    // elm: astral Unicode ranges
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.pattern, func(t *testing.T) {
-			node, err := parseRegex(tt.pattern)
-			if tt.wantErr {
-				if err == nil {
-					t.Errorf("expected error for pattern %q", tt.pattern)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatalf("parseRegex(%q) failed: %v", tt.pattern, err)
-			}
-			if node == nil {
-				t.Fatalf("parseRegex(%q) returned nil", tt.pattern)
-			}
-			t.Logf("parsed %q: kind=%d", tt.pattern, node.kind)
-		})
-	}
-}
-
 // ============================================================
 // Milestone 9: Go-Native Superset Features
 // ============================================================
@@ -1635,45 +1208,25 @@ func TestEmbeddedTests(t *testing.T) {
 	})
 }
 
-func TestConflictDiagnostics(t *testing.T) {
-	// The calculator grammar has shift/reduce conflicts resolved by precedence.
-	g := CalcGrammar()
-	report, err := GenerateWithReport(g)
+func TestGenerateWithReport(t *testing.T) {
+	report, err := GenerateWithReport(CalcGrammar())
 	if err != nil {
 		t.Fatalf("GenerateWithReport failed: %v", err)
 	}
-
-	t.Logf("symbols: %d, states: %d, tokens: %d",
-		report.SymbolCount, report.StateCount, report.TokenCount)
-	t.Logf("conflicts resolved: %d", len(report.Conflicts))
-	t.Logf("warnings: %d", len(report.Warnings))
-
-	for i, c := range report.Conflicts {
-		// Get the normalized grammar for printing.
-		ng, _ := Normalize(g)
-		t.Logf("conflict %d:\n%s", i, c.String(ng))
+	if lang := report.Language; report.SymbolCount != int(lang.SymbolCount) || report.StateCount != int(lang.StateCount) || report.TokenCount != int(lang.TokenCount) {
+		t.Errorf("the report counts %d symbols, %d states and %d tokens, the language has %d, %d and %d",
+			report.SymbolCount, report.StateCount, report.TokenCount, lang.SymbolCount, lang.StateCount, lang.TokenCount)
 	}
-
-	// The calc grammar should have conflicts that are resolved.
-	if len(report.Conflicts) == 0 {
-		t.Log("no conflicts reported (all resolved before conflict tracking)")
+	lang, err := gotreesitter.LoadLanguage(report.Blob)
+	if err != nil {
+		t.Fatalf("load the blob of the report: %v", err)
 	}
-
-	// Verify the blob is valid.
-	if len(report.Blob) == 0 {
-		t.Error("report blob is empty")
-	}
-
-	// Verify the language is usable.
-	parser := gotreesitter.NewParser(report.Language)
-	tree, err := parser.Parse([]byte("1 + 2 * 3"))
+	tree, err := gotreesitter.NewParser(lang).Parse([]byte("1 + 2 * 3"))
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
-	sexp := tree.RootNode().SExpr(report.Language)
-	t.Logf("parse tree: %s", sexp)
-	if !strings.Contains(sexp, "expression") {
-		t.Error("expected expression in tree")
+	if got := tree.RootNode().SExpr(lang); tree.RootNode().HasError() || !strings.Contains(got, "expression") {
+		t.Errorf("tree: %s", got)
 	}
 }
 

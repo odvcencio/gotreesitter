@@ -31,12 +31,12 @@ func dispatchParseStrict(p *Parser, source []byte, oldTree *Tree, tsFactory func
 	if tsFactory != nil {
 		ts := tsFactory(source)
 		if oldTree != nil {
-			return p.ParseIncrementalWithTokenSourceStrict(source, oldTree, ts)
+			return strictParseResult(p.parseIncrementalWithTokenSource(source, oldTree, ts))
 		}
 		return p.ParseWithTokenSourceStrict(source, ts)
 	}
 	if oldTree != nil {
-		return p.ParseIncrementalStrict(source, oldTree)
+		return strictParseResult(p.parseIncremental(source, oldTree))
 	}
 	return p.ParseStrict(source)
 }
@@ -49,9 +49,9 @@ func dispatchParseUTF16(p *Parser, source []uint16, oldTree *Tree, tsFactory fun
 			return tsFactory(source), nil
 		}
 		if oldTree != nil {
-			tree, err = p.ParseIncrementalUTF16WithTokenSourceFactory(source, oldTree, factory)
+			tree, err = p.parseIncrementalUTF16WithTokenSourceFactory(source, oldTree, factory)
 		} else {
-			tree, err = p.ParseUTF16WithTokenSourceFactory(source, factory)
+			tree, err = p.parseUTF16WithTokenSourceFactory(source, factory)
 		}
 	} else if oldTree != nil {
 		tree, err = p.ParseIncrementalUTF16(source, oldTree)

@@ -219,7 +219,7 @@ func (m *minimizer) mergeCompatibleStates() {
 		internalExternal: internalExternal,
 	}
 
-	splitStateIDGroups(states, &stateIDsByGroupID, groupIDsByStateID, 0,
+	splitStateIDGroups(m.lexicalGrammar, states, &stateIDsByGroupID, groupIDsByStateID, 0,
 		func(left, right *InternedState, groups []uint32) bool {
 			return m.statesConflict(left, right, groups, entryMaps, bits)
 		}, &m.mergeWork)
@@ -258,7 +258,7 @@ func (m *minimizer) mergeCompatibleStates() {
 
 	for {
 		m.stats.SuccessorPasses++
-		if !splitStateIDGroups(states, &stateIDsByGroupID, groupIDsByStateID, 0,
+		if !splitStateIDGroups(m.lexicalGrammar, states, &stateIDsByGroupID, groupIDsByStateID, 0,
 			func(left, right *InternedState, groups []uint32) bool {
 				return m.stateSuccessorsDiffer(left, right, groups, shiftMaps, nonterminalMaps)
 			}, &m.mergeWork) {
@@ -562,7 +562,7 @@ func (m *minimizer) tokenConflicts(leftID, rightID uint32, rightState *InternedS
 // Go shape: work counts the comparisons and the states and groups visited
 // for the budget of the merge (bMergeWork), as lexbuild's port of the same
 // function does for the lex states.
-func splitStateIDGroups[S any](states []S, stateIDsByGroupID *[][]uint32, groupIDsByStateID []uint32, startGroupID uint32, shouldSplit func(left, right *S, groupIDsByStateID []uint32) bool, work *int64) bool {
+func splitStateIDGroups[S any](lg *lexbuild.LexicalGrammar, states []S, stateIDsByGroupID *[][]uint32, groupIDsByStateID []uint32, startGroupID uint32, shouldSplit func(left, right *S, groupIDsByStateID []uint32) bool, work *int64) bool {
 	result := false
 	*work += int64(len(states) + len(*stateIDsByGroupID))
 	bMergeWork.checkWork(*work)
@@ -582,6 +582,7 @@ func splitStateIDGroups[S any](states []S, stateIDsByGroupID *[][]uint32, groupI
 			}
 			*work += int64(len(stateIDs) - i - 1)
 			bMergeWork.checkWork(*work)
+			lg.CheckStop()
 
 			leftState := &states[leftStateID]
 

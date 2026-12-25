@@ -258,7 +258,7 @@ Useful narrow-run knobs:
   selected corpus exposes a known structural mismatch.
 
 The gotreesitter incremental lanes report `edit_ns/op`, `parse_wall_ns/op`,
-`reuse_ns/op`, `reparse_ns/op`, reused subtree and byte counts, new-node
+`reparse_ns/op`, reused subtree and byte counts, new-node
 counts, GLR stack and iteration counts, and token counts. The no-edit lane
 reports zero parser work when the unchanged-tree fast path returns the previous
 tree.
@@ -640,7 +640,7 @@ C-oracle harness does not expose it.
 For Fortran real-corpus work, the single-grammar runner and focused target lane
 now default to a tighter bounded preset unless you explicitly override it or
 pass `--unsafe-fortran-defaults`: `--memory 3g`, `--cpus 1`, `--pids 512`,
-`GOMAXPROCS=1`, `GOFLAGS=-p=1`, `GOT_LALR_LR0_CORE_BUDGET=160000000`, and
+`GOMAXPROCS=1`, `GOFLAGS=-p=1`, and
 `GTS_GRAMMARGEN_REAL_CORPUS_GENERATE_TIMEOUT=15m`.
 
 The underlying real-corpus test accepts a durable checkout root through

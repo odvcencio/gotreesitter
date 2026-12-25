@@ -292,7 +292,7 @@ var b7KnownCellDifferences = map[string]string{}
 var b7KnownSeen = map[string]bool{}
 
 func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sitter.Language, from, to []byte, e *bindtest.Edit, local bool) {
-	defer bind.ShortcutOff(bind.ShortcutOff(!local))
+	defer bind.WholeText(bind.WholeText(!local))
 	// ours, through the public API
 	p := g.NewParser(gl)
 	tree, err := p.Parse(from)
@@ -309,10 +309,10 @@ func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sit
 	}
 	_, f1, i1 := bind.RouteCounters()
 	_, _, views1 := bind.ViewCounters()
-	shortcutDelta := views1["shortcut_reparses"] - views0["shortcut_reparses"]
-	shortcut := shortcutDelta == 1
-	if shortcutDelta < 0 || shortcutDelta > 1 || shortcut != local {
-		t.Errorf("%s/%s/%s: local reparses=%d, want %t", lang, size, class, shortcutDelta, local)
+	reparses := views1["local_reparses"] - views0["local_reparses"]
+	wasLocal := reparses == 1
+	if reparses < 0 || reparses > 1 || wasLocal != local {
+		t.Errorf("%s/%s/%s: local reparses=%d, want %t", lang, size, class, reparses, local)
 	}
 	servedIncr := i1 - i0u
 	tokOurs := next.ParseRuntime().TokensConsumed
@@ -350,8 +350,8 @@ func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sit
 			break
 		}
 	}
-	fmt.Printf("CCB7CNT lang=%s size=%s class=%s shortcut=%t served_incr=%d fresh_served_delta=%d tokens_ours=%d tokens_c=%d tokens_core=%d records_ours=%d records_c=%d records_core=%d bytes_ours=%d bytes_core=%d bytes_c=trace_equal:%t trace_first_diff=%d stop=%q\n",
-		lang, size, class, shortcut, servedIncr, f1-f0, tokOurs, cTok, ccoreCountLines(slog, "lexed_lookahead"), prof.ReusedSubtrees, cReuse, cn2, prof.ReusedBytes, cb, first < 0, first, stop)
+	fmt.Printf("CCB7CNT lang=%s size=%s class=%s local=%t served_incr=%d fresh_served_delta=%d tokens_ours=%d tokens_c=%d tokens_core=%d records_ours=%d records_c=%d records_core=%d bytes_ours=%d bytes_core=%d bytes_c=trace_equal:%t trace_first_diff=%d stop=%q\n",
+		lang, size, class, wasLocal, servedIncr, f1-f0, tokOurs, cTok, ccoreCountLines(slog, "lexed_lookahead"), prof.ReusedSubtrees, cReuse, cn2, prof.ReusedBytes, cb, first < 0, first, stop)
 	if os.Getenv("CCORE_MUTATE_COUNTERS") != "" { // mutation check: one counter of ours is changed; the test must fail
 		tokOurs++
 	}
@@ -360,7 +360,7 @@ func b7CountCell(t *testing.T, lang, size, class string, gl *g.Language, cl *sit
 	if servedIncr != 1 {
 		diffs = append(diffs, fmt.Sprintf("the core served %d incremental parses, want 1", servedIncr))
 	}
-	if shortcut {
+	if wasLocal {
 		if tokOurs < 1 || tokOurs > uint64(cTok) {
 			diffs = append(diffs, fmt.Sprintf("tokens lexed: ours %d, C %d", tokOurs, cTok))
 		}
@@ -770,7 +770,7 @@ func b7Session(t *testing.T, lang string) {
 }
 
 func TestCcoreTSXOrdinaryEditPreservesParseState(t *testing.T) {
-	defer bind.ShortcutOff(bind.ShortcutOff(true)) // a local reparse gives the token the state of a fresh parse
+	defer bind.WholeText(bind.WholeText(true)) // a local reparse gives the token the state of a fresh parse
 	lang, cLang := ccoreLanguages(t, "tsx")
 	source, edited := []byte("a<T>y"), []byte("a<T>z")
 	edit := g.InputEdit{

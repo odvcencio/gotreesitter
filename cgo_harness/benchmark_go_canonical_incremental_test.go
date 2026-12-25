@@ -688,7 +688,7 @@ func canonicalSingleStackReparseProof(profile gotreesitter.IncrementalParseProfi
 }
 
 func canonicalIncrementalProfileIsZero(profile gotreesitter.IncrementalParseProfile) bool {
-	return profile.ReuseCursorNanos == 0 && profile.ReparseNanos == 0 &&
+	return profile.ReparseNanos == 0 &&
 		profile.ReusedSubtrees == 0 && profile.ReusedBytes == 0 && profile.NewNodesAllocated == 0 &&
 		!profile.ReuseUnsupported && profile.ReuseUnsupportedReason == "" &&
 		!profile.OldTreeReuseRoute &&

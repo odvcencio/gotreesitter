@@ -78,8 +78,8 @@ func TestStoreScratchConcurrentLargeEdit(t *testing.T) {
 	large.rd.owner = large.c
 	c.lease.Unlock()
 	defer large.Release()
-	if s.childCount(root) <= 4096 {
-		t.Fatal("large fixture did not have 4097 children")
+	if s.childCount(root) <= kidPageLen {
+		t.Fatal("the child list fits on a page: the fixture is not large")
 	}
 	keep := large.Copy()
 	defer keep.Release()

@@ -82,9 +82,8 @@ func TestParitySymbolNames(t *testing.T) {
 			continue
 		}
 		if ownership, ok := grammars.GrammarOwnershipFor(entry.Name); ok && ownership.MaintenanceClass == grammars.GrammarMaintenanceOwn {
-			// Grammars owned in the Go DSL are built via TableBuilderTreeSitter from
-			// grammargen's grammar.json while the C oracle builds upstream grammar.js
-			// plus overlay patches. Both have the same symbol count and multiset of
+			// Grammars owned in the Go DSL are built from grammargen's grammar.json
+			// while the C oracle builds upstream grammar.js plus overlay patches. Both have the same symbol count and multiset of
 			// (name, visible, named) entries, though alias symbols may be numbered
 			// in a different order.
 			inC, inGo := map[symbol]int{}, map[symbol]int{}

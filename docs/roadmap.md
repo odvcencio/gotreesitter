@@ -18,12 +18,12 @@ the [grammar status dashboard](grammar-dashboard.md).
 | Certified grammars | 206 of 206 | 206, less any owner-approved known differences | [Grammar status dashboard](grammar-dashboard.md), [certificates by blob hash](../testdata/ccore_certificates.json), and the [route reachability table](../roottest/admission/testdata/route_reachability.golden) |
 | Certified top-50 grammars | 50 of 50 | 50 | the same files and the [top-50 membership](v1-design.md#top-50-membership) |
 | Certified top-100 grammars | 100 of 100 | 100 (done) | the same files and the [minor-release cohort](#the-top-100-for-the-next-minor-release) |
-| Certified included ranges (`Ranges`) | 206 of 206 | 206 | [Grammar status dashboard](grammar-dashboard.md#certified-modes-shortcuts-and-providers) |
+| Certified included ranges (`Ranges`) | 206 of 206 | 206 | [Grammar status dashboard](grammar-dashboard.md#certified-modes-and-providers) |
 | Legacy route reachability cells | 0 (4,430 core, 0 legacy, 308 skip across 23 entry points) | 0 | [Route reachability table](../roottest/admission/testdata/route_reachability.golden) |
 | Root Go files | 12 (budget 12) | at most 25 | [`cmd/v1layout/root_files.txt`](../cmd/v1layout/root_files.txt); `rootBudget` in [`cmd/v1layout/main.go`](../cmd/v1layout/main.go) |
 | Stale grammar blobs | 0 (178 fresh `ts2go`, 28 own, 0 stale) | 0 | [`cmd/ts2go/testdata/blob_freshness_allowlist.txt`](../cmd/ts2go/testdata/blob_freshness_allowlist.txt) |
 | Graduation known differences | 0 fresh-tree differences; 148 owner-approved `c_incremental_vs_fresh` witnesses across 5 grammars | 0 unexplained | [`cgo_harness/testdata/graduation_known_differences.txt`](../cgo_harness/testdata/graduation_known_differences.txt) |
-| Language-name comparisons in engine files (D6) | 0 rows (0 uses, 1 through parameters; 32 env reads) | 0 | [`cmd/v1guard/language_allowlist.txt`](../cmd/v1guard/language_allowlist.txt) and `go run ./cmd/v1guard` |
+| Language-name comparisons in engine files (D6) | 0 rows (0 uses, 1 through parameters; 28 env reads) | 0 | [`cmd/v1guard/language_allowlist.txt`](../cmd/v1guard/language_allowlist.txt) and `go run ./cmd/v1guard` |
 | W5 transient-error work exemptions | 0 | 0 at v1.0 | [`internal/benchfixtures/w5_work_exemptions.json`](../internal/benchfixtures/w5_work_exemptions.json) |
 | Recovery parity board | 79 of 79 (`HasError`: 79 of 79) | at least 60 of 79, 100% `HasError` | [C parity boards](c-parity-boards.md#recovery) (`TestParityRecoveryBoard`) |
 
@@ -118,8 +118,9 @@ Stage 2 is complete:
 
 ### Public API changes for v1
 
-All planned `v1.0` public API cleanups are complete and documented in
-[v1-migration.md](v1-migration.md):
+These changes are complete and documented in
+[v1-migration.md](v1-migration.md). The last breaking changes before `v1.0`
+come with `v1.0.0-rc.5` ([Release plan](#release-plan)).
 
 | Public path | v1 outcome |
 | --- | --- |
@@ -150,14 +151,25 @@ The [v1.0 release gate](v1-design.md#v10-release-gate) checklist:
   facade complete — **done** (`50/50`, `206/206`, `12` root Go files).
 - Every other grammar certified, or recorded as an owner-approved known
   difference — **done** (`206/206` certified, `0` fresh-tree differences).
-- The D13 speed targets met against plain C: the engine floor for all 206
-  grammars, the tuned targets for the top 50, and a median at or below plain C
-  for a parse, an edit, and a highlight query on the cliff fixtures. Parsing
-  meets the plain C target. Edits and highlight queries do not.
+- The D13 speed targets met against plain C
+  ([numbers and method](benchmarks.md#speed-against-plain-c)):
+  - full parse in all 206 grammars — **met**: median 0.58 of the time of C
+    (limit 3), slowest file 1.40 (limit 5);
+  - full parse in the top 50 — **met**: median 0.59 (limit 2.5), slowest
+    language 1.10 (limit 4);
+  - the cliff fixtures — a parse (median 0.69) and a highlight query (0.86)
+    meet the plain C target of 1.0 in the nightly report, an edit (1.14) does
+    not.
+
+  The randomized benchmark on the release candidate decides, and it has not
+  run yet.
 - Subtree reuse for every top-50 grammar — **done** (`Incr` certificates for
   50/50); W5 exemption list empty — **done** (`0`,
   [#1940](https://github.com/odvcencio/gotreesitter/pull/1940));
-  99th-percentile edit latency at most 20 ms at 137 KiB — open.
+  99th-percentile edit latency at most 20 ms at 137 KiB — **open**.
+  [`BenchmarkEditLatency`](benchmarks.md#edit-latency) measures it for the top
+  50. For edits that leave the code valid, 47 languages meet it; Haskell,
+  MATLAB and Python do not. For edits that leave a syntax error, 36 meet it.
 - Recovery parity on at least 60 of 79 cases, and 100% `HasError` agreement
   (currently **79 of 79** and ratcheted in CI; see
   [C parity boards](c-parity-boards.md#recovery)).
@@ -168,6 +180,14 @@ The [v1.0 release gate](v1-design.md#v10-release-gate) checklist:
   `cmd/grammardashboard -check` in CI — [grammar-dashboard.md](grammar-dashboard.md).
 - Tests passing on all six platform targets (Linux amd64/arm64, macOS arm64,
   Windows amd64/arm64, and `wasip1`).
+
+### Release plan
+
+1. `v1.0.0-rc.5` takes everything that is ready, with the last breaking API
+   changes. The upgrade notes of the [changelog](../CHANGELOG.md) list them.
+   Only fixes follow it.
+2. `v1.0.0` follows when `v1.0.0-rc.5`, or a later candidate with fixes, has
+   met every gate above.
 
 ## How progress is measured
 

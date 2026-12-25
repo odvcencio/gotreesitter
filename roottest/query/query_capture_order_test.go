@@ -135,6 +135,11 @@ func TestQueryCursorNextCaptureCapturePaths(t *testing.T) {
 			query: `((call_expression function: (identifier) @fn arguments: (arguments) @args) (#select-adjacent! @fn @args))` + "\n(identifier) @id\n", ops: "C",
 			setup: func(_ *gotreesitter.Query, c *gotreesitter.QueryCursor) { c.SetMaxMatches(2) },
 			want:  []string{"id:f", "args:(x)"}, exceeded: true},
+		// A directive can start with a matcher in place of a keyword, so @d has to wait for @k. The grammar has
+		// two symbols named "directive". C gives the same (cgo_harness/parity_query_capture_order_test.go).
+		{name: "capture_waits_for_an_uncertain_child", lang: grammars.CaddyLanguage(), src: "a.b {\n\t@m {\n\t\tpath /x\n\t}\n}\n",
+			query: `(directive (keyword) @k) @d`, ops: "C",
+			want: []string{"d:path /x\n", "k:path"}},
 		{name: "empty_input", src: "", query: captureOrderCallQuery, ops: "C", want: nil},
 	}
 	ran := 0

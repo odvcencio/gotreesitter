@@ -5,8 +5,10 @@ package grammarruntime
 import (
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // Line-by-line port of the pinned C svelte scanner (tree-sitter-svelte
@@ -52,6 +54,19 @@ func svelteCTagForName(name []byte) htmlCTag {
 	return htmlCTag{typ: htmlCCustom, name: name}
 }
 
+// svelteUpper is (char)towupper(ch) of scan_raw_text (scanner.c:323): a character whose low byte is a
+// character of the end tag fits that character.
+func svelteUpper(ch int32) int32 { return int32(int8(htmlCUpper(ch))) }
+
+// svelteRawTextStops has all bytes that are not ASCII, because U+013C, for example, fits <.
+var svelteRawTextStops = func() *scanner.ByteSet {
+	set := *htmlRawTextStops
+	for b := utf8.RuneSelf; b < len(set); b++ {
+		set[b] = true
+	}
+	return &set
+}()
+
 // scanTagName is scan_tag_name (scanner.c:107-135): the case is kept, and '.' is a name
 // character.
 func (c *svelteC) scanTagName() []byte {
@@ -61,37 +76,6 @@ func (c *svelteC) scanTagName() []byte {
 		c.adv()
 	}
 	return name
-}
-
-// scanComment is scan_comment (scanner.c:137-165).
-func (c *svelteC) scanComment() bool {
-	if c.la() != '-' {
-		return false
-	}
-	c.adv()
-	if c.la() != '-' {
-		return false
-	}
-	c.adv()
-	dashes := 0
-	for c.la() != 0 {
-		switch c.la() {
-		case '-':
-			dashes++
-		case '>':
-			if dashes >= 2 {
-				c.res(svelteTokComment)
-				c.adv()
-				c.mark()
-				return true
-			}
-			dashes = 0
-		default:
-			dashes = 0
-		}
-		c.adv()
-	}
-	return false
 }
 
 // scanJSBlockComment is scan_javascript_block_comment (scanner.c:172-190).
@@ -210,36 +194,6 @@ func (c *svelteC) scanJSTemplateString() bool {
 		}
 	}
 	return false
-}
-
-// scanRawText is scan_raw_text (scanner.c:302-328). The comparison casts the upper-cased
-// character to char, so a code point whose low byte is an ASCII letter of the delimiter
-// matches it.
-func (c *svelteC) scanRawText() bool {
-	if len(*c.tags) == 0 {
-		return false
-	}
-	c.mark()
-	end := "</STYLE"
-	if (*c.tags)[len(*c.tags)-1].typ == htmlCScript {
-		end = "</SCRIPT"
-	}
-	idx := 0
-	for c.la() != 0 {
-		if int8(htmlCUpper(c.la())) == int8(end[idx]) {
-			idx++
-			if idx == len(end) {
-				break
-			}
-			c.adv()
-		} else {
-			idx = 0
-			c.adv()
-			c.mark()
-		}
-	}
-	c.res(svelteTokRawText)
-	return true
 }
 
 // scanRawTextSnippet is scan_svelte_raw_text_snippet (scanner.c:333-386).
@@ -469,7 +423,11 @@ func (c *svelteC) scanSelfClosing() bool {
 func svelteScanC(tags *[]htmlCTag, lexer *gotreesitter.ExternalLexer, validSymbols []bool, syms *[svelteTokenCount]gotreesitter.Symbol) bool {
 	c := &svelteC{lx: lexer, vs: validSymbols, syms: syms, tags: tags}
 	if c.valid(svelteTokRawText) && !c.valid(svelteTokStartTagName) && !c.valid(svelteTokEndTagName) {
-		return c.scanRawText()
+		if !htmlCRawText(c.lx, *c.tags, svelteUpper, svelteRawTextStops) { // scanner.c:312-338
+			return false
+		}
+		c.res(svelteTokRawText)
+		return true
 	}
 	if c.valid(svelteTokSvelteRawTextSnippetArgs) {
 		return c.scanRawTextSnippet()
@@ -486,7 +444,11 @@ func svelteScanC(tags *[]htmlCTag, lexer *gotreesitter.ExternalLexer, validSymbo
 		c.adv()
 		if c.la() == '!' {
 			c.adv()
-			return c.scanComment()
+			if !htmlCComment(c.lx) { // scanner.c:135-166
+				return false
+			}
+			c.res(svelteTokComment)
+			return true
 		}
 		if c.valid(svelteTokImplicitEndTag) {
 			return c.scanImplicitEndTag()

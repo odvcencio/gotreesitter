@@ -63,7 +63,6 @@ var engineInternalExports = map[string]bool{
 	"LanguageFields":                     true,
 	"LanguageHost":                       true,
 	"LastDescendantByTypeCore":           true,
-	"LexModeStart":                       true,
 	"MintCoreScanTokenSource":            true,
 	"NewHighlighterWithApply":            true,
 	"NewLanguage":                        true,
@@ -71,6 +70,7 @@ var engineInternalExports = map[string]bool{
 	"NewParserPoolWithConfig":            true,
 	"NewQueryWithConfig":                 true,
 	"NewTaggerWithApply":                 true,
+	"NewTree":                            true,
 	"NodeChildAtForParentAPI":            true,
 	"NodeChildCountNoMaterialize":        true,
 	"NodeFieldIDAt":                      true,
@@ -117,10 +117,6 @@ var engineInternalMethods = map[string]bool{
 var symbolFile = map[string]string{
 	// external.go
 	"ExternalScanner":                     "external.go",
-	"ExternalScannerState":                "external.go",
-	"ExternalSymbolResolver":              "external.go",
-	"NewExternalSymbolResolver":           "external.go",
-	"RunExternalScanner":                  "external.go",
 	"AdaptExternalScannerByExternalOrder": "external.go",
 
 	// language.go
@@ -205,37 +201,35 @@ var symbolFile = map[string]string{
 	"WithParserPoolTimeoutMicros":     "parser_api.go",
 
 	// tree.go
-	"Tree":                        "tree.go",
-	"Node":                        "tree.go",
-	"BoundTree":                   "tree.go",
-	"TreeCursor":                  "tree.go",
-	"InputEdit":                   "tree.go",
-	"InputEncoding":               "tree.go",
-	"InputEncodingUTF8":           "tree.go",
-	"InputEncodingUTF16":          "tree.go",
-	"UTF16ByteOrder":              "tree.go",
-	"UTF16LittleEndian":           "tree.go",
-	"UTF16BigEndian":              "tree.go",
-	"UTF16Edit":                   "tree.go",
-	"UTF16Range":                  "tree.go",
-	"ErrInvalidUTF16ByteLength":   "tree.go",
-	"ErrInvalidUTF16ByteOrder":    "tree.go",
-	"ErrInvalidUTF16Range":        "tree.go",
-	"WalkAction":                  "tree.go",
-	"WalkContinue":                "tree.go",
-	"WalkSkipChildren":            "tree.go",
-	"WalkStop":                    "tree.go",
-	"Rewriter":                    "tree.go",
-	"NewTree":                     "tree.go",
-	"Bind":                        "tree.go",
-	"NewTreeCursor":               "tree.go",
-	"NewTreeCursorFromTree":       "tree.go",
-	"DiffChangedRanges":           "tree.go",
-	"Walk":                        "tree.go",
-	"NewRewriter":                 "tree.go",
-	"DecodeUTF16Bytes":            "tree.go",
-	"IncludedRangesForUTF16":      "tree.go",
-	"IncludedRangesForUTF16Bytes": "tree.go",
+	"Tree":                      "tree.go",
+	"Node":                      "tree.go",
+	"BoundTree":                 "tree.go",
+	"TreeCursor":                "tree.go",
+	"InputEdit":                 "tree.go",
+	"InputEncoding":             "tree.go",
+	"InputEncodingUTF8":         "tree.go",
+	"InputEncodingUTF16":        "tree.go",
+	"UTF16ByteOrder":            "tree.go",
+	"UTF16LittleEndian":         "tree.go",
+	"UTF16BigEndian":            "tree.go",
+	"UTF16Edit":                 "tree.go",
+	"UTF16Range":                "tree.go",
+	"ErrInvalidUTF16ByteLength": "tree.go",
+	"ErrInvalidUTF16ByteOrder":  "tree.go",
+	"ErrInvalidUTF16Range":      "tree.go",
+	"WalkAction":                "tree.go",
+	"WalkContinue":              "tree.go",
+	"WalkSkipChildren":          "tree.go",
+	"WalkStop":                  "tree.go",
+	"Rewriter":                  "tree.go",
+	"Bind":                      "tree.go",
+	"NewTreeCursor":             "tree.go",
+	"NewTreeCursorFromTree":     "tree.go",
+	"DiffChangedRanges":         "tree.go",
+	"Walk":                      "tree.go",
+	"NewRewriter":               "tree.go",
+	"DecodeUTF16Bytes":          "tree.go",
+	"IncludedRangesForUTF16":    "tree.go",
 
 	// query.go
 	"Query":                       "query.go",
@@ -245,16 +239,10 @@ var symbolFile = map[string]string{
 	"QueryPredicate":              "query.go",
 	"QueryPropertyPredicate":      "query.go",
 	"QueryOption":                 "query.go",
-	"Pattern":                     "query.go",
-	"QueryStep":                   "query.go",
-	"PatternIssue":                "query.go",
-	"PatternIssueKind":            "query.go",
-	"PatternIssueImpossibleChild": "query.go",
 	"LookaheadIterator":           "query.go",
 	"NewQuery":                    "query.go",
 	"NewQueryWithOptions":         "query.go",
 	"WithStrictPatternValidation": "query.go",
-	"ValidateQueryPatterns":       "query.go",
 	"NewLookaheadIterator":        "query.go",
 
 	// highlight.go
@@ -328,25 +316,22 @@ var engineFieldRename = map[string]string{
 // opaqueHandles are defined root struct types wrapping `raw engine.<T>` at
 // offset 0 with zero exported fields.
 var opaqueHandles = map[string]bool{
-	"BoundTree":              true,
-	"ExternalSymbolResolver": true,
-	"Highlighter":            true,
-	"InjectionParser":        true,
-	"Lexer":                  true,
-	"LookaheadIterator":      true,
-	"Node":                   true,
-	"Outliner":               true,
-	"Parser":                 true,
-	"ParserPool":             true,
-	"Pattern":                true,
-	"Query":                  true,
-	"QueryCursor":            true,
-	"QueryPredicate":         true,
-	"QueryStep":              true,
-	"Rewriter":               true,
-	"Tagger":                 true,
-	"Tree":                   true,
-	"TreeCursor":             true,
+	"BoundTree":         true,
+	"Highlighter":       true,
+	"InjectionParser":   true,
+	"Lexer":             true,
+	"LookaheadIterator": true,
+	"Node":              true,
+	"Outliner":          true,
+	"Parser":            true,
+	"ParserPool":        true,
+	"Query":             true,
+	"QueryCursor":       true,
+	"QueryPredicate":    true,
+	"Rewriter":          true,
+	"Tagger":            true,
+	"Tree":              true,
+	"TreeCursor":        true,
 }
 
 type generator struct {
@@ -992,10 +977,6 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 	b.WriteString("}\n\n")
 	b.WriteString("var _ [0]struct{} = [unsafe.Offsetof(Language{}.eng)]struct{}{}\n\n")
 
-	// Emit lexModeStart facade for Language.LexModeStarts() []lexModeStart
-	b.WriteString("type lexModeStart struct {\n\traw engine.LexModeStart\n}\n\n")
-	b.WriteString("var (\n\t_ [0]struct{} = [unsafe.Offsetof(lexModeStart{}.raw)]struct{}{}\n\t_ [unsafe.Sizeof(lexModeStart{})]struct{} = [unsafe.Sizeof(engine.LexModeStart{})]struct{}{}\n\t_ [unsafe.Alignof(lexModeStart{})]struct{} = [unsafe.Alignof(engine.LexModeStart{})]struct{}{}\n)\n\n")
-
 	// Emit LanguageHost registration generated directly from engine.LanguageFields!
 	b.WriteString("func init() {\n")
 	b.WriteString("\tengine.RegisterLanguageHost(engine.LanguageHost{\n")
@@ -1220,9 +1201,6 @@ func (g *generator) rootTypeExpr(t types.Type, imports map[string]bool) string {
 			return obj.Name()
 		}
 		if obj.Pkg().Path() == enginePkgPath {
-			if obj.Name() == "LexModeStart" {
-				return "lexModeStart"
-			}
 			return obj.Name()
 		}
 		if obj.Pkg().Path() == scannerPkgPath {
@@ -1395,12 +1373,8 @@ func (g *generator) emitFunc(b *bytes.Buffer, fn *types.Func, imports map[string
 	retDecl := g.buildResultList(sig, imports)
 	fmt.Fprintf(b, "func %s(%s)%s {\n", name, paramDecls, retDecl)
 
-	// Special-cased functions (options, constructors, RunExternalScanner, Walk, RegisterHighlighterInjection)
+	// Special-cased functions (options, constructors, Walk, RegisterHighlighterInjection)
 	switch name {
-	case "RunExternalScanner":
-		fmt.Fprintf(b, "\tif %s.ExternalScanner == nil {\n\t\treturn false\n\t}\n", paramNames[0])
-		fmt.Fprintf(b, "\treturn %s.ExternalScanner.Scan(%s, %s, %s)\n}\n\n", paramNames[0], paramNames[1], paramNames[2], paramNames[3])
-		return nil
 	case "NewParserPool":
 		*needUnsafe = true
 		fmt.Fprintf(b, "\tvar cfg parserPoolConfig\n")

@@ -298,24 +298,8 @@ func includedLexTransition(st *LexDFAState, ascii [][128]int32, ascii16 [][128]i
 
 // editIncludedRanges applies C get_changed_ranges.c:106 to each boundary.
 // The old backing is shared by Tree.Copy and may still be read by a parse.
-func editIncludedRanges(snapshot *rangeArray, edit editRange, led *Ledger) *rangeArray {
+func editIncludedRanges(snapshot *rangeArray, edit editRange) *rangeArray {
 	ranges := *snapshot
-	// The up-front reservation is the charge for the edited array (header
-	// and payload), paid before the tree is armed; allocating it below must
-	// not charge again.
-	preflight := led != nil && led.Active()
-	if preflight {
-		bytes, ok := sliceBytes[Range](len(ranges))
-		if !ok {
-			panic(ledgerStop{reason: reservationInvalid})
-		}
-		if reason := led.reserveClassified(sizeOf[rangeArray]()); reason != reservationOK {
-			panic(ledgerStop{reason: reason})
-		}
-		if reason := led.reserveClassified(bytes); reason != reservationOK {
-			panic(ledgerStop{reason: reason})
-		}
-	}
 	var edited rangeArray
 	for i, r := range ranges {
 		start := editIncludedPosition(NewLength(r.StartByte, r.StartRow, r.StartCol), edit)
@@ -325,20 +309,8 @@ func editIncludedRanges(snapshot *rangeArray, edit editRange, led *Ledger) *rang
 		}
 		next := Range{StartByte: start.bytes, StartRow: start.row, StartCol: start.col, EndByte: end.bytes, EndRow: end.row, EndCol: end.col}
 		if edited == nil && next != r {
-			var unlimited Ledger
-			if preflight {
-				// The up-front reservation is the charge; do not charge again.
-				edited = mk[Range](&unlimited, len(ranges))
-			} else {
-				if led == nil {
-					led = &unlimited
-				}
-				if reason := led.reserveClassified(sizeOf[rangeArray]()); reason != reservationOK {
-					panic(ledgerStop{reason: reason})
-				}
-				edited = mk[Range](led, len(ranges))
-			}
-			copy(edited[:i], ranges[:i])
+			edited = make(rangeArray, len(ranges))
+			copy(edited, ranges[:i])
 		}
 		if edited != nil {
 			edited[i] = next

@@ -67,13 +67,35 @@ The environment variables `GOT_PARSE_MEMORY_BUDGET_MB` and
 `GOT_PARSE_MEMORY_HARD_CEILING_MB` set a fixed budget and a fixed ceiling in MiB;
 see [build-tags.md](build-tags.md#parse-memory-limits).
 
+When a tree is released or garbage collected, the library keeps its memory for the next
+parse: at most 128 MiB for the whole process. Memory that no parse has used for 30 seconds
+goes back to the garbage collector.
+
 A work-limit stop returns an empty stopped `ERROR` tree with one of these reasons:
 
 - `ParseStopIterationLimit`
 - `ParseStopNodeLimit`
 
-Strict variants are available for full parse, incremental parse, token-source
-parse, factory parse, `ParseWith`, and `ParserPool`.
+`ParseWithTokenSourceStrict` and `ParseWithTokenSourceFactoryStrict` do the same
+for text that your own lexer reads. For an incremental parse, call
+`ParseWithStrict` and pass the edited tree:
+
+```go
+result, err := parser.ParseWithStrict(newSrc, gotreesitter.WithOldTree(tree))
+if result.Tree != nil {
+    defer result.Tree.Release()
+}
+```
+
+`ParseWith` and `ParseWithStrict` take any of these options:
+
+| Option | Effect |
+| --- | --- |
+| `WithOldTree(tree)` | Reparse after `tree.Edit`, as `ParseIncremental` does. |
+| `WithTokenSource(source)` | Read the tokens from your own lexer. |
+| `WithProfiling()` | With an old tree, fill `result.Profile` and set `result.ProfileAvailable`. |
+
+A `ParserPool` has these methods too.
 
 `grammars.ParseFilePooledStrict` returns a pooled `*BoundTree` only after a
 complete parse. The caller must call `Release` on a returned tree. It returns
@@ -139,6 +161,21 @@ node := tree.NamedNodeAtByte(offset)
 The helpers return the smallest matching descendant and handle exact end-byte
 boundaries, so callers do not need to hand-roll a tree walk. Their cost depends
 on the depth of the tree and not on the number of siblings.
+
+These methods of `Node` go from one node to another near it:
+
+| To find | Use |
+| --- | --- |
+| the next or the previous sibling that is named | `NextNamedSibling`, `PrevNamedSibling` |
+| the first child that ends after a byte | `FirstChildForByte`, `FirstNamedChildForByte` |
+| the child that a deeper node lies in | `ChildWithDescendant` |
+| the child with a field, by the number of the field | `ChildByFieldID` |
+| the field name of a named child | `FieldNameForNamedChild` |
+| the number of nodes from a node down | `DescendantCount` |
+
+They do what the header of tree-sitter's C library says. C's own functions leave
+out a sibling without text that comes right after the node, and sometimes find no
+first child for a byte.
 
 `DescendantForByteRange`, `DescendantForPointRange` and their named variants
 return the node that C's functions of the same name return. For an empty range
@@ -232,6 +269,31 @@ for {
 
 The query engine supports the full S-expression pattern language: structural quantifiers (`?`, `*`, `+`), alternation (`[...]`), field constraints, negated fields (`!field`), the anchor operator (`.`), and all standard predicates. See the [query API table](languages.md#query-api).
 
+A query means what it means in tree-sitter. Two rules are easy to miss:
+
+- A predicate stands inside the parentheses of its pattern:
+  `((identifier) @name (#eq? @name "main"))`.
+- A predicate in one branch of an alternation applies to the whole pattern, so use a
+  capture name there that no other branch uses.
+
+`NewQuery` returns an error if a query breaks one of them. It does not look for
+patterns that can never match, such as a node inside a parent that never has one.
+`NewQueryWithOptions` with `WithStrictPatternValidation()` reports those too, as
+tree-sitter does; the check takes up to 0.5 seconds for a bundled query.
+
+### Search a part of a file
+
+`SetByteRange` and `SetPointRange` find the matches that touch a range. Such a match can be
+much longer than the range, for example a class around the lines on the screen. To leave
+those out, set a wider range that must contain the whole match:
+
+```go
+cursor.SetPointRange(gotreesitter.Point{Row: 5000}, gotreesitter.Point{Row: 5050})
+cursor.SetContainingPointRange(gotreesitter.Point{Row: 4500}, gotreesitter.Point{Row: 5550})
+```
+
+`SetContainingByteRange` does the same with bytes.
+
 ### `NextMatch` vs `NextCapture`
 
 Use `cursor.NextCapture()` when you want captures streamed in document order
@@ -286,7 +348,7 @@ for {
 }
 ```
 
-Multi-pattern queries generate one struct per pattern with `MatchPatternN` conversion helpers.
+A capture that one match can hold several times, such as one behind `+` or `*`, becomes a field of the type `[]*gotreesitter.Node`. Multi-pattern queries generate one struct per pattern with `MatchPatternN` conversion helpers.
 
 ## Multi-language documents (injection parsing)
 
@@ -410,7 +472,8 @@ in a longer file.
 Even so, the work does not depend on the edit alone. `Tree.Edit` goes down the
 path to the change and along the child lists on that path, so it takes longer in
 a very long list. It does not visit the rest of the tree: a `*Node` that you hold
-is brought up to date when you next read it.
+is brought up to date when you next read it. There is no call like C's
+`ts_node_edit`, because a node that you hold needs none.
 
 When no edit has occurred, `ParseIncremental` detects the nil-edit on a pointer check and returns without allocating (`TestIncrementalNoEditAllocations` in `roottest/parse` checks this). It returns the old tree itself and adds a handle to it, so releasing the old tree does not invalidate the result.
 
@@ -702,10 +765,14 @@ record every change with `EditUTF16`: then `ParseIncrementalUTF16` converts only
 changed part to UTF-8. You can also change one buffer in place. The trees are the same,
 but each parse converts the whole text.
 
-UTF-16 byte input states its byte order explicitly:
+If the UTF-16 text comes as bytes, say in which byte order and decode it first:
 
 ```go
-tree, _ := parser.ParseUTF16Bytes(buf, gotreesitter.UTF16LittleEndian)
+units, err := gotreesitter.DecodeUTF16Bytes(buf, gotreesitter.UTF16LittleEndian)
+if err != nil {
+    return err
+}
+tree, err := parser.ParseUTF16(units)
 ```
 
 Editor-facing APIs have UTF-16 variants:
@@ -753,6 +820,8 @@ idx := c.GotoFirstChildForByte(128)
 ```
 
 Movement methods: `GotoFirstChild`, `GotoLastChild`, `GotoNextSibling`, `GotoPrevSibling`, `GotoParent`, named-only variants (for example, `GotoFirstNamedChild`), field-based (`GotoChildByFieldName`, `GotoChildByFieldID`), and position-based (`GotoFirstChildForByte`, `GotoFirstChildForPoint`).
+
+`CurrentDescendantIndex` gives the place of the cursor as a number: 0 for the node that the cursor started at, and one more for each node after it in document order. `GotoDescendant` goes to the node with a number.
 
 Cursors hold direct pointers into tree nodes. Recreate the cursor after `Tree.Release()`, `Tree.Edit(...)`, or an incremental reparse.
 

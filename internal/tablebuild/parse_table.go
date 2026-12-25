@@ -254,7 +254,7 @@ func (e *StateCountError) Error() string {
 type GeneratorPanicError struct{ What string }
 
 func (e *GeneratorPanicError) Error() string {
-	return "tablebuild: the generator panics here: " + e.What
+	return "the generator panics here: " + e.What
 }
 
 type generatorPanic struct{ err *GeneratorPanicError }
@@ -290,6 +290,7 @@ type parseTableBuilder struct {
 	// actualConflicts is actual_conflicts, a hash set of symbol lists; it is
 	// read only through membership and, at the end, sorted names.
 	actualConflicts map[string][]Symbol
+	undeclared      []*ConflictError // UndeclaredConflictsError.Conflicts
 	parseTable      ParseTable
 	diagnostics     Diagnostics
 
@@ -460,6 +461,7 @@ func (b *parseTableBuilder) build() (*ParseTable, *ParseStateInfo, error) {
 	}
 
 	for b.queueHead < len(b.parseStateQueue) {
+		b.lg.CheckStop()
 		entry := b.parseStateQueue[b.queueHead]
 		b.parseStateQueue[b.queueHead] = parseStateQueueEntry{}
 		b.queueHead++
@@ -628,10 +630,10 @@ func (b *parseTableBuilder) addActions(precedingSymbols []Symbol, precedingAuxil
 		} else {
 			productionID := b.getProductionID(item)
 			if item.StepIndex > math.MaxUint16 {
-				return fmt.Errorf("tablebuild: reduce of symbol %d has child count %d exceeding uint16 limit", symbol.Index, item.StepIndex)
+				return fmt.Errorf("reduce of symbol %d has child count %d exceeding uint16 limit", symbol.Index, item.StepIndex)
 			}
 			if productionID > math.MaxUint16 {
-				return fmt.Errorf("tablebuild: production id %d exceeds uint16 limit", productionID)
+				return fmt.Errorf("production id %d exceeds uint16 limit", productionID)
 			}
 			action = ParseAction{
 				Kind:              ActionReduce,
@@ -728,10 +730,11 @@ func (b *parseTableBuilder) addActions(precedingSymbols []Symbol, precedingAuxil
 	// For any symbol with multiple actions, perform conflict resolution. This
 	// either chooses one action over the others using precedence or
 	// associativity, keeps several actions if the grammar declares the
-	// conflict, or fails.
+	// conflict, or notes that the grammar does not declare it. The generator
+	// fails here; this build fails at its end (buildParseTable).
 	for _, symbol := range lookaheadsWithConflicts.Symbols() {
-		if err := b.handleConflict(itemSet, stateID, precedingSymbols, precedingAuxiliarySymbols, symbol, reductionInfos[symbol]); err != nil {
-			return err
+		if c := b.handleConflict(itemSet, stateID, precedingSymbols, precedingAuxiliarySymbols, symbol, reductionInfos[symbol]); c != nil {
+			b.undeclared = append(b.undeclared, c)
 		}
 	}
 
@@ -877,13 +880,22 @@ func (b *parseTableBuilder) symbolName(s Symbol) string {
 	return "'" + v.Ident + "'"
 }
 
+// undeclaredOr returns the undeclared conflicts that the build has met, or err.
+// The generator stops at the first of them, so it never comes to a later error.
+func (b *parseTableBuilder) undeclaredOr(err error) error {
+	if len(b.undeclared) > 0 {
+		return &UndeclaredConflictsError{b.undeclared}
+	}
+	return err
+}
+
 // buildParseTable is build_parse_table.rs: fn build_parse_table.
 func buildParseTable(sg *lexbuild.SyntaxGrammar, lg *lexbuild.LexicalGrammar, itemSetBuilder *ParseItemSetBuilder, variableInfo []VariableInfo) (table *ParseTable, info *ParseStateInfo, diags Diagnostics, err error) {
 	b := newParseTableBuilder(sg, lg, itemSetBuilder, variableInfo)
 	defer func() {
 		if r := recover(); r != nil {
 			if p, ok := r.(generatorPanic); ok {
-				err = p.err
+				err = b.undeclaredOr(p.err)
 				return
 			}
 			panic(r)
@@ -891,10 +903,10 @@ func buildParseTable(sg *lexbuild.SyntaxGrammar, lg *lexbuild.LexicalGrammar, it
 	}()
 	var gerr error
 	if serr := guardSize(func() { table, info, gerr = b.build() }); serr != nil {
-		return nil, nil, Diagnostics{}, serr
+		return nil, nil, Diagnostics{}, b.undeclaredOr(serr)
 	}
-	if gerr != nil {
-		return nil, nil, Diagnostics{}, gerr
+	if err := b.undeclaredOr(gerr); err != nil {
+		return nil, nil, Diagnostics{}, err
 	}
 	return table, info, b.diagnostics, nil
 }

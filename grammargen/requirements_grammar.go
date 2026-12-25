@@ -583,7 +583,6 @@ func RequirementsGrammar() *Grammar {
 
 	g.EmptyReserved = true
 
-	g.TableBuilder = TableBuilderTreeSitter
 	g.Version = [3]uint8{0, 5, 0}
 
 	return g

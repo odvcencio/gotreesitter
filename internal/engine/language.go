@@ -248,27 +248,16 @@ type Language struct {
 	symbolMapOnce sync.Once
 	fieldMapOnce  sync.Once
 
-	// cacheMu guards publication of the lazy lookup caches above (and the
-	// lexer tables below) against diagnostic observers such as Size, which
-	// do not participate in those sync.Once instances. Builders hold the
-	// write lock while publishing/populating those fields; Size holds the
-	// read lock while measuring them. Ordinary lookup paths synchronize
-	// through their sync.Once and do not take cacheMu.
+	// cacheMu guards publication of the lazy lookup caches above against
+	// diagnostic observers such as Size, which do not participate in those
+	// sync.Once instances. Builders hold the write lock while
+	// publishing/populating those fields; Size holds the read lock while
+	// measuring them. Ordinary lookup paths synchronize through their
+	// sync.Once and do not take cacheMu.
 	cacheMu sync.RWMutex
 
-	lexAsciiTable        [][128]int32
-	lexAsciiOnce         sync.Once
-	keywordLexAsciiTable [][128]int32
-	keywordLexAsciiOnce  sync.Once
-	lexModeStarts        []LexModeStart
-	lexModeStartOnce     sync.Once
-	keywordPrefilter     keywordLexPrefilter
-	keywordPrefilterOnce sync.Once
-
 	ccoreTables *ccoreLanguageTables
-
-	childAnalysisOnce sync.Once
-	childAnalysis     *languageChildAnalysis
+	queryView   *ccoreQueryView
 
 	lexerTables atomic.Pointer[[]languageLexerTableEntry]
 }
@@ -283,158 +272,8 @@ type symbolNameNamedKey struct {
 	named bool
 }
 
-type keywordLexPrefilter struct {
-	allowAll bool
-	hasAny   bool
-	first    [4]uint64
-	lengths  [4]uint64
-}
-
-// LexModeStart caches widened DFA start state indices per LexMode.
-type LexModeStart struct {
-	lexState                uint32
-	afterWhitespaceLexState uint32
-}
-
 const lexAsciiNoMatch = lexrun.NoMatch
 const lexAsciiSkipBit = lexrun.SkipBit // bit 31
-
-// LexAsciiTable returns the pre-built ASCII fast-path transition table for the
-// main lexer DFA. The table is built once per Language. Entry format:
-//
-//	bit 31 set  → skip transition (consume and reset token start)
-//	bits 0-30   → next state ID (lexAsciiNoMatch if no transition)
-func (l *Language) LexAsciiTable() [][128]int32 {
-	if l == nil {
-		return nil
-	}
-	l.lexAsciiOnce.Do(func() {
-		table := buildLexAsciiTable(l.lexStates())
-		l.cacheMu.Lock()
-		l.lexAsciiTable = table
-		l.cacheMu.Unlock()
-	})
-	return l.lexAsciiTable
-}
-
-// KeywordLexAsciiTable returns the ASCII fast-path table for the keyword lexer DFA.
-func (l *Language) KeywordLexAsciiTable() [][128]int32 {
-	if l == nil || len(l.keywordLexStates()) == 0 {
-		return nil
-	}
-	l.keywordLexAsciiOnce.Do(func() {
-		table := buildLexAsciiTable(l.keywordLexStates())
-		l.cacheMu.Lock()
-		l.keywordLexAsciiTable = table
-		l.cacheMu.Unlock()
-	})
-	return l.keywordLexAsciiTable
-}
-
-func (l *Language) buildKeywordLexPrefilter() keywordLexPrefilter {
-	if l == nil || len(l.keywordLexStates()) == 0 {
-		return keywordLexPrefilter{allowAll: true}
-	}
-	// Derive the first-character and accepted-length sets directly from the
-	// keyword lex DFA rather than from symbol names. Keyword literals are not
-	// always equal to their symbol names (e.g. bass maps the literal "_" to the
-	// "ignore" symbol), so a name-based prefilter would wrongly reject the
-	// literal and block keyword promotion. The keyword DFA, which actually
-	// recognizes the literals, is the authoritative source.
-	//
-	// The DFA always starts at state 0 (see lexKeywordSource). We BFS by depth:
-	// the byte ranges leaving state 0 give the valid first characters, and the
-	// depth at which any accept state is reached gives a valid length. If the
-	// DFA uses constructs we cannot bound conservatively (default transitions,
-	// non-ASCII ranges), fall back to allowAll so we never produce a false
-	// negative.
-	states := l.keywordLexStates()
-	const maxLen = 255
-	var filter keywordLexPrefilter
-
-	type frame struct {
-		state int
-		depth int
-	}
-	visited := make(map[frame]bool)
-	queue := []frame{{state: 0, depth: 0}}
-	for len(queue) > 0 {
-		f := queue[0]
-		queue = queue[1:]
-		if f.state < 0 || f.state >= len(states) {
-			return keywordLexPrefilter{allowAll: true}
-		}
-		if visited[f] {
-			continue
-		}
-		visited[f] = true
-		if f.depth > maxLen {
-			return keywordLexPrefilter{allowAll: true}
-		}
-
-		st := states[f.state]
-		if st.AcceptToken != 0 && f.depth > 0 {
-			filter.hasAny = true
-			filter.lengths[f.depth/64] |= uint64(1) << uint(f.depth%64)
-		}
-		// A default transition can be taken by any byte, which would make the
-		// first-character set unbounded; bail out conservatively.
-		if st.Default >= 0 {
-			return keywordLexPrefilter{allowAll: true}
-		}
-		for i := range st.Transitions {
-			tr := &coreLexTrans(st.Transitions)[i]
-			if tr.Next < 0 {
-				continue
-			}
-			for _, r := range tr.Ranges() {
-				if r.Lo < 0 || r.Hi > 0x7F || r.Hi < r.Lo {
-					// Non-ASCII (or malformed) ranges cannot be represented in the
-					// 256-bit first set without risking a false negative.
-					return keywordLexPrefilter{allowAll: true}
-				}
-				if f.depth == 0 {
-					for c := r.Lo; c <= r.Hi; c++ {
-						filter.first[c/64] |= uint64(1) << uint(c%64)
-					}
-				}
-			}
-			queue = append(queue, frame{state: tr.Next, depth: f.depth + 1})
-		}
-	}
-	if !filter.hasAny {
-		return keywordLexPrefilter{allowAll: true}
-	}
-	return filter
-}
-
-// LexModeStarts returns the DFA start states of every lex mode, indexed like
-// the lex-mode table. The slice is built on the first call and then shared, so
-// callers must not modify it. It returns nil for a nil language or one with no
-// lex modes.
-func (l *Language) LexModeStarts() []LexModeStart {
-	if l == nil || len(l.lexModes()) == 0 {
-		return nil
-	}
-	l.lexModeStartOnce.Do(func() {
-		modes := l.lexModes()
-		starts := make([]LexModeStart, len(modes))
-		for i, mode := range modes {
-			starts[i] = LexModeStart{
-				lexState:                mode.LexStateIndex(),
-				afterWhitespaceLexState: mode.AfterWhitespaceLexStateIndex(),
-			}
-		}
-		l.cacheMu.Lock()
-		l.lexModeStarts = starts
-		l.cacheMu.Unlock()
-	})
-	return l.lexModeStarts
-}
-
-func buildLexAsciiTable(states []LexState) [][128]int32 {
-	return ccore.BuildLexAscii(ccoreLexStates(states, nil))
-}
 
 // Version returns the tree-sitter language ABI version.
 func (l *Language) Version() uint32 {
@@ -532,9 +371,6 @@ func (l *Language) Size() int64 {
 	size += languageSliceSize(l.publicNamedSymbolMap)
 	size += languageSliceSize(l.publicAnonymousSymbolMap)
 	size += languageFieldMapSize(l.fieldNameMap)
-	size += languageSliceSize(l.lexAsciiTable)
-	size += languageSliceSize(l.keywordLexAsciiTable)
-	size += languageSliceSize(l.lexModeStarts)
 	l.cacheMu.RUnlock()
 	return size
 }
@@ -817,20 +653,6 @@ func (l *Language) querySymbolByName(name string) (Symbol, bool) {
 	return l.SymbolForName(name, true)
 }
 
-// symbolIsSupertype reports whether sym is a supertype in the sense the C
-// query compiler uses: the symbol metadata carries the supertype flag. The
-// ABI 15 supertype list is a subset of those symbols; grammars generated at
-// an older ABI carry the flag without the list.
-func (l *Language) symbolIsSupertype(sym Symbol) bool {
-	if l == nil {
-		return false
-	}
-	if int(sym) < len(l.symbolMetadata()) && l.symbolMetadata()[sym].Supertype {
-		return true
-	}
-	return l.IsSupertype(sym)
-}
-
 // buildSupertypeBits assigns one mask bit per supertype symbol, in symbol
 // order. A grammar with more than 32 supertypes (none shipped today; the
 // largest has 28) records no provenance for the excess.
@@ -856,21 +678,6 @@ func (l *Language) IsSupertype(sym Symbol) bool {
 		return false
 	}
 	return slices.Contains(l.supertypeSymbols(), sym)
-}
-
-// supertypeHasSubtype reports whether sub is listed in the ABI 15 supertype
-// map of super, comparing canonical public symbols as the query compiler
-// resolves them.
-func (l *Language) supertypeHasSubtype(super, sub Symbol) bool {
-	for _, candidate := range l.SupertypeChildren(super) {
-		if candidate == sub {
-			return true
-		}
-		if int(candidate) < len(l.publicNamedSymbolMap) && l.publicNamedSymbolMap[candidate] == sub {
-			return true
-		}
-	}
-	return false
 }
 
 // SupertypeChildren returns the subtype symbols for a given supertype.

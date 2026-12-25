@@ -17,6 +17,25 @@ type LexicalVariable struct {
 type LexicalGrammar struct {
 	nfa       nfa
 	Variables []LexicalVariable
+
+	// Stop, if set, is asked in every loop of a build that can run for seconds
+	// (CheckStop). When it returns an error, the build ends with that error.
+	// The generator has nothing like it.
+	Stop func() error
+}
+
+// Stopped is the panic of CheckStop.
+type Stopped struct{ Err error }
+
+// CheckStop ends the build if Stop says so: guardSize turns the panic into
+// the error of Stop, as it does with a passed size limit.
+func (g *LexicalGrammar) CheckStop() {
+	if g.Stop == nil {
+		return
+	}
+	if err := g.Stop(); err != nil {
+		panic(Stopped{err})
+	}
 }
 
 // variableIndexForNFAState is grammars.rs: fn variable_index_for_nfa_state. The

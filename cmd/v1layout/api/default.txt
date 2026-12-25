@@ -27,7 +27,6 @@ const ParseStopTimeout ParseStopReason = "timeout"
 const ParseStopTokenSourceEOF ParseStopReason = "token_source_eof"
 const ParserLogLex ParserLogType = 1
 const ParserLogParse ParserLogType = 0
-const PatternIssueImpossibleChild PatternIssueKind = 0
 const RuntimeLanguageVersion uint32 = 15
 const UTF16BigEndian UTF16ByteOrder = 1
 const UTF16LittleEndian UTF16ByteOrder = 0
@@ -57,25 +56,18 @@ func *ExternalLexer.Lookahead() rune
 func *ExternalLexer.MarkEnd()
 func *ExternalLexer.Previous() rune
 func *ExternalLexer.SetResultSymbol(sym Symbol)
-func *ExternalSymbolResolver.ByIndex(idx int) (Symbol, bool)
-func *ExternalSymbolResolver.ByName(name string) (Symbol, bool)
-func *ExternalSymbolResolver.Count() int
 func *Highlighter.Highlight(source []byte) []HighlightRange
 func *Highlighter.HighlightIncremental(source []byte, oldTree *Tree) ([]HighlightRange, *Tree)
 func *Highlighter.HighlightIncrementalStrict(source []byte, oldTree *Tree) ([]HighlightRange, *Tree, error)
 func *Highlighter.HighlightIncrementalUTF16(source []uint16, oldTree *Tree) ([]UTF16HighlightRange, *Tree)
-func *Highlighter.HighlightIncrementalUTF16Bytes(source []byte, oldTree *Tree, order UTF16ByteOrder) ([]UTF16HighlightRange, *Tree, error)
 func *Highlighter.HighlightTreeRange(tree *Tree, startByte uint32, endByte uint32) []HighlightRange
 func *Highlighter.HighlightTreeRangeUTF16(tree *Tree, startCodeUnit uint32, endCodeUnit uint32) []UTF16HighlightRange
 func *Highlighter.HighlightTreeUTF16(tree *Tree) []UTF16HighlightRange
 func *Highlighter.HighlightUTF16(source []uint16) []UTF16HighlightRange
-func *Highlighter.HighlightUTF16Bytes(source []byte, order UTF16ByteOrder) ([]UTF16HighlightRange, error)
 func *InjectionParser.Parse(source []byte, parentLang string) (*InjectionResult, error)
 func *InjectionParser.ParseIncremental(source []byte, parentLang string, oldResult *InjectionResult) (*InjectionResult, error)
 func *InjectionParser.ParseIncrementalUTF16(source []uint16, parentLang string, oldResult *UTF16InjectionResult) (*UTF16InjectionResult, error)
-func *InjectionParser.ParseIncrementalUTF16Bytes(source []byte, parentLang string, oldResult *UTF16InjectionResult, order UTF16ByteOrder) (*UTF16InjectionResult, error)
 func *InjectionParser.ParseUTF16(source []uint16, parentLang string) (*UTF16InjectionResult, error)
-func *InjectionParser.ParseUTF16Bytes(source []byte, parentLang string, order UTF16ByteOrder) (*UTF16InjectionResult, error)
 func *InjectionParser.RegisterInjectionQuery(parentLang string, query string) error
 func *InjectionParser.RegisterLanguage(name string, lang *Language)
 func *InjectionParser.SetCancellationFlag(flag *uint32)
@@ -86,9 +78,6 @@ func *Language.CompatibleWithRuntime() bool
 func *Language.FieldByName(name string) (FieldID, bool)
 func *Language.GrammarBlobSHA256() ([32]byte, bool)
 func *Language.IsSupertype(sym Symbol) bool
-func *Language.KeywordLexAsciiTable() [][128]int32
-func *Language.LexAsciiTable() [][128]int32
-func *Language.LexModeStarts() []lexModeStart
 func *Language.LexerStateAcceptsEndBeforeEOF(index int) bool
 func *Language.SetLexerEndStates(indices []uint32) error
 func *Language.Size() int64
@@ -108,15 +97,20 @@ func *LookaheadIterator.Language() *Language
 func *LookaheadIterator.Next() bool
 func *LookaheadIterator.ResetState(state StateID) error
 func *Node.Child(i int) *Node
+func *Node.ChildByFieldID(fid FieldID) *Node
 func *Node.ChildByFieldName(name string, lang *Language) *Node
 func *Node.ChildCount() int
+func *Node.ChildWithDescendant(descendant *Node) *Node
 func *Node.Children() []*Node
+func *Node.DescendantCount() int
 func *Node.DescendantForByteRange(startByte uint32, endByte uint32) *Node
 func *Node.DescendantForPointRange(startPoint Point, endPoint Point) *Node
-func *Node.Edit(edit InputEdit)
 func *Node.EndByte() uint32
 func *Node.EndPoint() Point
 func *Node.FieldNameForChild(i int, lang *Language) string
+func *Node.FieldNameForNamedChild(i int, lang *Language) string
+func *Node.FirstChildForByte(offset uint32) *Node
+func *Node.FirstNamedChildForByte(offset uint32) *Node
 func *Node.GrammarSymbol() Symbol
 func *Node.HasChanges() bool
 func *Node.HasError() bool
@@ -130,11 +124,13 @@ func *Node.NamedChildCount() int
 func *Node.NamedDescendantForByteRange(startByte uint32, endByte uint32) *Node
 func *Node.NamedDescendantForPointRange(startPoint Point, endPoint Point) *Node
 func *Node.NamedNodeAtByte(byteOffset uint32) *Node
+func *Node.NextNamedSibling() *Node
 func *Node.NextParseState() StateID
 func *Node.NextSibling() *Node
 func *Node.NodeAtByte(byteOffset uint32) *Node
 func *Node.Parent() *Node
 func *Node.ParseState() StateID
+func *Node.PrevNamedSibling() *Node
 func *Node.PrevSibling() *Node
 func *Node.Range() Range
 func *Node.SExpr(lang *Language) string
@@ -158,21 +154,10 @@ func *Parser.MemoryBudgetBytes() int64
 func *Parser.Parse(source []byte) (*Tree, error)
 func *Parser.ParseIncremental(source []byte, oldTree *Tree) (*Tree, error)
 func *Parser.ParseIncrementalProfiled(source []byte, oldTree *Tree) (*Tree, IncrementalParseProfile, error)
-func *Parser.ParseIncrementalStrict(source []byte, oldTree *Tree) (*Tree, error)
 func *Parser.ParseIncrementalUTF16(source []uint16, oldTree *Tree) (*Tree, error)
-func *Parser.ParseIncrementalUTF16Bytes(source []byte, oldTree *Tree, order UTF16ByteOrder) (*Tree, error)
-func *Parser.ParseIncrementalUTF16BytesWithTokenSourceFactory(source []byte, oldTree *Tree, order UTF16ByteOrder, factory TokenSourceFactory) (*Tree, error)
-func *Parser.ParseIncrementalUTF16WithTokenSourceFactory(source []uint16, oldTree *Tree, factory TokenSourceFactory) (*Tree, error)
 func *Parser.ParseIncrementalWithTokenSource(source []byte, oldTree *Tree, ts TokenSource) (*Tree, error)
-func *Parser.ParseIncrementalWithTokenSourceFactory(source []byte, oldTree *Tree, factory TokenSourceFactory) (*Tree, error)
-func *Parser.ParseIncrementalWithTokenSourceFactoryStrict(source []byte, oldTree *Tree, factory TokenSourceFactory) (*Tree, error)
-func *Parser.ParseIncrementalWithTokenSourceProfiled(source []byte, oldTree *Tree, ts TokenSource) (*Tree, IncrementalParseProfile, error)
-func *Parser.ParseIncrementalWithTokenSourceStrict(source []byte, oldTree *Tree, ts TokenSource) (*Tree, error)
 func *Parser.ParseStrict(source []byte) (*Tree, error)
 func *Parser.ParseUTF16(source []uint16) (*Tree, error)
-func *Parser.ParseUTF16Bytes(source []byte, order UTF16ByteOrder) (*Tree, error)
-func *Parser.ParseUTF16BytesWithTokenSourceFactory(source []byte, order UTF16ByteOrder, factory TokenSourceFactory) (*Tree, error)
-func *Parser.ParseUTF16WithTokenSourceFactory(source []uint16, factory TokenSourceFactory) (*Tree, error)
 func *Parser.ParseWith(source []byte, opts ...ParseOption) (ParseResult, error)
 func *Parser.ParseWithStrict(source []byte, opts ...ParseOption) (ParseResult, error)
 func *Parser.ParseWithTokenSource(source []byte, ts TokenSource) (*Tree, error)
@@ -182,7 +167,6 @@ func *Parser.ParseWithTokenSourceStrict(source []byte, ts TokenSource) (*Tree, e
 func *Parser.ParseWorkLimits() ParseWorkLimits
 func *Parser.SetCancellationFlag(flag *uint32)
 func *Parser.SetIncludedRanges(ranges []Range)
-func *Parser.SetIncludedUTF16ByteRanges(source []byte, order UTF16ByteOrder, ranges []UTF16Range) error
 func *Parser.SetIncludedUTF16Ranges(source []uint16, ranges []UTF16Range) bool
 func *Parser.SetLogger(logger ParserLogger)
 func *Parser.SetMemoryBudgetBytes(bytes int64)
@@ -193,14 +177,8 @@ func *Parser.TimeoutMicros() uint64
 func *ParserPool.Language() *Language
 func *ParserPool.Parse(source []byte) (*Tree, error)
 func *ParserPool.ParseIncrementalUTF16(source []uint16, oldTree *Tree) (*Tree, error)
-func *ParserPool.ParseIncrementalUTF16Bytes(source []byte, oldTree *Tree, order UTF16ByteOrder) (*Tree, error)
-func *ParserPool.ParseIncrementalUTF16BytesWithTokenSourceFactory(source []byte, oldTree *Tree, order UTF16ByteOrder, factory TokenSourceFactory) (*Tree, error)
-func *ParserPool.ParseIncrementalUTF16WithTokenSourceFactory(source []uint16, oldTree *Tree, factory TokenSourceFactory) (*Tree, error)
 func *ParserPool.ParseStrict(source []byte) (*Tree, error)
 func *ParserPool.ParseUTF16(source []uint16) (*Tree, error)
-func *ParserPool.ParseUTF16Bytes(source []byte, order UTF16ByteOrder) (*Tree, error)
-func *ParserPool.ParseUTF16BytesWithTokenSourceFactory(source []byte, order UTF16ByteOrder, factory TokenSourceFactory) (*Tree, error)
-func *ParserPool.ParseUTF16WithTokenSourceFactory(source []uint16, factory TokenSourceFactory) (*Tree, error)
 func *ParserPool.ParseWith(source []byte, opts ...ParseOption) (ParseResult, error)
 func *ParserPool.ParseWithStrict(source []byte, opts ...ParseOption) (ParseResult, error)
 func *ParserPool.ParseWithTokenSource(source []byte, ts TokenSource) (*Tree, error)
@@ -217,20 +195,21 @@ func *Query.Exec(node *Node, lang *Language, source []byte) *QueryCursor
 func *Query.Execute(tree *Tree) []QueryMatch
 func *Query.ExecuteInto(tree *Tree, dst []QueryMatch) []QueryMatch
 func *Query.ExecuteNode(node *Node, lang *Language, source []byte) []QueryMatch
-func *Query.IsPatternGuaranteedAtStep(patternIndex uint32, stepIndex uint32) bool
+func *Query.IsPatternGuaranteedAtStep(byteOffset uint32) bool
 func *Query.IsPatternNonLocal(patternIndex uint32) bool
 func *Query.IsPatternRooted(patternIndex uint32) bool
 func *Query.PatternCount() int
 func *Query.PredicatesForPattern(patternIndex uint32) ([]QueryPredicate, bool)
 func *Query.PropertyPredicatesForPattern(patternIndex uint32) ([]QueryPropertyPredicate, bool)
 func *Query.StartByteForPattern(patternIndex uint32) (uint32, bool)
-func *Query.StepIsDefinite(patternIndex uint32, stepIndex uint32) bool
 func *Query.StringCount() uint32
 func *Query.StringValueForID(id uint32) (string, bool)
 func *QueryCursor.DidExceedMatchLimit() bool
 func *QueryCursor.NextCapture() (QueryCapture, bool)
 func *QueryCursor.NextMatch() (QueryMatch, bool)
 func *QueryCursor.SetByteRange(startByte uint32, endByte uint32)
+func *QueryCursor.SetContainingByteRange(startByte uint32, endByte uint32) bool
+func *QueryCursor.SetContainingPointRange(startPoint Point, endPoint Point) bool
 func *QueryCursor.SetMatchWorkBudget(limit int)
 func *QueryCursor.SetMaxMatches(limit uint32)
 func *QueryCursor.SetMaxStartDepth(depth uint32)
@@ -247,12 +226,10 @@ func *Tagger.Tag(source []byte) []Tag
 func *Tagger.TagIncremental(source []byte, oldTree *Tree) ([]Tag, *Tree)
 func *Tagger.TagIncrementalStrict(source []byte, oldTree *Tree) ([]Tag, *Tree, error)
 func *Tagger.TagIncrementalUTF16(source []uint16, oldTree *Tree) ([]UTF16Tag, *Tree)
-func *Tagger.TagIncrementalUTF16Bytes(source []byte, oldTree *Tree, order UTF16ByteOrder) ([]UTF16Tag, *Tree, error)
 func *Tagger.TagStrict(source []byte) ([]Tag, error)
 func *Tagger.TagTree(tree *Tree) []Tag
 func *Tagger.TagTreeUTF16(tree *Tree) []UTF16Tag
 func *Tagger.TagUTF16(source []uint16) []UTF16Tag
-func *Tagger.TagUTF16Bytes(source []byte, order UTF16ByteOrder) ([]UTF16Tag, error)
 func *Tree.ChangedRanges() []Range
 func *Tree.Copy() *Tree
 func *Tree.DOT(lang *Language) string
@@ -260,6 +237,7 @@ func *Tree.DescendantForUTF16Range(startCodeUnit uint32, endCodeUnit uint32) *No
 func *Tree.Edit(edit InputEdit)
 func *Tree.EditUTF16(edit UTF16Edit, newSource []uint16) bool
 func *Tree.Edits() []InputEdit
+func *Tree.IncludedRanges() []Range
 func *Tree.InputEditForUTF16(edit UTF16Edit, newSource []uint16) (InputEdit, bool)
 func *Tree.Language() *Language
 func *Tree.NamedDescendantForUTF16Range(startCodeUnit uint32, endCodeUnit uint32) *Node
@@ -284,6 +262,7 @@ func *Tree.UTF16SourceForNode(n *Node) ([]uint16, bool)
 func *Tree.UTF8ByteForUTF16Offset(offset uint32) (uint32, bool)
 func *Tree.WriteDOT(w io.Writer, lang *Language) error
 func *TreeCursor.Copy() *TreeCursor
+func *TreeCursor.CurrentDescendantIndex() int
 func *TreeCursor.CurrentFieldID() FieldID
 func *TreeCursor.CurrentFieldName() string
 func *TreeCursor.CurrentNode() *Node
@@ -293,6 +272,7 @@ func *TreeCursor.CurrentNodeType() string
 func *TreeCursor.Depth() int
 func *TreeCursor.GotoChildByFieldID(fid FieldID) bool
 func *TreeCursor.GotoChildByFieldName(name string) bool
+func *TreeCursor.GotoDescendant(index int) bool
 func *TreeCursor.GotoFirstChild() bool
 func *TreeCursor.GotoFirstChildForByte(targetByte uint32) int64
 func *TreeCursor.GotoFirstChildForPoint(targetPoint Point) int64
@@ -323,13 +303,11 @@ func EncodeLanguageBlob(lang *Language) ([]byte, error)
 func EncodeLanguageBlobWithGenerator(lang *Language, generatorVersion string) ([]byte, error)
 func EncodeLargeStateGotosTrailer(m map[uint64]StateID) ([]byte, error)
 func IncludedRangesForUTF16(source []uint16, ranges []UTF16Range) ([]Range, bool)
-func IncludedRangesForUTF16Bytes(source []byte, order UTF16ByteOrder, ranges []UTF16Range) ([]Range, error)
 func InferGeneratedRepeatAuxMetadata(lang *Language)
 func InputEncoding.String() string
 func LexMode.AfterWhitespaceLexStateIndex() uint32
 func LexMode.LexStateIndex() uint32
 func LoadLanguage(data []byte) (*Language, error)
-func NewExternalSymbolResolver(lang *Language) *ExternalSymbolResolver
 func NewHighlighter(lang *Language, highlightQuery string, opts ...HighlighterOption) (*Highlighter, error)
 func NewInjectionParser() *InjectionParser
 func NewLexer(states []LexState, source []byte) *Lexer
@@ -341,14 +319,12 @@ func NewQuery(source string, lang *Language) (*Query, error)
 func NewQueryWithOptions(source string, lang *Language, opts ...QueryOption) (*Query, error)
 func NewRewriter(source []byte) *Rewriter
 func NewTagger(lang *Language, tagsQuery string, opts ...TaggerOption) (*Tagger, error)
-func NewTree(root *Node, source []byte, lang *Language) *Tree
 func NewTreeCursor(node *Node, tree *Tree) *TreeCursor
 func NewTreeCursorFromTree(tree *Tree) *TreeCursor
 func OutlineReport.Candidates() int
 func OutlineReport.Declined() bool
 func OutlineReport.Omitted() int
 func ParseRuntime.Summary() string
-func PatternIssue.String() string
 func QueryCapture.ByteRange() (start uint32, end uint32)
 func QueryCapture.PointRange() (start Point, end Point)
 func QueryCapture.Range() Range
@@ -359,11 +335,9 @@ func QueryPredicate.PropertyPredicate() (property QueryPropertyPredicate, ok boo
 func ReadAllGzipWithSizeHint(r io.Reader, compressed []byte) ([]byte, error)
 func RegisterHighlighterInjection(parentLanguage string, spec HighlighterInjectionSpec)
 func RepairNoLookaheadLexModes(lang *Language)
-func RunExternalScanner(lang *Language, payload any, lexer *ExternalLexer, validSymbols []bool) bool
 func UTF16ByteOrder.String() string
 func UnwrapLanguageBlobEnvelope(data []byte) (compressed []byte, expectsTrailer bool, err error)
 func UnwrapLanguageBlobVersionHeader(data []byte) (payload []byte, info LanguageBlobInfo, err error)
-func ValidateQueryPatterns(lang *Language, q *Query) []PatternIssue
 func Walk(node *Node, fn func(node *Node, depth int) WalkAction)
 func WithHighlighterTimeoutMicros(timeoutMicros uint64) HighlighterOption
 func WithOldTree(oldTree *Tree) ParseOption
@@ -415,8 +389,6 @@ type BoundTree struct { raw engine.BoundTree }
 type ByteSkippableTokenSource interface { TokenSource SkipToByte(offset uint32) Token }
 type ExternalLexer struct { raw scanner.Lexer }
 type ExternalScanner interface { Create() any Deserialize(payload any, buf []byte) Destroy(payload any) Scan(payload any, lexer *ExternalLexer, validSymbols []bool) bool Serialize(payload any, buf []byte) int }
-type ExternalScannerState struct { Data []byte }
-type ExternalSymbolResolver struct { raw engine.ExternalSymbolResolver }
 type FieldID uint16
 type FieldMapEntry struct { FieldID FieldID ChildIndex uint8 Inherited bool }
 type HighlightRange struct { StartByte uint32 EndByte uint32 Capture string PatternIndex int }
@@ -424,7 +396,7 @@ type Highlighter struct { raw engine.Highlighter }
 type HighlighterInjectionResolver func(languageHint string) (lang *Language, highlightQuery string, tokenSourceFactory func(source []byte) TokenSource, ok bool)
 type HighlighterInjectionSpec struct { Query string ResolveLanguage HighlighterInjectionResolver }
 type HighlighterOption func(*Highlighter)
-type IncrementalParseProfile struct { ReuseCursorNanos int64 ReparseNanos int64 ReusedSubtrees uint64 ReusedBytes uint64 NewNodesAllocated uint64 ReuseUnsupported bool ReuseUnsupportedReason string OldTreeReuseRoute bool MaxStacksSeen int StopReason ParseStopReason TokensConsumed uint64 LastTokenEndByte uint32 ExpectedEOFByte uint32 ArenaBytesAllocated int64 SingleStackTokens uint64 MultiStackTokens uint64 MultiStackIterations int }
+type IncrementalParseProfile struct { ReparseNanos int64 ReusedSubtrees uint64 ReusedBytes uint64 NewNodesAllocated uint64 ReuseUnsupported bool ReuseUnsupportedReason string OldTreeReuseRoute bool MaxStacksSeen int StopReason ParseStopReason TokensConsumed uint64 LastTokenEndByte uint32 ExpectedEOFByte uint32 ArenaBytesAllocated int64 SingleStackTokens uint64 MultiStackTokens uint64 MultiStackIterations int }
 type IncrementalReuseTokenSource interface { TokenSource SupportsIncrementalReuse() bool }
 type Injection struct { Language string Tree *Tree Ranges []Range Node *Node }
 type InjectionParser struct { raw engine.InjectionParser }
@@ -460,9 +432,6 @@ type ParserLogType uint8
 type ParserLogger func(kind ParserLogType, message string)
 type ParserPool struct { raw engine.ParserPool }
 type ParserPoolOption func(*parserPoolConfig)
-type Pattern struct { raw engine.Pattern }
-type PatternIssue struct { Kind PatternIssueKind PatternIndex int ParentType string ChildType string StartByte uint32 EndByte uint32 }
-type PatternIssueKind uint8
 type Point struct { Row uint32 Column uint32 }
 type PointSkippableTokenSource interface { ByteSkippableTokenSource SkipToByteWithPoint(offset uint32, pt Point) Token }
 type ProductionSignature struct { LHS Symbol ProductionID uint16 RHS []Symbol }
@@ -473,7 +442,6 @@ type QueryMatch struct { PatternIndex int Captures []QueryCapture }
 type QueryOption func(*queryCompileOptions)
 type QueryPredicate struct { raw engine.QueryPredicate }
 type QueryPropertyPredicate struct { Property string Capture string Positive bool }
-type QueryStep struct { raw engine.QueryStep }
 type Range struct { StartByte uint32 EndByte uint32 StartPoint Point EndPoint Point }
 type Rewriter struct { raw engine.Rewriter }
 type StateID uint32
@@ -482,7 +450,7 @@ type SymbolMetadata struct { Name string Visible bool Named bool Supertype bool 
 type Tag struct { Kind string Name string Range Range NameRange Range }
 type Tagger struct { raw engine.Tagger }
 type TaggerOption func(*Tagger)
-type Token struct { Text string StartByte uint32 EndByte uint32 StartPoint Point EndPoint Point lexerLookaheadEndByte uint32 missingStackRef uint32 ExternalScannerStartByte uint32 lexerSkippedPrefixStart uint32 Symbol Symbol Missing bool NoLookahead bool ExternalScannerToken bool lexFlags uint8 }
+type Token struct { Text string StartByte uint32 EndByte uint32 StartPoint Point EndPoint Point lexerLookaheadEndByte uint32 missingStackRef uint32 lexerSkippedPrefixStart uint32 Symbol Symbol Missing bool NoLookahead bool ExternalScannerToken bool lexFlags uint8 }
 type TokenSource interface { Next() Token }
 type TokenSourceFactory func(source []byte) (TokenSource, error)
 type TokenSourceRebuilder interface { RebuildTokenSource(source []byte, lang *Language) (TokenSource, error) }

@@ -52,7 +52,7 @@ func FillRecordPage(t *Tree) {
 }
 
 // EditByCopy is an edit that copies the path, also when no other tree shares it.
-func EditByCopy(t *Tree, e Edit) { t.editWith(e, nil) }
+func EditByCopy(t *Tree, e Edit) { t.editByCopy(e) }
 
 // Leaked counts the record slots handed out that are neither on a free list nor
 // reachable from the roots of the given trees (all of one store).

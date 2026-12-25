@@ -363,7 +363,7 @@ Semantics worth knowing (all from `grammars/registry.go`):
   `grammar_set_core` build tag applies a compile-time allow-list the same
   way.
 
-## Runtime execution and `grammar.json` extensions
+## Runtime execution
 
 Custom `LoadLanguage`, `grammargen`, and hand-constructed `*gotreesitter.Language`
 grammars — including grammars with custom unregistered `ExternalScanner`
@@ -371,14 +371,6 @@ implementations — parse universally on `internal/ccore` with no upstream PR
 required. For incremental edits, uncertified custom languages and unregistered
 external scanners fail closed to a fresh parse on `internal/ccore` rather than
 guessing reuse (see [v1-migration.md](v1-migration.md)).
-
-`grammargen.ImportGrammarJSON` and `ExportGrammarJSON` still accept and
-round-trip the optional `"gotreesitter": { "wantsForest": true }` extension key
-on `grammargen.Grammar.WantsForest` for compatibility with existing
-`grammar.json` files. At runtime in `v1.0`, the legacy `Language.WantsForest`
-flag and legacy `glr_forest.go` toggles (`SetGLRForestEnabled`,
-`SetGLRForestRecover`) have been removed because `internal/ccore` handles GLR
-and ambiguity parsing directly.
 
 ## External scanners
 
@@ -402,68 +394,30 @@ Things that genuinely still need an upstream PR:
   passing the graduation gate to add a certificate in
   `testdata/ccore_certificates.json` (which unlocks incremental subtree reuse
   and included-range reuse by blob SHA-256), and adding a registry entry.
-- **Import shape hints**: `applyImportGrammarShapeHints` in
-  `grammargen/import_grammarjson.go` switches on the grammar *name* to apply
-  per-language generation hints (`BinaryRepeatMode`, `ExactPrefixStates`, and
-  similar settings). Every one of those hints is also a public field on
-  `grammargen.Grammar`, so you can set them yourself after `ImportGrammarJSON`
-  returns. A PR is needed only to make a hint automatic when importing your
-  grammar by name.
 
-## Known limits: grammargen state budgets
+## Known limits of table generation
 
-The state budgets and environment variables below apply to the legacy table
-passes (`Grammar.TableBuilder == ""`, the default for `ImportGrammarJSON` and
-the DSL). With `TableBuilder = grammargen.TableBuilderTreeSitter`, tables are
-built by `internal/tablebuild` and those budgets and variables do not apply.
-The uint32 state-ID cap, the uint16 parse-action group index and the missing
-generation timeout apply to both builders.
+`grammargen` gives the tables that the tree-sitter generator (release v0.27.1)
+writes for the same grammar, and refuses what that generator refuses. If your
+grammar compiles with `tree-sitter generate`, expect it to compile here, within
+these limits:
 
-Verified against `grammargen/lr.go` and `grammargen/assemble.go` (legacy table passes):
-
-- **Runtime state IDs are uint32.** `StateID` was widened from uint16
-  for large grammars (the legacy builder produced about 67,000 states
-  for COBOL; the shipped COBOL blob is built by `internal/tablebuild`). The only
-  hard cap on state count is uint32 max (`lr.go`, "Cap at uint32 max").
-- **The precise external-scanner LR(1) builder has a 20,000-state budget**
-  (`preciseStateBudget`, override with
-  `GOT_LR_PRECISE_EXTERNAL_STATE_BUDGET`). Exceeding it — or exceeding
-  65,535 item sets on that path — is *not* an error: generation
-  transparently rebuilds with the DeRemer/Pennello LALR pipeline. You lose
-  LR(1) precision (possible parse differences in scanner-adjacent states),
-  not the build. Grammars with more than 5,000 productions skip the
-  precise builder outright, as do grammars with 24 or more external
-  tokens, unless `Grammar.PreferPreciseExternalLexStates` is set.
-- **LALR LR0 budgets are opt-in and fail hard.** `GOT_LALR_LR0_STATE_BUDGET`
-  / `GOT_LALR_LR0_CORE_BUDGET` (unset means unlimited) abort generation
-  with `build LR tables: LALR LR0 state budget exceeded (...)`. Use them in
-  CI to catch a grammar change that explodes the automaton, rather than
-  discovering it as a multi-minute build.
-- **The nonterminal-extra chain budget fails hard.**
-  `GOT_LR_EXTRA_CHAIN_STATE_BUDGET` (a positive integer) replaces the
-  computed synthetic-state cap for nonterminal-extra chains
-  (`max(24 × mainStateCount, 50000)` when unset). It only changes whether
-  generation stops: exceeding the cap aborts generation with an
-  `ExtraChainSyntheticStateBudgetError`, and a grammar that builds within
-  the cap produces the same tables whatever the cap is. Raising it for
-  diagnosis lets a pathological extra chain keep minting states, so it can
-  trade a fast error for a long, memory-hungry build.
-- **Parse-action group indexes are uint16.** Table cells index into
-  `ParseActions`, so a grammar needs to stay under 65,535 *distinct* action
-  groups. Semantic deduplication in `buildParseTables`
-  (`grammargen/assemble.go`) keeps even Markdown (50k+ productions, 78k+
-  raw groups) under the limit. Generation fails with a `parse action
-  group` uint16 table-limit error if dedup is insufficient.
-- **No built-in generation timeout.** Pathological grammars can take a long
-  time. Wrap generation with
-  `grammargen.GenerateLanguageAndBlobWithContext(ctx, g)` and a deadline.
-
-Scale reality check: pawnkit's real tree-sitter-pawn parser has 6,818
-states, 333 symbols, 128 tokens, and 5 external tokens. Five is below the
-default 24-token cutoff for selecting the precise builder. Checking the build
-budgets requires the generation-time item-set, production, and action-group
-counts, which these published numbers do not include. You need a COBOL-class
-grammar before state budgets become your problem.
+- **Conflicts must be declared.** A conflict that neither precedence nor
+  associativity resolves needs an entry in `conflicts` (`SetConflicts` in Go).
+  The error names every conflict that lacks one.
+- **A sequence has at most 255 children**, because a reduce action of a
+  `Language` stores the count in 8 bits. The error names the rule.
+- **Size limits stop a runaway build.** Some inputs of a few hundred bytes ask
+  the generator for billions of states. The builder counts what it makes and
+  stops with an error that names the quantity, for example more than 524,288
+  parse states before merging. Every grammar that gotreesitter ships builds within
+  the limits; [internal/lexbuild/doc.go](../internal/lexbuild/doc.go) and
+  [internal/tablebuild/doc.go](../internal/tablebuild/doc.go) list them.
+- **There is no built-in time limit.** The slowest grammars that gotreesitter
+  builds itself, F# and COBOL, take about four seconds each. To bound the build
+  of a grammar you did not write, pass a context with a deadline to
+  `grammargen.GenerateLanguageAndBlobWithContext(ctx, g)`; the build ends when
+  the context does.
 
 ## Blob provenance discipline
 

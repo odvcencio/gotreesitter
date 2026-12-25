@@ -34,13 +34,10 @@ type Token struct {
 	// anchor table, which records the stack position before padding for a
 	// synthetic recovery token. Real/EOF tokens normally leave it zero; all
 	// bits set marks a dropped unlexable prefix until token commitment.
-	missingStackRef uint32
-	// ExternalScannerStartByte is the byte offset where that scanner call
-	// began, before scanner-side skip advances moved StartByte forward.
-	ExternalScannerStartByte uint32
-	lexerSkippedPrefixStart  uint32
-	Symbol                   Symbol
-	Missing                  bool
+	missingStackRef         uint32
+	lexerSkippedPrefixStart uint32
+	Symbol                  Symbol
+	Missing                 bool
 	// NoLookahead marks a synthetic EOF used to force EOF-table reductions
 	// without consuming input, matching tree-sitter's lex_state = -1.
 	NoLookahead bool
@@ -55,16 +52,10 @@ type Token struct {
 type tokenLexFlags uint8
 
 const (
-	// tokenFlagMissingDependencyExact marks a synthetic missing token whose
-	// missing-stack anchor is exact.
-	tokenFlagMissingDependencyExact tokenLexFlags = 1 << iota
 	// tokenFlagSkippedPrefix records that the DFA consumed one or more skip
 	// transitions before producing this token.
-	tokenFlagSkippedPrefix
-	// tokenFlagErrorModeLexed proves that the active DFA source produced this
-	// recovery token while parser state zero selected the error lex mode.
-	tokenFlagErrorModeLexed
-	// tokenFlagInternalDFALexed proves that Lexer.scan accepted this token
+	tokenFlagSkippedPrefix tokenLexFlags = 1 << iota
+	// tokenFlagInternalDFALexed proves that Lexer.scanInto accepted this token
 	// from the internal DFA. External, generated, missing, and EOF tokens
 	// omit it.
 	tokenFlagInternalDFALexed
@@ -81,9 +72,6 @@ const (
 	// ERROR_STATE lexing. The token source must retry the external scanner
 	// in that mode before accepting the internal fallback token.
 	tokenFlagErrorModeRetried
-	// tokenFlagExternalErrorFallback marks an external token accepted after
-	// normal DFA lexing failed and the source retried in ERROR_STATE.
-	tokenFlagExternalErrorFallback
 )
 
 // lexFlagIf returns flag when on is true and zero otherwise.
@@ -328,15 +316,6 @@ func (l *Lexer) advanceFailedErrorAttempt() {
 		return
 	}
 	l.skipOneRune()
-}
-
-// scan runs the DFA from the given start state and position. It returns
-// a token and true if an accepting state was reached, or false if not.
-// On a skip (whitespace) match, it returns a zero-Symbol token and true.
-func (l *Lexer) scan(startState uint32, startPos int, startRow, startCol uint32) (Token, bool) {
-	var tok Token
-	ok := l.scanInto(startState, startPos, startRow, startCol, &tok)
-	return tok, ok
 }
 
 // scanInto replaces the complete output token, including when the scan fails.

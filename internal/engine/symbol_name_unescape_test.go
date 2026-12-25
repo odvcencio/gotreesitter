@@ -135,10 +135,6 @@ func TestCoreQueryFindsPunctuationSymbols(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewQuery failed: %v", err)
 	}
-	cq, _, _, ok := q.ensureCorePlan(lang)
-	if !ok || cq == nil {
-		t.Fatalf("ensureCorePlan declined query referencing ?/:?> tokens")
-	}
 	src := []byte("? :?>")
 	qNode := leaf(Symbol(1), false, 0, 1)
 	castNode := leaf(Symbol(2), false, 2, 5)

@@ -97,7 +97,6 @@ type realCorpusRuntimeTotals struct {
 type realCorpusIncrementalProfileTotals struct {
 	editNanos                          int64
 	parseWallNanos                     int64
-	reuseNanos                         int64
 	reparseNanos                       int64
 	reusedSubtrees                     uint64
 	reusedBytes                        uint64
@@ -1413,7 +1412,10 @@ func parseRealCorpusGoIncrementalProfiledWithPhase(tb testing.TB, tc realCorpusB
 		if tc.entry.TokenSourceFactory == nil {
 			tb.Fatalf("token source backend without factory for %q", tc.name)
 		}
-		tree, profile, err = parser.ParseIncrementalWithTokenSourceProfiled(tc.source, oldTree, tc.entry.TokenSourceFactory(tc.source, tc.goLang))
+		var result gotreesitter.ParseResult
+		result, err = parser.ParseWith(tc.source, gotreesitter.WithOldTree(oldTree),
+			gotreesitter.WithTokenSource(tc.entry.TokenSourceFactory(tc.source, tc.goLang)), gotreesitter.WithProfiling())
+		tree, profile = result.Tree, result.Profile
 	case grammars.ParseBackendDFA, grammars.ParseBackendDFAPartial:
 		tree, profile, err = parser.ParseIncrementalProfiled(tc.source, oldTree)
 	default:
@@ -1570,7 +1572,6 @@ func (t *realCorpusIncrementalProfileTotals) addParseWall(d time.Duration) {
 }
 
 func (t *realCorpusIncrementalProfileTotals) add(profile gotreesitter.IncrementalParseProfile) {
-	t.reuseNanos += profile.ReuseCursorNanos
 	t.reparseNanos += profile.ReparseNanos
 	t.reusedSubtrees += profile.ReusedSubtrees
 	t.reusedBytes += profile.ReusedBytes
@@ -1669,9 +1670,8 @@ func (t realCorpusIncrementalProfileTotals) report(b *testing.B, benchN int) {
 	n := float64(benchN)
 	b.ReportMetric(float64(t.editNanos)/n, "edit_ns/op")
 	b.ReportMetric(float64(t.parseWallNanos)/n, "parse_wall_ns/op")
-	b.ReportMetric(float64(t.reuseNanos)/n, "reuse_ns/op")
 	b.ReportMetric(float64(t.reparseNanos)/n, "reparse_ns/op")
-	unattributedNanos := t.parseWallNanos - t.reuseNanos - t.reparseNanos
+	unattributedNanos := t.parseWallNanos - t.reparseNanos
 	if unattributedNanos < 0 {
 		unattributedNanos = 0
 	}

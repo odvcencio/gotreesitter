@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -10,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
-	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	"github.com/odvcencio/gotreesitter/internal/ccore/certified/certifiedtest"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 	extscanner "github.com/odvcencio/gotreesitter/internal/scanner"
@@ -379,7 +379,7 @@ func scanThroughCore(t *testing.T, sc ExternalScanner, valid []bool) (*ccoreExtS
 		t.Fatalf("binding failed: %v", err)
 	}
 	var out ccore.ExtScan
-	ok := a.scan([]byte("x"), 0, 0, 0, nil, valid, make([]byte, 16), &out)
+	ok := a.hook().Scan([]byte("x"), 0, 0, 0, nil, valid, make([]byte, 16), &out)
 	return a, out, ok
 }
 
@@ -446,7 +446,7 @@ func TestBindingFailsForScannersAndPayloadsThatAreNotKnown(t *testing.T) {
 			continue
 		}
 		var out ccore.ExtScan
-		a.scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), &out)
+		a.hook().Scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), &out)
 		a.close()
 	}
 	if _, err := ccoreConfig(NewLanguage(&LanguageFields{ExternalScanner: unregisteredScanner{}})); err != nil {
@@ -467,7 +467,7 @@ func TestRunPathPanicsWithTheNamedReasonWhenTheChainIsNotKnown(t *testing.T) {
 			t.Fatalf("recovered %v, want the named reason", r)
 		}
 	}()
-	a.scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), new(ccore.ExtScan))
+	a.hook().Scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), new(ccore.ExtScan))
 	t.Fatal("scan returned")
 }
 
@@ -720,9 +720,8 @@ func (destroyPanicScanner) Scan(any, *extscanner.Lexer, []bool) bool { panic("sc
 func (destroyPanicScanner) Serialize(any, []byte) int             { return 0 }
 func (destroyPanicScanner) Deserialize(any, []byte)               {}
 
-// TestScanPanicThenDestroyPanicDestroysTheRuntimePayloadOnce: a scan panics, the
-// panic handler releases the payload, Destroy publishes it and panics; the parser's
-// own deferred release must not destroy the payload a second time.
+// TestScanPanicThenDestroyPanicDestroysTheRuntimePayloadOnce: a scan panics, the end of the parse
+// releases the payload, and Destroy panics too. Another release must not destroy the payload again.
 func TestScanPanicThenDestroyPanicDestroysTheRuntimePayloadOnce(t *testing.T) {
 	for _, layers := range []int{0, 2} {
 		destroyed, armed := new(int), new(bool)
@@ -738,15 +737,13 @@ func TestScanPanicThenDestroyPanicDestroysTheRuntimePayloadOnce(t *testing.T) {
 		var got any
 		func() {
 			defer func() { got = recover() }()
-			a.scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), new(ccore.ExtScan))
+			defer a.close() // as the parse does
+			a.hook().Scan([]byte("x"), 0, 0, 0, nil, []bool{true}, make([]byte, 16), new(ccore.ExtScan))
 		}()
 		if got != "destroy failure" {
 			t.Fatalf("%d layers: recovered %v, want the destruction failure", layers, got)
 		}
-		func() { // the parser's deferred release
-			defer func() { _ = recover() }()
-			a.close()
-		}()
+		a.close()
 		if *destroyed != 1 {
 			t.Errorf("%d layers: Destroy was attempted %d times for one payload, want 1", layers, *destroyed)
 		}
@@ -1111,53 +1108,168 @@ func (s noopMatchScanner) Scan(_ any, l *extscanner.Lexer, valid []bool) bool {
 	return false
 }
 
-// TestCcoreExtScannerClearsLexerSourceOnCloseAndPanic verifies that
-// ccoreExtScanner clears its embedded ExternalLexer (dropping any reference to
-// the document backing array and included-range cursor) after every scan,
-// close, and panic path.
-func TestCcoreExtScannerClearsLexerSourceOnCloseAndPanic(t *testing.T) {
-	a, err := newCcoreExtScanner(noopMatchScanner{sym: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	doc := []byte("x")
-	var out ccore.ExtScan
-	if !a.scan(doc, 0, 0, 0, nil, []bool{true}, make([]byte, 16), &out) {
-		t.Fatal("expected noopMatchScanner to match 'x'")
-	}
-	if snap := a.el.Snapshot(); snap.Source != nil || snap.HasRangeCursor || !reflect.ValueOf(a.rangeCursor).IsZero() {
-		t.Fatalf("after scan: el.Source=%v el.HasRangeCursor=%v rangeCursorZero=%v, want all zero",
-			snap.Source != nil, snap.HasRangeCursor, reflect.ValueOf(a.rangeCursor).IsZero())
-	}
+// endingScanner finds one token in a text that starts with x. In another text it does what the first
+// character says: p panics.
+type endingScanner struct{ destroyPanicScanner }
 
-	// Simulate an unreleased source directly in a.el and verify close() clears it
-	// even when !a.live.
-	a.close()
-	a.el.Reset(doc, 0, 0, 0)
-	a.close()
-	if snap := a.el.Snapshot(); snap.Source != nil || snap.HasRangeCursor || !reflect.ValueOf(a.rangeCursor).IsZero() {
-		t.Fatalf("after close(!live): el.Source=%v el.HasRangeCursor=%v, want cleared",
-			snap.Source != nil, snap.HasRangeCursor)
+func (endingScanner) Scan(_ any, l *extscanner.Lexer, _ []bool) bool {
+	if l.Lookahead() == 'p' {
+		panic("scanner failure")
 	}
+	if l.Lookahead() != 'x' {
+		return false
+	}
+	l.Advance(false)
+	l.SetResultSymbol(1)
+	return true
+}
 
-	// Verify panic in Scan + panic in Destroy still clears a.el before unwinding.
-	destroyed, armed := new(int), new(bool)
-	panicHook, err := newCcoreExtScanner(destroyPanicScanner{destroyed: destroyed, armed: armed})
-	if err != nil {
-		t.Fatal(err)
+// TestParserKeepsNothingOfTheTextAfterAParse: a parser goes back into a pool after a parse, so its
+// scanner must not hold the text or a payload any longer, however the parse ended.
+func TestParserKeepsNothingOfTheTextAfterAParse(t *testing.T) {
+	half := []ccore.Range{{EndByte: 1, EndCol: 1}}
+	for _, c := range []struct {
+		name, text   string
+		ranges       []ccore.Range
+		destroyPanic bool
+		panics       string
+	}{
+		{name: "a token", text: "x"},
+		{name: "a token in an included range", text: "xx", ranges: half},
+		{name: "no token", text: "y"},
+		{name: "a panic in Scan", text: "p", panics: "scanner failure"},
+		{name: "a panic in Scan in an included range", text: "pp", ranges: half, panics: "scanner failure"},
+		{name: "a panic in Destroy", text: "x", destroyPanic: true, panics: "destroy failure"},
+		{name: "panics in Scan and Destroy", text: "p", destroyPanic: true, panics: "destroy failure"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			destroyed, armed := new(int), new(bool)
+			cfg, err := ccoreConfig(oneTokenLanguage(endingScanner{destroyPanicScanner{destroyed: destroyed, armed: armed}}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			parser, err := ccore.NewParser(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			*destroyed, *armed = 0, c.destroyPanic
+			var got any
+			func() {
+				defer func() { got = recover() }()
+				var tree *ccore.Tree
+				if c.ranges != nil {
+					tree, _ = parser.ParseIncluded([]byte(c.text), c.ranges)
+				} else {
+					tree, _ = parser.Parse([]byte(c.text))
+				}
+				if tree != nil {
+					tree.Release()
+				}
+			}()
+			if c.panics == "" && got != nil || c.panics != "" && !strings.Contains(fmt.Sprint(got), c.panics) {
+				t.Errorf("recovered %v, want %q", got, c.panics)
+			}
+			if *destroyed != 1 {
+				t.Errorf("Destroy ran %d times, want 1", *destroyed)
+			}
+			a := cfg.Scanner.(ccoreScannerHook).a
+			if snap := a.el.Snapshot(); snap.Source != nil || snap.HasRangeCursor || !reflect.ValueOf(a.rangeCursor).IsZero() {
+				t.Errorf("the lexer still holds the text (%q) or the ranges", snap.Source)
+			}
+			if a.live || a.payload != nil {
+				t.Errorf("the payload is still there: %v", a.payload)
+			}
+		})
 	}
-	*destroyed, *armed = 0, true
-	var recovered any
-	func() {
-		defer func() { recovered = recover() }()
-		panicHook.scan(doc, 0, 0, 0, nil, []bool{true}, make([]byte, 16), &out)
-	}()
-	if recovered != "destroy failure" {
-		t.Fatalf("recovered %v, want %q", recovered, "destroy failure")
+}
+
+// restoreCounter counts how often its state is restored. It declares preserves.
+type restoreCounter struct {
+	noopMatchScanner
+	preserves bool
+	finds     *bool
+	restored  *int
+}
+
+func (s restoreCounter) Deserialize(any, []byte) { *s.restored++ }
+func (s restoreCounter) Scan(p any, l *extscanner.Lexer, valid []bool) bool {
+	return *s.finds && s.noopMatchScanner.Scan(p, l, valid)
+}
+func (s restoreCounter) PreservesStateOnScanFailure() bool { return s.preserves }
+
+// TestScannerStateIsRestoredUnlessAFailedScanPreservedIt: C restores the state before each scan. That
+// changes nothing after a failed scan from the same state if the scanner declares
+// PreservesStateOnScanFailure.
+func TestScannerStateIsRestoredUnlessAFailedScanPreservedIt(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		preserves bool
+		layers    int
+		skips     bool
+	}{
+		{name: "declared", preserves: true, skips: true},
+		{name: "not declared"},
+		// The adapter can turn a token of the scanner into a failed scan.
+		{name: "declared, below an order adapter", preserves: true, layers: 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			finds, restored := new(bool), new(int)
+			var sc ExternalScanner = restoreCounter{noopMatchScanner{sym: 5}, c.preserves, finds, restored}
+			for range c.layers {
+				sc = identityOrderAdapter(sc)
+			}
+			a, err := newCcoreExtScanner(sc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.close()
+			state := []byte("a")
+			for _, step := range []struct {
+				name     string
+				state    string
+				finds    bool
+				close    bool
+				restores bool
+			}{
+				{name: "the first scan", state: "a", restores: true},
+				{name: "after a failed scan from the same state", state: "a"},
+				{name: "from another state at the same address", state: "b", restores: true},
+				{name: "from the state before that", state: "a", restores: true},
+				{name: "from a longer state", state: "ab", restores: true},
+				{name: "from the empty state", state: "", restores: true},
+				{name: "after a failed scan from the empty state", state: ""},
+				{name: "a token after a failed scan", state: "", finds: true},
+				{name: "after a token", state: "", restores: true},
+				{name: "after the end of the parse", state: "", close: true, restores: true},
+			} {
+				if step.close {
+					a.close()
+				}
+				*finds, *restored = step.finds, 0
+				state = append(state[:0], step.state...)
+				if got := a.hook().Scan([]byte("x"), 0, 0, 0, state, []bool{true}, make([]byte, 16), new(ccore.ExtScan)); got != step.finds {
+					t.Fatalf("%s: Scan returned %v", step.name, got)
+				}
+				want := 1
+				if c.skips && !step.restores {
+					want = 0
+				}
+				if *restored != want {
+					t.Errorf("%s: the state was restored %d times, want %d", step.name, *restored, want)
+				}
+			}
+		})
 	}
-	if snap := panicHook.el.Snapshot(); snap.Source != nil || snap.HasRangeCursor || !reflect.ValueOf(panicHook.rangeCursor).IsZero() {
-		t.Fatalf("after panic: el.Source=%v el.HasRangeCursor=%v, want cleared",
-			snap.Source != nil, snap.HasRangeCursor)
+}
+
+// TestScannerHookCannotBeOverwritten: whoever holds the hook of a parser cannot replace what it calls.
+func TestScannerHookCannotBeOverwritten(t *testing.T) {
+	v := reflect.ValueOf(new(ccoreExtScanner).hook())
+	if v.Kind() != reflect.Struct || v.CanSet() || v.NumField() != 1 || v.Field(0).Kind() != reflect.Pointer {
+		t.Fatalf("the hook is a %v, want a struct with one pointer", v.Type())
+	}
+	if v.Field(0).CanSet() || v.Field(0).Elem().CanSet() {
+		t.Fatal("the scanner of the hook can be replaced")
 	}
 }
 
@@ -1227,11 +1339,11 @@ func TestCcoreExtScannerSteadyStateZeroAllocs(t *testing.T) {
 	valid := []bool{true}
 	buf := make([]byte, 16)
 	var out ccore.ExtScan
-	if !a.scan(doc, 0, 0, 0, nil, valid, buf, &out) {
+	if !a.hook().Scan(doc, 0, 0, 0, nil, valid, buf, &out) {
 		t.Fatal("warmup scan failed")
 	}
 	if allocs := testing.AllocsPerRun(200, func() {
-		if !a.scan(doc, 0, 0, 0, nil, valid, buf, &out) {
+		if !a.hook().Scan(doc, 0, 0, 0, nil, valid, buf, &out) {
 			t.Fatal("scan failed")
 		}
 	}); allocs != 0 {
@@ -1241,8 +1353,8 @@ func TestCcoreExtScannerSteadyStateZeroAllocs(t *testing.T) {
 
 // TestExternalScannerConsumerCompatibility verifies that custom external
 // scanners written against gotreesitter.{Symbol,Point,ExternalLexer,ExternalScanner}
-// compile and work identically across direct RunExternalScanner calls, full
-// parses, and non-contiguous included ranges.
+// compile and work identically across full parses and non-contiguous included
+// ranges.
 func TestExternalScannerConsumerCompatibility(t *testing.T) {
 	lang := NewLanguage(&LanguageFields{
 		LanguageName:               "consumer_compat_scanner_test",
@@ -1280,12 +1392,6 @@ func TestExternalScannerConsumerCompatibility(t *testing.T) {
 		},
 		LexStates: []LexState{{Default: -1, EOF: -1}},
 	})
-
-	// Direct RunExternalScanner call.
-	lx := newTestExternalLexer([]byte("x"), 0, 0, 0)
-	if !RunExternalScanner(lang, nil, lx, []bool{true}) {
-		t.Fatal("RunExternalScanner returned false")
-	}
 
 	// Full parse and included-range parse through Parser.
 	p := NewParser(lang)
@@ -1357,14 +1463,10 @@ func (s twoRangeRestoreScanner) Scan(_ any, l *extscanner.Lexer, valid []bool) b
 	return true
 }
 
-// TestCcoreExtScannerIncludedRangeRestoreAndZeroAllocs drives a real
-// ccoreExtScanner with a real two-range ccore.ScannerCursor produced by
-// ccore.Parser.SetIncludedRanges, verifying value-copy restore across the
-// range gap, MarkEnd/Column/AtRangeStart semantics, post-scan source clearing,
-// and 0 allocs/op on steady-state scanIncluded calls.
-func TestCcoreExtScannerIncludedRangeRestoreAndZeroAllocs(t *testing.T) {
-	lang := NewLanguage(&LanguageFields{
-		LanguageName:               "two_range_included_scanner_test",
+// oneTokenLanguage returns a language whose only token comes from sc: a root with one tok, symbol 1.
+func oneTokenLanguage(sc ExternalScanner) *Language {
+	return NewLanguage(&LanguageFields{
+		LanguageName:               "one_token_scanner_test",
 		SymbolCount:        3,
 		TokenCount:         2,
 		StateCount:         4,
@@ -1372,7 +1474,7 @@ func TestCcoreExtScannerIncludedRangeRestoreAndZeroAllocs(t *testing.T) {
 		ExternalTokenCount: 1,
 		ExternalSymbols:    []Symbol{1},
 		ExternalLexStates:  [][]bool{{false}, {true}},
-		ExternalScanner:    twoRangeRestoreScanner{sym: 1},
+		ExternalScanner:    sc,
 		SymbolNames:        []string{"end", "tok", "root"},
 		SymbolMetadata: []SymbolMetadata{
 			{SymbolName: "end"},
@@ -1399,6 +1501,15 @@ func TestCcoreExtScannerIncludedRangeRestoreAndZeroAllocs(t *testing.T) {
 		},
 		LexStates: []LexState{{Default: -1, EOF: -1}},
 	})
+}
+
+// TestCcoreExtScannerIncludedRangeRestoreAndZeroAllocs drives a real
+// ccoreExtScanner with a real two-range ccore.ScannerCursor produced by
+// ccore.Parser.SetIncludedRanges, verifying value-copy restore across the
+// range gap, MarkEnd/Column/AtRangeStart semantics, post-scan source clearing,
+// and 0 allocs/op on steady-state scanIncluded calls.
+func TestCcoreExtScannerIncludedRangeRestoreAndZeroAllocs(t *testing.T) {
+	lang := oneTokenLanguage(twoRangeRestoreScanner{sym: 1})
 
 	// Capture a real two-range ccore.ScannerCursor directly from ccore.Parser.
 	src := []byte("abSKIPcd")
@@ -1406,19 +1517,8 @@ func TestCcoreExtScannerIncludedRangeRestoreAndZeroAllocs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ccoreConfig: %v", err)
 	}
-	var captured ccore.ScannerCursor
-	var gotCursor bool
-	cfg.Scanner = bind.NewRangedFuncScanner(
-		func([]byte, int, uint32, uint32, []byte, []bool, []byte, *ccore.ExtScan) bool { return false },
-		func(_ []byte, cursor ccore.ScannerCursor, _ []byte, _ []bool, _ []byte, _ *ccore.ExtScan) bool {
-			if !gotCursor {
-				captured = cursor
-				gotCursor = true
-			}
-			return false
-		},
-		func() {},
-	)
+	var probe cursorProbe
+	cfg.Scanner = &probe
 	cp, err := ccore.NewParser(cfg)
 	if err != nil {
 		t.Fatalf("ccore.NewParser: %v", err)
@@ -1429,7 +1529,7 @@ func TestCcoreExtScannerIncludedRangeRestoreAndZeroAllocs(t *testing.T) {
 	}); tree != nil {
 		tree.Release()
 	}
-	if !gotCursor {
+	if !probe.called {
 		t.Fatal("ccore.Parser did not invoke ScanIncluded to supply a two-range ScannerCursor")
 	}
 
@@ -1443,7 +1543,7 @@ func TestCcoreExtScannerIncludedRangeRestoreAndZeroAllocs(t *testing.T) {
 	valid := []bool{true}
 	buf := make([]byte, 16)
 	var out ccore.ExtScan
-	if !a.scanIncluded(src, captured, nil, valid, buf, &out) {
+	if !a.hook().ScanIncluded(src, probe.cursor, nil, valid, buf, &out) {
 		t.Fatal("scanIncluded returned false, want true")
 	}
 	if out.Token.Symbol != 1 || out.Token.StartByte != 0 || out.Token.EndByte != 2 ||
@@ -1456,13 +1556,9 @@ func TestCcoreExtScannerIncludedRangeRestoreAndZeroAllocs(t *testing.T) {
 	if out.LookaheadEnd != 8 {
 		t.Fatalf("scanIncluded LookaheadEnd = %d, want 8", out.LookaheadEnd)
 	}
-	if snap := a.el.Snapshot(); snap.Source != nil || snap.HasRangeCursor || !reflect.ValueOf(a.rangeCursor).IsZero() {
-		t.Fatalf("after scanIncluded: el.Source=%v el.HasRangeCursor=%v rangeCursorZero=%v, want all zero",
-			snap.Source != nil, snap.HasRangeCursor, reflect.ValueOf(a.rangeCursor).IsZero())
-	}
 
 	if allocs := testing.AllocsPerRun(200, func() {
-		if !a.scanIncluded(src, captured, nil, valid, buf, &out) {
+		if !a.hook().ScanIncluded(src, probe.cursor, nil, valid, buf, &out) {
 			t.Fatal("steady-state scanIncluded returned false")
 		}
 	}); allocs != 0 {

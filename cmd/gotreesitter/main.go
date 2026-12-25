@@ -31,6 +31,7 @@ commands:
   serve      run a persistent NDJSON stdio worker for SDKs and tools
   test       run an upstream tree-sitter corpus (--root, --langs)
   languages  list supported languages
+  version    print the release, the commit and the Go version
 
 file is a path, or "-" for standard input (then pass -l or -blob). Flags go before file.
 Positions are 1-based line:column. Add -json for machine-readable output.
@@ -55,12 +56,14 @@ func (c *cli) run(args []string) int {
 	cmds := map[string]func([]string) int{
 		"parse": c.parse, "query": c.query, "highlight": c.highlight,
 		"tags": c.tags, "outline": c.outline, "grep": c.grep, "serve": c.serve,
-		"test": c.test, "languages": c.languages,
+		"test": c.test, "languages": c.languages, "version": c.printVersion,
 	}
 	switch args[0] {
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(c.stdout, usage)
 		return 0
+	case "-version", "--version":
+		return c.printVersion(args[1:])
 	}
 	fn, ok := cmds[args[0]]
 	if !ok {

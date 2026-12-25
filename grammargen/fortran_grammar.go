@@ -9569,9 +9569,5 @@ func FortranGrammar() *Grammar {
 
 	g.SetSupertypes("_specification_parts", "_expression", "_statements", "_argument_item", "_procedure_binding")
 
-	g.BinaryRepeatMode = true
-
-	g.PreserveKeywordIdentifierConflicts = true
-
 	return g
 }

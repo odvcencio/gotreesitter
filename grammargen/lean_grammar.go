@@ -352,7 +352,6 @@ func LeanGrammar() *Grammar {
 		Sym("module_doc_comment"),
 	)
 	g.SetWord("identifier")
-	g.EnableLRSplitting = true
 
 	g.Test("definition and theorem", `def double (n : Nat) : Nat := n + n
 theorem double_zero : double 0 = 0 := by rfl

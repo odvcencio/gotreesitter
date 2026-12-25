@@ -9,34 +9,6 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-func TestPythonKeywordIdentificationIncludesSoftKeywords(t *testing.T) {
-	gram := loadPythonGrammarJSONForTest(t)
-
-	ng, err := Normalize(gram)
-	if err != nil {
-		t.Fatalf("normalize Python grammar: %v", err)
-	}
-
-	want := map[string]bool{
-		"match":  false,
-		"case":   false,
-		"except": false,
-	}
-	for _, symID := range ng.KeywordSymbols {
-		if symID >= 0 && symID < len(ng.Symbols) {
-			if _, ok := want[ng.Symbols[symID].Name]; ok {
-				want[ng.Symbols[symID].Name] = true
-			}
-		}
-	}
-
-	for name, found := range want {
-		if !found {
-			t.Fatalf("keyword %q missing from normalized keyword set", name)
-		}
-	}
-}
-
 func TestPythonGeneratedSoftKeywordCallParsesAsCall(t *testing.T) {
 	gram := loadPythonGrammarJSONForTest(t)
 	lang, err := GenerateLanguage(gram)
@@ -62,71 +34,10 @@ func TestPythonGeneratedSoftKeywordCallParsesAsCall(t *testing.T) {
 	}
 }
 
-func TestPythonReservedWordsSurviveNormalization(t *testing.T) {
-	// Python's grammar.json contains a top-level reserved.global block but
-	// never uses RESERVED wrappers. As of the Go-parity fix, ImportGrammarJSON
-	// now drops reserved word sets in that case because the runtime
-	// buildReservedWordTables path mismatches tree-sitter's semantic and
-	// actively harms parsing when every reserved word is a hard keyword that
-	// the grammar already lexes directly. To keep this test exercising the
-	// normalization path, re-attach a synthetic reserved word set that mirrors
-	// what grammar.json advertises.
-	gram := loadPythonGrammarJSONForTest(t)
-	if len(gram.ReservedWordSets) == 0 {
-		gram.ReservedWordSets = []ReservedWordSet{{
-			Name: "global",
-			Rules: []*Rule{
-				Str("if"),
-				Str("except"),
-				Str("await"),
-			},
-		}}
-	}
-
-	ng, err := Normalize(gram)
-	if err != nil {
-		t.Fatalf("normalize Python grammar: %v", err)
-	}
-	if len(ng.ReservedWordSets) == 0 {
-		t.Fatal("normalized grammar dropped reserved word sets")
-	}
-	if len(ng.ReservedWordSets[0]) == 0 {
-		t.Fatal("normalized global reserved word set is empty")
-	}
-
-	want := map[string]bool{
-		"if":     false,
-		"except": false,
-		"await":  false,
-	}
-	for _, symID := range ng.ReservedWordSets[0] {
-		if symID >= 0 && symID < len(ng.Symbols) {
-			if _, ok := want[ng.Symbols[symID].Name]; ok {
-				want[ng.Symbols[symID].Name] = true
-			}
-		}
-	}
-	for name, found := range want {
-		if !found {
-			t.Fatalf("reserved word %q missing from normalized global set", name)
-		}
-	}
-}
-
 func TestPythonGenerateLanguageEmitsReservedWords(t *testing.T) {
-	// See TestPythonReservedWordsSurviveNormalization: re-attach a synthetic
-	// reserved set so generator coverage is retained after ImportGrammarJSON
-	// auto-drops the sets in the absence of RESERVED wrappers.
 	gram := loadPythonGrammarJSONForTest(t)
 	if len(gram.ReservedWordSets) == 0 {
-		gram.ReservedWordSets = []ReservedWordSet{{
-			Name: "global",
-			Rules: []*Rule{
-				Str("if"),
-				Str("except"),
-				Str("await"),
-			},
-		}}
+		t.Fatal("the imported Python grammar has no reserved words")
 	}
 
 	lang, err := GenerateLanguage(gram)
@@ -153,20 +64,11 @@ func TestPythonGenerateLanguageEmitsReservedWords(t *testing.T) {
 
 func TestPythonGeneratedBooleanKeywordsAreLeafTokens(t *testing.T) {
 	gram := loadPythonGrammarJSONForTest(t)
-	ng, err := Normalize(gram)
-	if err != nil {
-		t.Fatalf("normalize Python grammar: %v", err)
-	}
-	for _, name := range []string{"true", "false", "none"} {
-		if got := symbolKind(t, ng, name); got != SymbolNamedToken {
-			t.Fatalf("%s kind = %v, want SymbolNamedToken", name, got)
-		}
-	}
-
 	lang, err := GenerateLanguage(gram)
 	if err != nil {
 		t.Fatalf("GenerateLanguage: %v", err)
 	}
+	adaptExternalScanner(grammars.PythonLanguage(), lang)
 	tree, err := gotreesitter.NewParser(lang).Parse([]byte("True\nFalse\nNone\n"))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)

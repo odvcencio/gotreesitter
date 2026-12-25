@@ -28,7 +28,7 @@ func splitCase(t *testing.T, n int, groups [][]uint32, start uint32, split func(
 		}
 	}
 	var work int64
-	changed := splitStateIDGroups(states, &groups, groupOf, start, func(l, r *int, groupOf []uint32) bool {
+	changed := splitStateIDGroups(&lexbuild.LexicalGrammar{}, states, &groups, groupOf, start, func(l, r *int, groupOf []uint32) bool {
 		return split(*l, *r, groupOf)
 	}, &work)
 	return groups, groupOf, changed

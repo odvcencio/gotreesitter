@@ -169,6 +169,10 @@ func (astroExternalScanner) Deserialize(payload any, buf []byte) {
 	s.exactTags = astroDeserializeExact(s.exactTags, buf)
 }
 
+// PreservesStateOnScanFailure holds because the tag stack changes only right before Scan
+// returns true.
+func (astroExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (s astroExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*astroState)
 

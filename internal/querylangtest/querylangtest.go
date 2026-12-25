@@ -4,8 +4,9 @@
 // It must not be imported by non-test code: production builds its view in
 // ccoreQueryLanguageFor (internal/engine/ccore_bind.go), and this package
 // exists only so parity tests can build the same view. The builder below
-// must stay equal to ccoreQueryLanguageFor in every field; when that
-// function changes, change ForLanguage to match.
+// must stay equal to ccoreQueryLanguageFor in every field, except that it gets
+// the parse tables at once and not from LoadTables; when that function changes,
+// change ForLanguage to match.
 package querylangtest
 
 import (

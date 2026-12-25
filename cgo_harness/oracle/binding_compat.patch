@@ -330,6 +330,25 @@
  // Check if, on its last execution, this cursor exceeded its maximum number
  // of in-progress matches.
  func (qc *QueryCursor) DidExceedMatchLimit() bool {
+@@ -858,6 +845,18 @@
+ 	return qc
+ }
+ 
++// Restrict the query cursor to matches that lie in a range of bytes with all their nodes. It
++// returns false, and changes nothing, if the range ends before it starts.
++func (qc *QueryCursor) SetContainingByteRange(startByte uint, endByte uint) bool {
++	return bool(C.ts_query_cursor_set_containing_byte_range(qc._inner, C.uint32_t(startByte), C.uint32_t(endByte)))
++}
++
++// Restrict the query cursor to matches that lie in a range of points with all their nodes. It
++// returns false, and changes nothing, if the range ends before it starts.
++func (qc *QueryCursor) SetContainingPointRange(startPoint Point, endPoint Point) bool {
++	return bool(C.ts_query_cursor_set_containing_point_range(qc._inner, startPoint.toTSPoint(), endPoint.toTSPoint()))
++}
++
+ // Set the maximum start depth for a query cursor.
+ //
+ // This prevents cursors from exploring children nodes at a certain depth.
 --- a/ranges.go
 +++ b/ranges.go
 @@ -1,3 +1,5 @@

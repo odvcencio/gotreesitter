@@ -62,6 +62,9 @@ Use the candidate and the previous release tag to prepare the documentation.
    completion. The release workflow accepts only a manual run whose name
    starts with `ci [tier: heavy]`; a light-tier run or the nightly run does not
    count. Keep correctness, parity, race, and performance evidence distinct.
+   To try the packages before the release exists, run
+   `gh workflow run package-artifacts.yml --ref main -f tag=vX.Y.Z -f ref=<commit>`.
+   With `ref`, the workflow attaches nothing to a release.
 4. Complete the selected performance validation. Record its environment and
    randomized evidence with the release receipt.
 5. Dispatch the manual `release.yml` workflow from `main`. Supply the version,

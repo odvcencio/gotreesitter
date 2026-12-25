@@ -923,6 +923,65 @@ func TestLexerKeepsTheCharacterAtItsPosition(t *testing.T) {
 	}
 }
 
+// TestAdvanceUntilIsAdvanceForEachCharacter compares the whole state of two lexers: one consumes a run
+// with AdvanceUntil, the other one character after the other.
+func TestAdvanceUntilIsAdvanceForEachCharacter(t *testing.T) {
+	pieces := []string{"a", "b", " ", "\n", "\n\n", "\r\n", "é", "€", "😀", "ļ", "\x00", "<", "-", "\xff", "\xe2\x82", "\xef\xbb\xbf"}
+	notASCII := make([]byte, 0, 128)
+	for b := utf8.RuneSelf; b < 256; b++ {
+		notASCII = append(notASCII, byte(b))
+	}
+	stops := []*ByteSet{NewByteSet(""), NewByteSet("<\x00"), NewByteSet("-"), NewByteSet("\n"), NewByteSet("<\x00" + string(notASCII))}
+	rng := rand.New(rand.NewPCG(3, 4))
+	runs, columns, marks := 0, 0, 0
+	for range 20000 {
+		var src []byte
+		for range rng.IntN(12) {
+			src = append(src, pieces[rng.IntN(len(pieces))]...)
+		}
+		l := NewLexer(src, 0, 0, 0)
+		for range rng.IntN(4) { // begin inside the text, with and without a known column
+			switch rng.IntN(4) {
+			case 0:
+				l.Column()
+			case 1:
+				l.MarkEnd()
+			default:
+				l.Advance(rng.IntN(2) == 0)
+			}
+		}
+		stop := stops[rng.IntN(len(stops))]
+		want := *l
+		for want.hasLook && !stop[src[want.pos]] {
+			want.Advance(false)
+		}
+		before := *l
+		if got := l.AdvanceUntil(stop); got != (want.pos != before.pos) || !reflect.DeepEqual(*l, want) {
+			t.Fatalf("source %q from byte %d: AdvanceUntil reports %t and leaves\n%+v, want\n%+v", src, before.pos, got, *l, want)
+		}
+		if want.pos > before.pos {
+			runs++
+			if before.columnDataValid {
+				columns++
+			}
+			if before.endMarked {
+				marks++
+			}
+		}
+
+		if len(src) > 0 {
+			ranged := &Lexer{}
+			ranged.ResetIncluded(src, 0, 0, 0, newFakeRangeCursor(src, []testRange{{0, uint32(len(src)), Point{}, Point{Column: uint32(len(src))}}}))
+			if pos := ranged.pos; ranged.AdvanceUntil(stop) || ranged.pos != pos {
+				t.Fatalf("source %q: AdvanceUntil consumed something in included ranges", src)
+			}
+		}
+	}
+	if runs < 5000 || columns < 500 || marks < 500 {
+		t.Errorf("%d runs, %d with a known column, %d after a mark: too few to say anything", runs, columns, marks)
+	}
+}
+
 // BenchmarkLexerPerCharacter times what scanners do for every character of blanks, comments and
 // strings. "skip" and "mark" also copy the position. If the copy waits for the stores of Advance, they
 // take about twice as long as "advance".

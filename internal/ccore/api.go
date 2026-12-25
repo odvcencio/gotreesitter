@@ -106,7 +106,7 @@ func (p *Parser) ParseWith(src []byte, old *Tree) (rt *Tree, rstop string) {
 }
 
 // ParseWithScan is ParseWith with a scan provider (scanprovider.go) bound for
-// the whole call: the fresh parse, the shortcut probes and the error-mode
+// the whole call: the fresh parse, a local reparse and the error-mode
 // retries. The provider answers the main lex scan in place of the automaton walk
 // and must read the bytes of src. A nil provider is ParseWith. The binding is
 // cleared when the call returns.
@@ -118,10 +118,8 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	p.scannedBuiltinEnd = false
 	p.acceptedNonEOF = false
 	defer func() { p.scanProv = nil }()
-	p.shortcutTaken, p.shortcutWhy = false, ""
 	p.local.done, p.local.why = false, ""
 	p.notes.on, p.notes.was = false, nil
-	p.shortcutMemo = shortcutMemo{}
 	var c *storeCore
 	for {
 		// A released tree is rejected first, whatever the state of its store, and
@@ -212,7 +210,6 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	c.fire("parse-start")
 	var oldRoot Handle
 	var oldIncluded []Range
-	var oldShortcutBytes int64
 	if old != nil {
 		// The released flag, the root and the page-table headers are captured
 		// together: an Edit of old on another goroutine may add a page and publish
@@ -225,22 +222,10 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 		if ranges := old.c.includedRanges; ranges != nil {
 			oldIncluded = *ranges
 		}
-		if old.c.shortcut != nil {
-			// The retained memo is charged whenever the old tree is held for
-			// this request, even when explicit ranges make it ineligible to
-			// borrow below (A1-V4).
-			oldShortcutBytes = old.c.shortcut.retainedBytes()
-			if p.includedRanges == nil && !p.local.allowed && (p.shortcutOn || p.lengthShortcutOn) {
-				p.shortcutMemo = *old.c.shortcut
-			}
-		}
 		p.Store.syncLocked()
 		c.mu.Unlock()
 		if released { // released after the first test: the drain above may have freed its root
 			return nil, "old tree released"
-		}
-		if oldShortcutBytes != 0 && p.led.Active() && !p.led.Reserve(oldShortcutBytes) {
-			return nil, stopProgress
 		}
 		if n := p.notes.was.bytes(); n != 0 && p.led.Active() && !p.led.Reserve(n) {
 			return nil, stopProgress
@@ -278,7 +263,6 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	reuseRoot := oldRoot
 	if oldRoot != 0 && p.reuseSuppressed(src, oldRoot, oldIncluded, prov) {
 		reuseRoot = 0
-		p.shortcutMemo = shortcutMemo{}
 		p.notes.was = nil
 	}
 	// The notes of a tree need those of every node that it takes from an old tree.
@@ -291,7 +275,7 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	p.ops = 0
 	p.multiOps = 0
 	p.zeroNodes, p.balanceChecks, p.balanceRefusals, p.multi = 0, 0, 0, nil
-	nextMemo, stop, done := p.parseAndPublish(src, reuseRoot)
+	stop, done := p.parseAndPublish(src, reuseRoot)
 	if !done {
 		return nil, stop
 	}
@@ -301,7 +285,6 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 		c.mu.Unlock()
 	}
 	t := &Tree{c: c.newCell(p.finished), rd: p.Store}
-	t.c.shortcut = nextMemo
 	t.c.notes, t.c.noted = p.notes.made, noEdit
 	t.c.local = p.local.done || reuseRoot != 0 && old.c.local
 	t.c.includedRanges = included
@@ -436,18 +419,19 @@ func rangeTouchingBoundariesChanged(oldR, newR []Range, src []byte) (changed, in
 
 // pageHint is the number of record pages and child pages to reserve in the
 // tables of a new store: what the last fresh parse of this parser took, or a
-// guess from the source length (a page per 4 KiB of source; a count that is too
-// high costs 8 bytes a slot, one that is too low costs the doubling it saves).
+// guess from the source length (a record for every 4 bytes and a child slot for every
+// byte; a count that is too high costs 8 bytes a slot, one that is too low costs the
+// doubling it saves).
 // Both are capped. While a limit is active the earlier parse's count is not used.
 func (p *Parser) pageHint(srcLen int) (recPages, kidPages int) {
-	const capPages = 1 << 14
+	const capPages = 1 << 16
 	if !p.led.Active() { // a request with a limit sizes its tables from its own source only: a hint from a large earlier parse must not make a small request hold tables its budget did not allow for
 		recPages, kidPages = p.hintRec, p.hintKid
 	}
-	if g := srcLen >> 12; recPages < g {
+	if g := srcLen >> (recShift + 2); recPages < g {
 		recPages = g
 	}
-	if g := srcLen >> 12; kidPages < g {
+	if g := srcLen >> kidShift; kidPages < g {
 		kidPages = g
 	}
 	return min(recPages, capPages), min(kidPages, capPages)
@@ -487,15 +471,15 @@ func (p *Parser) drainAtStart() (stop string) {
 // walk. It reports done = false with a stop text when the parse stopped or hit a
 // store limit (a limitError panic becomes the stop text; any other panic goes
 // on).
-func (p *Parser) parseAndPublish(src []byte, oldRoot Handle) (nextMemo *shortcutMemo, stop string, done bool) {
+func (p *Parser) parseAndPublish(src []byte, oldRoot Handle) (stop string, done bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			if le, ok := r.(*limitError); ok {
-				nextMemo, stop, done = nil, le.Error(), false
+				stop, done = le.Error(), false
 				return
 			}
 			if _, ok := r.(ledgerStop); ok { // a reservation of a page, memo, or parse buffer was refused
-				nextMemo, stop, done = nil, stopProgress, false
+				stop, done = stopProgress, false
 				return
 			}
 			panic(r)
@@ -506,31 +490,24 @@ func (p *Parser) parseAndPublish(src []byte, oldRoot Handle) (nextMemo *shortcut
 	}
 	stop = p.parseWith(src, oldRoot)
 	if stop != "" || p.finished == 0 {
-		return nil, stop, false
+		return stop, false
 	}
 	// The accept splice (C/parser.c:1080) creates the final root record after
 	// the last per-step check, so a completed parse is checked against the
 	// configured work limits here, before publication (A1-06). This uses the
 	// predicate only, without counting an extra operation.
 	if p.hasWorkLimits && !p.checkWorkLimits() {
-		return nil, p.stop, false
+		return p.stop, false
 	}
 	p.notes.made = p.takeNotes()
-	if !p.local.allowed && (p.shortcutOn || p.lengthShortcutOn) && p.includedRanges == nil {
-		var ok bool
-		nextMemo, ok = p.buildNextShortcutMemo(src)
-		if !ok {
-			return nil, stopProgress, false
-		}
-	}
 	if p.fresh {
 		p.addOwners(p.multi) // a fresh tree owns no older record, and there is nothing to sweep
 	} else if !p.publishRoot() {
-		return nil, p.stop, false
+		return p.stop, false
 	} else if p.core.poisoned.Load() {
-		return nil, p.core.failureText(), false
+		return p.core.failureText(), false
 	}
-	return nextMemo, "", true
+	return "", true
 }
 
 // endParse is the exit of every parse, with a tree or without one. A parse
@@ -565,7 +542,6 @@ func (p *Parser) endParse(published bool) {
 // (a tree keeps its own view; the parser must not keep the pages of an ended
 // store alive).
 func (p *Parser) clearHandles() {
-	p.shortcutMemo = shortcutMemo{}
 	p.notes.was, p.notes.made = nil, nil
 	p.includedDifferences = nil
 	p.includedDifferenceIndex = 0

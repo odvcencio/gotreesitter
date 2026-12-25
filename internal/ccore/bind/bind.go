@@ -34,9 +34,9 @@ type Adapter struct {
 	CheckTables func(lang any) (checked, differ int, err error)
 	// ViewsOn switches lazy public nodes and returns the previous setting.
 	ViewsOn func(bool) bool
-	// ShortcutOff sends every reparse through the whole text, as in C, and returns the
+	// WholeText sends every reparse through the whole text, as in C, and returns the
 	// previous setting. Test programs use it to compare counters with C.
-	ShortcutOff func(bool) bool
+	WholeText func(bool) bool
 	// Local reports whether a local reparse had a part in a public tree (ccore.Tree.Local).
 	Local func(tree any) bool
 	// ViewCounters reports trees and conversions since startup, and nodes made since the
@@ -105,14 +105,14 @@ func ViewsOn(on bool) bool {
 	return a.ViewsOn(on)
 }
 
-// ShortcutOff sends every reparse through the whole text, as in C, if off is true. It returns
-// the previous setting.
-func ShortcutOff(off bool) bool {
+// WholeText sends every reparse through the whole text, as in C, if on is true. Otherwise a
+// reparse can be local. It returns the previous setting.
+func WholeText(on bool) bool {
 	a, err := registered()
-	if err != nil || a.ShortcutOff == nil {
+	if err != nil || a.WholeText == nil {
 		return false
 	}
-	return a.ShortcutOff(off)
+	return a.WholeText(on)
 }
 
 // Local reports whether a local reparse had a part in a public tree. Its hidden nodes need
@@ -249,49 +249,4 @@ func CheckTables(lang any) (checked, differ int, err error) {
 		return 0, 0, err
 	}
 	return a.CheckTables(lang)
-}
-
-// NewFuncScanner constructs a scanner whose callbacks cannot be replaced by its
-// holders. Both callbacks must be non-nil.
-func NewFuncScanner(scan func(src []byte, pos int, row, col uint32, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool, close func()) ccore.ExtScanner {
-	if scan == nil || close == nil {
-		panic("bind: nil scanner callback")
-	}
-	return funcScanner{state: &funcScannerState{scan: scan, close: close}}
-}
-
-type funcScanner struct {
-	state *funcScannerState
-}
-
-type funcScannerState struct {
-	scan         func(src []byte, pos int, row, col uint32, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool
-	scanIncluded func(src []byte, cursor ccore.ScannerCursor, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool
-	close        func()
-}
-
-func (f funcScanner) Scan(src []byte, pos int, row, col uint32, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool {
-	return f.state.scan(src, pos, row, col, prev, valid, buf, out)
-}
-func (f funcScanner) Close() { f.state.close() }
-
-// NewRangedFuncScanner constructs a scanner with an included-range hook.
-func NewRangedFuncScanner(
-	scan func(src []byte, pos int, row, col uint32, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool,
-	scanIncluded func(src []byte, cursor ccore.ScannerCursor, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool,
-	close func(),
-) ccore.RangedExtScanner {
-	if scan == nil || scanIncluded == nil || close == nil {
-		panic("bind: nil scanner callback")
-	}
-	// Keep function fields behind the state pointer so each hook has a
-	// comparable identity, including when it is held as an ExtScanner.
-	state := &funcScannerState{scan: scan, scanIncluded: scanIncluded, close: close}
-	return rangedFuncScanner{funcScanner{state: state}}
-}
-
-type rangedFuncScanner struct{ funcScanner }
-
-func (f rangedFuncScanner) ScanIncluded(src []byte, cursor ccore.ScannerCursor, prev []byte, valid []bool, buf []byte, out *ccore.ExtScan) bool {
-	return f.state.scanIncluded(src, cursor, prev, valid, buf, out)
 }

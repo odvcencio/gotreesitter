@@ -82,9 +82,6 @@ func TestGrammargenOwnedBlobSkipMessageUsesSafeEmitCommand(t *testing.T) {
 			if !strings.Contains(message, want) {
 				t.Fatalf("skip message = %q, want command %q", message, want)
 			}
-			if strings.Contains(message, "-lr-split") {
-				t.Fatalf("skip message contains unsafe %s -lr-split guidance: %q", name, message)
-			}
 		})
 	}
 }
