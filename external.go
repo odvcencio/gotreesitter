@@ -136,15 +136,22 @@ func (l *ExternalLexer) SetResultSymbol(sym Symbol) {
 	l.raw.SetResultSymbol(scanner.Symbol(sym))
 }
 
-// ExternalScanner is the engine-internal external scanner interface.
-// Its Scan method accepts *scanner.Lexer directly; root's host bridge adapts
-// public gotreesitter.ExternalScanner values with zero allocations via an
-// offset-0 pointer conversion on ExternalLexer.
+// ExternalScanner reads the external tokens of a grammar, as the scanner.c of a C grammar does.
+// docs/external-scanners.md shows how to write one.
 type ExternalScanner interface {
+	// Create returns the state of a scanner at the start of a text. The other methods get it as
+	// payload.
 	Create() any
+	// Deserialize sets the state to what Serialize wrote. An empty buf is the state at the start of
+	// a text.
 	Deserialize(payload any, buf []byte)
+	// Destroy ends the use of a state.
 	Destroy(payload any)
+	// Scan looks for an external token at the position of lexer. validSymbols[i] tells whether the
+	// parser can use token i there. When Scan finds one, it gives Language.ExternalSymbols[i] to
+	// lexer.SetResultSymbol and returns true.
 	Scan(payload any, lexer *ExternalLexer, validSymbols []bool) bool
+	// Serialize writes the state into buf, which has 1024 bytes, and returns how many bytes it used.
 	Serialize(payload any, buf []byte) int
 }
 

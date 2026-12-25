@@ -156,9 +156,8 @@ Key recovery invariants matched by `internal/ccore`:
 
 ## Graduation known differences
 
-Fresh-tree graduation parity has **0** known differences across all 206 bundled
-grammars. [`cgo_harness/testdata/graduation_known_differences.txt`](../cgo_harness/testdata/graduation_known_differences.txt)
-records 148 owner-approved `c_incremental_vs_fresh` witnesses across 5 grammars
-(`dart`: 1, `powershell`: 66, `prolog`: 72, `tablegen`: 2, `twig`: 7) where the
-C oracle's own incremental tree differs from its fresh tree and `internal/ccore`
-matches C's fresh tree.
+There are **0** known differences across all 206 bundled grammars, for fresh trees and
+for trees after an edit. The list of approved differences,
+[`cgo_harness/testdata/graduation_known_differences.txt`](../cgo_harness/testdata/graduation_known_differences.txt),
+has been empty since [#2123](https://github.com/odvcencio/gotreesitter/pull/2123). The last
+148 entries were edits after which C's own tree differs from its fresh parse.

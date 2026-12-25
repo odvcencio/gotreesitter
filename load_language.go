@@ -25,31 +25,16 @@ const (
 )
 
 var (
-	// ErrDecompressedBlobTooLarge is returned (wrapped, with the offending size
-	// and the active limit) by readAllGzipWithSizeHint, and so by LoadLanguage,
-	// when a gzip stream's decompressed content would exceed
-	// MaxDecompressedBlobSize. Test for this condition with errors.Is.
+	// ErrDecompressedBlobTooLarge says that a grammar file unpacks to more than
+	// MaxDecompressedBlobSize. LoadLanguage returns it wrapped, with the limit, so test for it with
+	// errors.Is.
 	ErrDecompressedBlobTooLarge = engine.ErrDecompressedBlobTooLarge
-	// MaxDecompressedBlobSize is the hard ceiling readAllGzipWithSizeHint (and
-	// therefore LoadLanguage) enforces on the decompressed size of a gzip
-	// grammar blob, regardless of what the ISIZE trailer claims or how much data
-	// the gzip stream actually contains. It guards against a decompression bomb:
-	// a small compressed blob that decodes to an unbounded stream, whether
-	// because ISIZE lies (ISIZE is only the true size mod 2^32) or because the
-	// stream really is that large.
+	// MaxDecompressedBlobSize limits how many bytes a grammar file can unpack to in LoadLanguage.
+	// It protects a program against a small file that unpacks to a very large one. The size that
+	// the file gives for itself does not count.
 	//
-	// The default is set to roughly 4x the largest legitimate shipped grammar
-	// blob's decompressed size (Swift, ~16.1 MiB as of v0.43.1, after
-	// grammargen's lex-state minimization brought its LexStates table down from
-	// 63,150 to 2,067 entries — see grammars/language_memory_ceiling_test.go for
-	// the retained-heap figure and grammargen/dfa_minimize.go for the fix). That
-	// leaves headroom for grammar growth while still catching a bogus or
-	// adversarial stream long before it could exhaust available memory.
-	//
-	// This is a package-level variable, not a constant, so an embedder that
-	// legitimately ships a larger grammar can raise it before calling
-	// LoadLanguage. Lowering it below the largest blob actually loaded turns
-	// that blob's LoadLanguage call into an error.
+	// The largest grammar that gotreesitter ships unpacks to 3.2 MiB. A program that loads a grammar
+	// above the limit can raise it before the call.
 	MaxDecompressedBlobSize int64 = 64 * 1024 * 1024
 )
 
@@ -57,9 +42,18 @@ var (
 // blob's header, or the fact that the blob (or the in-memory Language) has
 // none. See Language.BlobInfo.
 type LanguageBlobInfo struct {
-	HasHeader         bool
-	SchemaVersion     uint16
-	GeneratorVersion  string
+	// HasHeader is true when LoadLanguage found and validated a version
+	// header on this blob.
+	HasHeader bool
+	// SchemaVersion is the blob header's own format version. Zero when
+	// HasHeader is false.
+	SchemaVersion uint16
+	// GeneratorVersion identifies the tool and version that produced the
+	// blob, e.g. "ts2go" or "grammargen". Empty when HasHeader is false or
+	// the header did not set it.
+	GeneratorVersion string
+	// MinRuntimeVersion is the minimum BlobRuntimeVersion this runtime must
+	// implement to load the blob correctly. Zero when HasHeader is false.
 	MinRuntimeVersion uint32
 }
 

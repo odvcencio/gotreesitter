@@ -202,19 +202,26 @@ func (m *LexMode) SetAfterWhitespaceLexStateIndex(idx uint32) {
 	m.AfterWhitespaceLexState = uint16(idx)
 }
 
-// LanguageMetadata holds the grammar's semantic version (ABI 15+).
+// LanguageMetadata is the version of the grammar, such as 0.25.1. It is zero in a grammar for an ABI
+// below 15.
 type LanguageMetadata struct {
 	MajorVersion uint8
 	MinorVersion uint8
 	PatchVersion uint8
 }
 
-// SymbolMetadata holds display information about a symbol.
+// SymbolMetadata tells what kind of symbol a symbol is.
 type SymbolMetadata struct {
+	// SymbolName is the name of its nodes.
 	SymbolName string
-	Visible    bool
-	Named      bool
-	Supertype  bool
+	// Visible reports whether it has nodes in the tree. The children of other symbols go to the node
+	// above.
+	Visible bool
+	// Named is true for a rule or a named token, such as "identifier", and false for a text of the
+	// grammar, such as "(".
+	Named bool
+	// Supertype reports whether it stands for a group of other symbols, such as "expression".
+	Supertype bool
 }
 
 // FieldMapEntry maps a child index to a field name.

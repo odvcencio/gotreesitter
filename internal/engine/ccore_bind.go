@@ -1945,7 +1945,9 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 	}
 	rt.IncrementalOldTreeReuseRoute = old != nil
 	rt.MemoryBudgetBytes = lim.budget
+	rt.ArenaBytesAllocated = ccoreChargedBytes(cp)
 	rt.Iterations = cp.Operations()
+	rt.NodesAllocated = cp.CreatedRecords()
 	if p.parseWorkLimits.configured() {
 		rt.IterationLimit = p.parseWorkLimits.IterationLimit
 		rt.NodeLimit = p.parseWorkLimits.NodeLimit
@@ -1984,6 +1986,16 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		markTruncatedTreeHasError(*rt, built.root)
 	}
 	return built, true, false, nil
+}
+
+// ccoreChargedBytes is the memory that counts against the budget of the last parse: what the
+// buffers of the parser held when it began, and what it allocated. It is 0 when nothing limited the
+// parse, because the core keeps no account then.
+func ccoreChargedBytes(cp *ccore.Parser) int64 {
+	if led := cp.Ledger(); led.Active() {
+		return led.Total()
+	}
+	return 0
 }
 
 // ccoreStoppedTree returns an empty ERROR tree backed by an immutable static
@@ -2038,6 +2050,9 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 	rt.RootEndByte = 0
 	rt.Truncated = rt.ExpectedEOFByte > 0
 	rt.MemoryBudgetBytes = lim.budget
+	if cp != nil {
+		rt.ArenaBytesAllocated = ccoreChargedBytes(cp)
+	}
 	if reason == ParseStopMemoryBudget {
 		if p != nil && p.memoryStop.source != "" {
 			rt.MemoryBudgetStopSource = p.memoryStop.source
@@ -2047,14 +2062,7 @@ func (p *Parser) ccoreStoppedTree(source []byte, lang *Language, st *ccoreLangua
 			rt.MemoryBudgetStopSource = parseMemoryBudgetStopSourceArena
 		}
 		if rt.MemoryBudgetStopSource == parseMemoryBudgetStopSourceArena {
-			var footprint int64
-			if cp != nil {
-				footprint = cp.Ledger().Base + cp.Ledger().Alloc
-			}
-			if lim.budget > 0 && footprint < lim.budget {
-				footprint = lim.budget
-			}
-			rt.ArenaBytesAllocated = footprint
+			rt.ArenaBytesAllocated = max(rt.ArenaBytesAllocated, lim.budget)
 		}
 	}
 	if p != nil && p.parseWorkLimits.configured() {
@@ -2581,8 +2589,6 @@ func ccorePublishTree(ct *ccore.Tree, src []byte, lang *Language, st *ccoreLangu
 		language:       lang,
 		parseRuntime:   acquireParseRuntime(),
 	}
-	t.parseRuntime.NodesAllocated = 1
-	t.parseRuntime.ArenaBytesAllocated = ccorePublishBaseBytes
 	ccoreViewTrees.Add(1)
 	ccoreCount(&ccoreViewsMade, 1)
 	return t

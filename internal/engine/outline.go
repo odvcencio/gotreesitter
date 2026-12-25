@@ -63,8 +63,7 @@ var outlineRefinableKinds = map[string]bool{
 //
 // An Outliner is safe for concurrent use by several goroutines. OutlineTree
 // writes no Outliner field, and every call takes its own query cursor and its
-// own working slices. TestOutlineTreeIsSafeForConcurrentUse runs the shared
-// path under the race detector and compares every result.
+// own working slices.
 type Outliner struct {
 	lang       *Language
 	query      *Query
@@ -89,7 +88,7 @@ type OutlinerOption func(*Outliner)
 // OutlineTree applies the attached rules to every symbol: a rule whose
 // NodeType matches resolves OutlineSymbol.Owner when its OwnerField is
 // present on the node and its Unwrap/NameTypes walk reaches exactly one
-// accepted terminal node (resolveOutlineOwner, outline_owner.go). Any other
+// accepted terminal node. Any other
 // outcome leaves Owner empty and, for a NodeType a rule did match, increments
 // OutlineReport.OwnerRuleMisses. A NodeType no attached rule names never
 // touches Owner or OwnerRuleMisses at all.
@@ -197,15 +196,13 @@ func (o *Outliner) QueryEmpty() bool {
 // sorted order. It is derived from the query's capture names, so it states
 // what the tags DATA can express for this language.
 //
-// Use it to read an outline honestly. A Go outline, for example, reports only
-// "function" and "method", because the Go tags override carries no pattern for
-// a type, a constant, or a variable. Those definitions never become candidates
-// and never reach an omission counter, so an all-zero receipt does not mean the
-// file held nothing else.
+// Use it to read an outline honestly. A Go outline, for example, has no
+// constants and no variables, because the tags query for Go has no pattern for
+// them. Those definitions never become candidates and never reach an omission
+// counter, so an all-zero receipt does not mean the file held nothing else.
 //
 // The list is an upper bound on Kind values, not a promise that each appears.
-// A node-type refinement can also map a capture to a kind outside this list;
-// the refinement rows are documented on outlineKindRefinement.
+// The node type can also turn a capture into a kind outside this list.
 func (o *Outliner) DefinitionKinds() []string {
 	if o == nil || o.query == nil {
 		return nil

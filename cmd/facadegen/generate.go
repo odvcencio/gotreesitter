@@ -419,6 +419,7 @@ func collectDocs(f *ast.File, docs map[string]string) {
 					} else if d.Doc != nil && len(d.Specs) == 1 {
 						docs[s.Name.Name] = d.Doc.Text()
 					}
+					collectMemberDocs(s, docs)
 				case *ast.ValueSpec:
 					for _, id := range s.Names {
 						if !id.IsExported() {
@@ -431,6 +432,31 @@ func collectDocs(f *ast.File, docs map[string]string) {
 						}
 					}
 				}
+			}
+		}
+	}
+}
+
+// collectMemberDocs takes the comments of a struct's fields and an interface's methods, under
+// "Type.Member": the comment above a member, or the one behind it on the same line.
+func collectMemberDocs(s *ast.TypeSpec, docs map[string]string) {
+	var members *ast.FieldList
+	switch t := s.Type.(type) {
+	case *ast.StructType:
+		members = t.Fields
+	case *ast.InterfaceType:
+		members = t.Methods
+	default:
+		return
+	}
+	for _, m := range members.List {
+		doc := m.Doc
+		if doc == nil {
+			doc = m.Comment
+		}
+		for _, id := range m.Names {
+			if doc != nil && id.IsExported() {
+				docs[s.Name.Name+"."+id.Name] = doc.Text()
 			}
 		}
 	}
@@ -587,6 +613,16 @@ func writeDoc(b *bytes.Buffer, doc string) {
 			b.WriteByte('\n')
 		}
 	}
+}
+
+// writeMemberDoc writes the comment that a field or an interface method has in the engine. A
+// comment that starts with a name that the facade changes starts with the public name.
+func (g *generator) writeMemberDoc(b *bytes.Buffer, typeName, engName, public string) {
+	doc := g.engDocs[typeName+"."+engName]
+	if rest, ok := strings.CutPrefix(doc, engName+" "); ok {
+		doc = public + " " + rest
+	}
+	writeDoc(b, doc)
 }
 
 func (g *generator) generateFile(filename string) ([]byte, error) {
@@ -986,6 +1022,7 @@ func (g *generator) emitLanguageTypeAndHost(b *bytes.Buffer, imports map[string]
 	b.WriteString("type Language struct {\n")
 	b.WriteString("\teng engine.Language\n\n")
 	for _, f := range fields {
+		g.writeMemberDoc(b, "LanguageFields", f.name, f.public)
 		fmt.Fprintf(b, "\t%s %s\n", f.public, g.rootTypeExpr(f.typ, imports))
 	}
 	b.WriteString("}\n\n")
@@ -1054,6 +1091,7 @@ func (g *generator) emitInterfaceType(b *bytes.Buffer, name string, iface *types
 	for i := 0; i < iface.NumExplicitMethods(); i++ {
 		m := iface.ExplicitMethod(i)
 		sig := m.Type().(*types.Signature)
+		g.writeMemberDoc(b, name, m.Name(), m.Name())
 		if name == "ExternalScanner" && m.Name() == "Scan" {
 			b.WriteString("\tScan(payload any, lexer *ExternalLexer, validSymbols []bool) bool\n")
 			continue
@@ -1092,6 +1130,7 @@ func (g *generator) emitStructType(b *bytes.Buffer, name string, st *types.Struc
 		}
 		tag := st.Tag(i)
 		fieldType := g.rootTypeExpr(f.Type(), imports)
+		g.writeMemberDoc(b, name, engName, rootName)
 		// Map internal unexported field types that exist in mixed structs (e.g. tokenLexFlags)
 		if !f.Exported() {
 			if named, ok := f.Type().(*types.Named); ok && named.Obj().Pkg() == g.engPkg && !named.Obj().Exported() {

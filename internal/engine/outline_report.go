@@ -8,9 +8,8 @@ package engine
 // definition body; Name and Owner are the only text it extracts.
 type OutlineSymbol struct {
 	// Kind is the normalized definition kind. It comes from the
-	// "@definition.X" capture suffix through one fixed, language-neutral
-	// table (outlineKindTable) plus one fixed node-type refinement table
-	// (outlineKindRefinement). It never comes from the language name.
+	// "@definition.X" capture suffix and the node type, through two tables
+	// that are the same for every language.
 	Kind string
 	// Name is the text of the "@name" capture, with leading and trailing
 	// white space removed. A "#strip!" directive on the capture applies,
@@ -22,9 +21,6 @@ type OutlineSymbol struct {
 	// carries no surrounding white space. Trimming, a "#strip!" directive, or
 	// a "#offset!" directive can make Name and NameRange diverge from the
 	// capture node's own text and range.
-	// TestOutlineNameAgreesWithNameRange pins that agreement on every
-	// committed fixture, so a language where the two diverge shows up as a
-	// test failure rather than as a silently wrong span.
 	SymbolName string
 	// NodeType is the grammar node type of the captured definition node.
 	NodeType string
