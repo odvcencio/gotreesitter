@@ -312,8 +312,8 @@ func TestFreshTreeCountsARecordItOwnsTwice(t *testing.T) {
 	p.balance()
 	p.addOwners(p.multi)
 	ref := func(h Handle) uint32 { return p.refs[h>>(recShift+1)].refs[(h>>1)&recMask] }
-	if got := ref(x); got != 1 {
-		t.Fatalf("the reference word of X is %d, want 1 (one owner beyond the first)", got)
+	if got := ref(x) & countMask; got != 1 {
+		t.Fatalf("the owner count of X is %d, want 1 (one owner beyond the first)", got)
 	}
 	// A later (incremental) parse makes V over X and publishes it: X belongs to an older tree.
 	p.beginParse(false)
@@ -321,8 +321,8 @@ func TestFreshTreeCountsARecordItOwnsTwice(t *testing.T) {
 	v := p.newNode(7, []Handle{x, f}, 0)
 	p.finished = v
 	p.publishRoot()
-	if got := ref(x); got != 2 {
-		t.Fatalf("after V is published the reference word of X is %d, want 2", got)
+	if got := ref(x) & countMask; got != 2 {
+		t.Fatalf("after V is published the owner count of X is %d, want 2", got)
 	}
 	double0 := counters.double.Load()
 	releaseTree(&p.Store, w) // the fresh tree goes: X loses its two owners from W

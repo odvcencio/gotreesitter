@@ -267,6 +267,7 @@ func (p *Parser) extAttach(leaf Handle, e *extResult) {
 		off := p.allocState(&p.core.pc, e.n, p.logging)
 		copy(p.stateBytes(off, e.n), p.ext.buf[:e.n])
 		r.visibleDescendantCount, r.namedChildCount = off, e.n
+		p.markOwned(leaf)
 	}
 	if e.changed {
 		r.flags |= heapExternalStateChange

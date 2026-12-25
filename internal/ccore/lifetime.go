@@ -238,12 +238,30 @@ func (s *Store) releaseWalk(root Handle) {
 			(*hk)("release-record")
 		}
 		w := &s.refs[h>>(recShift+1)].refs[(h>>1)&recMask]
-		if *w&flagFree != 0 {
+		v := *w
+		if v&flagFree != 0 {
 			counters.double.Add(1)
 			continue
 		}
-		if *w&countMask != 0 {
-			*w--
+		if v&countMask != 0 {
+			*w = v - 1
+			continue
+		}
+		if v&flagOwned == 0 {
+			idx := uint32(h >> 1)
+			if v&flagEdit != 0 {
+				*w = flagFree | flagEdit
+				if len(c.freedEditRecs) == cap(c.freedEditRecs) {
+					c.freedEditRecs = fgrow(s.led, c.freedEditRecs, 1)
+				}
+				c.freedEditRecs = append(c.freedEditRecs, idx)
+			} else {
+				*w = flagFree
+				if len(c.freeRec) == cap(c.freeRec) {
+					c.freeRec = fgrow(s.led, c.freeRec, 1)
+				}
+				c.freeRec = append(c.freeRec, idx)
+			}
 			continue
 		}
 		r := s.rec(h)

@@ -67,6 +67,7 @@ func testAttachExtState(p *Parser, h Handle, state []byte) {
 	copy(p.stateBytes(off, n), state)
 	r.visibleDescendantCount = off
 	r.namedChildCount = n
+	p.markOwned(h)
 }
 
 func TestReuseNodeFastSiblingSkipMatchesLoggedPath(t *testing.T) {
