@@ -259,7 +259,7 @@ func (s *utf8BoundaryEOFScanner) ScanIncluded(src []byte, cursor ScannerCursor, 
 	return true
 }
 
-func (*utf8BoundaryEOFScanner) Close() {}
+func (*utf8BoundaryEOFScanner) Close() bool { return false }
 
 func utf8BoundaryTables() *Tables {
 	// Grammar:

@@ -33,6 +33,15 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 			wantLength: 0,
 		},
 		{
+			name:    "agda with a second token",
+			scanner: agdaExternalScanner{},
+			normal:  func(p any) { p.(*agdaState).tokens = nil },
+			overflow: func(p any) {
+				p.(*agdaState).tokens = []uint16{agdaTokNewline}
+			},
+			wantLength: 3,
+		},
+		{
 			name:    "bash",
 			scanner: bashExternalScanner{},
 			normal: func(p any) {

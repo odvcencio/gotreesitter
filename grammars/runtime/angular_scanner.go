@@ -109,11 +109,11 @@ func registerAngularScanner() {
 }
 
 type angularState struct {
-	exactTags          []angularExactTag
-	checkpointComplete bool
+	exactTags            []angularExactTag
+	checkpointIncomplete bool
 }
 
-func (s *angularState) CheckpointIncomplete() bool { return !s.checkpointComplete }
+func (s *angularState) CheckpointIncomplete() bool { return s.checkpointIncomplete }
 
 // angularExternalScanner handles HTML tag tracking plus Angular-specific
 // interpolation for Angular templates.
@@ -140,7 +140,7 @@ func (angularExternalScanner) Destroy(payload any) {}
 func (angularExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*angularState)
 	n, complete := angularSerializeExact(s.exactTags, buf)
-	s.checkpointComplete = complete
+	s.checkpointIncomplete = !complete
 	return n
 }
 

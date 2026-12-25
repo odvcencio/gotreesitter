@@ -113,11 +113,11 @@ func registerAstroScanner() {
 }
 
 type astroState struct {
-	exactTags          []astroExactTag
-	checkpointComplete bool
+	exactTags            []astroExactTag
+	checkpointIncomplete bool
 }
 
-func (s *astroState) CheckpointIncomplete() bool { return !s.checkpointComplete }
+func (s *astroState) CheckpointIncomplete() bool { return s.checkpointIncomplete }
 
 // astroExternalScanner handles Astro-specific external scanning:
 // HTML tag tracking, fragment tags, frontmatter, JS expressions,
@@ -160,7 +160,7 @@ func (astroExternalScanner) Destroy(any) {}
 func (astroExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*astroState)
 	n, complete := astroSerializeExact(s.exactTags, buf)
-	s.checkpointComplete = complete
+	s.checkpointIncomplete = !complete
 	return n
 }
 

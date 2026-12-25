@@ -287,7 +287,7 @@ type cryHeredoc struct {
 }
 
 type cryScannerState struct {
-	checkpointComplete    bool
+	checkpointIncomplete  bool
 	hasLeadingWhitespace  bool
 	previousLineContinued bool
 
@@ -342,12 +342,12 @@ func (crystalExternalScanner) Create() any {
 
 func (crystalExternalScanner) Destroy(payload any) {}
 
-func (s *cryScannerState) CheckpointIncomplete() bool { return !s.checkpointComplete }
+func (s *cryScannerState) CheckpointIncomplete() bool { return s.checkpointIncomplete }
 
 func (crystalExternalScanner) Serialize(payload any, buf []byte) int {
 	s := payload.(*cryScannerState)
 	n, complete := crySerializeExact(s, buf)
-	s.checkpointComplete = complete
+	s.checkpointIncomplete = !complete
 	return n
 }
 
