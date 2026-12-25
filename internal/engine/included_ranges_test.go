@@ -1,6 +1,9 @@
 package engine
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 type stubTokenSource struct {
 	tokens     []Token
@@ -74,34 +77,31 @@ func (s *stubTokenSource) RelexFromTokenStart(tok Token) (Token, bool) {
 	return s.relexTok, true
 }
 
-func TestNormalizeIncludedRanges(t *testing.T) {
-	in := []Range{
-		{StartByte: 20, EndByte: 30},
-		{StartByte: 10, EndByte: 15},
-		{StartByte: 15, EndByte: 18},
-		{StartByte: 18, EndByte: 18}, // empty, dropped
-		{StartByte: 28, EndByte: 35}, // merge with 20-30
-	}
-	out := normalizeIncludedRanges(in)
-	if len(out) != 2 {
-		t.Fatalf("normalize len: got %d, want 2", len(out))
-	}
-	if out[0].StartByte != 10 || out[0].EndByte != 18 {
-		t.Fatalf("range0: got %d-%d, want 10-18", out[0].StartByte, out[0].EndByte)
-	}
-	if out[1].StartByte != 20 || out[1].EndByte != 35 {
-		t.Fatalf("range1: got %d-%d, want 20-35", out[1].StartByte, out[1].EndByte)
+func TestOrderedRanges(t *testing.T) {
+	r := func(from, to uint32) Range { return Range{StartByte: from, EndByte: to} }
+	for _, c := range [][2][]Range{
+		{nil, nil},
+		{{}, nil},
+		{{r(10, 15), r(15, 18), r(18, 18), r(20, 20), r(28, 35)}, {r(10, 15), r(15, 18), r(18, 18), r(20, 20), r(28, 35)}},
+		{{r(20, 30), r(10, 15), r(15, 18), r(28, 35)}, {r(10, 15), r(15, 18), r(20, 35)}},
+		{{r(10, 20), r(12, 12), r(13, 15)}, {r(10, 20)}},
+		{{r(8, 4), r(3, 3)}, {r(3, 3), r(8, 8)}},
+	} {
+		in := slices.Clone(c[0])
+		if got := orderedRanges(c[0]); !slices.Equal(got, c[1]) || (got == nil) != (c[1] == nil) {
+			t.Errorf("orderedRanges(%v) = %v, want %v", c[0], got, c[1])
+		}
+		if !slices.Equal(c[0], in) {
+			t.Errorf("orderedRanges changed its argument: %v, was %v", c[0], in)
+		}
 	}
 }
 
-func TestIncludedRangeTokenSourceDropsAllEmptyRanges(t *testing.T) {
-	base := &nextOnlyTokenSource{tokens: []Token{{Symbol: 1, StartByte: 0, EndByte: 1}}}
-	ts := newIncludedRangeTokenSource(base, []Range{
-		{StartByte: 3, EndByte: 3},
-		{StartByte: 8, EndByte: 4},
-	})
-	if ts != base {
-		t.Fatalf("empty ranges returned %T, want the original token source", ts)
+func TestIncludedRangeTokenSourceReadsNothingInEmptyRanges(t *testing.T) {
+	base := &nextOnlyTokenSource{tokens: []Token{{Symbol: 1, StartByte: 0, EndByte: 1}, {Symbol: 1, StartByte: 2, EndByte: 5}}}
+	ts := newIncludedRangeTokenSource(base, []Range{{StartByte: 0, EndByte: 0}, {StartByte: 3, EndByte: 3}})
+	if tok := ts.Next(); tok.Symbol != 0 {
+		t.Errorf("got token %+v from empty ranges, want the end of the text", tok)
 	}
 }
 
@@ -241,11 +241,11 @@ func TestParserSetIncludedRangesRepeated(t *testing.T) {
 	if got := p.IncludedRanges()[0]; got != ranges[0] {
 		t.Fatalf("equal byte offsets hid an updated point: got %+v, want %+v", got, ranges[0])
 	}
-	if core := p.ccoreIncludedRanges(); len(core) != len(ranges) || core[0].StartCol != ranges[0].StartPoint.Column {
+	if core := p.ccoreIncluded; len(core) != len(ranges) || core[0].StartCol != ranges[0].StartPoint.Column {
 		t.Fatalf("core range metadata did not update: %+v", core)
 	}
 	p.SetIncludedRanges(nil)
-	if len(p.IncludedRanges()) != 0 || len(p.ccoreIncludedRanges()) != 0 {
+	if len(p.IncludedRanges()) != 0 || len(p.ccoreIncluded) != 0 {
 		t.Fatal("clearing ranges left configured ranges behind")
 	}
 }
@@ -257,13 +257,12 @@ func TestParserSetIncludedRangesContiguousPreservedForCcore(t *testing.T) {
 		{StartByte: 4, EndByte: 8, StartPoint: Point{Row: 0, Column: 4}, EndPoint: Point{Row: 0, Column: 8}},
 	}
 	p.SetIncludedRanges(contiguous)
-	// Legacy IncludedRanges stays merged.
-	if got := p.IncludedRanges(); len(got) != 1 || got[0].StartByte != 0 || got[0].EndByte != 8 {
-		t.Fatalf("legacy IncludedRanges = %+v, want 1 merged range [0,8)", got)
+	if got := p.IncludedRanges(); !slices.Equal(got, contiguous) {
+		t.Fatalf("IncludedRanges = %+v, want %+v", got, contiguous)
 	}
 	// Core ranges preserve contiguous boundaries for C ts_lexer_is_at_included_range_start parity.
-	if core := p.ccoreIncludedRanges(); len(core) != 2 || core[0].EndByte != 4 || core[1].StartByte != 4 || core[1].EndByte != 8 {
-		t.Fatalf("ccoreIncludedRanges = %+v, want 2 unmerged contiguous ranges [0,4) and [4,8)", core)
+	if core := p.ccoreIncluded; len(core) != 2 || core[0].EndByte != 4 || core[1].StartByte != 4 || core[1].EndByte != 8 {
+		t.Fatalf("ccoreIncluded = %+v, want 2 unmerged contiguous ranges [0,4) and [4,8)", core)
 	}
 	if allocations := testing.AllocsPerRun(100, func() { p.SetIncludedRanges(contiguous) }); allocations != 0 {
 		t.Errorf("repeating contiguous included ranges allocated %.1f objects", allocations)
@@ -271,8 +270,8 @@ func TestParserSetIncludedRangesContiguousPreservedForCcore(t *testing.T) {
 	// Switching from two contiguous ranges to one merged range with the same byte span must update ccore.
 	merged := []Range{{StartByte: 0, EndByte: 8, StartPoint: Point{Row: 0, Column: 0}, EndPoint: Point{Row: 0, Column: 8}}}
 	p.SetIncludedRanges(merged)
-	if core := p.ccoreIncludedRanges(); len(core) != 1 || core[0].StartByte != 0 || core[0].EndByte != 8 {
-		t.Fatalf("after switching to merged range, ccoreIncludedRanges = %+v, want 1 range [0,8)", core)
+	if core := p.ccoreIncluded; len(core) != 1 || core[0].StartByte != 0 || core[0].EndByte != 8 {
+		t.Fatalf("after switching to merged range, ccoreIncluded = %+v, want 1 range [0,8)", core)
 	}
 	// Unsorted/overlapping ranges merge strict overlaps while preserving contiguous boundaries.
 	mixed := []Range{
@@ -281,7 +280,7 @@ func TestParserSetIncludedRangesContiguousPreservedForCcore(t *testing.T) {
 		{StartByte: 2, EndByte: 6, StartPoint: Point{Column: 2}, EndPoint: Point{Column: 6}},
 	}
 	p.SetIncludedRanges(mixed)
-	if core := p.ccoreIncludedRanges(); len(core) != 2 || core[0].StartByte != 0 || core[0].EndByte != 6 || core[1].StartByte != 6 || core[1].EndByte != 10 {
-		t.Fatalf("mixed overlapping+contiguous ccoreIncludedRanges = %+v, want [0,6) and [6,10)", core)
+	if core := p.ccoreIncluded; len(core) != 2 || core[0].StartByte != 0 || core[0].EndByte != 6 || core[1].StartByte != 6 || core[1].EndByte != 10 {
+		t.Fatalf("mixed overlapping+contiguous ccoreIncluded = %+v, want [0,6) and [6,10)", core)
 	}
 }
