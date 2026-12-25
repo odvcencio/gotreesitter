@@ -101,6 +101,9 @@ func (dartExternalScanner) Create() any                           { return nil }
 func (dartExternalScanner) Destroy(payload any)                   {}
 func (dartExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (dartExternalScanner) Deserialize(payload any, buf []byte)   {}
+
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (dartExternalScanner) PreservesStateOnScanFailure() bool { return true }
 func (dartExternalScanner) SupportsIncrementalReuse() bool        { return true }
 
 func (s dartExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {

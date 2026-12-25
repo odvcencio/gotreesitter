@@ -102,6 +102,9 @@ func (cooklangExternalScanner) Destroy(payload any)                   {}
 func (cooklangExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (cooklangExternalScanner) Deserialize(payload any, buf []byte)   {}
 
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (cooklangExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (s cooklangExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, cooklangTokenCount)
 	syms := s.symbolTable()

@@ -103,6 +103,9 @@ func (godotResourceExternalScanner) Create() any                           { ret
 func (godotResourceExternalScanner) Destroy(payload any)                   {}
 func (godotResourceExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (godotResourceExternalScanner) Deserialize(payload any, buf []byte)   {}
+
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (godotResourceExternalScanner) PreservesStateOnScanFailure() bool { return true }
 func (godotResourceExternalScanner) SupportsIncrementalReuse() bool        { return true }
 func (godotResourceExternalScanner) ExternalScannerIsStateless() bool      { return true }
 

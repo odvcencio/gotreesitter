@@ -108,6 +108,9 @@ func (cssExternalScanner) Create() any                           { return nil }
 func (cssExternalScanner) Destroy(payload any)                   {}
 func (cssExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (cssExternalScanner) Deserialize(payload any, buf []byte)   {}
+
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (cssExternalScanner) PreservesStateOnScanFailure() bool { return true }
 func (cssExternalScanner) SupportsIncrementalReuse() bool        { return true }
 
 // Scan reads only forward source bytes and the valid-symbol set. It stores no state.

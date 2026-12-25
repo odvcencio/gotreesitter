@@ -105,6 +105,9 @@ func (gitcommitExternalScanner) Destroy(payload any)                   {}
 func (gitcommitExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (gitcommitExternalScanner) Deserialize(payload any, buf []byte)   {}
 
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (gitcommitExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (sc gitcommitExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, gitcommitTokenCount)
 	syms := sc.symbolTable()

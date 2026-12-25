@@ -121,6 +121,9 @@ func (tsxExternalScanner) Create() any                           { return nil }
 func (tsxExternalScanner) Destroy(payload any)                   {}
 func (tsxExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (tsxExternalScanner) Deserialize(payload any, buf []byte)   {}
+
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (tsxExternalScanner) PreservesStateOnScanFailure() bool { return true }
 func (tsxExternalScanner) SupportsIncrementalReuse() bool        { return true }
 
 // symbolTable returns the per-Language-bound result-symbol table, falling

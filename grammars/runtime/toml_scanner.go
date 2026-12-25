@@ -120,6 +120,9 @@ func (tomlExternalScanner) ExternalScannerIsStateless() bool { return true }
 func (tomlExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (tomlExternalScanner) Deserialize(payload any, buf []byte)   {}
 
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (tomlExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 // tomlScanMultilineStringEnd mirrors
 // tree_sitter_toml_external_scanner_scan_multiline_string_end in scanner.c.
 func tomlScanMultilineStringEnd(lexer *gotreesitter.ExternalLexer, validSymbols []bool, delimiter rune, endTok int, contentSym, endSym gotreesitter.Symbol) bool {

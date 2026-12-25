@@ -95,6 +95,9 @@ func (wolframExternalScanner) Destroy(payload any)                   {}
 func (wolframExternalScanner) Serialize(payload any, buf []byte) int { return 0 }
 func (wolframExternalScanner) Deserialize(payload any, buf []byte)   {}
 
+// PreservesStateOnScanFailure is true because this scanner is stateless.
+func (wolframExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 // Scan ports Scanner::scan and Scanner::scan_comment (C/src/scanner.cc:21-98).
 func (sc wolframExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, _ []bool) bool {
 	syms := sc.symbolTable()
