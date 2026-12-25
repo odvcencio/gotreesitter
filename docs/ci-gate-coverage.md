@@ -426,7 +426,8 @@ compares all 206 languages.
 `TestParityNodeSymbols` runs in the same two steps. In every node of two samples per
 language it compares `Node.Symbol`, `Node.GrammarSymbol`, `Node.ParseState` and
 `Node.NextParseState` with C's functions, and it looks up every name of a grammar with
-`Language.SymbolForName`.
+`Language.SymbolForName`. For the state before each node it compares the list of a
+`LookaheadIterator`, and `Language.NextState` with every symbol of the language.
 
 `TestParityQueryExactTop50Generated` needs the C grammars of the top 50
 languages. It runs in the highlight step of `parity-cgo-exhaustive`, which

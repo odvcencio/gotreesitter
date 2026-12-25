@@ -347,8 +347,10 @@ func (n *Node) NextNamedSibling() *Node {
 }
 
 // NextParseState returns the state of the parser after it read the node, as C's
-// ts_node_next_parse_state does (C/node.c:537). A LookaheadIterator lists the symbols that
-// can follow the node. The state is 65535 if ParseState is.
+// ts_node_next_parse_state does (C/node.c:537). A LookaheadIterator lists the symbols that the
+// parser can go on with there. The state is 0 for a token that comes after the end of a rule,
+// such as the comma behind the first number of a list, because the parser goes on from another
+// state than the one before the token. The state is 65535 if ParseState is.
 func (n *Node) NextParseState() StateID {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).NextParseState()
 	return StateID(r0)
