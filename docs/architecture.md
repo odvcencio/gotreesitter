@@ -123,7 +123,7 @@ Regenerate owned blobs with `cmd/grammargen` (for example,
 [grammar-ownership.md](grammar-ownership.md)). When loading a raw blob for a
 built-in language, prefer
 `grammars.LoadLanguage(name, blob)` over `gotreesitter.LoadLanguage(blob)` so
-registered external scanners and support tables attach automatically.
+registered external scanners attach automatically.
 
 **Standalone grammars** — Import `grammars/<name>` to link a single grammar
 without pulling in the 206-grammar catalog:
@@ -135,7 +135,7 @@ parser := gotreesitter.NewParser(python.Language())
 ```
 
 Use the alias `golang` for `grammars/go`. The shared `grammars/runtime` package
-supplies scanners, cache controls, and support tables. The native
+supplies scanners and cache controls. The native
 `grammars/lean` package also works standalone. Regenerate package wrappers after
 adding or updating a blob:
 

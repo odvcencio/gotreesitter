@@ -155,11 +155,10 @@ A program that imports standalone `grammars/<name>` packages, and never the
 aggregate `grammars` package, links none of the four unless it imports that
 grammar's own package—and links no other grammar's runtime support either.
 Every standalone package imports the shared `grammars/runtime` package, and
-all 196 built-in grammars that have runtime support (out of 206 total; the
-remaining 10 such as `go` and `jq` need only their blob and define no support
-helper) register their scanners, scanner specs, scan modes, generated lex
-tables, reserved-word tables, and token-source factories on request in
-`grammarruntime.Register<Name>Support` (guarded by `sync.Once`), not from
+all 118 built-in grammars that have an external scanner (out of 206 total; the
+remaining 88 such as `go` and `jq` need only their blob and define no support
+helper) register their external scanner, scanner spec, and scan mode on request
+in `grammarruntime.Register<Name>Support` (guarded by `sync.Once`), not from
 `grammars/runtime` `init` functions. Only the aggregate `grammars` package and
 each grammar's own standalone `grammars/<name>` package call
 `Register<Name>Support` from init. `TestStandaloneGrammarPackages` in
@@ -209,9 +208,8 @@ With the tag set:
   (`disassembly_grammar.go`, `disassembly_tablebuild.go`) and jq
   (`jq_grammar.go`) are excluded by the tag, and `cmd/grammargen` does not
   list the two grammars.
-- Because the generated lex tables and external lex states of caddy,
-  disassembly, and nim register only through those stubbed functions, the
-  linker drops them as well.
+- Because the scanner registrations of caddy, disassembly, and nim run only
+  through those stubbed functions, the linker drops them as well.
 
 One text about Nim stays: the tags query in `grammars/tags_query_infer.go`. This
 project wrote it; the Nim grammar's repository has no tags query.
@@ -274,9 +272,8 @@ user's decision:
   that grammar's blob, without importing the aggregate `grammars` package.
   A consumer that imports only the specific `grammars/<name>` packages it
   wants, and never imports the aggregate `grammars` package, links no other
-  grammar's blob and no other grammar's runtime support (scanners, lex tables,
-  reserved-word tables, or token-source factories), without needing
-  `-tags grammar_subset`.
+  grammar's blob and no other grammar's runtime support (external scanners,
+  specs, and scan modes), without needing `-tags grammar_subset`.
   What this does not yet give a consumer is separate go.mod boundaries or
   independent versioning; every `grammars/<name>` package still lives in
   gotreesitter's single module today.

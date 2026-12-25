@@ -20,7 +20,7 @@ tables of the language in the GTSV3 format. gotreesitter writes no other format:
 `gotreesitter.EncodeLanguageBlob`, `EncodeLanguageBlobWithGenerator`, `grammargen`
 and `ts2go` give GTSV3, and all 206 shipped blobs under
 `grammars/grammar_blobs/*.bin` and `grammars/lean/lean.bin` have it (**7.58 MiB /
-7,944,862 B**, about half the size of the old format). Versions before
+7,944,880 B**, about half the size of the old format). Versions before
 `v1.0.0-rc.3` cannot read it and return an error.
 
 `gotreesitter.LoadLanguage` also reads the format that versions up to

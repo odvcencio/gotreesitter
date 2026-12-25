@@ -38,7 +38,7 @@ The relevant functions are all public:
 | `grammargen.GenerateLanguageAndBlob(g *Grammar) (*gotreesitter.Language, []byte, error)` | `grammargen/encode.go` | Same, plus the language as a blob in one pass (see [grammar-format-v1.md](grammar-format-v1.md)). Load it with `gotreesitter.LoadLanguage`. `...WithContext` variants exist for cancellation. |
 | `grammargen.EmitGrammarGo(g *Grammar, pkgName, funcName string) ([]byte, error)` | `grammargen/emit_grammar_go.go` | Emit Go DSL source that reconstructs the grammar (useful for vendoring the grammar as reviewable Go code instead of JSON). |
 | `gotreesitter.LoadLanguage(data []byte) (*Language, error)` | `load_language.go` | Deserialize a blob at runtime. The only function needed to load a pre-compiled grammar — no grammargen import, no registry. |
-| `grammars.LoadLanguage(name string, data []byte)` | `grammars/runtime/embedded_loader.go` | Decodes like `gotreesitter.LoadLanguage`, then attaches the external scanner registered for `name`. |
+| `grammars.LoadLanguage(name string, data []byte)` | `grammars/embedded_loader.go` | Decodes like `gotreesitter.LoadLanguage`, then attaches the external scanner registered for `name`. |
 | `grammars.Register` / `grammars.RegisterExtension` | `grammars/registry.go` | Put your language into the shared registry: file-extension detection, markdown fence aliases, highlight queries. |
 | `taproot.Parse` / `taproot.ParseFromBlob` | `taproot/taproot.go` | One-call front-end: language generation + caching + parse + syntax-error formatting. |
 
@@ -237,7 +237,7 @@ build)` are the underlying language-only entry points.
 
 **Via the grammars registry.** Use `grammars.LoadLanguage(name, blob)`
 instead of `gotreesitter.LoadLanguage(blob)` when the language has an
-external scanner or lex-state table registered under `name` — it calls
+external scanner registered under `name` — it calls
 `grammars.AttachLanguageSupport` for you (see `docs/external-scanners.md`).
 
 **Typed query wrappers.** Generate typed Go match structs for `.scm` queries
