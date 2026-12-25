@@ -40,6 +40,7 @@ versioning.
 - **`QueryCursor.SetByteRange` and `SetPointRange` return false, as in C, when the range ends before it starts.** They used to keep the old range without a word. Your calls stay as they are; an interface that lists one of these methods needs the result `bool`.
 - `grammargen` has one name for each grammar: `JavaScriptGrammar`, `TypeScriptGrammar` and `TSXGrammar`. `JSGrammar`, `JSXGrammar`, `JavascriptGrammar`, `TSGrammar`, `TypescriptGrammar` and `TsxGrammar` returned the same three. The names of the command (`js`, `jsx`, `ts`) stay.
 - `SymbolMetadata.GeneratedRepeatAux` is gone. It marked the helper symbols of repetitions, and nothing read it.
+- `overlay.Options` and `overlay.NewWithOptions` are gone; call `overlay.New()`. Every tree of a view is the tree of a fresh parse now, so the only option, `FreshParse`, changed nothing any more.
 
 ### Performance
 

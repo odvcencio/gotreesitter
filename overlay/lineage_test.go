@@ -252,12 +252,6 @@ func linParentBody(t *testing.T) {
 	if root.Parent() != nil {
 		t.Fatalf("root Parent() = %v, want nil", root.Parent())
 	}
-	optRoot := NewWithOptions(Options{FreshParse: true})
-	defer optRoot.Close()
-	if optRoot.Parent() != nil {
-		t.Fatalf("NewWithOptions root Parent() = %v, want nil", optRoot.Parent())
-	}
-
 	// Table documents: an empty document and one with no final
 	// newline ride along every fork below.
 	linMustPut(t, root, "empty.json", Document{Language: jsonLang, Source: []byte{}})
@@ -542,11 +536,11 @@ func linChangedRangesSinceParentBody(t *testing.T) {
 	}
 }
 
-func TestLineageChangedRangesSinceFreshTwoStep(t *testing.T) {
-	linRunWithDeadline(t, 30*time.Second, linChangedRangesSinceFreshTwoStepBody)
+func TestLineageChangedRangesSinceAnyWay(t *testing.T) {
+	linRunWithDeadline(t, 30*time.Second, linChangedRangesSinceAnyWayBody)
 }
 
-func linChangedRangesSinceFreshTwoStepBody(t *testing.T) {
+func linChangedRangesSinceAnyWayBody(t *testing.T) {
 	deadline := time.Now().Add(30 * time.Second)
 	cases := []struct {
 		name string
@@ -566,7 +560,7 @@ func linChangedRangesSinceFreshTwoStepBody(t *testing.T) {
 		src0 := []byte(c.src)
 		completed := 0
 		for iter := 0; completed < 20 && iter < 1000; iter++ {
-			linCheckDeadline(t, deadline, c.name+" two-step fresh edits")
+			linCheckDeadline(t, deadline, c.name+" two-step edits")
 			src1 := crsMutateOneLine(rng, c.src)
 			if bytes.Equal(src0, src1) {
 				continue
@@ -575,26 +569,29 @@ func linChangedRangesSinceFreshTwoStepBody(t *testing.T) {
 			if bytes.Equal(src1, src2) || bytes.Equal(src0, src2) {
 				continue
 			}
-			base := NewWithOptions(Options{FreshParse: true})
+			base := New()
 			linMustPut(t, base, "f", Document{Language: c.lang, Source: src0})
 			mid := linMustFork(t, base)
 			linMustPut(t, mid, "f", Document{Language: c.lang, Source: src1})
 			top := linMustFork(t, mid)
 			linMustPut(t, top, "f", Document{Language: c.lang, Source: src2})
-			direct := linMustFork(t, base)
-			linMustPut(t, direct, "f", Document{Language: c.lang, Source: src2})
+			again := linMustFork(t, base)
+			linMustPut(t, again, "f", Document{Language: c.lang, Source: src0})
+			other := linMustFork(t, again)
+			linMustPut(t, other, "f", Document{Language: c.lang, Source: src2})
 
 			got, err := top.ChangedRangesSince(base, "f")
 			if err != nil {
 				t.Fatalf("%s: top.ChangedRangesSince(base): %v", c.name, err)
 			}
-			want, err := direct.ChangedRanges("f")
+			want, err := other.ChangedRangesSince(base, "f")
 			if err != nil {
-				t.Fatalf("%s: direct.ChangedRanges: %v", c.name, err)
+				t.Fatalf("%s: other.ChangedRangesSince(base): %v", c.name, err)
 			}
 			linAssertRangesEqual(t, fmt.Sprintf("%s two-step %d", c.name, completed), got, want)
 			crsAssertRangesWellFormed(t, got, src2)
-			direct.Close()
+			other.Close()
+			again.Close()
 			top.Close()
 			mid.Close()
 			base.Close()
@@ -608,7 +605,7 @@ func linChangedRangesSinceFreshTwoStepBody(t *testing.T) {
 	if total < 40 {
 		t.Fatalf("only %d generated two-step edits ran, want at least 40", total)
 	}
-	t.Logf("fresh two-step equality held on %d generated cases", total)
+	t.Logf("equality held on %d generated cases", total)
 
 	specials := []struct {
 		name string
@@ -629,25 +626,28 @@ func linChangedRangesSinceFreshTwoStepBody(t *testing.T) {
 		if c.lang == nil {
 			t.Fatalf("%s grammar is not available", c.name)
 		}
-		base := NewWithOptions(Options{FreshParse: true})
+		base := New()
 		linMustPut(t, base, "f", Document{Language: c.lang, Source: []byte(c.src0)})
 		mid := linMustFork(t, base)
 		linMustPut(t, mid, "f", Document{Language: c.lang, Source: []byte(c.src1)})
 		top := linMustFork(t, mid)
 		linMustPut(t, top, "f", Document{Language: c.lang, Source: []byte(c.src2)})
-		direct := linMustFork(t, base)
-		linMustPut(t, direct, "f", Document{Language: c.lang, Source: []byte(c.src2)})
+		again := linMustFork(t, base)
+		linMustPut(t, again, "f", Document{Language: c.lang, Source: []byte(c.src0)})
+		other := linMustFork(t, again)
+		linMustPut(t, other, "f", Document{Language: c.lang, Source: []byte(c.src2)})
 		got, err := top.ChangedRangesSince(base, "f")
 		if err != nil {
 			t.Fatalf("%s: ChangedRangesSince: %v", c.name, err)
 		}
-		want, err := direct.ChangedRanges("f")
+		want, err := other.ChangedRangesSince(base, "f")
 		if err != nil {
-			t.Fatalf("%s: direct ChangedRanges: %v", c.name, err)
+			t.Fatalf("%s: other ChangedRangesSince: %v", c.name, err)
 		}
 		linAssertRangesEqual(t, c.name, got, want)
 		crsAssertRangesWellFormed(t, got, []byte(c.src2))
-		direct.Close()
+		other.Close()
+		again.Close()
 		top.Close()
 		mid.Close()
 		base.Close()

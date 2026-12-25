@@ -12,23 +12,13 @@
 // Parsing is lazy. The first Tree call for a document parses it in
 // full, derives it incrementally from the nearest ancestor version, or
 // shares the ancestor's tree when this layer's version is identical to
-// the ancestor's. A derived tree is what tree-sitter's incremental
-// parse produces from the base tree and the edit. For rare inputs it
-// differs from a fresh parse of the same bytes while both are valid
-// parses, exactly as in the pinned C runtime (differential test
-// TestCcoreIncrementalFreshWitnessMatchesC in
-// cgo_harness/ccore_incremental_fresh_witness_c_test.go specifies
-// this behaviour for the Make and JavaScript witnesses). Set
-// Options.FreshParse (NewWithOptions) when a tree must depend on the
-// file's bytes and language alone; a fork inherits the option.
-// Reading a changed file through Tree then costs one full parse of
-// that file. ChangedRanges and ChangedRangesSince also need the
-// other tree, so they parse it if nothing has read it yet. Two
-// fallbacks apply in the default mode: a changed file is not derived
-// from a base tree whose root has a syntax error, and if an
-// incremental derivation produces a tree with syntax errors, the
-// document is parsed in full instead, so a view of a file with
-// syntax errors costs a full parse.
+// the ancestor's. The tree is always that of a full parse of the
+// document's bytes: it depends on the bytes and the language alone, not
+// on the versions before it. A document is parsed in full when the
+// ancestor's tree has a syntax error, and when the derived tree has
+// one, so a view of a file with syntax errors costs a full parse.
+// ChangedRanges and ChangedRangesSince also need the other tree, so
+// they parse it if nothing has read it yet.
 // A Document's TokenSource factory runs while the document's entry is
 // locked; it must not call back into the layer stack. Trees returned
 // by Tree are shared and read-only:
@@ -55,7 +45,7 @@
 // comment opener (see below).
 //
 // Lineage and promotion: Parent returns the layer a layer was forked
-// from, or nil for a layer made by New, NewWithOptions or Flatten and
+// from, or nil for a layer made by New or Flatten and
 // for a nil receiver, and it works on a closed layer.
 // Document(name) (Document, bool) returns the document visible under
 // name (its bytes, language and token source) without parsing, and
@@ -82,12 +72,9 @@
 // from the ancestor's entry, it takes the incremental route; this
 // can also happen across a chain of two or more layers. When that
 // ancestor is the receiver's parent, it also equals
-// ChangedRanges(name). In every other case (Options.FreshParse, a
-// view parsed in full, or a tree not derived incrementally from
-// that ancestor entry) it compares the trees node by node. The
-// node-by-node comparison (used with Options.FreshParse, for views
-// that were parsed in full, and by ChangedRangesSince when the
-// tree was not derived incrementally from the ancestor entry) runs
+// ChangedRanges(name). In every other case (a view parsed in full, or
+// a tree not derived incrementally from that ancestor entry) it
+// compares the trees node by node. The node-by-node comparison runs
 // on copies of the two trees, so it holds no lock while it walks
 // and keeps no memory after it returns. Its time is linear in the
 // size of the two trees, but it is slower than the incremental
@@ -98,19 +85,14 @@
 // of minified JSON or JavaScript gives one small range (8 bytes in
 // the measured case). A wide result comes from an edit that
 // changes how the text after it is parsed, such as a deleted quote
-// or comment opener. Without FreshParse, two documents
-// with equal bytes can still have different trees, because an
-// incremental parse and a fresh parse can differ for rare inputs,
-// exactly as in the pinned C runtime; then ChangedSince does not
-// report the name and ChangedRangesSince still returns ranges. With
-// FreshParse, a tree depends only on the bytes and the language, so
-// equal bytes give nil when the language also matches and neither
-// document has a token source. For a name
+// or comment opener. A tree depends only on the bytes and the
+// language, so equal bytes give nil when the language also matches and
+// neither document has a token source. For a name
 // visible here but not in the ancestor, ChangedRangesSince returns
 // what ChangedRanges returns for a document that is new in a layer,
 // and it returns ErrNotFound when the name is not visible here.
 // Flatten walks every name visible through the chain and returns a
-// new, unsealed root layer with the same Options, holding one entry
+// new, unsealed root layer, holding one entry
 // for every visible name with the same Document: a tree already
 // built is copied so nothing is parsed again, and an unbuilt tree
 // stays lazy. The result shares the parser pools and the Stats

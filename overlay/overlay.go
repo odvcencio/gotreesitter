@@ -65,29 +65,9 @@ type Stats struct {
 	Shared uint64
 }
 
-// Options configures the root layer created by NewWithOptions. A fork
-// inherits its parent's options.
-type Options struct {
-	// FreshParse, when set, makes every changed file parse fresh from
-	// its bytes instead of deriving a tree incrementally from the
-	// nearest ancestor version, so a tree depends only on the file's
-	// bytes and language. The cost is a full parse per changed file
-	// (an unchanged file still shares its ancestor's tree, which in a
-	// FreshParse stack is itself a fresh parse of the same bytes).
-	// ChangedRanges keeps working: a fresh entry's ranges are computed
-	// from the hunks against the comparable ancestor version, as for
-	// any other fresh parse. That comparison walks the two trees
-	// node by node on copies, so its cost is linear in the size of
-	// the trees (about 15 ms on a 54 KB Go file), where the default
-	// mode takes well under 1 ms.
-	FreshParse bool
-}
-
 // sharedState is the state shared by one stack of layers: the parser
-// pools and the parse counters. It is created by NewWithOptions and
-// shared (not copied) by Fork, so a fork inherits the root's options.
+// pools and the parse counters. Fork shares it, it does not copy it.
 type sharedState struct {
-	freshParse  bool
 	fresh       atomic.Uint64
 	incremental atomic.Uint64
 	reparsed    atomic.Uint64
@@ -105,8 +85,8 @@ type sharedState struct {
 	pools map[*gotreesitter.Language]*sync.Pool
 }
 
-func newSharedState(opts Options) *sharedState {
-	return &sharedState{freshParse: opts.FreshParse, pools: make(map[*gotreesitter.Language]*sync.Pool)}
+func newSharedState() *sharedState {
+	return &sharedState{pools: make(map[*gotreesitter.Language]*sync.Pool)}
 }
 
 // poolFor returns the parser pool for lang, creating it on first use.
@@ -292,8 +272,7 @@ func (e *entry) discardBuiltLocked() {
 
 // Layer is one view over a set of named documents: its own entries on
 // top of its parent's view. A Layer is safe for concurrent use. A
-// Layer must be created with New or NewWithOptions; the zero value is
-// not usable.
+// Layer must be created with New; the zero value is not usable.
 type Layer struct {
 	shared *sharedState
 	parent *Layer
@@ -311,21 +290,10 @@ type Layer struct {
 	treesReleased bool
 }
 
-// New returns a root layer with no documents. It is
-// NewWithOptions(Options{}).
+// New returns a root layer with no documents.
 func New() *Layer {
-	return NewWithOptions(Options{})
-}
-
-// NewWithOptions returns a root layer with no documents, configured
-// by opts. With opts.FreshParse set, every changed file is parsed
-// fresh from its bytes (a full parse per changed file) instead of
-// being derived incrementally, so a tree depends only on the file's
-// bytes and language; see Options and Tree. A fork inherits the
-// options.
-func NewWithOptions(opts Options) *Layer {
 	return &Layer{
-		shared:  newSharedState(opts),
+		shared:  newSharedState(),
 		entries: make(map[string]*entry),
 	}
 }
@@ -333,14 +301,7 @@ func NewWithOptions(opts Options) *Layer {
 // Fork returns a child layer that sees everything l sees. Forking costs
 // the same however many documents l has: no tree is copied or parsed.
 // Fork seals l, so from then on l.Put and l.Delete return ErrSealed.
-// Fork returns ErrClosed if l is closed. The child inherits l's
-// options, including Options.FreshParse. Without FreshParse, a tree
-// the child derives for a changed file is the result of tree-sitter's
-// incremental parse from the ancestor tree and the edit, which for
-// rare inputs differs from a fresh parse of the same bytes while both
-// are valid parses, exactly as in the pinned C runtime (differential
-// test TestCcoreIncrementalFreshWitnessMatchesC in
-// cgo_harness/ccore_incremental_fresh_witness_c_test.go); see Tree.
+// Fork returns ErrClosed if l is closed.
 func (l *Layer) Fork() (*Layer, error) {
 	if l == nil {
 		return nil, ErrClosed
@@ -360,7 +321,7 @@ func (l *Layer) Fork() (*Layer, error) {
 }
 
 // Parent returns the layer l was forked from, or nil for a layer
-// made by New, NewWithOptions or Flatten, and for a nil receiver. It
+// made by New or Flatten, and for a nil receiver. It
 // works on a closed layer: the parent never changes after l is
 // created, so no lock is needed to read it.
 func (l *Layer) Parent() *Layer {
@@ -520,23 +481,13 @@ func (l *Layer) Document(name string) (Document, bool) {
 // document replaces it. Tree returns ErrNotFound when name is absent or
 // deleted, and ErrClosed when this layer is closed.
 //
-// A derived tree is what tree-sitter's incremental parse produces
-// from the base tree and the edit. For rare inputs it differs from a
-// fresh parse of the same bytes while both are valid parses, exactly
-// as in the pinned C runtime (differential test
-// TestCcoreIncrementalFreshWitnessMatchesC in
-// cgo_harness/ccore_incremental_fresh_witness_c_test.go specifies
-// this behaviour for the Make and JavaScript witnesses). Set
-// Options.FreshParse (see NewWithOptions) when a tree must depend on
-// the file's bytes and language alone; that costs a full parse per
-// changed file. Two fallback rules still apply in the default mode:
-// a file is not derived from a base tree whose root has a syntax
-// error (or no root), and if an incremental derivation produces a
-// tree with syntax errors (or no root), it is discarded and the
-// document is parsed in full instead, so a view of a file with syntax
-// errors costs a full parse. A tree whose parse stopped early (see
-// Tree.ParseStopReason in the root package) is cached and returned
-// with a nil error, as Parser.Parse does.
+// The tree is that of a full parse of the document's bytes, whether it
+// was parsed in full or derived from an ancestor's tree, so it depends
+// on the bytes and the language alone. Two cases always take a full
+// parse: the ancestor's tree has a syntax error, or the new tree has
+// one. A tree whose parse stopped early (see Tree.ParseStopReason in
+// the root package) is cached and returned with a nil error, as
+// Parser.Parse does.
 func (l *Layer) Tree(name string) (*gotreesitter.Tree, error) {
 	if l == nil || l.isClosed() {
 		return nil, ErrClosed
@@ -609,13 +560,6 @@ func (l *Layer) buildEntryLockedInner(ent *entry, name string) {
 		baseEnt.doc.TokenSource == nil && ent.doc.TokenSource == nil
 	if usable {
 		switch {
-		case l.shared.freshParse && !bytes.Equal(baseEnt.doc.Source, ent.doc.Source):
-			// Options.FreshParse: parse only this changed file
-			// fresh from its bytes (fall through below) without
-			// building the base tree first. The base is parsed
-			// later only if ChangedRanges or ChangedRangesSince
-			// needs it. ChangedRanges still works for the fresh
-			// entry.
 		case bytes.Equal(baseEnt.doc.Source, ent.doc.Source):
 			baseTree, baseErr, detached := baseLayer.ensureEntryTree(baseEnt, name)
 			if detached || baseErr != nil || baseTree == nil {
@@ -815,10 +759,7 @@ func copyBaseTree(baseEnt *entry) *gotreesitter.Tree {
 // incremental result with errors may differ from a fresh parse of the
 // same bytes, so an error view is served by the fresh parse. The
 // caller likewise does not derive at all from a base whose root has
-// a syntax error (or no root), or in a FreshParse stack (see
-// buildEntryLockedInner). A clean derived result is kept as the
-// incremental parse produced it, even where that differs from a
-// fresh parse, exactly as in the pinned C runtime.
+// a syntax error (or no root); see buildEntryLockedInner.
 func (l *Layer) buildIncrementalLocked(ent *entry, baseEnt *entry) bool {
 	hunks, hunksGaveUp := spanEditsChecked(baseEnt.doc.Source, ent.doc.Source)
 	if len(hunks) == 0 {
@@ -1089,9 +1030,8 @@ func (l *Layer) changedRangesForEntry(ent *entry, name string) ([]gotreesitter.R
 // DiffChangedRanges: this entry's tree was parsed in full, not
 // derived by an incremental reparse of an edited copy of the base
 // tree, so the core diff route would be unsound. With equal bytes
-// in a default-mode stack the two trees can still differ, so they
-// are compared structurally with no hunks; with FreshParse a tree
-// depends only on bytes and language, so equal bytes give nil.
+// nothing has changed, because a tree depends on the bytes and the
+// language alone.
 func (l *Layer) freshChangedRanges(ent *entry, name string) []gotreesitter.Range {
 	whole := []gotreesitter.Range{wholeDocumentRange(ent.doc.Source)}
 	owner, baseEnt, found := l.findAncestorEntry(name)
@@ -1100,19 +1040,12 @@ func (l *Layer) freshChangedRanges(ent *entry, name string) []gotreesitter.Range
 		baseEnt.doc.TokenSource != nil || ent.doc.TokenSource != nil {
 		return whole
 	}
-	var hunks []hunk
 	if bytes.Equal(baseEnt.doc.Source, ent.doc.Source) {
-		if l.shared.freshParse {
-			return nil
-		}
-		// Default mode with equal bytes: the trees may still
-		// differ. Compare them structurally with no hunks below.
-	} else {
-		var gaveUp bool
-		hunks, gaveUp = spanEditsChecked(baseEnt.doc.Source, ent.doc.Source)
-		if gaveUp || len(hunks) == 0 {
-			return whole
-		}
+		return nil
+	}
+	hunks, gaveUp := spanEditsChecked(baseEnt.doc.Source, ent.doc.Source)
+	if gaveUp || len(hunks) == 0 {
+		return whole
 	}
 	baseTree, _, detached := owner.ensureEntryTree(baseEnt, name)
 	if detached || baseTree == nil {
@@ -1125,10 +1058,7 @@ func (l *Layer) freshChangedRanges(ent *entry, name string) []gotreesitter.Range
 	defer oldCopy.Release()
 	defer newCopy.Release()
 	oldSource := baseEnt.doc.Source
-	var all []gotreesitter.Range
-	if len(hunks) > 0 {
-		all = append(all, computeHunkChangedRanges(oldCopy, newCopy, oldSource, ent.doc.Source, hunks)...)
-	}
+	all := computeHunkChangedRanges(oldCopy, newCopy, oldSource, ent.doc.Source, hunks)
 	all = append(all, structuralChangedRanges(oldCopy, newCopy, oldSource, ent.doc.Source, hunks)...)
 	return mergeChangedRanges(all)
 }
@@ -1145,31 +1075,26 @@ func (l *Layer) freshChangedRanges(ent *entry, name string) []gotreesitter.Range
 // incrementally from the ancestor's entry, the result equals
 // ChangedRanges(name) (including when l did not put name, where both
 // are nil because the visible documents are then the same); in
-// every other case (a chain of two or more layers, Options.FreshParse,
-// or a view parsed in full) the two trees are compared node by node
+// every other case (a chain of two or more layers, or a view parsed
+// in full) the two trees are compared node by node
 // with structuralChangedRanges, which is sound for any two trees of
 // the same language. DiffChangedRanges is used only when l's tree
 // is the incremental reparse of exactly the ancestor entry's edited
 // copy (the entry recorded as derivedFrom), the one case where its
-// core route is sound. With equal bytes, nil is returned only when
-// both layers resolve to the same stored entry or the stack uses
-// FreshParse and neither document has a token source; otherwise
-// (without FreshParse two documents with equal bytes can still
-// have different trees) the trees are compared structurally with
-// no hunks. When name is visible in l but not in ancestor, when the
-// languages differ, when either side has a TokenSource, when the
-// line diff gives up under its size caps, or when the ancestor
-// entry is no longer usable, the whole document is returned, the
-// same convention ChangedRanges uses for a document that is new in
-// a layer. Except that a build or parse error of this layer's
-// document is returned instead (as ChangedRanges does) when the
-// document's tree cannot be built at all. It returns ErrNotFound if name is not visible in l,
-// ErrNotAncestor if ancestor is neither l nor on its parent chain,
-// and ErrClosed if l is closed. A closed ancestor is accepted as
-// long as l is open: Close releases a layer's trees only when it
-// is closed and has no open children (see Close), and Fork counts
-// each child, so while l is open every layer on its chain keeps
-// its entries and trees.
+// core route is sound. With equal bytes the result is nil. When name
+// is visible in l but not in ancestor, when the languages differ, when
+// either side has a TokenSource, when the line diff gives up under its
+// size caps, or when the ancestor entry is no longer usable, the whole
+// document is returned, the same convention ChangedRanges uses for a
+// document that is new in a layer. Except that a build or parse error
+// of this layer's document is returned instead (as ChangedRanges does)
+// when the document's tree cannot be built at all. It returns
+// ErrNotFound if name is not visible in l, ErrNotAncestor if ancestor
+// is neither l nor on its parent chain, and ErrClosed if l is closed.
+// A closed ancestor is accepted as long as l is open: Close releases a
+// layer's trees only when it is closed and has no open children (see
+// Close), and Fork counts each child, so while l is open every layer
+// on its chain keeps its entries and trees.
 func (l *Layer) ChangedRangesSince(ancestor *Layer, name string) ([]gotreesitter.Range, error) {
 	if l == nil || l.isClosed() {
 		return nil, ErrClosed
@@ -1230,24 +1155,14 @@ func (l *Layer) ChangedRangesSince(ancestor *Layer, name string) ([]gotreesitter
 			entA.doc.TokenSource != nil || entL.doc.TokenSource != nil {
 			return []gotreesitter.Range{wholeDocumentRange(entL.doc.Source)}, nil
 		}
-		var hunks []hunk
 		if bytes.Equal(entA.doc.Source, entL.doc.Source) {
-			if l.shared.freshParse {
-				// Languages match and neither side has a token
-				// source (checked above), so a fresh tree depends
-				// only on the equal bytes: nil. The same-entry
-				// case already returned nil above.
-				return nil, nil
-			}
-			// Equal bytes without FreshParse: the trees may
-			// still differ; compare them structurally with no
-			// hunks below.
-		} else {
-			var gaveUp bool
-			hunks, gaveUp = spanEditsChecked(entA.doc.Source, entL.doc.Source)
-			if gaveUp || len(hunks) == 0 {
-				return []gotreesitter.Range{wholeDocumentRange(entL.doc.Source)}, nil
-			}
+			// The languages match and neither side has a token
+			// source (checked above), so the trees are equal.
+			return nil, nil
+		}
+		hunks, gaveUp := spanEditsChecked(entA.doc.Source, entL.doc.Source)
+		if gaveUp || len(hunks) == 0 {
+			return []gotreesitter.Range{wholeDocumentRange(entL.doc.Source)}, nil
 		}
 		// Build the ancestor tree next, holding no lock, exactly as
 		// Tree does through ensureEntryTree on the owning layer.
@@ -1357,10 +1272,7 @@ func (l *Layer) ChangedRangesSince(ancestor *Layer, name string) ([]gotreesitter
 			// intermediate entries, parsed in full, or shared),
 			// so DiffChangedRanges on an edited copy of entA
 			// would skip real differences outside the hunks.
-			var all []gotreesitter.Range
-			if len(hunks) > 0 {
-				all = append(all, computeHunkChangedRanges(snap.oldCopy, snap.newCopy, entA.doc.Source, entL.doc.Source, hunks)...)
-			}
+			all := computeHunkChangedRanges(snap.oldCopy, snap.newCopy, entA.doc.Source, entL.doc.Source, hunks)
 			all = append(all, structuralChangedRanges(snap.oldCopy, snap.newCopy, entA.doc.Source, entL.doc.Source, hunks)...)
 			return mergeChangedRanges(all)
 		}()
@@ -2168,7 +2080,7 @@ func (l *Layer) Names() []string {
 
 // Flatten returns a new root layer that holds one entry for every
 // name visible in l, with the same Document. The new layer has no
-// parent, is not sealed, and shares l's options and parser pools
+// parent, is not sealed, and shares l's parser pools
 // (it shares the same shared state, as a fork does), so its Stats
 // counters are the stack's counters; nothing is parsed again for a
 // name whose tree l's view already built: the new entry gets its
