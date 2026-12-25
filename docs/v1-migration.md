@@ -179,8 +179,7 @@ on `internal/ccore` by default.
     `(*Parser).SetProgressCallback` for public parse observation.
 - **Work limits**: `ParseWorkLimits.StackDepthLimit` was removed.
   - **Migration**: Configure `IterationLimit` and `NodeLimit` on
-    `ParseWorkLimits` instead (the `ParseStopStackDepthLimit` stop-reason
-    constant remains defined on `ParseStopReason`).
+    `ParseWorkLimits` instead.
 
 ### 3. Legacy external-scanner hint and checkpoint interfaces
 
@@ -258,7 +257,7 @@ fresh. `IncrementalParseProfile.ReuseUnsupported` is then true, and
 - **`ParseRuntime`** drops 313 legacy internal timing, GSS, merge, arena,
   equivalence-cache, pending-parent, recovery, and stop-diagnostic fields. The
   surviving public fields are:
-  `StopReason`, `RetryStopReason`, `IncrementalOldTreeReuseRoute`, `SourceLen`,
+  `StopReason`, `IncrementalOldTreeReuseRoute`, `SourceLen`,
   `ExpectedEOFByte`, `RootEndByte`, `Truncated`, `TokenSourceEOFEarly`,
   `TokensConsumed`, `LastTokenEndByte`, `LastTokenSymbol`, `LastTokenWasEOF`,
   `IterationLimit`, `NodeLimit`, `MemoryBudgetBytes`, `MemoryBudgetStopSource`,
@@ -449,7 +448,7 @@ load it.
 | `gob.NewDecoder(r).Decode(&lang)` | `lang, err := gotreesitter.LoadLanguage(data)` |
 | `gob.NewEncoder(w).Encode(lang)` | `data, err := gotreesitter.EncodeLanguageBlob(lang)` |
 | `RepairNoLookaheadLexModes(lang)` | Delete the call. `LoadLanguage` marks the states that need it. The call marked more of them, and correct files of Haskell, Swift, reStructuredText, Org, PureScript and Norg then had errors that they do not have in C. |
-| `InferGeneratedRepeatAuxMetadata(lang)` | Delete the call. `LoadLanguage` does this. |
+| `InferGeneratedRepeatAuxMetadata(lang)` | Delete the call. Nothing needs it. |
 | `UnwrapLanguageBlobVersionHeader(data)` | `LoadLanguage(data)`, then `lang.BlobInfo()` |
 | `ReadAllGzipWithSizeHint`, `Wrap…` and `Unwrap…` of the version header and the envelope, `EncodeLargeStateGotosTrailer`, `DecodeLargeStateGotosTrailer` | `LoadLanguage` and `EncodeLanguageBlob` read and write the whole file. |
 | the sum of the table sizes | `lang.Size()` |
@@ -465,6 +464,24 @@ too.
 `EncodeLanguageBlob`, `grammargen` and `ts2go` write grammar files in the format that the
 built-in grammars have had since `v1.0.0-rc.3`. The files are about half as large and
 load faster. Versions before `v1.0.0-rc.3` cannot read them.
+
+### 13. Stop reasons and duplicate names (after `v1.0.0-rc.4`)
+
+These names had no effect any more, or were a second spelling of another one:
+
+| Before | After |
+| --- | --- |
+| `tree.RetryStopReason()`, `ParseRuntime.RetryStopReason` | Delete the check. It has returned `none` for every tree since `v1.0.0-rc.1`. When a timeout or a cancellation ends a parse, `tree.ParseStopReason()` says so. |
+| `ParseStopNoStacksAlive`, `ParseStopStackDepthLimit`, `ParseStopReuseBudget`, `ParseStopInvariantViolation` | Delete the case. No parse has ended for these reasons since `v1.0.0-rc.1`. |
+| `SymbolMetadata.GeneratedRepeatAux` | Nothing replaces it. The names of these symbols end in `_repeat` and a number. |
+| `grammargen.JSGrammar`, `JSXGrammar` and `JavascriptGrammar` | `grammargen.JavaScriptGrammar` |
+| `grammargen.TSGrammar` and `TypescriptGrammar` | `grammargen.TypeScriptGrammar` |
+| `grammargen.TsxGrammar` | `grammargen.TSXGrammar` |
+
+`QueryCursor.SetByteRange` and `SetPointRange` now return a `bool`. It is false, as in C,
+when the end of the range lies before its start; the cursor then keeps the range it had.
+Your calls stay as they are. Only an interface of yours that lists one of these methods
+needs the new result.
 
 ## Before and after examples
 

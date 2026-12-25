@@ -619,12 +619,6 @@ func (t *Tree) Release() {
 	(*engine.Tree)(unsafe.Pointer(t)).Release()
 }
 
-// RetryStopReason reports whether a timeout or cancellation cut retry work short.
-func (t *Tree) RetryStopReason() ParseStopReason {
-	r0 := (*engine.Tree)(unsafe.Pointer(t)).RetryStopReason()
-	return ParseStopReason(r0)
-}
-
 // RootNode returns the tree's root node. Returns nil for a nil tree.
 func (t *Tree) RootNode() *Node {
 	r0 := (*engine.Tree)(unsafe.Pointer(t)).RootNode()

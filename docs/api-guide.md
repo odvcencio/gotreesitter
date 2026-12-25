@@ -292,7 +292,8 @@ cursor.SetPointRange(gotreesitter.Point{Row: 5000}, gotreesitter.Point{Row: 5050
 cursor.SetContainingPointRange(gotreesitter.Point{Row: 4500}, gotreesitter.Point{Row: 5550})
 ```
 
-`SetContainingByteRange` does the same with bytes.
+`SetContainingByteRange` does the same with bytes. All four return false, and change nothing,
+when the end of the range lies before its start.
 
 ### `NextMatch` vs `NextCapture`
 

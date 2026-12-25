@@ -2252,7 +2252,7 @@ func encodeLanguageFieldsV3(l *LanguageFields) []byte {
 		var metaFlagS, metaCustomIdxS v3Writer
 		var customNames []string
 		for i, sm := range l.SymbolMetadata {
-			f := boolMask(sm.Visible, sm.Named, sm.Supertype, sm.GeneratedRepeatAux)
+			f := boolMask(sm.Visible, sm.Named, sm.Supertype, isRepetitionSymbol(l.SymbolMetadata, l.SymbolNames, l.TokenCount, i))
 			if i < len(l.SymbolNames) && sm.SymbolName == l.SymbolNames[i] {
 				f |= 16
 			} else {
@@ -2546,11 +2546,10 @@ func decodeLanguageFieldsV3(raw []byte) (*LanguageFields, error) {
 				symName = customMap[i]
 			}
 			l.SymbolMetadata[i] = SymbolMetadata{
-				SymbolName:         symName,
-				Visible:            f&1 != 0,
-				Named:              f&2 != 0,
-				Supertype:          f&4 != 0,
-				GeneratedRepeatAux: f&8 != 0,
+				SymbolName: symName,
+				Visible:    f&1 != 0,
+				Named:      f&2 != 0,
+				Supertype:  f&4 != 0, // f&8: isRepetitionSymbol
 			}
 		}
 		if err := metaFlagS.done("v3 symbol_metadata flags"); err != nil {

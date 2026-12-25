@@ -211,22 +211,8 @@ func TestTablebuildJSONBlobAgainstPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The one known difference: json.bin was last written on 19 Sep 2026,
-	// before ts2go kept the end-token accept (ref.RestoreEndAccept).
-	const endState = 21
-	d := ref.Compare(port, want)
-	if d == nil || d.Section != "L5 lex" || d.Index != endState || d.PortField != "end=false" || d.RefField != "end=true" {
-		t.Fatalf("json.bin: want the known difference at L5 lex %d first, got:\n%v", endState, d)
-	}
-	t.Logf("known difference:\n%s", d)
-	if err := ref.RestoreEndAccept(lang, endState); err != nil {
-		t.Fatal(err)
-	}
-	if port, err = ref.LanguageRecords(lang, ref.NoExtra, "L4"); err != nil {
-		t.Fatal(err)
-	}
 	if d := ref.Compare(port, want); d != nil {
-		t.Fatalf("json.bin differs from the pinned parser.c beyond the known end accept:\n%s", d)
+		t.Fatalf("json.bin differs from the pinned parser.c:\n%s", d)
 	}
 	t.Logf("json.bin equals the pinned parser.c: %d records in %d sections", len(want), len(ref.Sections(want)))
 
@@ -238,7 +224,7 @@ func TestTablebuildJSONBlobAgainstPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d = ref.Compare(port, want)
+	d := ref.Compare(port, want)
 	if d == nil {
 		t.Fatalf("a changed cell (state %d: %s to %s) was not found", state, before, after)
 	}
