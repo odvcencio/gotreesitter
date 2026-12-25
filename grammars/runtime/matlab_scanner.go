@@ -121,6 +121,8 @@ var matKeywords = []string{
 	"otherwise", "parfor", "persistent", "return", "spmd", "switch", "try", "while",
 }
 
+var matAllowedCommands = [...]string{"methods", "arguments", "enumeration", "events"}
+
 type matlabState struct {
 	isInsideCommand        bool
 	lineContinuation       bool
@@ -320,21 +322,22 @@ func matConsumeLineContinuation(lexer *gotreesitter.ExternalLexer) bool {
 	return true
 }
 
-func matConsumeIdentifier(lexer *gotreesitter.ExternalLexer) string {
-	var buf []byte
-	if matIsIdentifierChar(lexer.Lookahead(), true) {
-		buf = append(buf, byte(lexer.Lookahead()))
-		lexer.Advance(false)
-		for matIsIdentifierChar(lexer.Lookahead(), false) {
-			if len(buf) >= 256 {
-				return ""
-			}
-			buf = append(buf, byte(lexer.Lookahead()))
-			lexer.Advance(false)
-		}
-		return string(buf)
+func matConsumeIdentifier(lexer *gotreesitter.ExternalLexer, buf *[256]byte) []byte {
+	if !matIsIdentifierChar(lexer.Lookahead(), true) {
+		return nil
 	}
-	return ""
+	buf[0] = byte(lexer.Lookahead())
+	n := 1
+	lexer.Advance(false)
+	for matIsIdentifierChar(lexer.Lookahead(), false) {
+		if n >= len(buf) {
+			return nil
+		}
+		buf[n] = byte(lexer.Lookahead())
+		n++
+		lexer.Advance(false)
+	}
+	return buf[:n]
 }
 
 // matSkipWhitespaces skips whitespace (using skip=true).
@@ -386,9 +389,9 @@ func matConsumeCommentLine(lexer *gotreesitter.ExternalLexer) {
 	}
 }
 
-func matIsKeyword(s string) bool {
+func matIsKeyword(s []byte) bool {
 	for _, kw := range matKeywords {
-		if kw == s {
+		if string(s) == kw {
 			return true
 		}
 	}
@@ -571,23 +574,22 @@ func matScanCommand(scanner *matlabState, lexer *gotreesitter.ExternalLexer, val
 		return false
 	}
 
-	buffer := matConsumeIdentifier(lexer)
+	var idBuf [256]byte
+	buffer := matConsumeIdentifier(lexer, &idBuf)
 	lexer.MarkEnd()
 
-	allowedCommands := []string{"methods", "arguments", "enumeration", "events"}
-
-	if buffer != "" {
+	if len(buffer) > 0 {
 		if lexer.Lookahead() == '.' {
 			// Since it is not followed by a space, it cannot be a command.
-			if buffer == "get" || buffer == "set" {
+			if string(buffer) == "get" || string(buffer) == "set" {
 				return false
 			}
 			// Check for line continuation
 			if matConsumeLineContinuation(lexer) {
 				// If it is a keyword, yield to the internal scanner
 				for _, kw := range matKeywords {
-					if kw == buffer {
-						if buffer == "enumeration" {
+					if string(buffer) == kw {
+						if string(buffer) == "enumeration" {
 							goto checkEnumeration
 						}
 						return false
@@ -598,8 +600,8 @@ func matScanCommand(scanner *matlabState, lexer *gotreesitter.ExternalLexer, val
 			return true
 		}
 		// The following keywords are allowed as commands if they get 1 argument
-		for _, cmd := range allowedCommands {
-			if cmd == buffer {
+		for _, cmd := range matAllowedCommands {
+			if string(buffer) == cmd {
 				goto checkCommandForArgument
 			}
 		}
@@ -1180,27 +1182,18 @@ func matScanEntryDelimiter(lexer *gotreesitter.ExternalLexer, skipped int, syms 
 	}
 
 	// These chars mean we cannot end the cell here.
-	noEnd := []rune{']', '}', '&', '|', '=', '<', '>', '*', '/', '\\', '^', ';', ':'}
-	for _, ch := range noEnd {
-		if lexer.Lookahead() == ch {
-			return false
-		}
-	}
-
-	if lexer.Lookahead() == '~' {
+	switch lexer.Lookahead() {
+	case ']', '}', '&', '|', '=', '<', '>', '*', '/', '\\', '^', ';', ':':
+		return false
+	case '~':
 		lexer.Advance(false)
 		return lexer.Lookahead() != '='
-	}
-
-	maybeEnd := []rune{'+', '-'}
-	for _, ch := range maybeEnd {
-		if lexer.Lookahead() == ch {
-			lexer.Advance(false)
-			if lexer.Lookahead() == ' ' {
-				return false
-			}
-			return skipped != 0
+	case '+', '-':
+		lexer.Advance(false)
+		if lexer.Lookahead() == ' ' {
+			return false
 		}
+		return skipped != 0
 	}
 
 	if skipped != 0 {
@@ -1219,10 +1212,11 @@ func matScanEntryDelimiter(lexer *gotreesitter.ExternalLexer, skipped int, syms 
 // ---------------------------------------------------------------------------
 
 func matScanIdentifier(lexer *gotreesitter.ExternalLexer, syms *[matTokenCount]gotreesitter.Symbol) bool {
-	buffer := matConsumeIdentifier(lexer)
-	if buffer != "" {
+	var idBuf [256]byte
+	buffer := matConsumeIdentifier(lexer, &idBuf)
+	if len(buffer) > 0 {
 		if lexer.Lookahead() == '.' {
-			if buffer == "get" || buffer == "set" {
+			if string(buffer) == "get" || string(buffer) == "set" {
 				return false
 			}
 			lexer.SetResultSymbol(syms[matTokIdentifier])
