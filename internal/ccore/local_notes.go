@@ -374,15 +374,6 @@ func (p *Parser) noteCount(kids, others []Handle, at uint32) {
 	}
 }
 
-// noteLinks notes the places at which an extra can change whether the parser takes two trees
-// at byte at for equivalent (addLink): it goes by their size and the number of their children.
-func (p *Parser) noteLinks(a, b Handle, at uint32) {
-	if a != b && a != 0 && b != 0 && p.symbol(a) == p.symbol(b) && p.childCount(a) != 0 && p.childCount(b) != 0 &&
-		p.totalSize(a).bytes == p.totalSize(b).bytes {
-		p.noteCount(p.children(a), p.children(b), at)
-	}
-}
-
 // noteOrder notes the places at which an extra can change the order of the versions after a
 // reduction that takes its children off the stack in several ways. The parser goes all ways
 // at once, one node at a time. With one more extra on it, a way takes longer.
