@@ -294,7 +294,7 @@ func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExte
 		*entry = e
 		// a word that is or begins with a keyword: the lexer can read it as that in another state
 		word := p.local.on && leafSym == p.t.KeywordCapture && p.isKeyword(p.firstLeaf(result))
-		if p.local.on && position == p.local.known && !(word && p.wasKeyword(position)) {
+		if p.local.on && position == p.local.known {
 			p.local.known = maxByte
 		} else if p.local.on && (word || p.t.LexModes[*state] != p.t.LexModes[leafState]) || !p.canReuseFirstLeafFields(*state, leafSym, leafState, isKw, nodeState, sizeBytes, e) {
 			if p.logf != nil {

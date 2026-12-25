@@ -603,8 +603,9 @@ func (p *Parser) growStack() bool {
 
 // takesWhole reports whether a parse without an old tree makes the old node that the reuse
 // cursor is at: the token that ended it is still there, and there was one version all the
-// way through it. Another version could have used what is before the node, and the stack can
-// have something else there now.
+// way through it and after that token. Another version could have used what is before the
+// node, and the stack can have something else there now. Or it could have read the token again
+// in another state, and the old tree does not tell what the token was before that.
 func (p *Parser) takesWhole() bool {
 	t := &p.notes
 	last := &p.rn[len(p.rn)-1]
@@ -614,7 +615,8 @@ func (p *Parser) takesWhole() bool {
 	}
 	end := last.byteOffset + size
 	shift := t.edit.shift(end > t.edit.start)
-	return !hasSpan(t.was[unsurePlaces], placeAt(last.byteOffset)+1-shift, placeAt(end)+1-shift) && p.nextKept()
+	next, kept := p.nextKept(end)
+	return kept && !hasSpan(t.was[unsurePlaces], placeAt(last.byteOffset)+1-shift, placeAt(next)+2-shift)
 }
 
 // takeExtras puts the extras after h on the stack, if h is an old node that version has taken
@@ -637,17 +639,19 @@ func (p *Parser) takeExtras(version int, h Handle) {
 	}
 }
 
-// nextKept reports whether the first token after the node that the reuse cursor is at has
-// not changed, and neither have the extras before that token.
-func (p *Parser) nextKept() bool {
+// nextKept returns where the first token after the node is that the reuse cursor is at. The node
+// ends at end. kept tells that neither the token nor an extra before it has changed.
+func (p *Parser) nextKept(end uint32) (next uint32, kept bool) {
+	next = end
 	for i := len(p.rn) - 1; i > 0; i-- {
 		for _, h := range p.children(p.rn[i-1].tree)[p.rn[i].childIndex+1:] {
 			if kept, last := p.firstKept(h); last {
-				return kept
+				return next, kept
 			}
+			next += p.totalSize(h).bytes
 		}
 	}
-	return true
+	return next, true
 }
 
 // firstKept is nextKept for the tokens in h. last tells that there is a changed token or extra

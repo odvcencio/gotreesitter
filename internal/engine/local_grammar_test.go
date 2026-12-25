@@ -197,6 +197,10 @@ var localRules = []struct {
 		n4: $ => choice(prec.right(1, seq($.n4, 'b', repeat(seq($.n1, repeat('b'))))), seq(')', $.n2, ')', ')'), prec.dynamic(2, ')')),
 		n5: $ => seq('b', ')', ')', $.n1),`},
 	{rule: "nor if the token after it has changed", text: "//⟦→d⟧\ne\n//\r⟦→;⟧", lang: "typescript"},
+	{rule: "nor if another version has read that token again", text: "⟦→a⟧)|#|a", lang: `
+		root: $ => repeat(choice($.n1, $._e0)),
+		n1: $ => choice('a', $._e1, seq(')', repeat(seq($.n1, optional($.n2))), $.n1)),
+		n2: $ => choice($._e2, seq($._e0, $.n2)),`},
 	{rule: "nor before an extra of several tokens", text: "fn f() { let a = 1⟦→2⟧; let b = x + y // ⟦→\n⟧* z\n; }", lang: "rust"},
 	{rule: "even if nothing in that extra has changed", text: "⟦→a⟧#a(#a#a((", lang: `
 		root: $ => repeat(choice(seq($.note, '('), 'a', '(')),
