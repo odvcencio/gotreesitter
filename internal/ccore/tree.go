@@ -241,7 +241,7 @@ func (t *Tree) StoreFailure() string {
 func (t *Tree) Released() bool { return t.c.released.Load() }
 
 // PageBytes is the memory the pages of the tree's store hold, in bytes (0 once the
-// store has ended). It is the base of the ledger of an EditWithin.
+// store has ended).
 func (t *Tree) PageBytes() int { return t.c.store.pageBytes() }
 
 // LastEditRecords is the number of records the last Edit of this tree created. It
@@ -345,7 +345,7 @@ func (t *Tree) Edit(e Edit) {
 		return
 	}
 	if !t.EditInPlace(e) {
-		t.editWith(e, nil)
+		t.editByCopy(e)
 	}
 }
 
@@ -404,7 +404,7 @@ func (t *Tree) EditInPlace(e Edit) bool {
 	t.lastEdit = 0
 	cl.noteEdit(&edit)
 	if cl.includedRanges != nil {
-		cl.includedRanges = editIncludedRanges(cl.includedRanges, edit, nil)
+		cl.includedRanges = editIncludedRanges(cl.includedRanges, edit)
 	}
 	return true
 }
@@ -418,28 +418,8 @@ func (e *Edit) lengths() editRange {
 	}
 }
 
-// EditWithin is the copying Edit with the pages that it claims reserved on led
-// (nil: no limit) before they are claimed. It returns false when the ledger
-// refuses a reservation. A refusal after the edit begins to allocate poisons the
-// store; a refusal before the edit begins leaves it unchanged. led is not used
-// after the call.
-func (t *Tree) EditWithin(e Edit, led *Ledger) (ok bool) {
-	if t.c.store.static {
-		return false
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			if _, stop := r.(ledgerStop); !stop {
-				panic(r)
-			}
-			ok = false
-		}
-	}()
-	t.editWith(e, led)
-	return true
-}
-
-func (t *Tree) editWith(e Edit, led *Ledger) {
+// editByCopy is Edit without the attempt to write in place.
+func (t *Tree) editByCopy(e Edit) {
 	c := t.c.store
 	var counted, releasedMeanwhile bool
 	// The edit's count is lowered after emu is let go: ending the store or
@@ -455,7 +435,7 @@ func (t *Tree) editWith(e Edit, led *Ledger) {
 			c.tryDrain() // the only case in which an Edit drains: it queued entries that no other release or parse is sure to ask for
 		}
 	}()
-	t.edit(e, led, &counted, &releasedMeanwhile)
+	t.edit(e, &counted, &releasedMeanwhile)
 }
 
 // edit does the work of a copying Edit under emu. It sets *counted once the edit holds
@@ -465,7 +445,7 @@ func (t *Tree) editWith(e Edit, led *Ledger) {
 // clears the editing mark and, when a Release was deferred, queues the release
 // of the old root, which the tree still holds. Records that a panicking
 // copyPlan had already made are not freed.
-func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
+func (t *Tree) edit(e Edit, counted, releasedMeanwhile *bool) {
 	c := t.c.store
 	cl := t.c
 	c.emu.Lock()
@@ -512,16 +492,6 @@ func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 	}()
 	old := Handle(cl.root.Load()) // only Edit changes the root, and emu serializes Edits
 	s := &t.rd
-	if led != nil { // an edit without a ledger writes nothing here: Release writes t.rd under c.mu
-		c.mu.Lock()
-		s.led = led
-		c.mu.Unlock()
-		defer func() {
-			c.mu.Lock()
-			s.led = nil
-			c.mu.Unlock()
-		}()
-	}
 	c.mu.Lock() // the edit allocator's current pages may have been added after this tree's headers were taken
 	s.syncLocked()
 	line := cl.wholeLine(s, old)
@@ -529,7 +499,7 @@ func (t *Tree) edit(e Edit, led *Ledger, counted, releasedMeanwhile *bool) {
 	c.fire("edit")
 	span := e.lengths()
 	if included != nil {
-		included = editIncludedRanges(included, span, led)
+		included = editIncludedRanges(included, span)
 	}
 	var stepsBuf [editStepsOnStack]editStep
 	steps, _, _ := s.planEdit(stepsBuf[:0], old, span, false, line)

@@ -289,9 +289,9 @@ critical path:
   JavaScript names after it.
 - **Superseded-issue witnesses** (`parity-cgo`, light tier,
   witnesses shard, step "Witnesses of superseded issues against locked
-  C"): runs **14** witness entries including `overlay-padding-edits`
-  (`TestCcoreRouteOverlayPaddingEditsMatchC`, tags `cgo treesitter_c_parity
-  gts_ccore_test_certify`), admission-split witnesses (`#2118`, `06261ff29`),
+  C"): runs **22** witness entries including `tree-edits`
+  (`TestParityTreeEdit`, tags `cgo treesitter_c_parity`: every node after
+  `Tree.Edit` against C), admission-split witnesses (`#2118`, `06261ff29`),
   and D8 error-split replay witnesses (`f964e7086`). Each fails when the test
   exits non-zero or prints no `--- PASS:` line.
   The docker output is also teed to
