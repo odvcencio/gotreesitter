@@ -208,6 +208,15 @@ func (p *Parser) nodeRelease(id int32) { // C/stack.c stack_node_release
 	}
 }
 
+func (p *Parser) decodeEquiv(h Handle) (r *rec, sym Symbol, errPos bool, padBytes, sizeBytes, childCount uint32, isExtra, hasExtState bool) {
+	if h&1 != 0 {
+		u := uint64(h)
+		return nil, Symbol((u >> 8) & 0xff), u&inlMissing != 0, uint32(u>>48) & 0xff, uint32(u>>56) & 0xff, 0, u&inlExtra != 0, false
+	}
+	r = p.rec(h)
+	return r, r.symbol, r.flags&heapMissing != 0 || r.errorCost > 0, r.padding.bytes, r.size.bytes, r.childCount, r.flags&heapExtra != 0, r.flags&heapHasExternalTokens != 0 && r.childCount == 0
+}
+
 func (p *Parser) subtreeEquivalent(left, right Handle) bool { // C/stack.c stack__subtree_is_equivalent
 	if left == right {
 		return true
@@ -215,56 +224,87 @@ func (p *Parser) subtreeEquivalent(left, right Handle) bool { // C/stack.c stack
 	if left == 0 || right == 0 {
 		return false
 	}
-	if p.symbol(left) != p.symbol(right) {
+	_, lSym, lErr, lPad, lSize, lKids, lExtra, lExt := p.decodeEquiv(left)
+	_, rSym, rErr, rPad, rSize, rKids, rExtra, rExt := p.decodeEquiv(right)
+	if lSym != rSym {
 		return false
 	}
-	if p.errorCost(left) > 0 && p.errorCost(right) > 0 {
+	if lErr && rErr {
 		return true
 	}
-	return p.padding(left).bytes == p.padding(right).bytes && p.size(left).bytes == p.size(right).bytes &&
-		p.childCount(left) == p.childCount(right) && p.extra(left) == p.extra(right) &&
-		p.extStateEq(left, right)
+	return lPad == rPad && lSize == rSize && lKids == rKids && lExtra == rExtra &&
+		(!p.ext.active || (!lExt && !rExt) || p.extStateEq(left, right))
+}
+
+func (p *Parser) equivAndNoteLinks(existing, link Handle, at uint32) bool {
+	if existing == link {
+		return true
+	}
+	if existing == 0 || link == 0 {
+		return false
+	}
+	ra, lSym, lErr, lPad, lSize, lKids, lExtra, lExt := p.decodeEquiv(existing)
+	rb, rSym, rErr, rPad, rSize, rKids, rExtra, rExt := p.decodeEquiv(link)
+	if lSym != rSym {
+		return false
+	}
+	if p.notes.on && ra != nil && rb != nil && lKids != 0 && rKids != 0 && lPad+lSize == rPad+rSize {
+		p.noteCount(p.kidSpan(ra.childrenStart, lKids), p.kidSpan(rb.childrenStart, rKids), at)
+	}
+	if lErr && rErr {
+		return true
+	}
+	return lPad == rPad && lSize == rSize && lKids == rKids && lExtra == rExtra &&
+		(!p.ext.active || (!lExt && !rExt) || p.extStateEq(existing, link))
 }
 
 func (p *Parser) addLink(self int32, link stackLink) { // C/stack.c stack_node_add_link
 	if link.node == self {
 		return
 	}
-	for i := 0; i < int(p.nodes[self].linkCount); i++ {
+	node := &p.nodes[self]
+	lc := int(node.linkCount)
+	for i := 0; i < lc; i++ {
 		existing := p.nodeLink(self, i)
+		equiv := false
 		if p.notes.on {
-			p.noteLinks(existing.sub, link.sub, p.nodes[link.node].position.bytes)
+			equiv = p.equivAndNoteLinks(existing.sub, link.sub, p.nodes[link.node].position.bytes)
+		} else {
+			equiv = p.subtreeEquivalent(existing.sub, link.sub)
 		}
-		if p.subtreeEquivalent(existing.sub, link.sub) {
+		if equiv {
 			if existing.node == link.node {
 				if p.dynPrec(link.sub) > p.dynPrec(existing.sub) {
+					node = &p.nodes[self]
 					if i == 0 {
-						p.nodes[self].link0Sub = link.sub
+						node.link0Sub = link.sub
 					} else {
-						p.linkPool[p.nodes[self].extraLinks-1][i-1].sub = link.sub
+						p.linkPool[node.extraLinks-1][i-1].sub = link.sub
 					}
-					p.nodes[self].dynPrec = p.nodes[link.node].dynPrec + p.dynPrec(link.sub)
+					node.dynPrec = p.nodes[link.node].dynPrec + p.dynPrec(link.sub)
 				}
 				return
 			}
 			en, ln := &p.nodes[existing.node], &p.nodes[link.node]
 			if en.state == ln.state && en.position.bytes == ln.position.bytes && en.errorCost == ln.errorCost {
 				target := existing.node
-				for j := 0; j < int(p.nodes[link.node].linkCount); j++ {
+				targetLC := int(ln.linkCount)
+				for j := 0; j < targetLC; j++ {
 					p.addLink(target, p.nodeLink(link.node, j))
 				}
 				dp := p.nodes[link.node].dynPrec
 				if link.sub != 0 {
 					dp += p.dynPrec(link.sub)
 				}
-				if dp > p.nodes[self].dynPrec {
-					p.nodes[self].dynPrec = dp
+				node = &p.nodes[self]
+				if dp > node.dynPrec {
+					node.dynPrec = dp
 				}
 				return
 			}
 		}
 	}
-	node := &p.nodes[self]
+	node = &p.nodes[self]
 	if node.linkCount == maxLinkCount {
 		return
 	}
@@ -357,9 +397,7 @@ const (
 
 // C/stack.c stack__iter with pop_count_callback or pop_all_callback.
 func (p *Parser) iter(version int, mode int, goal uint32) []stackSlice {
-	for i := range p.slices {
-		p.slices[i] = stackSlice{}
-	}
+	clear(p.slices)
 	p.slices = p.slices[:0]
 	p.iters = p.iters[:0]
 	if len(p.iters) == cap(p.iters) {
@@ -371,17 +409,21 @@ func (p *Parser) iter(version int, mode int, goal uint32) []stackSlice {
 		for i := 0; i < size; i++ {
 			it := &p.iters[i]
 			node := it.node
+			lc := int(p.nodes[node].linkCount)
 			var pop, stop bool
 			if mode == popCount {
 				pop = it.subtreeCount == goal
 				stop = pop
 			} else {
-				pop = p.nodes[node].linkCount == 0
+				pop = lc == 0
 			}
-			if p.nodes[node].linkCount == 0 && !pop && p.local.on && !p.growStack() {
-				p.local.lost = true
+			if lc == 0 && !pop && p.local.on {
+				if !p.growStack() {
+					p.local.lost = true
+				}
+				lc = int(p.nodes[node].linkCount)
 			}
-			stop = stop || p.nodes[node].linkCount == 0
+			stop = stop || lc == 0
 			if pop {
 				subs := it.subtrees
 				if !stop {
@@ -409,7 +451,6 @@ func (p *Parser) iter(version int, mode int, goal uint32) []stackSlice {
 				size--
 				continue
 			}
-			lc := int(p.nodes[node].linkCount)
 			for j := 1; j <= lc; j++ {
 				var next *stackIter
 				var link stackLink
