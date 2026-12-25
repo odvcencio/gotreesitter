@@ -26,14 +26,6 @@ var (
 	preferredLanguageOverrideCache   = map[string]*preferredLanguageOverrideCacheEntry{}
 )
 
-// loadPreferredLanguage loads the checked-in blob for a language while honoring
-// GOTREESITTER_GRAMMARGEN_BLOB_DIR overrides. The override lookup is applied by
-// loadEmbeddedLanguage for all built-in languages, so callers can use either
-// entrypoint.
-func loadPreferredLanguage(name string) *gotreesitter.Language {
-	return loadEmbeddedLanguage(name + ".bin")
-}
-
 func loadPreferredLanguageOverride(name string) *gotreesitter.Language {
 	entry := loadPreferredLanguageOverrideEntry(name)
 	if entry == nil || entry.err != nil {
