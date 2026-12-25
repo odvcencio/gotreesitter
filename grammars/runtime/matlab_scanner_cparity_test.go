@@ -3,8 +3,11 @@
 package grammarruntime
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 func matAllValid() []bool {
@@ -140,4 +143,134 @@ func TestMatlabScannerCParityLineContinuationDotDigit(t *testing.T) {
 			t.Errorf("case %s: serialized state byte 4 = %d (n=%d), want 0 (n=5)", tc.name, got[i].byte4, got[i].n)
 		}
 	}
+}
+
+func TestMatlabScannerZeroAllocAndBoundaries(t *testing.T) {
+	syms := matDefaultSymTable
+	valid := matAllValid()
+	lexer := newPortParityLexer(nil, 0, 0, 0)
+	raw := scanner.UnwrapHostLexer(lexer)
+
+	t.Run("zero-alloc-scan-identifier", func(t *testing.T) {
+		cases := []struct {
+			name string
+			src  []byte
+			want bool
+		}{
+			{"ordinary", []byte("myVar"), true},
+			{"keyword", []byte("return"), false},
+			{"get-dot", []byte("get.prop"), false},
+			{"set-dot", []byte("set.prop"), false},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				raw.Reset(tc.src, 0, 0, 0)
+				if got := matScanIdentifier(lexer, &syms); got != tc.want {
+					t.Fatalf("matScanIdentifier(%q) = %v, want %v", tc.src, got, tc.want)
+				}
+				if allocs := testing.AllocsPerRun(100, func() {
+					raw.Reset(tc.src, 0, 0, 0)
+					_ = matScanIdentifier(lexer, &syms)
+				}); allocs != 0 {
+					t.Fatalf("matScanIdentifier(%q) allocs = %v, want 0", tc.src, allocs)
+				}
+			})
+		}
+	})
+
+	t.Run("zero-alloc-scan-command", func(t *testing.T) {
+		cases := []struct {
+			name string
+			src  []byte
+			want bool
+		}{
+			{"ordinary", []byte("disp hello\n"), true},
+			{"methods", []byte("methods foo\n"), true},
+			{"enumeration", []byte("enumeration foo\n"), true},
+			{"keyword", []byte("return foo\n"), false},
+		}
+		var st matlabState
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				st = matlabState{}
+				raw.Reset(tc.src, 0, 0, 0)
+				if got := matScanCommand(&st, lexer, valid, &syms); got != tc.want {
+					t.Fatalf("matScanCommand(%q) = %v, want %v", tc.src, got, tc.want)
+				}
+				if allocs := testing.AllocsPerRun(100, func() {
+					st = matlabState{}
+					raw.Reset(tc.src, 0, 0, 0)
+					_ = matScanCommand(&st, lexer, valid, &syms)
+				}); allocs != 0 {
+					t.Fatalf("matScanCommand(%q) allocs = %v, want 0", tc.src, allocs)
+				}
+			})
+		}
+	})
+
+	t.Run("identifier-256-vs-257-boundary", func(t *testing.T) {
+		id256 := []byte(strings.Repeat("a", 256))
+		id257 := []byte(strings.Repeat("a", 257))
+		var idBuf [256]byte
+		raw.Reset(id256, 0, 0, 0)
+		if got := matConsumeIdentifier(lexer, &idBuf); len(got) != 256 {
+			t.Fatalf("matConsumeIdentifier(256) len = %d, want 256", len(got))
+		}
+		raw.Reset(id257, 0, 0, 0)
+		if got := matConsumeIdentifier(lexer, &idBuf); got != nil {
+			t.Fatalf("matConsumeIdentifier(257) = %q, want nil", got)
+		}
+		raw.Reset(id256, 0, 0, 0)
+		if !matScanIdentifier(lexer, &syms) {
+			t.Fatalf("256-byte identifier rejected, want accepted")
+		}
+		if res := portObserve(lexer, true); !res.hasTok || res.sym != syms[matTokIdentifier] || res.end != 256 {
+			t.Fatalf("256-byte identifier result = %+v, want sym=%d end=256", res, syms[matTokIdentifier])
+		}
+		raw.Reset(id257, 0, 0, 0)
+		if matScanIdentifier(lexer, &syms) {
+			t.Fatalf("257-byte identifier accepted, want rejected")
+		}
+		var st matlabState
+		id256Cmd := append(append([]byte(nil), id256...), '\n')
+		id257Cmd := append(append([]byte(nil), id257...), '\n')
+		raw.Reset(id256Cmd, 0, 0, 0)
+		if !matScanCommand(&st, lexer, valid, &syms) {
+			t.Fatalf("256-byte command rejected, want accepted")
+		}
+		if res := portObserve(lexer, true); !res.hasTok || res.sym != syms[matTokCatchIdentifier] || res.end != 256 {
+			t.Fatalf("256-byte command result = %+v, want sym=%d end=256", res, syms[matTokCatchIdentifier])
+		}
+		st = matlabState{}
+		raw.Reset(id257Cmd, 0, 0, 0)
+		if !matScanCommand(&st, lexer, valid, &syms) {
+			t.Fatalf("257-byte command rejected, want skipCommandCheck fallback")
+		}
+		if res := portObserve(lexer, true); !res.hasTok || res.sym != syms[matTokIdentifier] || res.end != 256 {
+			t.Fatalf("257-byte command result = %+v, want sym=%d end=256", res, syms[matTokIdentifier])
+		}
+	})
+
+	t.Run("entry-delimiter-no-end-and-maybe-end", func(t *testing.T) {
+		for _, ch := range []byte{']', '}', '&', '|', '=', '<', '>', '*', '/', '\\', '^', ';', ':'} {
+			raw.Reset([]byte{ch}, 0, 0, 0)
+			if matScanEntryDelimiter(lexer, 1, &syms) {
+				t.Errorf("noEnd %q with skipped=1 accepted, want false", ch)
+			}
+		}
+		for _, ch := range []byte{'+', '-'} {
+			raw.Reset([]byte{ch, ' ', '1'}, 0, 0, 0)
+			if matScanEntryDelimiter(lexer, 1, &syms) {
+				t.Errorf("maybeEnd %q followed by space accepted, want false", ch)
+			}
+			raw.Reset([]byte{ch, '1'}, 0, 0, 0)
+			if matScanEntryDelimiter(lexer, 0, &syms) {
+				t.Errorf("maybeEnd %q with skipped=0 accepted, want false", ch)
+			}
+			raw.Reset([]byte{ch, '1'}, 0, 0, 0)
+			if !matScanEntryDelimiter(lexer, 1, &syms) {
+				t.Errorf("maybeEnd %q with skipped=1 rejected, want true", ch)
+			}
+		}
+	})
 }
