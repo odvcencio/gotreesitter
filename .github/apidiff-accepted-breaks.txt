@@ -711,3 +711,59 @@
 - (*Language).QuerySymbolByName: removed	#2209	call SymbolForName(name, true)
 - (*Node).PreGotoState: removed	#2209	call ParseState, which returns the state before the node now; NextParseState returns the one after it
 - (*QueryCursor).SetMatchLimit: removed	#2209	renamed to SetMaxMatches; the function of the old name in C limits the matches in progress
+
+# The tables of Language are private. Lexer and NewLexer, which v1.0.0-rc.1 kept, go
+# with the table types that they took.
+- (*Language).LexerStateAcceptsEndBeforeEOF: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- (*Language).SetLexerEndStates: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- DecodeLargeStateGotosTrailer: removed	#2217	LoadLanguage and EncodeLanguageBlob read and write the whole file
+- EncodeLargeStateGotosTrailer: removed	#2217	LoadLanguage and EncodeLanguageBlob read and write the whole file
+- FieldMapEntry: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- InferGeneratedRepeatAuxMetadata: removed	#2217	delete the call; LoadLanguage does it
+- Language.AliasSequences: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.FieldMapEntries: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.FieldMapSlices: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.GeneratedByGrammargen: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.HasLayoutFallbackLexState: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.HiddenChoicePassthroughSymbols: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.ImmediateTokens: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.InitialState: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.KeywordCaptureToken: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.KeywordLexStates: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.LargeStateCount: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.LargeStateGotos: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.LayoutFallbackLexState: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.LexModes: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.LexStates: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.MaxReservedWordSetSize: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.NonTerminalAliasMap: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.ParseActions: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.ParseTable: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.PrimaryStateIDs: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.ProductionIDCount: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.ProductionSignatures: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.ReservedWords: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.SmallParseTable: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.SmallParseTableMap: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.SupertypeMapEntries: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.SupertypeMapSlices: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Language.ZeroWidthTokens: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- LexMode: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- LexState: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- LexTransition: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- Lexer: removed	#2217	parse the text and read the leaves of the tree
+- NewLexer: removed	#2217	parse the text and read the leaves of the tree
+- ParseAction: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- ParseActionAccept: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- ParseActionEntry: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- ParseActionRecover: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- ParseActionReduce: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- ParseActionShift: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- ParseActionType: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- ProductionSignature: removed	#2217	the tables of a language are private; see docs/v1-migration.md section 12
+- ReadAllGzipWithSizeHint: removed	#2217	LoadLanguage and EncodeLanguageBlob read and write the whole file
+- RepairNoLookaheadLexModes: removed	#2217	delete the call; LoadLanguage marks the states that need it
+- UnwrapLanguageBlobEnvelope: removed	#2217	LoadLanguage and EncodeLanguageBlob read and write the whole file
+- UnwrapLanguageBlobVersionHeader: removed	#2217	use LoadLanguage and Language.BlobInfo
+- WrapLanguageBlobEnvelope: removed	#2217	LoadLanguage and EncodeLanguageBlob read and write the whole file
+- WrapLanguageBlobVersionHeader: removed	#2217	LoadLanguage and EncodeLanguageBlob read and write the whole file

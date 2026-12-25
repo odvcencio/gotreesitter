@@ -7,6 +7,7 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestJSONGenerate(t *testing.T) {
@@ -37,10 +38,10 @@ func TestJSONGenerateLanguage(t *testing.T) {
 	t.Logf("SymbolCount: %d", lang.SymbolCount)
 	t.Logf("TokenCount: %d", lang.TokenCount)
 	t.Logf("StateCount: %d", lang.StateCount)
-	t.Logf("LargeStateCount: %d", lang.LargeStateCount)
+	t.Logf("LargeStateCount: %d", langtables.Fields(lang).LargeStateCount)
 	t.Logf("FieldCount: %d", lang.FieldCount)
-	t.Logf("ProductionIDCount: %d", lang.ProductionIDCount)
-	t.Logf("InitialState: %d", lang.InitialState)
+	t.Logf("ProductionIDCount: %d", langtables.Fields(lang).ProductionIDCount)
+	t.Logf("InitialState: %d", langtables.Fields(lang).InitialState)
 
 	// Verify basic structure.
 	if lang.SymbolCount == 0 {
@@ -52,8 +53,8 @@ func TestJSONGenerateLanguage(t *testing.T) {
 	if lang.StateCount == 0 {
 		t.Error("StateCount is 0")
 	}
-	if lang.InitialState != 1 {
-		t.Errorf("InitialState = %d, want 1", lang.InitialState)
+	if langtables.Fields(lang).InitialState != 1 {
+		t.Errorf("InitialState = %d, want 1", langtables.Fields(lang).InitialState)
 	}
 
 	// Symbol 0 must be "end".
@@ -103,9 +104,9 @@ func TestGenerateLanguageExternalLexStatesValid(t *testing.T) {
 				if len(lang.ExternalLexStates) == 0 {
 					t.Fatal("external generated language was built without ExternalLexStates")
 				}
-				for state := 0; state < int(lang.StateCount) && state < len(lang.LexModes); state++ {
-					if int(lang.LexModes[state].ExternalLexState) >= len(lang.ExternalLexStates) {
-						t.Fatalf("LexModes[%d].ExternalLexState = %d beyond %d rows", state, lang.LexModes[state].ExternalLexState, len(lang.ExternalLexStates))
+				for state := 0; state < int(lang.StateCount) && state < len(langtables.Fields(lang).LexModes); state++ {
+					if int(langtables.Fields(lang).LexModes[state].ExternalLexState) >= len(lang.ExternalLexStates) {
+						t.Fatalf("LexModes[%d].ExternalLexState = %d beyond %d rows", state, langtables.Fields(lang).LexModes[state].ExternalLexState, len(lang.ExternalLexStates))
 					}
 				}
 			}
@@ -160,66 +161,6 @@ func TestJSONParseRoundTrip(t *testing.T) {
 			// Check for ERROR nodes.
 			if strings.Contains(sexp, "ERROR") {
 				t.Errorf("parse tree contains ERROR node: %s", sexp)
-			}
-		})
-	}
-}
-
-func TestJSONLexer(t *testing.T) {
-	g := JSONGrammar()
-	lang, err := GenerateLanguage(g)
-	if err != nil {
-		t.Fatalf("GenerateLanguage failed: %v", err)
-	}
-
-	tests := []struct {
-		input string
-	}{
-		{`null`},
-		{`42`},
-		{`"hello"`},
-		{`{}`},
-		{`[1, 2]`},
-		{`false`},
-		{`true`},
-	}
-
-	// Check unique lex modes.
-	seenModes := make(map[uint16]bool)
-	for i, lm := range lang.LexModes {
-		if !seenModes[lm.LexState] {
-			seenModes[lm.LexState] = true
-			// Count transitions at this start state.
-			nTrans := 0
-			if int(lm.LexState) < len(lang.LexStates) {
-				nTrans = len(lang.LexStates[lm.LexState].Transitions)
-			}
-			t.Logf("unique lex mode: state %d → DFA start %d (%d transitions)", i, lm.LexState, nTrans)
-		}
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			// Use lex mode from state 1 (initial state).
-			lexMode := lang.LexModes[1].LexStateIndex()
-			lexer := gotreesitter.NewLexer(lang.LexStates, []byte(tt.input))
-			t.Logf("input: %q, lexMode for state 1: %d, total LexStates: %d", tt.input, lexMode, len(lang.LexStates))
-			// Also try lex state 0 for debugging.
-			lexer2 := gotreesitter.NewLexer(lang.LexStates, []byte(tt.input))
-			tok0 := lexer2.Next(0)
-			t.Logf("  [state 0] sym=%d text=%q", tok0.Symbol, tok0.Text)
-
-			for i := 0; i < 20; i++ {
-				tok := lexer.Next(lexMode)
-				name := "?"
-				if int(tok.Symbol) < len(lang.SymbolNames) {
-					name = lang.SymbolNames[tok.Symbol]
-				}
-				t.Logf("  token: sym=%d (%s) text=%q start=%d end=%d",
-					tok.Symbol, name, tok.Text, tok.StartByte, tok.EndByte)
-				if tok.Symbol == 0 && tok.StartByte == tok.EndByte {
-					break // EOF
-				}
 			}
 		})
 	}
@@ -416,7 +357,7 @@ func TestGLRGenerate(t *testing.T) {
 
 	// Verify multi-action entries exist (GLR slots).
 	multiActionCount := 0
-	for i, entry := range lang.ParseActions {
+	for i, entry := range langtables.Fields(lang).ParseActions {
 		if len(entry.Actions) > 1 {
 			multiActionCount++
 			t.Logf("ParseActions[%d] has %d actions (GLR)", i, len(entry.Actions))
@@ -471,20 +412,20 @@ func TestKeywordGenerate(t *testing.T) {
 	}
 
 	t.Logf("SymbolCount: %d, TokenCount: %d, StateCount: %d", lang.SymbolCount, lang.TokenCount, lang.StateCount)
-	t.Logf("KeywordCaptureToken: %d", lang.KeywordCaptureToken)
-	t.Logf("KeywordLexStates: %d states", len(lang.KeywordLexStates))
+	t.Logf("KeywordCaptureToken: %d", langtables.Fields(lang).KeywordCaptureToken)
+	t.Logf("KeywordLexStates: %d states", len(langtables.Fields(lang).KeywordLexStates))
 
-	if lang.KeywordCaptureToken == 0 {
+	if langtables.Fields(lang).KeywordCaptureToken == 0 {
 		t.Error("KeywordCaptureToken is 0, expected non-zero")
 	}
-	if len(lang.KeywordLexStates) == 0 {
+	if len(langtables.Fields(lang).KeywordLexStates) == 0 {
 		t.Error("KeywordLexStates is empty, expected keyword DFA states")
 	}
 
 	// The keyword capture token should point to the identifier symbol.
 	captureName := ""
-	if int(lang.KeywordCaptureToken) < len(lang.SymbolNames) {
-		captureName = lang.SymbolNames[lang.KeywordCaptureToken]
+	if int(langtables.Fields(lang).KeywordCaptureToken) < len(lang.SymbolNames) {
+		captureName = lang.SymbolNames[langtables.Fields(lang).KeywordCaptureToken]
 	}
 	t.Logf("KeywordCaptureToken symbol: %q", captureName)
 	if captureName != "identifier" {
@@ -606,7 +547,7 @@ func TestExtExternalLexStates(t *testing.T) {
 
 	// At least some states should have external tokens valid.
 	hasValidExt := false
-	for _, lm := range lang.LexModes {
+	for _, lm := range langtables.Fields(lang).LexModes {
 		if lm.ExternalLexState > 0 {
 			hasValidExt = true
 			break
@@ -623,7 +564,7 @@ func TestExtExternalLexStates(t *testing.T) {
 	}
 
 	// Log lex modes with external lex state.
-	for i, lm := range lang.LexModes {
+	for i, lm := range langtables.Fields(lang).LexModes {
 		if lm.ExternalLexState > 0 {
 			t.Logf("  state %d → ExternalLexState %d", i, lm.ExternalLexState)
 		}
@@ -643,7 +584,7 @@ func TestExternalExtraLexStateValidInAllParserStates(t *testing.T) {
 	if len(lang.ExternalSymbols) != 1 {
 		t.Fatalf("len(ExternalSymbols) = %d, want 1", len(lang.ExternalSymbols))
 	}
-	for state, mode := range lang.LexModes {
+	for state, mode := range langtables.Fields(lang).LexModes {
 		extState := int(mode.ExternalLexState)
 		if extState < 0 || extState >= len(lang.ExternalLexStates) {
 			t.Fatalf("state %d ExternalLexState=%d outside %d rows", state, extState, len(lang.ExternalLexStates))
@@ -875,13 +816,13 @@ func TestAliasSuperAliasSequences(t *testing.T) {
 	}
 
 	// AliasSequences should be populated.
-	if lang.AliasSequences == nil {
+	if langtables.Fields(lang).AliasSequences == nil {
 		t.Fatal("AliasSequences is nil")
 	}
 
 	// Find at least one non-nil row.
 	hasNonNil := false
-	for i, row := range lang.AliasSequences {
+	for i, row := range langtables.Fields(lang).AliasSequences {
 		if len(row) > 0 {
 			hasNonNil = true
 			for j, sym := range row {
@@ -901,7 +842,7 @@ func TestAliasSuperAliasSequences(t *testing.T) {
 
 	// Verify "variable" alias exists.
 	foundVariable := false
-	for _, row := range lang.AliasSequences {
+	for _, row := range langtables.Fields(lang).AliasSequences {
 		for _, sym := range row {
 			if sym > 0 && int(sym) < len(lang.SymbolNames) && lang.SymbolNames[sym] == "variable" {
 				foundVariable = true
@@ -945,7 +886,7 @@ func TestAliasSuperSupertypeMap(t *testing.T) {
 	}
 
 	// SupertypeMapEntries should have entries.
-	if len(lang.SupertypeMapEntries) == 0 {
+	if len(langtables.Fields(lang).SupertypeMapEntries) == 0 {
 		t.Error("SupertypeMapEntries is empty")
 	}
 }
@@ -2263,9 +2204,9 @@ func TestBlobRoundTrip(t *testing.T) {
 			}
 			t.Logf("blob size: %d bytes", len(blob))
 
-			blobLang, err := decodeLanguageBlob(blob)
+			blobLang, err := gotreesitter.LoadLanguage(blob)
 			if err != nil {
-				t.Fatalf("decodeLanguageBlob failed: %v", err)
+				t.Fatalf("LoadLanguage failed: %v", err)
 			}
 
 			// Verify structural properties match.

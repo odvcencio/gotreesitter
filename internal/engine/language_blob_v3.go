@@ -38,9 +38,9 @@ const (
 	v3LexModeStructured byte = 2
 )
 
-// WrapLanguageBlobV3 wraps a standard RFC 1952 gzip stream holding a
+// wrapLanguageBlobV3 wraps a standard RFC 1952 gzip stream holding a
 // GTSV3-encoded Language payload.
-func WrapLanguageBlobV3(compressed []byte) ([]byte, error) {
+func wrapLanguageBlobV3(compressed []byte) ([]byte, error) {
 	if !hasGzipHeader(compressed) {
 		return nil, fmt.Errorf("wrap language blob v3: payload is not gzip data")
 	}
@@ -50,10 +50,10 @@ func WrapLanguageBlobV3(compressed []byte) ([]byte, error) {
 	return out, nil
 }
 
-// UnwrapLanguageBlobV3 checks whether data carries a GTSV3 header. If it does
+// unwrapLanguageBlobV3 checks whether data carries a GTSV3 header. If it does
 // not match the GTSV3 prefix, it returns (data, false, nil) so callers can fall
 // back to the legacy envelope/gob path.
-func UnwrapLanguageBlobV3(data []byte) (compressed []byte, isV3 bool, err error) {
+func unwrapLanguageBlobV3(data []byte) (compressed []byte, isV3 bool, err error) {
 	if !bytes.HasPrefix(data, languageBlobV3Magic[:6]) {
 		return data, false, nil
 	}
@@ -69,13 +69,6 @@ func UnwrapLanguageBlobV3(data []byte) (compressed []byte, isV3 bool, err error)
 		return nil, true, fmt.Errorf("unwrap language blob v3: payload is not gzip data")
 	}
 	return payload, true, nil
-}
-
-// EncodeLanguageBlobV3 serializes lang in the structured GTSV3 format using
-// standard-library gzip at BestCompression, with optional GTSLEX end states
-// and GTSVER1 version header matching EncodeLanguageBlobWithGenerator.
-func EncodeLanguageBlobV3(lang *Language, generatorVersion string) ([]byte, error) {
-	return EncodeLanguageBlobV3WithCompressor(lang, generatorVersion, gzipBestCompression)
 }
 
 func gzipBestCompression(raw []byte) ([]byte, error) {
@@ -94,122 +87,39 @@ func gzipBestCompression(raw []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// EncodeLanguageBlobV3WithCompressor serializes lang in GTSV3 format using a
-// caller-supplied deterministic RFC 1952 gzip compressor (for example gzip-9 or
-// Zopfli via pigz -11). If compress is nil, standard-library gzip BestCompression
-// is used.
-func EncodeLanguageBlobV3WithCompressor(lang *Language, generatorVersion string, compress func(raw []byte) ([]byte, error)) ([]byte, error) {
+// EncodeLanguageBlobWithCompressor is EncodeLanguageBlobWithGenerator with
+// another program for the gzip data, which must give the same bytes each time.
+// A nil compress is compress/gzip at its best compression.
+func EncodeLanguageBlobWithCompressor(lang *Language, generatorVersion string, compress func(raw []byte) ([]byte, error)) ([]byte, error) {
+	if lang == nil {
+		return nil, fmt.Errorf("encode language blob: nil language")
+	}
+	f := lang.Fields()
+	endStates, err := f.lexerEndStateList()
+	if err != nil {
+		return nil, fmt.Errorf("encode language blob: %w", err)
+	}
 	if compress == nil {
 		compress = gzipBestCompression
 	}
-	raw, endStates, err := encodeLanguageBlobV3PayloadWithEndStates(lang)
+	compressed, err := compress(encodeLanguageFieldsV3(f))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("compress language blob: %w", err)
 	}
-	compressed, err := compress(raw)
+	blob, err := wrapLanguageBlobV3(compressed)
 	if err != nil {
-		return nil, fmt.Errorf("compress language blob v3: %w", err)
+		return nil, fmt.Errorf("finalize language blob: %w", err)
 	}
-	wrapped, err := WrapLanguageBlobV3(compressed)
-	if err != nil {
-		return nil, fmt.Errorf("finalize language blob v3: %w", err)
-	}
-
 	minVersion := baseBlobRuntimeVersion
 	if len(endStates) != 0 {
-		wrapped = lexrun.WrapBuiltinEndStates(wrapped, endStates)
+		blob = lexrun.WrapBuiltinEndStates(blob, endStates)
 		minVersion = lexrun.BuiltinEndBlobRuntimeVersion
 	}
-	headered, err := WrapLanguageBlobVersionHeader(wrapped, minVersion, generatorVersion)
+	blob, err = wrapLanguageBlobVersionHeader(blob, minVersion, generatorVersion)
 	if err != nil {
-		return nil, fmt.Errorf("finalize language blob v3: %w", err)
+		return nil, fmt.Errorf("finalize language blob: %w", err)
 	}
-	return headered, nil
-}
-
-// EncodeLanguageBlobV3Payload serializes lang's table payload into the raw,
-// uncompressed GTSV3 byte representation.
-func EncodeLanguageBlobV3Payload(lang *Language) ([]byte, error) {
-	raw, _, err := encodeLanguageBlobV3PayloadWithEndStates(lang)
-	return raw, err
-}
-
-func encodeLanguageBlobV3PayloadWithEndStates(lang *Language) ([]byte, []uint32, error) {
-	f, endStates, err := snapshotLanguageFieldsAndEndStates(lang)
-	if err != nil {
-		return nil, nil, err
-	}
-	raw := encodeLanguageFieldsV3(f)
-	return raw, endStates, nil
-}
-
-func snapshotLanguageFieldsAndEndStates(l *Language) (*LanguageFields, []uint32, error) {
-	if l == nil {
-		return &LanguageFields{}, nil, nil
-	}
-	lexStates := l.lexStates()
-	var endStates []uint32
-	for i, marked := range l.lexerEndStates {
-		if !marked {
-			continue
-		}
-		if i >= len(lexStates) {
-			return nil, nil, fmt.Errorf("encode language blob: lexer end state %d outside LexStates", i)
-		}
-		state := &lexStates[i]
-		if state.AcceptToken != 0 || state.Skip || state.AcceptEOF {
-			return nil, nil, fmt.Errorf("encode language blob: lexer end state %d already has an acceptance", i)
-		}
-		endStates = append(endStates, uint32(i))
-	}
-
-	lsg := l.copyLargeStateGotos()
-	layoutFallback, hasLayoutFallback := l.layoutFallbackLexState()
-
-	return &LanguageFields{
-		LanguageName:                   l.langName(),
-		GeneratedByGrammargen:          l.generatedByGrammargen(),
-		LanguageVersion:                l.languageVersion(),
-		SymbolCount:                    l.symbolCount(),
-		TokenCount:                     l.tokenCount(),
-		ExternalTokenCount:             l.externalTokenCount(),
-		StateCount:                     l.stateCount(),
-		LargeStateCount:                l.largeStateCount(),
-		FieldCount:                     l.fieldCount(),
-		ProductionIDCount:              l.productionIDCount(),
-		SymbolNames:                    l.symbolNames(),
-		SymbolMetadata:                 l.symbolMetadata(),
-		FieldNames:                     l.fieldNames(),
-		ParseTable:                     l.parseTable(),
-		SmallParseTable:                l.smallParseTable(),
-		SmallParseTableMap:             l.smallParseTableMap(),
-		ParseActions:                   l.parseActions(),
-		LargeStateGotos:                lsg,
-		LexModes:                       l.lexModes(),
-		LexStates:                      lexStates,
-		KeywordLexStates:               l.keywordLexStates(),
-		KeywordCaptureToken:            l.keywordCaptureToken(),
-		LayoutFallbackLexState:         layoutFallback,
-		HasLayoutFallbackLexState:      hasLayoutFallback,
-		FieldMapSlices:                 l.fieldMapSlices(),
-		FieldMapEntries:                l.fieldMapEntries(),
-		AliasSequences:                 l.aliasSequences(),
-		ProductionSignatures:           l.productionSignatures(),
-		PrimaryStateIDs:                l.primaryStateIDs(),
-		ReservedWords:                  l.reservedWords(),
-		MaxReservedWordSetSize:         l.maxReservedWordSetSize(),
-		SupertypeSymbols:               l.supertypeSymbols(),
-		SupertypeMapSlices:             l.supertypeMapSlices(),
-		SupertypeMapEntries:            l.supertypeMapEntries(),
-		HiddenChoicePassthroughSymbols: l.hiddenChoicePassthroughSymbols(),
-		Metadata:                       l.metadata(),
-		ExternalSymbols:                l.externalSymbols(),
-		ImmediateTokens:                l.immediateTokens(),
-		ZeroWidthTokens:                l.zeroWidthTokens(),
-		ExternalLexStates:              l.externalLexStates(),
-		InitialState:                   l.initialState(),
-		NonTerminalAliasMap:            l.nonTerminalAliasMap(),
-	}, endStates, nil
+	return blob, nil
 }
 
 // ---------- Low-level stream writer & checked reader ----------
@@ -1070,7 +980,7 @@ func decodeParseTableP3V3(sr *v3Reader) ([][]uint16, error) {
 			if colS.err != nil {
 				return nil, colS.err
 			}
-			if dc > uint64(width-prevCol-2) {
+			if dc >= uint64(width-prevCol-1) {
 				return nil, fmt.Errorf("parse_table P3: column step %d overflows row width %d", dc, width)
 			}
 			c := prevCol + 1 + int(dc)
@@ -1760,7 +1670,7 @@ func encodeLexStatesStructuredV3(states []LexState) []byte {
 		return sb.finish()
 	}
 
-	states = PlainLexStates(states)
+	states = plainLexStates(states)
 	type groupKey struct {
 		next int
 		skip bool
@@ -2334,7 +2244,7 @@ func encodeLanguageFieldsV3(l *LanguageFields) []byte {
 
 	// 2. Strings & SymbolMetadata
 	var strSB v3Writer
-	storedNames, _ := StoredSymbolNames(l.SymbolNames, nil)
+	storedNames, _ := storedSymbolNames(l.SymbolNames, nil)
 	strSB.bytes(encodeStringsBlockV3(storedNames))
 	strSB.bytes(encodeStringsBlockV3(l.FieldNames))
 	strSB.u(sliceNilTag(l.SymbolMetadata == nil, len(l.SymbolMetadata)))
@@ -2529,9 +2439,9 @@ func encodeLanguageFieldsV3(l *LanguageFields) []byte {
 	return final.finish()
 }
 
-// DecodeLanguageBlobV3Payload deserializes an uncompressed GTSV3 payload into
+// decodeLanguageFieldsV3 deserializes an uncompressed GTSV3 payload into
 // LanguageFields with strict bounds and budget checks against malformed inputs.
-func DecodeLanguageBlobV3Payload(raw []byte) (*LanguageFields, error) {
+func decodeLanguageFieldsV3(raw []byte) (*LanguageFields, error) {
 	budget := newV3AllocBudget()
 	sr := newV3Reader(raw, budget)
 	hdrSR := sr.subReader()

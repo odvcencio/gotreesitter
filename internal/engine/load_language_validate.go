@@ -212,6 +212,11 @@ func validateLanguageParseTables(lang *Language) error {
 	stateCount := int(lang.stateCount())
 	numActions := len(lang.parseActions())
 
+	// encoding/gob and encoding/json write a Language without its tables.
+	if rows := len(lang.parseTable()) + len(lang.smallParseTableMap()); rows != stateCount {
+		return fmt.Errorf("validate language: %d rows of parse tables for %d states; write the file with EncodeLanguageBlob", rows, stateCount)
+	}
+
 	validateCell := func(sym int, val uint16) error {
 		if val == 0 || symbolCount == 0 {
 			return nil
@@ -276,6 +281,9 @@ func validateLanguageParseTables(lang *Language) error {
 		if len(table) == 0 {
 			return fmt.Errorf("validate language: SmallParseTableMap has %d entries but SmallParseTable is empty", len(lang.smallParseTableMap()))
 		}
+		// States can share a row. Then all rows together may hold no more than a table can, or a
+		// file of some hundred bytes would take gigabytes when the parser expands the rows.
+		entries, limit := 0, max(len(table), maxSaneLanguageTableCount)
 		for si, offset := range lang.smallParseTableMap() {
 			pos := int(offset)
 			if pos < 0 || pos >= len(table) {
@@ -290,6 +298,9 @@ func validateLanguageParseTables(lang *Language) error {
 				val := table[pos]
 				n := int(table[pos+1])
 				pos += 2
+				if entries += 2 + n; entries > limit {
+					return fmt.Errorf("validate language: the rows of the states hold more than %d entries", limit)
+				}
 				if n < 0 || pos+n > len(table) {
 					return fmt.Errorf("validate language: SmallParseTable group symbols at offset %d are truncated", pos)
 				}
@@ -323,26 +334,18 @@ func validateLanguageParseTables(lang *Language) error {
 	}
 
 	if stateCount > 0 {
-		var gotoErr error
-		lang.iterLargeStateGotos(func(key uint64, target StateID) bool {
+		for key, target := range lang.largeStateGotos() {
 			state := int(key >> 32)
 			sym := int(uint32(key))
 			if state < 0 || state >= stateCount {
-				gotoErr = fmt.Errorf("validate language: LargeStateGotos source state %d is outside StateCount %d", state, stateCount)
-				return false
+				return fmt.Errorf("validate language: LargeStateGotos source state %d is outside StateCount %d", state, stateCount)
 			}
 			if symbolCount > 0 && (sym < 0 || sym >= symbolCount) {
-				gotoErr = fmt.Errorf("validate language: LargeStateGotos symbol %d is outside SymbolCount %d", sym, symbolCount)
-				return false
+				return fmt.Errorf("validate language: LargeStateGotos symbol %d is outside SymbolCount %d", sym, symbolCount)
 			}
 			if target != 0 && uint64(target) >= uint64(stateCount) {
-				gotoErr = fmt.Errorf("validate language: LargeStateGotos target state %d is outside StateCount %d", target, stateCount)
-				return false
+				return fmt.Errorf("validate language: LargeStateGotos target state %d is outside StateCount %d", target, stateCount)
 			}
-			return true
-		})
-		if gotoErr != nil {
-			return gotoErr
 		}
 	}
 

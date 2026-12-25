@@ -133,14 +133,6 @@ func ccoreNodeTablesForBinding(lang *Language, st *ccoreLanguageTables) *ccore.N
 	return ccoreNodeTablesForLocked(lang, st)
 }
 
-// The ASCII table markers of internal/ccore must equal the root's.
-var (
-	_ [lexAsciiNoMatch - ccore.LexAsciiNoMatch]struct{}
-	_ [ccore.LexAsciiNoMatch - lexAsciiNoMatch]struct{}
-	_ [lexAsciiSkipBit - ccore.LexAsciiSkipBit]struct{}
-	_ [ccore.LexAsciiSkipBit - lexAsciiSkipBit]struct{}
-)
-
 // ccoreLexStates returns lex states for the core. They share the transition
 // lists with the language, except the lists that are not folded yet.
 func ccoreLexStates(in []LexState, endStates []bool) []ccore.LexDFAState {
@@ -164,6 +156,11 @@ const (
 	ccoreSmallTokenDenseThreshold   = 8
 	ccoreCompactSmallTokenThreshold = 12
 	ccoreCompactSmallTokenMinTokens = 512
+
+	// maxDenseCells bounds the dense rows of one language to 64 MiB. Of the 964 grammar files
+	// in the releases up to v1.0.0-rc.4 that load, none needs more than 3,069,248 cells. A
+	// state beyond the limit keeps its sparse row: the same answers, but slower.
+	maxDenseCells = 1 << 25
 )
 
 func ccoreDenseLimit(lang *Language) int {
@@ -236,7 +233,9 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 
 	const denseChunkElems = 16384 // 32 KiB chunks avoid 2x doubling copies and tail RSS bloat
 	var denseChunk []uint16
+	cellsLeft := maxDenseCells
 	allocDenseRow := func(rowLen int) []uint16 {
+		cellsLeft -= rowLen
 		if len(denseChunk)+rowLen > cap(denseChunk) {
 			alloc := denseChunkElems
 			if rowLen > alloc {
@@ -345,8 +344,7 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 				}
 				countPos = end
 			}
-			if used > threshold {
-				rowLen := maxSym + 1
+			if rowLen := maxSym + 1; used > threshold && rowLen <= cellsLeft {
 				row := allocDenseRow(rowLen)
 				smallTokenLookup[smallIdx] = row
 				statePairs = statePairs[:0]
@@ -431,7 +429,7 @@ func buildCcoreSmallTables(lang *Language) (smallTokenLookup [][]uint16, smallLo
 					}
 					pos = end
 				}
-				if used > threshold {
+				if used > threshold && symbolLimit <= cellsLeft {
 					row := allocDenseRow(symbolLimit)
 					copy(row, scratch)
 					smallTokenLookup[smallIdx] = row
@@ -481,7 +479,7 @@ func buildCcoreTables(lang *Language) *ccore.Tables {
 		MaxReservedWordSetSize: lang.maxReservedWordSetSize(),
 		ExternalLexStates:      lang.externalLexStates(),
 	}
-	t.LexStates = ccoreLexStates(lang.lexStates(), lang.lexerEndStates)
+	t.LexStates = ccoreLexStates(lang.lexStates(), lang.lexerEndStates())
 	for _, imm := range lang.immediateTokens() {
 		if imm {
 			t.ImmediateTokens = append([]bool(nil), lang.immediateTokens()...)
@@ -491,12 +489,11 @@ func buildCcoreTables(lang *Language) *ccore.Tables {
 	if len(lang.keywordLexStates()) != 0 {
 		t.KeywordLexStates = ccoreLexStates(lang.keywordLexStates(), nil)
 	}
-	if n := lang.lenLargeStateGotos(); n > 0 {
-		t.LargeStateGotos = make(map[uint64]uint32, n)
-		lang.iterLargeStateGotos(func(k uint64, v StateID) bool {
+	if gotos := lang.largeStateGotos(); len(gotos) > 0 {
+		t.LargeStateGotos = make(map[uint64]uint32, len(gotos))
+		for k, v := range gotos {
 			t.LargeStateGotos[k] = uint32(v)
-			return true
-		})
+		}
 	}
 	total := 0
 	for i := range lang.parseActions() {
@@ -866,17 +863,15 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 		}
 	}
 	w.s("gotos")
-	keys := make([]uint64, 0, l.lenLargeStateGotos())
-	l.iterLargeStateGotos(func(k uint64, _ StateID) bool {
+	keys := make([]uint64, 0, len(l.largeStateGotos()))
+	for k := range l.largeStateGotos() {
 		keys = append(keys, k)
-		return true
-	})
+	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
 	w.u(uint64(len(keys)))
 	for _, k := range keys {
 		w.u(k)
-		v, _ := l.lookupLargeStateGotoKey(k)
-		w.u(uint64(v))
+		w.u(uint64(l.largeStateGotos()[k]))
 	}
 	w.s("lexmodes")
 	w.u(uint64(len(l.lexModes())))
@@ -3010,21 +3005,18 @@ func (s *ccoreStreamAdapter) pullOne(parseState uint16, glrStates []uint16) bool
 
 		st := ccore.StreamToken{
 			Token: ccore.Token{
-				Symbol:       ccore.Symbol(tok.Symbol),
-				StartByte:    startByte,
-				EndByte:      endByte,
-				StartRow:     startPt.Row,
-				StartCol:     startPt.Column,
-				EndRow:       endPt.Row,
-				EndCol:       endPt.Column,
-				LookaheadEnd: tok.lexerLookaheadEndByte,
+				Symbol:    ccore.Symbol(tok.Symbol),
+				StartByte: startByte,
+				EndByte:   endByte,
+				StartRow:  startPt.Row,
+				StartCol:  startPt.Column,
+				EndRow:    endPt.Row,
+				EndCol:    endPt.Column,
 			},
-			Missing:         tok.Missing,
-			NoLookahead:     tok.NoLookahead,
-			External:        tok.ExternalScannerToken,
-			Keyword:         tok.isKeyword(),
-			DependsOnColumn: tok.dependsOnColumn(),
-			Error:           tok.Symbol == errorSymbol,
+			Missing:     tok.Missing,
+			NoLookahead: tok.NoLookahead,
+			External:    tok.ExternalScannerToken,
+			Error:       tok.Symbol == errorSymbol,
 		}
 		if !tok.NoLookahead && endByte > s.highWaterByte {
 			s.highWaterByte = endByte
@@ -3184,21 +3176,18 @@ func (s *ccoreStreamAdapter) nextStatefulSeekable(parseState uint16, glrStates [
 		s.lastWasEOF = false
 		*out = ccore.StreamToken{
 			Token: ccore.Token{
-				Symbol:       ccore.Symbol(tok.Symbol),
-				StartByte:    startByte,
-				EndByte:      endByte,
-				StartRow:     startPt.Row,
-				StartCol:     startPt.Column,
-				EndRow:       endPt.Row,
-				EndCol:       endPt.Column,
-				LookaheadEnd: tok.lexerLookaheadEndByte,
+				Symbol:    ccore.Symbol(tok.Symbol),
+				StartByte: startByte,
+				EndByte:   endByte,
+				StartRow:  startPt.Row,
+				StartCol:  startPt.Column,
+				EndRow:    endPt.Row,
+				EndCol:    endPt.Column,
 			},
-			Missing:         tok.Missing,
-			NoLookahead:     tok.NoLookahead,
-			External:        tok.ExternalScannerToken,
-			Keyword:         tok.isKeyword(),
-			DependsOnColumn: tok.dependsOnColumn(),
-			Error:           tok.Symbol == errorSymbol,
+			Missing:     tok.Missing,
+			NoLookahead: tok.NoLookahead,
+			External:    tok.ExternalScannerToken,
+			Error:       tok.Symbol == errorSymbol,
 		}
 		return true
 	}

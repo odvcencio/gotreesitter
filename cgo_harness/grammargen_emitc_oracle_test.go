@@ -12,16 +12,18 @@ import (
 	"time"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // emitcOracleLang is a small caller-supplied Language for direct-DFA and
 // hand-table fixtures (mirrors the grammargen package test helper).
-func emitcOracleLang(names []string, tokenCount uint32, states []gotreesitter.LexState) *gotreesitter.Language {
-	meta := make([]gotreesitter.SymbolMetadata, len(names))
+func emitcOracleLang(names []string, tokenCount uint32, states []engine.LexState) *gotreesitter.Language {
+	meta := make([]engine.SymbolMetadata, len(names))
 	for i := range meta {
-		meta[i] = gotreesitter.SymbolMetadata{Visible: true, Named: i > 0}
+		meta[i] = engine.SymbolMetadata{Visible: true, Named: i > 0}
 	}
-	lang := &gotreesitter.Language{
+	return langtables.New(&engine.LanguageFields{
 		LanguageVersion:    14,
 		SymbolCount:        uint32(len(names)),
 		TokenCount:         tokenCount,
@@ -34,16 +36,12 @@ func emitcOracleLang(names []string, tokenCount uint32, states []gotreesitter.Le
 		ParseTable:         [][]uint16{make([]uint16, len(names))},
 		SmallParseTable:    []uint16{0},
 		SmallParseTableMap: []uint32{0},
-		ParseActions:       []gotreesitter.ParseActionEntry{{}},
+		ParseActions:       []engine.ParseActionEntry{{}},
 		LexStates:          states,
+		LexModes:           make([]engine.LexMode, 2), // both start in lexer state 0
 		ProductionIDCount:  0,
 		ExternalTokenCount: 0,
-	}
-	lang.LexModes = make([]gotreesitter.LexMode, lang.StateCount)
-	for i := range lang.LexModes {
-		lang.LexModes[i].SetLexStateIndex(0)
-	}
-	return lang
+	})
 }
 
 func emitcCoracleDir(t *testing.T) string {

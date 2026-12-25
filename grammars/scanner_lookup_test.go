@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestLookupExternalScanner(t *testing.T) {
@@ -40,7 +42,7 @@ func TestGrammarsHoldTheirExternalLexStates(t *testing.T) {
 				t.Errorf("%s: external lex state %d has %d columns, want %d", entry.Name, i, len(row), len(lang.ExternalSymbols))
 			}
 		}
-		for state, mode := range lang.LexModes {
+		for state, mode := range langtables.Fields(lang).LexModes {
 			if int(mode.ExternalLexState) >= len(lang.ExternalLexStates) {
 				t.Errorf("%s: parse state %d wants external lex state %d of %d", entry.Name, state, mode.ExternalLexState, len(lang.ExternalLexStates))
 				break
@@ -87,30 +89,30 @@ func TestAdaptScannerForGeneratedLanguagePreservesGeneratedExternalLexStates(t *
 	symbolCount := maxSymbolForTest(ref.ExternalSymbols) + 1
 	externalRow := make([]bool, len(ref.ExternalSymbols))
 	externalRow[0] = true
-	target := &gotreesitter.Language{
+	target := langtables.New(&engine.LanguageFields{
 		GeneratedByGrammargen: true,
 		InitialState:          1,
-		StateCount:                               2,
-		SymbolCount:                              uint32(symbolCount),
-		TokenCount:                               uint32(symbolCount),
-		SymbolNames:                              make([]string, symbolCount),
-		SymbolMetadata:                           make([]gotreesitter.SymbolMetadata, symbolCount),
+		StateCount:            2,
+		SymbolCount:           uint32(symbolCount),
+		TokenCount:            uint32(symbolCount),
+		SymbolNames:           make([]string, symbolCount),
+		SymbolMetadata:        make([]engine.SymbolMetadata, symbolCount),
 		ParseTable: [][]uint16{
 			make([]uint16, symbolCount),
 			make([]uint16, symbolCount),
 		},
-		ParseActions: []gotreesitter.ParseActionEntry{
+		ParseActions: []engine.ParseActionEntry{
 			{},
-			{Actions: []gotreesitter.ParseAction{{Type: gotreesitter.ParseActionRecover, State: 0}}},
+			{Actions: []engine.ParseAction{{Type: engine.ParseActionRecover, State: 0}}},
 		},
-		LexModes:        []gotreesitter.LexMode{{LexState: 0}, {LexState: 0}},
-		LexStates:       []gotreesitter.LexState{{Default: -1, EOF: -1}},
-		ExternalSymbols: append([]gotreesitter.Symbol(nil), ref.ExternalSymbols...),
+		LexModes:        []engine.LexMode{{LexState: 0}, {LexState: 0}},
+		LexStates:       []engine.LexState{{Default: -1, EOF: -1}},
+		ExternalSymbols: langtables.Fields(ref).ExternalSymbols,
 		ExternalLexStates: [][]bool{
 			make([]bool, len(ref.ExternalSymbols)),
 			externalRow,
 		},
-	}
+	})
 	if !AdaptScannerForLanguage("yaml", target) {
 		t.Fatal("AdaptScannerForLanguage(yaml) returned false")
 	}

@@ -13,7 +13,6 @@ import (
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
-	"github.com/odvcencio/gotreesitter/internal/lexrun"
 )
 
 // Symbol is a grammar symbol ID (terminal or nonterminal).
@@ -74,32 +73,50 @@ type LexState struct {
 	Transitions    []LexTransition
 }
 
-// LexerStateAcceptsEndBeforeEOF reports whether a main lexer state accepts
-// builtin end unconditionally.
-func (l *Language) LexerStateAcceptsEndBeforeEOF(index int) bool {
-	return l != nil && uint(index) < uint(len(l.lexerEndStates)) && l.lexerEndStates[index]
+// LexerStateAcceptsEndBeforeEOF reports whether a state of the main lexer accepts
+// the end token at any place in the text.
+func (f *LanguageFields) LexerStateAcceptsEndBeforeEOF(state int) bool {
+	return state >= 0 && state < len(f.LexerEndStates) && f.LexerEndStates[state]
 }
 
-// SetLexerEndStates sets unconditional builtin end acceptance for the given
-// main lexer states. Call it before the language is used to parse.
-func (l *Language) SetLexerEndStates(indices []uint32) error {
-	if len(indices) == 0 {
-		l.lexerEndStates = nil
+// SetLexerEndStates sets the states of the main lexer that accept the end token
+// at any place in the text, not only at its end (LexState.AcceptEOF).
+func (f *LanguageFields) SetLexerEndStates(states []uint32) error {
+	f.LexerEndStates = nil
+	if len(states) == 0 {
 		return nil
 	}
-	marked := make([]bool, len(l.lexStates()))
-	for _, index := range indices {
-		if uint64(index) >= uint64(len(l.lexStates())) {
-			return fmt.Errorf("lexer end state %d outside LexStates", index)
+	marked := make([]bool, len(f.LexStates))
+	for _, i := range states {
+		if uint64(i) >= uint64(len(marked)) {
+			return fmt.Errorf("lexer end state %d outside LexStates", i)
 		}
-		state := &l.lexStates()[index]
-		if state.AcceptToken != 0 || state.Skip || state.AcceptEOF || marked[index] {
-			return fmt.Errorf("lexer end state %d already has an acceptance", index)
+		if marked[i] {
+			return fmt.Errorf("lexer end state %d twice", i)
 		}
-		marked[index] = true
+		marked[i] = true
 	}
-	l.lexerEndStates = marked
-	return nil
+	f.LexerEndStates = marked
+	_, err := f.lexerEndStateList()
+	return err
+}
+
+// lexerEndStateList returns the states that LexerEndStates marks.
+func (f *LanguageFields) lexerEndStateList() ([]uint32, error) {
+	var list []uint32
+	for i, marked := range f.LexerEndStates {
+		if !marked {
+			continue
+		}
+		if i >= len(f.LexStates) {
+			return nil, fmt.Errorf("lexer end state %d outside LexStates", i)
+		}
+		if s := &f.LexStates[i]; s.AcceptToken != 0 || s.Skip || s.AcceptEOF {
+			return nil, fmt.Errorf("lexer end state %d already has an acceptance", i)
+		}
+		list = append(list, uint32(i))
+	}
+	return list, nil
 }
 
 // LexTransition maps characters to a next state. Lo and Hi are the first and
@@ -217,22 +234,24 @@ type ProductionSignature struct {
 	RHS          []Symbol
 }
 
-// Language holds the private runtime engine state for a parsed grammar.
-// When embedded at offset 0 inside gotreesitter.Language, hasHost is true so
-// unsafe.Pointer(l) is the enclosing caller-owned *gotreesitter.Language and
-// all exported table fields are read live through LanguageHost without storing
-// a per-allocation pointer address (preserving reflect.DeepEqual on identical
-// *gotreesitter.Language values). When standalone (internal/engine tests),
-// standalone holds the table fields directly.
+// Language is the grammar of one language: the names of its symbols and fields,
+// and the tables that a Parser reads. The package grammars has one for each
+// built-in language, LoadLanguage reads one from a grammar file, and grammargen
+// builds one from a grammar. Change its fields, such as ExternalScanner, only
+// before the first parse.
 type Language struct {
-	hasHost    atomic.Bool
-	standalone *LanguageFields
+	// This struct is the first field of gotreesitter.Language, its host. hasHost
+	// is true then: unsafe.Pointer(l) is the host, and the engine reads the fields
+	// that the host has through LanguageHost. It does not store a pointer to the
+	// host, so that reflect.DeepEqual finds two equal languages equal. In tests of
+	// this package a language has no host, and fields has everything.
+	hasHost atomic.Bool
+	fields  *LanguageFields // the tables, and without a host the other fields too
 
 	grammarBlobSHA256      [32]byte
 	grammarBlobSHA256Valid bool
 	ccoreCertState         uint32
 	blobInfo               LanguageBlobInfo
-	lexerEndStates         []bool
 
 	symbolNameMap            map[string]Symbol             // the first symbol of a name
 	nodeSymbolMap            map[symbolNameNamedKey]Symbol // the first one that nodes can have
@@ -271,9 +290,6 @@ type symbolNameNamedKey struct {
 	name  string
 	named bool
 }
-
-const lexAsciiNoMatch = lexrun.NoMatch
-const lexAsciiSkipBit = lexrun.SkipBit // bit 31
 
 // Version returns the tree-sitter language ABI version.
 func (l *Language) Version() uint32 {
@@ -344,9 +360,9 @@ func (l *Language) Size() int64 {
 	size += languageSliceSize(l.smallParseTable())
 	size += languageSliceSize(l.smallParseTableMap())
 	size += languageParseActionsSize(l.parseActions())
-	size += int64(l.lenLargeStateGotos()) * int64(unsafe.Sizeof(uint64(0))+unsafe.Sizeof(StateID(0)))
+	size += int64(len(l.largeStateGotos())) * int64(unsafe.Sizeof(uint64(0))+unsafe.Sizeof(StateID(0)))
 	size += languageLexStatesSize(l.lexStates())
-	size += languageSliceSize(l.lexerEndStates)
+	size += languageSliceSize(l.lexerEndStates())
 	size += languageLexStatesSize(l.keywordLexStates())
 	size += languageSliceSize(l.lexModes())
 	size += languageSliceSize(l.fieldMapSlices())

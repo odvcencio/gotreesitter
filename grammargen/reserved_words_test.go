@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestImportGrammarJSONReservedWordSets(t *testing.T) {
@@ -195,8 +196,8 @@ func TestGenerateLanguageReservedWordSets(t *testing.T) {
 			g.ReservedWordSets = nil
 		}
 		lang := mustGenerate(t, g)
-		if got := lang.MaxReservedWordSetSize != 0; got != reserve {
-			t.Errorf("reserve %v: the largest set has %d words", reserve, lang.MaxReservedWordSetSize)
+		if got := langtables.Fields(lang).MaxReservedWordSetSize != 0; got != reserve {
+			t.Errorf("reserve %v: the largest set has %d words", reserve, langtables.Fields(lang).MaxReservedWordSetSize)
 		}
 		for src, wantError := range map[string]bool{"x name": false, "y if": false, "x if": reserve} {
 			tree, err := gotreesitter.NewParser(lang).Parse([]byte(src))

@@ -4,14 +4,14 @@ import (
 	"hash/fnv"
 	"slices"
 
-	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // LanguageCompactor compacts generated language tables and reuses repeated
 // symbol/transition slices across grammars in a generation run.
 type LanguageCompactor struct {
 	strings     map[string]string
-	transitions map[uint64][][]gotreesitter.LexTransition
+	transitions map[uint64][][]engine.LexTransition
 	rows        map[uint64][][]uint16
 }
 
@@ -20,7 +20,7 @@ type LanguageCompactor struct {
 func NewLanguageCompactor() *LanguageCompactor {
 	return &LanguageCompactor{
 		strings:     map[string]string{},
-		transitions: map[uint64][][]gotreesitter.LexTransition{},
+		transitions: map[uint64][][]engine.LexTransition{},
 		rows:        map[uint64][][]uint16{},
 	}
 }
@@ -31,7 +31,7 @@ func NewLanguageCompactor() *LanguageCompactor {
 // state and skip flag before it shares equal transition slices. The pools
 // persist in c, so later calls share storage with earlier languages. It does
 // nothing when c or lang is nil.
-func (c *LanguageCompactor) CompactLanguage(lang *gotreesitter.Language) {
+func (c *LanguageCompactor) CompactLanguage(lang *engine.LanguageFields) {
 	if c == nil || lang == nil {
 		return
 	}
@@ -43,7 +43,7 @@ func (c *LanguageCompactor) CompactLanguage(lang *gotreesitter.Language) {
 		lang.FieldNames[i] = c.internString(lang.FieldNames[i])
 	}
 	for i := range lang.SymbolMetadata {
-		lang.SymbolMetadata[i].Name = c.internString(lang.SymbolMetadata[i].Name)
+		lang.SymbolMetadata[i].SymbolName = c.internString(lang.SymbolMetadata[i].SymbolName)
 	}
 
 	for i := range lang.ParseTable {
@@ -86,7 +86,7 @@ func (c *LanguageCompactor) internUint16Row(row []uint16) []uint16 {
 	return canonical
 }
 
-func (c *LanguageCompactor) internTransitions(ts []gotreesitter.LexTransition) []gotreesitter.LexTransition {
+func (c *LanguageCompactor) internTransitions(ts []engine.LexTransition) []engine.LexTransition {
 	if len(ts) == 0 {
 		return ts
 	}
@@ -98,16 +98,16 @@ func (c *LanguageCompactor) internTransitions(ts []gotreesitter.LexTransition) [
 			}
 		}
 	}
-	canonical := append([]gotreesitter.LexTransition(nil), ts...)
+	canonical := append([]engine.LexTransition(nil), ts...)
 	c.transitions[hash] = append(c.transitions[hash], canonical)
 	return canonical
 }
 
-func compactTransitions(ts []gotreesitter.LexTransition) []gotreesitter.LexTransition {
+func compactTransitions(ts []engine.LexTransition) []engine.LexTransition {
 	if len(ts) == 0 {
 		return ts
 	}
-	merged := make([]gotreesitter.LexTransition, 0, len(ts))
+	merged := make([]engine.LexTransition, 0, len(ts))
 	for _, tr := range ts {
 		n := len(merged)
 		if n > 0 {
@@ -136,7 +136,7 @@ func hashUint16s(row []uint16) uint64 {
 	return h.Sum64()
 }
 
-func hashLexTransitions(ts []gotreesitter.LexTransition) uint64 {
+func hashLexTransitions(ts []engine.LexTransition) uint64 {
 	h := fnv.New64a()
 	var buf [24]byte
 	for _, tr := range ts {

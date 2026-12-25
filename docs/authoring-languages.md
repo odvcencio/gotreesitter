@@ -35,7 +35,7 @@ The relevant functions are all public:
 |---|---|---|
 | `grammargen.ImportGrammarJSON(data []byte) (*Grammar, error)` | `grammargen/import_grammarjson.go` | Parse a resolved `grammar.json` (the output of `tree-sitter generate`) into the grammar IR. Rules, extras, conflicts, externals, inline, word, precedences, reserved sets, supertypes are all imported. |
 | `grammargen.GenerateLanguage(g *Grammar) (*gotreesitter.Language, error)` | `grammargen/encode.go` | Compile the IR into runtime parse tables. |
-| `grammargen.GenerateLanguageAndBlob(g *Grammar) (*gotreesitter.Language, []byte, error)` | `grammargen/encode.go` | Same, plus a serialized Grammar Format v1 blob in one pass (`GTSVER1\0` header, optional `GTSLEX\x01\x00` end-state extension, optional `GTSBLOB\0` envelope + sorted `LargeStateGotos` trailer, gzipped gob payload; see [grammar-format-v1.md](grammar-format-v1.md)). Load with `gotreesitter.LoadLanguage`. `...WithContext` variants exist for cancellation. |
+| `grammargen.GenerateLanguageAndBlob(g *Grammar) (*gotreesitter.Language, []byte, error)` | `grammargen/encode.go` | Same, plus the language as a blob in one pass (see [grammar-format-v1.md](grammar-format-v1.md)). Load it with `gotreesitter.LoadLanguage`. `...WithContext` variants exist for cancellation. |
 | `grammargen.EmitGrammarGo(g *Grammar, pkgName, funcName string) ([]byte, error)` | `grammargen/emit_grammar_go.go` | Emit Go DSL source that reconstructs the grammar (useful for vendoring the grammar as reviewable Go code instead of JSON). |
 | `gotreesitter.LoadLanguage(data []byte) (*Language, error)` | `load_language.go` | Deserialize a blob at runtime. The only function needed to load a pre-compiled grammar — no grammargen import, no registry. |
 | `grammars.LoadLanguage(name string, data []byte)` | `grammars/runtime/embedded_loader.go` | Decodes like `gotreesitter.LoadLanguage`, then attaches the external scanner registered for `name`. |
@@ -425,23 +425,15 @@ This is hard-learned; treat it as policy. See
 [grammar-format-v1.md](grammar-format-v1.md) for the complete binary wire
 specification and [versioning.md](versioning.md) for `v1.x` compatibility rules.
 
-- Newly generated blobs from `EncodeLanguageBlob` /
-  `grammargen.GenerateLanguageAndBlob` carry the `GTSVER1\0` outer version
-  header (`SchemaVersion = 1`, `MinRuntimeVersion`, `GeneratorVersion`), an
-  optional `GTSLEX\x01\x00` lexer end-state extension (`MinRuntimeVersion = 2`),
-  and — when `LargeStateGotos` is non-empty — a deterministic `GTSBLOB\0`
-  envelope with a sorted trailer. All 206 shipped blobs use the more compact
-  **GTSV3** structured binary payload (`GTSV3\x00\x00\x01`, **-51.5%** size;
-  repacked via `cmd/repack_blobs`). Older headerless blobs remain accepted by
-  `gotreesitter.LoadLanguage`. Always load blobs through
-  `gotreesitter.LoadLanguage` (or `grammars.LoadLanguage`) rather than assuming
-  a raw gzip header.
-- The legacy inner `encoding/gob` payload ignores removed exported fields and
-  zero-fills newly added fields on older blobs; GTSV3 versions its structured
-  payload independently. While `BlobRuntimeVersion`
-  catches unsafe incompatibilities fail-closed, checking in `grammar.json` next
-  to the blob and regenerating on `gotreesitter` upgrades keeps tables fresh and
-  reproducible:
+- `EncodeLanguageBlob`, `grammargen` and `ts2go` write the same compact format
+  (GTSV3) that the 206 shipped blobs have. Versions before `v1.0.0-rc.3` cannot
+  read it.
+- Load blobs with `gotreesitter.LoadLanguage` or `grammars.LoadLanguage`, which
+  also read the formats of all earlier versions. Do not decode a blob yourself: a
+  `Language` has no public fields for the tables, so your decoder would lose them.
+- `LoadLanguage` refuses a blob that needs a newer runtime. Check in `grammar.json`
+  next to the blob and regenerate on `gotreesitter` upgrades, so that the tables stay
+  fresh and reproducible:
 
   ```sh
   go run github.com/odvcencio/gotreesitter/cmd/grammargen emit \

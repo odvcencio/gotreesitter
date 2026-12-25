@@ -64,24 +64,22 @@ func TestSymbolNamesInGrammarFiles(t *testing.T) {
 		}
 		fields.SymbolMetadata = append(fields.SymbolMetadata, meta)
 	}
-	for _, format := range []struct {
-		name   string
-		encode func(*Language) ([]byte, error)
-	}{
-		{"gob", EncodeLanguageBlob},
-		{"v3", func(l *Language) ([]byte, error) { return EncodeLanguageBlobV3(l, "test") }},
-	} {
-		t.Run(format.name, func(t *testing.T) {
-			lang := NewLanguage(fields)
-			wantNames, wantMetadata := slices.Clone(names), slices.Clone(fields.SymbolMetadata)
-			blob, err := format.encode(lang)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(lang.symbolNames(), wantNames) || !slices.Equal(lang.symbolMetadata(), wantMetadata) {
-				t.Error("encoding changed the names of the language")
-			}
-			loaded, err := LoadLanguage(blob)
+	wantNames, wantMetadata := slices.Clone(names), slices.Clone(fields.SymbolMetadata)
+	blob, err := EncodeLanguageBlob(NewLanguage(fields))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(fields.SymbolNames, wantNames) || !slices.Equal(fields.SymbolMetadata, wantMetadata) {
+		t.Error("encoding changed the names of the language")
+	}
+	old := oldLanguage{Name: "names"}
+	for i, name := range names {
+		old.SymbolNames = append(old.SymbolNames, storedSymbolName(name))
+		old.SymbolMetadata = append(old.SymbolMetadata, oldSymbolMetadata{Name: storedSymbolName(wantMetadata[i].SymbolName), Visible: true})
+	}
+	for format, file := range map[string][]byte{"new": blob, "old": oldFile(t, old)} {
+		t.Run(format, func(t *testing.T) {
+			loaded, err := LoadLanguage(file)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -98,10 +96,7 @@ func TestSymbolNamesInGrammarFiles(t *testing.T) {
 // TestGrammarFileSpellsQuestionMarks reads the raw payload: the spelling in the
 // file must stay, because older releases read it.
 func TestGrammarFileSpellsQuestionMarks(t *testing.T) {
-	raw, err := EncodeLanguageBlobV3Payload(NewLanguage(&LanguageFields{SymbolCount: 2, SymbolNames: []string{"end", "a??b"}}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := encodeLanguageFieldsV3(&LanguageFields{SymbolCount: 2, SymbolNames: []string{"end", "a??b"}})
 	if !strings.Contains(string(raw), `a\?\?b`) {
 		t.Errorf("the payload does not hold the stored spelling: %q", raw)
 	}

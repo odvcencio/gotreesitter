@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/tablebuild/ref"
 )
 
@@ -114,7 +115,7 @@ func TestSwiftBlobEqualsPinnedTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lang, err := decodeLanguageBlob(blob)
+	lang, err := engine.DecodeLanguageBlobContent(blob)
 	if err != nil {
 		t.Fatal(err)
 	}

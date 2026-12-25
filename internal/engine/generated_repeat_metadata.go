@@ -2,27 +2,19 @@ package engine
 
 import "strings"
 
-// InferGeneratedRepeatAuxMetadata fills GeneratedRepeatAux for older language
-// blobs that predate the explicit metadata bit.
-func InferGeneratedRepeatAuxMetadata(lang *Language) {
-	if lang == nil {
-		return
-	}
-	for i := range lang.symbolMetadata() {
-		meta := &lang.symbolMetadata()[i]
-		if meta.GeneratedRepeatAux || meta.Visible || meta.Named || meta.Supertype {
-			continue
-		}
-		if lang.tokenCount() > 0 && uint32(i) < lang.tokenCount() {
+// InferGeneratedRepeatAuxMetadata sets GeneratedRepeatAux of the symbols that
+// the generator made for a repetition, as their names tell.
+func InferGeneratedRepeatAuxMetadata(f *LanguageFields) {
+	for i := range f.SymbolMetadata {
+		meta := &f.SymbolMetadata[i]
+		if meta.GeneratedRepeatAux || meta.Visible || meta.Named || meta.Supertype || uint32(i) < f.TokenCount {
 			continue
 		}
 		name := meta.SymbolName
-		if name == "" && i < len(lang.symbolNames()) {
-			name = lang.symbolNames()[i]
+		if name == "" && i < len(f.SymbolNames) {
+			name = f.SymbolNames[i]
 		}
-		if isGeneratedRepeatAuxSymbolName(name) {
-			meta.GeneratedRepeatAux = true
-		}
+		meta.GeneratedRepeatAux = isGeneratedRepeatAuxSymbolName(name)
 	}
 }
 

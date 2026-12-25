@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 const maxLookaheadRune = utf8.MaxRune
@@ -17,7 +17,7 @@ const maxLookaheadRune = utf8.MaxRune
 var ErrNoLexFunction = errors.New("ts_lex function not found")
 
 // SymbolID is the grammar symbol identifier type used by lexer extraction.
-type SymbolID = gotreesitter.Symbol
+type SymbolID = engine.Symbol
 
 // LexState is one node in the extracted lexer DFA.
 type LexState struct {

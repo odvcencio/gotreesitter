@@ -3,14 +3,14 @@ package main
 import (
 	"fmt"
 
-	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // encodeConvertedBlob is the table step that single-file mode, batch mode and
 // the blob freshness check share: it builds the runtime language from the
 // extracted grammar, applies the certified conflict policies, compacts the
 // language when compact is not nil, and encodes the blob.
-func encodeConvertedBlob(grammar *ExtractedGrammar, source []byte, compact func(*gotreesitter.Language)) ([]byte, error) {
+func encodeConvertedBlob(grammar *ExtractedGrammar, source []byte, compact func(*engine.LanguageFields)) ([]byte, error) {
 	lang := BuildLanguage(grammar)
 	if compact != nil {
 		compact(lang)

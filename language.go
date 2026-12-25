@@ -3,9 +3,6 @@
 package gotreesitter
 
 import (
-	"encoding/gob"
-	"io"
-	"reflect"
 	"unsafe"
 
 	"github.com/odvcencio/gotreesitter/internal/engine"
@@ -13,11 +10,7 @@ import (
 
 const (
 	// MinCompatibleLanguageVersion is the minimum accepted language version.
-	MinCompatibleLanguageVersion uint32          = 13
-	ParseActionAccept            ParseActionType = 2
-	ParseActionRecover           ParseActionType = 3
-	ParseActionReduce            ParseActionType = 1
-	ParseActionShift             ParseActionType = 0
+	MinCompatibleLanguageVersion uint32 = 13
 	// RuntimeLanguageVersion is the maximum tree-sitter language version this
 	// runtime is known to support.
 	RuntimeLanguageVersion uint32 = 15
@@ -31,165 +24,50 @@ var (
 	_ [unsafe.Alignof(FieldID(0))]struct{} = [unsafe.Alignof(engine.FieldID(0))]struct{}{}
 )
 
-// FieldMapEntry maps a child index to a field name.
-type FieldMapEntry struct {
-	FieldID    FieldID
-	ChildIndex uint8
-	Inherited  bool
-}
-
-var (
-	_ [unsafe.Sizeof(FieldMapEntry{})]struct{}              = [unsafe.Sizeof(engine.FieldMapEntry{})]struct{}{}
-	_ [unsafe.Alignof(FieldMapEntry{})]struct{}             = [unsafe.Alignof(engine.FieldMapEntry{})]struct{}{}
-	_ [unsafe.Offsetof(FieldMapEntry{}.FieldID)]struct{}    = [unsafe.Offsetof(engine.FieldMapEntry{}.FieldID)]struct{}{}
-	_ [unsafe.Offsetof(FieldMapEntry{}.ChildIndex)]struct{} = [unsafe.Offsetof(engine.FieldMapEntry{}.ChildIndex)]struct{}{}
-	_ [unsafe.Offsetof(FieldMapEntry{}.Inherited)]struct{}  = [unsafe.Offsetof(engine.FieldMapEntry{}.Inherited)]struct{}{}
-)
-
-// Language holds the private runtime engine state for a parsed grammar.
-// When embedded at offset 0 inside gotreesitter.Language, hasHost is true so
-// unsafe.Pointer(l) is the enclosing caller-owned *gotreesitter.Language and
-// all exported table fields are read live through LanguageHost without storing
-// a per-allocation pointer address (preserving reflect.DeepEqual on identical
-// *gotreesitter.Language values). When standalone (internal/engine tests),
-// standalone holds the table fields directly.
+// Language is the grammar of one language: the names of its symbols and fields,
+// and the tables that a Parser reads. The package grammars has one for each
+// built-in language, LoadLanguage reads one from a grammar file, and grammargen
+// builds one from a grammar. Change its fields, such as ExternalScanner, only
+// before the first parse.
 type Language struct {
 	eng engine.Language
 
-	Name                           string
-	GeneratedByGrammargen          bool
-	LanguageVersion                uint32
-	SymbolCount                    uint32
-	TokenCount                     uint32
-	ExternalTokenCount             uint32
-	StateCount                     uint32
-	LargeStateCount                uint32
-	FieldCount                     uint32
-	ProductionIDCount              uint32
-	SymbolNames                    []string
-	SymbolMetadata                 []SymbolMetadata
-	FieldNames                     []string
-	ParseTable                     [][]uint16
-	SmallParseTable                []uint16
-	SmallParseTableMap             []uint32
-	ParseActions                   []ParseActionEntry
-	LargeStateGotos                map[uint64]StateID
-	LexModes                       []LexMode
-	LexStates                      []LexState
-	KeywordLexStates               []LexState
-	KeywordCaptureToken            Symbol
-	LayoutFallbackLexState         uint16
-	HasLayoutFallbackLexState      bool
-	FieldMapSlices                 [][2]uint16
-	FieldMapEntries                []FieldMapEntry
-	AliasSequences                 [][]Symbol
-	ProductionSignatures           []ProductionSignature
-	PrimaryStateIDs                []StateID
-	ReservedWords                  []Symbol
-	MaxReservedWordSetSize         uint16
-	SupertypeSymbols               []Symbol
-	SupertypeMapSlices             [][2]uint16
-	SupertypeMapEntries            []Symbol
-	HiddenChoicePassthroughSymbols []bool
-	Metadata                       LanguageMetadata
-	ExternalScanner                ExternalScanner
-	ExternalSymbols                []Symbol
-	ImmediateTokens                []bool
-	ZeroWidthTokens                []bool
-	ExternalLexStates              [][]bool
-	InitialState                   StateID
-	NonTerminalAliasMap            [][]Symbol
+	Name               string
+	LanguageVersion    uint32
+	SymbolCount        uint32
+	TokenCount         uint32
+	ExternalTokenCount uint32
+	StateCount         uint32
+	FieldCount         uint32
+	SymbolNames        []string
+	SymbolMetadata     []SymbolMetadata
+	FieldNames         []string
+	SupertypeSymbols   []Symbol
+	Metadata           LanguageMetadata
+	ExternalScanner    ExternalScanner
+	ExternalSymbols    []Symbol
+	ExternalLexStates  [][]bool
 }
 
 var _ [0]struct{} = [unsafe.Offsetof(Language{}.eng)]struct{}{}
 
 func init() {
 	engine.RegisterLanguageHost(engine.LanguageHost{
-		LanguageName:          func(host unsafe.Pointer) string { return (*Language)(host).Name },
-		GeneratedByGrammargen: func(host unsafe.Pointer) bool { return (*Language)(host).GeneratedByGrammargen },
-		LanguageVersion:       func(host unsafe.Pointer) uint32 { return (*Language)(host).LanguageVersion },
-		SymbolCount:           func(host unsafe.Pointer) uint32 { return (*Language)(host).SymbolCount },
-		TokenCount:            func(host unsafe.Pointer) uint32 { return (*Language)(host).TokenCount },
-		ExternalTokenCount:    func(host unsafe.Pointer) uint32 { return (*Language)(host).ExternalTokenCount },
-		StateCount:            func(host unsafe.Pointer) uint32 { return (*Language)(host).StateCount },
-		LargeStateCount:       func(host unsafe.Pointer) uint32 { return (*Language)(host).LargeStateCount },
-		FieldCount:            func(host unsafe.Pointer) uint32 { return (*Language)(host).FieldCount },
-		ProductionIDCount:     func(host unsafe.Pointer) uint32 { return (*Language)(host).ProductionIDCount },
-		SymbolNames:           func(host unsafe.Pointer) []string { return (*Language)(host).SymbolNames },
+		LanguageName:       func(host unsafe.Pointer) string { return (*Language)(host).Name },
+		LanguageVersion:    func(host unsafe.Pointer) uint32 { return (*Language)(host).LanguageVersion },
+		SymbolCount:        func(host unsafe.Pointer) uint32 { return (*Language)(host).SymbolCount },
+		TokenCount:         func(host unsafe.Pointer) uint32 { return (*Language)(host).TokenCount },
+		ExternalTokenCount: func(host unsafe.Pointer) uint32 { return (*Language)(host).ExternalTokenCount },
+		StateCount:         func(host unsafe.Pointer) uint32 { return (*Language)(host).StateCount },
+		FieldCount:         func(host unsafe.Pointer) uint32 { return (*Language)(host).FieldCount },
+		SymbolNames:        func(host unsafe.Pointer) []string { return (*Language)(host).SymbolNames },
 		SymbolMetadata: func(host unsafe.Pointer) []engine.SymbolMetadata {
 			return sliceCast[SymbolMetadata, engine.SymbolMetadata]((*Language)(host).SymbolMetadata)
 		},
-		FieldNames:         func(host unsafe.Pointer) []string { return (*Language)(host).FieldNames },
-		ParseTable:         func(host unsafe.Pointer) [][]uint16 { return (*Language)(host).ParseTable },
-		SmallParseTable:    func(host unsafe.Pointer) []uint16 { return (*Language)(host).SmallParseTable },
-		SmallParseTableMap: func(host unsafe.Pointer) []uint32 { return (*Language)(host).SmallParseTableMap },
-		ParseActions: func(host unsafe.Pointer) []engine.ParseActionEntry {
-			return sliceCast[ParseActionEntry, engine.ParseActionEntry]((*Language)(host).ParseActions)
-		},
-		LookupLargeStateGoto: func(host unsafe.Pointer, key uint64) (engine.StateID, bool) {
-			v, ok := (*Language)(host).LargeStateGotos[key]
-			return engine.StateID(v), ok
-		},
-		LenLargeStateGotos: func(host unsafe.Pointer) int {
-			return len((*Language)(host).LargeStateGotos)
-		},
-		IterLargeStateGotos: func(host unsafe.Pointer, fn func(uint64, engine.StateID) bool) {
-			for k, v := range (*Language)(host).LargeStateGotos {
-				if !fn(k, engine.StateID(v)) {
-					return
-				}
-			}
-		},
-		SetLargeStateGotos: func(host unsafe.Pointer, m map[uint64]engine.StateID) {
-			if m == nil {
-				(*Language)(host).LargeStateGotos = nil
-				return
-			}
-			out := make(map[uint64]StateID, len(m))
-			for k, v := range m {
-				out[k] = StateID(v)
-			}
-			(*Language)(host).LargeStateGotos = out
-		},
-		LexModes: func(host unsafe.Pointer) []engine.LexMode {
-			return sliceCast[LexMode, engine.LexMode]((*Language)(host).LexModes)
-		},
-		LexStates: func(host unsafe.Pointer) []engine.LexState {
-			return sliceCast[LexState, engine.LexState]((*Language)(host).LexStates)
-		},
-		KeywordLexStates: func(host unsafe.Pointer) []engine.LexState {
-			return sliceCast[LexState, engine.LexState]((*Language)(host).KeywordLexStates)
-		},
-		KeywordCaptureToken: func(host unsafe.Pointer) engine.Symbol { return engine.Symbol((*Language)(host).KeywordCaptureToken) },
-		LayoutFallbackLexState: func(host unsafe.Pointer) (uint16, bool) {
-			l := (*Language)(host)
-			return l.LayoutFallbackLexState, l.HasLayoutFallbackLexState
-		},
-		FieldMapSlices: func(host unsafe.Pointer) [][2]uint16 { return (*Language)(host).FieldMapSlices },
-		FieldMapEntries: func(host unsafe.Pointer) []engine.FieldMapEntry {
-			return sliceCast[FieldMapEntry, engine.FieldMapEntry]((*Language)(host).FieldMapEntries)
-		},
-		AliasSequences: func(host unsafe.Pointer) [][]engine.Symbol {
-			return sliceCast[[]Symbol, []engine.Symbol]((*Language)(host).AliasSequences)
-		},
-		ProductionSignatures: func(host unsafe.Pointer) []engine.ProductionSignature {
-			return sliceCast[ProductionSignature, engine.ProductionSignature]((*Language)(host).ProductionSignatures)
-		},
-		PrimaryStateIDs: func(host unsafe.Pointer) []engine.StateID {
-			return sliceCast[StateID, engine.StateID]((*Language)(host).PrimaryStateIDs)
-		},
-		ReservedWords: func(host unsafe.Pointer) []engine.Symbol {
-			return sliceCast[Symbol, engine.Symbol]((*Language)(host).ReservedWords)
-		},
-		MaxReservedWordSetSize: func(host unsafe.Pointer) uint16 { return (*Language)(host).MaxReservedWordSetSize },
+		FieldNames: func(host unsafe.Pointer) []string { return (*Language)(host).FieldNames },
 		SupertypeSymbols: func(host unsafe.Pointer) []engine.Symbol {
 			return sliceCast[Symbol, engine.Symbol]((*Language)(host).SupertypeSymbols)
 		},
-		SupertypeMapSlices: func(host unsafe.Pointer) [][2]uint16 { return (*Language)(host).SupertypeMapSlices },
-		SupertypeMapEntries: func(host unsafe.Pointer) []engine.Symbol {
-			return sliceCast[Symbol, engine.Symbol]((*Language)(host).SupertypeMapEntries)
-		},
-		HiddenChoicePassthroughSymbols: func(host unsafe.Pointer) []bool { return (*Language)(host).HiddenChoicePassthroughSymbols },
 		Metadata: func(host unsafe.Pointer) engine.LanguageMetadata {
 			return valueCast[LanguageMetadata, engine.LanguageMetadata]((*Language)(host).Metadata)
 		},
@@ -199,17 +77,11 @@ func init() {
 		ExternalSymbols: func(host unsafe.Pointer) []engine.Symbol {
 			return sliceCast[Symbol, engine.Symbol]((*Language)(host).ExternalSymbols)
 		},
-		ImmediateTokens: func(host unsafe.Pointer) []bool { return (*Language)(host).ImmediateTokens },
-		ZeroWidthTokens: func(host unsafe.Pointer) []bool { return (*Language)(host).ZeroWidthTokens },
 		ExternalLexStates: func(host unsafe.Pointer) [][]bool {
 			return (*Language)(host).ExternalLexStates
 		},
 		SetExternalLexStates: func(host unsafe.Pointer, rows [][]bool) {
 			(*Language)(host).ExternalLexStates = rows
-		},
-		InitialState: func(host unsafe.Pointer) engine.StateID { return engine.StateID((*Language)(host).InitialState) },
-		NonTerminalAliasMap: func(host unsafe.Pointer) [][]engine.Symbol {
-			return sliceCast[[]Symbol, []engine.Symbol]((*Language)(host).NonTerminalAliasMap)
 		},
 		WrapExternalScanner:   wrapExternalScannerAny,
 		UnwrapExternalScanner: unwrapExternalScannerAny,
@@ -220,78 +92,31 @@ func init() {
 			}
 			return nil
 		},
-		EncodeGob:       encodeHostLanguageGob,
-		EncodeFieldsGob: encodeFieldsLanguageGob,
-		DecodeGob:       decodeHostLanguageGob,
 		NewHostLanguage: newHostLanguage,
 		HostSizeof:      func() int64 { return int64(unsafe.Sizeof(Language{})) },
 	})
 }
 
-func languageFromFields(f *engine.LanguageFields) *Language {
-	if f == nil {
-		return nil
-	}
-	var lsg map[uint64]StateID
-	if f.LargeStateGotos != nil {
-		lsg = make(map[uint64]StateID, len(f.LargeStateGotos))
-		for k, v := range f.LargeStateGotos {
-			lsg[k] = StateID(v)
-		}
-	}
-	return &Language{
-		Name:                           f.LanguageName,
-		GeneratedByGrammargen:          f.GeneratedByGrammargen,
-		LanguageVersion:                f.LanguageVersion,
-		SymbolCount:                    f.SymbolCount,
-		TokenCount:                     f.TokenCount,
-		ExternalTokenCount:             f.ExternalTokenCount,
-		StateCount:                     f.StateCount,
-		LargeStateCount:                f.LargeStateCount,
-		FieldCount:                     f.FieldCount,
-		ProductionIDCount:              f.ProductionIDCount,
-		SymbolNames:                    f.SymbolNames,
-		SymbolMetadata:                 sliceCast[engine.SymbolMetadata, SymbolMetadata](f.SymbolMetadata),
-		FieldNames:                     f.FieldNames,
-		ParseTable:                     f.ParseTable,
-		SmallParseTable:                f.SmallParseTable,
-		SmallParseTableMap:             f.SmallParseTableMap,
-		ParseActions:                   sliceCast[engine.ParseActionEntry, ParseActionEntry](f.ParseActions),
-		LargeStateGotos:                lsg,
-		LexModes:                       sliceCast[engine.LexMode, LexMode](f.LexModes),
-		LexStates:                      sliceCast[engine.LexState, LexState](f.LexStates),
-		KeywordLexStates:               sliceCast[engine.LexState, LexState](f.KeywordLexStates),
-		KeywordCaptureToken:            Symbol(f.KeywordCaptureToken),
-		LayoutFallbackLexState:         f.LayoutFallbackLexState,
-		HasLayoutFallbackLexState:      f.HasLayoutFallbackLexState,
-		FieldMapSlices:                 f.FieldMapSlices,
-		FieldMapEntries:                sliceCast[engine.FieldMapEntry, FieldMapEntry](f.FieldMapEntries),
-		AliasSequences:                 sliceCast[[]engine.Symbol, []Symbol](f.AliasSequences),
-		ProductionSignatures:           sliceCast[engine.ProductionSignature, ProductionSignature](f.ProductionSignatures),
-		PrimaryStateIDs:                sliceCast[engine.StateID, StateID](f.PrimaryStateIDs),
-		ReservedWords:                  sliceCast[engine.Symbol, Symbol](f.ReservedWords),
-		MaxReservedWordSetSize:         f.MaxReservedWordSetSize,
-		SupertypeSymbols:               sliceCast[engine.Symbol, Symbol](f.SupertypeSymbols),
-		SupertypeMapSlices:             f.SupertypeMapSlices,
-		SupertypeMapEntries:            sliceCast[engine.Symbol, Symbol](f.SupertypeMapEntries),
-		HiddenChoicePassthroughSymbols: f.HiddenChoicePassthroughSymbols,
-		Metadata:                       valueCast[engine.LanguageMetadata, LanguageMetadata](f.Metadata),
-		ExternalSymbols:                sliceCast[engine.Symbol, Symbol](f.ExternalSymbols),
-		ImmediateTokens:                f.ImmediateTokens,
-		ZeroWidthTokens:                f.ZeroWidthTokens,
-		ExternalLexStates:              f.ExternalLexStates,
-		InitialState:                   StateID(f.InitialState),
-		NonTerminalAliasMap:            sliceCast[[]engine.Symbol, []Symbol](f.NonTerminalAliasMap),
-	}
-}
-
 func newHostLanguage(f *engine.LanguageFields) *engine.Language {
-	return languageFromFields(f).engine()
-}
-
-func encodeFieldsLanguageGob(f *engine.LanguageFields, w io.Writer) error {
-	l := languageFromFields(f)
-	return gob.NewEncoder(w).Encode(l)
+	l := &Language{
+		Name:               f.LanguageName,
+		LanguageVersion:    f.LanguageVersion,
+		SymbolCount:        f.SymbolCount,
+		TokenCount:         f.TokenCount,
+		ExternalTokenCount: f.ExternalTokenCount,
+		StateCount:         f.StateCount,
+		FieldCount:         f.FieldCount,
+		SymbolNames:        f.SymbolNames,
+		SymbolMetadata:     sliceCast[engine.SymbolMetadata, SymbolMetadata](f.SymbolMetadata),
+		FieldNames:         f.FieldNames,
+		SupertypeSymbols:   sliceCast[engine.Symbol, Symbol](f.SupertypeSymbols),
+		Metadata:           valueCast[engine.LanguageMetadata, LanguageMetadata](f.Metadata),
+		ExternalScanner:    unwrapExternalScanner(f.ExternalScanner),
+		ExternalSymbols:    sliceCast[engine.Symbol, Symbol](f.ExternalSymbols),
+		ExternalLexStates:  f.ExternalLexStates,
+	}
+	l.eng.SetFields(f)
+	return l.engine()
 }
 
 // BlobInfo returns the version metadata LoadLanguage recorded when it loaded
@@ -341,20 +166,6 @@ func (l *Language) GrammarBlobSHA256() ([32]byte, bool) {
 func (l *Language) IsSupertype(sym Symbol) bool {
 	r0 := l.engine().IsSupertype(engine.Symbol(sym))
 	return r0
-}
-
-// LexerStateAcceptsEndBeforeEOF reports whether a main lexer state accepts
-// builtin end unconditionally.
-func (l *Language) LexerStateAcceptsEndBeforeEOF(index int) bool {
-	r0 := l.engine().LexerStateAcceptsEndBeforeEOF(index)
-	return r0
-}
-
-// SetLexerEndStates sets unconditional builtin end acceptance for the given
-// main lexer states. Call it before the language is used to parse.
-func (l *Language) SetLexerEndStates(indices []uint32) error {
-	r0 := l.engine().SetLexerEndStates(indices)
-	return wrapEngineError(r0)
 }
 
 // Size returns an approximate number of bytes retained by the decoded language
@@ -419,181 +230,6 @@ var (
 	_ [unsafe.Offsetof(LanguageMetadata{}.PatchVersion)]struct{} = [unsafe.Offsetof(engine.LanguageMetadata{}.PatchVersion)]struct{}{}
 )
 
-// LexMode maps a parser state to its lexer configuration.
-type LexMode struct {
-	LexState                  uint16
-	ExternalLexState          uint16
-	ReservedWordSetID         uint16
-	AfterWhitespaceLexState   uint16
-	LexStateID                uint32
-	AfterWhitespaceLexStateID uint32
-}
-
-var (
-	_ [unsafe.Sizeof(LexMode{})]struct{}                             = [unsafe.Sizeof(engine.LexMode{})]struct{}{}
-	_ [unsafe.Alignof(LexMode{})]struct{}                            = [unsafe.Alignof(engine.LexMode{})]struct{}{}
-	_ [unsafe.Offsetof(LexMode{}.LexState)]struct{}                  = [unsafe.Offsetof(engine.LexMode{}.LexState)]struct{}{}
-	_ [unsafe.Offsetof(LexMode{}.ExternalLexState)]struct{}          = [unsafe.Offsetof(engine.LexMode{}.ExternalLexState)]struct{}{}
-	_ [unsafe.Offsetof(LexMode{}.ReservedWordSetID)]struct{}         = [unsafe.Offsetof(engine.LexMode{}.ReservedWordSetID)]struct{}{}
-	_ [unsafe.Offsetof(LexMode{}.AfterWhitespaceLexState)]struct{}   = [unsafe.Offsetof(engine.LexMode{}.AfterWhitespaceLexState)]struct{}{}
-	_ [unsafe.Offsetof(LexMode{}.LexStateID)]struct{}                = [unsafe.Offsetof(engine.LexMode{}.LexStateID)]struct{}{}
-	_ [unsafe.Offsetof(LexMode{}.AfterWhitespaceLexStateID)]struct{} = [unsafe.Offsetof(engine.LexMode{}.AfterWhitespaceLexStateID)]struct{}{}
-)
-
-// AfterWhitespaceLexStateIndex returns the alternate DFA start state used
-// after whitespace, or zero when the primary lex state should be used.
-func (m LexMode) AfterWhitespaceLexStateIndex() uint32 {
-	r0 := valueCast[LexMode, engine.LexMode](m).AfterWhitespaceLexStateIndex()
-	return r0
-}
-
-// LexStateIndex returns the DFA start state for this lex mode. Older grammar
-// blobs only populate the uint16 LexState field; grammargen-generated tables
-// can populate LexStateID when the DFA table exceeds 64K states.
-func (m LexMode) LexStateIndex() uint32 {
-	r0 := valueCast[LexMode, engine.LexMode](m).LexStateIndex()
-	return r0
-}
-
-// SetAfterWhitespaceLexStateIndex sets the DFA start state that this lex mode
-// uses after whitespace. It stores idx in AfterWhitespaceLexStateID and stores
-// the low 16 bits of idx in AfterWhitespaceLexState; the value ^uint32(0)
-// stores ^uint16(0) in AfterWhitespaceLexState. It does nothing on a nil
-// receiver.
-func (m *LexMode) SetAfterWhitespaceLexStateIndex(idx uint32) {
-	(*engine.LexMode)(unsafe.Pointer(m)).SetAfterWhitespaceLexStateIndex(idx)
-}
-
-// SetLexStateIndex sets the DFA start state of this lex mode. It stores idx in
-// LexStateID and stores the low 16 bits of idx in LexState; the value
-// ^uint32(0) (no state) stores ^uint16(0) in LexState. It does nothing on a
-// nil receiver.
-func (m *LexMode) SetLexStateIndex(idx uint32) {
-	(*engine.LexMode)(unsafe.Pointer(m)).SetLexStateIndex(idx)
-}
-
-// LexState is one state in the table-driven lexer DFA.
-type LexState struct {
-	AcceptToken    Symbol
-	AcceptPriority int16
-	Skip           bool
-	AcceptEOF      bool
-	Default        int
-	EOF            int
-	Transitions    []LexTransition
-}
-
-var (
-	_ [unsafe.Sizeof(LexState{})]struct{}                  = [unsafe.Sizeof(engine.LexState{})]struct{}{}
-	_ [unsafe.Alignof(LexState{})]struct{}                 = [unsafe.Alignof(engine.LexState{})]struct{}{}
-	_ [unsafe.Offsetof(LexState{}.AcceptToken)]struct{}    = [unsafe.Offsetof(engine.LexState{}.AcceptToken)]struct{}{}
-	_ [unsafe.Offsetof(LexState{}.AcceptPriority)]struct{} = [unsafe.Offsetof(engine.LexState{}.AcceptPriority)]struct{}{}
-	_ [unsafe.Offsetof(LexState{}.Skip)]struct{}           = [unsafe.Offsetof(engine.LexState{}.Skip)]struct{}{}
-	_ [unsafe.Offsetof(LexState{}.AcceptEOF)]struct{}      = [unsafe.Offsetof(engine.LexState{}.AcceptEOF)]struct{}{}
-	_ [unsafe.Offsetof(LexState{}.Default)]struct{}        = [unsafe.Offsetof(engine.LexState{}.Default)]struct{}{}
-	_ [unsafe.Offsetof(LexState{}.EOF)]struct{}            = [unsafe.Offsetof(engine.LexState{}.EOF)]struct{}{}
-	_ [unsafe.Offsetof(LexState{}.Transitions)]struct{}    = [unsafe.Offsetof(engine.LexState{}.Transitions)]struct{}{}
-)
-
-// PlainTransitions returns the transitions of the state with one character
-// range in each, in the order in which the lexer tries them. The result is
-// s.Transitions when no transition there has several ranges.
-func (s *LexState) PlainTransitions() []LexTransition {
-	r0 := (*engine.LexState)(unsafe.Pointer(s)).PlainTransitions()
-	return sliceCast[engine.LexTransition, LexTransition](r0)
-}
-
-// LexTransition maps characters to a next state. Lo and Hi are the first and
-// the last of them. In a language that LoadLanguage returned, a transition can
-// have several ranges with gaps between them. LexState.PlainTransitions
-// returns one transition for each range. The ranges are not in a public field:
-// write a loaded language with EncodeLanguageBlob, because encoding/gob would
-// leave them out.
-type LexTransition struct {
-	Lo        rune
-	Hi        rune
-	NextState int
-	Skip      bool
-	set       *[]struct {
-		Lo rune
-		Hi rune
-	}
-}
-
-var (
-	_ [unsafe.Sizeof(LexTransition{})]struct{}             = [unsafe.Sizeof(engine.LexTransition{})]struct{}{}
-	_ [unsafe.Alignof(LexTransition{})]struct{}            = [unsafe.Alignof(engine.LexTransition{})]struct{}{}
-	_ [unsafe.Offsetof(LexTransition{}.Lo)]struct{}        = [unsafe.Offsetof(engine.LexTransition{}.Lo)]struct{}{}
-	_ [unsafe.Offsetof(LexTransition{}.Hi)]struct{}        = [unsafe.Offsetof(engine.LexTransition{}.Hi)]struct{}{}
-	_ [unsafe.Offsetof(LexTransition{}.NextState)]struct{} = [unsafe.Offsetof(engine.LexTransition{}.NextState)]struct{}{}
-	_ [unsafe.Offsetof(LexTransition{}.Skip)]struct{}      = [unsafe.Offsetof(engine.LexTransition{}.Skip)]struct{}{}
-)
-
-// ParseAction is a single parser action from the parse table.
-type ParseAction struct {
-	Type              ParseActionType
-	State             StateID
-	Symbol            Symbol
-	ChildCount        uint8
-	DynamicPrecedence int16
-	ProductionID      uint16
-	Extra             bool
-	ExtraChain        bool
-	Repetition        bool
-}
-
-var (
-	_ [unsafe.Sizeof(ParseAction{})]struct{}                     = [unsafe.Sizeof(engine.ParseAction{})]struct{}{}
-	_ [unsafe.Alignof(ParseAction{})]struct{}                    = [unsafe.Alignof(engine.ParseAction{})]struct{}{}
-	_ [unsafe.Offsetof(ParseAction{}.Type)]struct{}              = [unsafe.Offsetof(engine.ParseAction{}.Type)]struct{}{}
-	_ [unsafe.Offsetof(ParseAction{}.State)]struct{}             = [unsafe.Offsetof(engine.ParseAction{}.State)]struct{}{}
-	_ [unsafe.Offsetof(ParseAction{}.Symbol)]struct{}            = [unsafe.Offsetof(engine.ParseAction{}.Symbol)]struct{}{}
-	_ [unsafe.Offsetof(ParseAction{}.ChildCount)]struct{}        = [unsafe.Offsetof(engine.ParseAction{}.ChildCount)]struct{}{}
-	_ [unsafe.Offsetof(ParseAction{}.DynamicPrecedence)]struct{} = [unsafe.Offsetof(engine.ParseAction{}.DynamicPrecedence)]struct{}{}
-	_ [unsafe.Offsetof(ParseAction{}.ProductionID)]struct{}      = [unsafe.Offsetof(engine.ParseAction{}.ProductionID)]struct{}{}
-	_ [unsafe.Offsetof(ParseAction{}.Extra)]struct{}             = [unsafe.Offsetof(engine.ParseAction{}.Extra)]struct{}{}
-	_ [unsafe.Offsetof(ParseAction{}.ExtraChain)]struct{}        = [unsafe.Offsetof(engine.ParseAction{}.ExtraChain)]struct{}{}
-	_ [unsafe.Offsetof(ParseAction{}.Repetition)]struct{}        = [unsafe.Offsetof(engine.ParseAction{}.Repetition)]struct{}{}
-)
-
-// ParseActionEntry is a group of actions for a (state, symbol) pair.
-type ParseActionEntry struct {
-	Reusable bool
-	Actions  []ParseAction
-}
-
-var (
-	_ [unsafe.Sizeof(ParseActionEntry{})]struct{}            = [unsafe.Sizeof(engine.ParseActionEntry{})]struct{}{}
-	_ [unsafe.Alignof(ParseActionEntry{})]struct{}           = [unsafe.Alignof(engine.ParseActionEntry{})]struct{}{}
-	_ [unsafe.Offsetof(ParseActionEntry{}.Reusable)]struct{} = [unsafe.Offsetof(engine.ParseActionEntry{}.Reusable)]struct{}{}
-	_ [unsafe.Offsetof(ParseActionEntry{}.Actions)]struct{}  = [unsafe.Offsetof(engine.ParseActionEntry{}.Actions)]struct{}{}
-)
-
-// ParseActionType identifies the kind of parse action.
-type ParseActionType uint8
-
-var (
-	_ [unsafe.Sizeof(ParseActionType(0))]struct{}  = [unsafe.Sizeof(engine.ParseActionType(0))]struct{}{}
-	_ [unsafe.Alignof(ParseActionType(0))]struct{} = [unsafe.Alignof(engine.ParseActionType(0))]struct{}{}
-)
-
-// ProductionSignature records the raw RHS symbols for a grammar production.
-// It is generated by grammargen, where the normalized grammar still has RHS
-// structure. Legacy ts2go blobs leave this empty.
-type ProductionSignature struct {
-	LHS          Symbol
-	ProductionID uint16
-	RHS          []Symbol
-}
-
-var (
-	_ [unsafe.Sizeof(ProductionSignature{})]struct{}                = [unsafe.Sizeof(engine.ProductionSignature{})]struct{}{}
-	_ [unsafe.Alignof(ProductionSignature{})]struct{}               = [unsafe.Alignof(engine.ProductionSignature{})]struct{}{}
-	_ [unsafe.Offsetof(ProductionSignature{}.LHS)]struct{}          = [unsafe.Offsetof(engine.ProductionSignature{}.LHS)]struct{}{}
-	_ [unsafe.Offsetof(ProductionSignature{}.ProductionID)]struct{} = [unsafe.Offsetof(engine.ProductionSignature{}.ProductionID)]struct{}{}
-	_ [unsafe.Offsetof(ProductionSignature{}.RHS)]struct{}          = [unsafe.Offsetof(engine.ProductionSignature{}.RHS)]struct{}{}
-)
-
 // StateID is a parser state index. uint32 supports grammars with >65K states
 // (e.g. COBOL with 67K states from 1071 rules).
 type StateID uint32
@@ -630,19 +266,6 @@ var (
 	_ [unsafe.Offsetof(SymbolMetadata{}.GeneratedRepeatAux)]struct{} = [unsafe.Offsetof(engine.SymbolMetadata{}.GeneratedRepeatAux)]struct{}{}
 )
 
-// InferGeneratedRepeatAuxMetadata fills GeneratedRepeatAux for older language
-// blobs that predate the explicit metadata bit.
-func InferGeneratedRepeatAuxMetadata(lang *Language) {
-	engine.InferGeneratedRepeatAuxMetadata(lang.engine())
-}
-
-// RepairNoLookaheadLexModes marks parser states as no-lookahead when they only
-// need EOF-triggered reductions plus external/trivia handling. Tree-sitter's C
-// runtime uses these states to reduce before lexing the next real token.
-func RepairNoLookaheadLexModes(lang *Language) {
-	engine.RepairNoLookaheadLexModes(lang.engine())
-}
-
 func (l *Language) engine() *engine.Language {
 	if l == nil {
 		return nil
@@ -670,40 +293,4 @@ func sliceCast[Src, Dst any](s []Src) []Dst {
 		return nil
 	}
 	return unsafe.Slice((*Dst)(unsafe.Pointer(unsafe.SliceData(s))), cap(s))[:len(s)]
-}
-
-func encodeHostLanguageGob(host unsafe.Pointer, w io.Writer, stripLargeStateGotos bool) error {
-	l := shallowCopyExportedLanguageFields((*Language)(host))
-	if stripLargeStateGotos {
-		l.LargeStateGotos = nil
-	}
-	names, metadata := engine.StoredSymbolNames(l.SymbolNames, sliceCast[SymbolMetadata, engine.SymbolMetadata](l.SymbolMetadata))
-	l.SymbolNames, l.SymbolMetadata = names, sliceCast[engine.SymbolMetadata, SymbolMetadata](metadata)
-	plain := func(states []LexState) []LexState {
-		return sliceCast[engine.LexState, LexState](engine.PlainLexStates(sliceCast[LexState, engine.LexState](states)))
-	}
-	l.LexStates, l.KeywordLexStates = plain(l.LexStates), plain(l.KeywordLexStates)
-	return gob.NewEncoder(w).Encode(l)
-}
-
-func decodeHostLanguageGob(r io.Reader) (*engine.Language, error) {
-	var l Language
-	if err := gob.NewDecoder(r).Decode(&l); err != nil {
-		return nil, err
-	}
-	return l.engine(), nil
-}
-
-func shallowCopyExportedLanguageFields(lang *Language) *Language {
-	src := reflect.ValueOf(lang).Elem()
-	t := src.Type()
-	dstPtr := reflect.New(t)
-	dst := dstPtr.Elem()
-	for i := 0; i < t.NumField(); i++ {
-		if !t.Field(i).IsExported() {
-			continue
-		}
-		dst.Field(i).Set(src.Field(i))
-	}
-	return dstPtr.Interface().(*Language)
 }

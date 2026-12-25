@@ -69,7 +69,7 @@ func TestGapDiagnostic(t *testing.T) {
 			if err != nil {
 				t.Fatalf("generate: %v", err)
 			}
-			genLang, err := decodeLanguageBlob(blob)
+			genLang, err := gotreesitter.LoadLanguage(blob)
 			if err != nil {
 				t.Fatalf("load: %v", err)
 			}

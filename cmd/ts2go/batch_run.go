@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/grammarpatch"
 	"golang.org/x/sync/errgroup"
 )
@@ -101,9 +101,9 @@ func RunBatchManifest(manifestPath, outDir, pkg string, compact bool) error {
 			blobName := fileBase + ".bin"
 			blobPath := filepath.Join(blobDir, blobName)
 
-			var compactLang func(*gotreesitter.Language)
+			var compactLang func(*engine.LanguageFields)
 			if compact {
-				compactLang = func(lang *gotreesitter.Language) {
+				compactLang = func(lang *engine.LanguageFields) {
 					mu.Lock()
 					compactor.CompactLanguage(lang)
 					mu.Unlock()

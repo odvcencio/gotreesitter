@@ -7,8 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammargen"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // Direct-DFA main: includes the emitted parser.c so it can call the static
@@ -66,9 +67,9 @@ func emitcDirectLex(t *testing.T, code string, state int, inputs ...string) map[
 
 func TestEmitCConditionalAcceptTokenPinned(t *testing.T) {
 	names := []string{"", "a_tok", "ab_tok", "root"}
-	lang := emitcOracleLang(names, 3, []gotreesitter.LexState{
-		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
-		{AcceptToken: 1, Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'b', Hi: 'b', NextState: 2}}},
+	lang := emitcOracleLang(names, 3, []engine.LexState{
+		{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+		{AcceptToken: 1, Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'b', Hi: 'b', NextState: 2}}},
 		{AcceptEOF: true, Default: -1, EOF: -1},
 	})
 	code, err := grammargen.EmitC("cond_test", lang)
@@ -92,10 +93,10 @@ func TestEmitCConditionalAcceptTokenPinned(t *testing.T) {
 func TestEmitCLexicalPrecedencePinned(t *testing.T) {
 	names := []string{"", "a_tok", "ab_tok", "root"}
 	build := func(prioA, prioAB int16) string {
-		lang := emitcOracleLang(names, 3, []gotreesitter.LexState{
-			{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+		lang := emitcOracleLang(names, 3, []engine.LexState{
+			{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
 			{AcceptToken: 1, AcceptPriority: prioA, Default: -1, EOF: -1,
-				Transitions: []gotreesitter.LexTransition{{Lo: 'b', Hi: 'b', NextState: 2}}},
+				Transitions: []engine.LexTransition{{Lo: 'b', Hi: 'b', NextState: 2}}},
 			{AcceptToken: 2, AcceptPriority: prioAB, Default: -1, EOF: -1},
 		})
 		code, err := grammargen.EmitC("prio_test", lang)
@@ -131,9 +132,9 @@ func TestEmitCLexicalPrecedencePinned(t *testing.T) {
 	// accepts a zero-width token at priority 0, then 'a' reaches a token
 	// at the worse priority 1. The consumed token replaces the empty
 	// acceptance, exactly as Go's scanDFA resolves it.
-	emptySpan := emitcOracleLang(names, 3, []gotreesitter.LexState{
+	emptySpan := emitcOracleLang(names, 3, []engine.LexState{
 		{AcceptToken: 1, AcceptPriority: 0, Default: -1, EOF: -1,
-			Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+			Transitions: []engine.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
 		{AcceptToken: 2, AcceptPriority: 1, Default: -1, EOF: -1},
 	})
 	code, err := grammargen.EmitC("prio_test", emptySpan)
@@ -148,11 +149,11 @@ func TestEmitCLexicalPrecedencePinned(t *testing.T) {
 	// priority 0, a space is skipped, then 'b' accepts at the worse
 	// priority 1. After the skip reset the earlier acceptance is empty,
 	// so the token after the skip wins, with its start after the space.
-	afterSkip := emitcOracleLang(names, 3, []gotreesitter.LexState{
-		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+	afterSkip := emitcOracleLang(names, 3, []engine.LexState{
+		{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
 		{AcceptToken: 1, AcceptPriority: 0, Default: -1, EOF: -1,
-			Transitions: []gotreesitter.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
-		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'b', Hi: 'b', NextState: 3}}},
+			Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
+		{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'b', Hi: 'b', NextState: 3}}},
 		{AcceptToken: 2, AcceptPriority: 1, Default: -1, EOF: -1},
 	})
 	code, err = grammargen.EmitC("prio_test", afterSkip)
@@ -170,10 +171,10 @@ func TestEmitCLexicalPrecedencePinned(t *testing.T) {
 	// start before the C runtime clamps it (C/lexer.c:447-457 sets start
 	// to end when end < start). Dropping the + 1 in
 	// emitc_token_start_pos = emitc_pos + 1 would give sym=2 end=2.
-	skipThenEmpty := emitcOracleLang(names, 3, []gotreesitter.LexState{
-		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+	skipThenEmpty := emitcOracleLang(names, 3, []engine.LexState{
+		{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
 		{AcceptToken: 1, AcceptPriority: 0, Default: -1, EOF: -1,
-			Transitions: []gotreesitter.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
+			Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
 		{AcceptToken: 2, AcceptPriority: 1, Default: -1, EOF: -1},
 	})
 	code, err = grammargen.EmitC("prio_test", skipThenEmpty)
@@ -190,26 +191,26 @@ func TestEmitCImmediateAndSkipPrefixesPinned(t *testing.T) {
 	names := []string{"", "x_tok", "y_tok", "root"}
 	// Ordinary block 0-3 (x immediate-capable in ordinary mode, CRLF skip
 	// into sink state 3); after-whitespace block 4-5 (y only).
-	states := []gotreesitter.LexState{
-		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{
+	states := []engine.LexState{
+		{Default: -1, EOF: -1, Transitions: []engine.LexTransition{
 			{Lo: ' ', Hi: ' ', NextState: 0, Skip: true},
 			{Lo: 'x', Hi: 'x', NextState: 1},
 			{Lo: '\r', Hi: '\r', NextState: 2},
 		}},
 		{AcceptToken: 1, Default: -1, EOF: -1},
-		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: '\n', Hi: '\n', NextState: 3}}},
+		{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: '\n', Hi: '\n', NextState: 3}}},
 		{Skip: true, Default: -1, EOF: -1},
-		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{
+		{Default: -1, EOF: -1, Transitions: []engine.LexTransition{
 			{Lo: ' ', Hi: ' ', NextState: 4, Skip: true},
 			{Lo: 'y', Hi: 'y', NextState: 5},
 		}},
 		{AcceptToken: 2, Default: -1, EOF: -1},
 	}
 	lang := emitcOracleLang(names, 3, states)
-	lang.LexModes[0].SetLexStateIndex(0)
-	lang.LexModes[0].SetAfterWhitespaceLexStateIndex(4)
-	lang.LexModes[1].SetLexStateIndex(0)
-	lang.LexModes[1].SetAfterWhitespaceLexStateIndex(4)
+	langtables.Fields(lang).LexModes[0].SetLexStateIndex(0)
+	langtables.Fields(lang).LexModes[0].SetAfterWhitespaceLexStateIndex(4)
+	langtables.Fields(lang).LexModes[1].SetLexStateIndex(0)
+	langtables.Fields(lang).LexModes[1].SetAfterWhitespaceLexStateIndex(4)
 	code, err := grammargen.EmitC("imm_test", lang)
 	if err != nil {
 		t.Fatalf("EmitC: %v", err)
@@ -229,9 +230,9 @@ func TestEmitCImmediateAndSkipPrefixesPinned(t *testing.T) {
 	}
 
 	// Ambiguous skip prefix (trivia a vs token ab) is rejected at EmitC.
-	amb := emitcOracleLang(names, 3, []gotreesitter.LexState{
-		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
-		{Skip: true, Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: 'b', Hi: 'b', NextState: 2}}},
+	amb := emitcOracleLang(names, 3, []engine.LexState{
+		{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'a', Hi: 'a', NextState: 1}}},
+		{Skip: true, Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'b', Hi: 'b', NextState: 2}}},
 		{AcceptToken: 2, Default: -1, EOF: -1},
 	})
 	if _, err := grammargen.EmitC("imm_test", amb); err == nil {
@@ -240,9 +241,9 @@ func TestEmitCImmediateAndSkipPrefixesPinned(t *testing.T) {
 		t.Logf("ambiguous prefix rejected: %v", err)
 	}
 	// Backslash-newline style terminal skip (sink) emits fine.
-	bs := emitcOracleLang(names, 3, []gotreesitter.LexState{
-		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: '\\', Hi: '\\', NextState: 1}}},
-		{Default: -1, EOF: -1, Transitions: []gotreesitter.LexTransition{{Lo: '\n', Hi: '\n', NextState: 2}}},
+	bs := emitcOracleLang(names, 3, []engine.LexState{
+		{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: '\\', Hi: '\\', NextState: 1}}},
+		{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: '\n', Hi: '\n', NextState: 2}}},
 		{Skip: true, Default: -1, EOF: -1},
 	})
 	if _, err := grammargen.EmitC("imm_test", bs); err != nil {
