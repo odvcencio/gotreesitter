@@ -24,25 +24,8 @@ func incrGateErrReuseActive(lang *gts.Language, incr *gts.Tree) bool {
 }
 
 // from internal/engine/incremental_invariant_gate_test.go
-func incrGateAllowD8ErrorSplit(
-	errReuse bool,
-	oldErr, freshErr, incrHasErrorNode, incrHasError bool,
-	incrFullSpan, incrErrorRootWithoutHasError bool,
-) bool {
-	if !errReuse {
-		return false
-	}
-	incrErr := incrHasErrorNode || incrHasError
-	if !oldErr && !freshErr && !incrErr {
-		return false
-	}
-	if incrHasErrorNode && !incrHasError {
-		return false
-	}
-	if !incrFullSpan || incrErrorRootWithoutHasError {
-		return false
-	}
-	return true
+func incrGateAllowD8ErrorSplit(errReuse, incrHasError, incrFullSpan bool) bool {
+	return errReuse && incrHasError && incrFullSpan
 }
 
 // from internal/engine/incremental_invariant_gate_test.go

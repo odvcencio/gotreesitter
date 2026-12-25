@@ -965,7 +965,6 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 				StartPoint: editsession.PointAt(currentSource, start), OldEndPoint: editsession.PointAt(currentSource, oldEnd),
 				NewEndPoint: editsession.PointAt(newSource, start+len(replacement)),
 			}
-			oldHasError := currentTree.RootNode().HasError()
 			currentTree.Edit(edit)
 			incrementalTree, incErr := parseIncremental(entry, lang, parser, newSource, currentTree)
 			if incrementalTree != currentTree {
@@ -1065,7 +1064,6 @@ func incrementalGate(entry grammars.LangEntry, lang *gotreesitter.Language, file
 			}
 			d8in, invariantInput := buildD8StepInputs(d8StepConstruction{
 				lang:               lang,
-				oldHasError:        oldHasError,
 				incDigest:          incDigest,
 				freshDigest:        freshDigest,
 				cIncrementalDigest: cIncrementalDigest,
@@ -1202,12 +1200,11 @@ func d8DivergenceFailure(site string, verdict editsession.D8Verdict, goIncRoot, 
 
 // d8StepConstruction carries every fact one edit-session step needs to
 // build its D8Input and its incrementalInvariantInput: the language
-// (whose certificate decides ErrReuse), the old-tree error state, the
-// four digests and their errors, the source length, and the four trees.
+// (whose certificate decides ErrReuse), the four digests and their errors,
+// the source length, and the four trees.
 // The helper derives every root and has-error flag from those trees.
 type d8StepConstruction struct {
 	lang               *gotreesitter.Language
-	oldHasError        bool
 	incDigest          string
 	freshDigest        string
 	cIncrementalDigest string
@@ -1235,7 +1232,6 @@ func buildD8StepInputs(in d8StepConstruction) (editsession.D8Input, incrementalI
 	cFreshRoot := cTreeRoot(in.cFreshTree)
 	d8in := editsession.D8Input{
 		ErrReuse:               errReuseCertified(in.lang),
-		OldTreeHasError:        in.oldHasError,
 		GoIncrementalHasError:  goRootHasError(incrementalRoot),
 		GoFreshHasError:        goRootHasError(freshRoot),
 		CIncrementalHasError:   cRootHasError(cIncrementalRoot),

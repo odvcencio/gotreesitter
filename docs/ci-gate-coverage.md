@@ -260,8 +260,7 @@ critical path:
   `TestCompareGoNodesStreamingStopsAtFirstChildMismatch`,
   `TestLockedCParityTestsImportThroughVerifiedPath`,
   `TestLockedCParityVerifiedImportCheckerSelfTest`,
-  `TestGradRecordMatcherChainStartKeepsBijection`,
-  `TestCompareDumpsWithNushellErrorOOBLookaheadLeafEnds`, and
+  `TestGradRecordMatcherChainStartKeepsBijection`, and
   `TestParityPythonIncrementalRepetitionFoldDelete`. The subprocess helpers
   `TestParityIncrementalD8ProbeChild` and
   `TestParityCSetupFaultProbeChild` are deliberately not selected; their

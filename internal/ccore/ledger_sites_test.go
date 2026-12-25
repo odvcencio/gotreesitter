@@ -92,7 +92,7 @@ var exempt = map[string]string{
 	"edit.go:planEdit":     "Tree.Edit: the plan, one step per node that the edit changes",
 	"edit.go:retainShared": "Tree.Edit: the retains, one per child of a copied node",
 	"tree.go:drop":         "Tree.Release: one queued operation",
-	"tree.go:Copy":         "Tree.Copy: one queued operation",
+	"tree.go:copyLocked":   "Tree.Copy: one queued operation",
 	"tree.go:edit":         "Tree.Edit: one queued operation",
 	"tree.go:commitEdit":   "Tree.Edit: the queued operations of the edit",
 	// bound once

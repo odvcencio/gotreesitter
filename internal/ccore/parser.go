@@ -500,7 +500,7 @@ func (p *Parser) accept(version int, lookahead Handle) {
 			if longer > 0 {
 				p.finished = root
 			} else if longer == 0 {
-				if p.errorCost(p.finished) == 0 || p.errorCost(root) == 0 {
+				if p.errorCost(p.finished) == p.errorCost(root) { // else nothing but the costs has a say
 					p.noteChoice(p.children(p.finished), p.children(root), 0)
 				}
 				if p.selectTree(p.finished, root) {
@@ -687,7 +687,7 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 				continue
 			}
 		}
-		if len(actions) > 1 && p.notes.on && (!p.notes.several || p.notes.broken) && severalActions(actions) {
+		if len(actions) > 1 && p.notes.on && !p.notes.several && severalActions(actions) {
 			p.noteSeveral(position, lookahead)
 		}
 		didReduce := false
@@ -1043,7 +1043,9 @@ func (p *Parser) reportCondense(before bool) {
 	}
 }
 
-// parseWith is the C/parser.c:2124 ts_parser_parse loop. It runs the loop with an optional edited old tree (C: old_tree).
+// parseWith is C/parser.c:2124 ts_parser_parse with an optional edited old tree (C: old_tree). It
+// tries a local reparse before it goes through the whole text. If that one had only met its
+// limit, or if there is a logger, it does so after it, for a text without an error (see Exact).
 // ParseWith (api.go) holds the lease, sets up the store and ends the parse.
 //
 // With a limit active (Ledger().SetPoll) the parse starts an account (Begin) and
@@ -1076,31 +1078,57 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 		}
 	}
 	p.src = src
-	attemptTokens, attemptCalls := 0, 0
-	if p.local.allowed && old != 0 && p.notes.was != nil && p.logf == nil && len(p.includedDifferences) == 0 {
-		if p.tryLocal(src, old) {
-			return ""
-		}
-		attemptTokens, attemptCalls = p.tokens, p.lexCalls
-		if p.stop == stopProgress {
-			return p.stop
-		}
+	was, on, logf := p.notes.was, p.notes.on, p.logf
+	limit := noLimit
+	if p.local.old != old { // the text before the edits had an error, and the new one can still have it
+		limit = localWork
 	}
+	if was != nil && logf == nil && p.parseLocal(src, limit) {
+		return p.stop
+	}
+	again := was != nil && (logf != nil || p.local.why == tooFar)
+	p.notes.was, p.notes.on = nil, on && old == 0
+	stop = p.parseText(src, old)
+	if !again || stop != "" || p.errorCost(p.finished) != 0 {
+		return stop
+	}
+	// The text has no error, and a parse without an old tree can make another tree. The parser
+	// tries again to come to the end of the change, now without a limit. A log shows what C does.
+	root := p.finished
+	p.notes.was, p.notes.on, p.notes.left, p.logf = was, on, noteLimit(src), nil
+	defer func() { p.logf = logf }()
+	if p.parseLocal(src, noLimit) {
+		return p.stop
+	}
+	p.finished, p.notes.on = root, false
+	return ""
+}
+
+// parseLocal reports whether the parse is over: a local reparse has made the tree, or the parser
+// has to stop.
+func (p *Parser) parseLocal(src []byte, limit int) bool {
+	if p.tryLocal(src, limit) && !p.ext.stateLost {
+		return true
+	}
+	p.local.done = false
+	return p.stop == stopProgress
+}
+
+// parseText goes through the whole text and does what C's parser does. It takes nodes from the
+// edited old tree with the root old, if that is not 0.
+func (p *Parser) parseText(src []byte, old Handle) string {
 	if p.led.Active() || p.progress != nil {
 		p.opCount = 0
 	}
 	p.hasError, p.curByte = false, 0 // C/parser.c:2122-2125 ts_parser_reset
 	p.includedLexValid = false
-	p.reusedNodes, p.reusedBytes, p.largestReuse = 0, 0, 0
 	p.nodes = p.nodes[:0]
 	p.free = p.free[:0]
 	p.linkPool = p.linkPool[:0]
 	p.linkFree = p.linkFree[:0]
 	p.heads = p.heads[:0]
 	p.finished, p.cacheTok, p.cacheAt, p.cacheStreamCursor, p.accepts, p.stop = 0, 0, 0, 0, 0, ""
-	p.shifts, p.reductions, p.lexCalls, p.tokens, p.maxVersions, p.multiTokens = 0, 0, attemptCalls, attemptTokens, 0, 0
-	p.maxProcessed, p.selectCandidates = 0, 0
-	p.compressions = 0
+	p.clearCounts()
 	p.startNotes(0)
 	p.extReset(old == 0)
 	defer p.extFinish()

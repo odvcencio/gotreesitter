@@ -1,6 +1,9 @@
 package ccore
 
-import "unsafe"
+import (
+	"bytes"
+	"unsafe"
+)
 
 // Local reparse. C has no counterpart.
 //
@@ -32,24 +35,30 @@ import "unsafe"
 //   - A list can be split and joined again only if all its folds come from one production,
 //     and no choice between two trees may look at the order of the folds (local_list.go).
 //
-// In all other cases the parser goes C's way through the whole text (parseWith): if the old
-// tree or the new text has an error, if there are included ranges, a logger or a source of
-// tokens, and if the change needs more than localWork steps.
+// In all other cases the parser goes C's way through the whole text (parseWith): if the new
+// text has an error, if the included ranges are others than those of the old tree, and for a
+// source of tokens. If the text before the edits had an error, it goes that way too as soon as
+// the change needs more than localWork steps, because most of these texts still have the error.
 //
-// Two faults of C stay. After an old node that it takes whole, C reads the next token in the
-// state after that node. A parse without an old tree reads it in the state before the last
-// reductions, and the lexer may look further there. Then the token does not know all the text
-// that it depends on, and a later edit of that text does not mark it. The next reparse makes a
-// wrong tree, on C's way and here.
+// C's way can take nodes and tokens from the old tree that a parse without one does not make. So
+// its result stands only if it has an error. For a text without an error the parser tries the
+// local reparse once more and gives it more steps. If that fails too, the engine parses the text
+// without an old tree (Exact).
 //
-// And when the old tree has an error and the new text has none, C can take nodes that a parse
-// without an old tree does not make. A local reparse of that tree keeps them. The notes of that
-// tree can also lack a place where a parse without an old tree has several versions, and then
-// a local reparse can go wrong there.
+// A local reparse starts from a tree without an error. A tree with one keeps the last tree
+// without one beside it (Tree.lastValid), so the edit that repairs the text starts from there.
+//
+// One fault of C stays. Because of what it takes from the old tree, C's way can find an error in
+// a text that has none. The parser does not notice that if the local reparse before has given up,
+// or if there was none: if a scanner had not saved all of its state, if the included ranges have
+// changed, or if no tree since the first one was without an error.
 
 const (
-	localWork = 512 // the parser steps after which a local reparse gives up
-	localLook = 64  // the tokens before the changed one that it looks at for a sure place
+	localWork = 512     // the parser steps after which a local reparse gives up, see parseWith
+	noLimit   = 1 << 30 // more steps than a text can need
+	localLook = 64      // the tokens before the changed one that it looks at for a sure place
+
+	tooFar = "far" // why it gives up after that many steps
 )
 
 // localRun is what a local reparse keeps.
@@ -61,6 +70,7 @@ type localRun struct {
 	empty   bool // the last changed token is empty
 	extras  bool // the parser has met an extra in the old tree or in the new text
 
+	old   Handle // the root of the tree that it starts from
 	why   string // what stood against it
 	limit int    // the number of parser steps at which it gives up
 	start uint32 // where it began
@@ -77,10 +87,11 @@ type localRun struct {
 
 	cuts                     []localCut
 	kids, foldKids, listKids []Handle // scratch
+	parts                    []partOf // see canBePart
 }
 
 func (l *localRun) bytes() int {
-	return cap(l.steps)*int(unsafe.Sizeof(localStep{})) + cap(l.cuts)*int(unsafe.Sizeof(localCut{})) +
+	return cap(l.steps)*int(unsafe.Sizeof(localStep{})) + cap(l.cuts)*int(unsafe.Sizeof(localCut{})) + cap(l.parts)*int(unsafe.Sizeof(partOf{})) +
 		(cap(l.kids)+cap(l.foldKids)+cap(l.listKids))*int(unsafe.Sizeof(Handle(0)))
 }
 
@@ -112,30 +123,38 @@ func (p *Parser) SetLocal(on bool) { p.local.allowed = on }
 // what stood against it, or is empty if there was no try.
 func (p *Parser) LocalReparse() (done bool, why string) { return p.local.done, p.local.why }
 
+// Exact reports whether the last parse gave the tree of a parse without an old tree. That is
+// certain only if there was no old tree, or after a local reparse.
+func (p *Parser) Exact() bool { return p.local.done || !p.reuseActive }
+
 func (p *Parser) notLocal(why string) bool {
 	p.local.why = why
 	return false
 }
 
-// tryLocal parses src after the edit of the tree old. If it returns false, the parser has
-// to go through the whole text.
-func (p *Parser) tryLocal(src []byte, old Handle) bool {
+// tryLocal parses src, the text after the edits of the tree l.old. It gives up after limit steps.
+// If it returns false, the parser has to go through the whole text.
+func (p *Parser) tryLocal(src []byte, limit int) bool {
 	l := &p.local
-	p.tokens, p.lexCalls = 0, 0
+	old := l.old
 	p.clearCounts()
 	switch {
-	case !p.hasChanges(old) || p.childCount(old) == 0:
-		return p.notLocal("no change")
-	case p.errorCost(old) != 0:
-		return p.notLocal("error")
-	case p.totalSize(old).bytes != uint32(len(src)):
+	case p.totalSize(old).bytes != textEnd(p.includedRanges, src):
 		return p.notLocal("length")
-	case len(p.t.ImmediateTokens) != 0: // such a lexer looks at the token before
-		return p.notLocal("lexer")
+	case p.childCount(old) == 0:
+		return p.notLocal("no children")
+	case bytes.HasPrefix(src, []byte("\ufeff")) && p.padding(p.firstLeaf(old)).bytes < 3:
+		return p.notLocal("byte order mark") // the lexer skips it only at the start of the text
 	}
-	p.src, p.stop = src, ""
+	p.src, p.stop, p.includedLexValid = src, "", false
 	p.extReset(false)
 	defer p.extFinish()
+
+	if !p.hasChanges(old) { // the edits lie behind the last included range
+		l.start, p.notes.end = p.totalSize(old).bytes, lastPlace
+		p.reusedNodes++
+		return p.finishLocal(old, true)
+	}
 
 	// the way down to the first changed token
 	steps := push(&p.led, l.steps[:0], localStep{h: old, state: 1})
@@ -148,7 +167,7 @@ func (p *Parser) tryLocal(src []byte, old Handle) bool {
 	}
 	l.steps = steps
 	l.from, l.empty = p.lastChange(old)
-	l.limit = p.ops + localWork
+	l.limit = p.ops + limit
 
 	// The parser starts at that token if it is still the same symbol, or before it.
 	tok := Handle(0)
@@ -518,8 +537,8 @@ func (p *Parser) runLocal(steps []localStep, tok Handle) bool {
 			return p.finishLocal(root, ok)
 		case !active || p.hasError:
 			return p.notLocal("no way on")
-		case p.ops > l.limit:
-			return p.notLocal("far")
+		case p.ops >= l.limit:
+			return p.notLocal(tooFar)
 		}
 		if len(p.heads) > 1 {
 			p.condense()

@@ -115,7 +115,7 @@ lang := typescript.Language()
 ## Features
 
 - **206 grammars**, all producing error-free trees on smoke samples and certified on `ccore`; 118 ship a hand-written Go external scanner.
-- **Incremental reparsing** that starts and stops next to the edit if the file has no syntax error, and otherwise reuses the unchanged parts of the tree as C does. A no-edit reparse has zero allocations.
+- **Incremental reparsing** that starts and stops next to the edit if the file has no syntax error, and otherwise reuses the unchanged parts of the tree as C does. A tree without an error is always the one that a fresh parse gives. A no-edit reparse has zero allocations.
 - **Queries** with the full S-expression pattern language and all standard tree-sitter predicates and directives.
 - **Typed query codegen** (`cmd/tsquery`) that generates Go structs and match helpers from `.scm` files, including custom `.bin` grammars via `-blob` or `-no-validate`.
 - **Injection parsing** for multi-language documents (HTML+JS+CSS, Markdown+code fences, Vue/Svelte).

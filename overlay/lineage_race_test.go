@@ -382,7 +382,7 @@ func linRaceFlattenerLoop(layer *Layer, counter *atomic.Uint64, stop <-chan stru
 	return nil
 }
 
-func linRaceSharedChain(t *testing.T, freshParse bool) {
+func linRaceSharedChain(t *testing.T) {
 	t.Helper()
 	goLang := grammars.GoLanguage()
 	jsonLang := grammars.JsonLanguage()
@@ -390,12 +390,7 @@ func linRaceSharedChain(t *testing.T, freshParse bool) {
 		t.Fatalf("go/json grammar is not available")
 	}
 
-	var base *Layer
-	if freshParse {
-		base = NewWithOptions(Options{FreshParse: true})
-	} else {
-		base = New()
-	}
+	base := New()
 	defer base.Close()
 	linMustPut(t, base, "doc.go", Document{Language: goLang, Source: []byte(linRaceGoVariants[0])})
 	linMustPut(t, base, "doc.json", Document{Language: jsonLang, Source: []byte(linRaceJSONVariants[0])})
@@ -489,8 +484,8 @@ func linRaceSharedChain(t *testing.T, freshParse bool) {
 	default:
 	}
 
-	t.Logf("mode freshParse=%v concurrentPhase=%s closeOrder=%v iterations: topReaders=[%d %d] total=%d midReaders=[%d %d] total=%d writers=[%d %d] total=%d forkers=[%d] flatteners(top)=%d flatteners(mid)=%d flattenersTotal=%d",
-		freshParse, concurrentElapsed, closeOrder,
+	t.Logf("concurrentPhase=%s closeOrder=%v iterations: topReaders=[%d %d] total=%d midReaders=[%d %d] total=%d writers=[%d %d] total=%d forkers=[%d] flatteners(top)=%d flatteners(mid)=%d flattenersTotal=%d",
+		concurrentElapsed, closeOrder,
 		counters.topReaders[0].Load(), counters.topReaders[1].Load(), linRaceSum2(&counters.topReaders),
 		counters.midReaders[0].Load(), counters.midReaders[1].Load(), linRaceSum2(&counters.midReaders),
 		counters.writers[0].Load(), counters.writers[1].Load(), linRaceSum2(&counters.writers),
@@ -521,18 +516,6 @@ func linRaceSharedChain(t *testing.T, freshParse bool) {
 	}
 }
 
-func linRaceSharedChainBody(t *testing.T) {
-	linRaceSharedChain(t, false)
-}
-
-func linRaceSharedChainFreshBody(t *testing.T) {
-	linRaceSharedChain(t, true)
-}
-
 func TestLineageRaceSharedChain(t *testing.T) {
-	linRunWithDeadline(t, 30*time.Second, linRaceSharedChainBody)
-}
-
-func TestLineageRaceSharedChainFreshParse(t *testing.T) {
-	linRunWithDeadline(t, 30*time.Second, linRaceSharedChainFreshBody)
+	linRunWithDeadline(t, 30*time.Second, linRaceSharedChain)
 }

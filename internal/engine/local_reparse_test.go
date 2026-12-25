@@ -17,12 +17,19 @@ import (
 
 // localTester reparses texts of one language.
 type localTester struct {
-	t       *testing.T
-	name    string
-	lang    *gts.Language
-	parser  *gts.Parser
-	shipped bool // not a small grammar of a test
+	t      *testing.T
+	name   string
+	lang   *gts.Language
+	parser *gts.Parser
+	random bool // the grammar is a random one
+	missed int  // see step
+
+	// ranges makes the included ranges of the next text of those that the edits have moved, if the
+	// texts have parts that the parser does not read.
+	ranges func(moved []gts.Range) []gts.Range
 }
+
+func sameRanges(moved []gts.Range) []gts.Range { return moved }
 
 func newLocalTester(t *testing.T, name string) *localTester {
 	t.Helper()
@@ -30,7 +37,7 @@ func newLocalTester(t *testing.T, name string) *localTester {
 	if entry == nil || entry.Language() == nil {
 		t.Fatalf("no language %q", name)
 	}
-	return &localTester{t: t, name: name, lang: entry.Language(), parser: ccoreRouteParser(entry.Language()), shipped: true}
+	return &localTester{t: t, name: name, lang: entry.Language(), parser: ccoreRouteParser(entry.Language())}
 }
 
 func (lt *localTester) parse(src string) *gts.Tree {
@@ -53,39 +60,42 @@ func (lt *localTester) reparse(src string, old *gts.Tree) (tree *gts.Tree, local
 	return tree, CcoreTestQuickReparses() > before
 }
 
-// step reparses text after the edits that made it of from, and releases the tree of from. A
-// local reparse must give the tree of a fresh parse, with all hidden nodes. In a shipped language
-// every reparse must give what a caller can see of it, if neither the old nor the new tree has an
-// error. All others can give another tree, as in C: the test goes on from the fresh one then,
-// unless both have an error.
+// step reparses text after the edits that made it of from, and releases the tree of from. If the
+// text has no error, the new tree must be the one of a fresh parse, with all hidden nodes. If it
+// has one, both trees are those of C, and they can differ.
+//
+// After an edit that repairs a text, C's parser can still find an error, because it takes tokens
+// from the tree with the error. So does ours if it cannot tell with a local reparse that there is
+// none. That is rare enough to be allowed in random grammars only, where it is counted.
 func (lt *localTester) step(from, text string, tree *gts.Tree) (now *gts.Tree, local bool) {
 	lt.t.Helper()
-	hadError := tree.RootNode().HasError()
-	got, local := lt.reparse(text, tree)
+	if lt.ranges != nil {
+		lt.parser.SetIncludedRanges(lt.ranges(tree.IncludedRanges()))
+	}
+	now, local = lt.reparse(text, tree)
 	tree.Release()
 	fresh := lt.parse(text)
-	broken := got.RootNode().HasError()
-	exact := local || lt.shipped && !hadError && !broken
-	g, w := lt.text(got), lt.text(fresh)
-	if g == w && !broken {
-		g, w, exact = lt.hidden(got), lt.hidden(fresh), local
+	defer fresh.Release()
+	switch broken := now.RootNode().HasError(); {
+	case broken && lt.random && !local && !fresh.RootNode().HasError():
+		lt.missed++
+	case !broken || !fresh.RootNode().HasError():
+		g, w := lt.text(now), lt.text(fresh)
+		if g == w {
+			g, w = lt.hidden(now), lt.hidden(fresh)
+		}
+		if g != w {
+			lt.t.Errorf("%s: %q -> %q: the reparse (local: %t) gives\n%s\nwant\n%s", lt.name, from, text, local, g, w)
+		}
 	}
-	if exact && g != w {
-		lt.t.Errorf("%s: %q -> %q: the reparse (local: %t) gives\n%s\nwant\n%s", lt.name, from, text, local, g, w)
-	}
-	if nodes, bytes, _ := CcoreTestReuse(got); local && nodes == 0 && bytes != 0 {
+	if nodes, bytes, _ := CcoreTestReuse(now); local && nodes == 0 && bytes != 0 {
 		lt.t.Errorf("%s: %q -> %q: %d bytes of the old tree in no node", lt.name, from, text, bytes)
 	}
-	if g == w || broken && fresh.RootNode().HasError() {
-		fresh.Release()
-		return got, local
-	}
-	got.Release()
-	return fresh, local
+	return now, local
 }
 
 // back goes back from the text now, which has the tree now, to the text src.
-func (lt *localTester) back(now, src string, tree *gts.Tree) *gts.Tree {
+func (lt *localTester) back(now, src string, tree *gts.Tree) (_ *gts.Tree, local bool) {
 	lt.t.Helper()
 	start, end, short := 0, 0, min(len(now), len(src))
 	for start < short && now[start] == src[start] {
@@ -96,8 +106,7 @@ func (lt *localTester) back(now, src string, tree *gts.Tree) *gts.Tree {
 	}
 	_, e := localEdit(now, start, len(now)-end, src[start:len(src)-end])
 	tree.Edit(e)
-	tree, _ = lt.step(now, src, tree)
-	return tree
+	return lt.step(now, src, tree)
 }
 
 // text is every node of a tree with all that a caller can see.
@@ -144,10 +153,10 @@ func localEdit(src string, start, end int, text string) (string, gts.InputEdit) 
 
 var localWord = regexp.MustCompile(`[\pL_][\pL\pN_]*|\pN+|[ \t]+|\n[ \t]*|[^\pL\pN\s]`)
 
-// TestLocalReparseAcrossGrammars types into the sample of every grammar. It takes an edit that
-// makes an error back again.
+// TestLocalReparseAcrossGrammars types into the sample of every grammar. After an edit that
+// makes an error it goes back to the last text without one.
 func TestLocalReparseAcrossGrammars(t *testing.T) {
-	languages, quiet, answered := 0, []string(nil), 0
+	languages, quiet, answered, repairs, far := 0, []string(nil), 0, 0, 0
 	for i, entry := range grammars.AllLanguages() {
 		if raceEnabled && i%8 != 0 {
 			continue
@@ -193,8 +202,12 @@ func TestLocalReparseAcrossGrammars(t *testing.T) {
 			if tree, local = lt.step(src, next, tree); local {
 				here++
 			}
-			if tree.RootNode().HasError() || len(next) > limit {
-				tree = lt.back(next, src, tree)
+			if broken := tree.RootNode().HasError(); broken || len(next) > limit {
+				if tree, local = lt.back(next, src, tree); broken {
+					if repairs++; !local {
+						far++
+					}
+				}
 				continue
 			}
 			src = next
@@ -207,7 +220,10 @@ func TestLocalReparseAcrossGrammars(t *testing.T) {
 	if len(quiet) != 0 || answered < 20*languages {
 		t.Errorf("%d local reparses in %d languages, none in %v: the test compares too little", answered, languages, quiet)
 	}
-	t.Logf("%d languages, %d local reparses", languages, answered)
+	if repairs < 10*languages || far > repairs/50 {
+		t.Errorf("%d of %d repairs were not local", far, repairs)
+	}
+	t.Logf("%d languages, %d local reparses, %d of %d repairs were not local", languages, answered, far, repairs)
 }
 
 // TestLocalReparseLeavesBrokenCodeAlone has a syntax error from the start, so there never is a
@@ -241,49 +257,260 @@ func TestLocalReparseLeavesBrokenCodeAlone(t *testing.T) {
 	}
 }
 
-// TestLocalReparseAfterARepair breaks a text and repairs it. A local reparse needs a tree
-// without an error, so both go through the whole text. But then typing far below must be
-// local again: what the parser did because of the error must not stay in the notes.
+// TestLocalReparseAfterARepair breaks a text, types far below, and repairs it. While the text
+// has an error, a tree keeps the last one without an error. So the repair is a local reparse,
+// also if the error had changed the whole text after it, and typing after that is one too.
 func TestLocalReparseAfterARepair(t *testing.T) {
 	for name, part := range map[string]string{
 		"typescript": "function f(a: number, b: number): number {\n  const c = a + b;\n  return c;\n}\n\n",
 		"ruby":       "def f(a, b)\n  c = a + b\n  c\nend\n\n",
 	} {
 		lt := newLocalTester(t, name)
-		src := strings.Repeat(part, 40)
+		src := strings.Repeat(part, 12)
 		far := strings.LastIndex(src[:len(src)-3*len(part)], "c") + 1
 		broken := 0
 		for at := 0; at < len(part); at += 2 {
 			for _, text := range []string{"{", "(", "`", "\"", "x"} {
-				tree := lt.parse(src)
-				next, e := localEdit(src, at, at, text)
-				tree.Edit(e)
-				step, _ := lt.reparse(next, tree)
-				tree.Release()
-				if step.RootNode().HasError() {
-					broken++
+				tree, now := lt.parse(src), src
+				edit := func(start, end int, with string) (local bool) {
+					next, e := localEdit(now, start, end, with)
+					tree.Edit(e)
+					tree, local = lt.step(now, next, tree)
+					now = next
+					return local
 				}
-				_, e = localEdit(next, at, at+len(text), "")
-				step.Edit(e)
-				tree, _ = lt.reparse(src, step)
-				step.Release()
-				next, e = localEdit(src, far, far, "x")
-				tree.Edit(e)
-				step, local := lt.reparse(next, tree)
-				tree.Release()
-				fresh := lt.parse(next)
-				if !local {
+				edit(at, at, text)
+				if !tree.RootNode().HasError() {
+					tree.Release()
+					continue
+				}
+				broken++
+				edit(far+1, far+1, "x")
+				if !edit(at, at+len(text), "") {
+					t.Errorf("%s: %q at byte %d: taking it out again is not local", name, text, at)
+				}
+				if !edit(far+1, far+1, "y") {
 					t.Errorf("%s: %q at byte %d and out again: typing at byte %d is not local", name, text, at, far)
 				}
-				if g, w := lt.text(step), lt.text(fresh); g != w {
-					t.Errorf("%s: %q at byte %d and out again: typing at byte %d gives\n%s\nwant\n%s", name, text, at, far, g, w)
+				if tree.RootNode().HasError() {
+					t.Errorf("%s: %q at byte %d and out again: the tree has an error", name, text, at)
 				}
-				step.Release()
-				fresh.Release()
+				tree.Release()
 			}
 		}
 		if broken < len(part) {
 			t.Errorf("%s: only %d texts with an error: the test compares too little", name, broken)
 		}
 	}
+}
+
+// TestLocalReparseAfterTypingAndDeleting types something at every place of a text and deletes it
+// again. The tree must be the one that the text had. In C it can be another one: after a slash in
+// front of the last brace the if of the Rust text has no expression_statement any more, and after
+// a quote in front of the method A is a type in the Java text.
+func TestLocalReparseAfterTypingAndDeleting(t *testing.T) {
+	for name, src := range map[string]string{
+		"rust": "fn main() {\n    let a = 1;\n    if a > 0 { run(); }\n    // done\n}\n",
+		"java": "class A {\n  void f() {\n    int x = 1;\n    Object o = List.of(A::run);\n    log(\"done\");\n  }\n}\n",
+	} {
+		lt := newLocalTester(t, name)
+		for at := range len(src) + 1 {
+			for _, text := range []string{"/", "\"", "{", ")", "x"} {
+				typed, e := localEdit(src, at, at, text)
+				tree := lt.parse(src)
+				tree.Edit(e)
+				tree, _ = lt.step(src, typed, tree)
+				tree, _ = lt.back(typed, src, tree)
+				tree.Release()
+			}
+		}
+	}
+}
+
+// TestLocalReparseBeyondTheLimit puts a long sum into parentheses. The parser is in other states
+// between them, so it has to read all tokens again. The new text has no error, so its tree must be
+// the one of a fresh parse, and a local reparse is the fast way to it. From a text without an
+// error it may take as many steps as it needs. From a text with one it gives up at first, and
+// the parser tries again when it knows that the error is gone.
+func TestLocalReparseBeyondTheLimit(t *testing.T) {
+	lt := newLocalTester(t, "javascript")
+	head, sum := "let a = 1;\nx = ", strings.Repeat("b + ", 2000)+"c"
+	src := head + sum + ";\n"
+	for _, closeFirst := range []bool{true, false} {
+		tree, now := lt.parse(src), src
+		insert := func(at int, text string) {
+			next, e := localEdit(now, at, at, text)
+			tree.Edit(e)
+			now = next
+		}
+		// with one reparse for both edits, or with one after each of them
+		insert(len(head)+len(sum), ")")
+		if !closeFirst {
+			tree, _ = lt.step(src, now, tree)
+			if !tree.RootNode().HasError() {
+				t.Fatal("a parenthesis alone is no error")
+			}
+		}
+		insert(len(head), "(")
+		var local bool
+		if tree, local = lt.step(src, now, tree); !local || tree.RootNode().HasError() {
+			t.Errorf("one reparse for both edits: %t, local: %t, error: %t", closeFirst, local, tree.RootNode().HasError())
+		}
+		if closeFirst {
+			fresh := lt.parse(now)
+			if got, all := tree.ParseRuntime().TokensConsumed, fresh.ParseRuntime().TokensConsumed; got > all {
+				t.Errorf("the reparse read %d tokens, a fresh parse reads %d", got, all)
+			}
+			fresh.Release()
+		}
+		tree.Release()
+	}
+}
+
+// TestLocalReparseGivesUpInBrokenText opens a parenthesis before a long sum and then types behind
+// the sum. To start from the last text without an error, the parser would have to read the whole
+// sum again at every letter, only to find the error once more. It gives up after 512 steps.
+func TestLocalReparseGivesUpInBrokenText(t *testing.T) {
+	lt := newLocalTester(t, "javascript")
+	head := "let a = 1;\nx = "
+	src := head + strings.Repeat("b + ", 2000) + "c;\nlet d = 2;\n"
+	now, e := localEdit(src, len(head), len(head), "(")
+	tree := lt.parse(src)
+	tree.Edit(e)
+	tree, _ = lt.step(src, now, tree)
+	defer tree.Release()
+	if !tree.RootNode().HasError() {
+		t.Fatal("a parenthesis alone is no error")
+	}
+	at := strings.Index(now, "d = 2")
+	next, e := localEdit(now, at, at, "e")
+	tokens := func(wholeText bool) uint64 {
+		defer bind.WholeText(bind.WholeText(wholeText))
+		old := tree.Copy()
+		defer old.Release()
+		old.Edit(e)
+		new, _ := lt.reparse(next, old)
+		defer new.Release()
+		return new.ParseRuntime().TokensConsumed
+	}
+	if got, c := tokens(false), tokens(true); got <= c || got > c+512 {
+		t.Errorf("the reparse read %d tokens, C's way takes %d: want up to 512 more", got, c)
+	}
+}
+
+// TestLocalReparseOfAmbiguousText changes a word at the start of a long paragraph. A star can be
+// text too, and the parser keeps both meanings up to the end of the paragraph, so every reparse
+// has to go there. The tree has far fewer nodes than the parser takes steps.
+func TestLocalReparseOfAmbiguousText(t *testing.T) {
+	lt := newLocalTester(t, "markdown_inline")
+	const lines = "The *parser* keeps a **tree** for each file, and `Tree.Edit` moves its nodes.\n" +
+		"Read the [guide](docs/guide.md) first, then the [notes](docs/notes.md \"Notes\").\n" +
+		"An image ![logo](logo.png) stands next to <https://example.com> in this line.\n" +
+		"A line with ~~old~~ new words, an &amp; entity and a \\* star that stands alone.\n"
+	for _, times := range []int{1, 3, 15} {
+		src := strings.Repeat(lines, times)
+		tree, now := lt.parse(src), src
+		for i, at := range []int{0, 13, 40} {
+			next, e := localEdit(now, at, at, "x")
+			tree.Edit(e)
+			var local bool
+			if tree, local = lt.step(src, next, tree); !local {
+				t.Errorf("%d bytes, edit %d: the reparse was not local", len(src), i)
+			}
+			now = next
+		}
+		tree.Release()
+	}
+}
+
+// TestLocalReparseAfterAnotherText has the parser read another text before each reparse. The place
+// where it stopped there must not matter, whatever it is.
+func TestLocalReparseAfterAnotherText(t *testing.T) {
+	lt := newLocalTester(t, "javascript")
+	const src = "a;%b;%c;d;"
+	part := func(start, end int) gts.Range {
+		return gts.Range{StartByte: uint32(start), EndByte: uint32(end), StartPoint: pointIn(src, start), EndPoint: pointIn(src, end)}
+	}
+	for at := range src {
+		for last := range src {
+			lt.parser.SetIncludedRanges([]gts.Range{part(0, 2), part(3, 5), part(6, 10)})
+			tree := lt.parse(src)
+			next, e := localEdit(src, at, at, "x")
+			tree.Edit(e)
+			ranges := tree.IncludedRanges()
+			lt.parser.SetIncludedRanges([]gts.Range{part(last, last), part(last, last), part(last, last), part(last, last)})
+			lt.parse(src).Release()
+			lt.ranges = func([]gts.Range) []gts.Range { return ranges }
+			tree, _ = lt.step(src, next, tree)
+			tree.Release()
+		}
+	}
+}
+
+// TestLocalReparseBehindTheText: a page goes on after a script. An edit there leaves the tree of
+// the script as it is, and the parser reads nothing.
+func TestLocalReparseBehindTheText(t *testing.T) {
+	lt := newLocalTester(t, "javascript")
+	lt.ranges = sameRanges
+	const src = "let a = 1; b(a);</script><p>text</p>"
+	end := strings.Index(src, "</script>")
+	lt.parser.SetIncludedRanges([]gts.Range{{EndByte: uint32(end), EndPoint: pointIn(src, end)}})
+	tree, now := lt.parse(src), src
+	for i, c := range []struct {
+		at, del int // from the start, or from the end if it is below 0
+		ins     string
+		read    bool // the parser reads tokens
+	}{
+		{at: -4, ins: "x"},
+		{at: -len("</p>"), del: 1},
+		{at: 4, ins: "b", read: true},
+		{at: -1, ins: "\n"},
+		{at: 0, ins: "<p>", read: true},          // in front of the script, which is where its first token begins
+		{at: len("<p>le"), ins: ")", read: true}, // an error
+		{at: -2, ins: "yy", read: true},
+		{at: len("<p>le"), del: 1, read: true},
+		{at: -3, ins: "z"},
+	} {
+		if c.at < 0 {
+			c.at += len(now)
+		}
+		next, e := localEdit(now, c.at, c.at+c.del, c.ins)
+		tree.Edit(e)
+		var local bool
+		tree, local = lt.step(now, next, tree)
+		if broken := tree.RootNode().HasError(); !local && !broken {
+			t.Errorf("edit %d: the reparse was not local", i)
+		}
+		if n := tree.ParseRuntime().TokensConsumed; n != 0 != c.read {
+			t.Errorf("edit %d: the parser read %d tokens", i, n)
+		}
+		now = next
+	}
+	tree.Release()
+}
+
+// TestLocalReparseWithALogger: the log shows what C's parser does. The tree still is the one of
+// a fresh parse, and it does not take a fresh parse to make it.
+func TestLocalReparseWithALogger(t *testing.T) {
+	lt := newLocalTester(t, "json")
+	src := `[1, {"a": [2, 3]}, 4]`
+	tree := lt.parse(src)
+	next, e := localEdit(src, len(`[1, {"a": [2`), len(`[1, {"a": [2`), "5")
+	tree.Edit(e)
+	var log strings.Builder
+	lt.parser.SetLogger(func(_ gts.ParserLogType, message string) { log.WriteString(message + "\n") })
+	now, local := lt.reparse(next, tree)
+	lt.parser.SetLogger(nil)
+	fresh := lt.parse(next)
+	if g, w := lt.text(now), lt.text(fresh); !local || g != w {
+		t.Errorf("local: %t, the tree is\n%s\nwant\n%s", local, g, w)
+	}
+	for text, want := range map[string]int{"parse_after_edit\n": 1, "new_parse\n": 0, "done\n": 1} {
+		if got := strings.Count(log.String(), text); got != want {
+			t.Errorf("%q is %d times in the log, want %d:\n%s", text, got, want, log.String())
+		}
+	}
+	now.Release()
+	fresh.Release()
+	tree.Release()
 }

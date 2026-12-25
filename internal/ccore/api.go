@@ -211,6 +211,8 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	}
 	c.fire("parse-start")
 	var oldRoot Handle
+	var valid *Tree     // where a local reparse starts
+	sameRanges := false // it has the included ranges of this request
 	var oldIncluded []Range
 	if old != nil {
 		// The released flag, the root and the page-table headers are captured
@@ -220,10 +222,11 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 		c.mu.Lock()
 		released := old.c.released.Load()
 		oldRoot = Handle(old.c.root.Load())
-		p.notes.was, p.notes.edit = old.c.notes, old.c.noted
-		if ranges := old.c.includedRanges; ranges != nil {
-			oldIncluded = *ranges
+		if valid = old.lastValid(); valid != nil {
+			p.local.old, p.notes.was, p.notes.edit = Handle(valid.c.root.Load()), valid.c.notes, valid.c.noted
+			sameRanges = slices.Equal(valid.c.includedRanges.list(), p.includedRanges)
 		}
+		oldIncluded = old.c.includedRanges.list()
 		p.Store.syncLocked()
 		c.mu.Unlock()
 		if released { // released after the first test: the drain above may have freed its root
@@ -265,14 +268,12 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	reuseRoot := oldRoot
 	if oldRoot != 0 && p.reuseSuppressed(src, oldRoot, oldIncluded, prov) {
 		reuseRoot = 0
+	}
+	p.notes.on = p.local.allowed && p.streamProv == nil && len(src) <= 1<<31-1 && !p.lexLayoutSensitive()
+	if !p.notes.on || !sameRanges {
 		p.notes.was = nil
 	}
-	// The notes of a tree need those of every node that it takes from an old tree.
-	p.notes.on = p.local.allowed && p.includedRanges == nil && p.streamProv == nil && len(src) <= 1<<31-1 && (reuseRoot == 0 || p.notes.was != nil)
-	if !p.notes.on {
-		p.notes.was = nil
-	}
-	p.notes.left = minNoteWork + noteWork*int64(len(src))
+	p.notes.left = noteLimit(src)
 	p.beginParse(old == nil)
 	p.zeroNodes, p.balanceChecks, p.balanceRefusals, p.multi = 0, 0, 0, nil
 	stop, done := p.parseAndPublish(src, reuseRoot)
@@ -286,11 +287,17 @@ func (p *Parser) ParseWithScan(src []byte, old *Tree, prov ScanProvider) (rt *Tr
 	}
 	t := &Tree{c: c.newCell(p.finished), rd: p.Store}
 	t.c.notes, t.c.noted = p.notes.made, noEdit
-	t.c.local = p.local.done || reuseRoot != 0 && old.c.local
 	t.c.includedRanges = included
-	t.c.stateLost = p.ext.stateLost || reuseRoot != 0 && old.c.stateLost
+	t.c.local = p.local.done || reuseRoot != 0 && old.c.local
 	t.rd.fresh, t.rd.logging, t.rd.led = false, false, nil
 	t.rd.owner = t.c
+	if valid != nil && p.local.allowed && t.rd.errorCost(p.finished) != 0 {
+		c.mu.Lock()
+		if Handle(valid.c.root.Load()) == p.local.old { // else another goroutine has edited it meanwhile
+			t.valid = valid.copyLocked()
+		}
+		c.mu.Unlock()
+	}
 	published = true
 	runtime.KeepAlive(old)
 	return t, stop

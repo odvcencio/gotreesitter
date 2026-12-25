@@ -512,9 +512,9 @@ field, now always `{"route":"compact","compact_route":"unavailable",...}`
 with `match=false`; the public result is in `default`, whose `routes` summary
 is `default-match`/`default-mismatch`. Likewise `receipt-check` reports
 `compact_route:"unavailable"` and `compact_match:false`. Session steps carry
-the shared D8 verdict (`d8_comparison`, `d8_pass`): on an ErrReuse error step
-Go incremental is compared with incremental C and Go fresh with fresh C, so
-a permitted C split produces no triage finding.
+the shared D8 verdict (`d8_comparison`, `d8_pass`). With ErrReuse, if the Go
+incremental tree has an error, it is compared with incremental C and Go fresh
+with fresh C, so a permitted C split produces no triage finding.
 
 ```sh
 # Compare the public Go route with C on one file.

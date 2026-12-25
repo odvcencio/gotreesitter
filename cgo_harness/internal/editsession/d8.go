@@ -15,12 +15,11 @@ const (
 )
 
 // D8Input carries every fact DecideD8 may use for one edit-session step:
-// the certificate mode, the old tree's and each result's error state, the
-// four tree digests, and whether each digest is available.
+// the certificate mode, each result's error state, the four tree digests, and
+// whether each digest is available.
 type D8Input struct {
 	// ErrReuse is true when the grammar's certificate carries ErrReuse.
-	ErrReuse        bool
-	OldTreeHasError bool
+	ErrReuse bool
 
 	GoIncrementalHasError bool
 	GoFreshHasError       bool
@@ -67,11 +66,12 @@ type D8Verdict struct {
 
 // DecideD8 applies the D8 decision table:
 //
-//   - Clean, or a step without the ErrReuse certificate: Go incremental =
-//     Go fresh and fresh Go = fresh C. Incremental C is diagnostic only.
-//   - ErrReuse with an old or resulting error tree (in Go or C, so an
-//     error-state discrepancy cannot select the weaker clean comparison):
-//     Go incremental = incremental C and Go fresh = fresh C.
+//   - A Go incremental tree without an error, or a step without the ErrReuse
+//     certificate: Go incremental = Go fresh and fresh Go = fresh C.
+//     Incremental C is diagnostic only: after a repair it can differ from
+//     fresh C, and it can have an error where fresh C has none.
+//   - ErrReuse and a Go incremental tree with an error: Go incremental =
+//     incremental C and Go fresh = fresh C.
 //   - A missing required digest fails the step.
 //
 // Error-state agreement is checked against the corresponding C tree
@@ -89,8 +89,7 @@ func DecideD8(in D8Input) D8Verdict {
 		GoIncrementalErrorAgreesCIncremental: in.GoIncrementalHasError == in.CIncrementalHasError,
 	}
 
-	errorStep := in.ErrReuse && (in.OldTreeHasError || in.GoIncrementalHasError || in.GoFreshHasError || in.CIncrementalHasError || in.CFreshHasError)
-	if errorStep {
+	if in.ErrReuse && in.GoIncrementalHasError {
 		v.Comparison = D8ComparisonErrReuse
 	} else {
 		v.Comparison = D8ComparisonClean

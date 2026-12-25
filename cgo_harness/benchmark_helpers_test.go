@@ -3,25 +3,18 @@
 package cgoharness
 
 import (
-	"unicode/utf8"
+	"bytes"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
 )
 
+// pointAtOffset gives the row and the column of a byte. Columns count bytes, as in C.
 func pointAtOffset(src []byte, offset int) gotreesitter.Point {
-	var row uint32
-	var col uint32
-	for i := 0; i < offset && i < len(src); {
-		r, size := utf8.DecodeRune(src[i:])
-		if r == '\n' {
-			row++
-			col = 0
-		} else {
-			col++
-		}
-		i += size
+	before := src[:min(offset, len(src))]
+	return gotreesitter.Point{
+		Row:    uint32(bytes.Count(before, []byte("\n"))),
+		Column: uint32(len(before) - 1 - bytes.LastIndexByte(before, '\n')),
 	}
-	return gotreesitter.Point{Row: row, Column: col}
 }
 
 type benchmarkEditSite struct {

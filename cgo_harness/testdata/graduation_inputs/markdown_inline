@@ -1,0 +1,6 @@
+@@repeat
+The *parser* keeps a **tree** for each file, and `Tree.Edit` moves its nodes.
+Read the [guide](docs/guide.md) first, then the [notes](docs/notes.md "Notes").
+An image ![logo](logo.png) stands next to <https://example.com> in this line.
+A line with ~~old~~ new words, an &amp; entity and a \* star that stands alone.
+@@end

@@ -79,14 +79,41 @@ func widenHeapInUse() uint64 {
 	return m.HeapInuse
 }
 
-// TestWidenMinifiedJSONChangedRanges: a one-value edit in about
-// 50 KB of minified JSON must return ranges covering the changed
-// value within 2 seconds in both modes. Before the widening fix
-// this took about 40 seconds (rev-ov5 BLOCKER 1).
+// widenBothRoutes asks for the changed ranges of newSrc against oldSrc in
+// both ways: of a view derived from oldSrc, and of one that has midSrc in
+// between, so that the two trees are compared node by node. Each call must
+// return within 2 seconds, and its ranges must cover [start,end).
+func widenBothRoutes(t *testing.T, lang *gotreesitter.Language, oldSrc, midSrc, newSrc string, start, end int) {
+	t.Helper()
+	for _, versions := range [][]string{{newSrc}, {midSrc, newSrc}} {
+		base := New()
+		defer base.Close()
+		linMustPut(t, base, "f", Document{Language: lang, Source: []byte(oldSrc)})
+		view := base
+		for _, src := range versions {
+			view = linMustFork(t, view)
+			defer view.Close()
+			linMustPut(t, view, "f", Document{Language: lang, Source: []byte(src)})
+		}
+		began := time.Now()
+		ranges, err := view.ChangedRangesSince(base, "f")
+		elapsed := time.Since(began)
+		if err != nil {
+			t.Fatalf("%d versions: ChangedRangesSince: %v", len(versions), err)
+		}
+		if elapsed >= 2*time.Second {
+			t.Fatalf("%d bytes, %d versions: ChangedRangesSince took %v, want under 2s", len(newSrc), len(versions), elapsed)
+		}
+		widenMustCover(t, ranges, start, end, "changed value")
+		t.Logf("%d bytes, %d versions: ChangedRangesSince in %v (%d ranges)", len(newSrc), len(versions), elapsed, len(ranges))
+	}
+}
+
+// TestWidenMinifiedJSONChangedRanges: a one-value edit in about 50 KB of
+// minified JSON. Before the widening fix this took about 40 seconds
+// (rev-ov5 BLOCKER 1).
 func TestWidenMinifiedJSONChangedRanges(t *testing.T) {
 	linRunWithDeadline(t, 15*time.Second, func(t *testing.T) {
-		lang := grammars.JsonLanguage()
-		oldSrc := widenMinJSON(5000, "")
 		newSrc := widenMinJSON(5000, "777777")
 		if len(newSrc) < 45_000 {
 			t.Fatalf("fixture too small: %d bytes, want about 50 KB", len(newSrc))
@@ -95,40 +122,14 @@ func TestWidenMinifiedJSONChangedRanges(t *testing.T) {
 		if pos < 0 {
 			t.Fatalf("fixture does not contain the changed value")
 		}
-		for _, fresh := range []bool{false, true} {
-			base := NewWithOptions(Options{FreshParse: fresh})
-			defer base.Close()
-			if err := base.Put("f.json", Document{Language: lang, Source: []byte(oldSrc)}); err != nil {
-				t.Fatalf("base Put: %v", err)
-			}
-			child, err := base.Fork()
-			if err != nil {
-				t.Fatalf("Fork: %v", err)
-			}
-			defer child.Close()
-			if err := child.Put("f.json", Document{Language: lang, Source: []byte(newSrc)}); err != nil {
-				t.Fatalf("child Put: %v", err)
-			}
-			start := time.Now()
-			ranges, err := child.ChangedRanges("f.json")
-			elapsed := time.Since(start)
-			if err != nil {
-				t.Fatalf("fresh=%v: ChangedRanges: %v", fresh, err)
-			}
-			if elapsed >= 2*time.Second {
-				t.Fatalf("minified JSON (%d bytes) fresh=%v: ChangedRanges took %v, want under 2s", len(newSrc), fresh, elapsed)
-			}
-			widenMustCover(t, ranges, pos, pos+len("777777"), "changed value")
-			t.Logf("minified JSON %d bytes fresh=%v: ChangedRanges in %v (%d ranges)", len(newSrc), fresh, elapsed, len(ranges))
-		}
+		widenBothRoutes(t, grammars.JsonLanguage(), widenMinJSON(5000, ""), widenMinJSON(5000, "666666"), newSrc, pos, pos+len("777777"))
 	})
 }
 
-// TestWidenSpaceFreeJSChangedRanges: the same bound and coverage for
-// about 40 KB of JavaScript with no spaces, in both modes.
+// TestWidenSpaceFreeJSChangedRanges: the same for about 40 KB of
+// JavaScript with no spaces.
 func TestWidenSpaceFreeJSChangedRanges(t *testing.T) {
 	linRunWithDeadline(t, 15*time.Second, func(t *testing.T) {
-		lang := grammars.JavascriptLanguage()
 		oldSrc, newSrc := widenSpaceFreeJS(2500)
 		if len(newSrc) < 35_000 {
 			t.Fatalf("fixture too small: %d bytes, want about 40 KB", len(newSrc))
@@ -137,71 +138,20 @@ func TestWidenSpaceFreeJSChangedRanges(t *testing.T) {
 		if pos < 0 {
 			t.Fatalf("fixture does not contain the changed value")
 		}
-		for _, fresh := range []bool{false, true} {
-			base := NewWithOptions(Options{FreshParse: fresh})
-			defer base.Close()
-			if err := base.Put("f.js", Document{Language: lang, Source: []byte(oldSrc)}); err != nil {
-				t.Fatalf("base Put: %v", err)
-			}
-			child, err := base.Fork()
-			if err != nil {
-				t.Fatalf("Fork: %v", err)
-			}
-			defer child.Close()
-			if err := child.Put("f.js", Document{Language: lang, Source: []byte(newSrc)}); err != nil {
-				t.Fatalf("child Put: %v", err)
-			}
-			start := time.Now()
-			ranges, err := child.ChangedRanges("f.js")
-			elapsed := time.Since(start)
-			if err != nil {
-				t.Fatalf("fresh=%v: ChangedRanges: %v", fresh, err)
-			}
-			if elapsed >= 2*time.Second {
-				t.Fatalf("space-free JS (%d bytes) fresh=%v: ChangedRanges took %v, want under 2s", len(newSrc), fresh, elapsed)
-			}
-			widenMustCover(t, ranges, pos, pos+len("777777"), "changed value")
-			t.Logf("space-free JS %d bytes fresh=%v: ChangedRanges in %v (%d ranges)", len(newSrc), fresh, elapsed, len(ranges))
-		}
+		widenBothRoutes(t, grammars.JavascriptLanguage(), oldSrc, strings.Replace(newSrc, "777777", "666666", 1), newSrc, pos, pos+len("777777"))
 	})
 }
 
-// TestWidenDeepJSONChangedRanges: JSON nested 10,000 deep with the
-// centre value changed must return within 2 seconds in both modes
-// and cover the changed value. Before the fix the FreshParse call
-// took about 59 seconds.
+// TestWidenDeepJSONChangedRanges: JSON nested 10,000 deep with the centre
+// value changed. Before the fix the node-by-node comparison took about 59
+// seconds.
 func TestWidenDeepJSONChangedRanges(t *testing.T) {
 	linRunWithDeadline(t, 15*time.Second, func(t *testing.T) {
-		lang := grammars.JsonLanguage()
 		const depth = 10000
-		oldSrc := strings.Repeat("[", depth) + "1" + strings.Repeat("]", depth) + "\n"
-		newSrc := strings.Repeat("[", depth) + "2" + strings.Repeat("]", depth) + "\n"
-		for _, fresh := range []bool{false, true} {
-			base := NewWithOptions(Options{FreshParse: fresh})
-			defer base.Close()
-			if err := base.Put("f.json", Document{Language: lang, Source: []byte(oldSrc)}); err != nil {
-				t.Fatalf("base Put: %v", err)
-			}
-			child, err := base.Fork()
-			if err != nil {
-				t.Fatalf("Fork: %v", err)
-			}
-			defer child.Close()
-			if err := child.Put("f.json", Document{Language: lang, Source: []byte(newSrc)}); err != nil {
-				t.Fatalf("child Put: %v", err)
-			}
-			start := time.Now()
-			ranges, err := child.ChangedRanges("f.json")
-			elapsed := time.Since(start)
-			if err != nil {
-				t.Fatalf("fresh=%v: ChangedRanges: %v", fresh, err)
-			}
-			if elapsed >= 2*time.Second {
-				t.Fatalf("nested JSON depth %d fresh=%v: ChangedRanges took %v, want under 2s", depth, fresh, elapsed)
-			}
-			widenMustCover(t, ranges, depth, depth+1, "changed centre value")
-			t.Logf("nested JSON depth %d fresh=%v: ChangedRanges in %v (%d ranges)", depth, fresh, elapsed, len(ranges))
+		nested := func(centre string) string {
+			return strings.Repeat("[", depth) + centre + strings.Repeat("]", depth) + "\n"
 		}
+		widenBothRoutes(t, grammars.JsonLanguage(), nested("1"), nested("3"), nested("2"), depth, depth+1)
 	})
 }
 
@@ -279,8 +229,8 @@ func TestWidenScalingMinifiedJSON(t *testing.T) {
 }
 
 // TestWidenChangedRangesSinceRetainsNoNodes: 20 calls of
-// ChangedRangesSince across two layers (a FreshParse stack, so the
-// structural route runs) on a Go file of about 50 KB must not retain
+// ChangedRangesSince across two layers (so that the two trees are
+// compared node by node) on a Go file of about 50 KB must not retain
 // nodes on the stored trees: heap in use after two GCs grows by
 // under 1 MB. Walking the stored trees interned about 6 MB of Node
 // objects for a file this size (rev-ov5 MAJOR 2).
@@ -300,12 +250,15 @@ func TestWidenChangedRangesSinceRetainsNoNodes(t *testing.T) {
 		if len(newSrc) < 40_000 {
 			t.Fatalf("fixture too small: %d bytes, want about 50 KB", len(newSrc))
 		}
-		base := NewWithOptions(Options{FreshParse: true})
+		base := New()
 		defer base.Close()
 		if err := base.Put("f.go", Document{Language: lang, Source: []byte(oldSrc)}); err != nil {
 			t.Fatalf("base Put: %v", err)
 		}
-		child, err := base.Fork()
+		mid := linMustFork(t, base)
+		defer mid.Close()
+		linMustPut(t, mid, "f.go", Document{Language: lang, Source: []byte(strings.Replace(newSrc, "777777", "666666", 1))})
+		child, err := mid.Fork()
 		if err != nil {
 			t.Fatalf("Fork: %v", err)
 		}

@@ -11,9 +11,9 @@ import (
 
 // The Haskell scanner saves nothing when its state does not fit into the 1,024 bytes that C
 // gives it (C scanner.c:3417-3432). C goes on without the state and returns a tree with an
-// error, and so does the core. By rule D8 a reparse then keeps C's result as long as the old
-// or the new tree has an error. Between two trees without an error it is a fresh parse, and
-// that clears the mark.
+// error, and so does the core. When the text is valid again, the core goes on from the last
+// valid tree, whose states were all saved. If no tree before was valid, it reads the whole
+// text again.
 func TestHaskellLayoutAboveScannerStateLimit(t *testing.T) {
 	lang := grammars.HaskellLanguage()
 	source := func(levels int, tail string) []byte {
@@ -36,32 +36,44 @@ func TestHaskellLayoutAboveScannerStateLimit(t *testing.T) {
 	check(fresh, err, len(above), true)
 	fresh.Release()
 
-	text := source(120, "")
-	tree, err := parser.Parse(text)
-	check(tree, err, len(text), false)
-	for _, step := range []struct {
+	type step struct {
 		name      string
 		next      []byte
 		wantError bool
 		wantFresh int64
 		wantReuse int64
+	}
+	for _, history := range []struct {
+		text   []byte
+		broken bool
+		steps  []step
 	}{
-		{"above the limit", above, true, 0, 1},
-		{"back below it, from a tree with an error", source(120, ""), false, 0, 1},
-		{"from a tree without an error that came from it", source(120, " "), false, 1, 0},
-		{"after the fresh parse", source(120, "  "), false, 0, 1},
+		{source(120, ""), false, []step{
+			{"above the limit", above, true, 0, 1},
+			{"back below it", source(120, ""), false, 0, 1},
+			{"after that", source(120, " "), false, 0, 1},
+		}},
+		{above, true, []step{
+			{"below the limit for the first time", source(120, ""), false, 1, 0},
+			{"after the fresh parse", source(120, " "), false, 0, 1},
+		}},
 	} {
-		_, freshBefore, reuseBefore := bind.RouteCounters()
-		tree.Edit(spliceTestEdit(text, step.next))
-		reparsed, err := parser.ParseIncremental(step.next, tree)
-		check(reparsed, err, len(step.next), step.wantError)
-		_, freshAfter, reuseAfter := bind.RouteCounters()
-		if freshAfter-freshBefore != step.wantFresh || reuseAfter-reuseBefore != step.wantReuse {
-			t.Errorf("%s: %d fresh parses and %d results of reuse, want %d and %d", step.name,
-				freshAfter-freshBefore, reuseAfter-reuseBefore, step.wantFresh, step.wantReuse)
+		text := history.text
+		tree, err := parser.Parse(text)
+		check(tree, err, len(text), history.broken)
+		for _, step := range history.steps {
+			_, freshBefore, reuseBefore := bind.RouteCounters()
+			tree.Edit(spliceTestEdit(text, step.next))
+			reparsed, err := parser.ParseIncremental(step.next, tree)
+			check(reparsed, err, len(step.next), step.wantError)
+			_, freshAfter, reuseAfter := bind.RouteCounters()
+			if freshAfter-freshBefore != step.wantFresh || reuseAfter-reuseBefore != step.wantReuse {
+				t.Errorf("%s: %d fresh parses and %d results of reuse, want %d and %d", step.name,
+					freshAfter-freshBefore, reuseAfter-reuseBefore, step.wantFresh, step.wantReuse)
+			}
+			tree.Release()
+			text, tree = step.next, reparsed
 		}
 		tree.Release()
-		text, tree = step.next, reparsed
 	}
-	tree.Release()
 }

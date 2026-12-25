@@ -23,7 +23,6 @@ type cell struct {
 	gen            uint64
 	root           atomic.Uint64
 	released       atomic.Bool
-	stateLost      bool        // immutable, see ScannerStateLost
 	editing        bool        // an Edit is running on this cell (guarded by store.mu); a release then leaves the queueing of its entry to the Edit's commit
 	deferred       bool        // drop met a running Edit and did not queue the release of the root; Edit queues it at its commit (guarded by store.mu)
 	includedRanges *rangeArray // immutable, guarded by store.mu
@@ -33,20 +32,18 @@ type cell struct {
 }
 
 // Local reports whether a local reparse made the tree or one before it that it can have nodes
-// from. Its hidden nodes need not be those of C's reparse then. Its visible nodes differ from them
-// only where C's reparse gives another tree than C's fresh parse.
+// from. C's reparse can give other nodes then: hidden ones, and in rare cases visible ones too.
 func (t *Tree) Local() bool { return t.c.local }
 
 // wholeLine reports whether an edit has to change every node on its line that depends on its
 // column (planEdit). A broken tree without a local reparse has C's shape. Its next reparse
 // must do what C does, so its edit must too.
-func (cl *cell) wholeLine(s *Store, root Handle) bool {
-	return cl.notes != nil && (cl.local || s.errorCost(root) == 0)
-}
+func (cl *cell) wholeLine() bool { return cl.local || cl.notes != nil }
 
-// noteEdit keeps the notes of a tree right after an edit.
-func (cl *cell) noteEdit(e *editRange) {
-	if cl.notes == nil {
+// noteEdit keeps the notes of a tree right after an edit. The tree ends at byte end now. An edit
+// after that, of text after the last included range, moves none of its places.
+func (cl *cell) noteEdit(e *editRange, end uint32) {
+	if cl.notes == nil || e.start.bytes > end {
 		return
 	}
 	if cl.noted != noEdit {
@@ -61,7 +58,22 @@ func (cl *cell) noteEdit(e *editRange) {
 type Tree struct {
 	c        *cell
 	rd       Store
-	lastEdit int // records the last Edit created (0: it was made in place)
+	lastEdit int   // records the last Edit created (0: it was made in place)
+	valid    *Tree // if the tree has an error: the last tree without one before it, after the same edits, or nil
+}
+
+// lastValid returns the tree that a local reparse can start from, or nil. The text of a tree
+// with an error can become valid again with the next edit. A local reparse from the last tree
+// without an error then gives the tree of a parse without an old tree, and reads only the text
+// that has changed since.
+func (t *Tree) lastValid() *Tree {
+	if t.c.notes == nil {
+		t = t.valid
+	}
+	if t == nil || t.c.released.Load() {
+		return nil
+	}
+	return t
 }
 
 // newCell counts a new cell of the store (the caller holds the lease or a live cell of the store).
@@ -273,6 +285,9 @@ func (t *Tree) Release() {
 		c.mu.Unlock()
 	}()
 	t.c.release()
+	if t.valid != nil {
+		t.valid.Release()
+	}
 }
 
 // Copy returns a tree with the same root (C ts_tree_copy). It queues one
@@ -289,27 +304,30 @@ func (t *Tree) Copy() *Tree {
 		return NewStoppedTree()
 	}
 	c.mu.Lock() // the test of released, the read of the root and the queued retain are one section
-	defer c.mu.Unlock()
+	n := t.copyLocked()
+	c.mu.Unlock()
+	if n != nil && t.valid != nil {
+		n.valid = t.valid.Copy()
+	}
+	return n
+}
+
+// copyLocked is Copy for the tree alone. The caller holds the short mutex of the store.
+func (t *Tree) copyLocked() *Tree {
+	c := t.c.store
 	if t.c.released.Load() {
 		return nil
 	}
 	root := Handle(t.c.root.Load())
 	n := &Tree{c: c.newCell(root), rd: t.rd}
 	n.rd.owner = n.c
-	n.c.gen, n.c.stateLost = t.c.gen, t.c.stateLost
+	n.c.gen = t.c.gen
 	n.c.includedRanges = t.c.includedRanges
 	n.c.notes, n.c.noted, n.c.local = t.c.notes, t.c.noted, t.c.local
 	c.pending = append(c.pending, op{kind: opRetain, h: root, gen: t.c.gen})
 	runtime.KeepAlive(t) // t's finalizer must not run before the retain is queued
 	return n
 }
-
-// ScannerStateLost reports whether a scanner did not save all of its state
-// (ExtScan.CheckpointIncomplete) in the parse that made this tree, or in the parse of an
-// older tree that this one was made from. C goes on with the saved part, and so does the
-// core. What such a scanner returns can depend on more than the saved part, so a reparse
-// need not give the tree of a fresh parse.
-func (t *Tree) ScannerStateLost() bool { return t.c.stateLost }
 
 // IncludedRanges returns an owned copy of the explicit ranges of this tree.
 func (t *Tree) IncludedRanges() []Range {
@@ -348,10 +366,15 @@ func (t *Tree) Edit(e Edit) {
 	if !t.EditInPlace(e) {
 		t.editByCopy(e)
 	}
+	if t.valid != nil {
+		t.valid.Edit(e)
+		t.lastEdit += t.valid.lastEdit
+	}
 }
 
-// EditInPlace makes the edit in the records of the tree and reports true. C
-// does the same with the nodes that no other tree shares. It first applies what
+// EditInPlace makes the edit in the records of the tree, but not in the last valid tree
+// before it (Edit does that), and reports true. C does the same with the nodes that no other
+// tree shares. It first applies what
 // is queued in the store, so that the counts of owners are exact. The edit adds
 // no page to the store. EditInPlace refuses, and has then changed nothing in the
 // tree, when
@@ -391,7 +414,7 @@ func (t *Tree) EditInPlace(e Edit) bool {
 	}
 	edit := e.lengths()
 	var buf [editStepsOnStack]editStep
-	steps, grown, ok := t.rd.planEdit(buf[:0], root, edit, true, cl.wholeLine(&t.rd, root))
+	steps, grown, ok := t.rd.planEdit(buf[:0], root, edit, true, cl.wholeLine())
 	if !ok {
 		return false
 	}
@@ -403,7 +426,7 @@ func (t *Tree) EditInPlace(e Edit) bool {
 	}
 	t.rd.writePlan(steps)
 	t.lastEdit = 0
-	cl.noteEdit(&edit)
+	cl.noteEdit(&edit, t.rd.totalSize(root).bytes)
 	if cl.includedRanges != nil {
 		cl.includedRanges = editIncludedRanges(cl.includedRanges, edit)
 	}
@@ -495,7 +518,7 @@ func (t *Tree) edit(e Edit, counted, releasedMeanwhile *bool) {
 	s := &t.rd
 	c.mu.Lock() // the edit allocator's current pages may have been added after this tree's headers were taken
 	s.syncLocked()
-	line := cl.wholeLine(s, old)
+	line := cl.wholeLine()
 	c.mu.Unlock()
 	c.fire("edit")
 	span := e.lengths()
@@ -542,7 +565,7 @@ func (t *Tree) commitEdit(old, root Handle, ops []op, edit editRange, included *
 	s.syncLocked()
 	if !meanwhile {
 		cl.includedRanges = included
-		cl.noteEdit(&edit)
+		cl.noteEdit(&edit, s.totalSize(root).bytes)
 	}
 	if root != old && !meanwhile {
 		cl.root.Store(uint64(root))

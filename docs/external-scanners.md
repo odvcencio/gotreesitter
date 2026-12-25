@@ -124,8 +124,8 @@ Here is the lifecycle, as the runtime actually drives it
   most recent serialization, or true once a failed scan has left state
   behind that no snapshot will hold and that later scans depend on. A new
   payload must report false. The core goes on with what was saved, as C
-  does, so the tree is the one that C gives. The tree also remembers that
-  state was lost: if neither the old tree nor the new one has an error,
+  does, so the tree is the one that C gives. No local reparse starts from
+  such a tree, and if the tree after the next edit has no error,
   `ParseIncremental` parses the text afresh. For example, the Python scanner can save 511
   non-root indentation levels with no open string delimiters. A 512th level
   is lost even though the byte count is still 1024. The templ scanner notes

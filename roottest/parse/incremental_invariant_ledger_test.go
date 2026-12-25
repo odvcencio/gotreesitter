@@ -73,11 +73,6 @@ func checkInvariantLedger(t *testing.T, section map[string]invariantLedgerEntry,
 
 func invariantLedgerStep(t *testing.T, parser *gts.Parser, lang *gts.Language, old *gts.Tree, before, after []byte, witness *d8replay.Request) (*gts.Tree, bool) {
 	t.Helper()
-	oldErr := false
-	if old != nil && old.RootNode() != nil {
-		oe, om := incrGateTreeStats(old.RootNode())
-		oldErr = old.RootNode().HasError() || oe > 0 || om > 0
-	}
 	edit := issue454InputEdit(before, after)
 	witness.Steps = append(witness.Steps, benchfixtures.EditStep{Source: after, Edit: edit})
 	old.Edit(edit)
@@ -111,16 +106,7 @@ func invariantLedgerStep(t *testing.T, parser *gts.Parser, lang *gts.Language, o
 	}
 	difference := issue454FirstDivergence(lang, fresh.RootNode(), root)
 	if difference != nil {
-		fe, fm := incrGateTreeStats(fresh.RootNode())
-		freshErr := fresh.RootNode() != nil && (fresh.RootNode().HasError() || fe > 0 || fm > 0)
-		ie, im := incrGateTreeStats(root)
-		incrHasError := root.HasError()
-		incrErrRootNoFlag := (root.IsError() || root.Type(lang) == "ERROR") && !incrHasError
-		if incrGateAllowD8ErrorSplit(
-			incrGateErrReuseActive(lang, next),
-			oldErr, freshErr, ie > 0 || im > 0, incrHasError,
-			fullSpan, incrErrRootNoFlag,
-		) {
+		if incrGateAllowD8ErrorSplit(incrGateErrReuseActive(lang, next), root.HasError(), fullSpan) {
 			if err := witness.AddSplit(lang, fresh, next); err != nil {
 				t.Fatal(err)
 			}

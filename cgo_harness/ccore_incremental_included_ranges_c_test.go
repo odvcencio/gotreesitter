@@ -28,6 +28,7 @@ func TestCcoreIncrementalIncludedRangesJSONMatchesPinnedC(t *testing.T) {
 		edit                    *sitter.InputEdit
 		mustReject              string
 		mustReuse               bool
+		local                   bool // the ranges are the old tree's, so a local reparse is possible
 	}{
 		{
 			name: "altered number lookahead", original: "1x 2",
@@ -55,7 +56,7 @@ func TestCcoreIncrementalIncludedRangesJSONMatchesPinnedC(t *testing.T) {
 				StartPosition: sitter.Point{Column: 2}, OldEndPosition: sitter.Point{Column: 2},
 				NewEndPosition: sitter.Point{Row: 1},
 			},
-			mustReuse: true,
+			mustReuse: true, local: true,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -134,8 +135,8 @@ func TestCcoreIncrementalIncludedRangesJSONMatchesPinnedC(t *testing.T) {
 			defer next.Release()
 			assertIncludedTreeMatchesC(t, core, next, newC)
 			goReuse, _, _ := core.ReuseStats()
-			if local, _ := core.LocalReparse(); local {
-				t.Fatal("a parse with included ranges was local")
+			if local, why := core.LocalReparse(); local != test.local {
+				t.Fatalf("local reparse %t (%s), want %t", local, why, test.local)
 			}
 			if test.mustReuse && goReuse == 0 {
 				t.Fatalf("expected nonzero reuse, trace=%q", goTrace)

@@ -39,13 +39,12 @@ func TestParityIncrementalD8ProbeChild(t *testing.T) {
 		fired = true
 		switch mode {
 		case "diverge":
-			// Force OldHasError so the error branch applies, and make
-			// CIncremental differ from CFresh. GoIncremental keeps its
-			// authentic digest (== CFresh on this clean case), so the
-			// error-branch comparison GoIncremental vs CIncremental
-			// must diverge. If OldHasError were ignored, the clean
-			// branch would pass and this child would not fail.
-			in.OldHasError = true
+			// Force an error in both incremental records so the error
+			// branch applies, and make CIncremental differ from CFresh.
+			// GoIncremental keeps its authentic digest (== CFresh on
+			// this clean case), so the error-branch comparison
+			// GoIncremental vs CIncremental must diverge.
+			in.GoIncremental.HasError, in.CIncremental.HasError = true, true
 			in.CIncremental.Digest = in.CFresh.Digest + "/probe-incr"
 		case "wiring":
 			// Record whether CIncremental matches the record built
@@ -62,7 +61,7 @@ func TestParityIncrementalD8ProbeChild(t *testing.T) {
 			if parityD8RecordC(cIncrTree) != in.CIncremental {
 				cIncrementalMismatch = true
 			}
-			in.OldHasError = true
+			in.CIncremental.HasError = true
 			in.GoIncremental = in.CIncremental
 			in.GoFresh = in.CFresh
 		default:
@@ -220,12 +219,12 @@ func runParityGateBinary(t *testing.T, pattern string) (string, error) {
 // incremental and fresh C records are identical, so replacing
 // parityD8RecordC(cIncrTree) with parityD8RecordC(cFreshTree) changes no
 // runtime outcome. The probe must fail after each of these mutations, and
-// the runtime legs above cover the OldHasError and Cleanup mutations
+// the runtime legs above cover the error-branch and Cleanup mutations
 // behaviourally as well:
 //   - CIncremental built from cFreshTree instead of cIncrTree;
 //   - either completion Cleanup (Fresh or Incremental) deleted;
 //   - the hook call in executeSite removed;
-//   - "in.OldHasError ||" removed from parityD8UsesErrorBranch;
+//   - parityD8UsesErrorBranch no longer decided by GoIncremental.HasError;
 //   - executeSite's detail pass no longer routed through
 //     parityD8DetailDifferences, or any of that helper's compare calls
 //     reverted to the default-gate compareNodes / compareGoNodes form or
@@ -245,7 +244,7 @@ func TestParityIncrementalD8WiringSource(t *testing.T) {
 		{name: "incremental D8 hook consulted in executeSite", want: "parityIncrementalD8Hook(tc.name, candidate.label, &inputs, cIncrTree, cFreshTree)", count: 1},
 		{name: "fresh completion Cleanup wired", want: "parityCompletionFailure(\"TestParityFreshParse\"", count: 1},
 		{name: "incremental completion Cleanup wired", want: "parityCompletionFailure(\"TestParityIncrementalParse\"", count: 1},
-		{name: "OldHasError selects the error branch", want: "in.OldHasError ||", count: 1},
+		{name: "an error in the Go incremental tree selects the error branch", want: "return in.GoIncremental.HasError", count: 1},
 		{name: "executeSite detail pass routed through parityD8DetailDifferences", want: "parityD8DetailDifferences(inputs, goIncrTree, goIncrLang, goFreshTree, goFreshLang, cIncrTree, cFreshTree)", count: 1},
 		{name: "error-branch incremental detail compares HasError", want: "compareNodesWithHasError(goIncrTree.RootNode(), goIncrLang, cIncrTree.RootNode(), \"root/incremental\", true, &details)", count: 1},
 		{name: "error-branch fresh detail compares HasError", want: "compareNodesWithHasError(goFreshTree.RootNode(), goFreshLang, cFreshTree.RootNode(), \"root/fresh\", true, &details)", count: 1},

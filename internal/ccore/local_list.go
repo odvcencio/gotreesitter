@@ -17,13 +17,40 @@ func (p *Parser) isFold(h Handle) bool {
 }
 
 // isBalanced reports whether h can be a list that is no chain: its last part can be a list
-// too. A list of two parts looks like a part with two children if they are no lists.
+// too. A part with two children looks the same as a list of two parts, but its first child
+// is no part by itself: it can be the comma before an item.
 func (p *Parser) isBalanced(h Handle) bool {
 	if !p.isFold(h) {
 		return false
 	}
 	_, _, r := p.foldParts(h, h)
-	return p.symbol(r) == p.symbol(h) && p.childCount(r) >= 2
+	return p.symbol(r) == p.symbol(h) && p.childCount(r) >= 2 && p.canBePart(p.symbol(h), p.symbol(p.children(r)[0]))
+}
+
+// partOf tells whether a symbol can be a part of a list by itself.
+type partOf struct {
+	list, part Symbol
+	ok         bool
+}
+
+// canBePart reports whether a node with the symbol part can be a part of a list by itself: in
+// some state, the parser goes on after it as after a list (see isPair). Tree-sitter's tables
+// do that only for a symbol that no longer part of the list begins with. The parser keeps the
+// answers.
+func (p *Parser) canBePart(list, part Symbol) bool {
+	l := &p.local
+	for _, known := range l.parts {
+		if known.list == list && known.part == part {
+			return known.ok
+		}
+	}
+	ok := false
+	for state := uint32(1); state < p.t.StateCount && !ok; state++ {
+		after := p.nextState(uint16(state), list)
+		ok = after != 0 && after == p.nextState(uint16(state), part)
+	}
+	l.parts = push(&p.led, l.parts, partOf{list, part, ok})
+	return ok
 }
 
 // foldParts takes the fold h of a list apart.
