@@ -116,6 +116,9 @@ func TestCompileErrorsAndOffsets(t *testing.T) {
 	if err != nil || q == nil {
 		t.Fatalf("AllowImpossiblePatterns failed: %v", err)
 	}
+	if _, err := CompileWithOptions(lang, "(value (pair))", CompileOptions{AllowImpossiblePatterns: true, CheckSupertypeSubtypes: true}); err == nil || err.Kind != ErrorStructure {
+		t.Fatalf("CheckSupertypeSubtypes = %v, want ErrorStructure", err)
+	}
 }
 
 func TestQuantifierAlgebraAndCaptureQuantifiers(t *testing.T) {

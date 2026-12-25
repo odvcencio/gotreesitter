@@ -39,6 +39,7 @@ func compileQuery(source string, lang *Language, opts queryCompileOptions) (*Que
 	}
 	core, compileErr := query.CompileWithOptions(view, source, query.CompileOptions{
 		AllowImpossiblePatterns:   !opts.strictPatternValidation,
+		CheckSupertypeSubtypes:    true,
 		RefuseMisplacedPredicates: true,
 		KeepNestedBranches:        true,
 	})

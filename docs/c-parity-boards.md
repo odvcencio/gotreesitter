@@ -15,18 +15,14 @@ Test: `cgo_harness/parity_query_semantics_test.go`
 both `gotreesitter` and the C reference oracle and compares captures. A query
 rejected by the C compiler should be rejected by Go too.
 
-Count: 107 cases, 104 agree, 3 tracked divergences (where the C query
-compiler rejects a supertype pattern on ABI 15 grammars because `identifier` is
-not a listed subtype of `expression` while Go compiles it, tracked in
-[issue #1545](https://github.com/odvcencio/gotreesitter/issues/1545); on ABI 14
-grammars such as `luau`, `(expression (identifier) @i)` compiles and agrees on
-both sides). `WithStrictPatternValidation` makes Go refuse such a pattern too.
-
-| Case | Owner board | Cause |
-| --- | --- | --- |
-| javascript `(expression (identifier) @i)` | query compiler (issue #1545) | `identifier` is not a listed subtype of `expression` in the ABI 15 subtype map; C reports `Impossible pattern`, Go compiles it. |
-| python `(expression (identifier) @i)` | query compiler (issue #1545) | `identifier` is not a listed subtype of `expression` in the ABI 15 subtype map; C reports `Impossible pattern`, Go compiles it. |
-| javascript `(expression . (identifier) @i)` | query compiler (issue #1545) | `identifier` is not a listed subtype of `expression` in the ABI 15 subtype map; C reports `Impossible pattern`, Go compiles it. |
+Count: 109 cases, 109 agree, 0 divergences. Default `NewQuery` enforces the
+table-free ABI-15 supertype-child check (`C/query.c:1703-1738`), rejecting
+supertype patterns whose child is not a listed subtype (such as
+`(expression (identifier) @i)` on `javascript` and `python`, and
+`(expression . (identifier) @i)` on `javascript`), while on ABI 14 grammars
+such as `luau`, `(expression (identifier) @i)` compiles and agrees on both
+sides. `WithStrictPatternValidation` remains the opt-in for full parse-table
+impossible-pattern checks.
 
 Semantics shared with the C reference query cursor:
 
@@ -44,9 +40,12 @@ Semantics shared with the C reference query cursor:
 `NewQuery` compiles with a port of C's `ts_query_new` and differs from it on
 purpose in these cases:
 
-- A pattern that no tree can match compiles. C refuses it (`Impossible pattern`),
-  and so does `NewQueryWithOptions` with `WithStrictPatternValidation()`. The check
-  reads the parse tables and takes up to 0.5 seconds for one query.
+- A pattern that no tree can match compiles, except for a child of an ABI-15
+  supertype that is not one of its listed subtypes (`C/query.c:1703-1738`), which
+  default `NewQuery` rejects without reading parse tables. C refuses all other
+  impossible patterns too (`Impossible pattern`), and so does
+  `NewQueryWithOptions` with `WithStrictPatternValidation()`. The parse-table
+  check takes up to 0.5 seconds for one query.
 - A predicate behind the parentheses of its pattern is an error, as in
   `(identifier) @id (#eq? @id "x")`. C takes it for a pattern of its own, so it has
   no effect on the pattern before it.
@@ -95,18 +94,13 @@ Compares `Language.SupertypeSymbols` and `SupertypeChildren` against the C
 language supertype tables. `GTS_PARITY_SUPERTYPE_MAP_STRICT=1` fails on any
 divergence.
 
-Count: 69 grammars with supertypes, 36 agree, 33 diverge, 0 without a C
+Count: 69 grammars with supertypes, 66 agree, 3 diverge, 0 without a C
 reference.
 
-Two root causes are visible in the report:
-
-- Older blob-decoded maps carry shifted symbol numbers from extraction, causing
-  a supertype to pick up a stray symbol and omit its last real subtype.
-- Some `grammargen` maps record production right-hand sides directly without
-  expanding hidden nonterminals to visible members.
-
-Because shipped blobs are pinned by `GrammarBlobSHA256()`, supertype-map
-rebuilds ship as scoped grammar blob updates.
+All 66 ABI-15 supertype maps agree with pinned C 0.27.1 (0 subtype mismatches).
+The 3 divergences (`gn`, `perl`, `squirrel`) are grammars where Go carries an
+ABI-15 supertype map while the pinned C oracle grammar is ABI 14 with no
+supertype table.
 
 ## Recovery
 
