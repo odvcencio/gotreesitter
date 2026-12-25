@@ -9,7 +9,7 @@
       "route": "default",
       "full": {
         "tokens": 282,
-        "new_nodes": 1,
+        "new_nodes": 338,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 35460,
         "reused_bytes": 0,
@@ -47,7 +47,7 @@
       "route": "default",
       "full": {
         "tokens": 704,
-        "new_nodes": 1,
+        "new_nodes": 2470,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -64,7 +64,7 @@
           "route": "default",
           "counters": {
             "tokens": 7,
-            "new_nodes": 1,
+            "new_nodes": 59,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1988,
@@ -85,7 +85,7 @@
       "route": "default",
       "full": {
         "tokens": 566,
-        "new_nodes": 1,
+        "new_nodes": 563,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 362190,
         "reused_bytes": 0,
@@ -102,7 +102,7 @@
           "route": "default",
           "counters": {
             "tokens": 210,
-            "new_nodes": 1,
+            "new_nodes": 262,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 976190,
             "reused_bytes": 1849,
@@ -123,7 +123,7 @@
       "route": "default",
       "full": {
         "tokens": 95,
-        "new_nodes": 1,
+        "new_nodes": 132,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 210526,
         "reused_bytes": 0,
@@ -140,7 +140,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 7,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1642,
@@ -161,7 +161,7 @@
       "route": "default",
       "full": {
         "tokens": 175,
-        "new_nodes": 1,
+        "new_nodes": 230,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -178,7 +178,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 3,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2507,
@@ -199,7 +199,7 @@
       "route": "default",
       "full": {
         "tokens": 792,
-        "new_nodes": 1,
+        "new_nodes": 2132,
         "max_live_versions": 5,
         "multi_version_token_share_ppm": 366161,
         "reused_bytes": 0,
@@ -216,7 +216,7 @@
           "route": "default",
           "counters": {
             "tokens": 379,
-            "new_nodes": 1,
+            "new_nodes": 1609,
             "max_live_versions": 5,
             "multi_version_token_share_ppm": 791556,
             "reused_bytes": 1358,
@@ -237,7 +237,7 @@
       "route": "default",
       "full": {
         "tokens": 23,
-        "new_nodes": 1,
+        "new_nodes": 24,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -254,7 +254,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 3,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 166,
@@ -275,7 +275,7 @@
       "route": "default",
       "full": {
         "tokens": 135,
-        "new_nodes": 1,
+        "new_nodes": 107,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -292,7 +292,7 @@
           "route": "default",
           "counters": {
             "tokens": 43,
-            "new_nodes": 1,
+            "new_nodes": 106,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 121,
@@ -313,7 +313,7 @@
       "route": "default",
       "full": {
         "tokens": 235,
-        "new_nodes": 1,
+        "new_nodes": 262,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -330,7 +330,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 20,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 574,
@@ -351,7 +351,7 @@
       "route": "default",
       "full": {
         "tokens": 100,
-        "new_nodes": 1,
+        "new_nodes": 183,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 30000,
         "reused_bytes": 0,
@@ -368,7 +368,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 13,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1884,
@@ -389,7 +389,7 @@
       "route": "default",
       "full": {
         "tokens": 281,
-        "new_nodes": 1,
+        "new_nodes": 371,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -406,7 +406,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 24,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1851,
@@ -427,7 +427,7 @@
       "route": "default",
       "full": {
         "tokens": 397,
-        "new_nodes": 1,
+        "new_nodes": 424,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -444,7 +444,7 @@
           "route": "default",
           "counters": {
             "tokens": 28,
-            "new_nodes": 1,
+            "new_nodes": 122,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 35714,
             "reused_bytes": 3770,
@@ -465,7 +465,7 @@
       "route": "default",
       "full": {
         "tokens": 275,
-        "new_nodes": 1,
+        "new_nodes": 264,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -482,7 +482,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 12,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1371,
@@ -503,7 +503,7 @@
       "route": "default",
       "full": {
         "tokens": 113,
-        "new_nodes": 1,
+        "new_nodes": 147,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 256637,
         "reused_bytes": 0,
@@ -520,7 +520,7 @@
           "route": "default",
           "counters": {
             "tokens": 38,
-            "new_nodes": 1,
+            "new_nodes": 92,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 868421,
             "reused_bytes": 1654,
@@ -541,7 +541,7 @@
       "route": "default",
       "full": {
         "tokens": 240,
-        "new_nodes": 1,
+        "new_nodes": 220,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -558,7 +558,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 13,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1962,
@@ -579,7 +579,7 @@
       "route": "default",
       "full": {
         "tokens": 1123,
-        "new_nodes": 1,
+        "new_nodes": 1160,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -596,7 +596,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 12,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2041,
@@ -617,7 +617,7 @@
       "route": "default",
       "full": {
         "tokens": 290,
-        "new_nodes": 1,
+        "new_nodes": 531,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 103448,
         "reused_bytes": 0,
@@ -634,7 +634,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 2,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1997,
@@ -655,7 +655,7 @@
       "route": "default",
       "full": {
         "tokens": 458,
-        "new_nodes": 1,
+        "new_nodes": 593,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 106986,
         "reused_bytes": 0,
@@ -672,7 +672,7 @@
           "route": "default",
           "counters": {
             "tokens": 20,
-            "new_nodes": 1,
+            "new_nodes": 35,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 750000,
             "reused_bytes": 2009,
@@ -693,7 +693,7 @@
       "route": "default",
       "full": {
         "tokens": 374,
-        "new_nodes": 1,
+        "new_nodes": 927,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 446524,
         "reused_bytes": 0,
@@ -710,7 +710,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 16,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2031,
@@ -731,7 +731,7 @@
       "route": "default",
       "full": {
         "tokens": 700,
-        "new_nodes": 1,
+        "new_nodes": 622,
         "max_live_versions": 5,
         "multi_version_token_share_ppm": 192857,
         "reused_bytes": 0,
@@ -748,7 +748,7 @@
           "route": "default",
           "counters": {
             "tokens": 155,
-            "new_nodes": 1,
+            "new_nodes": 334,
             "max_live_versions": 5,
             "multi_version_token_share_ppm": 870967,
             "reused_bytes": 1354,
@@ -769,7 +769,7 @@
       "route": "default",
       "full": {
         "tokens": 337,
-        "new_nodes": 1,
+        "new_nodes": 357,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 563798,
         "reused_bytes": 0,
@@ -786,7 +786,7 @@
           "route": "default",
           "counters": {
             "tokens": 203,
-            "new_nodes": 1,
+            "new_nodes": 306,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 945812,
             "reused_bytes": 882,
@@ -807,7 +807,7 @@
       "route": "default",
       "full": {
         "tokens": 117,
-        "new_nodes": 1,
+        "new_nodes": 83,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -824,7 +824,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 6,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1945,
@@ -845,7 +845,7 @@
       "route": "default",
       "full": {
         "tokens": 1477,
-        "new_nodes": 1,
+        "new_nodes": 1641,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -862,7 +862,7 @@
           "route": "default",
           "counters": {
             "tokens": 9,
-            "new_nodes": 1,
+            "new_nodes": 175,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2640,
@@ -883,7 +883,7 @@
       "route": "default",
       "full": {
         "tokens": 386,
-        "new_nodes": 1,
+        "new_nodes": 344,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -900,7 +900,7 @@
           "route": "default",
           "counters": {
             "tokens": 4,
-            "new_nodes": 1,
+            "new_nodes": 22,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2065,
@@ -921,7 +921,7 @@
       "route": "default",
       "full": {
         "tokens": 118,
-        "new_nodes": 1,
+        "new_nodes": 209,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -938,7 +938,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 28,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1010,
@@ -959,7 +959,7 @@
       "route": "default",
       "full": {
         "tokens": 1488,
-        "new_nodes": 1,
+        "new_nodes": 1684,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -976,7 +976,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 23,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2047,
@@ -997,7 +997,7 @@
       "route": "default",
       "full": {
         "tokens": 65,
-        "new_nodes": 1,
+        "new_nodes": 136,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 15384,
         "reused_bytes": 0,
@@ -1014,7 +1014,7 @@
           "route": "default",
           "counters": {
             "tokens": 7,
-            "new_nodes": 1,
+            "new_nodes": 25,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 142857,
             "reused_bytes": 1974,
@@ -1035,7 +1035,7 @@
       "route": "default",
       "full": {
         "tokens": 977,
-        "new_nodes": 1,
+        "new_nodes": 872,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -1052,7 +1052,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 33,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2026,
@@ -1073,7 +1073,7 @@
       "route": "default",
       "full": {
         "tokens": 426,
-        "new_nodes": 1,
+        "new_nodes": 902,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -1090,7 +1090,7 @@
           "route": "default",
           "counters": {
             "tokens": 3,
-            "new_nodes": 1,
+            "new_nodes": 40,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2017,
@@ -1111,7 +1111,7 @@
       "route": "default",
       "full": {
         "tokens": 2813,
-        "new_nodes": 1,
+        "new_nodes": 3146,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 315321,
         "reused_bytes": 0,
@@ -1128,7 +1128,7 @@
           "route": "default",
           "counters": {
             "tokens": 730,
-            "new_nodes": 1,
+            "new_nodes": 2211,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 972602,
             "reused_bytes": 2056,
@@ -1149,7 +1149,7 @@
       "route": "default",
       "full": {
         "tokens": 10,
-        "new_nodes": 1,
+        "new_nodes": 10,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -1166,7 +1166,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 9,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 19,
@@ -1187,7 +1187,7 @@
       "route": "default",
       "full": {
         "tokens": 145,
-        "new_nodes": 1,
+        "new_nodes": 112,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 448275,
         "reused_bytes": 0,
@@ -1204,7 +1204,7 @@
           "route": "default",
           "counters": {
             "tokens": 73,
-            "new_nodes": 1,
+            "new_nodes": 98,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 931506,
             "reused_bytes": 1512,
@@ -1225,7 +1225,7 @@
       "route": "default",
       "full": {
         "tokens": 568,
-        "new_nodes": 1,
+        "new_nodes": 902,
         "max_live_versions": 6,
         "multi_version_token_share_ppm": 364436,
         "reused_bytes": 0,
@@ -1242,7 +1242,7 @@
           "route": "default",
           "counters": {
             "tokens": 135,
-            "new_nodes": 1,
+            "new_nodes": 386,
             "max_live_versions": 6,
             "multi_version_token_share_ppm": 940740,
             "reused_bytes": 1872,
@@ -1263,7 +1263,7 @@
       "route": "default",
       "full": {
         "tokens": 515,
-        "new_nodes": 1,
+        "new_nodes": 817,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 161165,
         "reused_bytes": 0,
@@ -1280,7 +1280,7 @@
           "route": "default",
           "counters": {
             "tokens": 115,
-            "new_nodes": 1,
+            "new_nodes": 336,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 460869,
             "reused_bytes": 1844,
@@ -1301,7 +1301,7 @@
       "route": "default",
       "full": {
         "tokens": 597,
-        "new_nodes": 1,
+        "new_nodes": 575,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -1318,7 +1318,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 15,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2511,
@@ -1339,7 +1339,7 @@
       "route": "default",
       "full": {
         "tokens": 9,
-        "new_nodes": 1,
+        "new_nodes": 16,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -1356,7 +1356,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 6,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 16,
@@ -1377,7 +1377,7 @@
       "route": "default",
       "full": {
         "tokens": 49,
-        "new_nodes": 1,
+        "new_nodes": 51,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 204081,
         "reused_bytes": 0,
@@ -1394,7 +1394,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 3,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 476,
@@ -1415,7 +1415,7 @@
       "route": "default",
       "full": {
         "tokens": 159,
-        "new_nodes": 1,
+        "new_nodes": 311,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -1432,7 +1432,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 34,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2082,
@@ -1453,7 +1453,7 @@
       "route": "default",
       "full": {
         "tokens": 559,
-        "new_nodes": 1,
+        "new_nodes": 1555,
         "max_live_versions": 7,
         "multi_version_token_share_ppm": 73345,
         "reused_bytes": 0,
@@ -1470,7 +1470,7 @@
           "route": "default",
           "counters": {
             "tokens": 30,
-            "new_nodes": 1,
+            "new_nodes": 742,
             "max_live_versions": 7,
             "multi_version_token_share_ppm": 866666,
             "reused_bytes": 2217,
@@ -1491,7 +1491,7 @@
       "route": "default",
       "full": {
         "tokens": 164,
-        "new_nodes": 1,
+        "new_nodes": 166,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 219512,
         "reused_bytes": 0,
@@ -1508,7 +1508,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 7,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 889,
@@ -1529,7 +1529,7 @@
       "route": "default",
       "full": {
         "tokens": 620,
-        "new_nodes": 1,
+        "new_nodes": 1374,
         "max_live_versions": 5,
         "multi_version_token_share_ppm": 693548,
         "reused_bytes": 0,
@@ -1546,7 +1546,7 @@
           "route": "default",
           "counters": {
             "tokens": 22,
-            "new_nodes": 1,
+            "new_nodes": 48,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 590909,
             "reused_bytes": 1991,
@@ -1567,7 +1567,7 @@
       "route": "default",
       "full": {
         "tokens": 98,
-        "new_nodes": 1,
+        "new_nodes": 88,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -1584,7 +1584,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 12,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 147,
@@ -1605,7 +1605,7 @@
       "route": "default",
       "full": {
         "tokens": 391,
-        "new_nodes": 1,
+        "new_nodes": 264,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -1622,7 +1622,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 7,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2041,
@@ -1643,7 +1643,7 @@
       "route": "default",
       "full": {
         "tokens": 189,
-        "new_nodes": 1,
+        "new_nodes": 376,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -1660,7 +1660,7 @@
           "route": "default",
           "counters": {
             "tokens": 6,
-            "new_nodes": 1,
+            "new_nodes": 43,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2124,
@@ -1681,7 +1681,7 @@
       "route": "default",
       "full": {
         "tokens": 207,
-        "new_nodes": 1,
+        "new_nodes": 269,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -1698,7 +1698,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 15,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1875,
@@ -1719,7 +1719,7 @@
       "route": "default",
       "full": {
         "tokens": 212,
-        "new_nodes": 1,
+        "new_nodes": 428,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 122641,
         "reused_bytes": 0,
@@ -1736,7 +1736,7 @@
           "route": "default",
           "counters": {
             "tokens": 61,
-            "new_nodes": 1,
+            "new_nodes": 260,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 459016,
             "reused_bytes": 1206,
@@ -1757,7 +1757,7 @@
       "route": "default",
       "full": {
         "tokens": 2799,
-        "new_nodes": 1,
+        "new_nodes": 7886,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 28938,
         "reused_bytes": 0,
@@ -1774,7 +1774,7 @@
           "route": "default",
           "counters": {
             "tokens": 16,
-            "new_nodes": 1,
+            "new_nodes": 69,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 3044,
@@ -1795,7 +1795,7 @@
       "route": "default",
       "full": {
         "tokens": 163,
-        "new_nodes": 1,
+        "new_nodes": 254,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 42944,
         "reused_bytes": 0,
@@ -1812,7 +1812,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 12,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2130,
@@ -1833,7 +1833,7 @@
       "route": "default",
       "full": {
         "tokens": 465,
-        "new_nodes": 1,
+        "new_nodes": 705,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -1850,7 +1850,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 21,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2008,
@@ -1871,7 +1871,7 @@
       "route": "default",
       "full": {
         "tokens": 108,
-        "new_nodes": 1,
+        "new_nodes": 170,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 203703,
         "reused_bytes": 0,
@@ -1888,7 +1888,7 @@
           "route": "default",
           "counters": {
             "tokens": 43,
-            "new_nodes": 1,
+            "new_nodes": 168,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 534883,
             "reused_bytes": 1807,
@@ -1909,7 +1909,7 @@
       "route": "default",
       "full": {
         "tokens": 623,
-        "new_nodes": 1,
+        "new_nodes": 521,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 4815,
         "reused_bytes": 0,
@@ -1926,7 +1926,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 81,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 4775,
@@ -1947,7 +1947,7 @@
       "route": "default",
       "full": {
         "tokens": 518,
-        "new_nodes": 1,
+        "new_nodes": 1358,
         "max_live_versions": 6,
         "multi_version_token_share_ppm": 249034,
         "reused_bytes": 0,
@@ -1964,7 +1964,7 @@
           "route": "default",
           "counters": {
             "tokens": 4,
-            "new_nodes": 1,
+            "new_nodes": 39,
             "max_live_versions": 5,
             "multi_version_token_share_ppm": 750000,
             "reused_bytes": 1882,
@@ -1985,7 +1985,7 @@
       "route": "default",
       "full": {
         "tokens": 71,
-        "new_nodes": 1,
+        "new_nodes": 133,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 267605,
         "reused_bytes": 0,
@@ -2002,7 +2002,7 @@
           "route": "default",
           "counters": {
             "tokens": 61,
-            "new_nodes": 1,
+            "new_nodes": 133,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 622950,
             "reused_bytes": 149,
@@ -2023,7 +2023,7 @@
       "route": "default",
       "full": {
         "tokens": 288,
-        "new_nodes": 1,
+        "new_nodes": 273,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2040,7 +2040,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 8,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 958,
@@ -2061,7 +2061,7 @@
       "route": "default",
       "full": {
         "tokens": 3773,
-        "new_nodes": 1,
+        "new_nodes": 6080,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 4240,
         "reused_bytes": 0,
@@ -2078,7 +2078,7 @@
           "route": "default",
           "counters": {
             "tokens": 1106,
-            "new_nodes": 1,
+            "new_nodes": 4771,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 188969,
             "reused_bytes": 30084,
@@ -2099,7 +2099,7 @@
       "route": "default",
       "full": {
         "tokens": 108,
-        "new_nodes": 1,
+        "new_nodes": 118,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2116,7 +2116,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 9,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1736,
@@ -2137,7 +2137,7 @@
       "route": "default",
       "full": {
         "tokens": 123,
-        "new_nodes": 1,
+        "new_nodes": 100,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2175,7 +2175,7 @@
       "route": "default",
       "full": {
         "tokens": 431,
-        "new_nodes": 1,
+        "new_nodes": 797,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 269141,
         "reused_bytes": 0,
@@ -2192,7 +2192,7 @@
           "route": "default",
           "counters": {
             "tokens": 4,
-            "new_nodes": 1,
+            "new_nodes": 25,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2180,
@@ -2213,7 +2213,7 @@
       "route": "default",
       "full": {
         "tokens": 283,
-        "new_nodes": 1,
+        "new_nodes": 661,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2230,7 +2230,7 @@
           "route": "default",
           "counters": {
             "tokens": 4,
-            "new_nodes": 1,
+            "new_nodes": 41,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1359,
@@ -2251,7 +2251,7 @@
       "route": "default",
       "full": {
         "tokens": 366,
-        "new_nodes": 1,
+        "new_nodes": 484,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2268,7 +2268,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 7,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1769,
@@ -2289,7 +2289,7 @@
       "route": "default",
       "full": {
         "tokens": 213,
-        "new_nodes": 1,
+        "new_nodes": 281,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2306,7 +2306,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 16,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1976,
@@ -2327,7 +2327,7 @@
       "route": "default",
       "full": {
         "tokens": 8,
-        "new_nodes": 1,
+        "new_nodes": 10,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2344,7 +2344,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 3,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 21,
@@ -2365,7 +2365,7 @@
       "route": "default",
       "full": {
         "tokens": 377,
-        "new_nodes": 1,
+        "new_nodes": 609,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2382,7 +2382,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 25,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2046,
@@ -2403,7 +2403,7 @@
       "route": "default",
       "full": {
         "tokens": 443,
-        "new_nodes": 1,
+        "new_nodes": 287,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2420,7 +2420,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 31,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2341,
@@ -2441,7 +2441,7 @@
       "route": "default",
       "full": {
         "tokens": 293,
-        "new_nodes": 1,
+        "new_nodes": 412,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2458,7 +2458,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 24,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2073,
@@ -2479,7 +2479,7 @@
       "route": "default",
       "full": {
         "tokens": 784,
-        "new_nodes": 1,
+        "new_nodes": 1518,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2496,7 +2496,7 @@
           "route": "default",
           "counters": {
             "tokens": 3,
-            "new_nodes": 1,
+            "new_nodes": 43,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 4180,
@@ -2517,7 +2517,7 @@
       "route": "default",
       "full": {
         "tokens": 96,
-        "new_nodes": 1,
+        "new_nodes": 71,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2534,7 +2534,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 4,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1992,
@@ -2555,7 +2555,7 @@
       "route": "default",
       "full": {
         "tokens": 544,
-        "new_nodes": 1,
+        "new_nodes": 585,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2593,7 +2593,7 @@
       "route": "default",
       "full": {
         "tokens": 329,
-        "new_nodes": 1,
+        "new_nodes": 765,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2610,7 +2610,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 16,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2044,
@@ -2631,7 +2631,7 @@
       "route": "default",
       "full": {
         "tokens": 379,
-        "new_nodes": 1,
+        "new_nodes": 1236,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2648,7 +2648,7 @@
           "route": "default",
           "counters": {
             "tokens": 3,
-            "new_nodes": 1,
+            "new_nodes": 42,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2062,
@@ -2669,7 +2669,7 @@
       "route": "default",
       "full": {
         "tokens": 162,
-        "new_nodes": 1,
+        "new_nodes": 287,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2686,7 +2686,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 9,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1964,
@@ -2707,7 +2707,7 @@
       "route": "default",
       "full": {
         "tokens": 291,
-        "new_nodes": 1,
+        "new_nodes": 607,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 51546,
         "reused_bytes": 0,
@@ -2724,7 +2724,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 8,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2013,
@@ -2745,7 +2745,7 @@
       "route": "default",
       "full": {
         "tokens": 601,
-        "new_nodes": 1,
+        "new_nodes": 1958,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 184692,
         "reused_bytes": 0,
@@ -2762,7 +2762,7 @@
           "route": "default",
           "counters": {
             "tokens": 181,
-            "new_nodes": 1,
+            "new_nodes": 974,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 640883,
             "reused_bytes": 1628,
@@ -2783,7 +2783,7 @@
       "route": "default",
       "full": {
         "tokens": 327,
-        "new_nodes": 1,
+        "new_nodes": 609,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2800,7 +2800,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 22,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2023,
@@ -2821,7 +2821,7 @@
       "route": "default",
       "full": {
         "tokens": 45,
-        "new_nodes": 1,
+        "new_nodes": 62,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2838,7 +2838,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 8,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 347,
@@ -2859,7 +2859,7 @@
       "route": "default",
       "full": {
         "tokens": 43,
-        "new_nodes": 1,
+        "new_nodes": 67,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2876,7 +2876,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 31,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 314,
@@ -2897,7 +2897,7 @@
       "route": "default",
       "full": {
         "tokens": 1185,
-        "new_nodes": 1,
+        "new_nodes": 1251,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2914,7 +2914,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 30,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1341,
@@ -2935,7 +2935,7 @@
       "route": "default",
       "full": {
         "tokens": 155,
-        "new_nodes": 1,
+        "new_nodes": 313,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2952,7 +2952,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 11,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1979,
@@ -2973,7 +2973,7 @@
       "route": "default",
       "full": {
         "tokens": 13,
-        "new_nodes": 1,
+        "new_nodes": 17,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -2990,7 +2990,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 10,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 12,
@@ -3011,7 +3011,7 @@
       "route": "default",
       "full": {
         "tokens": 417,
-        "new_nodes": 1,
+        "new_nodes": 635,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 28776,
         "reused_bytes": 0,
@@ -3028,7 +3028,7 @@
           "route": "default",
           "counters": {
             "tokens": 13,
-            "new_nodes": 1,
+            "new_nodes": 288,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 692307,
             "reused_bytes": 3537,
@@ -3049,7 +3049,7 @@
       "route": "default",
       "full": {
         "tokens": 476,
-        "new_nodes": 1,
+        "new_nodes": 633,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3066,7 +3066,7 @@
           "route": "default",
           "counters": {
             "tokens": 256,
-            "new_nodes": 1,
+            "new_nodes": 722,
             "max_live_versions": 5,
             "multi_version_token_share_ppm": 894531,
             "reused_bytes": 996,
@@ -3087,7 +3087,7 @@
       "route": "default",
       "full": {
         "tokens": 204,
-        "new_nodes": 1,
+        "new_nodes": 374,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3104,7 +3104,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 7,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2097,
@@ -3125,7 +3125,7 @@
       "route": "default",
       "full": {
         "tokens": 620,
-        "new_nodes": 1,
+        "new_nodes": 820,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 129032,
         "reused_bytes": 0,
@@ -3142,7 +3142,7 @@
           "route": "default",
           "counters": {
             "tokens": 30,
-            "new_nodes": 1,
+            "new_nodes": 84,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 766666,
             "reused_bytes": 2015,
@@ -3163,7 +3163,7 @@
       "route": "default",
       "full": {
         "tokens": 328,
-        "new_nodes": 1,
+        "new_nodes": 304,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3180,7 +3180,7 @@
           "route": "default",
           "counters": {
             "tokens": 22,
-            "new_nodes": 1,
+            "new_nodes": 49,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 818181,
             "reused_bytes": 1945,
@@ -3201,7 +3201,7 @@
       "route": "default",
       "full": {
         "tokens": 363,
-        "new_nodes": 1,
+        "new_nodes": 794,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 592286,
         "reused_bytes": 0,
@@ -3218,7 +3218,7 @@
           "route": "default",
           "counters": {
             "tokens": 336,
-            "new_nodes": 1,
+            "new_nodes": 797,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 645833,
             "reused_bytes": 46,
@@ -3239,7 +3239,7 @@
       "route": "default",
       "full": {
         "tokens": 255,
-        "new_nodes": 1,
+        "new_nodes": 295,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3256,7 +3256,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 11,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1455,
@@ -3277,7 +3277,7 @@
       "route": "default",
       "full": {
         "tokens": 895,
-        "new_nodes": 1,
+        "new_nodes": 3234,
         "max_live_versions": 7,
         "multi_version_token_share_ppm": 589944,
         "reused_bytes": 0,
@@ -3294,7 +3294,7 @@
           "route": "default",
           "counters": {
             "tokens": 655,
-            "new_nodes": 1,
+            "new_nodes": 2928,
             "max_live_versions": 7,
             "multi_version_token_share_ppm": 908396,
             "reused_bytes": 481,
@@ -3315,7 +3315,7 @@
       "route": "default",
       "full": {
         "tokens": 465,
-        "new_nodes": 1,
+        "new_nodes": 977,
         "max_live_versions": 6,
         "multi_version_token_share_ppm": 694623,
         "reused_bytes": 0,
@@ -3332,7 +3332,7 @@
           "route": "default",
           "counters": {
             "tokens": 315,
-            "new_nodes": 1,
+            "new_nodes": 796,
             "max_live_versions": 6,
             "multi_version_token_share_ppm": 996825,
             "reused_bytes": 615,
@@ -3353,7 +3353,7 @@
       "route": "default",
       "full": {
         "tokens": 492,
-        "new_nodes": 1,
+        "new_nodes": 527,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3370,7 +3370,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 16,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2041,
@@ -3391,7 +3391,7 @@
       "route": "default",
       "full": {
         "tokens": 530,
-        "new_nodes": 1,
+        "new_nodes": 1112,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 166037,
         "reused_bytes": 0,
@@ -3408,7 +3408,7 @@
           "route": "default",
           "counters": {
             "tokens": 4,
-            "new_nodes": 1,
+            "new_nodes": 22,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2043,
@@ -3429,7 +3429,7 @@
       "route": "default",
       "full": {
         "tokens": 346,
-        "new_nodes": 1,
+        "new_nodes": 430,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 109826,
         "reused_bytes": 0,
@@ -3446,7 +3446,7 @@
           "route": "default",
           "counters": {
             "tokens": 71,
-            "new_nodes": 1,
+            "new_nodes": 159,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 887323,
             "reused_bytes": 1942,
@@ -3467,7 +3467,7 @@
       "route": "default",
       "full": {
         "tokens": 1033,
-        "new_nodes": 1,
+        "new_nodes": 1501,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3484,7 +3484,7 @@
           "route": "default",
           "counters": {
             "tokens": 18,
-            "new_nodes": 1,
+            "new_nodes": 27,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 166666,
             "reused_bytes": 2047,
@@ -3505,7 +3505,7 @@
       "route": "default",
       "full": {
         "tokens": 25,
-        "new_nodes": 1,
+        "new_nodes": 17,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3522,7 +3522,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 7,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 179,
@@ -3543,7 +3543,7 @@
       "route": "default",
       "full": {
         "tokens": 539,
-        "new_nodes": 1,
+        "new_nodes": 1337,
         "max_live_versions": 6,
         "multi_version_token_share_ppm": 705009,
         "reused_bytes": 0,
@@ -3560,7 +3560,7 @@
           "route": "default",
           "counters": {
             "tokens": 346,
-            "new_nodes": 1,
+            "new_nodes": 1052,
             "max_live_versions": 6,
             "multi_version_token_share_ppm": 988439,
             "reused_bytes": 746,
@@ -3581,7 +3581,7 @@
       "route": "default",
       "full": {
         "tokens": 453,
-        "new_nodes": 1,
+        "new_nodes": 376,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3598,7 +3598,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 15,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2058,
@@ -3619,7 +3619,7 @@
       "route": "default",
       "full": {
         "tokens": 172,
-        "new_nodes": 1,
+        "new_nodes": 670,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 11627,
         "reused_bytes": 0,
@@ -3636,7 +3636,7 @@
           "route": "default",
           "counters": {
             "tokens": 4,
-            "new_nodes": 1,
+            "new_nodes": 688,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 500000,
             "reused_bytes": 451,
@@ -3657,7 +3657,7 @@
       "route": "default",
       "full": {
         "tokens": 460,
-        "new_nodes": 1,
+        "new_nodes": 638,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3674,7 +3674,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 16,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2069,
@@ -3695,7 +3695,7 @@
       "route": "default",
       "full": {
         "tokens": 91,
-        "new_nodes": 1,
+        "new_nodes": 156,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3712,7 +3712,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 8,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1987,
@@ -3733,7 +3733,7 @@
       "route": "default",
       "full": {
         "tokens": 82,
-        "new_nodes": 1,
+        "new_nodes": 79,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3750,7 +3750,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 6,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 764,
@@ -3771,7 +3771,7 @@
       "route": "default",
       "full": {
         "tokens": 249,
-        "new_nodes": 1,
+        "new_nodes": 227,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3788,7 +3788,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 17,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1944,
@@ -3809,7 +3809,7 @@
       "route": "default",
       "full": {
         "tokens": 27,
-        "new_nodes": 1,
+        "new_nodes": 32,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3826,7 +3826,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 8,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1351,
@@ -3847,7 +3847,7 @@
       "route": "default",
       "full": {
         "tokens": 383,
-        "new_nodes": 1,
+        "new_nodes": 508,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 7832,
         "reused_bytes": 0,
@@ -3864,7 +3864,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 35,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1973,
@@ -3885,7 +3885,7 @@
       "route": "default",
       "full": {
         "tokens": 60,
-        "new_nodes": 1,
+        "new_nodes": 89,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 616666,
         "reused_bytes": 0,
@@ -3902,7 +3902,7 @@
           "route": "default",
           "counters": {
             "tokens": 48,
-            "new_nodes": 1,
+            "new_nodes": 88,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 770833,
             "reused_bytes": 92,
@@ -3923,7 +3923,7 @@
       "route": "default",
       "full": {
         "tokens": 187,
-        "new_nodes": 1,
+        "new_nodes": 129,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -3940,7 +3940,7 @@
           "route": "default",
           "counters": {
             "tokens": 28,
-            "new_nodes": 1,
+            "new_nodes": 47,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 750000,
             "reused_bytes": 698,
@@ -3961,7 +3961,7 @@
       "route": "default",
       "full": {
         "tokens": 132,
-        "new_nodes": 1,
+        "new_nodes": 189,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 515151,
         "reused_bytes": 0,
@@ -3978,7 +3978,7 @@
           "route": "default",
           "counters": {
             "tokens": 80,
-            "new_nodes": 1,
+            "new_nodes": 170,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 875000,
             "reused_bytes": 1014,
@@ -3999,7 +3999,7 @@
       "route": "default",
       "full": {
         "tokens": 351,
-        "new_nodes": 1,
+        "new_nodes": 258,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -4016,7 +4016,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 13,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1969,
@@ -4037,7 +4037,7 @@
       "route": "default",
       "full": {
         "tokens": 240,
-        "new_nodes": 1,
+        "new_nodes": 162,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -4054,7 +4054,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 13,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1847,
@@ -4075,7 +4075,7 @@
       "route": "default",
       "full": {
         "tokens": 520,
-        "new_nodes": 1,
+        "new_nodes": 688,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -4092,7 +4092,7 @@
           "route": "default",
           "counters": {
             "tokens": 3,
-            "new_nodes": 1,
+            "new_nodes": 19,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2122,
@@ -4113,7 +4113,7 @@
       "route": "default",
       "full": {
         "tokens": 636,
-        "new_nodes": 1,
+        "new_nodes": 1353,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 14150,
         "reused_bytes": 0,
@@ -4130,7 +4130,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 2,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1979,
@@ -4151,7 +4151,7 @@
       "route": "default",
       "full": {
         "tokens": 111,
-        "new_nodes": 1,
+        "new_nodes": 162,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -4189,7 +4189,7 @@
       "route": "default",
       "full": {
         "tokens": 104,
-        "new_nodes": 1,
+        "new_nodes": 140,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -4206,7 +4206,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 11,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1857,
@@ -4227,7 +4227,7 @@
       "route": "default",
       "full": {
         "tokens": 1990,
-        "new_nodes": 1,
+        "new_nodes": 5337,
         "max_live_versions": 10,
         "multi_version_token_share_ppm": 505025,
         "reused_bytes": 0,
@@ -4244,7 +4244,7 @@
           "route": "default",
           "counters": {
             "tokens": 1025,
-            "new_nodes": 1,
+            "new_nodes": 4189,
             "max_live_versions": 10,
             "multi_version_token_share_ppm": 980487,
             "reused_bytes": 1012,
@@ -4265,7 +4265,7 @@
       "route": "default",
       "full": {
         "tokens": 418,
-        "new_nodes": 1,
+        "new_nodes": 887,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 162679,
         "reused_bytes": 0,
@@ -4282,7 +4282,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 19,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2037,
@@ -4303,7 +4303,7 @@
       "route": "default",
       "full": {
         "tokens": 591,
-        "new_nodes": 1,
+        "new_nodes": 581,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -4320,7 +4320,7 @@
           "route": "default",
           "counters": {
             "tokens": 9,
-            "new_nodes": 1,
+            "new_nodes": 52,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 333333,
             "reused_bytes": 927,
@@ -4341,7 +4341,7 @@
       "route": "default",
       "full": {
         "tokens": 873,
-        "new_nodes": 1,
+        "new_nodes": 1448,
         "max_live_versions": 6,
         "multi_version_token_share_ppm": 363115,
         "reused_bytes": 0,
@@ -4358,7 +4358,7 @@
           "route": "default",
           "counters": {
             "tokens": 163,
-            "new_nodes": 1,
+            "new_nodes": 431,
             "max_live_versions": 6,
             "multi_version_token_share_ppm": 883435,
             "reused_bytes": 1827,
@@ -4379,7 +4379,7 @@
       "route": "default",
       "full": {
         "tokens": 445,
-        "new_nodes": 1,
+        "new_nodes": 555,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 298876,
         "reused_bytes": 0,
@@ -4396,7 +4396,7 @@
           "route": "default",
           "counters": {
             "tokens": 185,
-            "new_nodes": 1,
+            "new_nodes": 381,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 735135,
             "reused_bytes": 1493,
@@ -4417,7 +4417,7 @@
       "route": "default",
       "full": {
         "tokens": 107,
-        "new_nodes": 1,
+        "new_nodes": 162,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 177570,
         "reused_bytes": 0,
@@ -4434,7 +4434,7 @@
           "route": "default",
           "counters": {
             "tokens": 21,
-            "new_nodes": 1,
+            "new_nodes": 108,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 904761,
             "reused_bytes": 1368,
@@ -4455,7 +4455,7 @@
       "route": "default",
       "full": {
         "tokens": 1310,
-        "new_nodes": 1,
+        "new_nodes": 1962,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 149618,
         "reused_bytes": 0,
@@ -4472,7 +4472,7 @@
           "route": "default",
           "counters": {
             "tokens": 3,
-            "new_nodes": 1,
+            "new_nodes": 39,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 666666,
             "reused_bytes": 7423,
@@ -4493,7 +4493,7 @@
       "route": "default",
       "full": {
         "tokens": 372,
-        "new_nodes": 1,
+        "new_nodes": 586,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -4510,7 +4510,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 40,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2014,
@@ -4531,7 +4531,7 @@
       "route": "default",
       "full": {
         "tokens": 187,
-        "new_nodes": 1,
+        "new_nodes": 333,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 155080,
         "reused_bytes": 0,
@@ -4548,7 +4548,7 @@
           "route": "default",
           "counters": {
             "tokens": 43,
-            "new_nodes": 1,
+            "new_nodes": 110,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 674418,
             "reused_bytes": 445,
@@ -4569,7 +4569,7 @@
       "route": "default",
       "full": {
         "tokens": 814,
-        "new_nodes": 1,
+        "new_nodes": 1257,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 345208,
         "reused_bytes": 0,
@@ -4586,7 +4586,7 @@
           "route": "default",
           "counters": {
             "tokens": 423,
-            "new_nodes": 1,
+            "new_nodes": 1084,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 699763,
             "reused_bytes": 1310,
@@ -4607,7 +4607,7 @@
       "route": "default",
       "full": {
         "tokens": 924,
-        "new_nodes": 1,
+        "new_nodes": 1133,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 215367,
         "reused_bytes": 0,
@@ -4624,7 +4624,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 48,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1980,
@@ -4645,7 +4645,7 @@
       "route": "default",
       "full": {
         "tokens": 1790,
-        "new_nodes": 1,
+        "new_nodes": 3812,
         "max_live_versions": 8,
         "multi_version_token_share_ppm": 986033,
         "reused_bytes": 0,
@@ -4662,7 +4662,7 @@
           "route": "default",
           "counters": {
             "tokens": 2264,
-            "new_nodes": 1,
+            "new_nodes": 4823,
             "max_live_versions": 8,
             "multi_version_token_share_ppm": 779593,
             "reused_bytes": 24,
@@ -4683,7 +4683,7 @@
       "route": "default",
       "full": {
         "tokens": 754,
-        "new_nodes": 1,
+        "new_nodes": 1942,
         "max_live_versions": 5,
         "multi_version_token_share_ppm": 462864,
         "reused_bytes": 0,
@@ -4700,7 +4700,7 @@
           "route": "default",
           "counters": {
             "tokens": 460,
-            "new_nodes": 1,
+            "new_nodes": 1608,
             "max_live_versions": 5,
             "multi_version_token_share_ppm": 743478,
             "reused_bytes": 1253,
@@ -4721,7 +4721,7 @@
       "route": "default",
       "full": {
         "tokens": 295,
-        "new_nodes": 1,
+        "new_nodes": 486,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 54237,
         "reused_bytes": 0,
@@ -4738,7 +4738,7 @@
           "route": "default",
           "counters": {
             "tokens": 39,
-            "new_nodes": 1,
+            "new_nodes": 168,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 487179,
             "reused_bytes": 1513,
@@ -4759,7 +4759,7 @@
       "route": "default",
       "full": {
         "tokens": 519,
-        "new_nodes": 1,
+        "new_nodes": 669,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 65510,
         "reused_bytes": 0,
@@ -4776,7 +4776,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 14,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2041,
@@ -4797,7 +4797,7 @@
       "route": "default",
       "full": {
         "tokens": 244,
-        "new_nodes": 1,
+        "new_nodes": 349,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 61475,
         "reused_bytes": 0,
@@ -4835,7 +4835,7 @@
       "route": "default",
       "full": {
         "tokens": 334,
-        "new_nodes": 1,
+        "new_nodes": 740,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 224550,
         "reused_bytes": 0,
@@ -4852,7 +4852,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 12,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2034,
@@ -4873,7 +4873,7 @@
       "route": "default",
       "full": {
         "tokens": 189,
-        "new_nodes": 1,
+        "new_nodes": 314,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -4890,7 +4890,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 15,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 642,
@@ -4911,7 +4911,7 @@
       "route": "default",
       "full": {
         "tokens": 296,
-        "new_nodes": 1,
+        "new_nodes": 723,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -4928,7 +4928,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 12,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2028,
@@ -4949,7 +4949,7 @@
       "route": "default",
       "full": {
         "tokens": 545,
-        "new_nodes": 1,
+        "new_nodes": 1783,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 12844,
         "reused_bytes": 0,
@@ -4966,7 +4966,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 42,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2041,
@@ -4987,7 +4987,7 @@
       "route": "default",
       "full": {
         "tokens": 369,
-        "new_nodes": 1,
+        "new_nodes": 343,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5004,7 +5004,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 3,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 749,
@@ -5025,7 +5025,7 @@
       "route": "default",
       "full": {
         "tokens": 359,
-        "new_nodes": 1,
+        "new_nodes": 659,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5042,7 +5042,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 15,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1943,
@@ -5063,7 +5063,7 @@
       "route": "default",
       "full": {
         "tokens": 1109,
-        "new_nodes": 1,
+        "new_nodes": 3343,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 159603,
         "reused_bytes": 0,
@@ -5080,7 +5080,7 @@
           "route": "default",
           "counters": {
             "tokens": 3,
-            "new_nodes": 1,
+            "new_nodes": 38,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 5372,
@@ -5101,7 +5101,7 @@
       "route": "default",
       "full": {
         "tokens": 588,
-        "new_nodes": 1,
+        "new_nodes": 1241,
         "max_live_versions": 5,
         "multi_version_token_share_ppm": 159863,
         "reused_bytes": 0,
@@ -5118,7 +5118,7 @@
           "route": "default",
           "counters": {
             "tokens": 6,
-            "new_nodes": 1,
+            "new_nodes": 30,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 500000,
             "reused_bytes": 2150,
@@ -5139,7 +5139,7 @@
       "route": "default",
       "full": {
         "tokens": 322,
-        "new_nodes": 1,
+        "new_nodes": 447,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 198757,
         "reused_bytes": 0,
@@ -5156,7 +5156,7 @@
           "route": "default",
           "counters": {
             "tokens": 98,
-            "new_nodes": 1,
+            "new_nodes": 440,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 653061,
             "reused_bytes": 3695,
@@ -5177,7 +5177,7 @@
       "route": "default",
       "full": {
         "tokens": 187,
-        "new_nodes": 1,
+        "new_nodes": 432,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5194,7 +5194,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 15,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2024,
@@ -5215,7 +5215,7 @@
       "route": "default",
       "full": {
         "tokens": 5,
-        "new_nodes": 1,
+        "new_nodes": 8,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5232,7 +5232,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 3,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 21,
@@ -5253,7 +5253,7 @@
       "route": "default",
       "full": {
         "tokens": 517,
-        "new_nodes": 1,
+        "new_nodes": 830,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5270,7 +5270,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 16,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1912,
@@ -5291,7 +5291,7 @@
       "route": "default",
       "full": {
         "tokens": 300,
-        "new_nodes": 1,
+        "new_nodes": 373,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 233333,
         "reused_bytes": 0,
@@ -5308,7 +5308,7 @@
           "route": "default",
           "counters": {
             "tokens": 74,
-            "new_nodes": 1,
+            "new_nodes": 179,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 959459,
             "reused_bytes": 1844,
@@ -5329,7 +5329,7 @@
       "route": "default",
       "full": {
         "tokens": 41,
-        "new_nodes": 1,
+        "new_nodes": 35,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5346,7 +5346,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 9,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1927,
@@ -5367,7 +5367,7 @@
       "route": "default",
       "full": {
         "tokens": 91,
-        "new_nodes": 1,
+        "new_nodes": 218,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5384,7 +5384,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 7,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1742,
@@ -5405,7 +5405,7 @@
       "route": "default",
       "full": {
         "tokens": 95,
-        "new_nodes": 1,
+        "new_nodes": 169,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 126315,
         "reused_bytes": 0,
@@ -5422,7 +5422,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 28,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1918,
@@ -5443,7 +5443,7 @@
       "route": "default",
       "full": {
         "tokens": 121,
-        "new_nodes": 1,
+        "new_nodes": 183,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5460,7 +5460,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 8,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1911,
@@ -5481,7 +5481,7 @@
       "route": "default",
       "full": {
         "tokens": 358,
-        "new_nodes": 1,
+        "new_nodes": 883,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5498,7 +5498,7 @@
           "route": "default",
           "counters": {
             "tokens": 62,
-            "new_nodes": 1,
+            "new_nodes": 264,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 580645,
             "reused_bytes": 2276,
@@ -5519,7 +5519,7 @@
       "route": "default",
       "full": {
         "tokens": 263,
-        "new_nodes": 1,
+        "new_nodes": 296,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5536,7 +5536,7 @@
           "route": "default",
           "counters": {
             "tokens": 16,
-            "new_nodes": 1,
+            "new_nodes": 63,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1777,
@@ -5557,7 +5557,7 @@
       "route": "default",
       "full": {
         "tokens": 77,
-        "new_nodes": 1,
+        "new_nodes": 125,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5574,7 +5574,7 @@
           "route": "default",
           "counters": {
             "tokens": 30,
-            "new_nodes": 1,
+            "new_nodes": 110,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 600000,
             "reused_bytes": 1976,
@@ -5595,7 +5595,7 @@
       "route": "default",
       "full": {
         "tokens": 185,
-        "new_nodes": 1,
+        "new_nodes": 328,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 129729,
         "reused_bytes": 0,
@@ -5612,7 +5612,7 @@
           "route": "default",
           "counters": {
             "tokens": 79,
-            "new_nodes": 1,
+            "new_nodes": 292,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 417721,
             "reused_bytes": 363,
@@ -5633,7 +5633,7 @@
       "route": "default",
       "full": {
         "tokens": 1176,
-        "new_nodes": 1,
+        "new_nodes": 1224,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5650,7 +5650,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 6,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1980,
@@ -5671,7 +5671,7 @@
       "route": "default",
       "full": {
         "tokens": 436,
-        "new_nodes": 1,
+        "new_nodes": 472,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 293577,
         "reused_bytes": 0,
@@ -5688,7 +5688,7 @@
           "route": "default",
           "counters": {
             "tokens": 22,
-            "new_nodes": 1,
+            "new_nodes": 66,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 772727,
             "reused_bytes": 1995,
@@ -5709,7 +5709,7 @@
       "route": "default",
       "full": {
         "tokens": 258,
-        "new_nodes": 1,
+        "new_nodes": 267,
         "max_live_versions": 5,
         "multi_version_token_share_ppm": 11627,
         "reused_bytes": 0,
@@ -5726,7 +5726,7 @@
           "route": "default",
           "counters": {
             "tokens": 123,
-            "new_nodes": 1,
+            "new_nodes": 160,
             "max_live_versions": 5,
             "multi_version_token_share_ppm": 24390,
             "reused_bytes": 477,
@@ -5747,7 +5747,7 @@
       "route": "default",
       "full": {
         "tokens": 146,
-        "new_nodes": 1,
+        "new_nodes": 226,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5764,7 +5764,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 17,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 479,
@@ -5785,7 +5785,7 @@
       "route": "default",
       "full": {
         "tokens": 178,
-        "new_nodes": 1,
+        "new_nodes": 357,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5802,7 +5802,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 8,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1991,
@@ -5823,7 +5823,7 @@
       "route": "default",
       "full": {
         "tokens": 463,
-        "new_nodes": 1,
+        "new_nodes": 812,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 110151,
         "reused_bytes": 0,
@@ -5840,7 +5840,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 22,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2042,
@@ -5861,7 +5861,7 @@
       "route": "default",
       "full": {
         "tokens": 199,
-        "new_nodes": 1,
+        "new_nodes": 329,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5878,7 +5878,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 13,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2038,
@@ -5899,7 +5899,7 @@
       "route": "default",
       "full": {
         "tokens": 112,
-        "new_nodes": 1,
+        "new_nodes": 116,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5916,7 +5916,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 7,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1979,
@@ -5937,7 +5937,7 @@
       "route": "default",
       "full": {
         "tokens": 410,
-        "new_nodes": 1,
+        "new_nodes": 393,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -5954,7 +5954,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 21,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2022,
@@ -5975,7 +5975,7 @@
       "route": "default",
       "full": {
         "tokens": 2202,
-        "new_nodes": 1,
+        "new_nodes": 3824,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 69936,
         "reused_bytes": 0,
@@ -5992,7 +5992,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 45,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2255,
@@ -6013,7 +6013,7 @@
       "route": "default",
       "full": {
         "tokens": 155,
-        "new_nodes": 1,
+        "new_nodes": 215,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 19354,
         "reused_bytes": 0,
@@ -6030,7 +6030,7 @@
           "route": "default",
           "counters": {
             "tokens": 4,
-            "new_nodes": 1,
+            "new_nodes": 39,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 750000,
             "reused_bytes": 1597,
@@ -6051,7 +6051,7 @@
       "route": "default",
       "full": {
         "tokens": 2149,
-        "new_nodes": 1,
+        "new_nodes": 5514,
         "max_live_versions": 6,
         "multi_version_token_share_ppm": 862726,
         "reused_bytes": 0,
@@ -6068,7 +6068,7 @@
           "route": "default",
           "counters": {
             "tokens": 2023,
-            "new_nodes": 1,
+            "new_nodes": 5488,
             "max_live_versions": 6,
             "multi_version_token_share_ppm": 976767,
             "reused_bytes": 486,
@@ -6089,7 +6089,7 @@
       "route": "default",
       "full": {
         "tokens": 204,
-        "new_nodes": 1,
+        "new_nodes": 699,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 348039,
         "reused_bytes": 0,
@@ -6106,7 +6106,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 24,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2014,
@@ -6127,7 +6127,7 @@
       "route": "default",
       "full": {
         "tokens": 585,
-        "new_nodes": 1,
+        "new_nodes": 2948,
         "max_live_versions": 5,
         "multi_version_token_share_ppm": 736752,
         "reused_bytes": 0,
@@ -6144,7 +6144,7 @@
           "route": "default",
           "counters": {
             "tokens": 519,
-            "new_nodes": 1,
+            "new_nodes": 2971,
             "max_live_versions": 5,
             "multi_version_token_share_ppm": 934489,
             "reused_bytes": 1377,
@@ -6165,7 +6165,7 @@
       "route": "default",
       "full": {
         "tokens": 125,
-        "new_nodes": 1,
+        "new_nodes": 87,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6182,7 +6182,7 @@
           "route": "default",
           "counters": {
             "tokens": 19,
-            "new_nodes": 1,
+            "new_nodes": 39,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 473684,
             "reused_bytes": 339,
@@ -6203,7 +6203,7 @@
       "route": "default",
       "full": {
         "tokens": 695,
-        "new_nodes": 1,
+        "new_nodes": 1069,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6220,7 +6220,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 19,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2046,
@@ -6241,7 +6241,7 @@
       "route": "default",
       "full": {
         "tokens": 218,
-        "new_nodes": 1,
+        "new_nodes": 894,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6258,7 +6258,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 46,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2032,
@@ -6279,7 +6279,7 @@
       "route": "default",
       "full": {
         "tokens": 337,
-        "new_nodes": 1,
+        "new_nodes": 495,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6296,7 +6296,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 11,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2005,
@@ -6317,7 +6317,7 @@
       "route": "default",
       "full": {
         "tokens": 274,
-        "new_nodes": 1,
+        "new_nodes": 458,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 120437,
         "reused_bytes": 0,
@@ -6334,7 +6334,7 @@
           "route": "default",
           "counters": {
             "tokens": 67,
-            "new_nodes": 1,
+            "new_nodes": 173,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 611940,
             "reused_bytes": 1248,
@@ -6355,7 +6355,7 @@
       "route": "default",
       "full": {
         "tokens": 328,
-        "new_nodes": 1,
+        "new_nodes": 358,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6372,7 +6372,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 8,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2045,
@@ -6393,7 +6393,7 @@
       "route": "default",
       "full": {
         "tokens": 465,
-        "new_nodes": 1,
+        "new_nodes": 667,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 290322,
         "reused_bytes": 0,
@@ -6410,7 +6410,7 @@
           "route": "default",
           "counters": {
             "tokens": 183,
-            "new_nodes": 1,
+            "new_nodes": 434,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 737704,
             "reused_bytes": 1544,
@@ -6431,7 +6431,7 @@
       "route": "default",
       "full": {
         "tokens": 284,
-        "new_nodes": 1,
+        "new_nodes": 557,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6448,7 +6448,7 @@
           "route": "default",
           "counters": {
             "tokens": 7,
-            "new_nodes": 1,
+            "new_nodes": 54,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 142857,
             "reused_bytes": 2145,
@@ -6469,7 +6469,7 @@
       "route": "default",
       "full": {
         "tokens": 186,
-        "new_nodes": 1,
+        "new_nodes": 335,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 21505,
         "reused_bytes": 0,
@@ -6486,7 +6486,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 11,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1925,
@@ -6507,7 +6507,7 @@
       "route": "default",
       "full": {
         "tokens": 604,
-        "new_nodes": 1,
+        "new_nodes": 641,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6524,7 +6524,7 @@
           "route": "default",
           "counters": {
             "tokens": 227,
-            "new_nodes": 1,
+            "new_nodes": 836,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 5960,
@@ -6545,7 +6545,7 @@
       "route": "default",
       "full": {
         "tokens": 298,
-        "new_nodes": 1,
+        "new_nodes": 419,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6562,7 +6562,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 6,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2002,
@@ -6583,7 +6583,7 @@
       "route": "default",
       "full": {
         "tokens": 282,
-        "new_nodes": 1,
+        "new_nodes": 386,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6600,7 +6600,7 @@
           "route": "default",
           "counters": {
             "tokens": 4,
-            "new_nodes": 1,
+            "new_nodes": 48,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1107,
@@ -6621,7 +6621,7 @@
       "route": "default",
       "full": {
         "tokens": 87,
-        "new_nodes": 1,
+        "new_nodes": 132,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6638,7 +6638,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 7,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1434,
@@ -6659,7 +6659,7 @@
       "route": "default",
       "full": {
         "tokens": 199,
-        "new_nodes": 1,
+        "new_nodes": 304,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6676,7 +6676,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 16,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2022,
@@ -6697,7 +6697,7 @@
       "route": "default",
       "full": {
         "tokens": 45,
-        "new_nodes": 1,
+        "new_nodes": 47,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6714,7 +6714,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 6,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 676,
@@ -6735,7 +6735,7 @@
       "route": "default",
       "full": {
         "tokens": 125,
-        "new_nodes": 1,
+        "new_nodes": 180,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6752,7 +6752,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 2,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1980,
@@ -6773,7 +6773,7 @@
       "route": "default",
       "full": {
         "tokens": 135,
-        "new_nodes": 1,
+        "new_nodes": 142,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6811,7 +6811,7 @@
       "route": "default",
       "full": {
         "tokens": 327,
-        "new_nodes": 1,
+        "new_nodes": 447,
         "max_live_versions": 3,
         "multi_version_token_share_ppm": 103975,
         "reused_bytes": 0,
@@ -6828,7 +6828,7 @@
           "route": "default",
           "counters": {
             "tokens": 40,
-            "new_nodes": 1,
+            "new_nodes": 77,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 850000,
             "reused_bytes": 1195,
@@ -6849,7 +6849,7 @@
       "route": "default",
       "full": {
         "tokens": 598,
-        "new_nodes": 1,
+        "new_nodes": 939,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6866,7 +6866,7 @@
           "route": "default",
           "counters": {
             "tokens": 46,
-            "new_nodes": 1,
+            "new_nodes": 112,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 304347,
             "reused_bytes": 1935,
@@ -6887,7 +6887,7 @@
       "route": "default",
       "full": {
         "tokens": 529,
-        "new_nodes": 1,
+        "new_nodes": 351,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 37807,
         "reused_bytes": 0,
@@ -6904,7 +6904,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 13,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2042,
@@ -6925,7 +6925,7 @@
       "route": "default",
       "full": {
         "tokens": 529,
-        "new_nodes": 1,
+        "new_nodes": 1153,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6942,7 +6942,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 22,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1819,
@@ -6963,7 +6963,7 @@
       "route": "default",
       "full": {
         "tokens": 77,
-        "new_nodes": 1,
+        "new_nodes": 56,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -6980,7 +6980,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 3,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1086,
@@ -7001,7 +7001,7 @@
       "route": "default",
       "full": {
         "tokens": 1351,
-        "new_nodes": 1,
+        "new_nodes": 2696,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 12583,
         "reused_bytes": 0,
@@ -7018,7 +7018,7 @@
           "route": "default",
           "counters": {
             "tokens": 12,
-            "new_nodes": 1,
+            "new_nodes": 258,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 666666,
             "reused_bytes": 2067,
@@ -7039,7 +7039,7 @@
       "route": "default",
       "full": {
         "tokens": 1517,
-        "new_nodes": 1,
+        "new_nodes": 2645,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 3955,
         "reused_bytes": 0,
@@ -7056,7 +7056,7 @@
           "route": "default",
           "counters": {
             "tokens": 9,
-            "new_nodes": 1,
+            "new_nodes": 446,
             "max_live_versions": 2,
             "multi_version_token_share_ppm": 666666,
             "reused_bytes": 18964,
@@ -7077,7 +7077,7 @@
       "route": "default",
       "full": {
         "tokens": 66,
-        "new_nodes": 1,
+        "new_nodes": 108,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7094,7 +7094,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 6,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 325,
@@ -7115,7 +7115,7 @@
       "route": "default",
       "full": {
         "tokens": 167,
-        "new_nodes": 1,
+        "new_nodes": 158,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7132,7 +7132,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 10,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1295,
@@ -7153,7 +7153,7 @@
       "route": "default",
       "full": {
         "tokens": 274,
-        "new_nodes": 1,
+        "new_nodes": 214,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7170,7 +7170,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 25,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2029,
@@ -7191,7 +7191,7 @@
       "route": "default",
       "full": {
         "tokens": 275,
-        "new_nodes": 1,
+        "new_nodes": 348,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7208,7 +7208,7 @@
           "route": "default",
           "counters": {
             "tokens": 3,
-            "new_nodes": 1,
+            "new_nodes": 27,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2044,
@@ -7229,7 +7229,7 @@
       "route": "default",
       "full": {
         "tokens": 10,
-        "new_nodes": 1,
+        "new_nodes": 19,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7246,7 +7246,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 6,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 43,
@@ -7267,7 +7267,7 @@
       "route": "default",
       "full": {
         "tokens": 344,
-        "new_nodes": 1,
+        "new_nodes": 520,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 49418,
         "reused_bytes": 0,
@@ -7284,7 +7284,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 19,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2034,
@@ -7305,7 +7305,7 @@
       "route": "default",
       "full": {
         "tokens": 738,
-        "new_nodes": 1,
+        "new_nodes": 1108,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7322,7 +7322,7 @@
           "route": "default",
           "counters": {
             "tokens": 35,
-            "new_nodes": 1,
+            "new_nodes": 64,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1934,
@@ -7343,7 +7343,7 @@
       "route": "default",
       "full": {
         "tokens": 401,
-        "new_nodes": 1,
+        "new_nodes": 757,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7360,7 +7360,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 8,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1933,
@@ -7381,7 +7381,7 @@
       "route": "default",
       "full": {
         "tokens": 761,
-        "new_nodes": 1,
+        "new_nodes": 1986,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 302233,
         "reused_bytes": 0,
@@ -7398,7 +7398,7 @@
           "route": "default",
           "counters": {
             "tokens": 6,
-            "new_nodes": 1,
+            "new_nodes": 38,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2043,
@@ -7419,7 +7419,7 @@
       "route": "default",
       "full": {
         "tokens": 334,
-        "new_nodes": 1,
+        "new_nodes": 894,
         "max_live_versions": 13,
         "multi_version_token_share_ppm": 365269,
         "reused_bytes": 0,
@@ -7436,7 +7436,7 @@
           "route": "default",
           "counters": {
             "tokens": 92,
-            "new_nodes": 1,
+            "new_nodes": 350,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 717391,
             "reused_bytes": 1761,
@@ -7457,7 +7457,7 @@
       "route": "default",
       "full": {
         "tokens": 165,
-        "new_nodes": 1,
+        "new_nodes": 408,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7474,7 +7474,7 @@
           "route": "default",
           "counters": {
             "tokens": 37,
-            "new_nodes": 1,
+            "new_nodes": 206,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 864864,
             "reused_bytes": 1718,
@@ -7495,7 +7495,7 @@
       "route": "default",
       "full": {
         "tokens": 354,
-        "new_nodes": 1,
+        "new_nodes": 875,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7512,7 +7512,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 14,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2104,
@@ -7533,7 +7533,7 @@
       "route": "default",
       "full": {
         "tokens": 148,
-        "new_nodes": 1,
+        "new_nodes": 110,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7550,7 +7550,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 4,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 747,
@@ -7571,7 +7571,7 @@
       "route": "default",
       "full": {
         "tokens": 305,
-        "new_nodes": 1,
+        "new_nodes": 476,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7588,7 +7588,7 @@
           "route": "default",
           "counters": {
             "tokens": 16,
-            "new_nodes": 1,
+            "new_nodes": 62,
             "max_live_versions": 3,
             "multi_version_token_share_ppm": 312500,
             "reused_bytes": 1511,
@@ -7609,7 +7609,7 @@
       "route": "default",
       "full": {
         "tokens": 537,
-        "new_nodes": 1,
+        "new_nodes": 565,
         "max_live_versions": 2,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7626,7 +7626,7 @@
           "route": "default",
           "counters": {
             "tokens": 26,
-            "new_nodes": 1,
+            "new_nodes": 315,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 346153,
             "reused_bytes": 1919,
@@ -7647,7 +7647,7 @@
       "route": "default",
       "full": {
         "tokens": 195,
-        "new_nodes": 1,
+        "new_nodes": 261,
         "max_live_versions": 4,
         "multi_version_token_share_ppm": 292307,
         "reused_bytes": 0,
@@ -7664,7 +7664,7 @@
           "route": "default",
           "counters": {
             "tokens": 67,
-            "new_nodes": 1,
+            "new_nodes": 179,
             "max_live_versions": 4,
             "multi_version_token_share_ppm": 880597,
             "reused_bytes": 1555,
@@ -7685,7 +7685,7 @@
       "route": "default",
       "full": {
         "tokens": 401,
-        "new_nodes": 1,
+        "new_nodes": 443,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7702,7 +7702,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 5,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1287,
@@ -7723,7 +7723,7 @@
       "route": "default",
       "full": {
         "tokens": 106,
-        "new_nodes": 1,
+        "new_nodes": 326,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7740,7 +7740,7 @@
           "route": "default",
           "counters": {
             "tokens": 2,
-            "new_nodes": 1,
+            "new_nodes": 23,
             "max_live_versions": 1,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1921,
@@ -7761,7 +7761,7 @@
       "route": "default",
       "full": {
         "tokens": 384,
-        "new_nodes": 1,
+        "new_nodes": 685,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7778,7 +7778,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 13,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 1909,
@@ -7799,7 +7799,7 @@
       "route": "default",
       "full": {
         "tokens": 662,
-        "new_nodes": 1,
+        "new_nodes": 1289,
         "max_live_versions": 1,
         "multi_version_token_share_ppm": 0,
         "reused_bytes": 0,
@@ -7816,7 +7816,7 @@
           "route": "default",
           "counters": {
             "tokens": 1,
-            "new_nodes": 1,
+            "new_nodes": 27,
             "max_live_versions": 0,
             "multi_version_token_share_ppm": 0,
             "reused_bytes": 2034,

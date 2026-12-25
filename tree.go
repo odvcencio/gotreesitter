@@ -110,7 +110,9 @@ func (bt *BoundTree) TreeCursor() *TreeCursor {
 	return (*TreeCursor)(unsafe.Pointer(r0))
 }
 
-// InputEdit describes a single edit to the source text.
+// InputEdit describes one edit: new text replaced the bytes from StartByte to OldEndByte of the old
+// source, and it goes from StartByte to NewEndByte in the new source. The three points are the
+// positions of the same three bytes.
 type InputEdit struct {
 	StartByte   uint32
 	OldEndByte  uint32
@@ -145,9 +147,8 @@ func (e InputEncoding) String() string {
 	return r0
 }
 
-// Node is a syntax tree node representing one visible occurrence in one tree owner.
-// Layout is performance-sensitive. Keep TestNodeLayoutSizeBudget updated
-// when changing field order or adding fields.
+// Node is a node of a syntax tree. A tree always returns the same pointer for the same node, so
+// == compares two nodes.
 type Node struct {
 	raw engine.Node
 }
@@ -964,9 +965,8 @@ var (
 	_ [unsafe.Alignof(WalkAction(0))]struct{} = [unsafe.Alignof(engine.WalkAction(0))]struct{}{}
 )
 
-// Bind creates a BoundTree from a Tree. The Tree must have been created with
-// a Language (via NewTree or a Parser). Returns a BoundTree that delegates to
-// the underlying Tree's Language and Source.
+// Bind returns a BoundTree for a tree that a parser returned. It takes the language and the
+// source from the tree.
 func Bind(tree *Tree) *BoundTree {
 	r0 := engine.Bind((*engine.Tree)(unsafe.Pointer(tree)))
 	return (*BoundTree)(unsafe.Pointer(r0))

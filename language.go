@@ -32,21 +32,41 @@ var (
 type Language struct {
 	eng engine.Language
 
-	Name               string
-	LanguageVersion    uint32
-	SymbolCount        uint32
-	TokenCount         uint32
+	// Name is the name of the language, such as "go".
+	Name string
+	// LanguageVersion is the ABI version of the grammar.
+	LanguageVersion uint32
+	// SymbolCount is the number of symbols without the aliases. The first TokenCount of them are the
+	// tokens.
+	SymbolCount uint32
+	TokenCount  uint32
+	// ExternalTokenCount is the number of tokens that the ExternalScanner reads.
 	ExternalTokenCount uint32
-	StateCount         uint32
-	FieldCount         uint32
-	SymbolNames        []string
-	SymbolMetadata     []SymbolMetadata
-	FieldNames         []string
-	SupertypeSymbols   []Symbol
-	Metadata           LanguageMetadata
-	ExternalScanner    ExternalScanner
-	ExternalSymbols    []Symbol
-	ExternalLexStates  [][]bool
+	// StateCount is the number of parse states.
+	StateCount uint32
+	// FieldCount is the number of fields. They are numbered from 1.
+	FieldCount uint32
+	// SymbolNames has the name of each symbol. Symbol 0 is the end of the text. The aliases follow
+	// after SymbolCount.
+	SymbolNames []string
+	// SymbolMetadata has the kind of each symbol, in the order of SymbolNames.
+	SymbolMetadata []SymbolMetadata
+	// FieldNames has the name of each field. FieldNames[0] is empty. A grammar without fields has
+	// no names at all.
+	FieldNames []string
+	// SupertypeSymbols lists the symbols that stand for a group of others, such as "expression".
+	// Grammars below version 15 do not have this list: there, look at SymbolMetadata.Supertype.
+	SupertypeSymbols []Symbol
+	// Metadata is the version of the grammar.
+	Metadata LanguageMetadata
+	// ExternalScanner reads the tokens that the tables cannot describe. LoadLanguage leaves it nil:
+	// set it before the first parse, or use grammars.LoadLanguage.
+	ExternalScanner ExternalScanner
+	// ExternalSymbols has the symbol of each external token, for ExternalLexer.SetResultSymbol.
+	ExternalSymbols []Symbol
+	// ExternalLexStates tells which external tokens are possible in each state of the scanner. A row
+	// of it is the argument validSymbols of ExternalScanner.Scan.
+	ExternalLexStates [][]bool
 }
 
 var _ [0]struct{} = [unsafe.Offsetof(Language{}.eng)]struct{}{}
@@ -227,7 +247,8 @@ func (l *Language) Version() uint32 {
 	return r0
 }
 
-// LanguageMetadata holds the grammar's semantic version (ABI 15+).
+// LanguageMetadata is the version of the grammar, such as 0.25.1. It is zero in a grammar for an ABI
+// below 15.
 type LanguageMetadata struct {
 	MajorVersion uint8
 	MinorVersion uint8
@@ -259,11 +280,17 @@ var (
 	_ [unsafe.Alignof(Symbol(0))]struct{} = [unsafe.Alignof(engine.Symbol(0))]struct{}{}
 )
 
-// SymbolMetadata holds display information about a symbol.
+// SymbolMetadata tells what kind of symbol a symbol is.
 type SymbolMetadata struct {
-	Name      string
-	Visible   bool
-	Named     bool
+	// Name is the name of its nodes.
+	Name string
+	// Visible reports whether it has nodes in the tree. The children of other symbols go to the node
+	// above.
+	Visible bool
+	// Named is true for a rule or a named token, such as "identifier", and false for a text of the
+	// grammar, such as "(".
+	Named bool
+	// Supertype reports whether it stands for a group of other symbols, such as "expression".
 	Supertype bool
 }
 
