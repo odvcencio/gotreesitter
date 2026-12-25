@@ -60,7 +60,7 @@ purpose in these cases:
   not go to the children of that node, so it misses the match.
 
 `TestParityQueryAPI` (`cgo_harness/parity_query_api_test.go`) compares `Query` with
-C for every highlight and tags query that gotreesitter ships: 290 queries with 7,160
+C for every highlight and tags query that gotreesitter ships: 290 queries with 7,161
 patterns in 206 languages. The compiled steps, the names and positions, and the answers
 of `IsPatternRooted`, `IsPatternNonLocal` and `CaptureQuantifierForID` are equal. So are the matches and the
 captures in a sample of each language, for the patterns whose predicates the C binding
