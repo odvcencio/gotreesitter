@@ -11,7 +11,7 @@ const (
 	// Built-in symbol IDs matching tree-sitter C (C/parser.h, C/language.h:11).
 	symError       uint16 = 0xFFFF // ts_builtin_sym_error
 	symErrorRepeat uint16 = 0xFFFE // ts_builtin_sym_error_repeat
-	SymNeverMatch  uint16 = 0xFFFD // sentinel for lowered unmatchable steps
+	SymNeverMatch  uint16 = 0xFFFD // no node has it; see CompileOptions.AllowUnknownNames
 	wildcardSymbol uint16 = 0      // WILDCARD_SYMBOL (C/query.c:358)
 
 	// ABI version thresholds matching C/language.h:13-14.
@@ -84,8 +84,10 @@ type Language struct {
 	SupertypeMapEntries []uint16
 
 	// Tables provides the parse tables for pattern analysis
-	// (C ts_language_lookaheads). When nil, parse-table analysis cannot run.
-	Tables *ccore.Tables
+	// (C ts_language_lookaheads). When nil, the first analysis gets them from
+	// LoadTables. Without either, parse-table analysis cannot run.
+	Tables     *ccore.Tables
+	LoadTables func() *ccore.Tables
 
 	initOnce     sync.Once
 	publicMap    []uint16
@@ -329,7 +331,9 @@ func (l *Language) fieldMap(prodID uint16) []FieldEntry {
 	return l.FieldMapEntries[sl[0]:end]
 }
 
-// aliasesForSymbol is C ts_language_aliases_for_symbol (C/language.h:260).
+// aliasesForSymbol is C ts_language_aliases_for_symbol (C/language.h:260). C's tables
+// list public symbols. A grammar file without C's public symbol map gets one that can
+// choose another of the symbols with the same name, so callers map the result again.
 func (l *Language) aliasesForSymbol(orig uint16, fallback *[1]uint16) []uint16 {
 	if int(orig) < len(l.NonTerminalAliasMap) && len(l.NonTerminalAliasMap[orig]) > 0 {
 		return l.NonTerminalAliasMap[orig]

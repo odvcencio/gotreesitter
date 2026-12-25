@@ -775,7 +775,7 @@ func TaggerCoreCapsDirtyCountForTest(tg *Tagger) int {
 	full := tg.coreCapsBuf[:cap(tg.coreCapsBuf)]
 	dirty := 0
 	for i := range full {
-		if full[i] != (queryValueCapture[ccore.Node]{}) {
+		if full[i] != (queryValueCapture{}) {
 			dirty++
 		}
 	}

@@ -82,24 +82,10 @@ func NewParserPoolWithConfig(lang *Language, cfg *ParserPoolConfig) *ParserPool 
 
 // NewQueryWithConfig compiles a query using a pre-populated QueryCompileOptions.
 func NewQueryWithConfig(source string, lang *Language, cfg *QueryCompileOptions) (*Query, error) {
-	p := &queryParser{
-		input: source,
-		lang:  lang,
-		q: &Query{
-			captures: []string{},
-			source:   source,
-			lang:     lang,
-		},
+	if cfg == nil {
+		return NewQuery(source, lang)
 	}
-	if err := p.parse(); err != nil {
-		return nil, err
-	}
-	if cfg != nil && cfg.strictPatternValidation {
-		if issues := ValidateQueryPatterns(lang, p.q); len(issues) > 0 {
-			return nil, fmt.Errorf("%s", issues[0].String())
-		}
-	}
-	return p.q, nil
+	return compileQuery(source, lang, *cfg)
 }
 
 // NewHighlighterWithApply constructs a Highlighter and runs apply before
