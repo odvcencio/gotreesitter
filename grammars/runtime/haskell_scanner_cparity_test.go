@@ -3,7 +3,9 @@
 package grammarruntime
 
 import (
+	"encoding/binary"
 	"encoding/hex"
+	"reflect"
 	"testing"
 	"time"
 
@@ -165,5 +167,153 @@ func TestHaskellScannerEmptyAndUnterminatedInput(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatalf("scan of %q did not finish", src)
 		}
+	}
+}
+
+func hsMakeSerialized(n int) []byte {
+	st := &hsState{
+		newline:  hsNewline{state: hsNProcess, end: 8, indent: 7, eof: true, noSemi: false, skipSemi: true, unsafe: false},
+		contexts: make([]hsContext, n),
+	}
+	for i := range st.contexts {
+		st.contexts[i] = hsContext{sort: uint8(i%7 + 1), indent: uint32(i * 2)}
+	}
+	buf := make([]byte, hsSerializationBufferSize)
+	sz := hsSerialize(st, buf)
+	out := make([]byte, sz)
+	copy(out, buf[:sz])
+	return out
+}
+
+func hsDeserializeReference(state *hsState, buf []byte) {
+	if len(buf) == 0 || len(buf) > hsSerializationBufferSize {
+		state.contexts = state.contexts[:0]
+		state.newline = hsNewline{state: hsNResume}
+		return
+	}
+	var padded [hsSerializationBufferSize]byte
+	copy(padded[:], buf)
+	n := binary.LittleEndian.Uint32(padded[0:])
+	if n > hsMaxCContexts {
+		state.contexts = state.contexts[:0]
+		state.newline = hsNewline{state: hsNResume}
+		return
+	}
+	buf = padded[:]
+	state.newline.state = uint8(binary.LittleEndian.Uint32(buf[4:]))
+	state.newline.end = int(binary.LittleEndian.Uint32(buf[8:]))
+	state.newline.indent = binary.LittleEndian.Uint32(buf[12:])
+	state.newline.eof = buf[16] != 0
+	state.newline.noSemi = buf[17] != 0
+	state.newline.skipSemi = buf[18] != 0
+	state.newline.unsafe = buf[19] != 0
+	if cap(state.contexts) < int(n) {
+		state.contexts = make([]hsContext, n)
+	} else {
+		state.contexts = state.contexts[:n]
+	}
+	i := hsSerializeHeaderSize
+	for j := range state.contexts {
+		state.contexts[j].sort = uint8(binary.LittleEndian.Uint32(buf[i:]))
+		state.contexts[j].indent = binary.LittleEndian.Uint32(buf[i+4:])
+		i += hsSerializeContextSize
+	}
+}
+
+func TestHaskellDeserializeFastPathAndEdges(t *testing.T) {
+	// Full serialized round-trips with zero allocations when capacity suffices.
+	for _, n := range []int{0, 1, 8, hsMaxCContexts} {
+		data := hsMakeSerialized(n)
+		got := hsState{contexts: make([]hsContext, 0, n)}
+		want := hsState{contexts: make([]hsContext, 0, n)}
+		hsDeserialize(&got, data)
+		hsDeserializeReference(&want, data)
+		if got.newline != want.newline || !reflect.DeepEqual(got.contexts, want.contexts) {
+			t.Fatalf("n=%d mismatch: got=%+v want=%+v", n, got, want)
+		}
+		if allocs := testing.AllocsPerRun(100, func() { hsDeserialize(&got, data) }); allocs != 0 {
+			t.Fatalf("n=%d allocs = %v, want 0", n, allocs)
+		}
+	}
+
+	// Short/truncated buffers must match zero-padded 1024-byte deserialization.
+	shortCases := []struct {
+		name string
+		buf  []byte
+	}{
+		{"len-1", []byte{0x02}},
+		{"len-4", []byte{0x02, 0x00, 0x00, 0x00}},
+		{"len-19", []byte{0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01}},
+		{"len-20-n2", func() []byte {
+			b := make([]byte, hsSerializeHeaderSize)
+			binary.LittleEndian.PutUint32(b[0:], 2)
+			binary.LittleEndian.PutUint32(b[4:], hsNProcess)
+			binary.LittleEndian.PutUint32(b[8:], 9)
+			binary.LittleEndian.PutUint32(b[12:], 4)
+			b[16], b[17], b[18], b[19] = 1, 0, 1, 1
+			return b
+		}()},
+		{"len-23-n2", func() []byte {
+			b := make([]byte, 23)
+			binary.LittleEndian.PutUint32(b[0:], 2)
+			binary.LittleEndian.PutUint32(b[4:], hsNProcess)
+			b[20] = 0x03
+			return b
+		}()},
+	}
+	for _, tc := range shortCases {
+		var got, want hsState
+		hsDeserialize(&got, tc.buf)
+		hsDeserializeReference(&want, tc.buf)
+		if got.newline != want.newline || !reflect.DeepEqual(got.contexts, want.contexts) {
+			t.Fatalf("%s mismatch: got=%+v want=%+v", tc.name, got, want)
+		}
+	}
+
+	// Empty, oversized, and overflowing context count reset to hsNResume with 0 contexts.
+	resetCases := []struct {
+		name string
+		buf  []byte
+	}{
+		{"empty", nil},
+		{"len-0", []byte{}},
+		{"oversized-1025", make([]byte, hsSerializationBufferSize+1)},
+		{"count-overflow", func() []byte {
+			b := make([]byte, hsSerializeHeaderSize)
+			binary.LittleEndian.PutUint32(b[0:], hsMaxCContexts+1)
+			return b
+		}()},
+	}
+	for _, tc := range resetCases {
+		st := hsState{
+			newline:  hsNewline{state: hsNProcess, indent: 7, skipSemi: true},
+			contexts: []hsContext{{sort: 1, indent: 2}},
+		}
+		hsDeserialize(&st, tc.buf)
+		if st.newline != (hsNewline{state: hsNResume}) || len(st.contexts) != 0 {
+			t.Fatalf("%s reset = %+v, want hsNResume with 0 contexts", tc.name, st)
+		}
+	}
+}
+
+func BenchmarkHaskellDeserialize(b *testing.B) {
+	for _, tc := range []struct {
+		name string
+		n    int
+	}{
+		{"ctx-0", 0},
+		{"ctx-1", 1},
+		{"ctx-8", 8},
+		{"ctx-125", hsMaxCContexts},
+	} {
+		data := hsMakeSerialized(tc.n)
+		b.Run(tc.name, func(b *testing.B) {
+			st := hsState{contexts: make([]hsContext, 0, tc.n)}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				hsDeserialize(&st, data)
+			}
+		})
 	}
 }

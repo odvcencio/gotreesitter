@@ -2341,15 +2341,22 @@ func hsDeserialize(state *hsState, buf []byte) {
 		state.newline = hsNewline{state: hsNResume}
 		return
 	}
-	var padded [hsSerializationBufferSize]byte
-	copy(padded[:], buf)
-	n := binary.LittleEndian.Uint32(padded[0:])
+	if len(buf) < hsSerializeHeaderSize {
+		var padded [hsSerializationBufferSize]byte
+		copy(padded[:], buf)
+		buf = padded[:]
+	}
+	n := binary.LittleEndian.Uint32(buf[0:])
 	if n > hsMaxCContexts {
 		state.contexts = state.contexts[:0]
 		state.newline = hsNewline{state: hsNResume}
 		return
 	}
-	buf = padded[:]
+	if need := hsSerializeHeaderSize + int(n)*hsSerializeContextSize; len(buf) < need {
+		var padded [hsSerializationBufferSize]byte
+		copy(padded[:], buf)
+		buf = padded[:]
+	}
 	state.newline.state = uint8(binary.LittleEndian.Uint32(buf[4:]))
 	state.newline.end = int(binary.LittleEndian.Uint32(buf[8:]))
 	state.newline.indent = binary.LittleEndian.Uint32(buf[12:])
