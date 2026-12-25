@@ -923,14 +923,16 @@ func kotlinAdvanceMatchWord(lexer *gotreesitter.ExternalLexer, word string) bool
 // kotlinCheckModifierThenConstructor checks if the input is a visibility
 // modifier followed by whitespace and "constructor".
 func kotlinCheckModifierThenConstructor(lexer *gotreesitter.ExternalLexer) bool {
-	var word []byte
-	for kotlinIsWordChar(lexer.Lookahead()) && len(word) < 19 {
-		word = append(word, byte(lexer.Lookahead()))
+	var word [19]byte
+	n := 0
+	for kotlinIsWordChar(lexer.Lookahead()) && n < len(word) {
+		word[n] = byte(lexer.Lookahead())
+		n++
 		lexer.Advance(true)
 	}
 
-	w := string(word)
-	if w != "public" && w != "private" && w != "protected" && w != "internal" {
+	w := word[:n]
+	if string(w) != "public" && string(w) != "private" && string(w) != "protected" && string(w) != "internal" {
 		return false
 	}
 

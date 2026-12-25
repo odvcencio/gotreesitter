@@ -667,7 +667,8 @@ var scaExpressionTails = []string{
 }
 
 func scaWordIsExpressionTail(lexer *gotreesitter.ExternalLexer) bool {
-	word, length, _ := scaReadWord(lexer, make([]byte, 0, 8)) // sizeof "finally"
+	var buf [8]byte // sizeof "finally"
+	word, length, _ := scaReadWord(lexer, buf[:0])
 	return length > 0 && scaWordIn(word, scaExpressionTails)
 }
 
@@ -715,7 +716,8 @@ func scaInlineModifierFollows(lexer *gotreesitter.ExternalLexer) bool {
 	for scaIsSpace(lexer.Lookahead()) {
 		lexer.Advance(false)
 	}
-	word, length, _ := scaReadWord(lexer, make([]byte, 0, 12)) // sizeof "transparent"
+	var buf [12]byte // sizeof "transparent"
+	word, length, _ := scaReadWord(lexer, buf[:0])
 	return length > 0 && scaWordIn(word, scaDefinitionStarts)
 }
 
@@ -723,7 +725,8 @@ func scaInlineModifierFollows(lexer *gotreesitter.ExternalLexer) bool {
 // `case`, marking a definition not a clause. Advances the lexer.
 func scaIsCaseDefinitionWord(lexer *gotreesitter.ExternalLexer) bool {
 	scaAdvancePastBlanks(lexer)
-	word, length, _ := scaReadWord(lexer, make([]byte, 0, 7)) // sizeof "object"
+	var buf [7]byte // sizeof "object"
+	word, length, _ := scaReadWord(lexer, buf[:0])
 	return length > 0 && (string(word) == "class" || string(word) == "object")
 }
 
@@ -1060,7 +1063,8 @@ func scaScanRestOfLine(lexer *gotreesitter.ExternalLexer) scaLineScan {
 			}
 			r.endsConditional = false
 		case scaIsWordStart(c):
-			word, length, _ := scaReadWord(lexer, make([]byte, 0, 5)) // sizeof "then"
+			var buf [5]byte // sizeof "then"
+			word, length, _ := scaReadWord(lexer, buf[:0])
 			r.endsConditional = depth == 0 && length > 0 && (string(word) == "then" || string(word) == "do")
 		default:
 			r.endsConditional = false
@@ -1385,7 +1389,8 @@ func scaScanImpl(
 		entry := indentationSize
 		switch lexer.Lookahead() {
 		case 'e', 'c', 'f', 'y', 'd':
-			word, length, _ := scaReadWord(lexer, make([]byte, 0, 8)) // sizeof "finally"
+			var buf [8]byte // sizeof "finally"
+			word, length, _ := scaReadWord(lexer, buf[:0])
 			if length > 0 && scaWordIn(word, scaBlockOpeningStoppers) {
 				// The keyword belongs to an enclosing construct. Where its
 				// gate is valid and the word is a gated one, emit it
@@ -1614,7 +1619,8 @@ func scaScanImpl(
 		// A keyword that continues the enclosing expression suppresses the
 		// semicolon, even when several are valid at once.
 		if scaIsWordStart(lexer.Lookahead()) {
-			word, length, underscoreTail := scaReadWord(lexer, make([]byte, 0, 8)) // sizeof "finally"
+			var buf [8]byte // sizeof "finally"
+			word, length, underscoreTail := scaReadWord(lexer, buf[:0])
 			// A name whose last characters are operator ones is an
 			// operator too, so a line starting with it continues the line
 			// above.
@@ -1694,7 +1700,8 @@ func scaScanImpl(
 			lexer.MarkEnd()
 		}
 		// Sized for the longest word above.
-		word, length, _ := scaReadWord(lexer, make([]byte, 0, 12)) // sizeof "transparent"
+		var buf [12]byte // sizeof "transparent"
+		word, length, _ := scaReadWord(lexer, buf[:0])
 		if length > 0 {
 			if caseDefinitionArm && string(word) == "case" {
 				lexer.MarkEnd()
@@ -1878,7 +1885,8 @@ func scaScanImpl(
 		// A next line starting with a definition or modifier keyword
 		// begins a new statement, so the operator was postfix.
 		if lexer.Lookahead() >= 'a' && lexer.Lookahead() <= 'z' {
-			word, length, _ := scaReadWord(lexer, make([]byte, 0, 10)) // sizeof "protected"
+			var buf [10]byte // sizeof "protected"
+			word, length, _ := scaReadWord(lexer, buf[:0])
 			if length > 0 && scaWordIn(word, scaDefinitionWords) {
 				lexer.SetResultSymbol(symbols[postfixSym])
 				return true, postfixSym
@@ -2001,7 +2009,8 @@ func scaScanImpl(
 		switch lexer.Lookahead() {
 		case 'c', 'e', 'f', 't', 'y':
 			lexer.MarkEnd()
-			word, length, _ := scaReadWord(lexer, make([]byte, 0, 8)) // sizeof "finally"
+			var buf [8]byte // sizeof "finally"
+			word, length, _ := scaReadWord(lexer, buf[:0])
 			if length > 0 && scaWordIn(word, scaTailWords) {
 				lexer.SetResultSymbol(symbols[scaTokControlTailGate])
 				return true, scaTokControlTailGate
