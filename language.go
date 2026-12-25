@@ -168,6 +168,18 @@ func (l *Language) IsSupertype(sym Symbol) bool {
 	return r0
 }
 
+// NextState returns the state of the parser after it has read a symbol in a state, or 0 if it
+// does not go on with the symbol there: the grammar does not allow it, or a rule has to end
+// first. So a program can go on from Node.NextParseState with symbols that are not in the text,
+// and a LookaheadIterator then lists what can follow, for example to suggest the next word. The
+// symbol is one of the grammar, as Node.GrammarSymbol returns it.
+//
+// It gives the answers of C's ts_language_next_state (C/language.c:236).
+func (l *Language) NextState(state StateID, symbol Symbol) StateID {
+	r0 := l.engine().NextState(engine.StateID(state), engine.Symbol(symbol))
+	return StateID(r0)
+}
+
 // Size returns an approximate number of bytes retained by the decoded language
 // tables and lazily-built lookup caches. It is intended for diagnostics and
 // cache policy decisions, not as an exact Go heap accounting API.

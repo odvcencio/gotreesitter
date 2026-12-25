@@ -8,6 +8,27 @@ import (
 	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
+const (
+	// CaptureQuantifierOne means exactly one, as in (identifier) @name.
+	CaptureQuantifierOne CaptureQuantifier = "one"
+	// CaptureQuantifierOneOrMore means at least one, as in (comment)+ @doc.
+	CaptureQuantifierOneOrMore CaptureQuantifier = "one_or_more"
+	// CaptureQuantifierZero means none: the pattern does not have the capture.
+	CaptureQuantifierZero CaptureQuantifier = "zero"
+	// CaptureQuantifierZeroOrMore means any number, as in (comment)* @doc.
+	CaptureQuantifierZeroOrMore CaptureQuantifier = "zero_or_more"
+	// CaptureQuantifierZeroOrOne means one at most, as in (comment)? @doc.
+	CaptureQuantifierZeroOrOne CaptureQuantifier = "zero_or_one"
+)
+
+// CaptureQuantifier says how many nodes a match of a pattern has for one capture name.
+type CaptureQuantifier string
+
+var (
+	_ [unsafe.Sizeof(CaptureQuantifier(""))]struct{}  = [unsafe.Sizeof(engine.CaptureQuantifier(""))]struct{}{}
+	_ [unsafe.Alignof(CaptureQuantifier(""))]struct{} = [unsafe.Alignof(engine.CaptureQuantifier(""))]struct{}{}
+)
+
 // LookaheadIterator iterates over valid symbols for a given parse state.
 // It precomputes the full set of symbols that have valid parse actions in
 // the specified state, enabling autocomplete and error diagnostic use cases.
@@ -95,6 +116,15 @@ func (q *Query) CaptureNameForID(id uint32) (string, bool) {
 func (q *Query) CaptureNames() []string {
 	r0 := (*engine.Query)(unsafe.Pointer(q)).CaptureNames()
 	return r0
+}
+
+// CaptureQuantifierForID returns how many nodes a match of a pattern has for the capture with
+// the given id. The id is the place of the name in CaptureNames.
+//
+// It gives the answers of C's ts_query_capture_quantifier_for_id (C/query.c:3288).
+func (q *Query) CaptureQuantifierForID(patternIndex uint32, captureID uint32) CaptureQuantifier {
+	r0 := (*engine.Query)(unsafe.Pointer(q)).CaptureQuantifierForID(patternIndex, captureID)
+	return CaptureQuantifier(r0)
 }
 
 // DisableCapture removes captures with the given name from future query
