@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // BlobOmits lists the sections that a Language decoded from a ts2go blob
@@ -38,7 +38,7 @@ func Without(lines []string, drop func(section string) bool) []string {
 // 22 Sep 2026) lack it on the state where C accepts ts_builtin_sym_end. It
 // fails when the state already has an accept, so a test that calls it stops
 // once the blob is regenerated.
-func RestoreEndAccept(lang *gts.Language, state int) error {
+func RestoreEndAccept(lang *engine.LanguageFields, state int) error {
 	if state < 0 || state >= len(lang.LexStates) {
 		return fmt.Errorf("lex state %d: the blob has %d", state, len(lang.LexStates))
 	}
@@ -54,7 +54,7 @@ func RestoreEndAccept(lang *gts.Language, state int) error {
 // error state to the action list of another cell of the same state, for the
 // comparer's self-tests. It returns the state and the field index of the cell
 // in that state's L4 record, and the cell's text before and after.
-func ChangeOneCell(lang *gts.Language) (state, field int, before, after string, err error) {
+func ChangeOneCell(lang *engine.LanguageFields) (state, field int, before, after string, err error) {
 	if lang.LargeStateCount < 2 {
 		return 0, 0, "", "", fmt.Errorf("no large state after the error state")
 	}

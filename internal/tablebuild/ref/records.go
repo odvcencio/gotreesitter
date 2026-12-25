@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 // Extra holds what a generated parser.c has and a Language does not. A nil
@@ -38,7 +38,7 @@ func joinInts[T ~int | ~uint16 | ~uint32](xs []T, sep string) string {
 // LanguageRecords returns the records of a Language in C's numbering. With
 // tables "L4" it writes layers L1, L2, L4, L5 and L6; with "L3" (a table
 // written without merging, parser-noopt.c) it writes only the L3 tables.
-func LanguageRecords(lang *gts.Language, x Extra, tables string) ([]string, error) {
+func LanguageRecords(lang *engine.LanguageFields, x Extra, tables string) ([]string, error) {
 	if tables != "L3" && tables != "L4" {
 		return nil, fmt.Errorf("tables layer %q: want L3 or L4", tables)
 	}
@@ -71,7 +71,7 @@ type cell struct {
 
 // stateCells reads every non-empty cell of every state, large and small, in
 // symbol order.
-func stateCells(lang *gts.Language) ([][]cell, error) {
+func stateCells(lang *engine.LanguageFields) ([][]cell, error) {
 	if len(lang.LargeStateGotos) != 0 {
 		return nil, fmt.Errorf("LargeStateGotos is not read by the records")
 	}
@@ -125,9 +125,9 @@ func stateCells(lang *gts.Language) ([][]cell, error) {
 	return out, nil
 }
 
-func actionText(a gts.ParseAction) string {
+func actionText(a engine.ParseAction) string {
 	switch a.Type {
-	case gts.ParseActionShift:
+	case engine.ParseActionShift:
 		s := "S" + itoa(int(a.State))
 		if a.Extra {
 			s += "x"
@@ -136,11 +136,11 @@ func actionText(a gts.ParseAction) string {
 			s += "r"
 		}
 		return s
-	case gts.ParseActionReduce:
+	case engine.ParseActionReduce:
 		return fmt.Sprintf("R%d/%d/%d/%d", a.Symbol, a.ChildCount, a.DynamicPrecedence, a.ProductionID)
-	case gts.ParseActionAccept:
+	case engine.ParseActionAccept:
 		return "A"
-	case gts.ParseActionRecover:
+	case engine.ParseActionRecover:
 		return "E"
 	}
 	return fmt.Sprintf("?%d", a.Type)
@@ -148,7 +148,7 @@ func actionText(a gts.ParseAction) string {
 
 // cellText is one field of a state record: "sym=A<offset>[actions]" for a
 // token, "sym=G<state>" for a non-terminal.
-func cellText(lang *gts.Language, c cell) string {
+func cellText(lang *engine.LanguageFields, c cell) string {
 	if c.sym >= int(lang.TokenCount) {
 		return fmt.Sprintf("%d=G%d", c.sym, c.val)
 	}
@@ -163,7 +163,7 @@ func cellText(lang *gts.Language, c cell) string {
 	return fmt.Sprintf("%d=A%d[%s]", c.sym, c.val, strings.Join(parts, " "))
 }
 
-func tableRecords(lang *gts.Language, x Extra, cells [][]cell, layer string) []string {
+func tableRecords(lang *engine.LanguageFields, x Extra, cells [][]cell, layer string) []string {
 	out := []string{line(layer, "counts",
 		"states="+itoa(int(lang.StateCount)), "large="+itoa(int(lang.LargeStateCount)),
 		"symbols="+itoa(int(lang.SymbolCount)), "tokens="+itoa(int(lang.TokenCount)),
@@ -192,8 +192,8 @@ func tableRecords(lang *gts.Language, x Extra, cells [][]cell, layer string) []s
 	return out
 }
 
-func symbolMeta(lang *gts.Language, i int) string {
-	var m gts.SymbolMetadata
+func symbolMeta(lang *engine.LanguageFields, i int) string {
+	var m engine.SymbolMetadata
 	if i < len(lang.SymbolMetadata) {
 		m = lang.SymbolMetadata[i]
 	}
@@ -202,7 +202,7 @@ func symbolMeta(lang *gts.Language, i int) string {
 
 // fieldMapText is the field map of one production id: field:child, with "i"
 // for an inherited entry, in the stored order.
-func fieldMapText(lang *gts.Language, id int) string {
+func fieldMapText(lang *engine.LanguageFields, id int) string {
 	if id >= len(lang.FieldMapSlices) {
 		return ""
 	}
@@ -221,7 +221,7 @@ func fieldMapText(lang *gts.Language, id int) string {
 
 // aliasText is the alias sequence of one production id without trailing
 // zeros (no alias at that child).
-func aliasText(lang *gts.Language, id int) string {
+func aliasText(lang *engine.LanguageFields, id int) string {
 	if id >= len(lang.AliasSequences) {
 		return ""
 	}
@@ -251,7 +251,7 @@ func fileName(name string) string { return strings.ReplaceAll(name, "?", `\?`) }
 // QuoteName quotes a symbol name for a record.
 func QuoteName(name string) string { return strconv.Quote(fileName(name)) }
 
-func preparedRecords(lang *gts.Language) []string {
+func preparedRecords(lang *engine.LanguageFields) []string {
 	var syms, aliases, fieldMaps []string
 	for i, name := range lang.SymbolNames {
 		syms = append(syms, line("L1", "symbol", QuoteName(name), symbolMeta(lang, i)))
@@ -289,7 +289,7 @@ func preparedRecords(lang *gts.Language) []string {
 	return out
 }
 
-func numberingRecords(lang *gts.Language, x Extra, cells [][]cell) []string {
+func numberingRecords(lang *engine.LanguageFields, x Extra, cells [][]cell) []string {
 	var out []string
 	for i, name := range lang.SymbolNames {
 		out = append(out, line("L2", "symbol", itoa(i), QuoteName(name)))
@@ -323,7 +323,7 @@ type seg struct {
 // order (the order the lexer reads them) and merges neighbouring ranges with
 // the same target and skip flag. Two lists that the lexer cannot tell apart
 // give the same result.
-func canonicalRanges(ts []gts.LexTransition) []seg {
+func canonicalRanges(ts []engine.LexTransition) []seg {
 	var pts []rune
 	for _, t := range ts {
 		if t.Lo <= t.Hi {
@@ -351,7 +351,7 @@ func canonicalRanges(ts []gts.LexTransition) []seg {
 	return out
 }
 
-func lexStateRecord(kind string, i int, st gts.LexState) string {
+func lexStateRecord(kind string, i int, st engine.LexState) string {
 	f := []string{"L5", kind, itoa(i),
 		"accept=" + itoa(int(st.AcceptToken)), fmt.Sprintf("end=%v", st.AcceptEOF), fmt.Sprintf("skip=%v", st.Skip),
 		"priority=" + itoa(int(st.AcceptPriority)), "eof=" + itoa(st.EOF), "default=" + itoa(st.Default)}
@@ -365,7 +365,7 @@ func lexStateRecord(kind string, i int, st gts.LexState) string {
 	return line(f...)
 }
 
-func lexRecords(lang *gts.Language, cells [][]cell) ([]string, error) {
+func lexRecords(lang *engine.LanguageFields, cells [][]cell) ([]string, error) {
 	if len(lang.LexModes) != int(lang.StateCount) {
 		return nil, fmt.Errorf("%d lex modes for %d states", len(lang.LexModes), lang.StateCount)
 	}

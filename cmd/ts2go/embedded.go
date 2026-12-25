@@ -5,20 +5,22 @@ import (
 	"strings"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	"github.com/odvcencio/gotreesitter/internal/tablebuild"
 )
 
-// BuildLanguage materializes a runtime language directly from extracted parser data.
-func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
-	lang := &gotreesitter.Language{
-		Name:                                     g.Name,
-		LanguageVersion:                          uint32(g.LanguageVersion),
-		SymbolCount:                              uint32(g.SymbolCount),
-		TokenCount:                               uint32(g.TokenCount),
-		ExternalTokenCount:                       uint32(g.ExternalTokenCount),
-		StateCount:                               uint32(g.StateCount),
-		LargeStateCount:                          uint32(g.LargeStateCount),
-		FieldCount:                               uint32(g.FieldCount),
+// BuildLanguage makes the fields of a runtime language from extracted parser data.
+func BuildLanguage(g *ExtractedGrammar) *engine.LanguageFields {
+	lang := &engine.LanguageFields{
+		LanguageName:       g.Name,
+		LanguageVersion:    uint32(g.LanguageVersion),
+		SymbolCount:        uint32(g.SymbolCount),
+		TokenCount:         uint32(g.TokenCount),
+		ExternalTokenCount: uint32(g.ExternalTokenCount),
+		StateCount:         uint32(g.StateCount),
+		LargeStateCount:    uint32(g.LargeStateCount),
+		FieldCount:         uint32(g.FieldCount),
 		ProductionIDCount:  uint32(g.ProductionIDCount),
 		InitialState:       1,
 	}
@@ -28,17 +30,17 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 	}
 
 	if len(g.SymbolMetadata) > 0 {
-		lang.SymbolMetadata = make([]gotreesitter.SymbolMetadata, len(g.SymbolMetadata))
+		lang.SymbolMetadata = make([]engine.SymbolMetadata, len(g.SymbolMetadata))
 		for i, m := range g.SymbolMetadata {
 			name := ""
 			if i < len(g.SymbolNames) {
 				name = g.SymbolNames[i]
 			}
-			lang.SymbolMetadata[i] = gotreesitter.SymbolMetadata{
-				Name:      name,
-				Visible:   m.Visible,
-				Named:     m.Named,
-				Supertype: m.Supertype,
+			lang.SymbolMetadata[i] = engine.SymbolMetadata{
+				SymbolName: name,
+				Visible:    m.Visible,
+				Named:      m.Named,
+				Supertype:  m.Supertype,
 			}
 		}
 	}
@@ -52,10 +54,10 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 	}
 
 	if len(g.FieldMapEntries) > 0 {
-		lang.FieldMapEntries = make([]gotreesitter.FieldMapEntry, len(g.FieldMapEntries))
+		lang.FieldMapEntries = make([]engine.FieldMapEntry, len(g.FieldMapEntries))
 		for i, e := range g.FieldMapEntries {
-			lang.FieldMapEntries[i] = gotreesitter.FieldMapEntry{
-				FieldID:    gotreesitter.FieldID(e.FieldID),
+			lang.FieldMapEntries[i] = engine.FieldMapEntry{
+				FieldID:    engine.FieldID(e.FieldID),
 				ChildIndex: uint8(e.ChildIndex),
 				Inherited:  e.Inherited,
 			}
@@ -63,24 +65,24 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 	}
 
 	if len(g.AliasSequences) > 0 {
-		lang.AliasSequences = make([][]gotreesitter.Symbol, len(g.AliasSequences))
+		lang.AliasSequences = make([][]engine.Symbol, len(g.AliasSequences))
 		for i, seq := range g.AliasSequences {
-			row := make([]gotreesitter.Symbol, len(seq))
+			row := make([]engine.Symbol, len(seq))
 			for j, sym := range seq {
-				row[j] = gotreesitter.Symbol(sym)
+				row[j] = engine.Symbol(sym)
 			}
 			lang.AliasSequences[i] = row
 		}
 	}
 	if len(g.NonTerminalAliasMap) > 0 {
-		lang.NonTerminalAliasMap = make([][]gotreesitter.Symbol, len(g.NonTerminalAliasMap))
+		lang.NonTerminalAliasMap = make([][]engine.Symbol, len(g.NonTerminalAliasMap))
 		for i, seq := range g.NonTerminalAliasMap {
 			if len(seq) == 0 {
 				continue
 			}
-			row := make([]gotreesitter.Symbol, len(seq))
+			row := make([]engine.Symbol, len(seq))
 			for j, sym := range seq {
-				row[j] = gotreesitter.Symbol(sym)
+				row[j] = engine.Symbol(sym)
 			}
 			lang.NonTerminalAliasMap[i] = row
 		}
@@ -103,9 +105,9 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 	lang.ParseActions = buildParseActions(g.ParseActions)
 
 	if len(g.LexModes) > 0 {
-		lang.LexModes = make([]gotreesitter.LexMode, len(g.LexModes))
+		lang.LexModes = make([]engine.LexMode, len(g.LexModes))
 		for i, lm := range g.LexModes {
-			lang.LexModes[i] = gotreesitter.LexMode{
+			lang.LexModes[i] = engine.LexMode{
 				LexState:          uint16(lm.LexState),
 				ExternalLexState:  uint16(lm.ExternalLexState),
 				ReservedWordSetID: uint16(lm.ReservedWordSetID),
@@ -123,13 +125,13 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 		lang.KeywordLexStates = convertLexStates(g.KeywordLexStates)
 	}
 	if g.KeywordCaptureToken > 0 {
-		lang.KeywordCaptureToken = gotreesitter.Symbol(g.KeywordCaptureToken)
+		lang.KeywordCaptureToken = engine.Symbol(g.KeywordCaptureToken)
 	}
 
 	if len(g.ExternalSymbols) > 0 {
-		lang.ExternalSymbols = make([]gotreesitter.Symbol, len(g.ExternalSymbols))
+		lang.ExternalSymbols = make([]engine.Symbol, len(g.ExternalSymbols))
 		for i, sym := range g.ExternalSymbols {
-			lang.ExternalSymbols[i] = gotreesitter.Symbol(sym)
+			lang.ExternalSymbols[i] = engine.Symbol(sym)
 		}
 	}
 	if len(g.ExternalLexStates) > 0 {
@@ -143,9 +145,9 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 	if g.MaxReservedWordSetSize > 0 {
 		lang.MaxReservedWordSetSize = uint16(g.MaxReservedWordSetSize)
 		if len(g.ReservedWords) > 0 {
-			lang.ReservedWords = make([]gotreesitter.Symbol, len(g.ReservedWords))
+			lang.ReservedWords = make([]engine.Symbol, len(g.ReservedWords))
 			for i, rw := range g.ReservedWords {
-				lang.ReservedWords[i] = gotreesitter.Symbol(rw)
+				lang.ReservedWords[i] = engine.Symbol(rw)
 			}
 		}
 	}
@@ -153,37 +155,37 @@ func BuildLanguage(g *ExtractedGrammar) *gotreesitter.Language {
 	// ABI 15: supertype hierarchy
 	if g.SupertypeCount > 0 {
 		if len(g.SupertypeSymbols) > 0 {
-			lang.SupertypeSymbols = make([]gotreesitter.Symbol, len(g.SupertypeSymbols))
+			lang.SupertypeSymbols = make([]engine.Symbol, len(g.SupertypeSymbols))
 			for i, sym := range g.SupertypeSymbols {
-				lang.SupertypeSymbols[i] = gotreesitter.Symbol(sym)
+				lang.SupertypeSymbols[i] = engine.Symbol(sym)
 			}
 		}
 		if len(g.SupertypeMapSlices) > 0 {
 			lang.SupertypeMapSlices = append([][2]uint16(nil), g.SupertypeMapSlices...)
 		}
 		if len(g.SupertypeMapEntries) > 0 {
-			lang.SupertypeMapEntries = make([]gotreesitter.Symbol, len(g.SupertypeMapEntries))
+			lang.SupertypeMapEntries = make([]engine.Symbol, len(g.SupertypeMapEntries))
 			for i, sym := range g.SupertypeMapEntries {
-				lang.SupertypeMapEntries[i] = gotreesitter.Symbol(sym)
+				lang.SupertypeMapEntries[i] = engine.Symbol(sym)
 			}
 		}
 	}
 
 	// ABI 15: language metadata (grammar semantic version)
 	if g.LanguageMetadataMajor > 0 || g.LanguageMetadataMinor > 0 || g.LanguageMetadataPatch > 0 {
-		lang.Metadata = gotreesitter.LanguageMetadata{
+		lang.Metadata = engine.LanguageMetadata{
 			MajorVersion: uint8(g.LanguageMetadataMajor),
 			MinorVersion: uint8(g.LanguageMetadataMinor),
 			PatchVersion: uint8(g.LanguageMetadataPatch),
 		}
 	}
 
-	gotreesitter.InferGeneratedRepeatAuxMetadata(lang)
+	engine.InferGeneratedRepeatAuxMetadata(lang)
 
 	return lang
 }
 
-func buildParseActions(groups []ActionGroup) []gotreesitter.ParseActionEntry {
+func buildParseActions(groups []ActionGroup) []engine.ParseActionEntry {
 	if len(groups) == 0 {
 		return nil
 	}
@@ -200,22 +202,22 @@ func buildParseActions(groups []ActionGroup) []gotreesitter.ParseActionEntry {
 		groupMap[groups[i].Index] = &groups[i]
 	}
 
-	entries := make([]gotreesitter.ParseActionEntry, maxIdx+1)
+	entries := make([]engine.ParseActionEntry, maxIdx+1)
 	for i := 0; i <= maxIdx; i++ {
 		ag, ok := groupMap[i]
 		if !ok {
 			continue
 		}
 
-		dst := gotreesitter.ParseActionEntry{
+		dst := engine.ParseActionEntry{
 			Reusable: ag.Reusable,
 		}
 		if len(ag.Actions) > 0 {
-			dst.Actions = make([]gotreesitter.ParseAction, len(ag.Actions))
+			dst.Actions = make([]engine.ParseAction, len(ag.Actions))
 			for j, a := range ag.Actions {
-				action := gotreesitter.ParseAction{
-					State:             gotreesitter.StateID(a.State),
-					Symbol:            gotreesitter.Symbol(a.Symbol),
+				action := engine.ParseAction{
+					State:             engine.StateID(a.State),
+					Symbol:            engine.Symbol(a.Symbol),
 					ChildCount:        uint8(a.ChildCount),
 					DynamicPrecedence: int16(a.Precedence),
 					ProductionID:      uint16(a.ProductionID),
@@ -224,15 +226,15 @@ func buildParseActions(groups []ActionGroup) []gotreesitter.ParseActionEntry {
 				}
 				switch a.Type {
 				case "shift":
-					action.Type = gotreesitter.ParseActionShift
+					action.Type = engine.ParseActionShift
 				case "reduce":
-					action.Type = gotreesitter.ParseActionReduce
+					action.Type = engine.ParseActionReduce
 				case "accept":
-					action.Type = gotreesitter.ParseActionAccept
+					action.Type = engine.ParseActionAccept
 				case "recover":
-					action.Type = gotreesitter.ParseActionRecover
+					action.Type = engine.ParseActionRecover
 				default:
-					action.Type = gotreesitter.ParseActionRecover
+					action.Type = engine.ParseActionRecover
 				}
 				dst.Actions[j] = action
 			}
@@ -242,20 +244,20 @@ func buildParseActions(groups []ActionGroup) []gotreesitter.ParseActionEntry {
 	return entries
 }
 
-func convertLexStates(src []LexStateEntry) []gotreesitter.LexState {
-	dst := make([]gotreesitter.LexState, len(src))
+func convertLexStates(src []LexStateEntry) []engine.LexState {
+	dst := make([]engine.LexState, len(src))
 	for i, s := range src {
-		state := gotreesitter.LexState{
-			AcceptToken: gotreesitter.Symbol(s.Accept),
+		state := engine.LexState{
+			AcceptToken: engine.Symbol(s.Accept),
 			AcceptEOF:   s.HasAccept && s.Accept == 0,
 			Skip:        false,
 			Default:     -1,
 			EOF:         s.EOF,
 		}
 		if len(s.Transitions) > 0 {
-			state.Transitions = make([]gotreesitter.LexTransition, len(s.Transitions))
+			state.Transitions = make([]engine.LexTransition, len(s.Transitions))
 			for j, t := range s.Transitions {
-				state.Transitions[j] = gotreesitter.LexTransition{
+				state.Transitions[j] = engine.LexTransition{
 					Lo:        t.Lo,
 					Hi:        t.Hi,
 					NextState: t.Next,
@@ -268,10 +270,9 @@ func convertLexStates(src []LexStateEntry) []gotreesitter.LexState {
 	return dst
 }
 
-// EncodeLanguageBlob serializes a language using the shared deterministic
-// runtime format, including the versioned LargeStateGotos trailer when needed.
-func EncodeLanguageBlob(lang *gotreesitter.Language) ([]byte, error) {
-	return gotreesitter.EncodeLanguageBlob(lang)
+// EncodeLanguageBlob writes a language as a grammar file.
+func EncodeLanguageBlob(lang *engine.LanguageFields) ([]byte, error) {
+	return gotreesitter.EncodeLanguageBlob(langtables.New(lang))
 }
 
 // GenerateEmbeddedGo produces a small wrapper that lazy-loads an embedded blob.

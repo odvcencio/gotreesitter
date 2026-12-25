@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"reflect"
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // newProductionBig3Parser returns a parser pinned to the production route.
@@ -33,14 +33,7 @@ func (pythonTestIncrementalReuseScanner) PreservesStateOnScanFailure() bool { re
 
 func pythonLanguageWithTestIncrementalScannerReuse() *gotreesitter.Language {
 	base := grammars.PythonLanguage()
-	src := reflect.ValueOf(base).Elem()
-	dst := reflect.New(src.Type()).Elem()
-	for i := 0; i < src.NumField(); i++ {
-		if src.Type().Field(i).IsExported() {
-			dst.Field(i).Set(src.Field(i))
-		}
-	}
-	clone := dst.Addr().Interface().(*gotreesitter.Language)
+	clone := langtables.New(langtables.Fields(base))
 	clone.ExternalScanner = pythonTestIncrementalReuseScanner{ExternalScanner: base.ExternalScanner}
 	return clone
 }

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 func TestCompareNamesFirstField(t *testing.T) {
@@ -85,7 +85,7 @@ func TestSectionOfNamesTheFieldOfL6(t *testing.T) {
 }
 
 func TestCanonicalRangesFollowFirstMatch(t *testing.T) {
-	ts := []gts.LexTransition{
+	ts := []engine.LexTransition{
 		{Lo: 'a', Hi: 'c', NextState: 1},
 		{Lo: 'b', Hi: 'z', NextState: 2}, // b and c go to 1: the first match wins
 		{Lo: '0', Hi: '4', NextState: 3, Skip: true},
@@ -95,7 +95,7 @@ func TestCanonicalRangesFollowFirstMatch(t *testing.T) {
 	if got := canonicalRanges(ts); !reflect.DeepEqual(got, want) {
 		t.Fatalf("canonicalRanges = %v, want %v", got, want)
 	}
-	split := []gts.LexTransition{{Lo: 'a', Hi: 'b', NextState: 1}, {Lo: 'c', Hi: 'c', NextState: 1}}
+	split := []engine.LexTransition{{Lo: 'a', Hi: 'b', NextState: 1}, {Lo: 'c', Hi: 'c', NextState: 1}}
 	if got := canonicalRanges(split); !reflect.DeepEqual(got, []seg{{'a', 'c', 1, false}}) {
 		t.Fatalf("adjacent ranges not merged: %v", got)
 	}

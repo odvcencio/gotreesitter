@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestTerminalLeafInvariantAcrossParseRoutes(t *testing.T) {
@@ -119,7 +120,7 @@ func terminalLeafVisibleAliasTargets(lang *gotreesitter.Language) []bool {
 		return nil
 	}
 	targets := make([]bool, len(lang.SymbolMetadata))
-	for _, sequence := range lang.AliasSequences {
+	for _, sequence := range langtables.Fields(lang).AliasSequences {
 		for _, symbol := range sequence {
 			if int(symbol) < len(targets) && lang.SymbolMetadata[symbol].Visible {
 				targets[symbol] = true

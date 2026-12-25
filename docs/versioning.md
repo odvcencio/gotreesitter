@@ -122,9 +122,10 @@ The binary grammar-blob wire format is versioned independently of
 
 Compatibility rules across `v1.x`:
 
-- Every `v1.x` runtime reads GTSV3 structured blobs (`GTSV3\x00\x00\x01`),
-  headered gob blobs whose `MinRuntimeVersion` is at or below the runtime's
-  `BlobRuntimeVersion`, and legacy headerless blobs (`HasHeader == false`).
+- Every `v1.x` runtime writes GTSV3 blobs (`GTSV3\x00\x00\x01`). It reads these and
+  the gob blobs that `v0.x` and the release candidates up to `v1.0.0-rc.4` wrote, with
+  or without a version header, if their `MinRuntimeVersion` is at or below the
+  runtime's `BlobRuntimeVersion`.
 - Pre-GTSV3 runtimes fail closed on `GTSV3\x00\x00\x01` payloads (their magic
   bytes intentionally differ from gzip and `GTSBLOB\0`).
 - Any blob whose `MinRuntimeVersion` exceeds the runtime's `BlobRuntimeVersion`,

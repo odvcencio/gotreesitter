@@ -6,6 +6,7 @@ import (
 
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/internal/highlightquery"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func isRegisteredLanguage(name string) bool {
@@ -42,7 +43,7 @@ func TestGrammargenBlobProvenance(t *testing.T) {
 			if lang == nil {
 				t.Fatal("registry language loader returned nil")
 			}
-			if lang.GeneratedByGrammargen {
+			if langtables.Fields(lang).GeneratedByGrammargen {
 				t.Fatal("decoded blob is marked GeneratedByGrammargen")
 			}
 		})

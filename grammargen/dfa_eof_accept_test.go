@@ -4,11 +4,11 @@ import (
 	"strings"
 	"testing"
 
-	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
 )
 
 func TestCCodegenPreservesEOFAccept(t *testing.T) {
-	states := []gts.LexState{
+	states := []engine.LexState{
 		{Default: -1, EOF: 1},
 		{AcceptEOF: true, Default: -1, EOF: -1},
 	}

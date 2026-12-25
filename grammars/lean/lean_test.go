@@ -11,6 +11,7 @@ import (
 	"github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammargen"
 	"github.com/odvcencio/gotreesitter/grammars"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func TestPackageDoesNotDependOnAggregateGrammars(t *testing.T) {
@@ -86,10 +87,8 @@ func TestPackagedBlobMatchesNativeGrammar(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load packaged Lean blob: %v", err)
 	}
-	// Re-encode the packaged payload with the current Language schema. Gob
-	// includes exported struct field descriptors. A blob that predates a new
-	// zero-value field can use different bytes but still describe the same
-	// language.
+	// Encode the packaged language again: the file may be in the old format or
+	// compressed by another program.
 	canonicalPackaged, err := gotreesitter.EncodeLanguageBlob(packagedLanguage)
 	if err != nil {
 		t.Fatalf("canonicalize packaged Lean blob: %v", err)
@@ -99,13 +98,13 @@ func TestPackagedBlobMatchesNativeGrammar(t *testing.T) {
 		if err != nil {
 			t.Fatalf("load generated Lean blob: %v", err)
 		}
-		packagedValue := reflect.ValueOf(packagedLanguage).Elem()
-		generatedValue := reflect.ValueOf(generatedLanguage).Elem()
+		packagedValue := reflect.ValueOf(langtables.Fields(packagedLanguage)).Elem()
+		generatedValue := reflect.ValueOf(langtables.Fields(generatedLanguage)).Elem()
 		languageType := packagedValue.Type()
 		var changed []string
 		for i := 0; i < languageType.NumField(); i++ {
 			field := languageType.Field(i)
-			if !field.IsExported() || reflect.DeepEqual(packagedValue.Field(i).Interface(), generatedValue.Field(i).Interface()) {
+			if reflect.DeepEqual(packagedValue.Field(i).Interface(), generatedValue.Field(i).Interface()) {
 				continue
 			}
 			changed = append(changed, field.Name)

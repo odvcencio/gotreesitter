@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // TestCSharpExternalLexStatesRegression pins the c_sharp ExternalLexStates
@@ -60,7 +61,7 @@ func TestCSharpExternalLexStatesRegression(t *testing.T) {
 
 	// LexModes must still reference the table (external_lex_state indices 0..11).
 	maxELS := 0
-	for _, lm := range lang.LexModes {
+	for _, lm := range langtables.Fields(lang).LexModes {
 		if int(lm.ExternalLexState) > maxELS {
 			maxELS = int(lm.ExternalLexState)
 		}

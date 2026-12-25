@@ -7,16 +7,15 @@ import (
 	"strings"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 // GenerateC compiles a Grammar to a standard tree-sitter parser.c string.
 // The output is compatible with tree-sitter's C runtime ABI 14/15 features
 // that grammargen currently emits.
 //
-// Uses GenerateLanguageForC rather than GenerateLanguage: EmitC's lexer
-// codegen (modeStartOf, see codegen_c.go) requires each lex mode's DFA
-// states to occupy a contiguous, increasing index block, which
-// GenerateLanguage's cross-mode LexState minimization does not preserve.
+// It uses GenerateLanguageForC, which keeps the primary state ids.
 func GenerateC(g *Grammar) (string, error) {
 	lang, err := GenerateLanguageForC(g)
 	if err != nil {
@@ -27,6 +26,10 @@ func GenerateC(g *Grammar) (string, error) {
 
 // EmitC emits a parser.c string from a compiled Language struct.
 func EmitC(name string, lang *gotreesitter.Language) (string, error) {
+	return emitC(name, langtables.Fields(lang))
+}
+
+func emitC(name string, lang *engine.LanguageFields) (string, error) {
 	if err := validateCExportName(name); err != nil {
 		return "", err
 	}
@@ -103,7 +106,7 @@ func validateCExportName(name string) error {
 // mapping. An ordinary start with a distinct after-whitespace start maps to
 // the after-whitespace start (consuming trivia must not re-enable immediate
 // tokens); an after-whitespace start maps to itself.
-func cSkipStartMappings(lang *gotreesitter.Language) (map[int]int, map[int]int) {
+func cSkipStartMappings(lang *engine.LanguageFields) (map[int]int, map[int]int) {
 	byEntry := make(map[int]int)
 	afterWS := make(map[int]int)
 	for _, mode := range lang.LexModes {
@@ -141,7 +144,7 @@ func cSkipStartMappings(lang *gotreesitter.Language) (map[int]int, map[int]int) 
 // already claimed by any symbol and keeps incrementing the suffix counter
 // until the candidate is unclaimed, in the same index order the symbols are
 // walked (so output stays deterministic).
-func buildCSymbolNames(lang *gotreesitter.Language) []string {
+func buildCSymbolNames(lang *engine.LanguageFields) []string {
 	bases := make([]string, len(lang.SymbolNames))
 	for i := range lang.SymbolNames {
 		bases[i] = symbolToCName(lang.SymbolNames[i], i, lang)
@@ -179,7 +182,7 @@ func dedupeCIdentifiers(bases []string) []string {
 // states synthesize the ts_builtin_sym_end token at end-of-input; a state that
 // is only ever reached mid-token must instead report "no token" at EOF so a
 // partial match becomes an error rather than a spurious end.
-func mainLexStartStates(lang *gotreesitter.Language) map[int]bool {
+func mainLexStartStates(lang *engine.LanguageFields) map[int]bool {
 	starts := make(map[int]bool, len(lang.LexModes))
 	for _, mode := range lang.LexModes {
 		if idx := mode.LexStateIndex(); idx != ^uint32(0) {
@@ -222,7 +225,7 @@ func modeStartOf(modeStarts []int, i int) int {
 // isUnusedParseActionSlot reports whether slot i of lang.ParseActions is an
 // unreferenced padding slot in a sparsely offset-indexed table (as produced by
 // internal/tablebuild and cmd/ts2go). Slot 0 is always the empty sentinel.
-func isUnusedParseActionSlot(i int, entry gotreesitter.ParseActionEntry) bool {
+func isUnusedParseActionSlot(i int, entry engine.ParseActionEntry) bool {
 	return i > 0 && len(entry.Actions) == 0 && !entry.Reusable
 }
 
@@ -235,16 +238,16 @@ func isUnusedParseActionSlot(i int, entry gotreesitter.ParseActionEntry) bool {
 // Groups with two distinct terminating actions or unknown action types
 // cannot execute faithfully in C and are rejected. The caller's language
 // is not mutated.
-func cCanonicalParseActions(lang *gotreesitter.Language) ([][]gotreesitter.ParseAction, error) {
-	out := make([][]gotreesitter.ParseAction, len(lang.ParseActions))
+func cCanonicalParseActions(lang *engine.LanguageFields) ([][]engine.ParseAction, error) {
+	out := make([][]engine.ParseAction, len(lang.ParseActions))
 	for gi, entry := range lang.ParseActions {
-		var reduces, reps []gotreesitter.ParseAction
-		var term *gotreesitter.ParseAction
+		var reduces, reps []engine.ParseAction
+		var term *engine.ParseAction
 		for _, a := range entry.Actions {
 			switch a.Type {
-			case gotreesitter.ParseActionReduce:
+			case engine.ParseActionReduce:
 				reduces = append(reduces, a)
-			case gotreesitter.ParseActionShift:
+			case engine.ParseActionShift:
 				if a.Repetition {
 					reps = append(reps, a)
 					continue
@@ -254,7 +257,7 @@ func cCanonicalParseActions(lang *gotreesitter.Language) ([][]gotreesitter.Parse
 				}
 				cp := a
 				term = &cp
-			case gotreesitter.ParseActionAccept, gotreesitter.ParseActionRecover:
+			case engine.ParseActionAccept, engine.ParseActionRecover:
 				if term != nil && *term != a {
 					return nil, fmt.Errorf("emit C: parse action group %d has conflicting terminating actions", gi)
 				}
@@ -264,7 +267,7 @@ func cCanonicalParseActions(lang *gotreesitter.Language) ([][]gotreesitter.Parse
 				return nil, fmt.Errorf("emit C: parse action group %d has unknown action type %d", gi, int(a.Type))
 			}
 		}
-		group := make([]gotreesitter.ParseAction, 0, len(reduces)+len(reps)+1)
+		group := make([]engine.ParseAction, 0, len(reduces)+len(reps)+1)
 		group = append(group, reduces...)
 		group = append(group, reps...)
 		if term != nil {
@@ -275,7 +278,7 @@ func cCanonicalParseActions(lang *gotreesitter.Language) ([][]gotreesitter.Parse
 	return out, nil
 }
 
-func cParseActionOffsets(lang *gotreesitter.Language) ([]uint16, error) {
+func cParseActionOffsets(lang *engine.LanguageFields) ([]uint16, error) {
 	canonical, err := cCanonicalParseActions(lang)
 	if err != nil {
 		return nil, err
@@ -311,7 +314,7 @@ func cParseActionOffsets(lang *gotreesitter.Language) ([]uint16, error) {
 // production 61 with 6 children read alias_sequences[61*3 + 4], which is
 // production 62's aliased child). Sizing the stride to the longest production
 // keeps every row self-contained and zero-padded.
-func maxAliasSequenceLength(lang *gotreesitter.Language) int {
+func maxAliasSequenceLength(lang *engine.LanguageFields) int {
 	maxLen := 0
 	for _, row := range lang.AliasSequences {
 		if len(row) > maxLen {
@@ -320,7 +323,7 @@ func maxAliasSequenceLength(lang *gotreesitter.Language) int {
 	}
 	for _, entry := range lang.ParseActions {
 		for _, action := range entry.Actions {
-			if action.Type == gotreesitter.ParseActionReduce && int(action.ChildCount) > maxLen {
+			if action.Type == engine.ParseActionReduce && int(action.ChildCount) > maxLen {
 				maxLen = int(action.ChildCount)
 			}
 		}
@@ -328,7 +331,7 @@ func maxAliasSequenceLength(lang *gotreesitter.Language) int {
 	return maxLen
 }
 
-func cParseTableValue(lang *gotreesitter.Language, actionOffsets []uint16, symbol int, value uint16) uint16 {
+func cParseTableValue(lang *engine.LanguageFields, actionOffsets []uint16, symbol int, value uint16) uint16 {
 	if symbol >= int(lang.TokenCount) || value == 0 {
 		return value
 	}
@@ -338,7 +341,7 @@ func cParseTableValue(lang *gotreesitter.Language, actionOffsets []uint16, symbo
 	return actionOffsets[value]
 }
 
-func validateCSupertypeSurface(lang *gotreesitter.Language) error {
+func validateCSupertypeSurface(lang *engine.LanguageFields) error {
 	if lang == nil {
 		return fmt.Errorf("emit C: nil language")
 	}
@@ -378,7 +381,7 @@ func validateCSupertypeSurface(lang *gotreesitter.Language) error {
 	return nil
 }
 
-func emitHeader(b *strings.Builder, name string, lang *gotreesitter.Language) {
+func emitHeader(b *strings.Builder, name string, lang *engine.LanguageFields) {
 	fmt.Fprintf(b, "#include <tree_sitter/parser.h>\n\n")
 	fmt.Fprintf(b, "#if defined(__GNUC__) || defined(__clang__)\n")
 	fmt.Fprintf(b, "#pragma GCC diagnostic push\n")
@@ -409,7 +412,7 @@ func emitHeader(b *strings.Builder, name string, lang *gotreesitter.Language) {
 	fmt.Fprintf(b, "#define PRODUCTION_ID_COUNT %d\n\n", lang.ProductionIDCount)
 }
 
-func emitSymbolEnum(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
+func emitSymbolEnum(b *strings.Builder, lang *engine.LanguageFields, cNames []string) {
 	fmt.Fprintf(b, "enum ts_symbol_identifiers {\n")
 	for i := range lang.SymbolNames {
 		if i == 0 {
@@ -426,7 +429,7 @@ func emitSymbolEnum(b *strings.Builder, lang *gotreesitter.Language, cNames []st
 // the sorted names, as upstream tree-sitter assigns them. grammargen numbers
 // fields in order of first appearance; cFieldIDs maps its ids to the C ids.
 // Index 0 of Language.FieldNames is the empty "no field" slot and is excluded.
-func cFieldNames(lang *gotreesitter.Language) []string {
+func cFieldNames(lang *engine.LanguageFields) []string {
 	var names []string
 	seen := make(map[string]bool)
 	for i, name := range lang.FieldNames {
@@ -441,7 +444,7 @@ func cFieldNames(lang *gotreesitter.Language) []string {
 }
 
 // cFieldIDs maps each Language field id to its C field id.
-func cFieldIDs(lang *gotreesitter.Language) []int {
+func cFieldIDs(lang *engine.LanguageFields) []int {
 	position := make(map[string]int)
 	for i, name := range cFieldNames(lang) {
 		position[name] = i + 1
@@ -457,7 +460,7 @@ func cFieldIDs(lang *gotreesitter.Language) []int {
 // field id (aligned with cFieldNames), sanitized and collision-deduped the
 // same way symbol names are. The original field string is preserved
 // separately in ts_field_names (C/language.c:325-338 looks fields up by it).
-func cFieldIdentifiers(lang *gotreesitter.Language) []string {
+func cFieldIdentifiers(lang *engine.LanguageFields) []string {
 	names := cFieldNames(lang)
 	bases := make([]string, len(names))
 	for i, name := range names {
@@ -466,7 +469,7 @@ func cFieldIdentifiers(lang *gotreesitter.Language) []string {
 	return dedupeCIdentifiers(bases)
 }
 
-func emitFieldEnum(b *strings.Builder, lang *gotreesitter.Language) {
+func emitFieldEnum(b *strings.Builder, lang *engine.LanguageFields) {
 	idents := cFieldIdentifiers(lang)
 	if len(idents) == 0 {
 		return
@@ -513,7 +516,7 @@ func cStringLiteral(s string) string {
 	return b.String()
 }
 
-func emitSymbolNames(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
+func emitSymbolNames(b *strings.Builder, lang *engine.LanguageFields, cNames []string) {
 	fmt.Fprintf(b, "static const char * const ts_symbol_names[] = {\n")
 	for i, name := range lang.SymbolNames {
 		fmt.Fprintf(b, "  [%s] = %s,\n", cNames[i], cStringLiteral(name))
@@ -521,7 +524,7 @@ func emitSymbolNames(b *strings.Builder, lang *gotreesitter.Language, cNames []s
 	fmt.Fprintf(b, "};\n\n")
 }
 
-func emitSymbolMetadata(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
+func emitSymbolMetadata(b *strings.Builder, lang *engine.LanguageFields, cNames []string) {
 	fmt.Fprintf(b, "static const TSSymbolMetadata ts_symbol_metadata[] = {\n")
 	for i, meta := range lang.SymbolMetadata {
 		fmt.Fprintf(b, "  [%s] = {\n", cNames[i])
@@ -535,7 +538,7 @@ func emitSymbolMetadata(b *strings.Builder, lang *gotreesitter.Language, cNames 
 	fmt.Fprintf(b, "};\n\n")
 }
 
-func emitFieldNames(b *strings.Builder, lang *gotreesitter.Language) {
+func emitFieldNames(b *strings.Builder, lang *engine.LanguageFields) {
 	names := cFieldNames(lang)
 	if len(names) == 0 {
 		return
@@ -555,10 +558,10 @@ func emitFieldNames(b *strings.Builder, lang *gotreesitter.Language) {
 // TSMapSlice index/length are uint16; C/language.h:255-257 dereferences
 // them). Invalid slices/field ids and a new run that would start past
 // 65535 are errors; a run starting at 65535 may extend beyond it.
-func buildCFieldMaps(lang *gotreesitter.Language) ([][2]uint16, []gotreesitter.FieldMapEntry, error) {
+func buildCFieldMaps(lang *engine.LanguageFields) ([][2]uint16, []engine.FieldMapEntry, error) {
 	ids := cFieldIDs(lang)
 	outSlices := make([][2]uint16, len(lang.FieldMapSlices))
-	outEntries := make([]gotreesitter.FieldMapEntry, 0, len(lang.FieldMapEntries))
+	outEntries := make([]engine.FieldMapEntry, 0, len(lang.FieldMapEntries))
 	intern := make(map[string]int)
 	for prodID, slice := range lang.FieldMapSlices {
 		if slice[1] == 0 {
@@ -569,13 +572,13 @@ func buildCFieldMaps(lang *gotreesitter.Language) ([][2]uint16, []gotreesitter.F
 		if start < 0 || end > len(lang.FieldMapEntries) {
 			return nil, nil, fmt.Errorf("emit C: field map slice for production %d (index=%d length=%d) extends beyond %d field map entries", prodID, slice[0], slice[1], len(lang.FieldMapEntries))
 		}
-		run := make([]gotreesitter.FieldMapEntry, 0, int(slice[1]))
+		run := make([]engine.FieldMapEntry, 0, int(slice[1]))
 		for _, entry := range lang.FieldMapEntries[start:end] {
 			fid := int(entry.FieldID)
 			if fid >= len(ids) {
 				return nil, nil, fmt.Errorf("emit C: field map production %d names field id %d outside %d field names", prodID, fid, len(ids))
 			}
-			run = append(run, gotreesitter.FieldMapEntry{FieldID: gotreesitter.FieldID(ids[fid]), ChildIndex: entry.ChildIndex, Inherited: entry.Inherited})
+			run = append(run, engine.FieldMapEntry{FieldID: engine.FieldID(ids[fid]), ChildIndex: entry.ChildIndex, Inherited: entry.Inherited})
 		}
 		sort.Slice(run, func(i, j int) bool {
 			if run[i].FieldID != run[j].FieldID {
@@ -604,7 +607,7 @@ func buildCFieldMaps(lang *gotreesitter.Language) ([][2]uint16, []gotreesitter.F
 	return outSlices, outEntries, nil
 }
 
-func emitFieldMaps(b *strings.Builder, lang *gotreesitter.Language) {
+func emitFieldMaps(b *strings.Builder, lang *engine.LanguageFields) {
 	if len(lang.FieldMapEntries) == 0 {
 		return
 	}
@@ -642,11 +645,11 @@ func emitFieldMaps(b *strings.Builder, lang *gotreesitter.Language) {
 // has a non-zero production_id. A grammar with fields and no aliases
 // therefore still needs the zero-filled array, as upstream tree-sitter
 // emits it. The array is only skipped when no production can index it.
-func emitAliasSequencesEnabled(lang *gotreesitter.Language) bool {
+func emitAliasSequencesEnabled(lang *engine.LanguageFields) bool {
 	return lang.ProductionIDCount > 0 && maxAliasSequenceLength(lang) > 0
 }
 
-func emitAliasSequences(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
+func emitAliasSequences(b *strings.Builder, lang *engine.LanguageFields, cNames []string) {
 	if !emitAliasSequencesEnabled(lang) {
 		return
 	}
@@ -688,12 +691,13 @@ func emitAliasSequences(b *strings.Builder, lang *gotreesitter.Language, cNames 
 // ts_language_symbol_for_name (which every query compilation calls), and in
 // query analysis. A symbol that nodes can have maps to the first such symbol
 // with the same name and namedness, as Node.Symbol does.
-func emitSymbolMap(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
+func emitSymbolMap(b *strings.Builder, lang *engine.LanguageFields, cNames []string) {
 	fmt.Fprintf(b, "static const TSSymbol ts_symbol_map[] = {\n")
+	symbols := engine.NewLanguage(lang)
 	for i, name := range lang.SymbolNames {
-		public := gotreesitter.Symbol(i)
+		public := engine.Symbol(i)
 		if i < len(lang.SymbolMetadata) && (lang.SymbolMetadata[i].Visible || lang.SymbolMetadata[i].Supertype) {
-			if sym, ok := lang.SymbolForName(name, lang.SymbolMetadata[i].Named); ok && int(sym) < len(cNames) {
+			if sym, ok := symbols.SymbolForName(name, lang.SymbolMetadata[i].Named); ok && int(sym) < len(cNames) {
 				public = sym
 			}
 		}
@@ -707,7 +711,7 @@ func emitSymbolMap(b *strings.Builder, lang *gotreesitter.Language, cNames []str
 // increasing symbol order; a zero ends the list. Query analysis scans the list
 // without a NULL check, so the terminator is emitted even when no
 // nonterminal has an alias.
-func emitNonTerminalAliasMap(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
+func emitNonTerminalAliasMap(b *strings.Builder, lang *engine.LanguageFields, cNames []string) {
 	fmt.Fprintf(b, "static const uint16_t ts_non_terminal_alias_map[] = {\n")
 	for sym, row := range lang.NonTerminalAliasMap {
 		if len(row) == 0 {
@@ -726,7 +730,7 @@ func emitNonTerminalAliasMap(b *strings.Builder, lang *gotreesitter.Language, cN
 // without a NULL check at ABI 14 and later. A state with no recorded primary
 // is its own primary: the analysis then treats every state as distinct, which
 // costs time but never changes a result.
-func emitPrimaryStateIDs(b *strings.Builder, lang *gotreesitter.Language) {
+func emitPrimaryStateIDs(b *strings.Builder, lang *engine.LanguageFields) {
 	fmt.Fprintf(b, "static const TSStateId ts_primary_state_ids[STATE_COUNT] = {\n")
 	for state := 0; state < int(lang.StateCount); state++ {
 		primary := state
@@ -747,7 +751,7 @@ func emitPrimaryStateIDs(b *strings.Builder, lang *gotreesitter.Language) {
 // main lex state 65535 is not preserved: C/parser.c:485 and :511 read
 // (uint16_t)-1 in a lex mode as "no lex state", so 65535 and more are
 // rejected, as is a main lex table with more than 65535 states.
-func validateCRuntimeTables(lang *gotreesitter.Language) error {
+func validateCRuntimeTables(lang *engine.LanguageFields) error {
 	if len(lang.NonTerminalAliasMap) > len(lang.SymbolNames) {
 		return fmt.Errorf("emit C: non-terminal alias map has %d rows for %d symbols", len(lang.NonTerminalAliasMap), len(lang.SymbolNames))
 	}
@@ -855,11 +859,11 @@ func validateCRuntimeTables(lang *gotreesitter.Language) error {
 		}
 		for _, a := range group {
 			switch a.Type {
-			case gotreesitter.ParseActionShift:
+			case engine.ParseActionShift:
 				if !a.Extra && uint32(a.State) >= lang.StateCount {
 					return fmt.Errorf("emit C: parse action group %d shift target state %d outside %d states", gi, a.State, lang.StateCount)
 				}
-			case gotreesitter.ParseActionReduce:
+			case engine.ParseActionReduce:
 				if int(a.Symbol) >= len(lang.SymbolNames) {
 					return fmt.Errorf("emit C: parse action group %d reduce symbol %d outside symbol table", gi, a.Symbol)
 				}
@@ -952,7 +956,7 @@ func validateCRuntimeTables(lang *gotreesitter.Language) error {
 	return nil
 }
 
-func validateCLexStates(states []gotreesitter.LexState, label string, symbolCount int) error {
+func validateCLexStates(states []engine.LexState, label string, symbolCount int) error {
 	if len(states) > 65536 {
 		return fmt.Errorf("emit C: %s has %d states, exceeding uint16 lex state range", label, len(states))
 	}
@@ -982,7 +986,7 @@ func validateCLexStates(states []gotreesitter.LexState, label string, symbolCoun
 // without rewinding past consumed input, which the C lexer API
 // (C/parser.h:182-195,212-217) does not expose. EOF edges
 // only accept the end token and are not real-token continuations.
-func validateCLexSkipPrefixes(states []gotreesitter.LexState, label string) error {
+func validateCLexSkipPrefixes(states []engine.LexState, label string) error {
 	for src, st := range states {
 		if !st.Skip {
 			continue
@@ -1017,7 +1021,7 @@ func validateCLexSkipPrefixes(states []gotreesitter.LexState, label string) erro
 	return nil
 }
 
-func validateCSmallParseTable(lang *gotreesitter.Language) error {
+func validateCSmallParseTable(lang *engine.LanguageFields) error {
 	if smallCount := int(lang.StateCount) - int(lang.LargeStateCount); len(lang.SmallParseTableMap) < smallCount {
 		return fmt.Errorf("emit C: small parse table map has %d entries for %d small states", len(lang.SmallParseTableMap), smallCount)
 	}
@@ -1057,11 +1061,11 @@ func validateCSmallParseTable(lang *gotreesitter.Language) error {
 	return nil
 }
 
-func emitParseActions(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
+func emitParseActions(b *strings.Builder, lang *engine.LanguageFields, cNames []string) {
 	canonical, err := cCanonicalParseActions(lang)
 	if err != nil {
 		// EmitC validates first; fall back to the raw groups if called directly.
-		canonical = make([][]gotreesitter.ParseAction, len(lang.ParseActions))
+		canonical = make([][]engine.ParseAction, len(lang.ParseActions))
 		for i, e := range lang.ParseActions {
 			canonical[i] = e.Actions
 		}
@@ -1077,7 +1081,7 @@ func emitParseActions(b *strings.Builder, lang *gotreesitter.Language, cNames []
 		idx++
 		for _, action := range canonical[i] {
 			switch action.Type {
-			case gotreesitter.ParseActionShift:
+			case engine.ParseActionShift:
 				if action.Extra {
 					fmt.Fprintf(b, " SHIFT_EXTRA(),")
 				} else if action.Repetition {
@@ -1085,12 +1089,12 @@ func emitParseActions(b *strings.Builder, lang *gotreesitter.Language, cNames []
 				} else {
 					fmt.Fprintf(b, " SHIFT(%d),", action.State)
 				}
-			case gotreesitter.ParseActionReduce:
+			case engine.ParseActionReduce:
 				fmt.Fprintf(b, " REDUCE(%s, %d, %d, %d),",
 					cNames[action.Symbol], action.ChildCount, action.DynamicPrecedence, action.ProductionID)
-			case gotreesitter.ParseActionAccept:
+			case engine.ParseActionAccept:
 				fmt.Fprintf(b, " ACCEPT_INPUT(),")
-			case gotreesitter.ParseActionRecover:
+			case engine.ParseActionRecover:
 				fmt.Fprintf(b, " RECOVER(),")
 			}
 			idx++
@@ -1100,7 +1104,7 @@ func emitParseActions(b *strings.Builder, lang *gotreesitter.Language, cNames []
 	fmt.Fprintf(b, "};\n\n")
 }
 
-func emitParseTable(b *strings.Builder, lang *gotreesitter.Language, actionOffsets []uint16, cNames []string) {
+func emitParseTable(b *strings.Builder, lang *engine.LanguageFields, actionOffsets []uint16, cNames []string) {
 	if lang.LargeStateCount == 0 || len(lang.ParseTable) == 0 {
 		return
 	}
@@ -1121,7 +1125,7 @@ func emitParseTable(b *strings.Builder, lang *gotreesitter.Language, actionOffse
 	fmt.Fprintf(b, "};\n\n")
 }
 
-func emitSmallParseTable(b *strings.Builder, lang *gotreesitter.Language, actionOffsets []uint16) {
+func emitSmallParseTable(b *strings.Builder, lang *engine.LanguageFields, actionOffsets []uint16) {
 	if len(lang.SmallParseTable) == 0 {
 		return
 	}
@@ -1156,7 +1160,7 @@ func emitSmallParseTable(b *strings.Builder, lang *gotreesitter.Language, action
 // goto as a terminal action and finds no start state for that nonterminal.
 // Upstream tree-sitter never mixes the two kinds, and it lists terminal groups
 // first.
-func cSmallParseTableData(lang *gotreesitter.Language, actionOffsets []uint16) [][]uint16 {
+func cSmallParseTableData(lang *engine.LanguageFields, actionOffsets []uint16) [][]uint16 {
 	type groupKey struct {
 		nonterminal bool
 		value       uint16
@@ -1204,7 +1208,7 @@ func cSmallParseTableData(lang *gotreesitter.Language, actionOffsets []uint16) [
 	return states
 }
 
-func emitLexModes(b *strings.Builder, lang *gotreesitter.Language) {
+func emitLexModes(b *strings.Builder, lang *engine.LanguageFields) {
 	modeType := "TSLexMode"
 	if lang.LanguageVersion >= 15 {
 		modeType = "TSLexerMode"
@@ -1228,7 +1232,7 @@ func emitLexModes(b *strings.Builder, lang *gotreesitter.Language) {
 	fmt.Fprintf(b, "};\n\n")
 }
 
-func emitReservedWords(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
+func emitReservedWords(b *strings.Builder, lang *engine.LanguageFields, cNames []string) {
 	if lang.MaxReservedWordSetSize == 0 || len(lang.ReservedWords) == 0 {
 		return
 	}
@@ -1254,7 +1258,7 @@ func emitReservedWords(b *strings.Builder, lang *gotreesitter.Language, cNames [
 	fmt.Fprintf(b, "};\n\n")
 }
 
-func emitSupertypes(b *strings.Builder, lang *gotreesitter.Language, cNames []string) {
+func emitSupertypes(b *strings.Builder, lang *engine.LanguageFields, cNames []string) {
 	if len(lang.SupertypeSymbols) == 0 || len(lang.SupertypeMapEntries) == 0 {
 		return
 	}
@@ -1295,7 +1299,7 @@ type lexEmitOptions struct {
 	afterWSByStart   map[int]int
 }
 
-func emitLexFunction(b *strings.Builder, funcName string, states []gotreesitter.LexState, cNames []string, startStates map[int]bool, acceptsEnd func(int) bool, opts lexEmitOptions) {
+func emitLexFunction(b *strings.Builder, funcName string, states []engine.LexState, cNames []string, startStates map[int]bool, acceptsEnd func(int) bool, opts lexEmitOptions) {
 	needTracking := false
 	for _, st := range states {
 		if st.AcceptToken > 0 {
@@ -1499,7 +1503,7 @@ func emitLexFunction(b *strings.Builder, funcName string, states []gotreesitter.
 // through these pointers (C/parser.h:134-142, C/parser.c:435,462,536-545)
 // with no native null check on scan/deserialize, so omitting them
 // dispatches through null pointers.
-func emitExternalScanner(b *strings.Builder, name string, lang *gotreesitter.Language, cNames []string) {
+func emitExternalScanner(b *strings.Builder, name string, lang *engine.LanguageFields, cNames []string) {
 	prefix := "tree_sitter_" + name + "_external_scanner_"
 	fmt.Fprintf(b, "void *%screate(void);\n", prefix)
 	fmt.Fprintf(b, "void %sdestroy(void *);\n", prefix)
@@ -1531,7 +1535,7 @@ func emitExternalScanner(b *strings.Builder, name string, lang *gotreesitter.Lan
 	}
 }
 
-func emitLanguageExport(b *strings.Builder, name string, lang *gotreesitter.Language) {
+func emitLanguageExport(b *strings.Builder, name string, lang *engine.LanguageFields) {
 	funcName := "tree_sitter_" + name
 
 	fmt.Fprintf(b, "const TSLanguage *%s(void) {\n", funcName)
@@ -1636,7 +1640,7 @@ func emitLanguageExport(b *strings.Builder, name string, lang *gotreesitter.Lang
 }
 
 // symbolToCName converts a symbol name to a C identifier.
-func symbolToCName(name string, id int, lang *gotreesitter.Language) string {
+func symbolToCName(name string, id int, lang *engine.LanguageFields) string {
 	if id == 0 {
 		return "ts_builtin_sym_end"
 	}

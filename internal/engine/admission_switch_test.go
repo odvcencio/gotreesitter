@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"github.com/odvcencio/gotreesitter/internal/ccore"
+	"github.com/odvcencio/gotreesitter/internal/engine"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 	"io"
 	"math"
@@ -1450,21 +1452,23 @@ func TestCcoreJSONEndOfInputFlagCannotBeToldApart(t *testing.T) {
 	if !ok || fmt.Sprintf("%x", sha) != "b0042c10b896447400a3f7190909f899adb23b8a369c1ad5f9fc104f61865d73" {
 		t.Fatalf("unexpected JSON blob: %x, present=%t", sha, ok)
 	}
-	unflagged := ccoreCopyLanguage(lang)
-	unflagged.LexStates = append([]gts.LexState(nil), lang.LexStates...)
+	f := langtables.Fields(lang)
+	flagged := f.LexStates
+	f.LexStates = slices.Clone(flagged)
 	seen := make(map[int]bool)
-	for _, state := range lang.LexStates {
+	for _, state := range flagged {
 		if state.EOF >= 0 && !seen[state.EOF] {
 			seen[state.EOF] = true
-			target := &unflagged.LexStates[state.EOF]
+			target := &f.LexStates[state.EOF]
 			if target.AcceptToken == 0 && !target.Skip && target.AcceptEOF {
 				target.AcceptEOF = false
 			}
 		}
 	}
-	if !lang.LexStates[21].AcceptEOF || unflagged.LexStates[21].AcceptEOF {
+	if !flagged[21].AcceptEOF || f.LexStates[21].AcceptEOF {
 		t.Fatal("JSON end-of-input state changed")
 	}
+	unflagged := langtables.New(f)
 	defer ccoreCertifyAll()()
 	inputs := []string{"", " ", "\n\n", "1", "-", "1.", "1e", "true", "tru", "nul", "\"", "\"abc", "\"a\\", "[", "[1", "[1,", "[1,]", "{", "{\"a\"", "{\"a\":", "{\"a\":1", "{\"a\":1,", "/", "/*", "// c", "[1] ", "[1]x", "\x00", "[\"\xff\"]", "[[[[[[[[1]]]]]]]]", string(ccoreJSONSource(30))}
 	for _, input := range inputs {
@@ -6806,22 +6810,22 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 	//   State 2: EOF/x -> reduce root -> x (1 child)
 	//   State 3: EOF -> accept, x -> shift 4
 	//   State 4: EOF/x -> reduce root -> root x (2 children)
-	makeHandBuilt := func(withLex bool) *gts.Language {
-		lang := &gts.Language{
-			Name:           "hand_built_x",
+	handBuilt := func(withLex bool) *engine.LanguageFields {
+		f := &engine.LanguageFields{
+			LanguageName:   "hand_built_x",
 			SymbolCount:    3,
 			TokenCount:     2,
 			StateCount:     5,
 			InitialState:   1,
 			SymbolNames:    []string{"end", "x", "root"},
-			SymbolMetadata: []gts.SymbolMetadata{{Name: "end"}, {Name: "x", Visible: true, Named: true}, {Name: "root", Visible: true, Named: true}},
-			ParseActions: []gts.ParseActionEntry{
+			SymbolMetadata: []engine.SymbolMetadata{{SymbolName: "end"}, {SymbolName: "x", Visible: true, Named: true}, {SymbolName: "root", Visible: true, Named: true}},
+			ParseActions: []engine.ParseActionEntry{
 				{},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 2}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 4}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 2}}},
 			},
 			ParseTable: [][]uint16{
 				{0, 0, 0},
@@ -6832,26 +6836,39 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 			},
 		}
 		if withLex {
-			lang.LexModes = make([]gts.LexMode, 5)
-			lang.LexStates = []gts.LexState{
+			f.LexModes = make([]engine.LexMode, 5)
+			f.LexStates = []engine.LexState{
 				{
 					Default: -1,
 					EOF:     -1,
-					Transitions: []gts.LexTransition{
+					Transitions: []engine.LexTransition{
 						{Lo: 'x', Hi: 'x', NextState: 1},
 						{Lo: ' ', Hi: ' ', NextState: 2, Skip: true},
 					},
 				},
 				{AcceptToken: 1, Default: -1, EOF: -1},
-				{Skip: true, Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
+				{Skip: true, Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
 			}
 		}
-		return lang
+		return f
+	}
+	// The scanner reads 'x', and the lexer only the blanks.
+	handBuiltWithExternalToken := func() *gts.Language {
+		f := handBuilt(true)
+		f.SymbolNames[1] = "ext_x"
+		f.ExternalTokenCount = 1
+		f.ExternalSymbols = []engine.Symbol{1}
+		f.ExternalLexStates = [][]bool{{false}, {true}}
+		for i := range f.LexModes {
+			f.LexModes[i].ExternalLexState = 1
+		}
+		f.LexStates[0].Transitions = []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}
+		return langtables.New(f)
 	}
 
 	t.Run("dfa_hand_built", func(t *testing.T) {
 		runStreamWithTimeout(t, 5*time.Second, func() {
-			lang := makeHandBuilt(true)
+			lang := langtables.New(handBuilt(true))
 			if _, ok := lang.GrammarBlobSHA256(); ok {
 				t.Fatal("hand-built language unexpectedly has a blob SHA")
 			}
@@ -6934,7 +6951,7 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 
 	t.Run("token_source_only_without_lex_tables", func(t *testing.T) {
 		runStreamWithTimeout(t, 5*time.Second, func() {
-			lang := makeHandBuilt(false) // LexStates == nil, LexModes == nil
+			lang := langtables.New(handBuilt(false)) // LexStates == nil, LexModes == nil
 			p := gts.NewParser(lang)
 			src := []byte("x x")
 			ts := &streamSliceSource{
@@ -6975,20 +6992,20 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 
 	t.Run("initial_state_zero_declines_cleanly", func(t *testing.T) {
 		runStreamWithTimeout(t, 5*time.Second, func() {
-			lang := &gts.Language{
-				Name:           "legacy_zero_state",
+			lang := langtables.New(&engine.LanguageFields{
+				LanguageName:   "legacy_zero_state",
 				SymbolCount:    3,
 				TokenCount:     2,
 				StateCount:     4,
 				InitialState:   0,
 				SymbolNames:    []string{"EOF", "x", "root"},
-				SymbolMetadata: []gts.SymbolMetadata{{Name: "EOF"}, {Name: "x", Visible: true, Named: true}, {Name: "root", Visible: true, Named: true}},
-				ParseActions: []gts.ParseActionEntry{
+				SymbolMetadata: []engine.SymbolMetadata{{SymbolName: "EOF"}, {SymbolName: "x", Visible: true, Named: true}, {SymbolName: "root", Visible: true, Named: true}},
+				ParseActions: []engine.ParseActionEntry{
 					{},
-					{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 1}}},
-					{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
-					{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-					{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
+					{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 1}}},
+					{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+					{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+					{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
 				},
 				ParseTable: [][]uint16{
 					{0, 1, 3},
@@ -6996,12 +7013,12 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 					{4, 0, 0},
 					{0, 0, 0},
 				},
-				LexModes: make([]gts.LexMode, 4),
-				LexStates: []gts.LexState{
-					{Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: 'x', Hi: 'x', NextState: 1}}},
+				LexModes: make([]engine.LexMode, 4),
+				LexStates: []engine.LexState{
+					{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: 'x', Hi: 'x', NextState: 1}}},
 					{AcceptToken: 1, Default: -1, EOF: -1},
 				},
-			}
+			})
 			p := gts.NewParser(lang)
 			src := []byte("x")
 			CcoreTestReset()
@@ -7027,16 +7044,7 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 				ExternalSymbols: []gts.Symbol{1},
 				ExternalScanner: handBuiltOrderScanner{tokSym: 1, scans: &scans},
 			}
-			targetLang := makeHandBuilt(true)
-			targetLang.SymbolNames[1] = "ext_x"
-			targetLang.ExternalTokenCount = 1
-			targetLang.ExternalSymbols = []gts.Symbol{1}
-			targetLang.ExternalLexStates = [][]bool{{false}, {true}}
-			for i := range targetLang.LexModes {
-				targetLang.LexModes[i].ExternalLexState = 1
-			}
-			// Disable DFA recognition of 'x' so only the adapted custom external scanner matches it.
-			targetLang.LexStates[0].Transitions = []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}
+			targetLang := handBuiltWithExternalToken()
 			adapted, ok := gts.AdaptExternalScannerByExternalOrder(sourceLang, targetLang)
 			if !ok || adapted == nil {
 				t.Fatal("AdaptExternalScannerByExternalOrder failed")
@@ -7064,15 +7072,7 @@ func TestCcoreServesHandBuiltLanguages(t *testing.T) {
 	t.Run("embedded_noncomparable_scanner_parses_and_reparses", func(t *testing.T) {
 		runStreamWithTimeout(t, 5*time.Second, func() {
 			var scans int
-			lang := makeHandBuilt(true)
-			lang.SymbolNames[1] = "ext_x"
-			lang.ExternalTokenCount = 1
-			lang.ExternalSymbols = []gts.Symbol{1}
-			lang.ExternalLexStates = [][]bool{{false}, {true}}
-			for i := range lang.LexModes {
-				lang.LexModes[i].ExternalLexState = 1
-			}
-			lang.LexStates[0].Transitions = []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}
+			lang := handBuiltWithExternalToken()
 			lang.ExternalScanner = handBuiltEmbeddedIfaceScanner{
 				ExternalScanner: handBuiltSliceScanner{
 					handBuiltOrderScanner: handBuiltOrderScanner{tokSym: 1, scans: &scans},
@@ -7469,30 +7469,30 @@ func TestCcorePooledScannerDropsDocumentSliceAfterRelease(t *testing.T) {
 // grammars bind cleanly into ccore.NewParser and parse input.
 func TestCcoreBindConfigExternalSymbolsWithAndWithoutScanner(t *testing.T) {
 	makeExtLang := func(sc gts.ExternalScanner) *gts.Language {
-		return &gts.Language{
-			Name:               "bind_config_ext_test",
+		return langtables.New(&engine.LanguageFields{
+			LanguageName:       "bind_config_ext_test",
 			SymbolCount:        4,
 			TokenCount:         3,
 			StateCount:         5,
 			InitialState:       1,
 			ExternalTokenCount: 1,
-			ExternalSymbols:    []gts.Symbol{2},
+			ExternalSymbols:    []engine.Symbol{2},
 			ExternalLexStates:  [][]bool{{false}, {true}},
-			ExternalScanner:    sc,
+			ExternalScanner:    engine.WrapHostScanner(sc),
 			SymbolNames:        []string{"end", "a", "ext_x", "root"},
-			SymbolMetadata: []gts.SymbolMetadata{
-				{Name: "end"},
-				{Name: "a", Visible: true, Named: true},
-				{Name: "ext_x", Visible: true, Named: true},
-				{Name: "root", Visible: true, Named: true},
+			SymbolMetadata: []engine.SymbolMetadata{
+				{SymbolName: "end"},
+				{SymbolName: "a", Visible: true, Named: true},
+				{SymbolName: "ext_x", Visible: true, Named: true},
+				{SymbolName: "root", Visible: true, Named: true},
 			},
-			ParseActions: []gts.ParseActionEntry{
+			ParseActions: []engine.ParseActionEntry{
 				{},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 1}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 3, ChildCount: 2}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 3, ChildCount: 1}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 4}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 3, ChildCount: 2}}},
 			},
 			ParseTable: [][]uint16{
 				{0, 0, 0, 0},
@@ -7501,26 +7501,26 @@ func TestCcoreBindConfigExternalSymbolsWithAndWithoutScanner(t *testing.T) {
 				{3, 4, 4, 0},
 				{5, 5, 5, 0},
 			},
-			LexModes: []gts.LexMode{
+			LexModes: []engine.LexMode{
 				{},
 				{ExternalLexState: 1},
 				{ExternalLexState: 1},
 				{ExternalLexState: 1},
 				{ExternalLexState: 1},
 			},
-			LexStates: []gts.LexState{
+			LexStates: []engine.LexState{
 				{
 					Default: -1,
 					EOF:     -1,
-					Transitions: []gts.LexTransition{
+					Transitions: []engine.LexTransition{
 						{Lo: 'a', Hi: 'a', NextState: 1},
 						{Lo: ' ', Hi: ' ', NextState: 2, Skip: true},
 					},
 				},
 				{AcceptToken: 1, Default: -1, EOF: -1},
-				{Skip: true, Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
+				{Skip: true, Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 2, Skip: true}}},
 			},
-		}
+		})
 	}
 
 	t.Run("absent_scanner_installs_noop_hook", func(t *testing.T) {
@@ -7607,29 +7607,29 @@ func (s *flakyCreateScanner) Scan(_ any, l *gts.ExternalLexer, valid []bool) boo
 // Parse on the same language does not deadlock.
 func TestCcoreScannerCallbacksOutsideBindOnce(t *testing.T) {
 	makeLang := func(sc gts.ExternalScanner) *gts.Language {
-		return &gts.Language{
-			Name:               "bind_once_isolation_test",
+		return langtables.New(&engine.LanguageFields{
+			LanguageName:       "bind_once_isolation_test",
 			SymbolCount:        3,
 			TokenCount:         2,
 			StateCount:         5,
 			InitialState:       1,
 			ExternalTokenCount: 1,
-			ExternalSymbols:    []gts.Symbol{1},
+			ExternalSymbols:    []engine.Symbol{1},
 			ExternalLexStates:  [][]bool{{false}, {true}},
-			ExternalScanner:    sc,
+			ExternalScanner:    engine.WrapHostScanner(sc),
 			SymbolNames:        []string{"end", "x", "root"},
-			SymbolMetadata: []gts.SymbolMetadata{
-				{Name: "end"},
-				{Name: "x", Visible: true, Named: true},
-				{Name: "root", Visible: true, Named: true},
+			SymbolMetadata: []engine.SymbolMetadata{
+				{SymbolName: "end"},
+				{SymbolName: "x", Visible: true, Named: true},
+				{SymbolName: "root", Visible: true, Named: true},
 			},
-			ParseActions: []gts.ParseActionEntry{
+			ParseActions: []engine.ParseActionEntry{
 				{},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 2}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionAccept}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionShift, State: 4}}},
-				{Actions: []gts.ParseAction{{Type: gts.ParseActionReduce, Symbol: 2, ChildCount: 2}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 2}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 1}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionAccept}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionShift, State: 4}}},
+				{Actions: []engine.ParseAction{{Type: engine.ParseActionReduce, Symbol: 2, ChildCount: 2}}},
 			},
 			ParseTable: [][]uint16{
 				{0, 0, 0},
@@ -7638,18 +7638,18 @@ func TestCcoreScannerCallbacksOutsideBindOnce(t *testing.T) {
 				{3, 4, 0},
 				{5, 5, 0},
 			},
-			LexModes: []gts.LexMode{
+			LexModes: []engine.LexMode{
 				{},
 				{ExternalLexState: 1},
 				{ExternalLexState: 1},
 				{ExternalLexState: 1},
 				{ExternalLexState: 1},
 			},
-			LexStates: []gts.LexState{
-				{Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 1, Skip: true}}},
-				{Skip: true, Default: -1, EOF: -1, Transitions: []gts.LexTransition{{Lo: ' ', Hi: ' ', NextState: 1, Skip: true}}},
+			LexStates: []engine.LexState{
+				{Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 1, Skip: true}}},
+				{Skip: true, Default: -1, EOF: -1, Transitions: []engine.LexTransition{{Lo: ' ', Hi: ' ', NextState: 1, Skip: true}}},
 			},
-		}
+		})
 	}
 
 	t.Run("panic_in_create_does_not_poison_table_init", func(t *testing.T) {

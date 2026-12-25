@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
 
 func tablebuildEmitCTestGrammar() *Grammar {
@@ -53,8 +54,8 @@ func TestEmitCTableBuilderSupertypesAliasesAndQueriesOnCRuntime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateLanguageForC: %v", err)
 	}
-	if len(lang.PrimaryStateIDs) != int(lang.StateCount) {
-		t.Fatalf("GenerateLanguageForC len(PrimaryStateIDs) = %d, want %d", len(lang.PrimaryStateIDs), lang.StateCount)
+	if len(langtables.Fields(lang).PrimaryStateIDs) != int(lang.StateCount) {
+		t.Fatalf("GenerateLanguageForC len(PrimaryStateIDs) = %d, want %d", len(langtables.Fields(lang).PrimaryStateIDs), lang.StateCount)
 	}
 	if len(lang.SymbolNames) <= int(lang.SymbolCount) {
 		t.Fatalf("fixture must have unique aliases: len(SymbolNames)=%d SymbolCount=%d", len(lang.SymbolNames), lang.SymbolCount)
