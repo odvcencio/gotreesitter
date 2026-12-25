@@ -8,7 +8,8 @@ cross-toolchain per target, breaks `go install` for downstream users without a
 C compiler, and hides bugs from `go test -race`. gotreesitter has no C
 dependency: the parser, lexer, query engine, incremental reparsing, arena
 allocator, external scanners, and tree cursor are all implemented in Go. The
-grammar blob is the only input.
+grammar blob is the only input. [Switching from a CGo binding](docs/from-cgo-bindings.md)
+shows a program before and after, and what each function is called here.
 
 A full parse takes less time than with the C runtime: 0.58 times as long in the
 median of 2,228 real files in 206 languages, and 1.40 times as long in the slowest
@@ -135,6 +136,7 @@ Agents writing Go code with gotreesitter should use the [using-gotreesitter skil
 |---|---|
 | Installing and embedding (Go, CLI, Homebrew, Scoop, Nix, Docker, npm, Python, Rust, WASM, WASI) | [docs/distribution.md](docs/distribution.md) |
 | Parsing, queries, injections, incremental reparse, UTF-16, cursor, highlighting, tagging, outlines | [docs/api-guide.md](docs/api-guide.md) |
+| Switching from a CGo binding | [docs/from-cgo-bindings.md](docs/from-cgo-bindings.md) |
 | Migrating from v0.59.0 to v1.0 | [docs/v1-migration.md](docs/v1-migration.md) |
 | Semantic versioning and compatibility policy | [docs/versioning.md](docs/versioning.md) |
 | Grammar Format v1 binary specification | [docs/grammar-format-v1.md](docs/grammar-format-v1.md) |
