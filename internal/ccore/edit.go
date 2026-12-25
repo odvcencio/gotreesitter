@@ -65,11 +65,14 @@ const editStepsOnStack = 64
 // C stops at the first child after the edit that does not depend on its column. So it depends
 // on the shape of the lists whether it changes a later one on the line that does. With line
 // set, the plan has all of them. A local reparse needs that: its lists are flatter than C's.
+// C also compares columns that count from the start of the node. So it does not see that a line
+// moves if the line break goes that comes directly after the token before the node.
 func (s *Store) planEdit(steps []editStep, root Handle, edit editRange, sole, line bool) (plan []editStep, grown int, ok bool) {
 	if !edit.touches(s.totalSize(root).bytes + s.lookaheadBytes(root)) {
 		return steps, 0, true
 	}
 	steps = append(steps, editStep{h: root, edit: edit})
+	lineMoved := edit.newEnd.col != edit.oldEnd.col
 	for i := 0; i < len(steps); i++ {
 		st := &steps[i]
 		h, edit := st.h, st.edit
@@ -88,7 +91,7 @@ func (s *Store) planEdit(steps []editStep, root Handle, edit editRange, sole, li
 		}
 		r := s.rec(h)
 		insertion := edit.oldEnd.bytes == edit.start.bytes
-		columnShifted := edit.newEnd.col != edit.oldEnd.col
+		columnShifted := edit.newEnd.col != edit.oldEnd.col || line && lineMoved
 		dependsOnColumn := r.flags&heapDependsOnColumn != 0
 		var padding, left, right Length
 		if dependsOnColumn {

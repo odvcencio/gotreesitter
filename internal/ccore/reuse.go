@@ -64,7 +64,6 @@ func (p *Parser) rnAdvanceAfterShift(version int, shifted Handle) {
 	if p.notes.was != nil && shifted != 0 {
 		if childCount > 0 {
 			p.keepNotes(last.byteOffset, byteOffset)
-			p.local.known = byteOffset // the old parser read the token there after the same node
 		} else if !p.local.on && p.symbol(last.tree) == p.t.KeywordCapture && p.isKeyword(last.tree) {
 			p.noteWord(last.byteOffset) // it can have been a keyword
 		}
@@ -88,6 +87,9 @@ func (p *Parser) rnAdvanceAfterShift(version int, shifted Handle) {
 	var tr *rec
 	for {
 		popped := rn[n]
+		if p.local.on && p.extra(popped.tree) {
+			p.local.extras = true
+		}
 		rn = rn[:n]
 		n--
 		next = popped.childIndex + 1
@@ -292,7 +294,7 @@ func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExte
 		*entry = e
 		// a word that is or begins with a keyword: the lexer can read it as that in another state
 		word := p.local.on && leafSym == p.t.KeywordCapture && p.isKeyword(p.firstLeaf(result))
-		if p.local.on && position == p.local.known && !(word && p.wasKeyword(position)) {
+		if p.local.on && position == p.local.known {
 			p.local.known = maxByte
 		} else if p.local.on && (word || p.t.LexModes[*state] != p.t.LexModes[leafState]) || !p.canReuseFirstLeafFields(*state, leafSym, leafState, isKw, nodeState, sizeBytes, e) {
 			if p.logf != nil {
