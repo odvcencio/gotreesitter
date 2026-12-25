@@ -62,7 +62,6 @@ func FuzzTokenInvariantTypeScriptNumericFreshParity(f *testing.F) {
 			t.Fatalf("fresh oracle: %v", err)
 		}
 		defer fresh.Release()
-		freshErr := fresh.RootNode().HasError()
 		want, err := benchfixtures.InspectGoTree(fresh.RootNode(), language)
 		if err != nil {
 			t.Fatal(err)
@@ -99,14 +98,9 @@ func FuzzTokenInvariantTypeScriptNumericFreshParity(f *testing.F) {
 		if actual.SHA256 == want.SHA256 && !(worker != "" && probe) {
 			return
 		}
-		errors, missing := incrGateTreeStats(root)
 		fullSpan := root.StartByte() == fresh.RootNode().StartByte() &&
 			int(root.EndByte()) == len(edited) && int(fresh.RootNode().EndByte()) == len(edited)
-		if worker == "" || !incrGateAllowD8ErrorSplit(
-			incrGateErrReuseActive(language, next), oldErr, freshErr,
-			errors > 0 || missing > 0, root.HasError(), fullSpan,
-			(root.IsError() || root.Type(language) == "ERROR") && !root.HasError(),
-		) {
+		if actual.SHA256 != want.SHA256 && (worker == "" || !incrGateAllowD8ErrorSplit(incrGateErrReuseActive(language, next), root.HasError(), fullSpan)) {
 			t.Fatalf("source=%q edited=%q incremental=%s fresh=%s", source, edited, root.SExpr(language), fresh.RootNode().SExpr(language))
 		}
 		request := d8replay.Request{

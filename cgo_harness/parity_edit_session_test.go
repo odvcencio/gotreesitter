@@ -14,14 +14,14 @@ import (
 )
 
 // TestParityEditSession edits the sample of each selected language, takes the edit back, and
-// goes on with the tree that it has, 52 edits in all. After each edit the reparsed tree, a
+// goes on with the tree that it has, 60 reparses in all. After each one the reparsed tree, a
 // fresh tree, and the ranges that changed must be those of pinned C with the same history.
 // Without an error, the reparsed tree must also equal the fresh one (rule D8 of
 // docs/v1-design.md). With an error the two can differ, as they do in C.
 //
 // The first session goes through the whole text at each edit, as C does. The second one is what
-// the parser ships. It tries a local reparse first, which can give the fresh tree where the
-// reparse of C does not. That is right for text without an error, and for no other.
+// the parser ships. It gives the fresh tree of a text without an error also where the reparse
+// of C does not, and C's tree of any other text.
 func TestParityEditSession(t *testing.T) {
 	selected, completed := 0, 0
 	for _, tc := range parityCases {
@@ -62,6 +62,15 @@ func runEditSession(t *testing.T, name string, source []byte, wholeText bool) {
 		s.replace(at, len(source), "")
 		s.replace(at, at, string(source[at:]))
 	}
+	for _, at := range []int{min(1, len(source)), len(source) / 3, len(source) / 2, len(source)} {
+		s.edit(at, at, "a(b") // each edit reaches into the text of the one before it
+		s.edit(at+1, at+2, "")
+		s.edit(at+1, at+2, ` "c`)
+		s.reparse(fmt.Sprintf("three edits at byte %d", at))
+		s.edit(at+2, at+4, "")
+		s.edit(at, at+2, "")
+		s.reparse(fmt.Sprintf("two more at byte %d", at))
+	}
 }
 
 type editSession struct {
@@ -72,7 +81,8 @@ type editSession struct {
 	source  []byte
 	tree    *gotreesitter.Tree
 	cTree   *sitter.Tree
-	edits   int
+
+	reparses int
 
 	wholeText bool // no local reparses
 }
@@ -101,11 +111,23 @@ func newEditSession(t *testing.T, name string, source []byte) *editSession {
 
 // replace puts text in the place of the bytes from start to end, and compares the results.
 func (s *editSession) replace(start, end int, text string) {
+	s.edit(start, end, text)
+	s.reparse(fmt.Sprintf("%q for bytes %d to %d", text, start, end))
+}
+
+// edit changes the source and the trees.
+func (s *editSession) edit(start, end int, text string) {
 	next := slices.Concat(s.source[:start], []byte(text), s.source[end:])
 	edit := canonicalGoInputEdit(s.source, next, start, end, start+len(text))
 	cEdit := realCorpusCInputEdit(edit)
 	s.tree.Edit(edit)
 	s.cTree.Edit(&cEdit)
+	s.source = next
+}
+
+// reparse parses the source again, and compares the results.
+func (s *editSession) reparse(what string) {
+	next := s.source
 	reparsed, err := s.parser.ParseIncremental(next, s.tree)
 	if err != nil {
 		s.t.Fatal(err)
@@ -116,13 +138,14 @@ func (s *editSession) replace(start, end int, text string) {
 	}
 	defer fresh.Release()
 	cReparsed, cFresh := s.cParser.Parse(next, s.cTree), s.cParser.Parse(next, nil)
-	s.edits++
-	name := fmt.Sprintf("edit %d, %q for bytes %d to %d", s.edits, text, start, end)
+	s.reparses++
+	name := fmt.Sprintf("reparse %d, %s", s.reparses, what)
 	if !s.wholeText {
 		name += ", as shipped"
 	}
 	freshDigest := s.compare(name+", fresh", fresh, cFresh)
-	noError := !s.tree.RootNode().HasError() && !reparsed.RootNode().HasError()
+	// Where the parser goes the way of C, an edit that repairs the text can leave another tree.
+	noError := !reparsed.RootNode().HasError() && !(s.wholeText && s.tree.RootNode().HasError())
 	if !s.wholeText && noError && s.digest(reparsed) == freshDigest && s.cDigest(cReparsed) != freshDigest {
 		// C's reparse is not its fresh parse here. Its session goes on with the tree that ours has.
 		cReparsed, cFresh = cFresh, cReparsed
@@ -133,7 +156,7 @@ func (s *editSession) replace(start, end int, text string) {
 	}
 	s.tree.Release()
 	s.cTree.Close()
-	s.source, s.tree, s.cTree = next, reparsed, cReparsed
+	s.tree, s.cTree = reparsed, cReparsed
 }
 
 // compare reports how a new tree, and its difference to the old one, differ from C's. It

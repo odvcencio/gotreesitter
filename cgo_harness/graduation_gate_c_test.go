@@ -154,13 +154,15 @@ func gradErrReuse(lang *g.Language) bool {
 }
 
 // gradServiceValid is the rule for how the route may serve one edited reparse.
-// A reparse served incrementally is always valid. A fresh parse is valid only as
+// A reparse served incrementally is always valid. So is the fresh parse of a text
+// without an error when C's way could not make sure that its tree is that of a fresh
+// parse (result_inexact). Any other fresh parse is valid only as
 // the declared fallback for an error tree: the old tree has an error
 // (old_has_error), or the clean old tree gave an error result (result_has_error).
 // With the ErrReuse mode there is no such fallback: an error step is served
-// incrementally, as C serves it, so any fresh parse is invalid.
+// incrementally, as C serves it, so any fresh parse of it is invalid.
 func gradServiceValid(errReuse, oldError, resultError, incr, fresh bool, reason string) bool {
-	if incr {
+	if incr || fresh && reason == "result_inexact" && !resultError {
 		return true
 	}
 	if !fresh || errReuse {
@@ -734,14 +736,13 @@ func TestGraduationInvariants(t *testing.T) {
 	siteDone := map[string]int{}
 	var service gradService
 	first := ""
-	// With the ErrReuse mode, a step on an error tree follows the split rule: the
-	// incremental tree equals C's incremental tree and the fresh tree equals C's
+	// With the ErrReuse mode, a step whose result has an error follows the split rule:
+	// the incremental tree equals C's incremental tree and the fresh tree equals C's
 	// fresh tree. C itself can give two different trees at such a step.
 	errReuse := gradErrReuseOn
 	cpar := gradCParser(t, c, nil)
 	defer cpar.Close()
 	var cTree *sitter.Tree
-	var stepOldErr bool
 	note := func(id, what string) {
 		if first == "" {
 			first = id + ": " + what
@@ -753,7 +754,7 @@ func TestGraduationInvariants(t *testing.T) {
 		if err != nil || fresh == nil {
 			t.Fatalf("%s: fresh parse: %v", id, err)
 		}
-		errStep := errReuse && (stepOldErr || next.RootNode().HasError() || cTree.RootNode().HasError())
+		errStep := errReuse && next.RootNode().HasError()
 		eq := ccoreLegacyDigest(next, c.lang) == ccoreLegacyDigest(fresh, c.lang) && next.RootNode().HasError() == fresh.RootNode().HasError()
 		if errStep {
 			freshC := cpar.Parse(src, nil)
@@ -806,7 +807,6 @@ func TestGraduationInvariants(t *testing.T) {
 				cTree = cpar.Parse(st.src, nil)
 			} else {
 				oldError := tree.RootNode().HasError()
-				stepOldErr = oldError
 				cTree.Edit(gradSitterEdit(*st.edit))
 				cn := cpar.Parse(st.src, cTree)
 				cTree.Close()
@@ -937,6 +937,8 @@ func TestGraduationServiceRule(t *testing.T) {
 		{"bit, clean step to error served incrementally", true, false, true, true, false, "", true},
 		{"bit, old error, fresh fallback (failing case)", true, true, true, false, true, "old_has_error", false},
 		{"bit, result error, fresh fallback (failing case)", true, false, true, false, true, "result_has_error", false},
+		{"bit, clean result that is not exact, fresh parse", true, true, false, false, true, "result_inexact", true},
+		{"bit, the same reason for a result with an error", true, true, true, false, true, "result_inexact", false},
 		{"bit, nothing served", true, true, true, false, false, "", false},
 	} {
 		if got := gradServiceValid(tc.errReuse, tc.oldErr, tc.resultErr, tc.incr, tc.fresh, tc.reason); got != tc.want {
@@ -1614,13 +1616,15 @@ func TestGraduationReuseStepRule(t *testing.T) {
 // reparse gives up after that many steps (internal/ccore/local.go, localWork).
 const gradLocalTokens = 512
 
-// gradShippedStepRule checks one step of the parser as shipped.
-func gradShippedStepRule(differ int, why string, tokens, c uint64) string {
+// gradShippedStepRule checks one step of the parser as shipped. After C's way, a result
+// without an error may cost another parse of the text, which makes sure that its tree is
+// that of a fresh parse: fresh is the number of C's tokens for that, else 0.
+func gradShippedStepRule(differ int, why string, tokens, c, fresh uint64) string {
 	if differ != 0 {
 		return fmt.Sprintf("tree differs from C: %d differences, first %s", differ, why)
 	}
-	if tokens > c+gradLocalTokens {
-		return fmt.Sprintf("%d tokens read, C %d", tokens, c)
+	if tokens > c+gradLocalTokens+fresh {
+		return fmt.Sprintf("%d tokens read, C %d, and %d in a fresh parse", tokens, c, fresh)
 	}
 	return ""
 }
@@ -1628,18 +1632,20 @@ func gradShippedStepRule(differ int, why string, tokens, c uint64) string {
 func TestGraduationShippedStepRule(t *testing.T) {
 	gradRun(t)
 	for _, tc := range []struct {
-		name      string
-		differ    int
-		tokens, c uint64
-		want      string
+		name             string
+		differ           int
+		tokens, c, fresh uint64
+		want             string
 	}{
-		{"fewer tokens", 0, 1, 50, ""},
-		{"tokens at the bound", 0, 50 + gradLocalTokens, 50, ""},
-		{"tokens over the bound", 0, 51 + gradLocalTokens, 50, "563 tokens read, C 50"},
-		{"another tree", 2, 1, 50, "tree differs from C: 2 differences, first x"},
+		{"fewer tokens", 0, 1, 50, 0, ""},
+		{"tokens at the bound", 0, 50 + gradLocalTokens, 50, 0, ""},
+		{"tokens over the bound", 0, 51 + gradLocalTokens, 50, 0, "563 tokens read, C 50, and 0 in a fresh parse"},
+		{"tokens at the bound without an error", 0, 57 + gradLocalTokens, 50, 7, ""},
+		{"tokens over the bound without an error", 0, 58 + gradLocalTokens, 50, 7, "570 tokens read, C 50, and 7 in a fresh parse"},
+		{"another tree", 2, 1, 50, 0, "tree differs from C: 2 differences, first x"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := gradShippedStepRule(tc.differ, "x", tc.tokens, tc.c); got != tc.want {
+			if got := gradShippedStepRule(tc.differ, "x", tc.tokens, tc.c, tc.fresh); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
@@ -1654,9 +1660,9 @@ type gradShippedRun struct {
 	service              gradService
 }
 
-// gradShipped replays a session with the parser as shipped, next to C. A local reparse
-// answers for the tree of a fresh parse (rule D8), so a clean step may also have the tree of
-// C's fresh parse where C's incremental one is another.
+// gradShipped replays a session with the parser as shipped, next to C (rule D8): a result with
+// an error has the tree of C's incremental parse, and one without the tree of C's fresh parse.
+// C's own incremental tree can be another one then, so C goes on from the fresh one.
 func (r *gradShippedRun) gradShipped(t *testing.T, c *gradCtx, steps []gradStep) {
 	defer bind.WholeText(bind.WholeText(false))
 	var log []string
@@ -1694,15 +1700,17 @@ func (r *gradShippedRun) gradShipped(t *testing.T, c *gradCtx, steps []gradStep)
 		if st.edit != nil {
 			tokens, tokensC := tree.ParseRuntime().TokensConsumed, uint64(gradCount(log, "lexed_lookahead"))
 			r.tokens, r.tokensC = r.tokens+tokens, r.tokensC+tokensC
-			differ, why := gradFirstDiv(tree, c, cTree)
-			if differ != 0 && !tree.RootNode().HasError() {
-				fresh := cp.Parse(st.src, nil)
-				if n, _ := gradFirstDiv(tree, c, fresh); n == 0 {
-					differ = 0
+			tokensFresh := uint64(0)
+			if !tree.RootNode().HasError() {
+				cTree.Close()
+				log = log[:0]
+				if cTree = cp.Parse(st.src, nil); cTree == nil {
+					t.Fatalf("item 5 input=%s: fresh parse in C failed", st.id)
 				}
-				fresh.Close()
+				tokensFresh = uint64(gradCount(log, "lexed_lookahead"))
 			}
-			if problem := gradShippedStepRule(differ, why, tokens, tokensC); problem != "" {
+			differ, why := gradFirstDiv(tree, c, cTree)
+			if problem := gradShippedStepRule(differ, why, tokens, tokensC, tokensFresh); problem != "" {
 				r.differ++
 				if r.first == "" {
 					r.first = st.id + " as shipped: " + problem

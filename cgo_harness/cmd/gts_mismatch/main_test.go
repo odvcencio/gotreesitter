@@ -610,7 +610,8 @@ func TestErrReuseIncrementalInteresting(t *testing.T) {
 	}
 	base := editsession.D8Input{
 		ErrReuse:               true,
-		OldTreeHasError:        true,
+		GoIncrementalHasError:  true,
+		CIncrementalHasError:   true,
 		GoIncrementalAvailable: true,
 		GoFreshAvailable:       true,
 		CIncrementalAvailable:  true,
@@ -631,8 +632,7 @@ func TestErrReuseIncrementalInteresting(t *testing.T) {
 	incMismatch := base
 	incMismatch.GoIncrementalDigest, incMismatch.GoFreshDigest = "X", "B"
 	incMismatch.CIncrementalDigest, incMismatch.CFreshDigest = "A", "B"
-	incMismatch.GoIncrementalHasError, incMismatch.GoFreshHasError = true, true
-	incMismatch.CFreshHasError = true
+	incMismatch.GoFreshHasError, incMismatch.CFreshHasError = true, true
 	verdict = decide(incMismatch)
 	if verdict.Pass {
 		t.Fatalf("Go incremental != C incremental must fail D8: %+v", verdict)
@@ -654,7 +654,7 @@ func TestErrReuseIncrementalInteresting(t *testing.T) {
 	}
 
 	clean := base
-	clean.ErrReuse, clean.OldTreeHasError = false, false
+	clean.ErrReuse, clean.GoIncrementalHasError, clean.CIncrementalHasError = false, false, false
 	clean.GoIncrementalDigest, clean.GoFreshDigest = "B", "A"
 	clean.CIncrementalDigest, clean.CFreshDigest = "A", "A"
 	verdict = decide(clean)
@@ -740,7 +740,7 @@ func TestOneStepCompareSelectsPredicate(t *testing.T) {
 func TestErrReuseCompareWithInjectedParseStage(t *testing.T) {
 	build := func(goInc, goFresh, cInc, cFresh string) editsession.D8Input {
 		return editsession.D8Input{
-			ErrReuse: true, OldTreeHasError: true,
+			ErrReuse:              true,
 			GoIncrementalHasError: true, GoFreshHasError: true,
 			CIncrementalHasError: true, CFreshHasError: true,
 			GoIncrementalDigest: goInc, GoFreshDigest: goFresh,
@@ -778,7 +778,7 @@ func TestErrReuseCompareWithInjectedParseStage(t *testing.T) {
 func TestNeedsOneStepProbe(t *testing.T) {
 	decide := func(in editsession.D8Input) editsession.D8Verdict { return editsession.DecideD8(in) }
 	base := editsession.D8Input{
-		ErrReuse: true, OldTreeHasError: true,
+		ErrReuse:              true,
 		GoIncrementalHasError: true, GoFreshHasError: true,
 		CIncrementalHasError: true, CFreshHasError: true,
 		GoIncrementalAvailable: true, GoFreshAvailable: true,
@@ -827,7 +827,7 @@ func TestNeedsOneStepProbe(t *testing.T) {
 // FU-070: the ErrReuse final report compares Go incremental with C
 // incremental, not with fresh C.
 func TestIncMinFinalReportErrReuseUsesCIncremental(t *testing.T) {
-	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, true, true, "B", "B", "A", "B", true, true, true, true)
+	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, true, "B", "B", "A", "B", true, true, true, true)
 	if rep.GoIncAfterMatchesCIncremental {
 		t.Fatal("goInc=goFresh=cFresh=B with cInc=A must not match C incremental")
 	}
@@ -844,7 +844,7 @@ func TestIncMinFinalReportErrReuseUsesCIncremental(t *testing.T) {
 		t.Fatal("goFresh=B and cFresh=B must match on the fresh side")
 	}
 
-	cleanRep := incMinFinalReportFor(editsession.D8ComparisonClean, false, true, "A", "A", "", "A", false, false, false, false)
+	cleanRep := incMinFinalReportFor(editsession.D8ComparisonClean, true, "A", "A", "", "A", false, false, false, false)
 	if !cleanRep.GoIncMatch || !cleanRep.GoFreshMatch || len(cleanRep.FailedComparisons) != 0 || len(cleanRep.Missing) != 0 {
 		t.Fatalf("clean report must keep the existing fields: %+v", cleanRep)
 	}
@@ -853,7 +853,7 @@ func TestIncMinFinalReportErrReuseUsesCIncremental(t *testing.T) {
 // 2054a-4(a): a Go digest of the form "error:..." is unavailable, so the
 // final report must list both Go sides in Missing (matching replay).
 func TestIncMinFinalReportErrorDigestListsMissingGoSides(t *testing.T) {
-	rep := incMinFinalReportFor(editsession.D8ComparisonClean, false, true, "error:x", "error:x", "", "cdigest", false, false, false, false)
+	rep := incMinFinalReportFor(editsession.D8ComparisonClean, true, "error:x", "error:x", "", "cdigest", false, false, false, false)
 	for _, want := range []string{"go_incremental_digest", "go_fresh_digest"} {
 		found := false
 		for _, missing := range rep.Missing {
@@ -867,14 +867,14 @@ func TestIncMinFinalReportErrorDigestListsMissingGoSides(t *testing.T) {
 	}
 }
 
-// 2054a-3: a final report built for a clean old tree must use the clean
+// 2054a-3: a final report built for a clean result must use the clean
 // comparison, not a hard-coded ErrReuse one. With every resulting tree
 // clean and Go incremental = Go fresh = C fresh = B, the clean report
 // matches even though C incremental differs.
-func TestIncMinFinalReportCleanOldTreeUsesCleanComparison(t *testing.T) {
-	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, false, true, "B", "B", "A", "B", false, false, false, false)
+func TestIncMinFinalReportCleanResultUsesCleanComparison(t *testing.T) {
+	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, true, "B", "B", "A", "B", false, false, false, false)
 	if !rep.GoIncMatch || !rep.GoFreshMatch || len(rep.FailedComparisons) != 0 {
-		t.Fatalf("clean-old-tree report = %+v, want clean match with no failed comparisons", rep)
+		t.Fatalf("clean-result report = %+v, want clean match with no failed comparisons", rep)
 	}
 }
 
@@ -883,7 +883,7 @@ func TestIncMinFinalReportCleanOldTreeUsesCleanComparison(t *testing.T) {
 // ErrReuse error step.
 func errReuseStageBAAA() editsession.D8Input {
 	return editsession.D8Input{
-		ErrReuse: true, OldTreeHasError: true,
+		ErrReuse:              true,
 		GoIncrementalHasError: true, GoFreshHasError: true,
 		CIncrementalHasError: true, CFreshHasError: true,
 		GoIncrementalDigest: "B", GoFreshDigest: "B",
@@ -977,12 +977,12 @@ func TestTriageIncMinSelectsErrReusePredicate(t *testing.T) {
 }
 
 // 2054b-2: when the final Go parse fails under err_reuse, the Go digests
-// are unavailable and digests.oldHasError is the zero value. DecideD8
+// are unavailable and so is the error state of the result. DecideD8
 // must still apply the err_reuse comparison, so Missing names the
 // unavailable C incremental digest instead of dropping it by switching
 // to the clean comparison. A clean final report must not gain it.
 func TestIncMinFinalReportErrReuseKeepsCIncrementalMissingWhenGoDigestsUnavailable(t *testing.T) {
-	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, false, false, "", "", "", "B", false, false, false, false)
+	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, false, "", "", "", "B", false, false, false, false)
 	for _, want := range []string{"go_incremental_digest", "go_fresh_digest", "c_incremental_digest"} {
 		found := false
 		for _, missing := range rep.Missing {
@@ -994,7 +994,7 @@ func TestIncMinFinalReportErrReuseKeepsCIncrementalMissingWhenGoDigestsUnavailab
 			t.Fatalf("Missing = %v, want containing %q", rep.Missing, want)
 		}
 	}
-	cleanRep := incMinFinalReportFor(editsession.D8ComparisonClean, false, false, "", "", "", "B", false, false, false, false)
+	cleanRep := incMinFinalReportFor(editsession.D8ComparisonClean, false, "", "", "", "B", false, false, false, false)
 	for _, missing := range cleanRep.Missing {
 		if missing == "c_incremental_digest" {
 			t.Fatalf("clean Missing = %v, must not name c_incremental_digest", cleanRep.Missing)
@@ -1002,12 +1002,12 @@ func TestIncMinFinalReportErrReuseKeepsCIncrementalMissingWhenGoDigestsUnavailab
 	}
 }
 
-// A known-clean old tree (digestsOK=true, oldHasError=false) whose Go
+// A result known to be clean (digestsOK=true) whose Go
 // digests are "error:..." must use the clean comparison: Missing names
 // the unavailable Go digests but not c_incremental_digest. Only a failed
 // parse (digestsOK=false) keeps err_reuse above.
 func TestIncMinFinalReportErrReuseKnownCleanErrorDigestDoesNotForceErrReuse(t *testing.T) {
-	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, false, true, "error:x", "error:x", "", "B", false, false, false, false)
+	rep := incMinFinalReportFor(editsession.D8ComparisonErrReuse, true, "error:x", "error:x", "", "B", false, false, false, false)
 	for _, want := range []string{"go_incremental_digest", "go_fresh_digest"} {
 		found := false
 		for _, missing := range rep.Missing {
@@ -1021,7 +1021,7 @@ func TestIncMinFinalReportErrReuseKnownCleanErrorDigestDoesNotForceErrReuse(t *t
 	}
 	for _, missing := range rep.Missing {
 		if missing == "c_incremental_digest" {
-			t.Fatalf("Missing = %v, must not name c_incremental_digest for known-clean old tree", rep.Missing)
+			t.Fatalf("Missing = %v, must not name c_incremental_digest for a clean result", rep.Missing)
 		}
 	}
 }

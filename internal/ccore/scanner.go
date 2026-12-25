@@ -42,7 +42,7 @@ type ExtScan struct {
 	StateLen             int    // bytes of the serialized scanner state written to buf
 	LookaheadEnd         uint32 // C ts_lexer_finish lookahead end, set even when no token was found
 	DidGetColumn         bool   // the scanner read the column (C Lexer.did_get_column)
-	CheckpointIncomplete bool   // the scanner did not save all of its state with this token (Tree.ScannerStateLost)
+	CheckpointIncomplete bool   // the scanner did not save all of its state with this token (see takeNotes)
 }
 
 // ExtScanner runs a language's external scanner.
@@ -56,7 +56,7 @@ type ExtScan struct {
 // the first Scan after construction or Close (C external_scanner_create).
 // Close destroys the payload if one exists (C external_scanner_destroy). It
 // reports whether that payload had state that was not saved, also from a scan
-// that found no token (Tree.ScannerStateLost).
+// that found no token (see takeNotes).
 type ExtScanner interface {
 	Scan(src []byte, pos int, row, col uint32, prev []byte, valid []bool, buf []byte, out *ExtScan) bool
 	Close() (stateLost bool)

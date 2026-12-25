@@ -123,6 +123,7 @@ type Tables struct {
 
 	// Precomputed compact views built by Prepare/BuildAscii (json:"-").
 	extraNonterminals  []bool      `json:"-"` // nonterminal symbols reduced with Action.Extra (grammargen extra chains)
+	noExtras           bool        `json:"-"` // no token and no node of this grammar is an extra
 	prodHasAlias       []bool      `json:"-"` // productionID has at least one non-zero symbol in Alias[productionID]
 	hiddenAlias        bool        `json:"-"` // an alias in Alias is a symbol that is not visible (no generated grammar has one)
 	versionCap         int         `json:"-"` // max live GLR versions in condense (C maxVersionCount=6; wider only for grammargen multi-shift entries)
@@ -221,6 +222,7 @@ func (t *Tables) prepareActions() {
 	}
 	t.prodHasAlias, t.hiddenAlias = prodHasAlias, hiddenAlias
 	maxEntryShifts := 0
+	extras := false
 	for i := range t.Actions {
 		e := &t.Actions[i]
 		// C's action loop executes reductions before shifts so the shift
@@ -271,6 +273,7 @@ func (t *Tables) prepareActions() {
 		shifts := 0
 		for j := range e.Actions {
 			a := e.Actions[j]
+			extras = extras || a.Extra
 			if a.Type == ActionShift && !a.Repetition {
 				shifts++
 			}
@@ -316,6 +319,10 @@ func (t *Tables) prepareActions() {
 		}
 	}
 	t.extraNonterminals = extraNT
+	for i := range t.LexModes {
+		extras = extras || t.LexModes[i].LexState == 0xFFFF // the state after the last token of an extra
+	}
+	t.noExtras = !extras
 	if maxEntryShifts > 1 {
 		vcap := maxEntryShifts * maxEntryShifts
 		if vcap < maxVersionCount {

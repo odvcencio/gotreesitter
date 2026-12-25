@@ -42,7 +42,7 @@ ada	parser_incremental_clean_edit	core:incr
 ada	parser_incremental_with_old_tree_option	core:incr
 ada	parser_incremental_token_source	core:fresh
 ada	parser_incremental_edit_to_error	core:incr
-ada	parser_incremental_edit_from_error	core:incr
+ada	parser_incremental_edit_from_error	core:fresh<result_inexact
 ada	parser_included_ranges_parse	core:fresh
 ada	parser_included_ranges_incremental	core:incr
 ada	lang_entry_parse	core:fresh
@@ -61,17 +61,17 @@ agda	parser_parse_work_limits_set	core:fresh
 agda	parser_parse_logger_set	core:fresh
 agda	parser_parse_progress_callback_set	core:fresh
 agda	parser_parse_cancelled_before_start	core:fresh
-agda	parser_incremental_clean_edit	core:fresh<scanner_checkpoint_incomplete
-agda	parser_incremental_with_old_tree_option	core:fresh<scanner_checkpoint_incomplete
+agda	parser_incremental_clean_edit	core:fresh<result_inexact
+agda	parser_incremental_with_old_tree_option	core:fresh<result_inexact
 agda	parser_incremental_token_source	core:fresh
 agda	parser_incremental_edit_to_error	core:incr
-agda	parser_incremental_edit_from_error	core:incr
+agda	parser_incremental_edit_from_error	core:fresh<result_inexact
 agda	parser_included_ranges_parse	core:fresh
 agda	parser_included_ranges_incremental	core:incr
 agda	lang_entry_parse	core:fresh
 agda	lang_entry_parse_context	core:fresh
 agda	highlighter_highlight	core:fresh
-agda	highlighter_incremental	core:fresh<scanner_checkpoint_incomplete
+agda	highlighter_incremental	core:fresh<result_inexact
 angular	parser_parse	core:fresh
 angular	parser_parse_strict	core:fresh
 angular	parser_parse_utf16	core:fresh
@@ -111,7 +111,7 @@ apex	parser_incremental_clean_edit	core:incr
 apex	parser_incremental_with_old_tree_option	core:incr
 apex	parser_incremental_token_source	core:fresh
 apex	parser_incremental_edit_to_error	core:incr
-apex	parser_incremental_edit_from_error	core:incr
+apex	parser_incremental_edit_from_error	core:fresh<result_inexact
 apex	parser_included_ranges_parse	core:fresh
 apex	parser_included_ranges_incremental	core:incr
 apex	lang_entry_parse	core:fresh
@@ -134,7 +134,7 @@ arduino	parser_incremental_clean_edit	core:incr
 arduino	parser_incremental_with_old_tree_option	core:incr
 arduino	parser_incremental_token_source	core:fresh
 arduino	parser_incremental_edit_to_error	core:incr
-arduino	parser_incremental_edit_from_error	core:incr
+arduino	parser_incremental_edit_from_error	core:fresh<result_inexact
 arduino	parser_included_ranges_parse	core:fresh
 arduino	parser_included_ranges_incremental	core:incr
 arduino	lang_entry_parse	core:fresh
@@ -180,7 +180,7 @@ astro	parser_incremental_clean_edit	core:incr
 astro	parser_incremental_with_old_tree_option	core:incr
 astro	parser_incremental_token_source	core:fresh
 astro	parser_incremental_edit_to_error	core:incr
-astro	parser_incremental_edit_from_error	core:incr
+astro	parser_incremental_edit_from_error	core:fresh<result_inexact
 astro	parser_included_ranges_parse	core:fresh
 astro	parser_included_ranges_incremental	core:incr
 astro	lang_entry_parse	core:fresh
@@ -203,7 +203,7 @@ authzed	parser_incremental_clean_edit	core:incr
 authzed	parser_incremental_with_old_tree_option	core:incr
 authzed	parser_incremental_token_source	core:fresh
 authzed	parser_incremental_edit_to_error	core:incr
-authzed	parser_incremental_edit_from_error	core:incr
+authzed	parser_incremental_edit_from_error	core:fresh<result_inexact
 authzed	parser_included_ranges_parse	core:fresh
 authzed	parser_included_ranges_incremental	core:incr
 authzed	lang_entry_parse	core:fresh
@@ -226,7 +226,7 @@ awk	parser_incremental_clean_edit	core:incr
 awk	parser_incremental_with_old_tree_option	core:incr
 awk	parser_incremental_token_source	core:fresh
 awk	parser_incremental_edit_to_error	core:incr
-awk	parser_incremental_edit_from_error	core:incr
+awk	parser_incremental_edit_from_error	core:fresh<result_inexact
 awk	parser_included_ranges_parse	core:fresh
 awk	parser_included_ranges_incremental	core:incr
 awk	lang_entry_parse	core:fresh
@@ -249,7 +249,7 @@ bash	parser_incremental_clean_edit	core:incr
 bash	parser_incremental_with_old_tree_option	core:incr
 bash	parser_incremental_token_source	core:fresh
 bash	parser_incremental_edit_to_error	core:incr
-bash	parser_incremental_edit_from_error	core:incr
+bash	parser_incremental_edit_from_error	core:fresh<result_inexact
 bash	parser_included_ranges_parse	core:fresh
 bash	parser_included_ranges_incremental	core:incr
 bash	lang_entry_parse	core:fresh
@@ -272,7 +272,7 @@ bass	parser_incremental_clean_edit	core:incr
 bass	parser_incremental_with_old_tree_option	core:incr
 bass	parser_incremental_token_source	core:fresh
 bass	parser_incremental_edit_to_error	core:incr
-bass	parser_incremental_edit_from_error	core:incr
+bass	parser_incremental_edit_from_error	core:fresh<result_inexact
 bass	parser_included_ranges_parse	core:fresh
 bass	parser_included_ranges_incremental	core:incr
 bass	lang_entry_parse	core:fresh
@@ -295,7 +295,7 @@ beancount	parser_incremental_clean_edit	core:incr
 beancount	parser_incremental_with_old_tree_option	core:incr
 beancount	parser_incremental_token_source	core:fresh
 beancount	parser_incremental_edit_to_error	core:incr
-beancount	parser_incremental_edit_from_error	core:incr
+beancount	parser_incremental_edit_from_error	core:fresh<result_inexact
 beancount	parser_included_ranges_parse	core:fresh
 beancount	parser_included_ranges_incremental	core:incr
 beancount	lang_entry_parse	core:fresh
@@ -318,7 +318,7 @@ bibtex	parser_incremental_clean_edit	core:incr
 bibtex	parser_incremental_with_old_tree_option	core:incr
 bibtex	parser_incremental_token_source	core:fresh
 bibtex	parser_incremental_edit_to_error	core:incr
-bibtex	parser_incremental_edit_from_error	core:incr
+bibtex	parser_incremental_edit_from_error	core:fresh<result_inexact
 bibtex	parser_included_ranges_parse	core:fresh
 bibtex	parser_included_ranges_incremental	core:incr
 bibtex	lang_entry_parse	core:fresh
@@ -364,7 +364,7 @@ bitbake	parser_incremental_clean_edit	core:incr
 bitbake	parser_incremental_with_old_tree_option	core:incr
 bitbake	parser_incremental_token_source	core:fresh
 bitbake	parser_incremental_edit_to_error	core:incr
-bitbake	parser_incremental_edit_from_error	core:incr
+bitbake	parser_incremental_edit_from_error	core:fresh<result_inexact
 bitbake	parser_included_ranges_parse	core:fresh
 bitbake	parser_included_ranges_incremental	core:incr
 bitbake	lang_entry_parse	core:fresh
@@ -387,7 +387,7 @@ blade	parser_incremental_clean_edit	core:incr
 blade	parser_incremental_with_old_tree_option	core:incr
 blade	parser_incremental_token_source	core:fresh
 blade	parser_incremental_edit_to_error	core:incr
-blade	parser_incremental_edit_from_error	core:incr
+blade	parser_incremental_edit_from_error	core:fresh<result_inexact
 blade	parser_included_ranges_parse	core:fresh
 blade	parser_included_ranges_incremental	core:incr
 blade	lang_entry_parse	core:fresh
@@ -410,7 +410,7 @@ brightscript	parser_incremental_clean_edit	core:incr
 brightscript	parser_incremental_with_old_tree_option	core:incr
 brightscript	parser_incremental_token_source	core:fresh
 brightscript	parser_incremental_edit_to_error	core:incr
-brightscript	parser_incremental_edit_from_error	core:incr
+brightscript	parser_incremental_edit_from_error	core:fresh<result_inexact
 brightscript	parser_included_ranges_parse	core:fresh
 brightscript	parser_included_ranges_incremental	core:incr
 brightscript	lang_entry_parse	core:fresh
@@ -433,7 +433,7 @@ c	parser_incremental_clean_edit	core:incr
 c	parser_incremental_with_old_tree_option	core:incr
 c	parser_incremental_token_source	core:fresh
 c	parser_incremental_edit_to_error	core:incr
-c	parser_incremental_edit_from_error	core:incr
+c	parser_incremental_edit_from_error	core:fresh<result_inexact
 c	parser_included_ranges_parse	core:fresh
 c	parser_included_ranges_incremental	core:incr
 c	lang_entry_parse	core:fresh
@@ -456,7 +456,7 @@ c_sharp	parser_incremental_clean_edit	core:incr
 c_sharp	parser_incremental_with_old_tree_option	core:incr
 c_sharp	parser_incremental_token_source	core:fresh
 c_sharp	parser_incremental_edit_to_error	core:incr
-c_sharp	parser_incremental_edit_from_error	core:incr
+c_sharp	parser_incremental_edit_from_error	core:fresh<result_inexact
 c_sharp	parser_included_ranges_parse	core:fresh
 c_sharp	parser_included_ranges_incremental	core:incr
 c_sharp	lang_entry_parse	core:fresh
@@ -525,7 +525,7 @@ capnp	parser_incremental_clean_edit	core:incr
 capnp	parser_incremental_with_old_tree_option	core:incr
 capnp	parser_incremental_token_source	core:fresh
 capnp	parser_incremental_edit_to_error	core:incr
-capnp	parser_incremental_edit_from_error	core:incr
+capnp	parser_incremental_edit_from_error	core:fresh<result_inexact
 capnp	parser_included_ranges_parse	core:fresh
 capnp	parser_included_ranges_incremental	core:incr
 capnp	lang_entry_parse	core:fresh
@@ -571,7 +571,7 @@ circom	parser_incremental_clean_edit	core:incr
 circom	parser_incremental_with_old_tree_option	core:incr
 circom	parser_incremental_token_source	core:fresh
 circom	parser_incremental_edit_to_error	core:incr
-circom	parser_incremental_edit_from_error	core:incr
+circom	parser_incremental_edit_from_error	core:fresh<result_inexact
 circom	parser_included_ranges_parse	core:fresh
 circom	parser_included_ranges_incremental	core:incr
 circom	lang_entry_parse	core:fresh
@@ -594,7 +594,7 @@ clojure	parser_incremental_clean_edit	core:incr
 clojure	parser_incremental_with_old_tree_option	core:incr
 clojure	parser_incremental_token_source	core:fresh
 clojure	parser_incremental_edit_to_error	core:incr
-clojure	parser_incremental_edit_from_error	core:incr
+clojure	parser_incremental_edit_from_error	core:fresh<result_inexact
 clojure	parser_included_ranges_parse	core:fresh
 clojure	parser_included_ranges_incremental	core:incr
 clojure	lang_entry_parse	core:fresh
@@ -617,7 +617,7 @@ cmake	parser_incremental_clean_edit	core:incr
 cmake	parser_incremental_with_old_tree_option	core:incr
 cmake	parser_incremental_token_source	core:fresh
 cmake	parser_incremental_edit_to_error	core:incr
-cmake	parser_incremental_edit_from_error	core:incr
+cmake	parser_incremental_edit_from_error	core:fresh<result_inexact
 cmake	parser_included_ranges_parse	core:fresh
 cmake	parser_included_ranges_incremental	core:incr
 cmake	lang_entry_parse	core:fresh
@@ -686,7 +686,7 @@ commonlisp	parser_incremental_clean_edit	core:incr
 commonlisp	parser_incremental_with_old_tree_option	core:incr
 commonlisp	parser_incremental_token_source	core:fresh
 commonlisp	parser_incremental_edit_to_error	core:incr
-commonlisp	parser_incremental_edit_from_error	core:incr
+commonlisp	parser_incremental_edit_from_error	core:fresh<result_inexact
 commonlisp	parser_included_ranges_parse	core:fresh
 commonlisp	parser_included_ranges_incremental	core:incr
 commonlisp	lang_entry_parse	core:fresh
@@ -732,7 +732,7 @@ corn	parser_incremental_clean_edit	core:incr
 corn	parser_incremental_with_old_tree_option	core:incr
 corn	parser_incremental_token_source	core:fresh
 corn	parser_incremental_edit_to_error	core:incr
-corn	parser_incremental_edit_from_error	core:incr
+corn	parser_incremental_edit_from_error	core:fresh<result_inexact
 corn	parser_included_ranges_parse	skip:source_too_short
 corn	parser_included_ranges_incremental	skip:source_too_short
 corn	lang_entry_parse	core:fresh
@@ -824,7 +824,7 @@ css	parser_incremental_clean_edit	core:incr
 css	parser_incremental_with_old_tree_option	core:incr
 css	parser_incremental_token_source	core:fresh
 css	parser_incremental_edit_to_error	core:incr
-css	parser_incremental_edit_from_error	core:incr
+css	parser_incremental_edit_from_error	core:fresh<result_inexact
 css	parser_included_ranges_parse	core:fresh
 css	parser_included_ranges_incremental	core:incr
 css	lang_entry_parse	core:fresh
@@ -847,7 +847,7 @@ csv	parser_incremental_clean_edit	core:incr
 csv	parser_incremental_with_old_tree_option	core:incr
 csv	parser_incremental_token_source	core:fresh
 csv	parser_incremental_edit_to_error	core:incr
-csv	parser_incremental_edit_from_error	core:incr
+csv	parser_incremental_edit_from_error	core:fresh<result_inexact
 csv	parser_included_ranges_parse	core:fresh
 csv	parser_included_ranges_incremental	core:incr
 csv	lang_entry_parse	core:fresh
@@ -870,7 +870,7 @@ cuda	parser_incremental_clean_edit	core:incr
 cuda	parser_incremental_with_old_tree_option	core:incr
 cuda	parser_incremental_token_source	core:fresh
 cuda	parser_incremental_edit_to_error	core:incr
-cuda	parser_incremental_edit_from_error	core:incr
+cuda	parser_incremental_edit_from_error	core:fresh<result_inexact
 cuda	parser_included_ranges_parse	core:fresh
 cuda	parser_included_ranges_incremental	core:incr
 cuda	lang_entry_parse	core:fresh
@@ -893,7 +893,7 @@ cue	parser_incremental_clean_edit	core:incr
 cue	parser_incremental_with_old_tree_option	core:incr
 cue	parser_incremental_token_source	core:fresh
 cue	parser_incremental_edit_to_error	core:incr
-cue	parser_incremental_edit_from_error	core:incr
+cue	parser_incremental_edit_from_error	core:fresh<result_inexact
 cue	parser_included_ranges_parse	core:fresh
 cue	parser_included_ranges_incremental	core:incr
 cue	lang_entry_parse	core:fresh
@@ -916,7 +916,7 @@ cylc	parser_incremental_clean_edit	core:incr
 cylc	parser_incremental_with_old_tree_option	core:incr
 cylc	parser_incremental_token_source	core:fresh
 cylc	parser_incremental_edit_to_error	core:incr
-cylc	parser_incremental_edit_from_error	core:incr
+cylc	parser_incremental_edit_from_error	core:fresh<result_inexact
 cylc	parser_included_ranges_parse	core:fresh
 cylc	parser_included_ranges_incremental	core:incr
 cylc	lang_entry_parse	core:fresh
@@ -939,7 +939,7 @@ d	parser_incremental_clean_edit	core:incr
 d	parser_incremental_with_old_tree_option	core:incr
 d	parser_incremental_token_source	core:fresh
 d	parser_incremental_edit_to_error	core:incr
-d	parser_incremental_edit_from_error	core:incr
+d	parser_incremental_edit_from_error	core:fresh<result_inexact
 d	parser_included_ranges_parse	core:fresh
 d	parser_included_ranges_incremental	core:incr
 d	lang_entry_parse	core:fresh
@@ -962,7 +962,7 @@ dart	parser_incremental_clean_edit	core:incr
 dart	parser_incremental_with_old_tree_option	core:incr
 dart	parser_incremental_token_source	core:fresh
 dart	parser_incremental_edit_to_error	core:incr
-dart	parser_incremental_edit_from_error	core:incr
+dart	parser_incremental_edit_from_error	core:fresh<result_inexact
 dart	parser_included_ranges_parse	core:fresh
 dart	parser_included_ranges_incremental	core:incr
 dart	lang_entry_parse	core:fresh
@@ -985,7 +985,7 @@ desktop	parser_incremental_clean_edit	core:incr
 desktop	parser_incremental_with_old_tree_option	core:incr
 desktop	parser_incremental_token_source	core:fresh
 desktop	parser_incremental_edit_to_error	core:incr
-desktop	parser_incremental_edit_from_error	core:incr
+desktop	parser_incremental_edit_from_error	core:fresh<result_inexact
 desktop	parser_included_ranges_parse	core:fresh
 desktop	parser_included_ranges_incremental	core:incr
 desktop	lang_entry_parse	core:fresh
@@ -1008,7 +1008,7 @@ devicetree	parser_incremental_clean_edit	core:incr
 devicetree	parser_incremental_with_old_tree_option	core:incr
 devicetree	parser_incremental_token_source	core:fresh
 devicetree	parser_incremental_edit_to_error	core:incr
-devicetree	parser_incremental_edit_from_error	core:incr
+devicetree	parser_incremental_edit_from_error	core:fresh<result_inexact
 devicetree	parser_included_ranges_parse	core:fresh
 devicetree	parser_included_ranges_incremental	core:incr
 devicetree	lang_entry_parse	core:fresh
@@ -1031,7 +1031,7 @@ dhall	parser_incremental_clean_edit	core:incr
 dhall	parser_incremental_with_old_tree_option	core:incr
 dhall	parser_incremental_token_source	core:fresh
 dhall	parser_incremental_edit_to_error	core:incr
-dhall	parser_incremental_edit_from_error	core:incr
+dhall	parser_incremental_edit_from_error	core:fresh<result_inexact
 dhall	parser_included_ranges_parse	core:fresh
 dhall	parser_included_ranges_incremental	core:incr
 dhall	lang_entry_parse	core:fresh
@@ -1054,7 +1054,7 @@ diff	parser_incremental_clean_edit	core:incr
 diff	parser_incremental_with_old_tree_option	core:incr
 diff	parser_incremental_token_source	core:fresh
 diff	parser_incremental_edit_to_error	core:incr
-diff	parser_incremental_edit_from_error	core:incr
+diff	parser_incremental_edit_from_error	core:fresh<result_inexact
 diff	parser_included_ranges_parse	core:fresh
 diff	parser_included_ranges_incremental	core:incr
 diff	lang_entry_parse	core:fresh
@@ -1100,7 +1100,7 @@ djot	parser_incremental_clean_edit	core:incr
 djot	parser_incremental_with_old_tree_option	core:incr
 djot	parser_incremental_token_source	core:fresh
 djot	parser_incremental_edit_to_error	core:incr
-djot	parser_incremental_edit_from_error	core:incr
+djot	parser_incremental_edit_from_error	core:fresh<result_inexact
 djot	parser_included_ranges_parse	core:fresh
 djot	parser_included_ranges_incremental	core:incr
 djot	lang_entry_parse	core:fresh
@@ -1146,7 +1146,7 @@ dot	parser_incremental_clean_edit	core:incr
 dot	parser_incremental_with_old_tree_option	core:incr
 dot	parser_incremental_token_source	core:fresh
 dot	parser_incremental_edit_to_error	core:incr
-dot	parser_incremental_edit_from_error	core:incr
+dot	parser_incremental_edit_from_error	core:fresh<result_inexact
 dot	parser_included_ranges_parse	core:fresh
 dot	parser_included_ranges_incremental	core:incr
 dot	lang_entry_parse	core:fresh
@@ -1215,7 +1215,7 @@ earthfile	parser_incremental_clean_edit	core:incr
 earthfile	parser_incremental_with_old_tree_option	core:incr
 earthfile	parser_incremental_token_source	core:fresh
 earthfile	parser_incremental_edit_to_error	core:incr
-earthfile	parser_incremental_edit_from_error	core:incr
+earthfile	parser_incremental_edit_from_error	core:fresh<result_inexact
 earthfile	parser_included_ranges_parse	core:fresh
 earthfile	parser_included_ranges_incremental	core:incr
 earthfile	lang_entry_parse	core:fresh
@@ -1261,7 +1261,7 @@ editorconfig	parser_incremental_clean_edit	core:incr
 editorconfig	parser_incremental_with_old_tree_option	core:incr
 editorconfig	parser_incremental_token_source	core:fresh
 editorconfig	parser_incremental_edit_to_error	core:incr
-editorconfig	parser_incremental_edit_from_error	core:incr
+editorconfig	parser_incremental_edit_from_error	core:fresh<result_inexact
 editorconfig	parser_included_ranges_parse	core:fresh
 editorconfig	parser_included_ranges_incremental	core:incr
 editorconfig	lang_entry_parse	core:fresh
@@ -1330,7 +1330,7 @@ elisp	parser_incremental_clean_edit	core:incr
 elisp	parser_incremental_with_old_tree_option	core:incr
 elisp	parser_incremental_token_source	core:fresh
 elisp	parser_incremental_edit_to_error	core:incr
-elisp	parser_incremental_edit_from_error	core:incr
+elisp	parser_incremental_edit_from_error	core:fresh<result_inexact
 elisp	parser_included_ranges_parse	core:fresh
 elisp	parser_included_ranges_incremental	core:incr
 elisp	lang_entry_parse	core:fresh
@@ -1353,7 +1353,7 @@ elixir	parser_incremental_clean_edit	core:incr
 elixir	parser_incremental_with_old_tree_option	core:incr
 elixir	parser_incremental_token_source	core:fresh
 elixir	parser_incremental_edit_to_error	core:incr
-elixir	parser_incremental_edit_from_error	core:incr
+elixir	parser_incremental_edit_from_error	core:fresh<result_inexact
 elixir	parser_included_ranges_parse	core:fresh
 elixir	parser_included_ranges_incremental	core:incr
 elixir	lang_entry_parse	core:fresh
@@ -1376,7 +1376,7 @@ elm	parser_incremental_clean_edit	core:incr
 elm	parser_incremental_with_old_tree_option	core:incr
 elm	parser_incremental_token_source	core:fresh
 elm	parser_incremental_edit_to_error	core:incr
-elm	parser_incremental_edit_from_error	core:incr
+elm	parser_incremental_edit_from_error	core:fresh<result_inexact
 elm	parser_included_ranges_parse	core:fresh
 elm	parser_included_ranges_incremental	core:incr
 elm	lang_entry_parse	core:fresh
@@ -1399,7 +1399,7 @@ elsa	parser_incremental_clean_edit	core:incr
 elsa	parser_incremental_with_old_tree_option	core:incr
 elsa	parser_incremental_token_source	core:fresh
 elsa	parser_incremental_edit_to_error	core:incr
-elsa	parser_incremental_edit_from_error	core:incr
+elsa	parser_incremental_edit_from_error	core:fresh<result_inexact
 elsa	parser_included_ranges_parse	core:fresh
 elsa	parser_included_ranges_incremental	core:incr
 elsa	lang_entry_parse	core:fresh
@@ -1445,7 +1445,7 @@ enforce	parser_incremental_clean_edit	core:incr
 enforce	parser_incremental_with_old_tree_option	core:incr
 enforce	parser_incremental_token_source	core:fresh
 enforce	parser_incremental_edit_to_error	core:incr
-enforce	parser_incremental_edit_from_error	core:incr
+enforce	parser_incremental_edit_from_error	core:fresh<result_inexact
 enforce	parser_included_ranges_parse	core:fresh
 enforce	parser_included_ranges_incremental	core:incr
 enforce	lang_entry_parse	core:fresh
@@ -1468,7 +1468,7 @@ erlang	parser_incremental_clean_edit	core:incr
 erlang	parser_incremental_with_old_tree_option	core:incr
 erlang	parser_incremental_token_source	core:fresh
 erlang	parser_incremental_edit_to_error	core:incr
-erlang	parser_incremental_edit_from_error	core:incr
+erlang	parser_incremental_edit_from_error	core:fresh<result_inexact
 erlang	parser_included_ranges_parse	core:fresh
 erlang	parser_included_ranges_incremental	core:incr
 erlang	lang_entry_parse	core:fresh
@@ -1514,7 +1514,7 @@ faust	parser_incremental_clean_edit	core:incr
 faust	parser_incremental_with_old_tree_option	core:incr
 faust	parser_incremental_token_source	core:fresh
 faust	parser_incremental_edit_to_error	core:incr
-faust	parser_incremental_edit_from_error	core:incr
+faust	parser_incremental_edit_from_error	core:fresh<result_inexact
 faust	parser_included_ranges_parse	core:fresh
 faust	parser_included_ranges_incremental	core:incr
 faust	lang_entry_parse	core:fresh
@@ -1537,7 +1537,7 @@ fennel	parser_incremental_clean_edit	core:incr
 fennel	parser_incremental_with_old_tree_option	core:incr
 fennel	parser_incremental_token_source	core:fresh
 fennel	parser_incremental_edit_to_error	core:incr
-fennel	parser_incremental_edit_from_error	core:incr
+fennel	parser_incremental_edit_from_error	core:fresh<result_inexact
 fennel	parser_included_ranges_parse	core:fresh
 fennel	parser_included_ranges_incremental	core:incr
 fennel	lang_entry_parse	core:fresh
@@ -1560,7 +1560,7 @@ fidl	parser_incremental_clean_edit	core:incr
 fidl	parser_incremental_with_old_tree_option	core:incr
 fidl	parser_incremental_token_source	core:fresh
 fidl	parser_incremental_edit_to_error	core:incr
-fidl	parser_incremental_edit_from_error	core:incr
+fidl	parser_incremental_edit_from_error	core:fresh<result_inexact
 fidl	parser_included_ranges_parse	core:fresh
 fidl	parser_included_ranges_incremental	core:incr
 fidl	lang_entry_parse	core:fresh
@@ -1583,7 +1583,7 @@ firrtl	parser_incremental_clean_edit	core:incr
 firrtl	parser_incremental_with_old_tree_option	core:incr
 firrtl	parser_incremental_token_source	core:fresh
 firrtl	parser_incremental_edit_to_error	core:incr
-firrtl	parser_incremental_edit_from_error	core:incr
+firrtl	parser_incremental_edit_from_error	core:fresh<result_inexact
 firrtl	parser_included_ranges_parse	core:fresh
 firrtl	parser_included_ranges_incremental	core:incr
 firrtl	lang_entry_parse	core:fresh
@@ -1606,7 +1606,7 @@ fish	parser_incremental_clean_edit	core:incr
 fish	parser_incremental_with_old_tree_option	core:incr
 fish	parser_incremental_token_source	core:fresh
 fish	parser_incremental_edit_to_error	core:incr
-fish	parser_incremental_edit_from_error	core:incr
+fish	parser_incremental_edit_from_error	core:fresh<result_inexact
 fish	parser_included_ranges_parse	core:fresh
 fish	parser_included_ranges_incremental	core:incr
 fish	lang_entry_parse	core:fresh
@@ -1629,7 +1629,7 @@ foam	parser_incremental_clean_edit	core:incr
 foam	parser_incremental_with_old_tree_option	core:incr
 foam	parser_incremental_token_source	core:fresh
 foam	parser_incremental_edit_to_error	core:incr
-foam	parser_incremental_edit_from_error	core:incr
+foam	parser_incremental_edit_from_error	core:fresh<result_inexact
 foam	parser_included_ranges_parse	core:fresh
 foam	parser_included_ranges_incremental	core:incr
 foam	lang_entry_parse	core:fresh
@@ -1675,7 +1675,7 @@ fortran	parser_incremental_clean_edit	core:incr
 fortran	parser_incremental_with_old_tree_option	core:incr
 fortran	parser_incremental_token_source	core:fresh
 fortran	parser_incremental_edit_to_error	core:incr
-fortran	parser_incremental_edit_from_error	core:incr
+fortran	parser_incremental_edit_from_error	core:fresh<result_inexact
 fortran	parser_included_ranges_parse	core:fresh
 fortran	parser_included_ranges_incremental	core:incr
 fortran	lang_entry_parse	core:fresh
@@ -1721,7 +1721,7 @@ gdscript	parser_incremental_clean_edit	core:incr
 gdscript	parser_incremental_with_old_tree_option	core:incr
 gdscript	parser_incremental_token_source	core:fresh
 gdscript	parser_incremental_edit_to_error	core:incr
-gdscript	parser_incremental_edit_from_error	core:incr
+gdscript	parser_incremental_edit_from_error	core:fresh<result_inexact
 gdscript	parser_included_ranges_parse	core:fresh
 gdscript	parser_included_ranges_incremental	core:incr
 gdscript	lang_entry_parse	core:fresh
@@ -1744,7 +1744,7 @@ git_config	parser_incremental_clean_edit	core:incr
 git_config	parser_incremental_with_old_tree_option	core:incr
 git_config	parser_incremental_token_source	core:fresh
 git_config	parser_incremental_edit_to_error	core:incr
-git_config	parser_incremental_edit_from_error	core:incr
+git_config	parser_incremental_edit_from_error	core:fresh<result_inexact
 git_config	parser_included_ranges_parse	core:fresh
 git_config	parser_included_ranges_incremental	core:incr
 git_config	lang_entry_parse	core:fresh
@@ -1790,7 +1790,7 @@ gitattributes	parser_incremental_clean_edit	core:incr
 gitattributes	parser_incremental_with_old_tree_option	core:incr
 gitattributes	parser_incremental_token_source	core:fresh
 gitattributes	parser_incremental_edit_to_error	core:incr
-gitattributes	parser_incremental_edit_from_error	core:incr
+gitattributes	parser_incremental_edit_from_error	core:fresh<result_inexact
 gitattributes	parser_included_ranges_parse	core:fresh
 gitattributes	parser_included_ranges_incremental	core:incr
 gitattributes	lang_entry_parse	core:fresh
@@ -1836,7 +1836,7 @@ gitignore	parser_incremental_clean_edit	core:incr
 gitignore	parser_incremental_with_old_tree_option	core:incr
 gitignore	parser_incremental_token_source	core:fresh
 gitignore	parser_incremental_edit_to_error	core:incr
-gitignore	parser_incremental_edit_from_error	core:incr
+gitignore	parser_incremental_edit_from_error	core:fresh<result_inexact
 gitignore	parser_included_ranges_parse	skip:source_too_short
 gitignore	parser_included_ranges_incremental	skip:source_too_short
 gitignore	lang_entry_parse	core:fresh
@@ -1859,7 +1859,7 @@ gleam	parser_incremental_clean_edit	core:incr
 gleam	parser_incremental_with_old_tree_option	core:incr
 gleam	parser_incremental_token_source	core:fresh
 gleam	parser_incremental_edit_to_error	core:incr
-gleam	parser_incremental_edit_from_error	core:incr
+gleam	parser_incremental_edit_from_error	core:fresh<result_inexact
 gleam	parser_included_ranges_parse	core:fresh
 gleam	parser_included_ranges_incremental	core:incr
 gleam	lang_entry_parse	core:fresh
@@ -1882,7 +1882,7 @@ glsl	parser_incremental_clean_edit	core:incr
 glsl	parser_incremental_with_old_tree_option	core:incr
 glsl	parser_incremental_token_source	core:fresh
 glsl	parser_incremental_edit_to_error	core:incr
-glsl	parser_incremental_edit_from_error	core:incr
+glsl	parser_incremental_edit_from_error	core:fresh<result_inexact
 glsl	parser_included_ranges_parse	core:fresh
 glsl	parser_included_ranges_incremental	core:incr
 glsl	lang_entry_parse	core:fresh
@@ -1905,7 +1905,7 @@ gn	parser_incremental_clean_edit	core:incr
 gn	parser_incremental_with_old_tree_option	core:incr
 gn	parser_incremental_token_source	core:fresh
 gn	parser_incremental_edit_to_error	core:incr
-gn	parser_incremental_edit_from_error	core:incr
+gn	parser_incremental_edit_from_error	core:fresh<result_inexact
 gn	parser_included_ranges_parse	core:fresh
 gn	parser_included_ranges_incremental	core:incr
 gn	lang_entry_parse	core:fresh
@@ -1928,7 +1928,7 @@ go	parser_incremental_clean_edit	core:incr
 go	parser_incremental_with_old_tree_option	core:incr
 go	parser_incremental_token_source	core:fresh
 go	parser_incremental_edit_to_error	core:incr
-go	parser_incremental_edit_from_error	core:incr
+go	parser_incremental_edit_from_error	core:fresh<result_inexact
 go	parser_included_ranges_parse	core:fresh
 go	parser_included_ranges_incremental	core:incr
 go	lang_entry_parse	core:fresh
@@ -1951,7 +1951,7 @@ godot_resource	parser_incremental_clean_edit	core:incr
 godot_resource	parser_incremental_with_old_tree_option	core:incr
 godot_resource	parser_incremental_token_source	core:fresh
 godot_resource	parser_incremental_edit_to_error	core:incr
-godot_resource	parser_incremental_edit_from_error	core:incr
+godot_resource	parser_incremental_edit_from_error	core:fresh<result_inexact
 godot_resource	parser_included_ranges_parse	core:fresh
 godot_resource	parser_included_ranges_incremental	core:incr
 godot_resource	lang_entry_parse	core:fresh
@@ -1997,7 +1997,7 @@ graphql	parser_incremental_clean_edit	core:incr
 graphql	parser_incremental_with_old_tree_option	core:incr
 graphql	parser_incremental_token_source	core:fresh
 graphql	parser_incremental_edit_to_error	core:incr
-graphql	parser_incremental_edit_from_error	core:incr
+graphql	parser_incremental_edit_from_error	core:fresh<result_inexact
 graphql	parser_included_ranges_parse	core:fresh
 graphql	parser_included_ranges_incremental	core:incr
 graphql	lang_entry_parse	core:fresh
@@ -2066,7 +2066,7 @@ hare	parser_incremental_clean_edit	core:incr
 hare	parser_incremental_with_old_tree_option	core:incr
 hare	parser_incremental_token_source	core:fresh
 hare	parser_incremental_edit_to_error	core:incr
-hare	parser_incremental_edit_from_error	core:incr
+hare	parser_incremental_edit_from_error	core:fresh<result_inexact
 hare	parser_included_ranges_parse	core:fresh
 hare	parser_included_ranges_incremental	core:incr
 hare	lang_entry_parse	core:fresh
@@ -2089,7 +2089,7 @@ haskell	parser_incremental_clean_edit	core:incr
 haskell	parser_incremental_with_old_tree_option	core:incr
 haskell	parser_incremental_token_source	core:fresh
 haskell	parser_incremental_edit_to_error	core:incr
-haskell	parser_incremental_edit_from_error	core:incr
+haskell	parser_incremental_edit_from_error	core:fresh<result_inexact
 haskell	parser_included_ranges_parse	core:fresh
 haskell	parser_included_ranges_incremental	core:incr
 haskell	lang_entry_parse	core:fresh
@@ -2135,7 +2135,7 @@ hcl	parser_incremental_clean_edit	core:incr
 hcl	parser_incremental_with_old_tree_option	core:incr
 hcl	parser_incremental_token_source	core:fresh
 hcl	parser_incremental_edit_to_error	core:incr
-hcl	parser_incremental_edit_from_error	core:incr
+hcl	parser_incremental_edit_from_error	core:fresh<result_inexact
 hcl	parser_included_ranges_parse	core:fresh
 hcl	parser_included_ranges_incremental	core:incr
 hcl	lang_entry_parse	core:fresh
@@ -2158,7 +2158,7 @@ heex	parser_incremental_clean_edit	core:incr
 heex	parser_incremental_with_old_tree_option	core:incr
 heex	parser_incremental_token_source	core:fresh
 heex	parser_incremental_edit_to_error	core:incr
-heex	parser_incremental_edit_from_error	core:incr
+heex	parser_incremental_edit_from_error	core:fresh<result_inexact
 heex	parser_included_ranges_parse	skip:source_too_short
 heex	parser_included_ranges_incremental	skip:source_too_short
 heex	lang_entry_parse	core:fresh
@@ -2204,7 +2204,7 @@ html	parser_incremental_clean_edit	core:incr
 html	parser_incremental_with_old_tree_option	core:incr
 html	parser_incremental_token_source	core:fresh
 html	parser_incremental_edit_to_error	core:incr
-html	parser_incremental_edit_from_error	core:incr
+html	parser_incremental_edit_from_error	core:fresh<result_inexact
 html	parser_included_ranges_parse	core:fresh
 html	parser_included_ranges_incremental	core:incr
 html	lang_entry_parse	core:fresh
@@ -2227,7 +2227,7 @@ http	parser_incremental_clean_edit	core:incr
 http	parser_incremental_with_old_tree_option	core:incr
 http	parser_incremental_token_source	core:fresh
 http	parser_incremental_edit_to_error	core:incr
-http	parser_incremental_edit_from_error	core:incr
+http	parser_incremental_edit_from_error	core:fresh<result_inexact
 http	parser_included_ranges_parse	core:fresh
 http	parser_included_ranges_incremental	core:incr
 http	lang_entry_parse	core:fresh
@@ -2250,7 +2250,7 @@ hurl	parser_incremental_clean_edit	core:incr
 hurl	parser_incremental_with_old_tree_option	core:incr
 hurl	parser_incremental_token_source	core:fresh
 hurl	parser_incremental_edit_to_error	core:incr
-hurl	parser_incremental_edit_from_error	core:incr
+hurl	parser_incremental_edit_from_error	core:fresh<result_inexact
 hurl	parser_included_ranges_parse	core:fresh
 hurl	parser_included_ranges_incremental	core:incr
 hurl	lang_entry_parse	core:fresh
@@ -2273,7 +2273,7 @@ hyprlang	parser_incremental_clean_edit	core:incr
 hyprlang	parser_incremental_with_old_tree_option	core:incr
 hyprlang	parser_incremental_token_source	core:fresh
 hyprlang	parser_incremental_edit_to_error	core:incr
-hyprlang	parser_incremental_edit_from_error	core:incr
+hyprlang	parser_incremental_edit_from_error	core:fresh<result_inexact
 hyprlang	parser_included_ranges_parse	core:fresh
 hyprlang	parser_included_ranges_incremental	core:incr
 hyprlang	lang_entry_parse	core:fresh
@@ -2296,7 +2296,7 @@ ini	parser_incremental_clean_edit	core:incr
 ini	parser_incremental_with_old_tree_option	core:incr
 ini	parser_incremental_token_source	core:fresh
 ini	parser_incremental_edit_to_error	core:incr
-ini	parser_incremental_edit_from_error	core:incr
+ini	parser_incremental_edit_from_error	core:fresh<result_inexact
 ini	parser_included_ranges_parse	core:fresh
 ini	parser_included_ranges_incremental	core:incr
 ini	lang_entry_parse	core:fresh
@@ -2319,7 +2319,7 @@ janet	parser_incremental_clean_edit	core:incr
 janet	parser_incremental_with_old_tree_option	core:incr
 janet	parser_incremental_token_source	core:fresh
 janet	parser_incremental_edit_to_error	core:incr
-janet	parser_incremental_edit_from_error	core:incr
+janet	parser_incremental_edit_from_error	core:fresh<result_inexact
 janet	parser_included_ranges_parse	core:fresh
 janet	parser_included_ranges_incremental	core:incr
 janet	lang_entry_parse	core:fresh
@@ -2342,7 +2342,7 @@ java	parser_incremental_clean_edit	core:incr
 java	parser_incremental_with_old_tree_option	core:incr
 java	parser_incremental_token_source	core:fresh
 java	parser_incremental_edit_to_error	core:incr
-java	parser_incremental_edit_from_error	core:incr
+java	parser_incremental_edit_from_error	core:fresh<result_inexact
 java	parser_included_ranges_parse	core:fresh
 java	parser_included_ranges_incremental	core:incr
 java	lang_entry_parse	core:fresh
@@ -2365,7 +2365,7 @@ javascript	parser_incremental_clean_edit	core:incr
 javascript	parser_incremental_with_old_tree_option	core:incr
 javascript	parser_incremental_token_source	core:fresh
 javascript	parser_incremental_edit_to_error	core:incr
-javascript	parser_incremental_edit_from_error	core:incr
+javascript	parser_incremental_edit_from_error	core:fresh<result_inexact
 javascript	parser_included_ranges_parse	core:fresh
 javascript	parser_included_ranges_incremental	core:incr
 javascript	lang_entry_parse	core:fresh
@@ -2411,7 +2411,7 @@ jq	parser_incremental_clean_edit	core:incr
 jq	parser_incremental_with_old_tree_option	core:incr
 jq	parser_incremental_token_source	core:fresh
 jq	parser_incremental_edit_to_error	core:incr
-jq	parser_incremental_edit_from_error	core:incr
+jq	parser_incremental_edit_from_error	core:fresh<result_inexact
 jq	parser_included_ranges_parse	core:fresh
 jq	parser_included_ranges_incremental	core:incr
 jq	lang_entry_parse	core:fresh
@@ -2457,7 +2457,7 @@ json	parser_incremental_clean_edit	core:incr
 json	parser_incremental_with_old_tree_option	core:incr
 json	parser_incremental_token_source	core:fresh
 json	parser_incremental_edit_to_error	core:incr
-json	parser_incremental_edit_from_error	core:incr
+json	parser_incremental_edit_from_error	core:fresh<result_inexact
 json	parser_included_ranges_parse	core:fresh
 json	parser_included_ranges_incremental	core:incr
 json	lang_entry_parse	core:fresh
@@ -2480,7 +2480,7 @@ json5	parser_incremental_clean_edit	core:incr
 json5	parser_incremental_with_old_tree_option	core:incr
 json5	parser_incremental_token_source	core:fresh
 json5	parser_incremental_edit_to_error	core:incr
-json5	parser_incremental_edit_from_error	core:incr
+json5	parser_incremental_edit_from_error	core:fresh<result_inexact
 json5	parser_included_ranges_parse	core:fresh
 json5	parser_included_ranges_incremental	core:incr
 json5	lang_entry_parse	core:fresh
@@ -2503,7 +2503,7 @@ jsonnet	parser_incremental_clean_edit	core:incr
 jsonnet	parser_incremental_with_old_tree_option	core:incr
 jsonnet	parser_incremental_token_source	core:fresh
 jsonnet	parser_incremental_edit_to_error	core:incr
-jsonnet	parser_incremental_edit_from_error	core:incr
+jsonnet	parser_incremental_edit_from_error	core:fresh<result_inexact
 jsonnet	parser_included_ranges_parse	core:fresh
 jsonnet	parser_included_ranges_incremental	core:incr
 jsonnet	lang_entry_parse	core:fresh
@@ -2526,7 +2526,7 @@ julia	parser_incremental_clean_edit	core:incr
 julia	parser_incremental_with_old_tree_option	core:incr
 julia	parser_incremental_token_source	core:fresh
 julia	parser_incremental_edit_to_error	core:incr
-julia	parser_incremental_edit_from_error	core:incr
+julia	parser_incremental_edit_from_error	core:fresh<result_inexact
 julia	parser_included_ranges_parse	core:fresh
 julia	parser_included_ranges_incremental	core:incr
 julia	lang_entry_parse	core:fresh
@@ -2549,7 +2549,7 @@ just	parser_incremental_clean_edit	core:incr
 just	parser_incremental_with_old_tree_option	core:incr
 just	parser_incremental_token_source	core:fresh
 just	parser_incremental_edit_to_error	core:incr
-just	parser_incremental_edit_from_error	core:incr
+just	parser_incremental_edit_from_error	core:fresh<result_inexact
 just	parser_included_ranges_parse	core:fresh
 just	parser_included_ranges_incremental	core:incr
 just	lang_entry_parse	core:fresh
@@ -2572,7 +2572,7 @@ kconfig	parser_incremental_clean_edit	core:incr
 kconfig	parser_incremental_with_old_tree_option	core:incr
 kconfig	parser_incremental_token_source	core:fresh
 kconfig	parser_incremental_edit_to_error	core:incr
-kconfig	parser_incremental_edit_from_error	core:incr
+kconfig	parser_incremental_edit_from_error	core:fresh<result_inexact
 kconfig	parser_included_ranges_parse	core:fresh
 kconfig	parser_included_ranges_incremental	core:incr
 kconfig	lang_entry_parse	core:fresh
@@ -2618,7 +2618,7 @@ kotlin	parser_incremental_clean_edit	core:incr
 kotlin	parser_incremental_with_old_tree_option	core:incr
 kotlin	parser_incremental_token_source	core:fresh
 kotlin	parser_incremental_edit_to_error	core:incr
-kotlin	parser_incremental_edit_from_error	core:incr
+kotlin	parser_incremental_edit_from_error	core:fresh<result_inexact
 kotlin	parser_included_ranges_parse	core:fresh
 kotlin	parser_included_ranges_incremental	core:incr
 kotlin	lang_entry_parse	core:fresh
@@ -2641,7 +2641,7 @@ ledger	parser_incremental_clean_edit	core:incr
 ledger	parser_incremental_with_old_tree_option	core:incr
 ledger	parser_incremental_token_source	core:fresh
 ledger	parser_incremental_edit_to_error	core:incr
-ledger	parser_incremental_edit_from_error	core:incr
+ledger	parser_incremental_edit_from_error	core:fresh<result_inexact
 ledger	parser_included_ranges_parse	core:fresh
 ledger	parser_included_ranges_incremental	core:incr
 ledger	lang_entry_parse	core:fresh
@@ -2710,7 +2710,7 @@ liquid	parser_incremental_clean_edit	core:incr
 liquid	parser_incremental_with_old_tree_option	core:incr
 liquid	parser_incremental_token_source	core:fresh
 liquid	parser_incremental_edit_to_error	core:incr
-liquid	parser_incremental_edit_from_error	core:incr
+liquid	parser_incremental_edit_from_error	core:fresh<result_inexact
 liquid	parser_included_ranges_parse	core:fresh
 liquid	parser_included_ranges_incremental	core:incr
 liquid	lang_entry_parse	core:fresh
@@ -2733,7 +2733,7 @@ llvm	parser_incremental_clean_edit	core:incr
 llvm	parser_incremental_with_old_tree_option	core:incr
 llvm	parser_incremental_token_source	core:fresh
 llvm	parser_incremental_edit_to_error	core:incr
-llvm	parser_incremental_edit_from_error	core:incr
+llvm	parser_incremental_edit_from_error	core:fresh<result_inexact
 llvm	parser_included_ranges_parse	core:fresh
 llvm	parser_included_ranges_incremental	core:incr
 llvm	lang_entry_parse	core:fresh
@@ -2756,7 +2756,7 @@ lua	parser_incremental_clean_edit	core:incr
 lua	parser_incremental_with_old_tree_option	core:incr
 lua	parser_incremental_token_source	core:fresh
 lua	parser_incremental_edit_to_error	core:incr
-lua	parser_incremental_edit_from_error	core:incr
+lua	parser_incremental_edit_from_error	core:fresh<result_inexact
 lua	parser_included_ranges_parse	core:fresh
 lua	parser_included_ranges_incremental	core:incr
 lua	lang_entry_parse	core:fresh
@@ -2917,7 +2917,7 @@ meson	parser_incremental_clean_edit	core:incr
 meson	parser_incremental_with_old_tree_option	core:incr
 meson	parser_incremental_token_source	core:fresh
 meson	parser_incremental_edit_to_error	core:incr
-meson	parser_incremental_edit_from_error	core:incr
+meson	parser_incremental_edit_from_error	core:fresh<result_inexact
 meson	parser_included_ranges_parse	core:fresh
 meson	parser_included_ranges_incremental	core:incr
 meson	lang_entry_parse	core:fresh
@@ -2940,7 +2940,7 @@ mojo	parser_incremental_clean_edit	core:incr
 mojo	parser_incremental_with_old_tree_option	core:incr
 mojo	parser_incremental_token_source	core:fresh
 mojo	parser_incremental_edit_to_error	core:incr
-mojo	parser_incremental_edit_from_error	core:incr
+mojo	parser_incremental_edit_from_error	core:fresh<result_inexact
 mojo	parser_included_ranges_parse	core:fresh
 mojo	parser_included_ranges_incremental	core:incr
 mojo	lang_entry_parse	core:fresh
@@ -2963,7 +2963,7 @@ move	parser_incremental_clean_edit	core:incr
 move	parser_incremental_with_old_tree_option	core:incr
 move	parser_incremental_token_source	core:fresh
 move	parser_incremental_edit_to_error	core:incr
-move	parser_incremental_edit_from_error	core:incr
+move	parser_incremental_edit_from_error	core:fresh<result_inexact
 move	parser_included_ranges_parse	core:fresh
 move	parser_included_ranges_incremental	core:incr
 move	lang_entry_parse	core:fresh
@@ -2986,7 +2986,7 @@ nginx	parser_incremental_clean_edit	core:incr
 nginx	parser_incremental_with_old_tree_option	core:incr
 nginx	parser_incremental_token_source	core:fresh
 nginx	parser_incremental_edit_to_error	core:incr
-nginx	parser_incremental_edit_from_error	core:incr
+nginx	parser_incremental_edit_from_error	core:fresh<result_inexact
 nginx	parser_included_ranges_parse	core:fresh
 nginx	parser_included_ranges_incremental	core:incr
 nginx	lang_entry_parse	core:fresh
@@ -3009,7 +3009,7 @@ nickel	parser_incremental_clean_edit	core:incr
 nickel	parser_incremental_with_old_tree_option	core:incr
 nickel	parser_incremental_token_source	core:fresh
 nickel	parser_incremental_edit_to_error	core:incr
-nickel	parser_incremental_edit_from_error	core:incr
+nickel	parser_incremental_edit_from_error	core:fresh<result_inexact
 nickel	parser_included_ranges_parse	core:fresh
 nickel	parser_included_ranges_incremental	core:incr
 nickel	lang_entry_parse	core:fresh
@@ -3032,7 +3032,7 @@ nim	parser_incremental_clean_edit	core:incr
 nim	parser_incremental_with_old_tree_option	core:incr
 nim	parser_incremental_token_source	core:fresh
 nim	parser_incremental_edit_to_error	core:incr
-nim	parser_incremental_edit_from_error	core:incr
+nim	parser_incremental_edit_from_error	core:fresh<result_inexact
 nim	parser_included_ranges_parse	core:fresh
 nim	parser_included_ranges_incremental	core:incr
 nim	lang_entry_parse	core:fresh
@@ -3055,7 +3055,7 @@ ninja	parser_incremental_clean_edit	core:incr
 ninja	parser_incremental_with_old_tree_option	core:incr
 ninja	parser_incremental_token_source	core:fresh
 ninja	parser_incremental_edit_to_error	core:incr
-ninja	parser_incremental_edit_from_error	core:incr
+ninja	parser_incremental_edit_from_error	core:fresh<result_inexact
 ninja	parser_included_ranges_parse	core:fresh
 ninja	parser_included_ranges_incremental	core:incr
 ninja	lang_entry_parse	core:fresh
@@ -3078,7 +3078,7 @@ nix	parser_incremental_clean_edit	core:incr
 nix	parser_incremental_with_old_tree_option	core:incr
 nix	parser_incremental_token_source	core:fresh
 nix	parser_incremental_edit_to_error	core:incr
-nix	parser_incremental_edit_from_error	core:incr
+nix	parser_incremental_edit_from_error	core:fresh<result_inexact
 nix	parser_included_ranges_parse	core:fresh
 nix	parser_included_ranges_incremental	core:incr
 nix	lang_entry_parse	core:fresh
@@ -3101,7 +3101,7 @@ norg	parser_incremental_clean_edit	core:incr
 norg	parser_incremental_with_old_tree_option	core:incr
 norg	parser_incremental_token_source	core:fresh
 norg	parser_incremental_edit_to_error	core:incr
-norg	parser_incremental_edit_from_error	core:incr
+norg	parser_incremental_edit_from_error	core:fresh<result_inexact
 norg	parser_included_ranges_parse	core:fresh
 norg	parser_included_ranges_incremental	core:incr
 norg	lang_entry_parse	core:fresh
@@ -3147,7 +3147,7 @@ objc	parser_incremental_clean_edit	core:incr
 objc	parser_incremental_with_old_tree_option	core:incr
 objc	parser_incremental_token_source	core:fresh
 objc	parser_incremental_edit_to_error	core:incr
-objc	parser_incremental_edit_from_error	core:incr
+objc	parser_incremental_edit_from_error	core:fresh<result_inexact
 objc	parser_included_ranges_parse	core:fresh
 objc	parser_included_ranges_incremental	core:incr
 objc	lang_entry_parse	core:fresh
@@ -3170,7 +3170,7 @@ ocaml	parser_incremental_clean_edit	core:incr
 ocaml	parser_incremental_with_old_tree_option	core:incr
 ocaml	parser_incremental_token_source	core:fresh
 ocaml	parser_incremental_edit_to_error	core:incr
-ocaml	parser_incremental_edit_from_error	core:incr
+ocaml	parser_incremental_edit_from_error	core:fresh<result_inexact
 ocaml	parser_included_ranges_parse	core:fresh
 ocaml	parser_included_ranges_incremental	core:incr
 ocaml	lang_entry_parse	core:fresh
@@ -3193,7 +3193,7 @@ odin	parser_incremental_clean_edit	core:incr
 odin	parser_incremental_with_old_tree_option	core:incr
 odin	parser_incremental_token_source	core:fresh
 odin	parser_incremental_edit_to_error	core:incr
-odin	parser_incremental_edit_from_error	core:incr
+odin	parser_incremental_edit_from_error	core:fresh<result_inexact
 odin	parser_included_ranges_parse	core:fresh
 odin	parser_included_ranges_incremental	core:incr
 odin	lang_entry_parse	core:fresh
@@ -3262,7 +3262,7 @@ pem	parser_incremental_clean_edit	core:incr
 pem	parser_incremental_with_old_tree_option	core:incr
 pem	parser_incremental_token_source	core:fresh
 pem	parser_incremental_edit_to_error	core:incr
-pem	parser_incremental_edit_from_error	core:incr
+pem	parser_incremental_edit_from_error	core:fresh<result_inexact
 pem	parser_included_ranges_parse	core:fresh
 pem	parser_included_ranges_incremental	core:incr
 pem	lang_entry_parse	core:fresh
@@ -3285,7 +3285,7 @@ perl	parser_incremental_clean_edit	core:incr
 perl	parser_incremental_with_old_tree_option	core:incr
 perl	parser_incremental_token_source	core:fresh
 perl	parser_incremental_edit_to_error	core:incr
-perl	parser_incremental_edit_from_error	core:incr
+perl	parser_incremental_edit_from_error	core:fresh<result_inexact
 perl	parser_included_ranges_parse	core:fresh
 perl	parser_included_ranges_incremental	core:incr
 perl	lang_entry_parse	core:fresh
@@ -3308,7 +3308,7 @@ php	parser_incremental_clean_edit	core:incr
 php	parser_incremental_with_old_tree_option	core:incr
 php	parser_incremental_token_source	core:fresh
 php	parser_incremental_edit_to_error	core:incr
-php	parser_incremental_edit_from_error	core:incr
+php	parser_incremental_edit_from_error	core:fresh<result_inexact
 php	parser_included_ranges_parse	core:fresh
 php	parser_included_ranges_incremental	core:incr
 php	lang_entry_parse	core:fresh
@@ -3331,7 +3331,7 @@ pkl	parser_incremental_clean_edit	core:incr
 pkl	parser_incremental_with_old_tree_option	core:incr
 pkl	parser_incremental_token_source	core:fresh
 pkl	parser_incremental_edit_to_error	core:incr
-pkl	parser_incremental_edit_from_error	core:incr
+pkl	parser_incremental_edit_from_error	core:fresh<result_inexact
 pkl	parser_included_ranges_parse	core:fresh
 pkl	parser_included_ranges_incremental	core:incr
 pkl	lang_entry_parse	core:fresh
@@ -3354,7 +3354,7 @@ powershell	parser_incremental_clean_edit	core:incr
 powershell	parser_incremental_with_old_tree_option	core:incr
 powershell	parser_incremental_token_source	core:fresh
 powershell	parser_incremental_edit_to_error	core:incr
-powershell	parser_incremental_edit_from_error	core:incr
+powershell	parser_incremental_edit_from_error	core:fresh<result_inexact
 powershell	parser_included_ranges_parse	core:fresh
 powershell	parser_included_ranges_incremental	core:incr
 powershell	lang_entry_parse	core:fresh
@@ -3377,7 +3377,7 @@ prisma	parser_incremental_clean_edit	core:incr
 prisma	parser_incremental_with_old_tree_option	core:incr
 prisma	parser_incremental_token_source	core:fresh
 prisma	parser_incremental_edit_to_error	core:incr
-prisma	parser_incremental_edit_from_error	core:incr
+prisma	parser_incremental_edit_from_error	core:fresh<result_inexact
 prisma	parser_included_ranges_parse	core:fresh
 prisma	parser_included_ranges_incremental	core:incr
 prisma	lang_entry_parse	core:fresh
@@ -3400,7 +3400,7 @@ prolog	parser_incremental_clean_edit	core:incr
 prolog	parser_incremental_with_old_tree_option	core:incr
 prolog	parser_incremental_token_source	core:fresh
 prolog	parser_incremental_edit_to_error	core:incr
-prolog	parser_incremental_edit_from_error	core:incr
+prolog	parser_incremental_edit_from_error	core:fresh<result_inexact
 prolog	parser_included_ranges_parse	core:fresh
 prolog	parser_included_ranges_incremental	core:incr
 prolog	lang_entry_parse	core:fresh
@@ -3515,7 +3515,7 @@ puppet	parser_incremental_clean_edit	core:incr
 puppet	parser_incremental_with_old_tree_option	core:incr
 puppet	parser_incremental_token_source	core:fresh
 puppet	parser_incremental_edit_to_error	core:incr
-puppet	parser_incremental_edit_from_error	core:incr
+puppet	parser_incremental_edit_from_error	core:fresh<result_inexact
 puppet	parser_included_ranges_parse	core:fresh
 puppet	parser_included_ranges_incremental	core:incr
 puppet	lang_entry_parse	core:fresh
@@ -3538,7 +3538,7 @@ purescript	parser_incremental_clean_edit	core:incr
 purescript	parser_incremental_with_old_tree_option	core:incr
 purescript	parser_incremental_token_source	core:fresh
 purescript	parser_incremental_edit_to_error	core:incr
-purescript	parser_incremental_edit_from_error	core:incr
+purescript	parser_incremental_edit_from_error	core:fresh<result_inexact
 purescript	parser_included_ranges_parse	core:fresh
 purescript	parser_included_ranges_incremental	core:incr
 purescript	lang_entry_parse	core:fresh
@@ -3561,7 +3561,7 @@ python	parser_incremental_clean_edit	core:incr
 python	parser_incremental_with_old_tree_option	core:incr
 python	parser_incremental_token_source	core:fresh
 python	parser_incremental_edit_to_error	core:incr
-python	parser_incremental_edit_from_error	core:incr
+python	parser_incremental_edit_from_error	core:fresh<result_inexact
 python	parser_included_ranges_parse	core:fresh
 python	parser_included_ranges_incremental	core:incr
 python	lang_entry_parse	core:fresh
@@ -3584,7 +3584,7 @@ ql	parser_incremental_clean_edit	core:incr
 ql	parser_incremental_with_old_tree_option	core:incr
 ql	parser_incremental_token_source	core:fresh
 ql	parser_incremental_edit_to_error	core:incr
-ql	parser_incremental_edit_from_error	core:incr
+ql	parser_incremental_edit_from_error	core:fresh<result_inexact
 ql	parser_included_ranges_parse	core:fresh
 ql	parser_included_ranges_incremental	core:incr
 ql	lang_entry_parse	core:fresh
@@ -3607,7 +3607,7 @@ r	parser_incremental_clean_edit	core:incr
 r	parser_incremental_with_old_tree_option	core:incr
 r	parser_incremental_token_source	core:fresh
 r	parser_incremental_edit_to_error	core:incr
-r	parser_incremental_edit_from_error	core:incr
+r	parser_incremental_edit_from_error	core:fresh<result_inexact
 r	parser_included_ranges_parse	core:fresh
 r	parser_included_ranges_incremental	core:incr
 r	lang_entry_parse	core:fresh
@@ -3630,7 +3630,7 @@ racket	parser_incremental_clean_edit	core:incr
 racket	parser_incremental_with_old_tree_option	core:incr
 racket	parser_incremental_token_source	core:fresh
 racket	parser_incremental_edit_to_error	core:incr
-racket	parser_incremental_edit_from_error	core:incr
+racket	parser_incremental_edit_from_error	core:fresh<result_inexact
 racket	parser_included_ranges_parse	core:fresh
 racket	parser_included_ranges_incremental	core:incr
 racket	lang_entry_parse	core:fresh
@@ -3653,7 +3653,7 @@ regex	parser_incremental_clean_edit	core:incr
 regex	parser_incremental_with_old_tree_option	core:incr
 regex	parser_incremental_token_source	core:fresh
 regex	parser_incremental_edit_to_error	core:incr
-regex	parser_incremental_edit_from_error	core:incr
+regex	parser_incremental_edit_from_error	core:fresh<result_inexact
 regex	parser_included_ranges_parse	core:fresh
 regex	parser_included_ranges_incremental	core:incr
 regex	lang_entry_parse	core:fresh
@@ -3722,7 +3722,7 @@ rescript	parser_incremental_clean_edit	core:incr
 rescript	parser_incremental_with_old_tree_option	core:incr
 rescript	parser_incremental_token_source	core:fresh
 rescript	parser_incremental_edit_to_error	core:incr
-rescript	parser_incremental_edit_from_error	core:incr
+rescript	parser_incremental_edit_from_error	core:fresh<result_inexact
 rescript	parser_included_ranges_parse	core:fresh
 rescript	parser_included_ranges_incremental	core:incr
 rescript	lang_entry_parse	core:fresh
@@ -3745,7 +3745,7 @@ robot	parser_incremental_clean_edit	core:incr
 robot	parser_incremental_with_old_tree_option	core:incr
 robot	parser_incremental_token_source	core:fresh
 robot	parser_incremental_edit_to_error	core:incr
-robot	parser_incremental_edit_from_error	core:incr
+robot	parser_incremental_edit_from_error	core:fresh<result_inexact
 robot	parser_included_ranges_parse	core:fresh
 robot	parser_included_ranges_incremental	core:incr
 robot	lang_entry_parse	core:fresh
@@ -3768,7 +3768,7 @@ ron	parser_incremental_clean_edit	core:incr
 ron	parser_incremental_with_old_tree_option	core:incr
 ron	parser_incremental_token_source	core:fresh
 ron	parser_incremental_edit_to_error	core:incr
-ron	parser_incremental_edit_from_error	core:incr
+ron	parser_incremental_edit_from_error	core:fresh<result_inexact
 ron	parser_included_ranges_parse	core:fresh
 ron	parser_included_ranges_incremental	core:incr
 ron	lang_entry_parse	core:fresh
@@ -3791,7 +3791,7 @@ rst	parser_incremental_clean_edit	core:incr
 rst	parser_incremental_with_old_tree_option	core:incr
 rst	parser_incremental_token_source	core:fresh
 rst	parser_incremental_edit_to_error	core:incr
-rst	parser_incremental_edit_from_error	core:incr
+rst	parser_incremental_edit_from_error	core:fresh<result_inexact
 rst	parser_included_ranges_parse	core:fresh
 rst	parser_included_ranges_incremental	core:incr
 rst	lang_entry_parse	core:fresh
@@ -3814,7 +3814,7 @@ ruby	parser_incremental_clean_edit	core:incr
 ruby	parser_incremental_with_old_tree_option	core:incr
 ruby	parser_incremental_token_source	core:fresh
 ruby	parser_incremental_edit_to_error	core:incr
-ruby	parser_incremental_edit_from_error	core:incr
+ruby	parser_incremental_edit_from_error	core:fresh<result_inexact
 ruby	parser_included_ranges_parse	core:fresh
 ruby	parser_included_ranges_incremental	core:incr
 ruby	lang_entry_parse	core:fresh
@@ -3837,7 +3837,7 @@ rust	parser_incremental_clean_edit	core:incr
 rust	parser_incremental_with_old_tree_option	core:incr
 rust	parser_incremental_token_source	core:fresh
 rust	parser_incremental_edit_to_error	core:incr
-rust	parser_incremental_edit_from_error	core:incr
+rust	parser_incremental_edit_from_error	core:fresh<result_inexact
 rust	parser_included_ranges_parse	core:fresh
 rust	parser_included_ranges_incremental	core:incr
 rust	lang_entry_parse	core:fresh
@@ -3860,7 +3860,7 @@ scala	parser_incremental_clean_edit	core:incr
 scala	parser_incremental_with_old_tree_option	core:incr
 scala	parser_incremental_token_source	core:fresh
 scala	parser_incremental_edit_to_error	core:incr
-scala	parser_incremental_edit_from_error	core:incr
+scala	parser_incremental_edit_from_error	core:fresh<result_inexact
 scala	parser_included_ranges_parse	core:fresh
 scala	parser_included_ranges_incremental	core:incr
 scala	lang_entry_parse	core:fresh
@@ -3883,7 +3883,7 @@ scheme	parser_incremental_clean_edit	core:incr
 scheme	parser_incremental_with_old_tree_option	core:incr
 scheme	parser_incremental_token_source	core:fresh
 scheme	parser_incremental_edit_to_error	core:incr
-scheme	parser_incremental_edit_from_error	core:incr
+scheme	parser_incremental_edit_from_error	core:fresh<result_inexact
 scheme	parser_included_ranges_parse	core:fresh
 scheme	parser_included_ranges_incremental	core:incr
 scheme	lang_entry_parse	core:fresh
@@ -3929,7 +3929,7 @@ smithy	parser_incremental_clean_edit	core:incr
 smithy	parser_incremental_with_old_tree_option	core:incr
 smithy	parser_incremental_token_source	core:fresh
 smithy	parser_incremental_edit_to_error	core:incr
-smithy	parser_incremental_edit_from_error	core:incr
+smithy	parser_incremental_edit_from_error	core:fresh<result_inexact
 smithy	parser_included_ranges_parse	core:fresh
 smithy	parser_included_ranges_incremental	core:incr
 smithy	lang_entry_parse	core:fresh
@@ -3952,7 +3952,7 @@ solidity	parser_incremental_clean_edit	core:incr
 solidity	parser_incremental_with_old_tree_option	core:incr
 solidity	parser_incremental_token_source	core:fresh
 solidity	parser_incremental_edit_to_error	core:incr
-solidity	parser_incremental_edit_from_error	core:incr
+solidity	parser_incremental_edit_from_error	core:fresh<result_inexact
 solidity	parser_included_ranges_parse	core:fresh
 solidity	parser_included_ranges_incremental	core:incr
 solidity	lang_entry_parse	core:fresh
@@ -3975,7 +3975,7 @@ sparql	parser_incremental_clean_edit	core:incr
 sparql	parser_incremental_with_old_tree_option	core:incr
 sparql	parser_incremental_token_source	core:fresh
 sparql	parser_incremental_edit_to_error	core:incr
-sparql	parser_incremental_edit_from_error	core:incr
+sparql	parser_incremental_edit_from_error	core:fresh<result_inexact
 sparql	parser_included_ranges_parse	core:fresh
 sparql	parser_included_ranges_incremental	core:incr
 sparql	lang_entry_parse	core:fresh
@@ -3998,7 +3998,7 @@ sql	parser_incremental_clean_edit	core:incr
 sql	parser_incremental_with_old_tree_option	core:incr
 sql	parser_incremental_token_source	core:fresh
 sql	parser_incremental_edit_to_error	core:incr
-sql	parser_incremental_edit_from_error	core:incr
+sql	parser_incremental_edit_from_error	core:fresh<result_inexact
 sql	parser_included_ranges_parse	core:fresh
 sql	parser_included_ranges_incremental	core:incr
 sql	lang_entry_parse	core:fresh
@@ -4021,7 +4021,7 @@ squirrel	parser_incremental_clean_edit	core:incr
 squirrel	parser_incremental_with_old_tree_option	core:incr
 squirrel	parser_incremental_token_source	core:fresh
 squirrel	parser_incremental_edit_to_error	core:incr
-squirrel	parser_incremental_edit_from_error	core:incr
+squirrel	parser_incremental_edit_from_error	core:fresh<result_inexact
 squirrel	parser_included_ranges_parse	core:fresh
 squirrel	parser_included_ranges_incremental	core:incr
 squirrel	lang_entry_parse	core:fresh
@@ -4044,7 +4044,7 @@ ssh_config	parser_incremental_clean_edit	core:incr
 ssh_config	parser_incremental_with_old_tree_option	core:incr
 ssh_config	parser_incremental_token_source	core:fresh
 ssh_config	parser_incremental_edit_to_error	core:incr
-ssh_config	parser_incremental_edit_from_error	core:incr
+ssh_config	parser_incremental_edit_from_error	core:fresh<result_inexact
 ssh_config	parser_included_ranges_parse	core:fresh
 ssh_config	parser_included_ranges_incremental	core:incr
 ssh_config	lang_entry_parse	core:fresh
@@ -4067,7 +4067,7 @@ starlark	parser_incremental_clean_edit	core:incr
 starlark	parser_incremental_with_old_tree_option	core:incr
 starlark	parser_incremental_token_source	core:fresh
 starlark	parser_incremental_edit_to_error	core:incr
-starlark	parser_incremental_edit_from_error	core:incr
+starlark	parser_incremental_edit_from_error	core:fresh<result_inexact
 starlark	parser_included_ranges_parse	core:fresh
 starlark	parser_included_ranges_incremental	core:incr
 starlark	lang_entry_parse	core:fresh
@@ -4090,7 +4090,7 @@ svelte	parser_incremental_clean_edit	core:incr
 svelte	parser_incremental_with_old_tree_option	core:incr
 svelte	parser_incremental_token_source	core:fresh
 svelte	parser_incremental_edit_to_error	core:incr
-svelte	parser_incremental_edit_from_error	core:incr
+svelte	parser_incremental_edit_from_error	core:fresh<result_inexact
 svelte	parser_included_ranges_parse	core:fresh
 svelte	parser_included_ranges_incremental	core:incr
 svelte	lang_entry_parse	core:fresh
@@ -4113,7 +4113,7 @@ swift	parser_incremental_clean_edit	core:incr
 swift	parser_incremental_with_old_tree_option	core:incr
 swift	parser_incremental_token_source	core:fresh
 swift	parser_incremental_edit_to_error	core:incr
-swift	parser_incremental_edit_from_error	core:incr
+swift	parser_incremental_edit_from_error	core:fresh<result_inexact
 swift	parser_included_ranges_parse	core:fresh
 swift	parser_included_ranges_incremental	core:incr
 swift	lang_entry_parse	core:fresh
@@ -4136,7 +4136,7 @@ tablegen	parser_incremental_clean_edit	core:incr
 tablegen	parser_incremental_with_old_tree_option	core:incr
 tablegen	parser_incremental_token_source	core:fresh
 tablegen	parser_incremental_edit_to_error	core:incr
-tablegen	parser_incremental_edit_from_error	core:incr
+tablegen	parser_incremental_edit_from_error	core:fresh<result_inexact
 tablegen	parser_included_ranges_parse	core:fresh
 tablegen	parser_included_ranges_incremental	core:incr
 tablegen	lang_entry_parse	core:fresh
@@ -4182,7 +4182,7 @@ teal	parser_incremental_clean_edit	core:incr
 teal	parser_incremental_with_old_tree_option	core:incr
 teal	parser_incremental_token_source	core:fresh
 teal	parser_incremental_edit_to_error	core:incr
-teal	parser_incremental_edit_from_error	core:incr
+teal	parser_incremental_edit_from_error	core:fresh<result_inexact
 teal	parser_included_ranges_parse	core:fresh
 teal	parser_included_ranges_incremental	core:incr
 teal	lang_entry_parse	core:fresh
@@ -4201,17 +4201,17 @@ templ	parser_parse_work_limits_set	core:fresh
 templ	parser_parse_logger_set	core:fresh
 templ	parser_parse_progress_callback_set	core:fresh
 templ	parser_parse_cancelled_before_start	core:fresh
-templ	parser_incremental_clean_edit	core:fresh<scanner_checkpoint_incomplete
-templ	parser_incremental_with_old_tree_option	core:fresh<scanner_checkpoint_incomplete
+templ	parser_incremental_clean_edit	core:fresh<result_inexact
+templ	parser_incremental_with_old_tree_option	core:fresh<result_inexact
 templ	parser_incremental_token_source	core:fresh
 templ	parser_incremental_edit_to_error	core:incr
-templ	parser_incremental_edit_from_error	core:incr
+templ	parser_incremental_edit_from_error	core:fresh<result_inexact
 templ	parser_included_ranges_parse	core:fresh
 templ	parser_included_ranges_incremental	core:incr
 templ	lang_entry_parse	core:fresh
 templ	lang_entry_parse_context	core:fresh
 templ	highlighter_highlight	core:fresh
-templ	highlighter_incremental	core:fresh<scanner_checkpoint_incomplete
+templ	highlighter_incremental	core:fresh<result_inexact
 textproto	parser_parse	core:fresh
 textproto	parser_parse_strict	core:fresh
 textproto	parser_parse_utf16	core:fresh
@@ -4228,7 +4228,7 @@ textproto	parser_incremental_clean_edit	core:incr
 textproto	parser_incremental_with_old_tree_option	core:incr
 textproto	parser_incremental_token_source	core:fresh
 textproto	parser_incremental_edit_to_error	core:incr
-textproto	parser_incremental_edit_from_error	core:incr
+textproto	parser_incremental_edit_from_error	core:fresh<result_inexact
 textproto	parser_included_ranges_parse	core:fresh
 textproto	parser_included_ranges_incremental	core:incr
 textproto	lang_entry_parse	core:fresh
@@ -4251,7 +4251,7 @@ thrift	parser_incremental_clean_edit	core:incr
 thrift	parser_incremental_with_old_tree_option	core:incr
 thrift	parser_incremental_token_source	core:fresh
 thrift	parser_incremental_edit_to_error	core:incr
-thrift	parser_incremental_edit_from_error	core:incr
+thrift	parser_incremental_edit_from_error	core:fresh<result_inexact
 thrift	parser_included_ranges_parse	core:fresh
 thrift	parser_included_ranges_incremental	core:incr
 thrift	lang_entry_parse	core:fresh
@@ -4274,7 +4274,7 @@ tlaplus	parser_incremental_clean_edit	core:incr
 tlaplus	parser_incremental_with_old_tree_option	core:incr
 tlaplus	parser_incremental_token_source	core:fresh
 tlaplus	parser_incremental_edit_to_error	core:incr
-tlaplus	parser_incremental_edit_from_error	core:incr
+tlaplus	parser_incremental_edit_from_error	core:fresh<result_inexact
 tlaplus	parser_included_ranges_parse	core:fresh
 tlaplus	parser_included_ranges_incremental	core:incr
 tlaplus	lang_entry_parse	core:fresh
@@ -4320,7 +4320,7 @@ todotxt	parser_incremental_clean_edit	core:incr
 todotxt	parser_incremental_with_old_tree_option	core:incr
 todotxt	parser_incremental_token_source	core:fresh
 todotxt	parser_incremental_edit_to_error	core:incr
-todotxt	parser_incremental_edit_from_error	core:incr
+todotxt	parser_incremental_edit_from_error	core:fresh<result_inexact
 todotxt	parser_included_ranges_parse	core:fresh
 todotxt	parser_included_ranges_incremental	core:incr
 todotxt	lang_entry_parse	core:fresh
@@ -4343,7 +4343,7 @@ toml	parser_incremental_clean_edit	core:incr
 toml	parser_incremental_with_old_tree_option	core:incr
 toml	parser_incremental_token_source	core:fresh
 toml	parser_incremental_edit_to_error	core:incr
-toml	parser_incremental_edit_from_error	core:incr
+toml	parser_incremental_edit_from_error	core:fresh<result_inexact
 toml	parser_included_ranges_parse	core:fresh
 toml	parser_included_ranges_incremental	core:incr
 toml	lang_entry_parse	core:fresh
@@ -4366,7 +4366,7 @@ tsx	parser_incremental_clean_edit	core:incr
 tsx	parser_incremental_with_old_tree_option	core:incr
 tsx	parser_incremental_token_source	core:fresh
 tsx	parser_incremental_edit_to_error	core:incr
-tsx	parser_incremental_edit_from_error	core:incr
+tsx	parser_incremental_edit_from_error	core:fresh<result_inexact
 tsx	parser_included_ranges_parse	core:fresh
 tsx	parser_included_ranges_incremental	core:incr
 tsx	lang_entry_parse	core:fresh
@@ -4389,7 +4389,7 @@ turtle	parser_incremental_clean_edit	core:incr
 turtle	parser_incremental_with_old_tree_option	core:incr
 turtle	parser_incremental_token_source	core:fresh
 turtle	parser_incremental_edit_to_error	core:incr
-turtle	parser_incremental_edit_from_error	core:incr
+turtle	parser_incremental_edit_from_error	core:fresh<result_inexact
 turtle	parser_included_ranges_parse	core:fresh
 turtle	parser_included_ranges_incremental	core:incr
 turtle	lang_entry_parse	core:fresh
@@ -4435,7 +4435,7 @@ typescript	parser_incremental_clean_edit	core:incr
 typescript	parser_incremental_with_old_tree_option	core:incr
 typescript	parser_incremental_token_source	core:fresh
 typescript	parser_incremental_edit_to_error	core:incr
-typescript	parser_incremental_edit_from_error	core:incr
+typescript	parser_incremental_edit_from_error	core:fresh<result_inexact
 typescript	parser_included_ranges_parse	core:fresh
 typescript	parser_included_ranges_incremental	core:incr
 typescript	lang_entry_parse	core:fresh
@@ -4458,7 +4458,7 @@ typst	parser_incremental_clean_edit	core:incr
 typst	parser_incremental_with_old_tree_option	core:incr
 typst	parser_incremental_token_source	core:fresh
 typst	parser_incremental_edit_to_error	core:incr
-typst	parser_incremental_edit_from_error	core:incr
+typst	parser_incremental_edit_from_error	core:fresh<result_inexact
 typst	parser_included_ranges_parse	core:fresh
 typst	parser_included_ranges_incremental	core:incr
 typst	lang_entry_parse	core:fresh
@@ -4481,7 +4481,7 @@ uxntal	parser_incremental_clean_edit	core:incr
 uxntal	parser_incremental_with_old_tree_option	core:incr
 uxntal	parser_incremental_token_source	core:fresh
 uxntal	parser_incremental_edit_to_error	core:incr
-uxntal	parser_incremental_edit_from_error	core:incr
+uxntal	parser_incremental_edit_from_error	core:fresh<result_inexact
 uxntal	parser_included_ranges_parse	core:fresh
 uxntal	parser_included_ranges_incremental	core:incr
 uxntal	lang_entry_parse	core:fresh
@@ -4504,7 +4504,7 @@ v	parser_incremental_clean_edit	core:incr
 v	parser_incremental_with_old_tree_option	core:incr
 v	parser_incremental_token_source	core:fresh
 v	parser_incremental_edit_to_error	core:incr
-v	parser_incremental_edit_from_error	core:incr
+v	parser_incremental_edit_from_error	core:fresh<result_inexact
 v	parser_included_ranges_parse	core:fresh
 v	parser_included_ranges_incremental	core:incr
 v	lang_entry_parse	core:fresh
@@ -4550,7 +4550,7 @@ vhdl	parser_incremental_clean_edit	core:incr
 vhdl	parser_incremental_with_old_tree_option	core:incr
 vhdl	parser_incremental_token_source	core:fresh
 vhdl	parser_incremental_edit_to_error	core:incr
-vhdl	parser_incremental_edit_from_error	core:incr
+vhdl	parser_incremental_edit_from_error	core:fresh<result_inexact
 vhdl	parser_included_ranges_parse	core:fresh
 vhdl	parser_included_ranges_incremental	core:incr
 vhdl	lang_entry_parse	core:fresh
@@ -4573,7 +4573,7 @@ vimdoc	parser_incremental_clean_edit	core:incr
 vimdoc	parser_incremental_with_old_tree_option	core:incr
 vimdoc	parser_incremental_token_source	core:fresh
 vimdoc	parser_incremental_edit_to_error	core:incr
-vimdoc	parser_incremental_edit_from_error	core:incr
+vimdoc	parser_incremental_edit_from_error	core:fresh<result_inexact
 vimdoc	parser_included_ranges_parse	core:fresh
 vimdoc	parser_included_ranges_incremental	core:incr
 vimdoc	lang_entry_parse	core:fresh
@@ -4596,7 +4596,7 @@ vue	parser_incremental_clean_edit	core:incr
 vue	parser_incremental_with_old_tree_option	core:incr
 vue	parser_incremental_token_source	core:fresh
 vue	parser_incremental_edit_to_error	core:incr
-vue	parser_incremental_edit_from_error	core:incr
+vue	parser_incremental_edit_from_error	core:fresh<result_inexact
 vue	parser_included_ranges_parse	core:fresh
 vue	parser_included_ranges_incremental	core:incr
 vue	lang_entry_parse	core:fresh
@@ -4619,7 +4619,7 @@ wat	parser_incremental_clean_edit	core:incr
 wat	parser_incremental_with_old_tree_option	core:incr
 wat	parser_incremental_token_source	core:fresh
 wat	parser_incremental_edit_to_error	core:incr
-wat	parser_incremental_edit_from_error	core:incr
+wat	parser_incremental_edit_from_error	core:fresh<result_inexact
 wat	parser_included_ranges_parse	core:fresh
 wat	parser_included_ranges_incremental	core:incr
 wat	lang_entry_parse	core:fresh
@@ -4688,7 +4688,7 @@ xml	parser_incremental_clean_edit	core:incr
 xml	parser_incremental_with_old_tree_option	core:incr
 xml	parser_incremental_token_source	core:fresh
 xml	parser_incremental_edit_to_error	core:incr
-xml	parser_incremental_edit_from_error	core:incr
+xml	parser_incremental_edit_from_error	core:fresh<result_inexact
 xml	parser_included_ranges_parse	core:fresh
 xml	parser_included_ranges_incremental	core:incr
 xml	lang_entry_parse	core:fresh
@@ -4711,7 +4711,7 @@ yaml	parser_incremental_clean_edit	core:incr
 yaml	parser_incremental_with_old_tree_option	core:incr
 yaml	parser_incremental_token_source	core:fresh
 yaml	parser_incremental_edit_to_error	core:incr
-yaml	parser_incremental_edit_from_error	core:incr
+yaml	parser_incremental_edit_from_error	core:fresh<result_inexact
 yaml	parser_included_ranges_parse	core:fresh
 yaml	parser_included_ranges_incremental	core:incr
 yaml	lang_entry_parse	core:fresh
@@ -4734,7 +4734,7 @@ yuck	parser_incremental_clean_edit	core:incr
 yuck	parser_incremental_with_old_tree_option	core:incr
 yuck	parser_incremental_token_source	core:fresh
 yuck	parser_incremental_edit_to_error	core:incr
-yuck	parser_incremental_edit_from_error	core:incr
+yuck	parser_incremental_edit_from_error	core:fresh<result_inexact
 yuck	parser_included_ranges_parse	core:fresh
 yuck	parser_included_ranges_incremental	core:incr
 yuck	lang_entry_parse	core:fresh
@@ -4757,7 +4757,7 @@ zig	parser_incremental_clean_edit	core:incr
 zig	parser_incremental_with_old_tree_option	core:incr
 zig	parser_incremental_token_source	core:fresh
 zig	parser_incremental_edit_to_error	core:incr
-zig	parser_incremental_edit_from_error	core:incr
+zig	parser_incremental_edit_from_error	core:fresh<result_inexact
 zig	parser_included_ranges_parse	core:fresh
 zig	parser_included_ranges_incremental	core:incr
 zig	lang_entry_parse	core:fresh

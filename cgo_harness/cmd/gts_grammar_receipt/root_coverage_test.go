@@ -337,7 +337,6 @@ func TestBuildD8StepInputsLandsFieldsInSlots(t *testing.T) {
 	errCFresh := errors.New("c fresh sentinel")
 	d8in, inv := buildD8StepInputs(d8StepConstruction{
 		lang:               lang,
-		oldHasError:        false,
 		incDigest:          "go-inc-sentinel",
 		freshDigest:        "go-fresh-sentinel",
 		cIncrementalDigest: "c-inc-sentinel",
@@ -351,8 +350,8 @@ func TestBuildD8StepInputsLandsFieldsInSlots(t *testing.T) {
 		cFreshTree:         cFreshTree,
 	})
 
-	if !d8in.ErrReuse || d8in.OldTreeHasError {
-		t.Fatalf("ErrReuse/OldTreeHasError = %v/%v, want true/false", d8in.ErrReuse, d8in.OldTreeHasError)
+	if !d8in.ErrReuse {
+		t.Fatal("ErrReuse = false, want true")
 	}
 	if !d8in.GoIncrementalHasError || d8in.GoFreshHasError || d8in.CIncrementalHasError || !d8in.CFreshHasError {
 		t.Fatalf("has-error flags = goInc=%v goFresh=%v cInc=%v cFresh=%v, want true/false/false/true",

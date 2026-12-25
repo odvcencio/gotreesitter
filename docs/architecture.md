@@ -61,9 +61,13 @@ allocations.
 In a file without a syntax error, the parser usually starts next to the change and
 stops as soon as the rest of the old tree fits again (a local reparse,
 `internal/ccore/local.go`). C goes through the whole file instead, and so does this
-parser when a local reparse is not possible: when there is a syntax error before or
-after the edit, when the grammar was ambiguous at the change, when it is ambiguous
-over long parts of the file, or when the change reaches far, such as an opened comment.
+parser when a local reparse is not possible: when the new text has a syntax error,
+when the grammar was ambiguous at the change, when it is ambiguous over long parts of
+the file, or when the change reaches far, such as an opened comment.
+What C's way takes from the old tree can lead to another tree than a fresh parse. If that
+tree has no error, the parser tries the local reparse once more, with a higher limit, or
+parses the text afresh. So such a tree depends on the text alone. A tree with an error
+keeps the last tree without one, and the edit that repairs the text starts there.
 `Tree.Edit` still goes along the child lists on the path to the change, so
 incremental parsing is not an absolute `O(edit)` guarantee.
 

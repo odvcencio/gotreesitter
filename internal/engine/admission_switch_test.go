@@ -2162,10 +2162,14 @@ func TestCcoreEditsDescribe(t *testing.T) {
 		{"two with the gap unchanged", "0Y2345X789", []gts.InputEdit{ed(1, 2, 2), ed(6, 7, 7)}, true},
 		{"two, a change in the gap between them", "0Y2Z45X789", []gts.InputEdit{ed(1, 2, 2), ed(6, 7, 7)}, false},
 		{"two, a change in the gap, same lengths, wide", "0Y23Z5X789", []gts.InputEdit{ed(1, 2, 2), ed(6, 7, 7)}, false},
-		{"second edit over the first (overlap)", "0AB3456789", []gts.InputEdit{ed(1, 3, 3), ed(1, 3, 3)}, false},
-		{"second edit overlaps the first", "0AB3X56789", []gts.InputEdit{ed(1, 3, 3), ed(2, 5, 5)}, false},
+		{"second edit over the first (overlap)", "0AB3456789", []gts.InputEdit{ed(1, 3, 3), ed(1, 3, 3)}, true},
+		{"second edit overlaps the first", "0AB3X56789", []gts.InputEdit{ed(1, 3, 3), ed(2, 5, 5)}, true},
 		{"second edit overlaps the first, change outside both", "0AB3456780", []gts.InputEdit{ed(1, 3, 3), ed(2, 5, 5)}, false},
-		{"insert inside the text the first edit wrote (overlap)", "0A1B3456789", []gts.InputEdit{ed(1, 3, 3), ed(2, 2, 3)}, false},
+		{"insert inside the text the first edit wrote (overlap)", "0A1B3456789", []gts.InputEdit{ed(1, 3, 3), ed(2, 2, 3)}, true},
+		{"insert inside the text the first edit wrote, change after it", "0A1B3456780", []gts.InputEdit{ed(1, 3, 3), ed(2, 2, 3)}, false},
+		{"type three letters, delete one, and type another", "01234abX56789", []gts.InputEdit{ed(5, 5, 6), ed(6, 6, 7), ed(7, 7, 8), ed(7, 8, 7), ed(7, 7, 8)}, true},
+		{"delete what was typed and what is around it", "012XY89", []gts.InputEdit{ed(5, 5, 7), ed(3, 10, 5)}, true},
+		{"delete all of what was typed", "0123456789", []gts.InputEdit{ed(5, 5, 7), ed(5, 7, 5)}, true},
 		{"touching edits: the second starts where the first ends", "0ABX456789", []gts.InputEdit{ed(1, 3, 3), ed(3, 4, 4)}, true},
 		{"edits one byte apart", "0AB3X56789", []gts.InputEdit{ed(1, 3, 3), ed(4, 5, 5)}, true},
 		{"touching edits: the second ends where the first starts", "0Y2B456789", []gts.InputEdit{ed(2, 4, 4), ed(1, 2, 2)}, true},
@@ -5592,8 +5596,7 @@ func TestCoreScanTokenSourceIncludedRanges(t *testing.T) {
 				}
 				switch {
 				case call.same && (fresh != 0 || incr != 0 || scans != 0),
-					call.incr && !call.same && (fresh != 0 || incr != 1 || scans == 0),
-					!call.incr && (fresh != 1 || incr != 0 || scans == 0):
+					!call.same && (fresh != 1 || incr != 0 || scans == 0): // with other ranges, only a fresh parse is known to give the right tree
 					t.Fatalf("fresh=%d incremental=%d provider scans=%d", fresh, incr, scans)
 				}
 				if got.ParseRuntime().ExpectedEOFByte != 11 || ccoreWalkDigest(got, lang) != ccoreWalkDigest(want, lang) {
