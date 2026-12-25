@@ -306,12 +306,6 @@ func (p *Parser) noteWord(at uint32) {
 	}
 }
 
-// wasKeyword reports whether the old tree has that note for the unchanged token at byte at.
-func (p *Parser) wasKeyword(at uint32) bool {
-	t := &p.notes
-	return hasPlace(t.was[unsurePlaces], placeAt(at)+1-t.edit.shift(at >= t.edit.newEnd))
-}
-
 // noteMet notes the places between kids where versions had met. The parser has popped kids
 // from the stack node n.
 func (p *Parser) noteMet(n int32, kids []Handle) {
