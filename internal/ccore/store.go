@@ -81,6 +81,7 @@ type recMarks struct {
 	made     uint64 // the running parse allocated the record
 	reached  uint64 // the finished tree has the record (findMulti)
 	balanced uint64 // the balance step has been there
+	hasKids  uint64 // the running parse allocated an internal record (childCount > 0)
 }
 
 // marksOf returns the marks that hold h's bit, and the bit.

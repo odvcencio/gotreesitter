@@ -46,9 +46,7 @@ func (p *Parser) rnAdvance() { p.rnAdvanceAfterShift(0, 0) } // reusable_node_ad
 // a copied leaf has a different handle than the one C keeps here, not
 // because of cost.
 func (p *Parser) rnAdvanceAfterShift(version int, shifted Handle) {
-	rn := p.rn
-	n := len(rn) - 1
-	last := rn[n]
+	last := p.rn[len(p.rn)-1]
 	var totalBytes uint32
 	var hasExt bool
 	var childCount uint32
@@ -60,6 +58,13 @@ func (p *Parser) rnAdvanceAfterShift(version int, shifted Handle) {
 	} else {
 		totalBytes = (uint32(last.tree>>48) & 0xff) + (uint32(last.tree>>56) & 0xff)
 	}
+	p.rnAdvanceKnown(version, shifted, totalBytes, hasExt, childCount)
+}
+
+func (p *Parser) rnAdvanceKnown(version int, shifted Handle, totalBytes uint32, hasExt bool, childCount uint32) {
+	rn := p.rn
+	n := len(rn) - 1
+	last := rn[n]
 	byteOffset := last.byteOffset + totalBytes
 	if p.notes.was != nil && shifted != 0 {
 		if childCount > 0 {
@@ -187,13 +192,59 @@ func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExte
 				p.log("past_reusable_node symbol:%s", p.symName(sym))
 			}
 			if endByteOffset > position && r != nil && r.childCount > 0 {
-				first := p.kidSpan(r.childrenStart, r.childCount)[0]
-				if len(p.rn) == cap(p.rn) {
-					p.rn = grow(&p.led, p.rn, 1)
+				if p.logf == nil && !p.local.on {
+					kids := p.kidSpan(r.childrenStart, r.childCount)
+					off := byteOffset
+					var lastExtKid Handle
+					pushed := false
+					for i, k := range kids {
+						var kBytes uint32
+						var kHasExt bool
+						var kSym Symbol
+						if k&1 != 0 {
+							kBytes = (uint32(k>>48) & 0xff) + (uint32(k>>56) & 0xff)
+							kSym = Symbol((k >> 8) & 0xff)
+						} else {
+							kr := p.rec(k)
+							kBytes = kr.padding.bytes + kr.size.bytes
+							kHasExt = kr.flags&heapHasExternalTokens != 0
+							kSym = kr.symbol
+						}
+						if kSym == 0 || off+kBytes > position {
+							if p.ext.active && lastExtKid != 0 {
+								p.rnLastExt = p.lastExternalToken(lastExtKid)
+							}
+							if len(p.rn) == cap(p.rn) {
+								p.rn = grow(&p.led, p.rn, 1)
+							}
+							p.rn = append(p.rn, reusableEntry{tree: k, childIndex: uint32(i), byteOffset: off})
+							pushed = true
+							break
+						}
+						off += kBytes
+						if kHasExt {
+							lastExtKid = k
+						}
+					}
+					if !pushed {
+						if p.ext.active && lastExtKid != 0 {
+							p.rnLastExt = p.lastExternalToken(lastExtKid)
+						}
+						p.rnAdvanceKnown(0, 0, totalBytes, r.flags&heapHasExternalTokens != 0, r.childCount)
+					}
+				} else {
+					first := p.kidSpan(r.childrenStart, r.childCount)[0]
+					if len(p.rn) == cap(p.rn) {
+						p.rn = grow(&p.led, p.rn, 1)
+					}
+					p.rn = append(p.rn, reusableEntry{tree: first, childIndex: 0, byteOffset: byteOffset})
 				}
-				p.rn = append(p.rn, reusableEntry{tree: first, childIndex: 0, byteOffset: byteOffset})
 			} else {
-				p.rnAdvance()
+				var childCount uint32
+				if r != nil {
+					childCount = r.childCount
+				}
+				p.rnAdvanceKnown(0, 0, totalBytes, r != nil && r.flags&heapHasExternalTokens != 0, childCount)
 			}
 			continue
 		}
@@ -263,7 +314,7 @@ func (p *Parser) reuseNode(version int, state *uint16, position uint32, lastExte
 				}
 				p.rn = append(p.rn, reusableEntry{tree: first, childIndex: 0, byteOffset: byteOffset})
 			} else {
-				p.rnAdvance()
+				p.rnAdvanceKnown(0, 0, totalBytes, r != nil && r.flags&heapHasExternalTokens != 0, 0)
 				p.breakdownTopOfStack(version)
 				*state = p.nodes[p.heads[version].node].state
 			}
