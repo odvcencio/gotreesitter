@@ -47,16 +47,10 @@ type matcherGap struct {
 // matcherKnownGaps lists, by case id, every usable corpus case whose ordered
 // matches from the current matcher differ from pinned C's. The test fails when
 // a case outside the list differs (a regression) and when a listed case
-// equals C (remove it). All 20 review cases and K01/K02 now match pinned C
-// through internal/query on ccore-backed trees; only the 3 impossible-pattern
-// compile-time cases remain (NewQuery keeps accepting them by default).
-var matcherKnownGaps = map[string]matcherGap{
-	// Pinned C rejects these queries as impossible patterns; Go compiles
-	// them (the known notes in cgo_harness/parity_query_semantics_test.go).
-	"semantics:S040": {"supertype patterns", matcherBoth},
-	"semantics:S051": {"supertype patterns", matcherBoth},
-	"semantics:S099": {"wildcards and ERROR nodes", matcherBoth},
-}
+// equals C (remove it). All usable corpus cases now match pinned C through
+// internal/query on ccore-backed trees (default NewQuery enforces the
+// table-free ABI-15 supertype-child check from C/query.c:1703-1738).
+var matcherKnownGaps = map[string]matcherGap{}
 
 // TestQueryCorpusCurrentMatcher parses each usable corpus input with Go, runs
 // the corpus query through Query.Execute and through QueryCursor.NextMatch,

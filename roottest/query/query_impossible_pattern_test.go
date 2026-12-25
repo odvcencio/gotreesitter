@@ -179,3 +179,75 @@ func TestNewQueryDefaultBehaviorUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// Default NewQuery enforces the table-free ABI-15 supertype-child check (C/query.c:1703-1738).
+func TestDefaultQueryRejectsImpossibleSupertypeChild(t *testing.T) {
+	rejects := []struct {
+		lang    string
+		pattern string
+	}{
+		{"javascript", "(expression (identifier) @i)"},
+		{"python", "(expression (identifier) @i)"},
+		{"javascript", "(expression . (identifier) @i)"},
+	}
+	for _, tc := range rejects {
+		lang := historicalDeadPatternLanguage(t, tc.lang)
+		q, err := gotreesitter.NewQuery(tc.pattern, lang)
+		if q != nil || err == nil || !strings.HasPrefix(err.Error(), "query: impossible pattern") {
+			t.Errorf("%s: NewQuery(%s) = (%v, %v), want query: impossible pattern", tc.lang, tc.pattern, q, err)
+		}
+	}
+	accepts := []struct {
+		lang    string
+		pattern string
+	}{
+		{"luau", "(expression (identifier) @i)"}, // ABI 14 has no supertype map
+		{"javascript", "(expression (primary_expression) @p)"},
+		{"python", "(expression (primary_expression) @p)"},
+	}
+	for _, tc := range accepts {
+		lang := historicalDeadPatternLanguage(t, tc.lang)
+		if _, err := gotreesitter.NewQuery(tc.pattern, lang); err != nil {
+			t.Errorf("%s: NewQuery(%s): %v", tc.lang, tc.pattern, err)
+		}
+	}
+}
+
+// Every shipped highlight and tags query compiles under default NewQuery, including the
+// grammars (gn, perl, squirrel) where Go carries an ABI-15 supertype map.
+func TestDefaultQueryAcceptsAllShippedQueries(t *testing.T) {
+	entries := grammars.AllLanguages()
+	var highlights, tags int
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		lang := entry.Language()
+		if lang == nil {
+			t.Errorf("%s: nil Language", entry.Name)
+			continue
+		}
+		seen[entry.Name] = true
+		if strings.TrimSpace(entry.HighlightQuery) != "" {
+			highlights++
+			if _, err := gotreesitter.NewQuery(entry.HighlightQuery, lang); err != nil {
+				t.Errorf("%s highlight: %v", entry.Name, err)
+			}
+		}
+		if src := grammars.ResolveTagsQuery(entry); strings.TrimSpace(src) != "" {
+			tags++
+			if _, err := gotreesitter.NewQuery(src, lang); err != nil {
+				t.Errorf("%s tags: %v", entry.Name, err)
+			}
+		}
+	}
+	for _, name := range []string{"gn", "perl", "squirrel"} {
+		if !seen[name] {
+			t.Errorf("expected grammar %q in AllLanguages()", name)
+		}
+	}
+	if highlights < 206 {
+		t.Errorf("checked %d highlight queries, want at least 206", highlights)
+	}
+	if tags < 80 {
+		t.Errorf("checked %d tags queries, want at least 80", tags)
+	}
+}

@@ -117,6 +117,10 @@ type CompileOptions struct {
 	// C's analysis aborts (C/query.c:1965-1979). The default (false) matches
 	// pinned C's ts_query_new exactly.
 	AllowImpossiblePatterns bool
+	// CheckSupertypeSubtypes runs the table-free ABI-15 supertype-child check
+	// (C/query.c:1703-1738) even when AllowImpossiblePatterns skips the
+	// parse-table analysis.
+	CheckSupertypeSubtypes bool
 	// AllowUnknownNames accepts node types and fields that the language does not have. No
 	// node matches a step that asks for one. C reports an error.
 	AllowUnknownNames bool
@@ -1870,7 +1874,9 @@ func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Qu
 	q.cycleColor = nil
 	q.cycleStack = nil
 	if opts.AllowImpossiblePatterns {
-		q.analyzeLater()
+		if errOffset, ok := q.analyzeLater(opts.CheckSupertypeSubtypes); !ok {
+			return nil, &CompileError{Kind: ErrorStructure, Offset: errOffset}
+		}
 	} else if errOffset, ok := q.analyzePatterns(); !ok {
 		return nil, &CompileError{Kind: ErrorStructure, Offset: errOffset}
 	}

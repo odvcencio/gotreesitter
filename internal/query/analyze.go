@@ -999,20 +999,23 @@ type queryAnalysisState struct {
 }
 
 // analyzeLater prepares q for an analysis on demand.
-func (q *Query) analyzeLater() {
-	q.prepareAnalysis(true)
+func (q *Query) analyzeLater(checkSubtypes bool) (uint32, bool) {
+	if offset, ok := q.prepareAnalysis(checkSubtypes); !ok {
+		return offset, false
+	}
 	starts := q.rootlessStarts()
 	state := &queryAnalysisState{patterns: make([]atomic.Bool, len(q.patterns)), starts: starts}
 	if len(starts) == 0 {
 		state.rootless.Store(true)
 	}
 	q.analysis = state
+	return 0, true
 }
 
 // analyzePatterns is C ts_query__analyze_patterns (C/query.c:1656-2178). If a pattern
 // is impossible it returns the offset of the step that cannot match, and false.
 func (q *Query) analyzePatterns() (uint32, bool) {
-	if offset, ok := q.prepareAnalysis(false); !ok {
+	if offset, ok := q.prepareAnalysis(true); !ok {
 		return offset, false
 	}
 	var scratch queryAnalysis
@@ -1114,7 +1117,7 @@ func (q *Query) rootlessStarts() []patternEntry {
 // steps that contain captures (C/query.c:1669-1709) and takes back the guarantee of the
 // steps whose captures a predicate tests (C/query.c:2016-2052). Any other step below a
 // parent that is not a wildcard starts out guaranteed.
-func (q *Query) prepareAnalysis(allowImpossible bool) (uint32, bool) {
+func (q *Query) prepareAnalysis(checkSubtypes bool) (uint32, bool) {
 	for i := range q.steps {
 		step := &q.steps[i]
 		if step.depth == DoneDepth {
@@ -1137,7 +1140,7 @@ func (q *Query) prepareAnalysis(allowImpossible bool) (uint32, bool) {
 				nextStep.parentPatternGuaranteed = true
 			}
 		}
-		if !allowImpossible && isWildcard && step.supertypeSymbol != 0 && q.language.hasSupertypeMap() {
+		if checkSubtypes && isWildcard && step.supertypeSymbol != 0 && q.language.hasSupertypeMap() {
 			if offset, ok := q.checkSubtypes(i); !ok {
 				return offset, false
 			}
@@ -1170,7 +1173,7 @@ func (q *Query) prepareAnalysis(allowImpossible bool) (uint32, bool) {
 }
 
 // checkSubtypes reports whether the children that a pattern wants below the supertype at
-// a step are subtypes of it.
+// a step are subtypes of it (C/query.c:1703-1738).
 func (q *Query) checkSubtypes(parent int) (uint32, bool) {
 	step := &q.steps[parent]
 	subtypes := q.language.subtypes(step.supertypeSymbol)
