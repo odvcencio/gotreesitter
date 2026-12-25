@@ -1428,7 +1428,7 @@ embedded_template	parser_included_ranges_incremental	core:incr
 embedded_template	lang_entry_parse	core:fresh
 embedded_template	lang_entry_parse_context	core:fresh
 embedded_template	highlighter_highlight	core:fresh
-embedded_template	highlighter_incremental	core:incr
+embedded_template	highlighter_incremental	core:fresh+incr
 enforce	parser_parse	core:fresh
 enforce	parser_parse_strict	core:fresh
 enforce	parser_parse_utf16	core:fresh
@@ -2716,7 +2716,7 @@ liquid	parser_included_ranges_incremental	core:incr
 liquid	lang_entry_parse	core:fresh
 liquid	lang_entry_parse_context	core:fresh
 liquid	highlighter_highlight	core:fresh
-liquid	highlighter_incremental	core:incr
+liquid	highlighter_incremental	core:fresh+incr
 llvm	parser_parse	core:fresh
 llvm	parser_parse_strict	core:fresh
 llvm	parser_parse_utf16	core:fresh
@@ -4418,7 +4418,7 @@ twig	parser_included_ranges_incremental	core:incr
 twig	lang_entry_parse	core:fresh
 twig	lang_entry_parse_context	core:fresh
 twig	highlighter_highlight	core:fresh
-twig	highlighter_incremental	core:incr
+twig	highlighter_incremental	core:fresh+incr
 typescript	parser_parse	core:fresh
 typescript	parser_parse_strict	core:fresh
 typescript	parser_parse_utf16	core:fresh

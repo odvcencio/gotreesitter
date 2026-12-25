@@ -137,9 +137,9 @@ func (h *Highlighter) HighlightUTF16(source []uint16) []UTF16HighlightRange {
 type HighlighterInjectionResolver func(languageHint string) (lang *Language, highlightQuery string, tokenSourceFactory func(source []byte) TokenSource, ok bool)
 
 // HighlighterInjectionSpec configures nested highlighting for a parent
-// language. Query must emit @injection.content and either @injection.language
-// or #set! injection.language metadata. The text of the named children of the
-// content is left out, unless the pattern has (#set! injection.include-children).
+// language. Query is an injection query, as for InjectionParser.RegisterInjectionQuery.
+// The injected text can have injections too, down to ten levels: those that are
+// registered for its language.
 type HighlighterInjectionSpec struct {
 	Query           string
 	ResolveLanguage HighlighterInjectionResolver
@@ -213,11 +213,18 @@ func (ip *InjectionParser) ParseUTF16(source []uint16, parentLang string) (*UTF1
 	return (*UTF16InjectionResult)(unsafe.Pointer(r0)), wrapEngineError(r1)
 }
 
-// RegisterInjectionQuery sets the injection query for a parent language.
-// The query should use @injection.content and #set! injection.language
-// conventions. The text of the named children of the content is left out, unless the
-// pattern has (#set! injection.include-children). The query is compiled against the
-// registered parent language.
+// RegisterInjectionQuery sets the injection query for a parent language. The query is
+// compiled against the registered parent language.
+//
+// A pattern captures the embedded text as @injection.content. The text of the named children
+// of that node is left out, unless the pattern has (#set! injection.include-children). With
+// (#set! injection.combined) all matches of the pattern that name the same language are one
+// document, such as the HTML around the code of a template.
+//
+// A match names its language with the capture @injection.language. If it has none, the
+// pattern does: with (#set! injection.language "name"), with (#set! injection.self) for the
+// parent language itself, or with (#set! injection.parent) for the language around the
+// parent. If a pattern has several of these, the first that gives a name counts.
 func (ip *InjectionParser) RegisterInjectionQuery(parentLang string, query string) error {
 	r0 := (*engine.InjectionParser)(unsafe.Pointer(ip)).RegisterInjectionQuery(parentLang, query)
 	return wrapEngineError(r0)

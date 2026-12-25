@@ -23,6 +23,7 @@ var (
 type highlightFragmentWrapper struct {
 	prefix string
 	suffix string
+	except string // a text that begins with this is not a fragment
 }
 
 // memoryEnv reads the environment variables of the two memory limits: MiB, and whether the
@@ -44,14 +45,15 @@ func RegisterMaxDecompressedBlobSize(fn func() int64) {
 	maxDecompBlobFn = fn
 }
 
-// RegisterHighlightFragmentWrapper registers an optional snippet wrapper used
-// when an injected highlight block parses with zero highlight ranges.
-func RegisterHighlightFragmentWrapper(langKey, prefix, suffix string) {
+// RegisterHighlightFragmentWrapper registers the text that an embedded piece of code of a
+// language needs around it to be a document of its own. The highlighter adds it if the piece
+// alone has no highlights, unless the piece begins with except.
+func RegisterHighlightFragmentWrapper(langKey, prefix, suffix, except string) {
 	if langKey == "" {
 		return
 	}
 	fragmentWrapMu.Lock()
-	fragmentWrappers[langKey] = highlightFragmentWrapper{prefix: prefix, suffix: suffix}
+	fragmentWrappers[langKey] = highlightFragmentWrapper{prefix: prefix, suffix: suffix, except: except}
 	fragmentWrapMu.Unlock()
 }
 
