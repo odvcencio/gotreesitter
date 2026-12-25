@@ -581,24 +581,21 @@ func CcoreTestEager(t *Tree) *Tree {
 			sp = o.offset.applyPoint(sp)
 			ep = o.offset.applyPoint(ep)
 		}
-		preGoto := rd.ParseState(v)
-		var ps, pgs StateID
-		if StateID(preGoto) != ccoreStateNone {
-			pgs = StateID(preGoto)
-			if o.tables != nil {
-				ps = StateID(o.tables.NextState(preGoto, rd.GrammarSymbol(v)))
-			}
+		state, next := StateID(rd.ParseState(v)), ccoreStateNone
+		if state != ccoreStateNone && o.tables != nil {
+			next = StateID(o.tables.NextState(uint16(state), rd.GrammarSymbol(v)))
 		}
 		s := &syntheticNode{
-			symbol:       Symbol(rd.Symbol(v)),
-			startByte:    sb,
-			endByte:      eb,
-			startPoint:   sp,
-			endPoint:     ep,
-			parseState:   ps,
-			preGotoState: pgs,
-			supertype:    v.Mask,
-			childIndex:   -1,
+			symbol:         Symbol(rd.Symbol(v)),
+			startByte:      sb,
+			endByte:        eb,
+			startPoint:     sp,
+			endPoint:       ep,
+			parseState:     state,
+			nextParseState: next,
+			lang:           o.lang,
+			supertype:      v.Mask,
+			childIndex:     -1,
 		}
 		if rd.Named(v) {
 			s.flags |= nodeFlagNamed

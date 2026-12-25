@@ -706,3 +706,8 @@
 - PatternIssueKind: removed	#2208	compile with NewQueryWithOptions(source, lang, WithStrictPatternValidation()); it returns an error for a pattern that can never match
 - QueryStep: removed	#2208	nothing returned it; read a query through the methods of Query
 - ValidateQueryPatterns: removed	#2208	compile with NewQueryWithOptions(source, lang, WithStrictPatternValidation()); it returns an error for a pattern that can never match
+- (*Language).PublicSymbol: removed	#2209	call node.Symbol(); it returns the public symbol now, as in C
+- (*Language).PublicSymbolForNamedness: removed	#2209	call node.Symbol(), or SymbolForName(name, named) for a name
+- (*Language).QuerySymbolByName: removed	#2209	call SymbolForName(name, true)
+- (*Node).PreGotoState: removed	#2209	call ParseState, which returns the state before the node now; NextParseState returns the one after it
+- (*QueryCursor).SetMatchLimit: removed	#2209	renamed to SetMaxMatches; the function of the old name in C limits the matches in progress

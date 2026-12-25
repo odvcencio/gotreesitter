@@ -79,13 +79,11 @@ func *Language.FieldByName(name string) (FieldID, bool)
 func *Language.GrammarBlobSHA256() ([32]byte, bool)
 func *Language.IsSupertype(sym Symbol) bool
 func *Language.LexerStateAcceptsEndBeforeEOF(index int) bool
-func *Language.PublicSymbol(sym Symbol) Symbol
-func *Language.PublicSymbolForNamedness(sym Symbol, named bool) Symbol
-func *Language.QuerySymbolByName(name string) (Symbol, bool)
 func *Language.SetLexerEndStates(indices []uint32) error
 func *Language.Size() int64
 func *Language.SupertypeChildren(sym Symbol) []Symbol
 func *Language.SymbolByName(name string) (Symbol, bool)
+func *Language.SymbolForName(name string, named bool) (Symbol, bool)
 func *Language.TokenSymbolsByName(name string) []Symbol
 func *Language.Version() uint32
 func *LexMode.SetAfterWhitespaceLexStateIndex(idx uint32)
@@ -113,6 +111,7 @@ func *Node.FieldNameForChild(i int, lang *Language) string
 func *Node.FieldNameForNamedChild(i int, lang *Language) string
 func *Node.FirstChildForByte(offset uint32) *Node
 func *Node.FirstNamedChildForByte(offset uint32) *Node
+func *Node.GrammarSymbol() Symbol
 func *Node.HasChanges() bool
 func *Node.HasError() bool
 func *Node.HasErrorOrMissing() bool
@@ -126,11 +125,11 @@ func *Node.NamedDescendantForByteRange(startByte uint32, endByte uint32) *Node
 func *Node.NamedDescendantForPointRange(startPoint Point, endPoint Point) *Node
 func *Node.NamedNodeAtByte(byteOffset uint32) *Node
 func *Node.NextNamedSibling() *Node
+func *Node.NextParseState() StateID
 func *Node.NextSibling() *Node
 func *Node.NodeAtByte(byteOffset uint32) *Node
 func *Node.Parent() *Node
 func *Node.ParseState() StateID
-func *Node.PreGotoState() StateID
 func *Node.PrevNamedSibling() *Node
 func *Node.PrevSibling() *Node
 func *Node.Range() Range
@@ -211,8 +210,8 @@ func *QueryCursor.NextMatch() (QueryMatch, bool)
 func *QueryCursor.SetByteRange(startByte uint32, endByte uint32)
 func *QueryCursor.SetContainingByteRange(startByte uint32, endByte uint32) bool
 func *QueryCursor.SetContainingPointRange(startPoint Point, endPoint Point) bool
-func *QueryCursor.SetMatchLimit(limit uint32)
 func *QueryCursor.SetMatchWorkBudget(limit int)
+func *QueryCursor.SetMaxMatches(limit uint32)
 func *QueryCursor.SetMaxStartDepth(depth uint32)
 func *QueryCursor.SetPointRange(startPoint Point, endPoint Point)
 func *QueryCursor.SetUTF16Range(tree *Tree, startCodeUnit uint32, endCodeUnit uint32) bool

@@ -423,6 +423,11 @@ visible and named, with pinned C. The smoke step of `parity-cgo` compares the 12
 smoke languages, Dart, Hack and Kotlin. The fresh step of `parity-cgo-exhaustive`
 compares all 206 languages.
 
+`TestParityNodeSymbols` runs in the same two steps. In every node of two samples per
+language it compares `Node.Symbol`, `Node.GrammarSymbol`, `Node.ParseState` and
+`Node.NextParseState` with C's functions, and it looks up every name of a grammar with
+`Language.SymbolForName`.
+
 `TestParityQueryExactTop50Generated` needs the C grammars of the top 50
 languages. It runs in the highlight step of `parity-cgo-exhaustive`, which
 builds all grammars.
