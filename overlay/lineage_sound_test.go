@@ -2,9 +2,8 @@ package overlay
 
 // Tests for the rev-ov4 review findings in overlay lineage:
 // ChangedRangesSince across two or more derivations (BLOCKER 1),
-// error views (MAJOR 3), a closed ancestor (MAJOR 1), FreshParse cost
-// (MINOR 1) and TokenSource agreement between ChangedSince and
-// ChangedRangesSince (MINOR 2). Each test body runs under a deadline
+// error views (MAJOR 3), a closed ancestor (MAJOR 1) and TokenSource
+// agreement between ChangedSince and ChangedRangesSince (MINOR 2). Each test body runs under a deadline
 // (lsRun): the body runs in a goroutine and the test fails if it does
 // not finish in time, instead of hanging the package. Bodies report
 // failures as errors; the sdAssertSound checker is run afterwards on
@@ -86,8 +85,8 @@ type lsStep struct {
 // at every step (as the rev-ov4 probes do, so each derivation is the
 // incremental result of the previous step). The caller owns the
 // layers and must close them.
-func lsChain(opts Options, lang *gotreesitter.Language, first string, steps []lsStep) ([]*Layer, error) {
-	base := NewWithOptions(opts)
+func lsChain(lang *gotreesitter.Language, first string, steps []lsStep) ([]*Layer, error) {
+	base := New()
 	if err := base.Put("f", Document{Language: lang, Source: []byte(first)}); err != nil {
 		return nil, fmt.Errorf("put base: %w", err)
 	}
@@ -153,7 +152,6 @@ func TestLineageSoundMakeWitnessChain(t *testing.T) {
 		srcs [3]string // base, mid, top
 	}{
 		{"witness far edit", [3]string{lsMakeFinal, lsMakeBase, farEdit}},
-		{"witness revert to base bytes", [3]string{lsMakeFinal, lsMakeBase, lsMakeFinal}},
 		{"witness no final newline", [3]string{lsWithoutFinalNewline(lsMakeFinal), lsWithoutFinalNewline(lsMakeBase), lsWithoutFinalNewline(farEdit)}},
 		{"empty base document", [3]string{"", "x: y\n\tcmd\n", "x: z\n\tcmd"}},
 		{"empty top document", [3]string{"x: y\n\tcmd\n", "", ""}},
@@ -163,7 +161,7 @@ func TestLineageSoundMakeWitnessChain(t *testing.T) {
 		var flat []*Layer
 		closeAll := func() { lsCloseAll(flat) }
 		for _, c := range cases {
-			layers, err := lsChain(Options{}, mk, c.srcs[0], []lsStep{{src: c.srcs[1]}, {src: c.srcs[2]}})
+			layers, err := lsChain(mk, c.srcs[0], []lsStep{{src: c.srcs[1]}, {src: c.srcs[2]}})
 			if err != nil {
 				flat = append(flat, layers...)
 				return closeAll, fmt.Errorf("%s: %w", c.name, err)
@@ -200,77 +198,50 @@ func TestLineageSoundMakeWitnessChain(t *testing.T) {
 	}
 }
 
-// TestLineageSoundJSEqualBytesChain is BLOCKER 1 input 2: the
-// JavaScript equal-bytes chain (probe_witness_test.go "js revert to
-// grand via delete"). In the default mode the two trees differ even
-// though the bytes are equal, so ChangedRangesSince must return
-// non-nil ranges covering the difference; with FreshParse a tree
-// depends only on bytes and language, so it returns nil. As in the
-// test above, the trees are equal with local reparses.
-func TestLineageSoundJSEqualBytesChain(t *testing.T) {
-	defer bind.WholeText(bind.WholeText(true))
-	js := grammars.JavascriptLanguage()
+// TestLineageSoundEqualBytes: a layer whose document has the bytes of an
+// older version has that version's tree, whatever came in between, so
+// ChangedRangesSince returns nil.
+func TestLineageSoundEqualBytes(t *testing.T) {
+	js, mk := grammars.JavascriptLanguage(), grammars.MakeLanguage()
 	cases := []struct {
-		name         string
-		first        string
-		steps        []lsStep
-		wantNonEmpty bool
+		name  string
+		lang  *gotreesitter.Language
+		first string
+		steps []lsStep
 	}{
-		{"js revert to grand via delete", fpJSGrand, []lsStep{{del: true}, {src: fpJSRoot}, {src: fpJSChild}, {src: fpJSGrand}}, true},
-		{"js revert no final newline", lsWithoutFinalNewline(fpJSGrand), []lsStep{{del: true}, {src: lsWithoutFinalNewline(fpJSRoot)}, {src: lsWithoutFinalNewline(fpJSChild)}, {src: lsWithoutFinalNewline(fpJSGrand)}}, false},
-		{"empty document revert", "", []lsStep{{src: "let a = 1;\n"}, {src: ""}}, false},
-		{"no final newline revert", "let a = 1;", []lsStep{{src: "let a = 2;\n"}, {src: "let a = 1;"}}, false},
+		{"make revert", mk, lsMakeFinal, []lsStep{{src: lsMakeBase}, {src: lsMakeFinal}}},
+		{"js revert to grand via delete", js, fpJSGrand, []lsStep{{del: true}, {src: fpJSRoot}, {src: fpJSChild}, {src: fpJSGrand}}},
+		{"js revert no final newline", js, lsWithoutFinalNewline(fpJSGrand), []lsStep{{del: true}, {src: lsWithoutFinalNewline(fpJSRoot)}, {src: lsWithoutFinalNewline(fpJSChild)}, {src: lsWithoutFinalNewline(fpJSGrand)}}},
+		{"js revert from an error", js, fpJSGrand, []lsStep{{src: fpJSGrand + "}"}, {src: fpJSGrand}}},
+		{"empty document revert", js, "", []lsStep{{src: "let a = 1;\n"}, {src: ""}}},
+		{"no final newline revert", js, "let a = 1;", []lsStep{{src: "let a = 2;\n"}, {src: "let a = 1;"}}},
 	}
-	type lsJSResult struct {
-		name         string
-		baseDef      *gotreesitter.Tree
-		topDef       *gotreesitter.Tree
-		rangesDef    []gotreesitter.Range
-		baseFresh    *gotreesitter.Tree
-		topFresh     *gotreesitter.Tree
-		rangesFresh  []gotreesitter.Range
-		oldSrc       []byte
-		newSrc       []byte
-		wantNonEmpty bool
+	type lsEqualResult struct {
+		name      string
+		base, top *gotreesitter.Tree
+		ranges    []gotreesitter.Range
+		src       []byte
 	}
-	var got []lsJSResult
+	var got []lsEqualResult
 	cleanup := lsRun(t, 60*time.Second, func() (func(), error) {
 		var flat []*Layer
 		closeAll := func() { lsCloseAll(flat) }
 		for _, c := range cases {
-			topSrc := c.steps[len(c.steps)-1].src
-			res := lsJSResult{name: c.name, oldSrc: []byte(c.first), newSrc: []byte(topSrc), wantNonEmpty: c.wantNonEmpty}
-			for _, mode := range []struct {
-				fresh bool
-				set   func(trees [2]*gotreesitter.Tree, ranges []gotreesitter.Range)
-			}{
-				{false, func(trees [2]*gotreesitter.Tree, ranges []gotreesitter.Range) {
-					res.baseDef, res.topDef, res.rangesDef = trees[0], trees[1], ranges
-				}},
-				{true, func(trees [2]*gotreesitter.Tree, ranges []gotreesitter.Range) {
-					res.baseFresh, res.topFresh, res.rangesFresh = trees[0], trees[1], ranges
-				}},
-			} {
-				layers, err := lsChain(Options{FreshParse: mode.fresh}, js, c.first, c.steps)
-				if err != nil {
-					flat = append(flat, layers...)
-					return closeAll, fmt.Errorf("%s fresh=%v: %w", c.name, mode.fresh, err)
-				}
-				flat = append(flat, layers...)
-				base, top := layers[0], layers[len(layers)-1]
-				bt, err := base.Tree("f")
-				if err != nil {
-					return closeAll, fmt.Errorf("%s fresh=%v: base tree: %w", c.name, mode.fresh, err)
-				}
-				tt, err := top.Tree("f")
-				if err != nil {
-					return closeAll, fmt.Errorf("%s fresh=%v: top tree: %w", c.name, mode.fresh, err)
-				}
-				ranges, err := top.ChangedRangesSince(base, "f")
-				if err != nil {
-					return closeAll, fmt.Errorf("%s fresh=%v: ChangedRangesSince: %w", c.name, mode.fresh, err)
-				}
-				mode.set([2]*gotreesitter.Tree{bt, tt}, ranges)
+			layers, err := lsChain(c.lang, c.first, c.steps)
+			flat = append(flat, layers...)
+			if err != nil {
+				return closeAll, fmt.Errorf("%s: %w", c.name, err)
+			}
+			base, top := layers[0], layers[len(layers)-1]
+			res := lsEqualResult{name: c.name, src: []byte(c.first)}
+			if res.base, err = base.Tree("f"); err != nil {
+				return closeAll, fmt.Errorf("%s: base tree: %w", c.name, err)
+			}
+			if res.top, err = top.Tree("f"); err != nil {
+				return closeAll, fmt.Errorf("%s: top tree: %w", c.name, err)
+			}
+			if res.ranges, err = top.ChangedRangesSince(base, "f"); err != nil {
+				return closeAll, fmt.Errorf("%s: ChangedRangesSince: %w", c.name, err)
 			}
 			got = append(got, res)
 		}
@@ -278,22 +249,17 @@ func TestLineageSoundJSEqualBytesChain(t *testing.T) {
 	})
 	defer cleanup()
 	for _, g := range got {
-		hunks, _ := spanEditsChecked(g.oldSrc, g.newSrc)
-		sdAssertSound(t, g.rangesDef, g.baseDef, g.topDef, hunks, g.newSrc)
-		if g.wantNonEmpty && len(g.rangesDef) == 0 {
-			t.Errorf("%s: default-mode ChangedRangesSince = nil, want ranges covering the tree difference", g.name)
+		if g.ranges != nil {
+			t.Errorf("%s: ChangedRangesSince = %v, want nil for equal bytes", g.name, g.ranges)
 		}
-		sdAssertSound(t, g.rangesFresh, g.baseFresh, g.topFresh, hunks, g.newSrc)
-		if len(g.rangesFresh) != 0 {
-			t.Errorf("%s: FreshParse ChangedRangesSince = %v, want nil for equal bytes", g.name, g.rangesFresh)
-		}
+		sdAssertSound(t, nil, g.base, g.top, nil, g.src)
 	}
 }
 
 // TestLineageSoundErrorView is MAJOR 3 (probe_errview_test.go): a
 // direct child deletes the line "all: a.o b.o\n" from makeFinal, so
 // the child view has syntax errors and its tree is parsed in full.
-// In both modes the changed ".o" token of "%.o" (split into "%" and
+// The changed ".o" token of "%.o" (split into "%" and
 // ".o" in the child) must lie inside a returned range.
 func TestLineageSoundErrorView(t *testing.T) {
 	mk := grammars.MakeLanguage()
@@ -315,12 +281,10 @@ func TestLineageSoundErrorView(t *testing.T) {
 		baseSrc   []byte
 		topSrc    []byte
 		wantToken bool
-		perMode   [2]struct {
-			baseTree *gotreesitter.Tree
-			topTree  *gotreesitter.Tree
-			ranges   []gotreesitter.Range
-			since    []gotreesitter.Range
-		}
+		baseTree  *gotreesitter.Tree
+		topTree   *gotreesitter.Tree
+		ranges    []gotreesitter.Range
+		since     []gotreesitter.Range
 	}
 	var got []lsErrResult
 	cleanup := lsRun(t, 60*time.Second, func() (func(), error) {
@@ -328,41 +292,39 @@ func TestLineageSoundErrorView(t *testing.T) {
 		closeAll := func() { lsCloseAll(flat) }
 		for _, c := range cases {
 			res := lsErrResult{name: c.name, baseSrc: []byte(c.baseSrc), topSrc: []byte(c.topSrc), wantToken: c.wantToken}
-			for mi, fresh := range []bool{false, true} {
-				base := NewWithOptions(Options{FreshParse: fresh})
-				flat = append(flat, base)
-				if err := base.Put("f", Document{Language: mk, Source: res.baseSrc}); err != nil {
-					return closeAll, fmt.Errorf("%s fresh=%v: put base: %w", c.name, fresh, err)
-				}
-				child, err := base.Fork()
-				if err != nil {
-					return closeAll, fmt.Errorf("%s fresh=%v: fork: %w", c.name, fresh, err)
-				}
-				flat = append(flat, child)
-				if err := child.Put("f", Document{Language: mk, Source: res.topSrc}); err != nil {
-					return closeAll, fmt.Errorf("%s fresh=%v: put child: %w", c.name, fresh, err)
-				}
-				ranges, err := child.ChangedRanges("f")
-				if err != nil {
-					return closeAll, fmt.Errorf("%s fresh=%v: ChangedRanges: %w", c.name, fresh, err)
-				}
-				since, err := child.ChangedRangesSince(base, "f")
-				if err != nil {
-					return closeAll, fmt.Errorf("%s fresh=%v: ChangedRangesSince: %w", c.name, fresh, err)
-				}
-				bt, err := base.Tree("f")
-				if err != nil {
-					return closeAll, fmt.Errorf("%s fresh=%v: base tree: %w", c.name, fresh, err)
-				}
-				ct, err := child.Tree("f")
-				if err != nil {
-					return closeAll, fmt.Errorf("%s fresh=%v: child tree: %w", c.name, fresh, err)
-				}
-				res.perMode[mi].baseTree = bt
-				res.perMode[mi].topTree = ct
-				res.perMode[mi].ranges = ranges
-				res.perMode[mi].since = since
+			base := New()
+			flat = append(flat, base)
+			if err := base.Put("f", Document{Language: mk, Source: res.baseSrc}); err != nil {
+				return closeAll, fmt.Errorf("%s: put base: %w", c.name, err)
 			}
+			child, err := base.Fork()
+			if err != nil {
+				return closeAll, fmt.Errorf("%s: fork: %w", c.name, err)
+			}
+			flat = append(flat, child)
+			if err := child.Put("f", Document{Language: mk, Source: res.topSrc}); err != nil {
+				return closeAll, fmt.Errorf("%s: put child: %w", c.name, err)
+			}
+			ranges, err := child.ChangedRanges("f")
+			if err != nil {
+				return closeAll, fmt.Errorf("%s: ChangedRanges: %w", c.name, err)
+			}
+			since, err := child.ChangedRangesSince(base, "f")
+			if err != nil {
+				return closeAll, fmt.Errorf("%s: ChangedRangesSince: %w", c.name, err)
+			}
+			bt, err := base.Tree("f")
+			if err != nil {
+				return closeAll, fmt.Errorf("%s: base tree: %w", c.name, err)
+			}
+			ct, err := child.Tree("f")
+			if err != nil {
+				return closeAll, fmt.Errorf("%s: child tree: %w", c.name, err)
+			}
+			res.baseTree = bt
+			res.topTree = ct
+			res.ranges = ranges
+			res.since = since
 			got = append(got, res)
 		}
 		return closeAll, nil
@@ -376,46 +338,42 @@ func TestLineageSoundErrorView(t *testing.T) {
 				tokenStart, tokenEnd = i+1, i+3 // the ".o" after "%"
 			}
 		}
-		for mi, fresh := range []bool{false, true} {
-			m := g.perMode[mi]
-			// The structural checker applies where the ranges come
-			// from structuralChangedRanges: FreshParse entries and
-			// views parsed in full because of syntax errors. A
-			// clean default-mode child is derived incrementally
-			// from the base, so its ranges come from the C diff
-			// route and are checked leaf by leaf instead (a reused
-			// subtree shifted to a new child index by a deleted
-			// sibling is not a change under that contract).
-			if fresh || m.topTree.RootNode() == nil || m.topTree.RootNode().HasError() {
-				sdAssertSound(t, m.ranges, m.baseTree, m.topTree, hunks, g.topSrc)
-				sdAssertSound(t, m.since, m.baseTree, m.topTree, hunks, g.topSrc)
-			} else {
-				linAssertLeafSound(t, m.ranges, m.baseTree, m.topTree, g.baseSrc, g.topSrc)
-				linAssertLeafSound(t, m.since, m.baseTree, m.topTree, g.baseSrc, g.topSrc)
-				sdAssertHunksCovered(t, m.ranges, hunks)
-				sdAssertHunksCovered(t, m.since, hunks)
+		// The structural checker applies where the ranges come
+		// from structuralChangedRanges: views parsed in full
+		// because of syntax errors. A clean child is derived incrementally
+		// from the base, so its ranges come from the C diff
+		// route and are checked leaf by leaf instead (a reused
+		// subtree shifted to a new child index by a deleted
+		// sibling is not a change under that contract).
+		if g.topTree.RootNode() == nil || g.topTree.RootNode().HasError() {
+			sdAssertSound(t, g.ranges, g.baseTree, g.topTree, hunks, g.topSrc)
+			sdAssertSound(t, g.since, g.baseTree, g.topTree, hunks, g.topSrc)
+		} else {
+			linAssertLeafSound(t, g.ranges, g.baseTree, g.topTree, g.baseSrc, g.topSrc)
+			linAssertLeafSound(t, g.since, g.baseTree, g.topTree, g.baseSrc, g.topSrc)
+			sdAssertHunksCovered(t, g.ranges, hunks)
+			sdAssertHunksCovered(t, g.since, hunks)
+		}
+		if g.wantToken && tokenStart >= 0 {
+			inside := false
+			for _, r := range g.ranges {
+				if int(r.StartByte) <= tokenStart && tokenEnd <= int(r.EndByte) {
+					inside = true
+				}
 			}
-			if g.wantToken && tokenStart >= 0 {
-				inside := false
-				for _, r := range m.ranges {
-					if int(r.StartByte) <= tokenStart && tokenEnd <= int(r.EndByte) {
-						inside = true
-					}
+			if !inside {
+				t.Errorf("%s: changed token \".o\" [%d,%d) lies in no ChangedRanges range %v",
+					g.name, tokenStart, tokenEnd, g.ranges)
+			}
+			inside = false
+			for _, r := range g.since {
+				if int(r.StartByte) <= tokenStart && tokenEnd <= int(r.EndByte) {
+					inside = true
 				}
-				if !inside {
-					t.Errorf("%s fresh=%v: changed token \".o\" [%d,%d) lies in no ChangedRanges range %v",
-						g.name, fresh, tokenStart, tokenEnd, m.ranges)
-				}
-				inside = false
-				for _, r := range m.since {
-					if int(r.StartByte) <= tokenStart && tokenEnd <= int(r.EndByte) {
-						inside = true
-					}
-				}
-				if !inside {
-					t.Errorf("%s fresh=%v: changed token \".o\" [%d,%d) lies in no ChangedRangesSince range %v",
-						g.name, fresh, tokenStart, tokenEnd, m.since)
-				}
+			}
+			if !inside {
+				t.Errorf("%s: changed token \".o\" [%d,%d) lies in no ChangedRangesSince range %v",
+					g.name, tokenStart, tokenEnd, g.since)
 			}
 		}
 	}
@@ -678,71 +636,6 @@ func TestLineageSoundTokenSourceAgreement(t *testing.T) {
 	}
 }
 
-// TestLineageSoundFreshParseCost is MINOR 1
-// (probe_freshcost_test.go): with FreshParse, reading one changed
-// file through Tree costs one fresh parse; the unread base is parsed
-// only later, if ChangedRanges needs it. The table includes an
-// empty document and one without a final newline.
-func TestLineageSoundFreshParseCost(t *testing.T) {
-	lang := grammars.GoLanguage()
-	cases := []struct {
-		name    string
-		baseSrc string
-		topSrc  string
-	}{
-		{"changed file", "package p\n\nvar a = 1\n", "package p\n\nvar a = 2\n"},
-		{"empty top document", "package p\n\nvar a = 1\n", ""},
-		{"empty base document", "", "package p\n"},
-		{"no final newline", "package p\n\nvar a = 1\n", "package p\n\nvar a = 2"},
-	}
-	type lsCostResult struct {
-		name       string
-		afterTree  Stats
-		afterRange Stats
-	}
-	var got []lsCostResult
-	cleanup := lsRun(t, 60*time.Second, func() (func(), error) {
-		var flat []*Layer
-		closeAll := func() { lsCloseAll(flat) }
-		for _, c := range cases {
-			base := NewWithOptions(Options{FreshParse: true})
-			flat = append(flat, base)
-			if err := base.Put("a.go", Document{Language: lang, Source: []byte(c.baseSrc)}); err != nil {
-				return closeAll, fmt.Errorf("%s: put base: %w", c.name, err)
-			}
-			worker, err := base.Fork()
-			if err != nil {
-				return closeAll, fmt.Errorf("%s: fork: %w", c.name, err)
-			}
-			flat = append(flat, worker)
-			if err := worker.Put("a.go", Document{Language: lang, Source: []byte(c.topSrc)}); err != nil {
-				return closeAll, fmt.Errorf("%s: put worker: %w", c.name, err)
-			}
-			if _, err := worker.Tree("a.go"); err != nil {
-				return closeAll, fmt.Errorf("%s: tree: %w", c.name, err)
-			}
-			res := lsCostResult{name: c.name, afterTree: worker.Stats()}
-			if _, err := worker.ChangedRanges("a.go"); err != nil {
-				return closeAll, fmt.Errorf("%s: ChangedRanges: %w", c.name, err)
-			}
-			res.afterRange = worker.Stats()
-			got = append(got, res)
-		}
-		return closeAll, nil
-	})
-	defer cleanup()
-	for _, g := range got {
-		if g.afterTree.Fresh != 1 || g.afterTree.Incremental != 0 || g.afterTree.Shared != 0 {
-			t.Errorf("%s: after Tree on changed file Stats = %+v, want Fresh=1 Incremental=0 Shared=0 (base must not be parsed yet)",
-				g.name, g.afterTree)
-		}
-		if g.afterRange.Fresh != 2 {
-			t.Errorf("%s: after ChangedRanges Stats = %+v, want Fresh=2 (base parsed then, only if needed)",
-				g.name, g.afterRange)
-		}
-	}
-}
-
 // TestLineageSoundPromotionKeepsLanguage is MAJOR 2: a JSON
 // document changed in a worker is promoted with Document+Put (the
 // documented recipe) into a coordinator layer that also holds Go
@@ -980,7 +873,7 @@ func TestLineageSoundGeneratedChains(t *testing.T) {
 				a, b, c = 6, 7, 8
 			}
 			srcs := [3]string{entry.corps[a], entry.corps[b], entry.corps[c]}
-			layers, err := lsChain(Options{}, entry.lang, srcs[0], []lsStep{{src: srcs[1]}, {src: srcs[2]}})
+			layers, err := lsChain(entry.lang, srcs[0], []lsStep{{src: srcs[1]}, {src: srcs[2]}})
 			if err != nil {
 				flat = append(flat, layers...)
 				return closeAll, fmt.Errorf("chain %d (%s): %w", i, entry.name, err)
