@@ -39,14 +39,13 @@ func TestIsUnavailableCorpusSample(t *testing.T) {
 	}
 }
 
-func d8Verdict(errReuse, oldError bool, goInc, goFresh, cInc, cFresh string, cIncAvailable bool) editsession.D8Verdict {
+func d8Verdict(errReuse, hasError bool, goInc, goFresh, cInc, cFresh string, cIncAvailable bool) editsession.D8Verdict {
 	return editsession.DecideD8(editsession.D8Input{
 		ErrReuse:               errReuse,
-		OldTreeHasError:        oldError,
-		GoFreshHasError:        oldError && goFresh == "B",
-		CFreshHasError:         oldError && cFresh == "B",
-		GoIncrementalHasError:  oldError && goInc == "B",
-		CIncrementalHasError:   oldError && cInc == "B" && cIncAvailable,
+		GoFreshHasError:        hasError,
+		CFreshHasError:         hasError,
+		GoIncrementalHasError:  hasError,
+		CIncrementalHasError:   hasError && cIncAvailable,
 		GoIncrementalDigest:    goInc,
 		GoFreshDigest:          goFresh,
 		CIncrementalDigest:     cInc,

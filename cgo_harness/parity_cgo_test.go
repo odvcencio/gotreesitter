@@ -1184,25 +1184,23 @@ type parityD8TreeRecord struct {
 }
 
 // parityD8Inputs carries the four independently produced results of one edit
-// step plus the pre-edit error state captured before either old tree was
-// edited. Following C/parser.c:2157 (the old_tree branch retains the old
+// step. Following C/parser.c:2157 (the old_tree branch retains the old
 // root for reuse), the C incremental result must be built from a C old tree
 // parsed from the same pre-edit bytes and edited with the same edit, not
 // from a fresh parse.
 type parityD8Inputs struct {
 	Witness       string
-	OldHasError   bool
 	GoIncremental parityD8TreeRecord
 	GoFresh       parityD8TreeRecord
 	CIncremental  parityD8TreeRecord
 	CFresh        parityD8TreeRecord
 }
 
-// parityD8UsesErrorBranch reports whether the D8 error half applies: the
-// union of the pre-edit error state and every resulting root error flag.
+// parityD8UsesErrorBranch reports whether the D8 error half applies: the Go
+// incremental tree has an error. If it has none, it must be the fresh tree,
+// also where C's incremental tree differs from C's fresh one.
 func parityD8UsesErrorBranch(in parityD8Inputs) bool {
-	return in.OldHasError || in.GoIncremental.HasError || in.GoFresh.HasError ||
-		in.CIncremental.HasError || in.CFresh.HasError
+	return in.GoIncremental.HasError
 }
 
 // parityD8Differences applies docs/v1-design.md D8 to one edit step. Clean
@@ -1237,9 +1235,6 @@ func parityD8Differences(in parityD8Inputs) []string {
 	if !in.GoFresh.Missing && !in.CFresh.Missing && in.GoFresh.HasError != in.CFresh.HasError {
 		diffs = append(diffs, fmt.Sprintf("[%s] fresh HasError go=%t c=%t", witness, in.GoFresh.HasError, in.CFresh.HasError))
 	}
-	if !in.GoIncremental.Missing && !in.CIncremental.Missing && in.GoIncremental.HasError != in.CIncremental.HasError {
-		diffs = append(diffs, fmt.Sprintf("[%s] incremental HasError go=%t c=%t", witness, in.GoIncremental.HasError, in.CIncremental.HasError))
-	}
 	digestDiff := func(label string, a, b parityD8TreeRecord) {
 		if a.Missing || b.Missing {
 			return
@@ -1249,6 +1244,9 @@ func parityD8Differences(in parityD8Inputs) []string {
 		}
 	}
 	if parityD8UsesErrorBranch(in) {
+		if !in.CIncremental.Missing && !in.CIncremental.HasError {
+			diffs = append(diffs, fmt.Sprintf("[%s] incremental HasError go=true c=false", witness))
+		}
 		digestDiff("incremental go vs c incremental", in.GoIncremental, in.CIncremental)
 		digestDiff("fresh go vs c fresh", in.GoFresh, in.CFresh)
 	} else {
@@ -1433,7 +1431,7 @@ func TestParityD8ErrorHistory(t *testing.T) {
 		{
 			name: "error branch distinct C histories match corresponding Go",
 			in: parityD8Inputs{
-				Witness: "w/old-error", OldHasError: true,
+				Witness:       "w/old-error",
 				GoIncremental: rec("incr", true), GoFresh: rec("fresh", true),
 				CIncremental: rec("incr", true), CFresh: rec("fresh", true),
 			},
@@ -1442,7 +1440,7 @@ func TestParityD8ErrorHistory(t *testing.T) {
 		{
 			name: "error branch Go substituting fresh for incremental fails",
 			in: parityD8Inputs{
-				Witness: "w/substituted", OldHasError: true,
+				Witness:       "w/substituted",
 				GoIncremental: rec("fresh", true), GoFresh: rec("fresh", true),
 				CIncremental: rec("incr", true), CFresh: rec("fresh", true),
 			},
@@ -1451,7 +1449,7 @@ func TestParityD8ErrorHistory(t *testing.T) {
 		{
 			name: "error branch result error selects branch",
 			in: parityD8Inputs{
-				Witness: "w/result-error", OldHasError: false,
+				Witness:       "w/result-error",
 				GoIncremental: rec("incr", true), GoFresh: rec("fresh", false),
 				CIncremental: rec("incr", true), CFresh: rec("fresh", false),
 			},
@@ -1460,34 +1458,51 @@ func TestParityD8ErrorHistory(t *testing.T) {
 		{
 			name: "HasError-only difference fails",
 			in: parityD8Inputs{
-				Witness: "w/haserror-only", OldHasError: false,
+				Witness:       "w/haserror-only",
 				GoIncremental: rec("same", false), GoFresh: rec("same", false),
 				CIncremental: rec("same", false), CFresh: rec("same", true),
 			},
-			wantErr: true, wantError: true,
+			wantErr: true,
 		},
 		{
 			name: "clean incremental fresh difference fails",
 			in: parityD8Inputs{
-				Witness: "w/clean-diff", OldHasError: false,
+				Witness:       "w/clean-diff",
 				GoIncremental: rec("a", false), GoFresh: rec("b", false),
 				CIncremental: rec("a", false), CFresh: rec("b", false),
 			},
 			wantErr: true,
 		},
 		{
-			name: "error history with all roots clean uses error branch",
+			name: "repair with C's incremental tree fails",
 			in: parityD8Inputs{
-				Witness: "w/old-error-clean-roots", OldHasError: true,
+				Witness:       "w/repair-c-tree",
 				GoIncremental: rec("incr", false), GoFresh: rec("fresh", false),
 				CIncremental: rec("incr", false), CFresh: rec("fresh", false),
 			},
-			wantError: true,
+			wantErr: true,
+		},
+		{
+			name: "repair with the fresh tree passes where C reports an error",
+			in: parityD8Inputs{
+				Witness:       "w/repair-fresh-tree",
+				GoIncremental: rec("fresh", false), GoFresh: rec("fresh", false),
+				CIncremental: rec("incr", true), CFresh: rec("fresh", false),
+			},
+		},
+		{
+			name: "error that only the Go incremental tree has fails",
+			in: parityD8Inputs{
+				Witness:       "w/only-go",
+				GoIncremental: rec("same", true), GoFresh: rec("same", false),
+				CIncremental: rec("same", false), CFresh: rec("same", false),
+			},
+			wantErr: true, wantError: true,
 		},
 		{
 			name: "clean matching results pass",
 			in: parityD8Inputs{
-				Witness: "w/clean", OldHasError: false,
+				Witness:       "w/clean",
 				GoIncremental: rec("same", false), GoFresh: rec("same", false),
 				CIncremental: rec("same", false), CFresh: rec("same", false),
 			},
@@ -1606,7 +1621,6 @@ func TestParityIncrementalParse(t *testing.T) {
 				if err != nil {
 					return []string{fmt.Sprintf("initial gotreesitter parse: %v", err)}
 				}
-				goOldHasError := goOldTree.RootNode().HasError()
 				goOldTree.Edit(edit)
 				goIncrTree, goIncrLang, err := parseWithGo(tc, candidateEdited, goOldTree)
 				if err != nil {
@@ -1633,14 +1647,12 @@ func TestParityIncrementalParse(t *testing.T) {
 					releaseGoTree(goOldTree)
 					return []string{"C reference parser returned nil tree for pre-edit source"}
 				}
-				cOldHasError := cOldTree.RootNode().HasError()
 				cOldTree.Edit(gradSitterEdit(edit))
 				cIncrTree := cParser.Parse(candidateEdited, cOldTree)
 				cFreshTree := cParser.Parse(candidateEdited, nil)
 
 				inputs := parityD8Inputs{
 					Witness:       witness,
-					OldHasError:   goOldHasError || cOldHasError,
 					GoIncremental: parityD8RecordGo(goIncrTree, goIncrLang),
 					GoFresh:       parityD8RecordGo(goFreshTree, goFreshLang),
 					CIncremental:  parityD8RecordC(cIncrTree),

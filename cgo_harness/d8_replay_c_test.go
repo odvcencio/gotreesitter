@@ -101,6 +101,60 @@ func TestD8ReplayMatchesPinnedC(t *testing.T) {
 	if err := replayD8Request(request); err == nil {
 		t.Fatal("accepted a different visible tree after a local reparse")
 	}
+
+	// The edit back: the result has no error, so it is C's fresh tree, records included. C's
+	// reparse gives the same visible tree with other records.
+	edit.OldEndByte, edit.OldEndPoint, edit.NewEndByte, edit.NewEndPoint = edit.NewEndByte, edit.NewEndPoint, edit.OldEndByte, edit.OldEndPoint
+	fixed := d8replay.Request{
+		Language: "typescript", Initial: edited,
+		Steps:  []benchfixtures.EditStep{{Source: initial, Edit: edit}},
+		Checks: []d8replay.Check{{Step: 1}},
+	}
+	first, err := g.NewParser(lang).Parse(initial)
+	if err != nil || first == nil {
+		t.Fatalf("fresh parse: %v", err)
+	}
+	defer first.Release()
+	digest, err := benchfixtures.InspectGoTree(first.RootNode(), lang)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := d8replay.GoTree(first, digest.SHA256)
+	fixed.Checks[0].Fresh, fixed.Checks[0].Incremental = want, want
+	if err := replayD8Request(fixed); err != nil {
+		t.Fatalf("after a repair: %v", err)
+	}
+	fixed.Checks[0].Incremental = pinnedD8Reparse(t, edited, initial, edit)
+	if got := fixed.Checks[0].Incremental; got.Digest != want.Digest || got.Hash == want.Hash {
+		t.Fatalf("C's reparse and its fresh parse differ no longer in their records only: %+v, %+v", got, want)
+	}
+	if err := replayD8Request(fixed); err == nil {
+		t.Fatal("accepted the records of C's reparse for a tree without an error")
+	}
+}
+
+// pinnedD8Reparse returns the tree of C's reparse of after, which is before with an edit.
+func pinnedD8Reparse(t *testing.T, before, after []byte, edit g.InputEdit) d8replay.Tree {
+	t.Helper()
+	lang, err := COracleLanguage("typescript")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := sitter.NewParser()
+	defer cp.Close()
+	if err := cp.SetLanguage(lang); err != nil {
+		t.Fatal(err)
+	}
+	old := cp.Parse(before, nil)
+	defer old.Close()
+	old.Edit(gradSitterEdit(edit))
+	tree := cp.Parse(after, old)
+	defer tree.Close()
+	result, err := pinnedD8Tree(tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
 }
 
 func replayD8Request(request d8replay.Request) error {
@@ -161,6 +215,10 @@ func replayD8Request(request d8replay.Request) error {
 func compareD8Trees(check d8replay.Check, oldError bool, incremental, fresh *sitter.Tree) error {
 	if !oldError && !incremental.RootNode().HasError() && !fresh.RootNode().HasError() {
 		return fmt.Errorf("step %d has no error in the old, incremental or fresh C tree", check.Step)
+	}
+	// A result without an error is the tree of a fresh parse, whatever C's reparse gives.
+	if !incremental.RootNode().HasError() || !fresh.RootNode().HasError() && check.Incremental.Digest == check.Fresh.Digest {
+		incremental = fresh
 	}
 	for _, comparison := range []struct {
 		label string

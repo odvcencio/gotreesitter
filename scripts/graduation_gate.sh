@@ -45,8 +45,10 @@
 #   4 declines during items 1 to 3: none, or each has an entry in
 #     cgo_harness/testdata/graduation_deny.txt with a reopening condition
 #   5 reuse equals C's subtree events at each step. A second replay runs the parser as
-#     shipped, with local reparses: its tree equals C's at each step, and it reads at most
-#     512 tokens more than C (a local reparse gives up after 512 steps)
+#     shipped, with local reparses. A tree with an error equals C's incremental tree, a tree
+#     without one equals C's fresh tree. The parser reads at most 512 tokens more than C (a
+#     local reparse gives up after 512 steps), and unless the text has an error before and after
+#     the edit, at most the tokens of a fresh parse on top
 #   6 on the same history as pinned C: the core lexes C's tokens, its processed version
 #     width equals C's largest version_count at a "process version" event, and its new heap
 #     records are at most 1.10 x C's subtree creations + 16 (C's count comes from the oracle

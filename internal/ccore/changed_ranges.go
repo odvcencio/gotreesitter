@@ -53,6 +53,14 @@ func lenMin(a, b Length) Length {
 // rangeArray is C TSRangeArray.
 type rangeArray []Range
 
+// list returns the ranges, or nil for no array.
+func (a *rangeArray) list() []Range {
+	if a == nil {
+		return nil
+	}
+	return *a
+}
+
 // add is ts_range_array_add (C/get_changed_ranges.c:10): it merges a range that
 // starts at or before the end of the last one, and drops an empty range.
 func (a *rangeArray) add(start, end Length) {
@@ -165,6 +173,16 @@ func rangeArrayChangedEffective(oldR, newR []Range, diffs *rangeArray) {
 		newR = full[:]
 	}
 	rangeArrayChanged(oldR, newR, diffs)
+}
+
+// textEnd is where the last token of src ends if the parser reads only ranges, or all if there
+// are none.
+func textEnd(ranges []Range, src []byte) uint32 {
+	end := uint32(len(src))
+	if len(ranges) != 0 {
+		end = min(end, ranges[len(ranges)-1].EndByte)
+	}
+	return end
 }
 
 // crEntry is C TreeCursorEntry (C/tree_cursor.h) with a handle for the subtree.
