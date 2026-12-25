@@ -53,7 +53,7 @@ func TestComponentScannerCheckpointFallsBackWhenIncomplete(t *testing.T) {
 			want := digest(fresh, err, len(expanded))
 			fresh.Release()
 
-			const reason = "scanner_checkpoint_incomplete"
+			const reason = "result_inexact"
 			fallbacks := bind.IncrFallbacks()[reason]
 			_, freshBefore, incrBefore := bind.RouteCounters()
 			base.Edit(edit)

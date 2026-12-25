@@ -56,7 +56,8 @@ func TestD8StepDecision(t *testing.T) {
 			name: "no certificate C split stays diagnostic",
 			mutate: func(in *D8Input) {
 				// ErrReuse defaults to false: no certificate.
-				in.OldTreeHasError = true
+				in.GoIncrementalHasError, in.GoFreshHasError = true, true
+				in.CIncrementalHasError, in.CFreshHasError = true, true
 				in.CIncrementalDigest = "B"
 				in.GoIncrementalDigest = "B"
 				in.GoFreshDigest = "B"
@@ -68,9 +69,8 @@ func TestD8StepDecision(t *testing.T) {
 			name: "ErrReuse C A/B with Go A/B passes",
 			mutate: func(in *D8Input) {
 				in.ErrReuse = true
-				in.OldTreeHasError = true
-				in.GoFreshHasError = true
-				in.CFreshHasError = true
+				in.GoIncrementalHasError, in.GoFreshHasError = true, true
+				in.CIncrementalHasError, in.CFreshHasError = true, true
 				in.CIncrementalDigest = "A"
 				in.CFreshDigest = "B"
 				in.GoIncrementalDigest = "A"
@@ -82,9 +82,8 @@ func TestD8StepDecision(t *testing.T) {
 			name: "ErrReuse C A/B with Go B/B fails",
 			mutate: func(in *D8Input) {
 				in.ErrReuse = true
-				in.OldTreeHasError = true
-				in.GoFreshHasError = true
-				in.CFreshHasError = true
+				in.GoIncrementalHasError, in.GoFreshHasError = true, true
+				in.CIncrementalHasError, in.CFreshHasError = true, true
 				in.CIncrementalDigest = "A"
 				in.CFreshDigest = "B"
 				in.GoIncrementalDigest = "B"
@@ -95,12 +94,23 @@ func TestD8StepDecision(t *testing.T) {
 			split:  true,
 		},
 		{
-			name: "ErrReuse old-only error",
+			name: "ErrReuse repair with C's incremental tree fails",
 			mutate: func(in *D8Input) {
 				in.ErrReuse = true
-				in.OldTreeHasError = true
+				in.CIncrementalDigest = "B"
+				in.GoIncrementalDigest = "B"
 			},
-			comparison: D8ComparisonErrReuse, pass: true,
+			comparison: D8ComparisonClean, pass: false,
+			failed: []string{"go_incremental_equals_go_fresh"},
+		},
+		{
+			name: "ErrReuse repair in which only incremental C has an error",
+			mutate: func(in *D8Input) {
+				in.ErrReuse = true
+				in.CIncrementalHasError = true
+				in.CIncrementalDigest = "B"
+			},
+			comparison: D8ComparisonClean, pass: true,
 		},
 		{
 			name: "ErrReuse new-only error via Go fresh",
@@ -125,7 +135,7 @@ func TestD8StepDecision(t *testing.T) {
 			name: "missing incremental C on ErrReuse error step fails",
 			mutate: func(in *D8Input) {
 				in.ErrReuse = true
-				in.OldTreeHasError = true
+				in.GoIncrementalHasError, in.GoFreshHasError, in.CFreshHasError = true, true, true
 				in.CIncrementalAvailable = false
 				in.CIncrementalDigest = ""
 			},
@@ -159,19 +169,18 @@ func TestD8StepDecision(t *testing.T) {
 			missing: []string{"go_fresh_digest"},
 		},
 		{
-			name: "error state discrepancy does not select weaker comparison",
+			name: "an error that only fresh C has fails",
 			mutate: func(in *D8Input) {
 				in.ErrReuse = true
 				in.CFreshHasError = true // Go fresh is clean, digests still match.
 			},
-			comparison: D8ComparisonErrReuse, pass: false,
+			comparison: D8ComparisonClean, pass: false,
 			failed: []string{"go_fresh_error_agrees_c_fresh"},
 		},
 		{
 			name: "incremental error state discrepancy on ErrReuse step fails",
 			mutate: func(in *D8Input) {
 				in.ErrReuse = true
-				in.OldTreeHasError = true
 				in.GoIncrementalHasError = true
 				// C incremental reports no error.
 			},

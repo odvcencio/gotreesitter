@@ -82,12 +82,10 @@ func TestHTTPSectionCoalescingRoutesStayExactOrFailClosed(t *testing.T) {
 				if receipt.name != "incremental" {
 					continue
 				}
-				if !receipt.incrementalProfile.OldTreeReuseRoute {
-					t.Fatalf("incremental route did not use the old tree: %+v", receipt.incrementalProfile)
-				}
-				if fixture.name == "content_sections" &&
-					receipt.incrementalProfile.ReusedSubtrees == 0 {
-					t.Fatalf("incremental route reused no subtree: %+v", receipt.incrementalProfile)
+				// Without its last line break the text has an error, and there is no valid tree
+				// before it.
+				if receipt.incrementalProfile.ReuseUnsupportedReason != "ccore_fresh" {
+					t.Fatalf("no fresh parse although no tree before was valid: %+v", receipt.incrementalProfile)
 				}
 			}
 		})

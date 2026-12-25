@@ -99,7 +99,8 @@ type fieldProjectionRetirementCase struct {
 	source   []byte
 	language *gotreesitter.Language
 	assert   func(*testing.T, *gotreesitter.Node, *gotreesitter.Language)
-	// reuseUnsupportedReason records a locked grammar limitation.
+	// reuseUnsupportedReason is set for a source that is valid only with a line break at its
+	// end. There is no valid tree to start from, so the edit that adds it needs a fresh parse.
 	reuseUnsupportedReason string
 }
 
@@ -116,6 +117,8 @@ func fieldProjectionRetirementCases() []fieldProjectionRetirementCase {
 			source:   []byte("ifneq (a,b)\n\t@echo x\nelse\n\t@echo y\nendif"),
 			language: MakeLanguage(),
 			assert:   assertMakeConsequenceFields,
+
+			reuseUnsupportedReason: "ccore_fresh",
 		},
 		{
 			name:     "zig_initializer_list",

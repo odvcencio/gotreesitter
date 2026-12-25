@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,7 +109,7 @@ func (s localScanner) Scan(_ any, l *gts.ExternalLexer, valid []bool) bool {
 
 // localCertify lets the parser reuse the trees of a small grammar, those with an error too.
 func localCertify() func() {
-	return CcoreTestCertify(ccoreModesIncr|certified.ErrReuse, "ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState")
+	return CcoreTestCertify(ccoreModesIncr|certified.ErrReuse|certified.Ranges, "ImmediateTokens", "ZeroWidthTokens", "LayoutFallbackLexState", "AfterWhitespaceLexState")
 }
 
 // localFile loads one of the languages in testdata/local. grammargen wrote them from the rules
@@ -129,6 +130,7 @@ var localRules = []struct {
 	lang string // the name of a language, or the rules of a small grammar
 	file string // the language of these rules in testdata/local
 	text string // ⟦a→b⟧ is an edit before the first reparse, ⟪a→b⟫ one before the second
+	end  int    // if it is not 0, the parser does not read the text from this byte on
 	far  bool   // the last reparse is not a local one
 }{
 	{rule: "no start or stop where several versions of the parser were alive", text: "--⟪→,⟫", lang: `
@@ -190,6 +192,7 @@ var localRules = []struct {
 	{rule: "and leaves the scanner in the same state", text: "⟦→ ⟧:\n:", far: true, lang: "yaml"},
 	{rule: "an old token counts only in the lexer mode that it was read in", text: "[]\n[[⟦graph→⟧]]\n1 =\n", lang: "cylc"},
 	{rule: "and at the column that it was read at, if the scanner has asked for the column", text: "let r = f⟦\n→⟧         (a\n          b)\n", lang: "fsharp"},
+	{rule: "nor where a byte order mark comes to the start of the text", text: "⟦a = 1\n→⟧\ufeff; b = 2\n[*]\n", far: true, lang: "editorconfig"},
 	{rule: "no old node is taken whole while there are several versions", text: "b))))))b)))b⟦b→⟧))bb))))", lang: `
 		root: $ => $.n5,
 		n1: $ => seq(')', optional($.n4), repeat(')')),
@@ -264,6 +267,17 @@ var localRules = []struct {
 		n2: $ => seq(optional($._n3), 'a'),
 		_n3: $ => $._n4,
 		_n4: $ => choice('+', $.n2, 'ab', ','),`},
+	{rule: "but a list is balanced only if two of its parts are in one node, not if a part has two children", text: "(,a,a,a⟦→,a⟧,a,a)", lang: `
+		root: $ => repeat($.n1),
+		n1: $ => seq('(', repeat(seq(',', $.n2)), repeat(seq(',', $.n3)), ')'),
+		n2: $ => 'a',
+		n3: $ => 'a',`},
+	{rule: "an edit of text that the parser does not read moves no place", text: "⟦.→.⟧.b.,,⟪→.⟫,c%⟦→b⟧", end: 8, lang: `
+		root: $ => $.n2,
+		n1: $ => prec.left(2, seq($._n4, ',', $._n4)),
+		n2: $ => choice(seq('.', $.n1), seq($._n4, $.id)),
+		n3: $ => seq(repeat($._n4), ',', optional($._n4)),
+		_n4: $ => choice(seq('.', repeat(seq($._n4, '.')), $.n3), $.id),`},
 	{rule: "a keyword that begins an old node can be a word", text: ",a⟦→ a⟧,a b", lang: `
 		root: $ => repeat($.n1),
 		n1: $ => choice(seq(',', $.id), $._n2, 'b'),
@@ -287,8 +301,7 @@ func localSteps(marked string) (src string, steps [][]func(string) (string, gts.
 	if strings.Contains(marked, "⟪") {
 		steps = steps[:2]
 	}
-	// where the edits of the second reparse are depends on those of the first
-	shift := 0
+	var shift [2]int // where an edit is depends on the ones before it, of its step and of the first
 	for rest := marked; ; {
 		i := strings.IndexAny(rest, "⟦⟪")
 		if i < 0 {
@@ -301,12 +314,9 @@ func localSteps(marked string) (src string, steps [][]func(string) (string, gts.
 		}
 		edit, after, _ := strings.Cut(rest[i+len("⟦"):], end)
 		was, now, _ := strings.Cut(edit, "→")
-		at := len(src)
-		if step == 1 || len(steps) == 1 {
-			at += shift
-		}
-		if step == 0 {
-			shift += len(now) - len(was)
+		at := len(src) + shift[step]
+		for i := step; i < len(shift); i++ {
+			shift[i] += len(now) - len(was)
 		}
 		steps[step] = append(steps[step], func(text string) (string, gts.InputEdit) {
 			return localEdit(text, at, at+len(was), now)
@@ -334,6 +344,10 @@ func TestLocalReparseRules(t *testing.T) {
 			lt.lang, lt.parser = real.lang, real.parser
 		}
 		src, steps := localSteps(c.text)
+		if c.end != 0 {
+			lt.ranges = sameRanges
+			lt.parser.SetIncludedRanges([]gts.Range{{EndByte: uint32(c.end), EndPoint: pointIn(src, c.end)}})
+		}
 		tree, local := lt.parse(src), false
 		for _, edits := range steps {
 			next := src
@@ -342,15 +356,8 @@ func TestLocalReparseRules(t *testing.T) {
 				next, e = edit(next)
 				tree.Edit(e)
 			}
-			var got *gts.Tree
-			got, local = lt.reparse(next, tree)
-			fresh := lt.parse(next)
-			if g, w := lt.text(got), lt.text(fresh); g != w {
-				t.Errorf("%s: %q -> %q: the reparse (local: %v) gives\n%s\nwant\n%s", c.rule, src, next, local, g, w)
-			}
-			tree.Release()
-			fresh.Release()
-			tree, src = got, next
+			tree, local = lt.step(src, next, tree)
+			src = next
 		}
 		tree.Release()
 		if local == c.far {
@@ -417,6 +424,41 @@ func (g *randomGrammar) text() string {
 	var b strings.Builder
 	g.rules["root"].write(&b, 0)
 	return b.String()
+}
+
+// gaps puts other texts between the parts of a text, and returns the ranges without them. Some
+// ranges touch, and some are empty.
+func (g *randomGrammar) gaps(text string) (src string, ranges []gts.Range) {
+	for parts := 1 + g.Intn(3); text != ""; parts-- {
+		n := len(text)
+		if parts > 1 {
+			n = 1 + g.Intn(n)
+		}
+		if g.Intn(4) != 0 {
+			src += "%" + g.text()
+		}
+		start := len(src)
+		if g.Intn(4) == 0 {
+			ranges = append(ranges, gts.Range{StartByte: uint32(start), EndByte: uint32(start)})
+		}
+		src, text = src+text[:n], text[n:]
+		ranges = append(ranges, gts.Range{StartByte: uint32(start), EndByte: uint32(len(src))})
+	}
+	src += g.pick("", "%")
+	for i := range ranges {
+		r := &ranges[i]
+		r.StartPoint, r.EndPoint = ccorePoint([]byte(src), int(r.StartByte)), ccorePoint([]byte(src), int(r.EndByte))
+	}
+	return src, ranges
+}
+
+// fewer leaves out one of several ranges now and then.
+func (g *randomGrammar) fewer(ranges []gts.Range) []gts.Range {
+	if len(ranges) > 1 && g.Intn(8) == 0 {
+		i := g.Intn(len(ranges))
+		return slices.Delete(ranges, i, i+1)
+	}
+	return ranges
 }
 
 // blank writes what may stand between two tokens.
@@ -566,26 +608,35 @@ func (g *randomGrammar) body(i int) randomRule {
 	}}
 }
 
-// randomReparses edits texts of the random grammar that the seed makes, and takes an edit that
-// makes an error back again. It returns the number of local reparses.
-func randomReparses(t *testing.T, seed int64) (local int) {
+// randomReparses edits texts of the random grammar that the seed makes. After an edit that makes
+// an error it goes on for a while, and then back to the last text without one. It returns the
+// number of local reparses, how many of them started from a text with an error, and how many
+// reparses found an error that is none (localTester.step).
+func randomReparses(t *testing.T, seed int64) (local, repairs, missed int) {
 	g := newRandomGrammar(seed)
 	lang, err := localGrammar(g.js())
 	if err != nil {
 		if strings.Contains(err.Error(), "Unresolved conflict") {
-			return 0 // between two repeats, which a grammar cannot declare
+			return 0, 0, 0 // between two repeats, which a grammar cannot declare
 		}
 		t.Fatalf("seed %d: %v in\n%s", seed, err, g.js())
 	}
 	name := fmt.Sprintf("seed %d, with\n%s", seed, g.js())
-	lt := &localTester{t: t, name: name, lang: lang, parser: gts.NewParser(lang)}
+	lt := &localTester{t: t, name: name, lang: lang, parser: gts.NewParser(lang), random: true}
 	for texts := 3; texts > 0; texts-- {
 		src := g.text()
+		var ranges []gts.Range
+		if lt.ranges = nil; g.Intn(3) == 0 {
+			lt.ranges = g.fewer
+			src, ranges = g.gaps(src)
+		}
+		lt.parser.SetIncludedRanges(ranges)
 		tree := lt.parse(src)
 		if tree.RootNode().HasError() {
 			tree.Release()
 			continue
 		}
+		valid := src // the last text without an error
 		for step := 0; step < 16; step++ {
 			next := src
 			for edits := 1 + g.Intn(5)/4; edits > 0; edits-- {
@@ -604,37 +655,48 @@ func randomReparses(t *testing.T, seed int64) (local int) {
 				next, e = localEdit(next, start, end, b.String())
 				tree.Edit(e)
 			}
-			var quick bool
-			if tree, quick = lt.step(src, next, tree); quick {
-				local++
-			}
-			if broken := tree.RootNode().HasError(); broken || len(next) > 200 {
-				tree = lt.back(next, src, tree)
-				if broken { // the notes can lack a place where the error had been
-					tree.Release()
-					tree = lt.parse(src)
+			broken := tree.RootNode().HasError()
+			count := func(quick bool) {
+				if quick && broken {
+					repairs++
 				}
-				continue
+				if quick {
+					local++
+				}
+				broken = tree.RootNode().HasError()
 			}
-			src = next
+			var quick bool
+			tree, quick = lt.step(src, next, tree)
+			if count(quick); broken && g.Intn(2) == 0 || len(next) > 200 {
+				tree, quick = lt.back(next, valid, tree)
+				count(quick)
+				next = valid
+			}
+			if src = next; !broken {
+				valid = src
+			}
 		}
 		tree.Release()
 	}
-	return local
+	return local, repairs, lt.missed
 }
 
 // TestLocalReparseInRandomGrammars looks for a local reparse that goes wrong.
 func TestLocalReparseInRandomGrammars(t *testing.T) {
 	defer localCertify()()
-	grammars, local := 150, 0
+	grammars, local, repairs, missed := 150, 0, 0, 0
 	if raceEnabled {
 		grammars = 30
 	}
 	for seed := 0; seed < grammars; seed++ {
-		local += randomReparses(t, int64(seed))
+		n, r, m := randomReparses(t, int64(seed))
+		local, repairs, missed = local+n, repairs+r, missed+m
 	}
-	if t.Logf("%d grammars, %d local reparses", grammars, local); local < 10*grammars {
-		t.Errorf("%d local reparses in %d grammars: the test compares too little", local, grammars)
+	if missed > repairs/1000 {
+		t.Errorf("%d reparses found an error where a fresh parse finds none", missed)
+	}
+	if t.Logf("%d grammars, %d local reparses, %d after an error", grammars, local, repairs); local < 10*grammars || repairs < 5*grammars {
+		t.Errorf("%d local reparses in %d grammars, %d after an error: the test compares too little", local, grammars, repairs)
 	}
 }
 

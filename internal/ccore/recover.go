@@ -166,6 +166,9 @@ func (p *Parser) doAllPotentialReductions(starting int, lookaheadSym Symbol) boo
 
 // C/parser.c:1480 ts_parser__handle_error.
 func (p *Parser) handleError(version int, lookahead Handle) {
+	if p.notes.on && p.noWayOn(version) {
+		p.notes.on = false // a tree with an error has no notes (takeNotes), so stop taking them
+	}
 	previousCount := len(p.heads)
 	p.doAllPotentialReductions(version, 0)
 	versionCount := len(p.heads)

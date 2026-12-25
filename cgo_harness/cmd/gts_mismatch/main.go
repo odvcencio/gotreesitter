@@ -1161,7 +1161,6 @@ func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int
 				Step: step, EditClass: editClass, Site: site, Start: start, OldEnd: oldEnd,
 				Replacement: string(replacement), SourceSHA256: sha256Hex(next),
 			}
-			oldHasError := tree.RootNode().HasError()
 			tree.Edit(edit)
 			incTree, incErr := h.parseGo(parser, next, tree)
 			if incTree != tree {
@@ -1224,7 +1223,6 @@ func (h *harness) replaySession(seed []byte, route, dumpDir string, maxDumps int
 			goFreshDigestAvailable := freshDigest != "" && !strings.HasPrefix(freshDigest, "error:")
 			verdict := editsession.DecideD8(editsession.D8Input{
 				ErrReuse:               errReuse,
-				OldTreeHasError:        oldHasError,
 				GoIncrementalHasError:  report.GoIncHasError,
 				GoFreshHasError:        report.GoFreshHasError,
 				CIncrementalHasError:   report.CIncHasError,
@@ -1447,7 +1445,6 @@ func (h *harness) parseErrReuseD8Input(before, after []byte, route string) (edit
 		oldTree.Release()
 		return editsession.D8Input{}, false
 	}
-	oldHasError := oldTree.RootNode().HasError()
 	oldTree.Edit(gotreesitter.InputEdit{
 		StartByte: uint32(start), OldEndByte: uint32(oldEnd), NewEndByte: uint32(newEnd),
 		StartPoint: editsession.PointAt(before, start), OldEndPoint: editsession.PointAt(before, oldEnd),
@@ -1520,7 +1517,6 @@ func (h *harness) parseErrReuseD8Input(before, after []byte, route string) (edit
 	cFresh.tree.Close()
 	return editsession.D8Input{
 		ErrReuse:               h.errReuseCertified(),
-		OldTreeHasError:        oldHasError,
 		GoIncrementalHasError:  incHasError,
 		GoFreshHasError:        freshHasError,
 		CIncrementalHasError:   cIncHasError,
@@ -1588,13 +1584,12 @@ func (h *harness) cIncrementalDigest(before, after []byte) (digest string, hasEr
 }
 
 // goIncrementalFreshDigests carries the Go incremental and fresh digests
-// of after together with their error states and the old tree's.
+// of after together with their error states.
 type goIncrementalFreshDigests struct {
 	incDigest     string
 	freshDigest   string
 	incHasError   bool
 	freshHasError bool
-	oldHasError   bool
 }
 
 // incrementalDigests parses before fresh, applies the single edit that turns
@@ -1622,7 +1617,6 @@ func (h *harness) incrementalDigestsAndErrors(before, after []byte, route string
 		oldTree.Release()
 		return goIncrementalFreshDigests{}, false
 	}
-	oldHasError := oldTree.RootNode().HasError()
 	oldTree.Edit(gotreesitter.InputEdit{
 		StartByte: uint32(start), OldEndByte: uint32(oldEnd), NewEndByte: uint32(newEnd),
 		StartPoint: editsession.PointAt(before, start), OldEndPoint: editsession.PointAt(before, oldEnd),
@@ -1649,7 +1643,6 @@ func (h *harness) incrementalDigestsAndErrors(before, after []byte, route string
 		freshDigest:   goDigest(freshTree, h.lang),
 		incHasError:   incTree.RootNode().HasError(),
 		freshHasError: freshTree.RootNode().HasError(),
-		oldHasError:   oldHasError,
 	}, true
 }
 
@@ -2125,25 +2118,24 @@ type incMinFinalReport struct {
 }
 
 // incMinFinalReportFor applies DecideD8 to the four digests and error
-// flags of a minimized pair under the given comparison, with the real
-// old tree's error state: an err_reuse report for a pair whose old tree
-// is clean (and whose results are all clean) is decided under clean.
+// flags of a minimized pair under the given comparison: an err_reuse
+// report for a pair whose Go incremental tree has no error is decided
+// under clean.
 // An empty or "error:" digest counts as unavailable, matching replay,
 // which DecideD8 records in Missing for the required sides.
-func incMinFinalReportFor(comparison editsession.D8Comparison, oldHasError, digestsOK bool, goInc, goFresh, cInc, cFresh string, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError bool) incMinFinalReport {
+func incMinFinalReportFor(comparison editsession.D8Comparison, digestsOK bool, goInc, goFresh, cInc, cFresh string, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError bool) incMinFinalReport {
 	errReuse := comparison == editsession.D8ComparisonErrReuse
 	goIncAvailable := goInc != "" && !strings.HasPrefix(goInc, "error:")
 	goFreshAvailable := goFresh != "" && !strings.HasPrefix(goFresh, "error:")
 	// A failed final Go parse (!digestsOK) leaves the Go digests
-	// unavailable and oldHasError at its zero value; keep the err_reuse
+	// unavailable and goIncHasError at its zero value; keep the err_reuse
 	// comparison so Missing still names c_incremental_digest. With
-	// digestsOK=true an "error:" digest still has a known old-tree
-	// state, so a clean old tree stays on the clean comparison.
+	// digestsOK=true the error state is known, also for an "error:"
+	// digest, so a clean result stays on the clean comparison.
 	keepErrReuse := errReuse && !digestsOK && (!goIncAvailable || !goFreshAvailable)
 	verdict := editsession.DecideD8(editsession.D8Input{
 		ErrReuse:               errReuse,
-		OldTreeHasError:        oldHasError || keepErrReuse,
-		GoIncrementalHasError:  goIncHasError,
+		GoIncrementalHasError:  goIncHasError || keepErrReuse,
 		GoFreshHasError:        goFreshHasError,
 		CIncrementalHasError:   cIncHasError,
 		CFreshHasError:         cFreshHasError,
@@ -2254,7 +2246,7 @@ func (h *harness) minimizeIncrementalWith(before, after []byte, route string, ma
 			cIncDigest, cIncHasError = d, hasError
 		}
 	}
-	rep := incMinFinalReportFor(comparison, digests.oldHasError, digestsOK, goIncDigest, goFreshDigest, cIncDigest, cDigest, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError)
+	rep := incMinFinalReportFor(comparison, digestsOK, goIncDigest, goFreshDigest, cIncDigest, cDigest, goIncHasError, goFreshHasError, cIncHasError, cFreshHasError)
 	res.GoIncMatch = rep.GoIncMatch
 	res.GoFreshMatch = rep.GoFreshMatch
 	res.GoIncAfterMatchesCIncremental = rep.GoIncAfterMatchesCIncremental

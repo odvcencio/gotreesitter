@@ -65,6 +65,20 @@ func TestNotesHaveALimit(t *testing.T) {
 	}
 }
 
+// TestNotesWithoutExtras: inline Markdown has no extras, so the parser need not note where one
+// could change the order of its versions. Those notes took more than the parser may use for
+// all, in a text with a few links.
+func TestNotesWithoutExtras(t *testing.T) {
+	const lines = "The parser keeps a tree for each file, and `Tree.Edit` moves its nodes.\n" +
+		"Read the [guide](docs/guide.md) first, then the [notes](docs/notes.md \"Notes\").\n" +
+		"The page <https://example.com> has an &amp; entity and a \\* star in this line.\n"
+	p := newNotesParser(t, "markdown_inline")
+	p.parse("links", strings.Repeat(lines, 20), nil, true).Release()
+	if took, limit := ccore.NoteSteps(p.Parser, 20*len(lines)); took > limit/4 {
+		t.Errorf("the notes took %d steps of %d", took, limit)
+	}
+}
+
 // TestEditsWithoutNotes: no local reparse starts from a tree that has given up its notes, nor
 // from the trees after it.
 func TestEditsWithoutNotes(t *testing.T) {
@@ -77,7 +91,7 @@ func TestEditsWithoutNotes(t *testing.T) {
 		notes, local bool
 	}{
 		{"an edit", "y", true, true},
-		{"an edit that makes the text long", "x\n" + strings.Repeat(line, 1000) + "# note x", false, false},
+		{"an edit that makes the text long", "x\n" + strings.Repeat(line, 1000) + "# note x", false, true},
 		{"an edit after that", "z", false, false},
 		{"one more", "y", false, false},
 	} {

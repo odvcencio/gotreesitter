@@ -564,20 +564,19 @@ func listDepth(p *Parser, tree *Tree) (depth uint32) {
 	return depth
 }
 
-func TestEndSeveralClampsAtMaxSourceLength(t *testing.T) {
-	p := &Parser{}
-	p.notes = noteTaker{
-		on:      true,
-		several: true,
-		broken:  true,
-		since:   placeAt(1<<31 - 10),
+// TestNotesAtTheEndOfTheLongestText: the lexer looks one byte beyond the end of the text, and
+// that byte has no place.
+func TestNotesAtTheEndOfTheLongestText(t *testing.T) {
+	const size, last = 1<<31 - 1, 1<<31 - 10
+	p := nodeTestParser(t, make([]SymbolMeta, 16), nil)
+	p.notes = noteTaker{on: true, left: 100}
+	p.noteSeveral(last, p.newLeaf(1, Length{}, Length{bytes: size - last}, 1, 0, false, false, false))
+	if p.notes.reach != size {
+		t.Fatalf("the lexer has looked up to byte %d, want %d", p.notes.reach, size)
 	}
-	p.endSeveral(1<<31 - 1)
+	p.noteVersions()
 	spans := p.notes.now[unsurePlaces]
-	if len(spans) != 1 || spans[0].from != placeAt(1<<31-10) || spans[0].to != lastPlace {
-		t.Fatalf("endSeveral at max source length recorded %v, want [{%d %d}]", spans, placeAt(1<<31-10), lastPlace)
-	}
-	if p.notes.several || p.notes.broken {
-		t.Fatalf("endSeveral left several=%t broken=%t", p.notes.several, p.notes.broken)
+	if len(spans) != 1 || spans[0] != (placeSpan{placeAt(last) + 1, placeAt(size)}) || p.notes.several {
+		t.Fatalf("%v (several versions: %t), want [{%d %d}]", spans, p.notes.several, placeAt(last)+1, placeAt(size))
 	}
 }

@@ -56,10 +56,12 @@ func TestTrailingSpanRetiredDispatchArmRoutes(t *testing.T) {
 }
 
 type trailingSpanRetirementCase struct {
-	name                        string
-	source                      []byte
-	language                    *gotreesitter.Language
-	assert                      func(*testing.T, *gotreesitter.Node, *gotreesitter.Language, []byte)
+	name     string
+	source   []byte
+	language *gotreesitter.Language
+	assert   func(*testing.T, *gotreesitter.Node, *gotreesitter.Language, []byte)
+	// reuseUnsupportedReason is set for a source that is valid only with a line break at its
+	// end. There is no valid tree to start from, so the edit that adds it needs a fresh parse.
 	reuseUnsupportedReason      string
 	expectDirtyRootInvalidation bool
 }
@@ -99,6 +101,8 @@ func trailingSpanRetirementCases() []trailingSpanRetirementCase {
 			source:   []byte("http {\n  server {\n    listen 80;\n    server_name example.com;\n  }\n}"),
 			language: NginxLanguage(),
 			assert:   assertNginxAttributeLineBreaks,
+
+			reuseUnsupportedReason: "ccore_fresh",
 		},
 		{
 			name:     "nim_child_excludes_trailing_line_break",
@@ -117,6 +121,8 @@ func trailingSpanRetirementCases() []trailingSpanRetirementCase {
 			source:   []byte("p hello"),
 			language: PugLanguage(),
 			assert:   assertSoleChildOwnsTrailingLineBreak,
+
+			reuseUnsupportedReason: "ccore_fresh",
 		},
 		{
 			name:     "rst_section_excludes_trailing_line_break",

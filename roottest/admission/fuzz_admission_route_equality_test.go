@@ -624,10 +624,8 @@ type admissionEditedFacts struct {
 	incrCoversOrStopExplains      bool
 	freshCoversOrStopExplains     bool
 	incrHasError                  bool
-	freshHasError                 bool
 	divergence                    string
 	errReuse                      bool
-	incrHasErrorNode              bool
 	incrFullSpan                  bool
 	cSplitWitness                 bool
 }
@@ -640,8 +638,7 @@ type admissionEditedFacts struct {
 // pinned C's incremental and fresh results differ. A divergence is a
 // problem unless a replay proves the split (f.cSplitWitness) and
 // incrGateAllowD8ErrorSplit also allows it (ErrReuse
-// certified, an error in the old tree or either result, no hidden
-// incremental error node, full incremental span). An error in the
+// certified, an error in the incremental result, full incremental span). An error in the
 // incremental result alone never excuses a divergence without a witness. A
 // listed input that no longer diverges is a problem too: this lane and the
 // entry's replay then disagree, and the message says what to check before
@@ -651,7 +648,7 @@ type admissionEditedFacts struct {
 //
 // It returns invariantOnly=true only for an accepted witnessed split, and
 // problem="" exactly when the step is accepted.
-func admissionEditedTreeVerdict(oldErr bool, f admissionEditedFacts) (invariantOnly bool, problem string) {
+func admissionEditedTreeVerdict(f admissionEditedFacts) (invariantOnly bool, problem string) {
 	if f.incrNilRoot || f.freshNilRoot {
 		return false, fmt.Sprintf("nil edited root (incremental nil=%t fresh nil=%t)", f.incrNilRoot, f.freshNilRoot)
 	}
@@ -667,14 +664,14 @@ func admissionEditedTreeVerdict(oldErr bool, f admissionEditedFacts) (invariantO
 		}
 		return false, ""
 	}
-	if f.cSplitWitness && f.allowsErrorSplit(oldErr) {
+	if f.cSplitWitness && f.allowsErrorSplit() {
 		return true, ""
 	}
 	return false, f.divergence
 }
 
-func (f admissionEditedFacts) allowsErrorSplit(oldErr bool) bool {
-	return incrGateAllowD8ErrorSplit(f.errReuse, oldErr, f.freshHasError, f.incrHasErrorNode, f.incrHasError, f.incrFullSpan, f.incrErrorRootWithoutHasError)
+func (f admissionEditedFacts) allowsErrorSplit() bool {
+	return incrGateAllowD8ErrorSplit(f.errReuse, f.incrHasError, f.incrFullSpan)
 }
 
 // TestAdmissionEditedTreeVerdict pins the verdict for edited trees: a
@@ -693,7 +690,6 @@ func TestAdmissionEditedTreeVerdict(t *testing.T) {
 	mut := func(f func(*admissionEditedFacts)) admissionEditedFacts { c := valid; f(&c); return c }
 	cases := []struct {
 		name           string
-		oldErr         bool
 		facts          admissionEditedFacts
 		wantProblem    bool
 		wantInvariant  bool
@@ -712,47 +708,31 @@ func TestAdmissionEditedTreeVerdict(t *testing.T) {
 		{name: "clean structural difference", facts: mut(func(f *admissionEditedFacts) { f.divergence = "root type differs" }), wantProblem: true, wantProblemSub: "root type differs"},
 		{name: "incremental-only error without C witness is a problem", facts: mut(func(f *admissionEditedFacts) {
 			f.incrHasError = true
-			f.incrHasErrorNode = true
 			f.divergence = "root has_error left=true right=false"
 		}), wantProblem: true, wantProblemSub: "has_error"},
-		{name: "old error history difference without C witness is a problem", oldErr: true, facts: mut(func(f *admissionEditedFacts) { f.divergence = "root type differs" }), wantProblem: true, wantProblemSub: "root type differs"},
-		{name: "result error history difference without C witness is a problem", facts: mut(func(f *admissionEditedFacts) { f.freshHasError = true; f.divergence = "root type differs" }), wantProblem: true, wantProblemSub: "root type differs"},
-		{name: "old error history difference with C witness is invariant only", oldErr: true, facts: mut(func(f *admissionEditedFacts) { f.cSplitWitness = true; f.divergence = "root type differs" }), wantInvariant: true},
-		{name: "result error history difference with C witness is invariant only", facts: mut(func(f *admissionEditedFacts) {
-			f.cSplitWitness = true
-			f.freshHasError = true
-			f.divergence = "root type differs"
-		}), wantInvariant: true},
-		{name: "incremental-only error with C witness is invariant only", facts: mut(func(f *admissionEditedFacts) {
+		{name: "incremental error with C witness is invariant only", facts: mut(func(f *admissionEditedFacts) {
 			f.cSplitWitness = true
 			f.incrHasError = true
-			f.incrHasErrorNode = true
 			f.divergence = "root has_error left=true right=false"
 		}), wantInvariant: true},
-		{name: "clean structural difference with C witness is still a problem", facts: mut(func(f *admissionEditedFacts) { f.cSplitWitness = true; f.divergence = "root type differs" }), wantProblem: true, wantProblemSub: "root type differs"},
-		{name: "listed C witness that no longer diverges is a problem", oldErr: true, facts: mut(func(f *admissionEditedFacts) { f.cSplitWitness = true }), wantProblem: true, wantProblemSub: "stale"},
-		{name: "hidden incremental error node is a problem", facts: mut(func(f *admissionEditedFacts) {
+		{name: "clean structural difference with C witness is still a problem, also after a repair", facts: mut(func(f *admissionEditedFacts) { f.cSplitWitness = true; f.divergence = "root type differs" }), wantProblem: true, wantProblemSub: "root type differs"},
+		{name: "listed C witness that no longer diverges is a problem", facts: mut(func(f *admissionEditedFacts) { f.cSplitWitness = true }), wantProblem: true, wantProblemSub: "stale"},
+		{name: "incremental error without errreuse is a problem", facts: mut(func(f *admissionEditedFacts) {
 			f.cSplitWitness = true
-			f.freshHasError = true
-			f.incrHasErrorNode = true
-			f.incrHasError = false
-			f.divergence = "root type differs"
-		}), wantProblem: true},
-		{name: "errreuse off error history difference is a problem", oldErr: true, facts: mut(func(f *admissionEditedFacts) {
-			f.cSplitWitness = true
+			f.incrHasError = true
 			f.errReuse = false
 			f.divergence = "root type differs"
 		}), wantProblem: true},
-		{name: "error step without full incremental span is a problem", oldErr: true, facts: mut(func(f *admissionEditedFacts) {
+		{name: "incremental error without full span is a problem", facts: mut(func(f *admissionEditedFacts) {
 			f.cSplitWitness = true
+			f.incrHasError = true
 			f.incrFullSpan = false
 			f.divergence = "root type differs"
 		}), wantProblem: true},
-		{name: "paired nil roots on error history still invalid", oldErr: true, facts: mut(func(f *admissionEditedFacts) { f.incrNilRoot, f.freshNilRoot = true, true }), wantProblem: true, wantProblemSub: "nil"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			invariantOnly, problem := admissionEditedTreeVerdict(tc.oldErr, tc.facts)
+			invariantOnly, problem := admissionEditedTreeVerdict(tc.facts)
 			if tc.wantProblem {
 				if problem == "" {
 					t.Fatalf("verdict accepted, want problem (invariantOnly=%t)", invariantOnly)
@@ -954,15 +934,6 @@ func assertCoreServedInvariants(t *testing.T, lp admissionRouteEqualityLanguage,
 		return
 	}
 
-	// Snapshot the old error state before Edit mutates the old tree: it
-	// selects which half of D8 applies to this step.
-	oldRoot := tree.RootNode()
-	oldErr := false
-	if oldRoot != nil {
-		oe, om := incrGateTreeStats(oldRoot)
-		oldErr = oldRoot.HasError() || oe > 0 || om > 0
-	}
-
 	edited, edit := routeEqualityDeterministicEdit(src)
 	tree.Edit(edit)
 	incremental, err := lp.parser.ParseIncremental(edited, tree)
@@ -983,19 +954,16 @@ func assertCoreServedInvariants(t *testing.T, lp admissionRouteEqualityLanguage,
 
 	ir, fr := incremental.RootNode(), fresh.RootNode()
 	facts := admissionEditedFacts{
-		incrNilRoot:   ir == nil,
-		freshNilRoot:  fr == nil,
-		incrHasError:  ir != nil && ir.HasError(),
-		freshHasError: fr != nil && fr.HasError(),
-		divergence:    routeEqualityFirstDivergence(ir, fr, lp.lang, "root"),
+		incrNilRoot:  ir == nil,
+		freshNilRoot: fr == nil,
+		incrHasError: ir != nil && ir.HasError(),
+		divergence:   routeEqualityFirstDivergence(ir, fr, lp.lang, "root"),
 	}
 	facts.errReuse = incrGateErrReuseActive(lp.lang, incremental)
 	witness, listed := admissionCSplitWitnessFor(admissionCSplitWitnesses, lp.name, src)
 	facts.cSplitWitness = listed
 	if ir != nil {
 		facts.incrErrorRootWithoutHasError = ir.IsError() && !ir.HasError()
-		ie, im := incrGateTreeStats(ir)
-		facts.incrHasErrorNode = ie > 0 || im > 0
 		facts.incrCoversOrStopExplains = int(ir.EndByte()) == len(edited) || coreStopExplainsGap(incremental)
 		// Full span is judged against the edited length and the fresh
 		// root's start (its padding), never StartByte()==0: C's root
@@ -1010,7 +978,7 @@ func assertCoreServedInvariants(t *testing.T, lp admissionRouteEqualityLanguage,
 	}
 	// Check listed seeds too when the oracle is enabled. A failed live
 	// comparison must never fall back to an earlier fixture's verdict.
-	if bin := os.Getenv("GTS_ADMISSION_C_ORACLE"); bin != "" && facts.divergence != "" && facts.allowsErrorSplit(oldErr) {
+	if bin := os.Getenv("GTS_ADMISSION_C_ORACLE"); bin != "" && facts.divergence != "" && facts.allowsErrorSplit() {
 		if err := replayAdmissionWithC(bin, lp, src, edit, fresh, incremental); err != nil {
 			t.Fatalf("lang=%s edit %+v: %s (input=%s): %v", lp.name, edit, facts.divergence, previewRouteEqualityInput(src), err)
 		}
@@ -1020,7 +988,7 @@ func assertCoreServedInvariants(t *testing.T, lp admissionRouteEqualityLanguage,
 			t.Log("verified unlisted JavaScript seed against pinned C")
 		}
 	}
-	invariantOnly, problem := admissionEditedTreeVerdict(oldErr, facts)
+	invariantOnly, problem := admissionEditedTreeVerdict(facts)
 	if problem != "" {
 		t.Fatalf("lang=%s edited-tree verdict after edit %+v: %s (input=%s)", lp.name, edit, problem, previewRouteEqualityInput(src))
 	}

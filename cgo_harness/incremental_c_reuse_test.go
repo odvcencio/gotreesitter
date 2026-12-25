@@ -14,6 +14,7 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"github.com/odvcencio/gotreesitter/internal/benchfixtures"
+	"github.com/odvcencio/gotreesitter/internal/ccore/bind"
 	sitter "github.com/tree-sitter/go-tree-sitter"
 )
 
@@ -246,6 +247,9 @@ func TestIncrementalCReuseEOFInvalidatesDartLibrary(t *testing.T) {
 }
 
 func TestIncrementalCReuseEOFInvalidatesHTTPSections(t *testing.T) {
+	// The old text has an error and was never without one, so the parser as shipped parses the
+	// repaired text afresh. What C reuses shows on C's way.
+	defer bind.WholeText(bind.WholeText(true))
 	source := []byte("### a\n# c\nGET /\n### b")
 	edited := append(append([]byte(nil), source...), '\n')
 	lang := grammars.HttpLanguage()

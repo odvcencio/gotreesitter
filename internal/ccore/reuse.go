@@ -64,8 +64,6 @@ func (p *Parser) rnAdvanceAfterShift(version int, shifted Handle) {
 	if p.notes.was != nil && shifted != 0 {
 		if childCount > 0 {
 			p.keepNotes(last.byteOffset, byteOffset)
-		} else if !p.local.on && p.symbol(last.tree) == p.t.KeywordCapture && p.isKeyword(last.tree) {
-			p.noteWord(last.byteOffset) // it can have been a keyword
 		}
 	} else if p.local.on && !p.local.extras {
 		p.local.extras = p.hasExtra(last.tree) // it is no longer there, or no longer the same

@@ -1889,10 +1889,10 @@ func (p *Parser) ccoreRunWithStream(adm ccoreAdmission, source []byte, old *ccor
 		ccoreIncrFallback(ccoreIncrResultError)
 		return nil, false, ccoreCounts(new(ParseRuntime), cp), nil
 	}
-	if old != nil && ct.ScannerStateLost() && !ccoreHasError(ct) && !ccoreHasError(old) {
-		// Rule D8: without an error the result must be the tree of a fresh parse, and
-		// here reuse does not guarantee it. With an error it must be C's result, and is.
-		ccoreIncrFallback(ccoreIncrScannerState)
+	if !cp.Exact() && !ccoreHasError(ct) && !ccoreTestWholeText.Load() {
+		// Rule D8: without an error the result must be the tree of a fresh parse. With one it
+		// must be C's result, and is.
+		ccoreIncrFallback(ccoreIncrInexact)
 		return nil, false, ccoreCounts(new(ParseRuntime), cp), nil
 	}
 
@@ -2234,9 +2234,7 @@ func ccoreParseCore(cp *ccore.Parser, old *ccore.Tree, source []byte, scan ccore
 // the earlier ones left. The text is kept as a list of segments, each either a
 // stretch of the old text (with its offset there) or text an edit wrote; an edit
 // cuts the list at its two ends and puts one written segment in place of the
-// cut-out part. Edits that overlap (one reaches text that an earlier one wrote; an edit
-// that only touches it, ending where the other starts, does not) are not described. A
-// list longer than ccoreMaxDescribedEdits is not described.
+// cut-out part. A list longer than ccoreMaxDescribedEdits is not described.
 func ccoreEditsDescribe(oldSrc, newSrc []byte, edits []InputEdit) bool {
 	if len(edits) > ccoreMaxDescribedEdits {
 		return false
@@ -2283,9 +2281,6 @@ func ccoreEditsDescribe(oldSrc, newSrc []byte, edits []InputEdit) bool {
 				out = out[:len(out)+1]
 				out[len(out)-1] = g
 			default: // cut by the edit: keep what lies before s and after oe
-				if !g.old { // the edit reaches text that an earlier edit wrote: overlapping edits are not described
-					return false
-				}
 				if gs < s {
 					left := g
 					left.n = s - gs
@@ -2337,14 +2332,14 @@ const (
 	ccoreIncrOldHasError            // the core tree has an error (C's error cost above zero)
 	ccoreIncrResultError            // the incremental result has an error: a fresh parse decides
 	ccoreIncrWorkLimits             // explicit ParseWorkLimits require a fresh work schedule
-	ccoreIncrScannerState           // a scanner did not save all of its state (ccore.Tree.ScannerStateLost)
+	ccoreIncrInexact                // a fresh parse can give another tree (ccore.Parser.Exact)
 	ccoreIncrCount
 )
 
 var ccoreIncrFallbackNames = [ccoreIncrCount]string{
 	"incr_not_certified", "old_tree_foreign", "old_tree_released", "old_other_binding", "old_other_language",
 	"edits_not_carried", "edit_mismatch", "old_has_error", "result_has_error", "configured_work_limits",
-	"scanner_checkpoint_incomplete",
+	"result_inexact",
 }
 
 var (
@@ -2439,10 +2434,9 @@ func (o *treeOwner) edit(edit InputEdit) {
 			o.broken = true
 		}
 	}()
-	if ce := ccoreEditOf(edit); !o.ct.EditInPlace(ce) {
-		// The edit copies the path to the changed text, as in C without a limit. If the
+	if o.ct.Edit(ccoreEditOf(edit)); o.ct.LastEditRecords() != 0 {
+		// The edit has copied the path to the changed text, as in C without a limit. If the
 		// pages of the store are over the budget of a parse now, the next one starts a new store.
-		o.ct.Edit(ce)
 		o.broken = o.broken || o.budget > 0 && int64(o.ct.PageBytes()) >= o.budget
 	}
 	o.edits++

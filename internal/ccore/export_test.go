@@ -54,6 +54,16 @@ func FillRecordPage(t *Tree) {
 // EditByCopy is an edit that copies the path, also when no other tree shares it.
 func EditByCopy(t *Tree, e Edit) { t.editByCopy(e) }
 
+// roots returns the roots that the trees own: a tree with an error can hold a second tree.
+func roots(trees []*Tree) (roots []Handle) {
+	for _, t := range trees {
+		for ; t != nil; t = t.valid {
+			roots = append(roots, Handle(t.c.root.Load()))
+		}
+	}
+	return roots
+}
+
 // Leaked counts the record slots handed out that are neither on a free list nor
 // reachable from the roots of the given trees (all of one store).
 func Leaked(trees ...*Tree) int {
@@ -64,10 +74,7 @@ func Leaked(trees ...*Tree) int {
 	defer c.emu.Unlock()
 	v := c.view()
 	reach := map[uint32]bool{}
-	var stack []Handle
-	for _, t := range trees {
-		stack = append(stack, Handle(t.c.root.Load()))
-	}
+	stack := roots(trees)
 	for len(stack) > 0 {
 		h := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -236,8 +243,8 @@ func WrongOwners(trees ...*Tree) string {
 			stack = append(stack, h)
 		}
 	}
-	for _, t := range trees {
-		own(Handle(t.c.root.Load()))
+	for _, root := range roots(trees) {
+		own(root)
 	}
 	for len(stack) > 0 {
 		h := stack[len(stack)-1]
