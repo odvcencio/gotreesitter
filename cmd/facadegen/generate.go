@@ -1951,7 +1951,9 @@ import (
 
 func init() {
 	engine.RegisterMemoryEnvProviders(parseMemoryBudgetEnv, parseMemoryHardCeilingEnv)
-	engine.RegisterHighlightFragmentWrapper("go", "package main\nfunc __gts_markdown_fence__() {\n", "\n}\n")
+	engine.RegisterHighlightFragmentWrapper("go", "package main\nfunc __gts_markdown_fence__() {\n", "\n}\n", "")
+	// To the parser of PHP, a text without the open tag is HTML. If it begins with "<", it may be.
+	engine.RegisterHighlightFragmentWrapper("php", "<?php ", "", "<")
 }
 
 func parseMemoryBudgetEnv() (int, bool) {
