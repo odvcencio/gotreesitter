@@ -197,6 +197,28 @@ is an expression and also the keyword at its start. All nodes of such a type hav
 number. `SymbolForName` returns false for a name that no node can have. Several rules of a
 grammar can make nodes of one type; `node.GrammarSymbol()` is the number of the rule.
 
+### What can follow a token
+
+A `LookaheadIterator` lists the symbols that the parser can go on with in a state, for example to
+suggest the next word. `node.NextParseState()` is the state after a node, and
+`lang.NextState(state, symbol)` goes on from there with a symbol that is not in the text:
+
+```go
+open := tree.NodeAtByte(0) // the first bracket in the JSON text [1, 2]
+it, err := gotreesitter.NewLookaheadIterator(lang, open.NextParseState())
+// ...
+for it.Next() {
+    fmt.Println(it.CurrentSymbolName()) // number, true, [, ] and so on, but no comma
+}
+```
+
+These are the states of the parse tables, as in C. Where a rule ends they say less:
+
+- After the 1, the list is longer than what can follow, because one state stands for all places
+  where a number can end.
+- For the comma behind the 1, `NextParseState` is 0, and for that state the list holds every
+  symbol.
+
 ## Code-understanding helpers (moved to canopy)
 
 The compiled syntax-fact and code-understanding extractors (`FactProgram`,
@@ -280,6 +302,10 @@ A query means what it means in tree-sitter. Two rules are easy to miss:
 patterns that can never match, such as a node inside a parent that never has one.
 `NewQueryWithOptions` with `WithStrictPatternValidation()` reports those too, as
 tree-sitter does; the check takes up to 0.5 seconds for a bundled query.
+
+`CaptureQuantifierForID` says how many nodes a match of a pattern has for a capture: exactly
+one, one at most, at least one, any number or none. A program can then decide once between a
+value and a list.
 
 ### Search a part of a file
 

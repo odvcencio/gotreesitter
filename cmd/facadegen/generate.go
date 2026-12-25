@@ -220,6 +220,12 @@ var symbolFile = map[string]string{
 
 	// query.go
 	"Query":                       "query.go",
+	"CaptureQuantifier":           "query.go",
+	"CaptureQuantifierOne":        "query.go",
+	"CaptureQuantifierOneOrMore":  "query.go",
+	"CaptureQuantifierZero":       "query.go",
+	"CaptureQuantifierZeroOrMore": "query.go",
+	"CaptureQuantifierZeroOrOne":  "query.go",
 	"QueryCursor":                 "query.go",
 	"QueryMatch":                  "query.go",
 	"QueryCapture":                "query.go",
