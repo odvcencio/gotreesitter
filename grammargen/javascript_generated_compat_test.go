@@ -7,7 +7,7 @@ import (
 )
 
 func TestGeneratedJavaScriptOptionalChainMatchesCLeafShape(t *testing.T) {
-	lang, err := GenerateLanguage(JavascriptGrammar())
+	lang, err := GenerateLanguage(JavaScriptGrammar())
 	if err != nil {
 		t.Fatalf("GenerateLanguage(JavaScript): %v", err)
 	}

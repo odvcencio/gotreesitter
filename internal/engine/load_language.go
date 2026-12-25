@@ -41,7 +41,6 @@ func LoadLanguage(data []byte) (*Language, error) {
 	if err := validateDecodedLanguage(NewLanguage(f)); err != nil {
 		return nil, fmt.Errorf("decode language: %w", err)
 	}
-	InferGeneratedRepeatAuxMetadata(f)
 	markExtraEndStates(f)
 	lang := NewHostedLanguage(f)
 	lang.grammarBlobSHA256 = sha256.Sum256(data)

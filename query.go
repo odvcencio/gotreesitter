@@ -323,9 +323,11 @@ func (c *QueryCursor) NextMatch() (QueryMatch, bool) {
 }
 
 // SetByteRange restricts matches to nodes that intersect [startByte, endByte).
-// As in tree-sitter C, endByte == 0 is the unbounded-end sentinel.
-func (c *QueryCursor) SetByteRange(startByte uint32, endByte uint32) {
-	(*engine.QueryCursor)(unsafe.Pointer(c)).SetByteRange(startByte, endByte)
+// As in tree-sitter C, endByte == 0 is the unbounded-end sentinel. It returns
+// false, and leaves the cursor as it was, when endByte lies before startByte.
+func (c *QueryCursor) SetByteRange(startByte uint32, endByte uint32) bool {
+	r0 := (*engine.QueryCursor)(unsafe.Pointer(c)).SetByteRange(startByte, endByte)
+	return r0
 }
 
 // SetContainingByteRange restricts matches to those that lie in [startByte, endByte) with all
@@ -371,9 +373,12 @@ func (c *QueryCursor) SetMaxStartDepth(depth uint32) {
 }
 
 // SetPointRange restricts matches to nodes that intersect [startPoint, endPoint).
-// As in tree-sitter C, an all-zero end point is the unbounded-end sentinel.
-func (c *QueryCursor) SetPointRange(startPoint Point, endPoint Point) {
-	(*engine.QueryCursor)(unsafe.Pointer(c)).SetPointRange(valueCast[Point, engine.Point](startPoint), valueCast[Point, engine.Point](endPoint))
+// As in tree-sitter C, an all-zero end point is the unbounded-end sentinel. It
+// returns false, and leaves the cursor as it was, when endPoint lies before
+// startPoint.
+func (c *QueryCursor) SetPointRange(startPoint Point, endPoint Point) bool {
+	r0 := (*engine.QueryCursor)(unsafe.Pointer(c)).SetPointRange(valueCast[Point, engine.Point](startPoint), valueCast[Point, engine.Point](endPoint))
+	return r0
 }
 
 // SetUTF16Range restricts matches to nodes that intersect the given UTF-16

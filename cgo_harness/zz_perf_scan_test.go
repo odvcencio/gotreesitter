@@ -2190,8 +2190,7 @@ func perfScanGoParserStop(reason gotreesitter.ParseStopReason, budget time.Durat
 		class = perfScanStopParserTimeout
 	case gotreesitter.ParseStopMemoryBudget,
 		gotreesitter.ParseStopNodeLimit,
-		gotreesitter.ParseStopIterationLimit,
-		gotreesitter.ParseStopStackDepthLimit:
+		gotreesitter.ParseStopIterationLimit:
 		class = perfScanStopParserBudget
 	}
 	return &perfScanStop{

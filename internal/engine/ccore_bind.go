@@ -837,9 +837,9 @@ func ccoreConfigHashWithTables(l *Language, t *ccore.Tables) ([32]byte, error) {
 	}
 	w.s("metadata")
 	w.u(uint64(len(l.symbolMetadata())))
-	for _, m := range l.symbolMetadata() {
+	for i, m := range l.symbolMetadata() {
 		w.s(m.SymbolName)
-		w.u(bit(m.Visible, 0) | bit(m.Named, 1) | bit(m.Supertype, 2) | bit(m.GeneratedRepeatAux, 3))
+		w.u(bit(m.Visible, 0) | bit(m.Named, 1) | bit(m.Supertype, 2) | bit(isRepetitionSymbol(l.symbolMetadata(), l.symbolNames(), l.tokenCount(), i), 3))
 	}
 	w.s("dense")
 	w.u(uint64(len(l.parseTable())))

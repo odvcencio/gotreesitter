@@ -359,25 +359,20 @@ func nodeFieldIDAt(n *Node, i int) FieldID {
 type ParseStopReason string
 
 const (
-	ParseStopNone               ParseStopReason = "none"
-	ParseStopAccepted           ParseStopReason = "accepted"
-	ParseStopAcceptedPrefix     ParseStopReason = "accepted_prefix"
-	ParseStopNoStacksAlive      ParseStopReason = "no_stacks_alive"
-	ParseStopTokenSourceEOF     ParseStopReason = "token_source_eof"
-	ParseStopTimeout            ParseStopReason = "timeout"
-	ParseStopCancelled          ParseStopReason = "cancelled"
-	ParseStopIterationLimit     ParseStopReason = "iteration_limit"
-	ParseStopStackDepthLimit    ParseStopReason = "stack_depth_limit"
-	ParseStopNodeLimit          ParseStopReason = "node_limit"
-	ParseStopMemoryBudget       ParseStopReason = "memory_budget"
-	ParseStopReuseBudget        ParseStopReason = "reuse_budget"
-	ParseStopInvariantViolation ParseStopReason = "invariant_violation"
+	ParseStopNone           ParseStopReason = "none"
+	ParseStopAccepted       ParseStopReason = "accepted"
+	ParseStopAcceptedPrefix ParseStopReason = "accepted_prefix"
+	ParseStopTokenSourceEOF ParseStopReason = "token_source_eof"
+	ParseStopTimeout        ParseStopReason = "timeout"
+	ParseStopCancelled      ParseStopReason = "cancelled"
+	ParseStopIterationLimit ParseStopReason = "iteration_limit"
+	ParseStopNodeLimit      ParseStopReason = "node_limit"
+	ParseStopMemoryBudget   ParseStopReason = "memory_budget"
 )
 
 // ParseRuntime captures parser-loop diagnostics for a completed tree.
 type ParseRuntime struct {
 	StopReason                   ParseStopReason
-	RetryStopReason              ParseStopReason
 	IncrementalOldTreeReuseRoute bool
 	SourceLen                    uint32
 	ExpectedEOFByte              uint32
@@ -1914,14 +1909,6 @@ func (t *Tree) ParseStopReason() ParseStopReason {
 	return t.rawParseStopReason()
 }
 
-// RetryStopReason reports whether a timeout or cancellation cut retry work short.
-func (t *Tree) RetryStopReason() ParseStopReason {
-	if t == nil || t.parseRuntime == nil || t.parseRuntime.RetryStopReason == "" {
-		return ParseStopNone
-	}
-	return t.parseRuntime.RetryStopReason
-}
-
 // NodeAtByte returns the smallest root descendant that contains byteOffset.
 func (t *Tree) NodeAtByte(byteOffset uint32) *Node {
 	if t == nil {
@@ -1955,7 +1942,7 @@ func (t *Tree) rawParseStopReason() ParseStopReason {
 
 func (t *Tree) rawParseStoppedEarly() bool {
 	switch t.rawParseStopReason() {
-	case ParseStopAcceptedPrefix, ParseStopIterationLimit, ParseStopStackDepthLimit, ParseStopNodeLimit, ParseStopMemoryBudget, ParseStopReuseBudget, ParseStopTokenSourceEOF, ParseStopTimeout, ParseStopCancelled, ParseStopInvariantViolation:
+	case ParseStopAcceptedPrefix, ParseStopIterationLimit, ParseStopNodeLimit, ParseStopMemoryBudget, ParseStopTokenSourceEOF, ParseStopTimeout, ParseStopCancelled:
 		return true
 	default:
 		return false
@@ -1965,14 +1952,11 @@ func (t *Tree) rawParseStoppedEarly() bool {
 // ParseRuntime returns parser-loop diagnostics captured when this tree was built.
 func (t *Tree) ParseRuntime() ParseRuntime {
 	if t == nil {
-		return ParseRuntime{StopReason: ParseStopNone, RetryStopReason: ParseStopNone}
+		return ParseRuntime{StopReason: ParseStopNone}
 	}
 	out := *t.rawParseRuntime()
 	if out.StopReason == "" {
 		out.StopReason = ParseStopNone
-	}
-	if out.RetryStopReason == "" {
-		out.RetryStopReason = ParseStopNone
 	}
 	return out
 }

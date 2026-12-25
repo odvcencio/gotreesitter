@@ -31,7 +31,7 @@ func TestCppDefaultRouteParsesWholeInputLikeC(t *testing.T) {
 		if after <= before {
 			t.Errorf("%q: the core did not serve the default parse", src)
 		}
-		if got := tree.ParseStopReason(); got == gts.ParseStopNoStacksAlive {
+		if got := tree.ParseStopReason(); got != gts.ParseStopAccepted {
 			t.Errorf("%q: stop reason %s", src, got)
 		}
 		if end := tree.RootNode().EndByte(); int(end) != len(src) {
