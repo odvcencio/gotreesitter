@@ -35,6 +35,13 @@ func InjectionChildParserForTest(lang *Language) *Parser {
 	return ip.getParser("test", lang)
 }
 
+// CountInjectionParsesForTest counts the injected texts that an InjectionParser parses. A tree
+// that it keeps does not count.
+func CountInjectionParsesForTest(count *int) (restore func()) {
+	injectionParseRuntimeHook = func(*ParseRuntime) { *count++ }
+	return func() { injectionParseRuntimeHook = nil }
+}
+
 // ParserPoolCheckoutForTest checks a parser out of the pool (applying defaults).
 func ParserPoolCheckoutForTest(pp *ParserPool) *Parser { return pp.checkout() }
 

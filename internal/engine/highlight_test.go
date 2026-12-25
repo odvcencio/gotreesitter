@@ -987,7 +987,7 @@ func TestHighlighterCapturePolicyOverlay(t *testing.T) {
 		layer.add(105, HighlightRange{StartByte: 0, EndByte: 2, Capture: "raised", PatternIndex: 1})
 		layer.add(105, HighlightRange{StartByte: 8, EndByte: 9, Capture: "outside", PatternIndex: 1})
 		layer.clip(0, 5) // the wrapped-source path keeps what lies inside the fence
-		host.merge(&layer, 1, 10)
+		host.merge(&layer, wholeDocument, 1, 10)
 
 		// The layer's expr shares the host's span and has the later pattern, so it wins;
 		// raised has a higher priority and keeps the start of the span.
