@@ -55,10 +55,15 @@ const (
 // store for good (measured on the Python chain: 14 records a step, 3.6 times the
 // fresh store after 10,000 edits).
 const (
+	flagOwned uint32 = 1 << 30 // record owns a child list or external scanner state bytes
 	flagFree  uint32 = 1 << 29 // on a free list
 	flagEdit  uint32 = 1 << 28 // made by the edit allocator
 	countMask uint32 = flagEdit - 1
 )
+
+func (s *Store) markOwned(h Handle) {
+	s.refs[h>>(recShift+1)].refs[(h>>1)&recMask] |= flagOwned
+}
 
 // recSidePage holds the parallel reference-count word and 6-byte cold metadata
 // for one record page, and the marks of a running incremental parse. Keeping them
@@ -644,7 +649,12 @@ func (s *Store) popEditFree() (uint32, bool) {
 }
 
 // fillEdit sets the record that claimEdit gave out.
-func (s *Store) fillEdit(h Handle, r rec) { *s.recAt(uint32(h >> 1)) = r }
+func (s *Store) fillEdit(h Handle, r rec) {
+	*s.recAt(uint32(h >> 1)) = r
+	if r.childCount > 0 || (r.flags&heapHasExternalTokens != 0 && r.namedChildCount > 0) {
+		s.markOwned(h)
+	}
+}
 
 // addEdit is claimEdit and fillEdit for a record that owns no storage.
 func (s *Store) addEdit(r rec) Handle {
@@ -777,7 +787,25 @@ func (s *Store) sweep(all bool) {
 				(*hk)("sweep-record")
 			}
 			idx := group<<6 | bit
-			s.freeRecord(idx, s.recAt(idx), &s.refs[idx>>recShift].refs[idx&recMask])
+			w := &s.refs[idx>>recShift].refs[idx&recMask]
+			v := *w
+			if v&flagOwned == 0 {
+				if v&flagEdit != 0 {
+					*w = flagFree | flagEdit
+					if len(c.freedEditRecs) == cap(c.freedEditRecs) {
+						c.freedEditRecs = fgrow(s.led, c.freedEditRecs, 1)
+					}
+					c.freedEditRecs = append(c.freedEditRecs, idx)
+				} else {
+					*w = flagFree
+					if len(c.freeRec) == cap(c.freeRec) {
+						c.freeRec = fgrow(s.led, c.freeRec, 1)
+					}
+					c.freeRec = append(c.freeRec, idx)
+				}
+				continue
+			}
+			s.freeRecord(idx, s.recAt(idx), w)
 		}
 	}
 	c.touched = c.touched[:0]

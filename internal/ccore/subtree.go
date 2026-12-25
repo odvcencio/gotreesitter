@@ -101,9 +101,14 @@ func (s *Store) claim() Handle {
 // fill sets the record that claim gave out.
 func (s *Store) fill(h Handle, r rec) {
 	*s.recAt(uint32(h >> 1)) = r
-	if s.logging && r.childCount > 0 {
-		m, bit := s.marksOf(h)
-		m.hasKids |= bit
+	if r.childCount > 0 {
+		s.markOwned(h)
+		if s.logging {
+			m, bit := s.marksOf(h)
+			m.hasKids |= bit
+		}
+	} else if r.flags&heapHasExternalTokens != 0 && r.namedChildCount > 0 {
+		s.markOwned(h)
 	}
 }
 
@@ -733,9 +738,12 @@ func (p *Parser) newNodeRec(sym Symbol, children []Handle, productionID uint16) 
 	self := p.rec(h)
 	self.symbol = sym
 	self.childCount = uint32(len(children))
-	if p.logging && len(children) > 0 {
-		m, bit := p.marksOf(h)
-		m.hasKids |= bit
+	if len(children) > 0 {
+		p.markOwned(h)
+		if p.logging {
+			m, bit := p.marksOf(h)
+			m.hasKids |= bit
+		}
 	}
 	self.childrenStart = start
 	self.flags = fl
