@@ -1,8 +1,12 @@
 package query
 
 import (
+	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -29,17 +33,81 @@ const (
 type CompileError struct {
 	Kind   ErrorKind
 	Offset uint32
+	// Message says what is wrong if C does not report the error: C hangs, stops on an
+	// assertion, or accepts a query that does not do what it says.
+	Message string
 }
 
 // Error formats the error as "query compile error (<kind>) at byte <offset>".
 // The offset is a byte offset into the query source.
 func (e *CompileError) Error() string {
-	return fmt.Sprintf("query compile error (%s) at byte %d", e.Kind, e.Offset)
+	text := fmt.Sprintf("query compile error (%s) at byte %d", e.Kind, e.Offset)
+	if e.Message != "" {
+		text += ": " + e.Message
+	}
+	return text
 }
 
 // Verdict returns the L2 verdict record for this compile error.
 func (e *CompileError) Verdict() Verdict {
 	return Verdict{Accepted: false, ErrorKind: string(e.Kind), ErrorOffset: e.Offset}
+}
+
+// Describe words the error for the author of source. The two errors for unknown names say only
+// the name, because programs look for it there.
+func (e *CompileError) Describe(source string) error {
+	at := min(int(e.Offset), len(source))
+	text := e.Message
+	switch {
+	case e.Kind == ErrorNodeType:
+		return fmt.Errorf(`query: unknown node type "%s"`, nameAt(source, at))
+	case e.Kind == ErrorField:
+		return fmt.Errorf(`query: unknown field name "%s"`, nameAt(source, at))
+	case e.Kind == ErrorLanguage:
+		return errors.New("query: the ABI version of the language is not supported")
+	case text != "":
+	case e.Kind == ErrorCapture:
+		text = "predicate references undefined capture @" + nameAt(source, at)
+	case e.Kind == ErrorStructure:
+		text = "impossible pattern"
+	case at == len(source):
+		text = "unexpected end"
+	default:
+		text = "syntax error"
+	}
+	line, column := Position(source, at)
+	if rest, _, _ := strings.Cut(source[at:], "\n"); rest != "" {
+		return fmt.Errorf("query: %s at line %d, column %d: %.40s", text, line, column, rest)
+	}
+	return fmt.Errorf("query: %s at line %d, column %d", text, line, column)
+}
+
+// Position returns the line and the column of a byte of source, counted from 1.
+func Position(source string, at int) (line, column int) {
+	before := source[:at]
+	return strings.Count(before, "\n") + 1, at - strings.LastIndexByte(before, '\n')
+}
+
+// nameAt returns the name that starts at a byte of source, or the text of the string that does.
+func nameAt(source string, at int) string {
+	rest := source[at:]
+	if at == 0 || source[at-1] != '"' {
+		end := strings.IndexFunc(rest, func(r rune) bool {
+			return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("_-.", r)
+		})
+		if end < 0 {
+			end = len(rest)
+		}
+		return rest[:end]
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == '\\' {
+			i++
+		} else if rest[i] == '"' {
+			return rest[:i]
+		}
+	}
+	return rest
 }
 
 // CompileOptions configures CompileWithOptions.
@@ -49,6 +117,15 @@ type CompileOptions struct {
 	// C's analysis aborts (C/query.c:1965-1979). The default (false) matches
 	// pinned C's ts_query_new exactly.
 	AllowImpossiblePatterns bool
+	// AllowUnknownNames accepts node types and fields that the language does not have. No
+	// node matches a step that asks for one. C reports an error.
+	AllowUnknownNames bool
+	// RefuseMisplacedPredicates reports a predicate that C accepts but that does not do what
+	// its place says; see misplacedPredicate.
+	RefuseMisplacedPredicates bool
+	// KeepNestedBranches lets every branch match in an alternation that starts a branch of
+	// another one, such as (b) in [[(a) (b)] (c)]. C forgets all but the first.
+	KeepNestedBranches bool
 }
 
 // PredicateStepType is C TSQueryPredicateStepType.
@@ -103,7 +180,6 @@ type queryStep struct {
 	depth                   uint16
 	alternativeIndex        uint16
 	negatedFieldListID      uint16
-	armPredID               uint16 // 1-based branch-predicate check ID for lowered alternations; 0 otherwise
 	isNamed                 bool
 	isImmediate             bool
 	isLastChild             bool
@@ -207,36 +283,39 @@ type Query struct {
 	analysis                          *queryAnalysisState // nil if the analysis is complete
 	language                          *Language
 	wildcardRootPatternCount          uint16
-	hasSkippedWildcardRoot            bool
+	hasSkippedWildcardRoot            bool        // a pattern starts at the children of its wildcard root
 	hasSupertypeStep                  bool        // a step asks for a supertype
 	twins                             [][]twin    // [pattern] -> the later patterns that can share its states; nil if none can
 	patternRanges                     [][2]uint32 // [symbol] -> where its entries in patternMap start and end; see indexPatterns
 	// Compile-time scratch, cleared when compilation ends; none of it is
-	// part of the compiled plan, and queryStep keeps C's 32-byte width.
+	// part of the compiled plan.
 	// repeatSteps lists the repeat pass-through steps of the pattern being
 	// built, in creation order: ascending step index, which is the source
 	// order of their '+' and '*'.
 	repeatSteps []repeatStepInfo
 	cycleColor  []uint8
 	cycleStack  []cycleFrame
-	// repeatLoop is set when a construction walk met a repeat step's own
-	// loop-back, on which pinned C does not return.
-	repeatLoop bool
-	overflow   bool // a count exceeded uint16 storage; compileSource reports it
+	overflow    bool // a count exceeded uint16 storage; CompileWithOptions reports it
+	// problem is the Message of the error that parsePattern returns.
+	problem string
+	// branches lists the branches of alternations in the pattern being built that hold a
+	// predicate.
+	branches []branchPredicates
 	// zeroStepEndOffset/zeroStepEndSet record the start of the most
 	// recent parsePattern invocation that emitted no step and reached
 	// the suffix check; compile-time scratch for error offsets.
 	zeroStepEndOffset uint32
 	zeroStepEndSet    bool
-	// structureOnly and isSupertypeName serve FindSourceRepeatLoop.
-	structureOnly   bool
-	isSupertypeName func(name string) bool
+	unknownNames      bool // CompileOptions.AllowUnknownNames
+	keepNested        bool // CompileOptions.KeepNestedBranches
 	// cycleCheckWork counts the steps findEpsilonCycle has examined. It is
 	// kept after compilation so tests can prove the check is linear.
 	cycleCheckWork uint64
 
-	// Compiled standard text predicates per pattern (built eagerly in compileSource, not lazily).
-	textPredicates [][]textPredicate
+	// textPredicates holds the standard text predicates of each pattern, once
+	// SatisfiesTextPredicates has asked for them.
+	textPredicatesOnce sync.Once
+	textPredicates     [][]textPredicate
 }
 
 /**********
@@ -657,17 +736,17 @@ func (q *Query) setStartKinds() {
 // has matched.
 func (q *Query) endsAfter(index int) bool {
 	step := &q.steps[index]
-	if step.depth != 0 || step.armPredID != 0 || step.isPassThrough || step.isDeadEnd || index+1 >= len(q.steps) {
+	if step.depth != 0 || step.isPassThrough || step.isDeadEnd || index+1 >= len(q.steps) {
 		return false
 	}
 	next := &q.steps[index+1]
-	for hops := 0; next.isDeadEnd && next.armPredID == 0 && next.alternativeIndex != NoStep; hops++ {
+	for hops := 0; next.isDeadEnd && next.alternativeIndex != NoStep; hops++ {
 		if hops == len(q.steps) {
 			return false // a cycle
 		}
 		next = &q.steps[next.alternativeIndex]
 	}
-	return next.depth == DoneDepth && next.armPredID == 0 && next.alternativeIndex == NoStep && !next.isPassThrough
+	return next.depth == DoneDepth && next.alternativeIndex == NoStep && !next.isPassThrough
 }
 
 // patternMapInsert is C ts_query__pattern_map_insert (C/query.c:1281-1306).
@@ -689,6 +768,12 @@ func (q *Query) patternMapInsert(symbol uint16, newEntry patternEntry) {
 /*******************
  * Pattern Compiler (C/query.c:2180-3211)
  *******************/
+
+// Messages of errors that C does not report.
+const (
+	repeatsNothing = "repetition of a pattern that can match nothing"
+	tooLarge       = "the query has too many different names"
+)
 
 type parseErr int
 
@@ -850,16 +935,8 @@ func (q *Query) parsePredicate(st *stream, strBuf *[]byte) parseErr {
 			capName := st.source[capStart:st.pos]
 			capID := q.captures.idForName(capName)
 			if capID == -1 {
-				if !q.structureOnly {
-					st.reset(capStart)
-					return parseErrCapture
-				}
-				// The source holds one pattern. C interns capture names in
-				// query order, so an earlier pattern may bind this name.
-				capID = int(q.captures.insertName(capName))
-				if q.captures.overflow {
-					return parseErrSyntax
-				}
+				st.reset(capStart)
+				return parseErrCapture
 			}
 			q.predicateSteps = append(q.predicateSteps, PredicateStep{
 				Type:    PredicateStepCapture,
@@ -900,7 +977,7 @@ func (q *Query) parsePredicate(st *stream, strBuf *[]byte) parseErr {
 type repeatStepInfo struct {
 	stepIndex  int    // index of the repeat step, not truncated to uint16
 	startIndex int    // index its loop-back targets, not truncated
-	byteOffset uint32 // source offset of its '+' or '*'; 0 when lowering an AST
+	byteOffset uint32 // source offset of its '+' or '*'
 }
 
 // cycleFrame is one frame of findEpsilonCycle's depth-first search.
@@ -909,37 +986,14 @@ type cycleFrame struct {
 	edge uint8
 }
 
-// Symbols that names resolve to in structure-only mode.
-const (
-	structureOnlySymbol    uint16 = 1
-	structureOnlySupertype uint16 = 2
-)
-
-// lookupSymbol is Language.symbolForName. In structure-only mode
-// (FindSourceRepeatLoop) every name resolves: the step graph depends on a
-// name only through whether it is a supertype.
+// lookupSymbol is Language.symbolForName. If the language does not have the name and may
+// lack names, it returns SymNeverMatch.
 func (q *Query) lookupSymbol(name string, named bool) uint16 {
-	if q.structureOnly {
-		if named && q.isSupertypeName != nil && q.isSupertypeName(name) {
-			return structureOnlySupertype
-		}
-		return structureOnlySymbol
+	symbol := q.language.symbolForName(name, named)
+	if symbol == 0 && q.unknownNames {
+		return SymNeverMatch
 	}
-	return q.language.symbolForName(name, named)
-}
-
-func (q *Query) symbolIsSupertype(symbol uint16) bool {
-	if q.structureOnly {
-		return symbol == structureOnlySupertype
-	}
-	return q.language.symbolMetadata(symbol).Supertype
-}
-
-func (q *Query) lookupField(name string) uint16 {
-	if q.structureOnly {
-		return 1
-	}
-	return q.language.fieldIDForName(name)
+	return symbol
 }
 
 // repeatOrdinal returns the position in q.repeatSteps of the repeat step
@@ -979,17 +1033,12 @@ func (q *Query) loopBackRepeat(stepIndex int, target uint16) int {
 
 // epsilonSuccessors returns the steps that a cursor state at step cur
 // moves or forks to without consuming a node, or -1 for none. It mirrors
-// the cursor (cursor.go, "Expand alternatives, dead ends, arm-predicate
-// checks, and pass-throughs"; C/query.c:4436-4478): an arm-predicate step
-// advances to cur+1; a dead-end step jumps to its alternative; a
-// pass-through step forks to its alternative and advances to cur+1; any
-// other step that has an alternative forks to it. alternativeIsSkip adds
-// no edge: the cursor uses it only for anchors.
+// the cursor (expandAlternatives; C/query.c:4436-4478): a dead-end step
+// jumps to its alternative; a pass-through step forks to its alternative
+// and advances to cur+1; any other step that has an alternative forks to
+// it. alternativeIsSkip adds no edge: the cursor uses it only for anchors.
 func (q *Query) epsilonSuccessors(cur int) (int, int) {
 	step := &q.steps[cur]
-	if step.armPredID != 0 {
-		return cur + 1, -1
-	}
 	if step.alternativeIndex == NoStep {
 		return -1, -1
 	}
@@ -1129,7 +1178,7 @@ func (q *Query) parsePattern(
 		var branchStepIndices []int
 		var branchCQ captureQuantifiers
 		for {
-			startIndex := len(q.steps)
+			startIndex, startPredicate := len(q.steps), len(q.predicateSteps)
 			armStartOffset := st.offset()
 			e := q.parsePattern(st, depth, isImmediate, true, &branchCQ, strBuf)
 			if e == parseErrParentDone {
@@ -1143,10 +1192,17 @@ func (q *Query) parsePattern(
 				return e
 			}
 			if len(q.steps) == startIndex {
-				// An alternation arm that emitted no matching step (for
-				// example a predicate-only arm) has no step to link below.
+				// An arm without a node, a predicate, has no step to link below.
+				q.problem = "a predicate cannot be a branch of an alternation"
 				st.reset(int(armStartOffset))
 				return parseErrSyntax
+			}
+			if len(q.predicateSteps) > startPredicate {
+				q.branches = append(q.branches, branchPredicates{
+					offset:     armStartOffset,
+					steps:      [2]int{startIndex, len(q.steps)},
+					predicates: [2]int{startPredicate, len(q.predicateSteps)},
+				})
 			}
 			if startIndex == startingStepIndex {
 				cq.replace(branchCQ)
@@ -1160,8 +1216,8 @@ func (q *Query) parsePattern(
 		q.steps = q.steps[:len(q.steps)-1]
 
 		for i := 0; i < len(branchStepIndices)-1; i++ {
-			stepIdx := branchStepIndices[i]
 			nextStepIdx := branchStepIndices[i+1]
+			stepIdx := q.lastNestedBranch(branchStepIndices[i], nextStepIdx-1)
 			q.steps[stepIdx].alternativeIndex = uint16(nextStepIdx)
 			endStep := &q.steps[nextStepIdx-1]
 			endStep.alternativeIndex = uint16(len(q.steps))
@@ -1260,7 +1316,7 @@ func (q *Query) parsePattern(
 
 			q.steps = append(q.steps, newQueryStep(symbol, depth, isImmediate))
 			step := &q.steps[len(q.steps)-1]
-			if q.symbolIsSupertype(symbol) {
+			if q.language.symbolMetadata(symbol).Supertype {
 				step.supertypeSymbol = step.symbol
 				step.symbol = wildcardSymbol
 			}
@@ -1273,7 +1329,7 @@ func (q *Query) parsePattern(
 
 			// Supertype/subtype syntax (C/query.c:2635-2696)
 			if st.next == '/' {
-				if step.supertypeSymbol == 0 {
+				if step.supertypeSymbol == 0 && !q.unknownNames {
 					st.reset(nodeNameStart - 1)
 					return parseErrStructure
 				}
@@ -1294,19 +1350,13 @@ func (q *Query) parsePattern(
 					st.reset(subtypeStart)
 					return parseErrNodeType
 				}
-				if !q.structureOnly && q.language.hasSupertypeMap() {
-					subtypes := q.language.subtypes(step.supertypeSymbol)
-					valid := false
-					for _, sub := range subtypes {
-						if sub == step.symbol {
-							valid = true
-							break
-						}
-					}
-					if !valid {
+				if step.supertypeSymbol == 0 || q.language.hasSupertypeMap() &&
+					!slices.Contains(q.language.subtypes(step.supertypeSymbol), step.symbol) {
+					if !q.unknownNames {
 						st.reset(nodeNameStart - 1)
 						return parseErrStructure
 					}
+					step.symbol = SymNeverMatch
 				}
 			}
 
@@ -1331,8 +1381,11 @@ func (q *Query) parsePattern(
 					fieldName := st.source[fieldStart:st.pos]
 					st.skipWhitespace()
 
-					fieldID := q.lookupField(fieldName)
+					fieldID := q.language.fieldIDForName(fieldName)
 					if fieldID == 0 {
+						if q.unknownNames {
+							continue // no node has the field
+						}
 						st.pos = fieldStart
 						return parseErrField
 					}
@@ -1374,7 +1427,7 @@ func (q *Query) parsePattern(
 								if int(nextAlt) <= anchorIdx {
 									if ord := q.loopBackRepeat(anchorIdx, nextAlt); ord >= 0 {
 										// C/query.c:2775-2781 follows this loop-back forever.
-										q.repeatLoop = true
+										q.problem = repeatsNothing
 										st.reset(int(q.repeatSteps[ord].byteOffset))
 										return parseErrStructure
 									}
@@ -1445,10 +1498,13 @@ func (q *Query) parsePattern(
 			return e
 		}
 
-		fieldID := q.lookupField(fieldName)
+		fieldID := q.language.fieldIDForName(fieldName)
 		if fieldID == 0 {
-			st.pos = fieldStart
-			return parseErrField
+			if !q.unknownNames {
+				st.pos = fieldStart
+				return parseErrField
+			}
+			fieldID = SymNeverMatch // no node has the field
 		}
 		if len(q.steps) == startingStepIndex {
 			// C/query.c:2888-2900 indexes steps[startingStepIndex]
@@ -1494,6 +1550,7 @@ func (q *Query) parsePattern(
 		// would index the missing step, so reject it there.
 		switch st.next {
 		case '+', '*', '?', '@':
+			q.problem = "a predicate cannot be captured or repeated"
 			st.reset(int(patternStartOffset))
 			return parseErrSyntax
 		}
@@ -1585,7 +1642,7 @@ doneSuffixes:
 				if ord := q.loopBackRepeat(tailIdx, nextAlt); ord >= 0 {
 					// C/query.c:3000-3002 follows this repeat step's
 					// loop-back forever. Go guard: reject at its quantifier.
-					q.repeatLoop = true
+					q.problem = repeatsNothing
 					st.reset(int(q.repeatSteps[ord].byteOffset))
 					return parseErrStructure
 				}
@@ -1606,7 +1663,7 @@ doneSuffixes:
 				if ord := q.loopBackRepeat(tailIdx, nextAlt); ord >= 0 {
 					// C/query.c:3008-3010 follows this repeat step's
 					// loop-back forever. Go guard: reject at its quantifier.
-					q.repeatLoop = true
+					q.problem = repeatsNothing
 					st.reset(int(q.repeatSteps[ord].byteOffset))
 					return parseErrStructure
 				}
@@ -1631,42 +1688,18 @@ func Compile(lang *Language, source string) (*Query, *CompileError) {
 // CompileWithOptions compiles source against lang with optional behavior flags
 // (C ts_query_new, C/query.c:3023-3211).
 func CompileWithOptions(lang *Language, source string, opts CompileOptions) (*Query, *CompileError) {
-	q, cerr, _ := compileSource(lang, source, opts, false, nil)
-	return q, cerr
-}
-
-// FindSourceRepeatLoop reports whether a '+' or '*' in source makes pinned
-// C's ts_query_new not return (C/query.c:2775-2781, 3000-3002, 3008-3010,
-// 3136-3141) or build a step graph on which its cursor loops
-// (C/query.c:4436-4478), and the byte offset of that quantifier. It runs
-// this package's port of ts_query_new in structure-only mode: names resolve
-// without a language, isSupertype says which node names are supertypes
-// (nil: none), and the parse-table analysis is skipped. Any other compile
-// error, for example syntax that C rejects, returns false. Go guard; pinned
-// C has no such check.
-func FindSourceRepeatLoop(source string, isSupertype func(name string) bool) (uint32, bool) {
-	_, cerr, loop := compileSource(nil, source, CompileOptions{}, true, isSupertype)
-	if cerr == nil || !loop {
-		return 0, false
+	if !lang.compatibleVersion() {
+		return nil, &CompileError{Kind: ErrorLanguage}
 	}
-	return cerr.Offset, true
-}
-
-func compileSource(lang *Language, source string, opts CompileOptions, structureOnly bool, isSupertype func(string) bool) (*Query, *CompileError, bool) {
-	if !structureOnly {
-		if !lang.compatibleVersion() {
-			return nil, &CompileError{Kind: ErrorLanguage}, false
-		}
-		lang.ensureInit()
-	}
+	lang.ensureInit()
 
 	q := &Query{
 		captures:        newSymbolTable(),
 		predicateValues: newSymbolTable(),
 		negatedFields:   []uint16{0},
 		language:        lang,
-		structureOnly:   structureOnly,
-		isSupertypeName: isSupertype,
+		unknownNames:    opts.AllowUnknownNames,
+		keepNested:      opts.KeepNestedBranches,
 	}
 
 	var strBuf []byte
@@ -1682,7 +1715,7 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 			startByte:            st.offset(),
 		})
 		var cq captureQuantifiers
-		q.repeatSteps = q.repeatSteps[:0]
+		q.repeatSteps, q.branches = q.repeatSteps[:0], q.branches[:0]
 		e := q.parsePattern(&st, 0, false, false, &cq, &strBuf)
 		q.steps = append(q.steps, newQueryStep(0, DoneDepth, false))
 
@@ -1692,10 +1725,15 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 		pat.endByte = st.offset()
 
 		if e != parseErrNone {
-			return nil, &CompileError{Kind: e.errorKind(), Offset: st.offset()}, q.repeatLoop
+			return nil, &CompileError{Kind: e.errorKind(), Offset: st.offset(), Message: q.problem}
 		}
 		if q.hasOverflow() {
-			return nil, &CompileError{Kind: ErrorSyntax, Offset: st.offset()}, q.repeatLoop
+			return nil, &CompileError{Kind: ErrorSyntax, Offset: st.offset(), Message: tooLarge}
+		}
+		if opts.RefuseMisplacedPredicates {
+			if err := q.misplacedPredicate(); err != nil {
+				return nil, err
+			}
 		}
 
 		q.captureQuantifiers = append(q.captureQuantifiers, cq)
@@ -1718,7 +1756,7 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 		lastWildcardJump := int64(-1)
 		for {
 			if int(curStart) >= len(q.steps) {
-				return nil, &CompileError{Kind: ErrorStructure, Offset: pat.startByte}, false
+				return nil, &CompileError{Kind: ErrorStructure, Offset: pat.startByte}
 			}
 			step := &q.steps[curStart]
 			if step.symbol == wildcardSymbol && step.depth == 0 && step.field == 0 && int(curStart+1) < len(q.steps) {
@@ -1727,6 +1765,7 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 					wildcardRootAlt = step.alternativeIndex
 					curStart++
 					step = secondStep
+					q.hasSkippedWildcardRoot = true
 				}
 			}
 
@@ -1744,7 +1783,7 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 			}
 
 			if q.hasOverflow() {
-				return nil, &CompileError{Kind: ErrorSyntax, Offset: pat.startByte}, false
+				return nil, &CompileError{Kind: ErrorSyntax, Offset: pat.startByte, Message: tooLarge}
 			}
 			q.patternMapInsert(step.symbol, patternEntry{
 				stepIndex:    uint16(curStart),
@@ -1760,7 +1799,7 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 				if nextStart <= curStart {
 					if ord := q.loopBackRepeat(int(curStart), step.alternativeIndex); ord >= 0 {
 						// C/query.c:3137-3138 follows this loop-back forever.
-						return nil, &CompileError{Kind: ErrorStructure, Offset: q.repeatSteps[ord].byteOffset}, true
+						return nil, &CompileError{Kind: ErrorStructure, Offset: q.repeatSteps[ord].byteOffset, Message: repeatsNothing}
 					}
 					break
 				}
@@ -1787,23 +1826,27 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 				continue
 			}
 			targetIdx := uint32(s.alternativeIndex)
-			target := q.steps[targetIdx]
-			targetAlt := target.alternativeIndex
-			if targetAlt == NoStep || uint32(targetAlt) <= targetIdx || uint32(targetAlt) >= patEnd {
+			lastIdx := uint32(q.lastNestedBranch(int(targetIdx), int(i)))
+			lastAlt := q.steps[lastIdx].alternativeIndex
+			if lastAlt == NoStep || uint32(lastAlt) <= lastIdx || uint32(lastAlt) >= patEnd {
 				continue
 			}
 
-			copyIdx := uint32(len(q.steps))
-			copied := target
-			copied.alternativeIndex = NoStep
-			q.steps = append(q.steps, copied)
+			s.alternativeIndex = uint16(len(q.steps))
+			for more := true; more; {
+				copied := q.steps[targetIdx]
+				redirect := newQueryStep(0, copied.depth, false)
+				redirect.isDeadEnd = true
+				redirect.alternativeIndex = uint16(targetIdx + 1)
 
-			redirect := newQueryStep(0, target.depth, false)
-			redirect.isDeadEnd = true
-			redirect.alternativeIndex = uint16(targetIdx + 1)
-			q.steps = append(q.steps, redirect)
-
-			q.steps[i].alternativeIndex = uint16(copyIdx)
+				more = targetIdx != lastIdx
+				targetIdx = uint32(copied.alternativeIndex)
+				copied.alternativeIndex = NoStep
+				if more {
+					copied.alternativeIndex = uint16(len(q.steps) + 2)
+				}
+				q.steps = append(q.steps, copied, redirect)
+			}
 		}
 		// Reject a pattern whose final step graph lets a cursor state loop
 		// without consuming a node. This runs after alternation linking,
@@ -1814,29 +1857,94 @@ func compileSource(lang *Language, source string, opts CompileOptions, structure
 			if ord := q.repeatOrdinal(closing); ord >= 0 {
 				offset = q.repeatSteps[ord].byteOffset
 			}
-			return nil, &CompileError{Kind: ErrorStructure, Offset: offset}, true
+			return nil, &CompileError{Kind: ErrorStructure, Offset: offset, Message: repeatsNothing}
 		}
 	}
 
 	if q.hasOverflow() {
-		return nil, &CompileError{Kind: ErrorSyntax, Offset: uint32(len(source))}, false
+		return nil, &CompileError{Kind: ErrorSyntax, Offset: uint32(len(source)), Message: tooLarge}
 	}
 	q.repeatSteps = nil
+	q.branches = nil
 	q.zeroStepEndSet = false
 	q.cycleColor = nil
 	q.cycleStack = nil
-	q.isSupertypeName = nil
-	if structureOnly {
-		return q, nil, false
-	}
 	if opts.AllowImpossiblePatterns {
 		q.analyzeLater()
 	} else if errOffset, ok := q.analyzePatterns(); !ok {
-		return nil, &CompileError{Kind: ErrorStructure, Offset: errOffset}, false
+		return nil, &CompileError{Kind: ErrorStructure, Offset: errOffset}
 	}
-	q.compileTextPredicates()
 	q.indexPatterns()
-	return q, nil, false
+	return q, nil
+}
+
+// lastNestedBranch returns the first step of the last branch if an alternation starts at step
+// start and ends before step end, with CompileOptions.KeepNestedBranches. Otherwise it returns
+// start: C links the next branch of the outer alternation there and so replaces the link to
+// the second inner branch.
+func (q *Query) lastNestedBranch(start, end int) int {
+	for q.keepNested {
+		next := int(q.steps[start].alternativeIndex)
+		if next <= start || next >= end || !q.steps[next-1].isDeadEnd {
+			break
+		}
+		start = next
+	}
+	return start
+}
+
+// branchPredicates is a branch of an alternation that holds predicates.
+type branchPredicates struct {
+	offset     uint32 // of the branch in the source
+	steps      [2]int // where its steps start and end
+	predicates [2]int // where its predicate steps start and end
+}
+
+// misplacedPredicate returns an error if the last pattern has a predicate that does not do
+// what its place says:
+//
+//   - One that follows a pattern, outside its parentheses. C makes it a pattern of its own,
+//     which matches every node, and does not filter the pattern before it.
+//   - One in a branch of an alternation, for a capture that the pattern has outside that
+//     branch too. C applies every predicate to the whole match, so this one also filters what
+//     the other branches match.
+func (q *Query) misplacedPredicate() *CompileError {
+	last := len(q.patterns) - 1
+	pattern := &q.patterns[last]
+	if pattern.stepsLength == 1 && last > 0 && q.patterns[last-1].stepsLength > 1 {
+		name := q.StringValueForID(q.predicateSteps[pattern.predicateStepsOffset].ValueID)
+		return &CompileError{Kind: ErrorPredicate, Offset: pattern.startByte, Message: fmt.Sprintf(
+			"#%s must be inside the parentheses of its pattern: ((pattern) (#%s ...))", name, name)}
+	}
+	for _, branch := range q.branches {
+		name := ""
+		for i := branch.predicates[0]; i < branch.predicates[1]; i++ {
+			value := q.predicateSteps[i]
+			if name == "" {
+				name = q.StringValueForID(value.ValueID)
+			}
+			switch {
+			case value.Type == PredicateStepDone:
+				name = ""
+			case value.Type == PredicateStepCapture &&
+				(hasCapture(q.steps[pattern.stepsOffset:branch.steps[0]], uint16(value.ValueID)) ||
+					hasCapture(q.steps[branch.steps[1]:], uint16(value.ValueID))):
+				return &CompileError{Kind: ErrorPredicate, Offset: branch.offset, Message: fmt.Sprintf(
+					"#%s in this branch would also apply to the @%s outside it; write one pattern for each branch, or use another capture name",
+					name, q.CaptureNameForID(value.ValueID))}
+			}
+		}
+	}
+	return nil
+}
+
+func hasCapture(steps []queryStep, id uint16) bool {
+	for i := range steps {
+		if slices.Contains(steps[i].captureIDs[:], id) {
+			return true
+		}
+	}
+	return false
 }
 
 /*******************

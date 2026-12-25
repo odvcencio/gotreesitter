@@ -13,8 +13,8 @@ import (
 // above 65535 steps. Locals that C declares uint32_t (pattern_index,
 // start_step_index, copy_idx in the loop-back fixup) stay 32-bit.
 func TestQueryStructWidthsMatchC(t *testing.T) {
-	if got := unsafe.Sizeof(queryStep{}); got != 32 {
-		t.Fatalf("sizeof(queryStep) = %d, want 32 (C QueryStep)", got)
+	if got := unsafe.Sizeof(queryStep{}); got != 30 {
+		t.Fatalf("sizeof(queryStep) = %d, want 30", got)
 	}
 	if got := unsafe.Sizeof(patternEntry{}); got != 6 {
 		t.Fatalf("sizeof(patternEntry) = %d, want 6 (C PatternEntry)", got)
@@ -28,7 +28,7 @@ func TestQueryStructWidthsMatchC(t *testing.T) {
 // 65535 (33000 two-step patterns = 66000 steps). Like C, the stored
 // step indexes wrap modulo 65536: a late PatternEntry.step_index points
 // at an early step. The steps themselves are not truncated, and capture
-// attachment during lowering/compile still addresses the true step
+// attachment still addresses the true step
 // (C's capture loop uses a uint32_t step_index), so every root step
 // carries exactly its own one capture.
 func TestStepLimitBeyondUint16(t *testing.T) {
@@ -37,18 +37,9 @@ func TestStepLimitBeyondUint16(t *testing.T) {
 	lastPattern := patterns - 1
 	lastStepIndex := uint16(2 * lastPattern) // wraps modulo 65536, as C's uint16_t does
 
-	lowerPats := make([]LowerPattern, patterns)
-	for i := range lowerPats {
-		lowerPats[i] = LowerPattern{Steps: []LowerStep{{
-			Symbol:     1,
-			IsNamed:    true,
-			Depth:      0,
-			CaptureIDs: []uint16{0},
-		}}}
-	}
-	q := BuildFromAST(lang, []string{"a"}, lowerPats)
+	q := mustCompile(t, lang, strings.Repeat("(number) @a\n", patterns))
 	if len(q.steps) != 2*patterns {
-		t.Fatalf("lowered steps = %d, want %d", len(q.steps), 2*patterns)
+		t.Fatalf("steps = %d, want %d", len(q.steps), 2*patterns)
 	}
 	for i := 0; i < patterns; i++ {
 		step := &q.steps[2*i]
@@ -101,29 +92,7 @@ func TestStepLimitBeyondUint16(t *testing.T) {
 	if _, ok := cur.NextMatch(); ok {
 		t.Fatalf("extra match beyond %d patterns", patterns)
 	}
-	cq, cerr := Compile(lang, strings.Repeat("(number) @a\n", patterns))
-	if cerr != nil {
-		t.Fatalf("Compile: %v", cerr)
-	}
-	if len(cq.steps) != 2*patterns {
-		t.Fatalf("compiled steps = %d, want %d", len(cq.steps), 2*patterns)
-	}
-	cByPattern := make(map[uint16]patternEntry, len(cq.patternMap))
-	for _, e := range cq.patternMap {
-		cByPattern[e.patternIndex] = e
-	}
-	if e, ok := cByPattern[patterns-1]; !ok || e.stepIndex != lastStepIndex {
-		t.Fatalf("compiled last patternMap entry = %+v ok=%v, want stepIndex %d (uint16 wrap)", e, ok, lastStepIndex)
-	}
-	if got := cq.stepOffsets[len(cq.stepOffsets)-1].stepIndex; got != lastStepIndex {
-		t.Fatalf("compiled last stepOffset stepIndex = %d, want %d (uint16 wrap)", got, lastStepIndex)
-	}
-	// Compiled capture attachment also addresses the true step: every
-	// root step has exactly capture 0, with no early-step duplicates.
-	for i := 0; i < patterns; i++ {
-		step := &cq.steps[2*i]
-		if step.captureIDs[0] != 0 || step.captureIDs[1] != NoStep || step.captureIDs[2] != NoStep {
-			t.Fatalf("compiled pattern %d root step captures = %v, want exactly one capture 0", i, step.captureIDs)
-		}
+	if got := q.stepOffsets[len(q.stepOffsets)-1].stepIndex; got != lastStepIndex {
+		t.Fatalf("last stepOffset stepIndex = %d, want %d (uint16 wrap)", got, lastStepIndex)
 	}
 }

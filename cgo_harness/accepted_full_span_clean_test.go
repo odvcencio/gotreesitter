@@ -21,15 +21,6 @@ func TestIsAcceptedFullSpanCleanGoTreeRejectsIncompleteAndErrorRoots(t *testing.
 		t.Fatalf("expected accepted full-span clean tree")
 	}
 
-	// Prefix start: root starts at byte 1 instead of 0.
-	objChild := cleanTree.RootNode().Child(0)
-	pairChild := objChild.NamedChild(0)
-	prefixTree := gotreesitter.NewTree(pairChild, cleanSrc, lang)
-	defer prefixTree.Release()
-	if IsAcceptedFullSpanCleanGoTree(prefixTree, cleanSrc) {
-		t.Fatalf("expected prefix-start tree to be rejected")
-	}
-
 	// Truncated end: source longer than root's EndByte.
 	if IsAcceptedFullSpanCleanGoTree(cleanTree, append(append([]byte(nil), cleanSrc...), ' ', ' ')) {
 		t.Fatalf("expected truncated-end tree to be rejected")

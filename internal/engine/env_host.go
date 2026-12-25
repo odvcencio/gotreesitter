@@ -239,7 +239,7 @@ func BoundTreeInner(bt *BoundTree) *Tree {
 }
 
 // HasCoreTreeDirectCheck reports whether t has a live core tree eligible for
-// direct NodeReader walks (non-overlay, non-offset, non-synthetic).
+// direct NodeReader walks (not made by hand, not released).
 func HasCoreTreeDirectCheck(t *Tree) bool {
 	if t == nil {
 		return false

@@ -493,10 +493,13 @@ func (p *Parser) accept(version int, lookahead Handle) {
 		}
 		p.accepts++
 		if p.finished != 0 {
-			finBytes, rootBytes := p.totalSize(p.finished).bytes, p.totalSize(root).bytes
-			if rootBytes > finBytes {
+			longer := 0
+			if p.acceptedNonEOF { // tables of grammargen's older builder: the tree of more text wins
+				longer = int(p.totalSize(root).bytes) - int(p.totalSize(p.finished).bytes)
+			}
+			if longer > 0 {
 				p.finished = root
-			} else if rootBytes == finBytes {
+			} else if longer == 0 {
 				if p.errorCost(p.finished) == 0 || p.errorCost(root) == 0 {
 					p.noteChoice(p.children(p.finished), p.children(root), 0)
 				}

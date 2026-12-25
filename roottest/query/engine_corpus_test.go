@@ -744,10 +744,10 @@ func internalFn() {}
 		// #offset! + #count? + #not-has-parent?
 		q2, err := gotreesitter.NewQuery(`
 (source_file (comment)+ @c
-  (#count? @c == 2))
-(identifier) @ident
+  (#count? @c "==" 2))
+((identifier) @ident
   (#not-has-parent? @ident function_declaration)
-  (#offset! @ident 0 1 0 0)
+  (#offset! @ident 0 1 0 0))
 `, goLang)
 		if err != nil {
 			t.Fatal(err)
@@ -783,9 +783,9 @@ func internalFn() {}
 			t.Fatal(err)
 		}
 
-		// SetMatchLimit caps returned matches and sets DidExceedMatchLimit.
+		// SetMaxMatches caps returned matches and sets DidExceedMatchLimit.
 		cur := q.Exec(jsonTree.RootNode(), jsonLang, jsonSrc)
-		cur.SetMatchLimit(3)
+		cur.SetMaxMatches(3)
 		got := 0
 		for {
 			if _, ok := cur.NextMatch(); !ok {
@@ -794,7 +794,7 @@ func internalFn() {}
 			got++
 		}
 		if got != 3 || !cur.DidExceedMatchLimit() {
-			t.Fatalf("SetMatchLimit(3): got=%d exceeded=%v, want 3 and true", got, cur.DidExceedMatchLimit())
+			t.Fatalf("SetMaxMatches(3): got=%d exceeded=%v, want 3 and true", got, cur.DidExceedMatchLimit())
 		}
 
 		// SetMatchWorkBudget halts cleanly and sets DidExceedMatchLimit.

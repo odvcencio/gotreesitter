@@ -94,7 +94,7 @@ func JqGrammar() *Grammar {
 		))
 
 	g.Define("function_definition",
-		PrecRight(2,
+		PrecRightNamed("funcdef",
 			Seq(
 				Str("def"),
 				Field("name",
@@ -213,7 +213,7 @@ func JqGrammar() *Grammar {
 		))
 
 	g.Define("pipeline",
-		PrecRight(3,
+		PrecRightNamed("pipeline",
 			Seq(
 				Sym("expression"),
 				Str("|"),
@@ -229,7 +229,7 @@ func JqGrammar() *Grammar {
 		))
 
 	g.Define("optional_expression",
-		Prec(13,
+		PrecNamed("optional",
 			Seq(
 				Sym("expression"),
 				Str("?"),
@@ -237,7 +237,7 @@ func JqGrammar() *Grammar {
 		))
 
 	g.Define("call_expression",
-		Prec(12,
+		PrecNamed("call",
 			Seq(
 				Field("function",
 					Sym("_ident"),
@@ -338,7 +338,7 @@ func JqGrammar() *Grammar {
 		))
 
 	g.Define("try_expression",
-		PrecRight(14,
+		PrecRightNamed("try",
 			Seq(
 				Str("try"),
 				Field("body",
@@ -354,7 +354,7 @@ func JqGrammar() *Grammar {
 		))
 
 	g.Define("_catch_expression",
-		Prec(15,
+		PrecNamed("catch",
 			Seq(
 				Str("catch"),
 				Sym("expression"),
@@ -400,7 +400,7 @@ func JqGrammar() *Grammar {
 		))
 
 	g.Define("unary_expression",
-		PrecLeft(10,
+		PrecLeftNamed("unary",
 			Seq(
 				Field("operator",
 					Choice(
@@ -416,7 +416,7 @@ func JqGrammar() *Grammar {
 
 	g.Define("binary_expression",
 		Choice(
-			PrecLeft(6,
+			PrecLeftNamed("binary_and",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -429,7 +429,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(5,
+			PrecLeftNamed("binary_or",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -442,7 +442,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(7,
+			PrecLeftNamed("binary_compare",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -455,7 +455,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(7,
+			PrecLeftNamed("binary_compare",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -468,7 +468,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(7,
+			PrecLeftNamed("binary_compare",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -481,7 +481,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(7,
+			PrecLeftNamed("binary_compare",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -494,7 +494,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(7,
+			PrecLeftNamed("binary_compare",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -507,7 +507,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(7,
+			PrecLeftNamed("binary_compare",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -520,7 +520,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(8,
+			PrecLeftNamed("binary_plus",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -533,7 +533,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(8,
+			PrecLeftNamed("binary_plus",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -546,7 +546,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(9,
+			PrecLeftNamed("binary_times",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -559,7 +559,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(9,
+			PrecLeftNamed("binary_times",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -572,7 +572,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(9,
+			PrecLeftNamed("binary_times",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -585,7 +585,7 @@ func JqGrammar() *Grammar {
 					),
 				),
 			),
-			PrecRight(4,
+			PrecRightNamed("alternative",
 				Seq(
 					Field("left",
 						Sym("expression"),
@@ -684,7 +684,7 @@ func JqGrammar() *Grammar {
 			Str("{"),
 			Choice(
 				Seq(
-					PrecLeft(16,
+					PrecLeftNamed("member",
 						Choice(
 							Sym("variable"),
 							Sym("pair_pattern"),
@@ -693,7 +693,7 @@ func JqGrammar() *Grammar {
 					Repeat(
 						Seq(
 							Str(","),
-							PrecLeft(16,
+							PrecLeftNamed("member",
 								Choice(
 									Sym("variable"),
 									Sym("pair_pattern"),
@@ -723,7 +723,7 @@ func JqGrammar() *Grammar {
 			Str("{"),
 			Choice(
 				Seq(
-					PrecLeft(16,
+					PrecLeftNamed("member",
 						Choice(
 							Alias(
 								Sym("identifier"),
@@ -737,7 +737,7 @@ func JqGrammar() *Grammar {
 					Repeat(
 						Seq(
 							Str(","),
-							PrecLeft(16,
+							PrecLeftNamed("member",
 								Choice(
 									Alias(
 										Sym("identifier"),
@@ -761,13 +761,13 @@ func JqGrammar() *Grammar {
 			Str("["),
 			Choice(
 				Seq(
-					PrecLeft(16,
+					PrecLeftNamed("member",
 						Sym("_pattern"),
 					),
 					Repeat(
 						Seq(
 							Str(","),
-							PrecLeft(16,
+							PrecLeftNamed("member",
 								Sym("_pattern"),
 							),
 						),
@@ -783,13 +783,13 @@ func JqGrammar() *Grammar {
 			Str("["),
 			Choice(
 				Seq(
-					PrecLeft(16,
+					PrecLeftNamed("member",
 						Sym("_expression"),
 					),
 					Repeat(
 						Seq(
 							Str(","),
-							PrecLeft(16,
+							PrecLeftNamed("member",
 								Sym("_expression"),
 							),
 						),
@@ -832,7 +832,7 @@ func JqGrammar() *Grammar {
 		Str("."))
 
 	g.Define("subscript_expression",
-		PrecRight(16,
+		PrecRightNamed("member",
 			Seq(
 				Field("object",
 					Sym("primary_expression"),
@@ -852,7 +852,7 @@ func JqGrammar() *Grammar {
 		))
 
 	g.Define("field_expression",
-		Prec(16,
+		PrecNamed("member",
 			Seq(
 				Field("object",
 					Sym("primary_expression"),
@@ -875,7 +875,7 @@ func JqGrammar() *Grammar {
 		))
 
 	g.Define("field",
-		Prec(16,
+		PrecNamed("member",
 			Seq(
 				Sym("dot"),
 				Field("name",

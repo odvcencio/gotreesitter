@@ -35,14 +35,13 @@ import (
 // comparison, the same digest stream the cgo oracle uses) and that the other
 // two single-byte edit classes at the same site keep genuine old-tree reuse
 // (this fix is scoped narrower than c_sharp/php's blanket reuse decline).
-// Both the legacy budget route and certified recovery are covered. Certified
-// recovery keeps the suffix and completes its long EOF list reduction; both
-// routes must accept and match the complete fresh digest.
+// The core keeps the suffix and completes its long EOF list reduction. It must
+// accept and match the complete fresh digest.
 func TestIssue454CIncrementalDeleteMatchesFresh(t *testing.T) {
 	runIssue454CRecoveryRoutes(t, testIssue454CIncrementalDeleteMatchesFresh)
 }
 
-func testIssue454CIncrementalDeleteMatchesFresh(t *testing.T, lang *gotreesitter.Language, physicalRecoveryOrder bool) {
+func testIssue454CIncrementalDeleteMatchesFresh(t *testing.T, lang *gotreesitter.Language) {
 	source := benchfixtures.Issue454CSource()
 	if got := len(source); got != benchfixtures.Issue454CFixtureBytes {
 		t.Fatalf("fixture bytes = %d, want %d", got, benchfixtures.Issue454CFixtureBytes)
@@ -71,10 +70,6 @@ func testIssue454CIncrementalDeleteMatchesFresh(t *testing.T, lang *gotreesitter
 		newEnd  int
 		oldCols uint32
 		newCols uint32
-		// wantFallbackReason is non-empty only for the edit class expected to
-		// trip a fail-closed plain full retry (the reuse budget, or the memory
-		// budget behind it).
-		wantFallbackReason string
 	}{
 		{
 			name:    "replace",
@@ -99,12 +94,7 @@ func testIssue454CIncrementalDeleteMatchesFresh(t *testing.T, lang *gotreesitter
 			newEnd:  site,
 			oldCols: 1,
 			newCols: 0,
-			// The legacy route must retain its fail-closed full retry.
-			wantFallbackReason: "incremental_parse_reuse_budget_full_retry",
 		},
-	}
-	if physicalRecoveryOrder {
-		tests[2].wantFallbackReason = ""
 	}
 	tests[0].edited[site] = 'y'
 
@@ -114,9 +104,6 @@ func testIssue454CIncrementalDeleteMatchesFresh(t *testing.T, lang *gotreesitter
 			oldTree, err := newIssue454CRecoveryParser(lang).Parse(source)
 			if err != nil {
 				t.Fatalf("old Parse: %v", err)
-			}
-			if !physicalRecoveryOrder {
-				oldTree = issue454CLegacyOldTree(t, oldTree, source, lang)
 			}
 			defer oldTree.Release()
 			point := pointAtByte(source, site)
@@ -138,11 +125,7 @@ func testIssue454CIncrementalDeleteMatchesFresh(t *testing.T, lang *gotreesitter
 				t.Fatalf("incremental parse stopped early: %s", incremental.ParseRuntime().Summary())
 			}
 
-			if test.wantFallbackReason != "" {
-				if !profile.ReuseUnsupported || profile.ReuseUnsupportedReason != test.wantFallbackReason {
-					t.Fatalf("%s: expected the fail-closed plain full retry %q, profile = %+v", test.name, test.wantFallbackReason, profile)
-				}
-			} else if profile.ReusedSubtrees == 0 {
+			if profile.ReusedSubtrees == 0 {
 				t.Fatalf("%s: expected genuine old-tree reuse, got none: profile = %+v", test.name, profile)
 			}
 
@@ -183,13 +166,12 @@ func testIssue454CIncrementalDeleteMatchesFresh(t *testing.T, lang *gotreesitter
 // entry points populate unconditionally, so the same budget stop -- and the
 // same cheap fallback -- fires regardless of whether the caller wants
 // profiling output.
-// The legacy route still requires the budget fallback; certified recovery
-// must instead keep positive reuse without changing the profiling decision.
+// The core must keep positive reuse without changing the profiling decision.
 func TestIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry(t *testing.T) {
 	runIssue454CRecoveryRoutes(t, testIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry)
 }
 
-func testIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry(t *testing.T, lang *gotreesitter.Language, physicalRecoveryOrder bool) {
+func testIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry(t *testing.T, lang *gotreesitter.Language) {
 	source := benchfixtures.Issue454CSource()
 	site := bytes.Index(source, []byte("x0"))
 	if site < 0 {
@@ -211,9 +193,6 @@ func testIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry(t *testing.T,
 		old, err := newIssue454CRecoveryParser(lang).Parse(source)
 		if err != nil {
 			t.Fatalf("old Parse: %v", err)
-		}
-		if !physicalRecoveryOrder {
-			old = issue454CLegacyOldTree(t, old, source, lang)
 		}
 		old.Edit(edit)
 		return old
@@ -271,15 +250,8 @@ func testIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry(t *testing.T,
 			if d := time.Since(start); i == 0 || d < profiledBest {
 				profiledBest = d
 			}
-			wantRetry := "incremental_parse_reuse_budget_full_retry"
-			if physicalRecoveryOrder {
-				wantRetry = ""
-				if lastProfile.ReusedSubtrees == 0 {
-					t.Fatalf("run %d: certified recovery did not reuse the old tree: %+v", i, lastProfile)
-				}
-			}
-			if lastProfile.ReuseUnsupportedReason != wantRetry {
-				t.Fatalf("run %d: reuse unsupported reason = %q, want %q; profile=%+v", i, lastProfile.ReuseUnsupportedReason, wantRetry, lastProfile)
+			if lastProfile.ReusedSubtrees == 0 || lastProfile.ReuseUnsupportedReason != "" {
+				t.Fatalf("run %d: the core did not reuse the old tree: %+v", i, lastProfile)
 			}
 			profiledShape = issue454CTreeShape(t, lang, results[batch-1])
 			for _, tr := range results {
@@ -320,16 +292,15 @@ func testIssue454CParseIncrementalMatchesProfiledOnBudgetFullRetry(t *testing.T,
 	}
 }
 
-// These cases exercise the legacy budget guard and the physical recovery order.
 func newIssue454CRecoveryParser(lang *gotreesitter.Language) *gotreesitter.Parser {
 	parser := gotreesitter.NewParser(lang)
 	return parser
 }
 
-func runIssue454CRecoveryRoutes(t *testing.T, check func(*testing.T, *gotreesitter.Language, bool)) {
+func runIssue454CRecoveryRoutes(t *testing.T, check func(*testing.T, *gotreesitter.Language)) {
 	t.Helper()
 	language := *grammars.CLanguage()
-	check(t, &language, true)
+	check(t, &language)
 }
 
 type issue454CShape struct {
@@ -381,14 +352,4 @@ func issue454CTreeShape(
 		hasError: root.HasError(),
 		endByte:  root.EndByte(),
 	}
-}
-
-// Reconstruct the public tree to keep the negative fixture on the legacy
-// route: it carries no private runtime/reuse certificate. Keep the original
-// arena alive until the test finishes. The source and budget stay unchanged.
-func issue454CLegacyOldTree(t *testing.T, parsed *gotreesitter.Tree, source []byte, lang *gotreesitter.Language) *gotreesitter.Tree {
-	t.Helper()
-	t.Cleanup(parsed.Release)
-	//lint:ignore SA1019 this test builds the old tree by hand to reproduce a reuse failure that only the hand-built constructor can set up
-	return gotreesitter.NewTree(parsed.RootNode(), source, lang)
 }

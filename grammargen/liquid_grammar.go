@@ -220,7 +220,7 @@ func LiquidGrammar() *Grammar {
 
 	g.Define("predicate",
 		Choice(
-			PrecLeft(5,
+			PrecLeftNamed("binary_plus",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -233,7 +233,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(5,
+			PrecLeftNamed("binary_plus",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -246,7 +246,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(6,
+			PrecLeftNamed("binary_times",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -259,7 +259,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(6,
+			PrecLeftNamed("binary_times",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -272,7 +272,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(6,
+			PrecLeftNamed("binary_times",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -285,7 +285,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(7,
+			PrecLeftNamed("binary_exp",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -298,7 +298,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(2,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -311,7 +311,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(2,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -324,7 +324,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(2,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -337,7 +337,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(2,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -350,7 +350,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(2,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -363,7 +363,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(2,
+			PrecLeftNamed("binary_relation",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -376,7 +376,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(1,
+			PrecLeftNamed("clause_connective",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -389,7 +389,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(1,
+			PrecLeftNamed("clause_connective",
 				Seq(
 					Field("left",
 						Sym("_expression"),
@@ -402,7 +402,7 @@ func LiquidGrammar() *Grammar {
 					),
 				),
 			),
-			PrecLeft(0,
+			PrecLeftNamed("contains",
 				Seq(
 					Field("left",
 						Sym("_expression"),

@@ -88,8 +88,7 @@ the fields when you build one. `tree.EnclosingDefinition(offset)` is now
 - **Zero-`*Node`-header consumer fast paths**: `Tagger.TagTree` and
   `Outliner.OutlineTree` traverse parsed `internal/ccore` trees directly
   through `ccore.NodeReader` without interning public `*Node` headers. Trees
-  with refused-edit overlays, offset roots, or synthetic views fall back
-  transparently to the `*Node` path.
+  with an offset fall back transparently to the `*Node` path.
 - **Preserved public lexer APIs**: `Lexer`, `NewLexer`, `Token`, `TokenSource`,
   and `TokenSourceFactory` remain exported and supported.
 - **Query capture order (`QueryCursor.NextCapture`)**: On JavaScript `f(x)`
@@ -104,19 +103,11 @@ the fields when you build one. `tree.EnclosingDefinition(offset)` is now
     a capture is returned. A match that fails is dropped, and captures
     of that match already returned stay returned, so `NextCapture` can
     return nothing for a match that `NextMatch` returns. For example, on
-    Python input:
-
-    ```python
-    def f(a, b):
-        pass
-    ```
-
-    with query
-    `((function_definition name: (identifier) @n parameters: (parameters (identifier)? @p)) (#has-parent? @p parameters))`,
-    `NextMatch` returns two matches and `NextCapture` returns no
-    capture, because `@n` is returned first, before `@p` exists, and the
-    predicate fails on the missing capture. Text predicates follow the
-    C bindings here.
+    JavaScript `a + b;` with the query
+    `((binary_expression left: (_) right: [(identifier) @r (_)]) @x (#not-eq? @x @r))`,
+    `NextMatch` returns one match and `NextCapture` returns no capture,
+    because `@x` is returned first, before `@r` exists, and the predicate
+    needs both. The C bindings do the same.
   - Captures outside the cursor's byte or point range are skipped;
     `NextMatch` is unchanged.
   - One node can be returned more than once: each match that captures
@@ -126,7 +117,7 @@ the fields when you build one. `tree.EnclosingDefinition(offset)` is now
     hold it.
   - `NextMatch` after `NextCapture` skips the matches that
     `NextCapture` started; this differs from C.
-  - With `SetMatchLimit`, each match counts once, on its first capture
+  - With `SetMaxMatches`, each match counts once, on its first capture
     that passes the predicates, even when that capture is disabled or
     removed by a directive. The stream ends at the first capture of the
     match after the limit, so later captures of matches already counted
@@ -136,6 +127,9 @@ the fields when you build one. `tree.EnclosingDefinition(offset)` is now
     without directives, it allocates nothing per capture.
   - To keep the old order, call `NextMatch` and loop over each match's
     captures.
+- **Queries compile as in C (after `v1.0.0-rc.4`)**: `NewQuery` accepts the
+  queries that tree-sitter accepts, and some forms that only this module knew are
+  errors now. See [Adapting queries](#adapting-queries-after-v100-rc4).
 
 ## Breaking API removals (v0.59.0 → v1.0.0-rc.1)
 
@@ -410,7 +404,71 @@ Also gone or changed:
   `GOT_LR_EXTRA_CHAIN_STATE_BUDGET` and `GOT_LR_PRECISE_EXTERNAL_STATE_BUDGET` have no
   effect.
 
+### 11. `Node.Edit` and `NewTree` (after `v1.0.0-rc.4`)
+
+**`Node.Edit`**: delete the call. `Tree.Edit` also moves the nodes that you hold:
+
+```go
+fn := tree.RootNode().Child(0)
+tree.Edit(edit)
+start := fn.StartByte() // after the edit
+```
+
+In C you call `ts_node_edit` for each node that you keep. Here such a call after
+`Tree.Edit` moved every node of the tree a second time, and the next `ParseIncremental`
+then reused nothing. If you called `Node.Edit` without `Tree.Edit`, call `Tree.Edit`
+instead.
+
+**`NewTree`** made a tree from a node. With `NewLeafNode` and `NewParentNode` gone, that
+could only be a node of a parsed tree. Parse the text instead, or keep the node and its
+tree. A tree without a root, for a test, is a released one: `tree.Release()` leaves
+`tree.RootNode()` nil.
+
 ## Before and after examples
+
+### Adapting queries (after `v1.0.0-rc.4`)
+
+A query that works in tree-sitter needs no change. `NewQuery` returns an error for
+these forms, which it used to accept. The error names the line and the column.
+
+| Before | After |
+| --- | --- |
+| `(identifier) @id (#eq? @id "x")` | `((identifier) @id (#eq? @id "x"))` |
+| `((identifier) @id (#count? @id > 2))` | `((identifier) @id (#count? @id ">" 2))` |
+| `(variable_declarator name: identifier @n)` | `(variable_declarator name: (identifier) @n)` |
+| `[. (identifier) . (number)]` | `[(identifier) (number)]` |
+| `(identifier) @a/b` | `(identifier) @a.b` |
+| a token that the grammar does not have, such as `"no_such_token"` | leave it out |
+
+An alternation cannot test the same capture in two of its branches. Tree-sitter
+applies each predicate of an alternation to the whole pattern, so the first query
+below would find nothing there. Write a pattern for each branch, or give each branch
+a capture name of its own:
+
+```scheme
+; Before
+[((identifier) @x (#eq? @x "a")) ((number) @x (#eq? @x "1"))]
+; After
+((identifier) @x (#eq? @x "a"))
+((number) @x (#eq? @x "1"))
+```
+
+These results changed:
+
+- `#has-ancestor?`, `#has-parent?`, their `#not-` forms and `#is-exported?` pass if
+  the match has no node for the capture, as the text predicates did already. Only
+  `#count?` can fail there, because it counts zero nodes.
+- In `[(identifier) @inner] @outer`, `@inner` now comes before `@outer`.
+- `Query.IsPatternRooted` and `IsPatternNonLocal` answer as C does.
+  `IsPatternGuaranteedAtStep` does too, and takes a byte offset in the query instead
+  of a pattern and a step.
+- `NewQuery` returns an error if the language is nil.
+
+`Pattern`, `QueryStep` and `Query.StepIsDefinite` are gone. So are
+`ValidateQueryPatterns`, `PatternIssue`, `PatternIssueKind` and
+`PatternIssueImpossibleChild`: to find patterns that can never match, compile with
+`NewQueryWithOptions(source, lang, WithStrictPatternValidation())`, which reports the
+first one as an error.
 
 ### Removing route switches and forest opt-ins
 
@@ -463,6 +521,42 @@ p.SetParseWorkLimits(gotreesitter.ParseWorkLimits{
     NodeLimit:      1_000_000,
 })
 ```
+
+### Symbols, parse states and the match limit (after `v1.0.0-rc.4`)
+
+Functions with the name of a C function now give the answers of that function. Two of them
+keep their name and return something else, `Node.Symbol` and `Node.ParseState`:
+
+| Before | Now |
+| --- | --- |
+| `node.ParseState()`, the state after the node | `node.NextParseState()` |
+| `node.PreGotoState()`, the state before the node | `node.ParseState()` |
+| 0 if the tree holds no state for the node | 65535, as in C. State 0 is a state of the grammar. |
+| `node.Symbol()`, to tell rules apart that make the same type of node | `node.GrammarSymbol()`, which leaves aliases out too |
+| `lang.PublicSymbol(node.Symbol())`, `lang.PublicSymbolForNamedness(node.Symbol(), node.IsNamed())` | `node.Symbol()` |
+| `lang.QuerySymbolByName(name)` | `lang.SymbolForName(name, true)` |
+| `cursor.SetMatchLimit(n)` | `cursor.SetMaxMatches(n)` |
+
+**`Node.Symbol`** is the same for all named nodes of one type. Many grammars have several
+symbols for a type, and a node had any of them, so a comparison like this one missed nodes.
+In tree-sitter's own `parser.c` it found none of the 606 calls:
+
+```go
+call, _ := lang.SymbolForName("call_expression", true)
+if node.Symbol() == call {
+```
+
+**`Language.SymbolByName`** looks for a named node type first, then for a token, and only
+then for a hidden rule. `lang.SymbolByName("lambda")` for Python used to return the keyword
+and now returns the expression. The symbol for the end of the file is 0 in every grammar;
+do not look it up by its name, `end`, because some languages have a keyword `end`.
+
+**`QueryCursor.SetMaxMatches`** has a new name because C's
+`ts_query_cursor_set_match_limit` does something else: it limits the matches in progress and
+drops the earliest one when there are more. With a limit of 3, the query `(number) @n` finds
+all ten numbers of a JSON list in C, and it found three here. If you port a program that
+calls the function of C, drop the call: a `QueryCursor` has no such limit, and
+`SetMatchWorkBudget` bounds its work.
 
 ### Simplifying a custom `ExternalScanner`
 

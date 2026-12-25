@@ -27,7 +27,6 @@ const ParseStopTimeout ParseStopReason = "timeout"
 const ParseStopTokenSourceEOF ParseStopReason = "token_source_eof"
 const ParserLogLex ParserLogType = 1
 const ParserLogParse ParserLogType = 0
-const PatternIssueImpossibleChild PatternIssueKind = 0
 const RuntimeLanguageVersion uint32 = 15
 const UTF16BigEndian UTF16ByteOrder = 1
 const UTF16LittleEndian UTF16ByteOrder = 0
@@ -80,13 +79,11 @@ func *Language.FieldByName(name string) (FieldID, bool)
 func *Language.GrammarBlobSHA256() ([32]byte, bool)
 func *Language.IsSupertype(sym Symbol) bool
 func *Language.LexerStateAcceptsEndBeforeEOF(index int) bool
-func *Language.PublicSymbol(sym Symbol) Symbol
-func *Language.PublicSymbolForNamedness(sym Symbol, named bool) Symbol
-func *Language.QuerySymbolByName(name string) (Symbol, bool)
 func *Language.SetLexerEndStates(indices []uint32) error
 func *Language.Size() int64
 func *Language.SupertypeChildren(sym Symbol) []Symbol
 func *Language.SymbolByName(name string) (Symbol, bool)
+func *Language.SymbolForName(name string, named bool) (Symbol, bool)
 func *Language.TokenSymbolsByName(name string) []Symbol
 func *Language.Version() uint32
 func *LexMode.SetAfterWhitespaceLexStateIndex(idx uint32)
@@ -108,13 +105,13 @@ func *Node.Children() []*Node
 func *Node.DescendantCount() int
 func *Node.DescendantForByteRange(startByte uint32, endByte uint32) *Node
 func *Node.DescendantForPointRange(startPoint Point, endPoint Point) *Node
-func *Node.Edit(edit InputEdit)
 func *Node.EndByte() uint32
 func *Node.EndPoint() Point
 func *Node.FieldNameForChild(i int, lang *Language) string
 func *Node.FieldNameForNamedChild(i int, lang *Language) string
 func *Node.FirstChildForByte(offset uint32) *Node
 func *Node.FirstNamedChildForByte(offset uint32) *Node
+func *Node.GrammarSymbol() Symbol
 func *Node.HasChanges() bool
 func *Node.HasError() bool
 func *Node.HasErrorOrMissing() bool
@@ -128,11 +125,11 @@ func *Node.NamedDescendantForByteRange(startByte uint32, endByte uint32) *Node
 func *Node.NamedDescendantForPointRange(startPoint Point, endPoint Point) *Node
 func *Node.NamedNodeAtByte(byteOffset uint32) *Node
 func *Node.NextNamedSibling() *Node
+func *Node.NextParseState() StateID
 func *Node.NextSibling() *Node
 func *Node.NodeAtByte(byteOffset uint32) *Node
 func *Node.Parent() *Node
 func *Node.ParseState() StateID
-func *Node.PreGotoState() StateID
 func *Node.PrevNamedSibling() *Node
 func *Node.PrevSibling() *Node
 func *Node.Range() Range
@@ -198,14 +195,13 @@ func *Query.Exec(node *Node, lang *Language, source []byte) *QueryCursor
 func *Query.Execute(tree *Tree) []QueryMatch
 func *Query.ExecuteInto(tree *Tree, dst []QueryMatch) []QueryMatch
 func *Query.ExecuteNode(node *Node, lang *Language, source []byte) []QueryMatch
-func *Query.IsPatternGuaranteedAtStep(patternIndex uint32, stepIndex uint32) bool
+func *Query.IsPatternGuaranteedAtStep(byteOffset uint32) bool
 func *Query.IsPatternNonLocal(patternIndex uint32) bool
 func *Query.IsPatternRooted(patternIndex uint32) bool
 func *Query.PatternCount() int
 func *Query.PredicatesForPattern(patternIndex uint32) ([]QueryPredicate, bool)
 func *Query.PropertyPredicatesForPattern(patternIndex uint32) ([]QueryPropertyPredicate, bool)
 func *Query.StartByteForPattern(patternIndex uint32) (uint32, bool)
-func *Query.StepIsDefinite(patternIndex uint32, stepIndex uint32) bool
 func *Query.StringCount() uint32
 func *Query.StringValueForID(id uint32) (string, bool)
 func *QueryCursor.DidExceedMatchLimit() bool
@@ -214,8 +210,8 @@ func *QueryCursor.NextMatch() (QueryMatch, bool)
 func *QueryCursor.SetByteRange(startByte uint32, endByte uint32)
 func *QueryCursor.SetContainingByteRange(startByte uint32, endByte uint32) bool
 func *QueryCursor.SetContainingPointRange(startPoint Point, endPoint Point) bool
-func *QueryCursor.SetMatchLimit(limit uint32)
 func *QueryCursor.SetMatchWorkBudget(limit int)
+func *QueryCursor.SetMaxMatches(limit uint32)
 func *QueryCursor.SetMaxStartDepth(depth uint32)
 func *QueryCursor.SetPointRange(startPoint Point, endPoint Point)
 func *QueryCursor.SetUTF16Range(tree *Tree, startCodeUnit uint32, endCodeUnit uint32) bool
@@ -323,14 +319,12 @@ func NewQuery(source string, lang *Language) (*Query, error)
 func NewQueryWithOptions(source string, lang *Language, opts ...QueryOption) (*Query, error)
 func NewRewriter(source []byte) *Rewriter
 func NewTagger(lang *Language, tagsQuery string, opts ...TaggerOption) (*Tagger, error)
-func NewTree(root *Node, source []byte, lang *Language) *Tree
 func NewTreeCursor(node *Node, tree *Tree) *TreeCursor
 func NewTreeCursorFromTree(tree *Tree) *TreeCursor
 func OutlineReport.Candidates() int
 func OutlineReport.Declined() bool
 func OutlineReport.Omitted() int
 func ParseRuntime.Summary() string
-func PatternIssue.String() string
 func QueryCapture.ByteRange() (start uint32, end uint32)
 func QueryCapture.PointRange() (start Point, end Point)
 func QueryCapture.Range() Range
@@ -344,7 +338,6 @@ func RepairNoLookaheadLexModes(lang *Language)
 func UTF16ByteOrder.String() string
 func UnwrapLanguageBlobEnvelope(data []byte) (compressed []byte, expectsTrailer bool, err error)
 func UnwrapLanguageBlobVersionHeader(data []byte) (payload []byte, info LanguageBlobInfo, err error)
-func ValidateQueryPatterns(lang *Language, q *Query) []PatternIssue
 func Walk(node *Node, fn func(node *Node, depth int) WalkAction)
 func WithHighlighterTimeoutMicros(timeoutMicros uint64) HighlighterOption
 func WithOldTree(oldTree *Tree) ParseOption
@@ -439,9 +432,6 @@ type ParserLogType uint8
 type ParserLogger func(kind ParserLogType, message string)
 type ParserPool struct { raw engine.ParserPool }
 type ParserPoolOption func(*parserPoolConfig)
-type Pattern struct { raw engine.Pattern }
-type PatternIssue struct { Kind PatternIssueKind PatternIndex int ParentType string ChildType string StartByte uint32 EndByte uint32 }
-type PatternIssueKind uint8
 type Point struct { Row uint32 Column uint32 }
 type PointSkippableTokenSource interface { ByteSkippableTokenSource SkipToByteWithPoint(offset uint32, pt Point) Token }
 type ProductionSignature struct { LHS Symbol ProductionID uint16 RHS []Symbol }
@@ -452,7 +442,6 @@ type QueryMatch struct { PatternIndex int Captures []QueryCapture }
 type QueryOption func(*queryCompileOptions)
 type QueryPredicate struct { raw engine.QueryPredicate }
 type QueryPropertyPredicate struct { Property string Capture string Positive bool }
-type QueryStep struct { raw engine.QueryStep }
 type Range struct { StartByte uint32 EndByte uint32 StartPoint Point EndPoint Point }
 type Rewriter struct { raw engine.Rewriter }
 type StateID uint32

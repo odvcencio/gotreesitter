@@ -289,9 +289,9 @@ critical path:
   JavaScript names after it.
 - **Superseded-issue witnesses** (`parity-cgo`, light tier,
   witnesses shard, step "Witnesses of superseded issues against locked
-  C"): runs **14** witness entries including `overlay-padding-edits`
-  (`TestCcoreRouteOverlayPaddingEditsMatchC`, tags `cgo treesitter_c_parity
-  gts_ccore_test_certify`), admission-split witnesses (`#2118`, `06261ff29`),
+  C"): runs **22** witness entries including `tree-edits`
+  (`TestParityTreeEdit`, tags `cgo treesitter_c_parity`: every node after
+  `Tree.Edit` against C), admission-split witnesses (`#2118`, `06261ff29`),
   and D8 error-split replay witnesses (`f964e7086`). Each fails when the test
   exits non-zero or prints no `--- PASS:` line.
   The docker output is also teed to
@@ -385,7 +385,8 @@ that compare query results with pinned C:
 |---|---|
 | `TestQueryCorpus` | Every record of `internal/query/testdata/cases.jsonl` (258 cases in 8 languages) against pinned C. It also checks that the corpus holds every guard case and every semantics case. |
 | `TestParityQueryMatchOrderGuard` | The ordered matches of the 31 guard cases equal pinned C (0 known differences). |
-| `TestParityQueryNextCaptureOrder` | The public `NextCapture` stream equals pinned C's `ts_query_cursor_next_capture` stream, unsorted, on 11 cases. |
+| `TestParityQueryNextCaptureOrder` | The public `NextCapture` stream equals pinned C's `ts_query_cursor_next_capture` stream, unsorted, on 12 cases. |
+| `TestParityQueryAPI` | `Query` equals pinned C for the highlight and tags queries that gotreesitter ships, from the compiled steps to the matches and captures: 16 languages here, all 206 in the highlight step of `parity-cgo-exhaustive`. |
 | `TestParityQueryPointRangeEmptyNodeBoundaries` | Capture streams and match sets at empty-node range boundaries equal pinned C. |
 | `TestParityQuerySemantics` | The 107 query-semantics cases (104 agree, 3 known differences skip). |
 | `TestParityQueryExactKeywordStringPatterns`, `TestParityQueryExactAlternationResults`, `TestParityQueryExactJavaScriptEcosystemPatterns`, `TestParityQueryExactMissing`, `TestParityQueryQuoteLedSiblings` | The captures of single patterns equal pinned C: quoted tokens, alternations, `MISSING`, anchored siblings. |
@@ -421,6 +422,11 @@ compares the included ranges that a Go tree keeps, also after edits.
 visible and named, with pinned C. The smoke step of `parity-cgo` compares the 12
 smoke languages, Dart, Hack and Kotlin. The fresh step of `parity-cgo-exhaustive`
 compares all 206 languages.
+
+`TestParityNodeSymbols` runs in the same two steps. In every node of two samples per
+language it compares `Node.Symbol`, `Node.GrammarSymbol`, `Node.ParseState` and
+`Node.NextParseState` with C's functions, and it looks up every name of a grammar with
+`Language.SymbolForName`.
 
 `TestParityQueryExactTop50Generated` needs the C grammars of the top 50
 languages. It runs in the highlight step of `parity-cgo-exhaustive`, which

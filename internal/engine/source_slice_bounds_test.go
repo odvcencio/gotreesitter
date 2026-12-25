@@ -43,7 +43,7 @@ func TestSourceSliceBoundsUse64BitComparison(t *testing.T) {
 			}
 		})
 		t.Run(tc.name+"/queryValueCaptureText", func(t *testing.T) {
-			c := queryValueCapture[ccore.Node]{
+			c := queryValueCapture{
 				HasRangeOverride:  true,
 				StartByteOverride: tc.start,
 				EndByteOverride:   tc.end,

@@ -315,6 +315,33 @@ func TestYAMLResultCompatibilityKeepsLexicalErrorBoundary(t *testing.T) {
 	}
 }
 
+// Where YAML's scanner finds no token, its lexer reports the end of the text, so one parse can finish
+// more than one tree. As in C (C/parser.c:1054), the tree with fewer errors wins, also when it covers
+// less of the text. The trees and root ends below are those of pinned C.
+func TestYAMLKeepsTheFinishedTreeWithFewerErrors(t *testing.T) {
+	lang := grammars.YamlLanguage()
+	for _, tc := range []struct {
+		source, want string
+		end          uint32
+	}{
+		{"l\ne: ,", "(ERROR (flow_node (plain_scalar (string_scalar))))", 3},
+		{".\nd: [", "(ERROR (flow_node (plain_scalar (string_scalar))))", 3},
+		{"\"\"'", "(ERROR (flow_node (double_quote_scalar)))", 2},
+	} {
+		tree, err := gotreesitter.NewParser(lang).Parse([]byte(tc.source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, end := tree.RootNode().SExpr(lang), tree.RootNode().EndByte(); got != tc.want || end != tc.end {
+			t.Errorf("%q:\n got %s to byte %d\nwant %s to byte %d", tc.source, got, end, tc.want, tc.end)
+		}
+		if tree.ParseStopReason() != gotreesitter.ParseStopAcceptedPrefix {
+			t.Errorf("%q: stop reason %s, want the accepted prefix", tc.source, tree.ParseStopReason())
+		}
+		tree.Release()
+	}
+}
+
 func yamlIssue1400TreeSnapshot(root *gotreesitter.Node, lang *gotreesitter.Language) string {
 	var result strings.Builder
 	var visit func(*gotreesitter.Node, int, string)

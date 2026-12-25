@@ -204,10 +204,8 @@ func TestDisableCaptureDoesNotChangeMatching(t *testing.T) {
 }
 
 // TestDisableCaptureDoesNotChangeMatchingForRepeatedRootPattern is the
-// postorder counterpart of TestDisableCaptureDoesNotChangeMatching: a
-// repeated-root pattern (`+`/`*`) goes through a distinct finalize path in
-// both query_matcher.go and query_matcher_generic.go, so it needs its own
-// coverage.
+// counterpart of TestDisableCaptureDoesNotChangeMatching for a pattern
+// with a repeated root (`+`/`*`).
 func TestDisableCaptureDoesNotChangeMatchingForRepeatedRootPattern(t *testing.T) {
 	source := "// a\n// b\nlet x = 1;\n"
 	tree, lang := parseJSForPredicateTest(t, source)

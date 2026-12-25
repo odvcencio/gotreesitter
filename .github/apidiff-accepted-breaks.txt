@@ -696,3 +696,18 @@
 - NewExternalSymbolResolver: removed	#2205	read Language.ExternalSymbols and Language.SymbolNames
 - RunExternalScanner: removed	#2205	call lang.ExternalScanner.Scan
 - Token.ExternalScannerStartByte: removed	#2205	always 0 since v1.0.0-rc.1
+- (*Node).Edit: removed	#2203	delete the call: Tree.Edit also moves the nodes that you hold
+- NewTree: removed	#2203	parse the text with Parser.Parse; the constructors of nodes went in v1.0.0-rc.1
+- (*Query).IsPatternGuaranteedAtStep: changed from func(uint32, uint32) bool to func(uint32) bool	#2208	pass the byte offset of the step in the query source, as in C
+- (*Query).StepIsDefinite: removed	#2208	no replacement; it said whether a step names a node type, which the query text shows, and C has no such function
+- Pattern: removed	#2208	nothing returned it; read a query through the methods of Query
+- PatternIssue: removed	#2208	compile with NewQueryWithOptions(source, lang, WithStrictPatternValidation()); it returns an error for a pattern that can never match
+- PatternIssueImpossibleChild: removed	#2208	compile with NewQueryWithOptions(source, lang, WithStrictPatternValidation()); it returns an error for a pattern that can never match
+- PatternIssueKind: removed	#2208	compile with NewQueryWithOptions(source, lang, WithStrictPatternValidation()); it returns an error for a pattern that can never match
+- QueryStep: removed	#2208	nothing returned it; read a query through the methods of Query
+- ValidateQueryPatterns: removed	#2208	compile with NewQueryWithOptions(source, lang, WithStrictPatternValidation()); it returns an error for a pattern that can never match
+- (*Language).PublicSymbol: removed	#2209	call node.Symbol(); it returns the public symbol now, as in C
+- (*Language).PublicSymbolForNamedness: removed	#2209	call node.Symbol(), or SymbolForName(name, named) for a name
+- (*Language).QuerySymbolByName: removed	#2209	call SymbolForName(name, true)
+- (*Node).PreGotoState: removed	#2209	call ParseState, which returns the state before the node now; NextParseState returns the one after it
+- (*QueryCursor).SetMatchLimit: removed	#2209	renamed to SetMaxMatches; the function of the old name in C limits the matches in progress
