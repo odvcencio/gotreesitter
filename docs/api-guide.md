@@ -613,27 +613,11 @@ tree, reusing the parts the edit did not touch. On the first read of a
 changed file whose base version was never parsed, the base version is
 parsed in full first and the changed version is then parsed
 incrementally from it. The result is the tree of a full parse of the
-same bytes. `Options.FreshParse` turns the incremental parse off, and a
-fork inherits the option. Reading a changed file through `Tree` then
-costs one full parse of that file.
-`ChangedRanges` and `ChangedRangesSince` also need the other tree,
-so they parse it if nothing has read it yet:
+same bytes. `ChangedRanges` and `ChangedRangesSince` also need the other
+tree, so they parse it if nothing has read it yet.
 
-```go
-base := overlay.NewWithOptions(overlay.Options{FreshParse: true})
-_ = base.Put("main.go", overlay.Document{Language: lang, Source: baseSrc})
-view, err := base.Fork() // inherits FreshParse; seals base
-if err != nil {
-	panic(err)
-}
-_ = view.Put("main.go", overlay.Document{Language: lang, Source: editedSrc})
-tree, err := view.Tree("main.go") // a fresh parse of editedSrc
-```
-
-Two fallbacks apply in the default mode: a changed file is not
-derived from a base tree whose root has a syntax error, and if an
-incremental derivation produces a tree with syntax errors, the file
-is parsed in full instead, so a view of a file with syntax errors
+A changed file is parsed in full when the base tree has a syntax error,
+and when the derived tree has one, so a view of a file with syntax errors
 costs a full parse. Hunk detection caps its line window at 2000
 lines and its line edit distance at 256, beyond which the window
 falls back to a single hunk; two edits more than 2000 lines apart in
@@ -753,7 +737,7 @@ nil. It leaves `merged` unchanged and does not seal it.
 | --- | --- |
 | `Parent` | Constant. |
 | `ChangedSince(ancestor)` | Compares the bytes of every name put or deleted in the layers between the two; it compares documents, not trees, and parses nothing. |
-| `ChangedRangesSince(ancestor, name)` | Builds both trees if needed. When the receiver's tree was derived incrementally from the ancestor's entry, it takes the incremental route; this can also happen across a chain of two or more layers (when the ancestor is the receiver's parent, it also equals `ChangedRanges(name)`). Otherwise (`Options.FreshParse`, a view parsed in full, or a tree not derived incrementally from that ancestor entry) the node-by-node comparison runs on copies of the two trees, holds no lock while it walks, keeps no memory after it returns, and takes time linear in the size of the two trees, slower than the incremental route (measured about 15 ms per call on a 54 KB Go file). An inserted or removed sibling is reported as that sibling only, not as everything after it. Changed ranges are widened to whole tokens around each changed byte span: a one-value edit in 1.2 MB of minified JSON or JavaScript gives one small range (8 bytes in the measured case). A wide result comes from an edit that changes how the text after it is parsed, such as a deleted quote or comment opener. |
+| `ChangedRangesSince(ancestor, name)` | Builds both trees if needed. When the receiver's tree was derived incrementally from the ancestor's entry, it takes the incremental route; this can also happen across a chain of two or more layers (when the ancestor is the receiver's parent, it also equals `ChangedRanges(name)`). Otherwise (a view parsed in full, or a tree not derived incrementally from that ancestor entry) the node-by-node comparison runs on copies of the two trees, holds no lock while it walks, keeps no memory after it returns, and takes time linear in the size of the two trees, slower than the incremental route (measured about 15 ms per call on a 54 KB Go file). An inserted or removed sibling is reported as that sibling only, not as everything after it. Changed ranges are widened to whole tokens around each changed byte span: a one-value edit in 1.2 MB of minified JSON or JavaScript gives one small range (8 bytes in the measured case). A wide result comes from an edit that changes how the text after it is parsed, such as a deleted quote or comment opener. |
 | `Flatten` | Walks every name visible through the chain, copies trees that are already built, and parses nothing. The result shares the parser pools and `Stats` counters with the layers it came from. |
 
 A tree depends only on the bytes and the language, so for equal bytes

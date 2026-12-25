@@ -1,19 +1,14 @@
 package overlay
 
-// Tests for OV-2: Options.FreshParse (review3 BLOCKER 2), deriving
-// from an error base (review3 MINOR 5), and pooled parsers after a
-// panic or error (review3 MINOR 8).
+// Every tree is that of a fresh parse of the document's bytes, whatever
+// the versions before it, and a parser that panicked or failed is not
+// used again.
 //
-// The JavaScript witness texts below are the root, child and grand
-// texts from the witness JSON for this task (keys root, child, grand),
-// copied exactly; the same literals are checked against that JSON in
-// cgo_harness/ccore_incremental_fresh_witness_c_test.go
-// (TestCcoreIncrementalFreshWitnessMatchesC), which establishes that
-// for these texts an incremental parse differs from a fresh parse in
-// pinned C too, at the same node, and Go equals C on both results.
-// A derived tree is therefore tree-sitter's incremental result, not
-// a promise of equality with a fresh parse; FreshParse mode is the
-// opt-in that parses changed files fresh from their bytes.
+// C's incremental parse of the three JavaScript texts below ends in
+// another tree than its fresh parse of the last text; see
+// TestCcoreIncrementalFreshWitnessMatchesC in
+// cgo_harness/ccore_incremental_fresh_witness_c_test.go, which uses the
+// same texts.
 
 import (
 	"errors"
@@ -166,121 +161,91 @@ func fpFirstDiff(a, b string) string {
 	return fmt.Sprintf("first diff at byte %d (lengths %d vs %d): %q vs %q", i, len(a), len(b), snip(a), snip(b))
 }
 
-// fpChain builds root -> child -> grand layers over the JavaScript
-// witness texts in one stack created by makeRoot, calls Tree at each
-// step, and returns each step's S-expression plus its fresh-parse
-// counterpart, and each step's node signature (symbol and byte
-// extents of every node) plus its fresh-parse counterpart. The
-// caller picks NewWithOptions(FreshParse) or New.
-func fpChain(makeRoot func() *Layer) (steps [3]string, fresh [3]string, stepSigs [3]string, freshSigs [3]string, errs [3]bool, ranges []gotreesitter.Range, stats Stats, err error) {
-	lang := grammars.JavascriptLanguage()
-	texts := [3][]byte{[]byte(fpJSRoot), []byte(fpJSChild), []byte(fpJSGrand)}
-	for i, src := range texts {
-		fresh[i], errs[i], err = fpFreshSExpr(lang, src)
-		if err != nil {
-			return steps, fresh, stepSigs, freshSigs, errs, nil, stats, fmt.Errorf("fresh parse %d: %w", i, err)
-		}
-		freshSigs[i], err = fpFreshNodeSig(lang, src)
-		if err != nil {
-			return steps, fresh, stepSigs, freshSigs, errs, nil, stats, fmt.Errorf("fresh node sig %d: %w", i, err)
-		}
-	}
-	root := makeRoot()
-	defer root.Close()
-	layers := [3]*Layer{root, nil, nil}
-	defer func() {
-		for _, l := range layers {
-			if l != nil {
-				l.Close()
-			}
-		}
-	}()
-	current := root
-	for i, src := range texts {
-		if i > 0 {
-			child, ferr := current.Fork()
-			if ferr != nil {
-				return steps, fresh, stepSigs, freshSigs, errs, nil, stats, fmt.Errorf("fork %d: %w", i, ferr)
-			}
-			layers[i] = child
-			current = child
-		}
-		if perr := current.Put("w.js", Document{Language: lang, Source: src}); perr != nil {
-			return steps, fresh, stepSigs, freshSigs, errs, nil, stats, fmt.Errorf("put %d: %w", i, perr)
-		}
-		tree, terr := current.Tree("w.js")
-		if terr != nil {
-			return steps, fresh, stepSigs, freshSigs, errs, nil, stats, fmt.Errorf("tree %d: %w", i, terr)
-		}
-		sexpr, hasErr, serr := fpSExpr(lang, tree)
-		if serr != nil {
-			return steps, fresh, stepSigs, freshSigs, errs, nil, stats, fmt.Errorf("sexpr %d: %w", i, serr)
-		}
-		steps[i] = sexpr
-		errs[i] = hasErr
-		sig, serr := fpNodeSig(tree)
-		if serr != nil {
-			return steps, fresh, stepSigs, freshSigs, errs, nil, stats, fmt.Errorf("node sig %d: %w", i, serr)
-		}
-		stepSigs[i] = sig
-		if i == 2 {
-			ranges, err = current.ChangedRanges("w.js")
-			if err != nil {
-				return steps, fresh, stepSigs, freshSigs, errs, nil, stats, fmt.Errorf("changed ranges: %w", err)
-			}
-			stats = current.Stats()
-		}
-	}
-	return steps, fresh, stepSigs, freshSigs, errs, ranges, stats, nil
+// fpStep is one version of the chain: the S-expression and the node
+// signature of its tree, and those of a fresh parse.
+type fpStep struct {
+	sexpr, freshSExpr string
+	sig, freshSig     string
+	hasError          bool
 }
 
-// TestFreshParseMatchesFreshAtEveryStep: with FreshParse, every
-// changed file in the JavaScript witness chain parses fresh from its
-// bytes, so root, child and grand each equal a fresh parse. Without
-// the option this could not be built at all (NewWithOptions), and a
-// FreshParse stack that silently derived would report
-// Stats.Incremental > 0. The comparison is by S-expression and by
-// (symbol, start, end) of every node: S-expressions alone hide
-// extent-only divergences.
-func TestFreshParseMatchesFreshAtEveryStep(t *testing.T) {
+// fpChain puts each text into a fork of the layer before and reads its
+// tree. It returns the steps, and the changed ranges and the counts of
+// the last layer.
+func fpChain(texts ...string) (steps []fpStep, ranges []gotreesitter.Range, stats Stats, err error) {
+	lang := grammars.JavascriptLanguage()
+	var layers []*Layer
+	defer func() {
+		for _, l := range layers {
+			l.Close()
+		}
+	}()
+	current := New()
+	layers = append(layers, current)
+	for i, text := range texts {
+		if i > 0 {
+			if current, err = current.Fork(); err != nil {
+				return nil, nil, stats, fmt.Errorf("fork %d: %w", i, err)
+			}
+			layers = append(layers, current)
+		}
+		if err = current.Put("w.js", Document{Language: lang, Source: []byte(text)}); err != nil {
+			return nil, nil, stats, fmt.Errorf("put %d: %w", i, err)
+		}
+		tree, err := current.Tree("w.js")
+		if err != nil {
+			return nil, nil, stats, fmt.Errorf("tree %d: %w", i, err)
+		}
+		var step fpStep
+		if step.sexpr, step.hasError, err = fpSExpr(lang, tree); err != nil {
+			return nil, nil, stats, fmt.Errorf("sexpr %d: %w", i, err)
+		}
+		if step.sig, err = fpNodeSig(tree); err != nil {
+			return nil, nil, stats, fmt.Errorf("node sig %d: %w", i, err)
+		}
+		if step.freshSExpr, _, err = fpFreshSExpr(lang, []byte(text)); err != nil {
+			return nil, nil, stats, fmt.Errorf("fresh parse %d: %w", i, err)
+		}
+		if step.freshSig, err = fpFreshNodeSig(lang, []byte(text)); err != nil {
+			return nil, nil, stats, fmt.Errorf("fresh node sig %d: %w", i, err)
+		}
+		steps = append(steps, step)
+	}
+	ranges, err = current.ChangedRanges("w.js")
+	return steps, ranges, current.Stats(), err
+}
+
+// TestEveryStepIsAFreshParse: root, child and grand each equal a fresh
+// parse, by S-expression and by the symbol and extent of every node
+// (S-expressions alone hide a difference in extent), although child and
+// grand are derived.
+func TestEveryStepIsAFreshParse(t *testing.T) {
 	type result struct {
-		steps     [3]string
-		fresh     [3]string
-		stepSigs  [3]string
-		freshSigs [3]string
-		errs      [3]bool
-		ranges    []gotreesitter.Range
-		stats     Stats
+		steps  []fpStep
+		ranges []gotreesitter.Range
+		stats  Stats
 	}
 	got := fpRun(t, 30*time.Second, func() (result, error) {
-		steps, fresh, stepSigs, freshSigs, errs, ranges, stats, err := fpChain(func() *Layer {
-			return NewWithOptions(Options{FreshParse: true})
-		})
-		return result{steps: steps, fresh: fresh, stepSigs: stepSigs, freshSigs: freshSigs, errs: errs, ranges: ranges, stats: stats}, err
+		steps, ranges, stats, err := fpChain(fpJSRoot, fpJSChild, fpJSGrand)
+		return result{steps, ranges, stats}, err
 	})
 	names := [3]string{"root", "child", "grand"}
-	for i := range got.steps {
-		if got.errs[i] {
+	for i, step := range got.steps {
+		if step.hasError {
 			t.Errorf("%s: tree has a syntax error, want clean", names[i])
 		}
-		if got.steps[i] != got.fresh[i] {
-			t.Errorf("%s: FreshParse tree differs from fresh parse: %s", names[i], fpFirstDiff(got.steps[i], got.fresh[i]))
+		if step.sexpr != step.freshSExpr {
+			t.Errorf("%s: tree differs from fresh parse: %s", names[i], fpFirstDiff(step.sexpr, step.freshSExpr))
 		}
-		if got.stepSigs[i] != got.freshSigs[i] {
-			t.Errorf("%s: FreshParse node extents differ from fresh parse: %s", names[i], fpFirstDiff(got.stepSigs[i], got.freshSigs[i]))
+		if step.sig != step.freshSig {
+			t.Errorf("%s: node extents differ from fresh parse: %s", names[i], fpFirstDiff(step.sig, step.freshSig))
 		}
 	}
-	// One full parse per version: root, child, grand. Forks inherit
-	// FreshParse, so no derivation may be counted anywhere.
-	if got.stats.Fresh != 3 || got.stats.Incremental != 0 || got.stats.Reparsed != 0 {
-		t.Errorf("stats = %+v, want Fresh=3 Incremental=0 Reparsed=0", got.stats)
+	if want := (Stats{Fresh: 1, Incremental: 2}); got.stats != want {
+		t.Errorf("stats = %+v, want %+v", got.stats, want)
 	}
-	// ChangedRanges keeps working for a fresh entry: the child ->
-	// grand step deletes the space at byte 245, so there is a real,
-	// sorted, in-bounds range touching that deletion point.
-	if len(got.ranges) == 0 {
-		t.Fatalf("ChangedRanges(grand) = nil, want ranges covering the deletion at byte 245")
-	}
+	// The child -> grand step deletes the space at byte 245, so there
+	// is a sorted, in-bounds range touching that deletion point.
 	touches := false
 	for i, r := range got.ranges {
 		if r.EndByte < r.StartByte || int(r.EndByte) > len(fpJSGrand) {
@@ -296,83 +261,6 @@ func TestFreshParseMatchesFreshAtEveryStep(t *testing.T) {
 	if !touches {
 		t.Errorf("ChangedRanges(grand) = %v, want a range touching byte 245", got.ranges)
 	}
-}
-
-// fpManualIncrementalGrand replays the witness edits with the public
-// parser API exactly as TestCcoreIncrementalFreshWitnessMatchesC
-// does for Go: fresh-parse the root, edit the tree entry by entry,
-// and ParseIncremental each next version. Step 1 inserts the
-// duplicated "  #p = 1;\n" line at byte 129 and "/*" at byte 71
-// (listed order); step 2 deletes the byte at 245 (the space in
-// "b: [1, 2]").
-func fpManualIncrementalGrand(lang *gotreesitter.Language) (string, error) {
-	parser := gotreesitter.NewParser(lang)
-	tree, err := parser.Parse([]byte(fpJSRoot))
-	if err != nil {
-		return "", fmt.Errorf("manual root parse: %w", err)
-	}
-	if tree == nil {
-		return "", fmt.Errorf("manual root parse returned a nil tree")
-	}
-	steps := [][]gotreesitter.InputEdit{
-		{
-			{StartByte: 129, OldEndByte: 129, NewEndByte: 139, StartPoint: gotreesitter.Point{Row: 8, Column: 0}, OldEndPoint: gotreesitter.Point{Row: 8, Column: 0}, NewEndPoint: gotreesitter.Point{Row: 9, Column: 0}},
-			{StartByte: 71, OldEndByte: 71, NewEndByte: 73, StartPoint: gotreesitter.Point{Row: 2, Column: 11}, OldEndPoint: gotreesitter.Point{Row: 2, Column: 11}, NewEndPoint: gotreesitter.Point{Row: 2, Column: 13}},
-		},
-		{
-			{StartByte: 245, OldEndByte: 246, NewEndByte: 245, StartPoint: gotreesitter.Point{Row: 13, Column: 17}, OldEndPoint: gotreesitter.Point{Row: 13, Column: 18}, NewEndPoint: gotreesitter.Point{Row: 13, Column: 17}},
-		},
-	}
-	versions := [][]byte{[]byte(fpJSChild), []byte(fpJSGrand)}
-	for stepIdx, edits := range steps {
-		for _, e := range edits {
-			tree.Edit(e)
-		}
-		next, rerr := parser.ParseIncremental(versions[stepIdx], tree)
-		if rerr != nil {
-			tree.Release()
-			return "", fmt.Errorf("manual incremental step %d: %w", stepIdx+1, rerr)
-		}
-		if next == nil {
-			tree.Release()
-			return "", fmt.Errorf("manual incremental step %d returned a nil tree", stepIdx+1)
-		}
-		if next != tree {
-			tree.Release()
-		}
-		tree = next
-	}
-	defer tree.Release()
-	sexpr, _, serr := fpSExpr(lang, tree)
-	return sexpr, serr
-}
-
-// TestDerivedGrandEqualsManualIncremental: without FreshParse, the
-// overlay grand tree is the incremental result (compared against a
-// manual incremental replay with the public API). The test only
-// logs whether that incremental result differs from a fresh parse,
-// because in pinned C it does (see the file comment above).
-func TestDerivedGrandEqualsManualIncremental(t *testing.T) {
-	type result struct {
-		overlayGrand string
-		manualGrand  string
-		freshGrand   string
-	}
-	got := fpRun(t, 30*time.Second, func() (result, error) {
-		steps, fresh, _, _, _, _, _, err := fpChain(New)
-		if err != nil {
-			return result{}, err
-		}
-		manual, merr := fpManualIncrementalGrand(grammars.JavascriptLanguage())
-		if merr != nil {
-			return result{}, merr
-		}
-		return result{overlayGrand: steps[2], manualGrand: manual, freshGrand: fresh[2]}, nil
-	})
-	if got.overlayGrand != got.manualGrand {
-		t.Errorf("default overlay grand tree differs from the manual incremental result: %s", fpFirstDiff(got.overlayGrand, got.manualGrand))
-	}
-	t.Logf("default overlay grand tree equals fresh parse: %v (differs from fresh: %v)", got.overlayGrand == got.freshGrand, got.overlayGrand != got.freshGrand)
 }
 
 // TestBaseWithErrorIsParsedFresh (review3 MINOR 5): a clean edit on
@@ -469,7 +357,7 @@ func TestPooledParserDroppedOnPanicOrError(t *testing.T) {
 		doc := Document{Language: lang, Source: src}
 
 		// Normal return: the parser is returned to the pool.
-		sNormal := newSharedState(Options{})
+		sNormal := newSharedState()
 		tree, err := sNormal.parseFresh(doc)
 		if tree != nil {
 			tree.Release()
@@ -482,7 +370,7 @@ func TestPooledParserDroppedOnPanicOrError(t *testing.T) {
 
 		// Panic inside the parse (via the TokenSource factory):
 		// the parser must be dropped, never Put back.
-		sPanic := newSharedState(Options{})
+		sPanic := newSharedState()
 		panicDoc := doc
 		panicDoc.TokenSource = func([]byte) (gotreesitter.TokenSource, error) {
 			panic("fp injected token source panic")
@@ -497,7 +385,7 @@ func TestPooledParserDroppedOnPanicOrError(t *testing.T) {
 		panicDropped := sPanic.parserDropped.Load()
 
 		// Error return: the parser must likewise be dropped.
-		sError := newSharedState(Options{})
+		sError := newSharedState()
 		errorDoc := doc
 		errorDoc.TokenSource = func([]byte) (gotreesitter.TokenSource, error) {
 			return nil, errors.New("fp injected token source error")
