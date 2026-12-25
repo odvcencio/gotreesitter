@@ -29,10 +29,9 @@ type Parser struct {
 	included      []Range
 	ccoreIncluded []ccore.Range
 
-	parseBudgetDepth       int
-	parseDeadline          time.Time
-	parseStoppedReason     ParseStopReason
-	activeParseStopCheckFn parseStopCheck
+	parseBudgetDepth   int
+	parseDeadline      time.Time
+	parseStoppedReason ParseStopReason
 
 	heap       heapWatch // of the running parse
 	memoryStop memoryStop
@@ -40,9 +39,7 @@ type Parser struct {
 
 // NewParser creates a Parser configured for lang.
 func NewParser(lang *Language) *Parser {
-	p := &Parser{language: lang}
-	p.activeParseStopCheckFn = p.activeParseStopReason
-	return p
+	return &Parser{language: lang}
 }
 
 // IncrementalParseProfile reports runtime attribution for an incremental parse.
@@ -437,11 +434,6 @@ type PointSkippableTokenSource interface {
 type IncrementalReuseTokenSource interface {
 	TokenSource
 	SupportsIncrementalReuse() bool
-}
-
-type parserStateTokenSource interface {
-	SetParserState(state StateID)
-	SetGLRStates(states []StateID)
 }
 
 type closeableTokenSource interface {

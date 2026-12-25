@@ -15,7 +15,7 @@ import (
 // servedFiles are the files of this package whose code runs while a served request parses.
 // Every other non-test file must be listed in notServedFiles with the reason, so that a new
 // file cannot add an allocation to the served path without being scanned.
-var servedFiles = []string{"parser.go", "subtree.go", "stack.go", "stack_summary.go", "recover.go", "lexer.go", "lexdfa.go", "lexset.go", "included_lexer.go", "scanner.go", "reduce_linear.go", "reuse.go", "local.go", "local_tree.go", "local_list.go", "local_notes.go", "store.go", "lifetime.go", "edit.go", "tree.go", "api.go", "store_ledger.go", "shortcut.go", "scanprovider.go", "runtime_std.go", "runtime_tinygo.go"}
+var servedFiles = []string{"parser.go", "subtree.go", "stack.go", "stack_summary.go", "recover.go", "lexer.go", "lexdfa.go", "lexset.go", "included_lexer.go", "scanner.go", "reduce_linear.go", "reuse.go", "local.go", "local_tree.go", "local_list.go", "local_notes.go", "store.go", "lifetime.go", "edit.go", "tree.go", "api.go", "store_ledger.go", "scanprovider.go", "runtime_std.go", "runtime_tinygo.go"}
 
 var notServedFiles = map[string]string{
 	"changed_ranges.go": "compares finished trees outside a parse request",
@@ -85,8 +85,7 @@ var exempt = map[string]string{
 	// reclamation: the free lists, the edit allocator's batches, the sort scratch and the release walk stack go
 	// through fgrow and fmake (ledger.go), which count their growth without the possibility of
 	// a refusal; the retained capacities are in StoreBytes (scratchBytes)
-	"lifetime.go:appendOps": "queued retain and release operations, 24 bytes per operation, outside a request",
-	"lifetime.go:drain":     "queue handover during a drain",
+	"lifetime.go:drain": "queue handover during a drain",
 	// edits and tree operations of the caller: they run outside a request
 	"edit.go:planEdit":     "Tree.Edit: the plan, one step per node that the edit changes",
 	"edit.go:retainShared": "Tree.Edit: the retains, one per child of a copied node",

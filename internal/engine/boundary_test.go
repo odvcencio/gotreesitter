@@ -216,8 +216,8 @@ func CcoreTestEditBudget(t *gts.Tree, budget int64) (pageBytes int) {
 	return engine.CcoreTestEditBudget(engTree(t), budget)
 }
 
-func CcoreTestViewsOn(on bool, shortcutOff ...bool) func() {
-	return engine.CcoreTestViewsOn(on, shortcutOff...)
+func CcoreTestViewsOn(on bool, wholeText ...bool) func() {
+	return engine.CcoreTestViewsOn(on, wholeText...)
 }
 
 func CcoreTestViewCounters() (int64, int64, map[string]int64) {
@@ -239,8 +239,8 @@ func CcoreTestSupportedViewSelection(selection string) (bool, error) {
 	return engine.CcoreTestSupportedViewSelection(selection)
 }
 
-func CcoreTestShortcutOffForTest() bool {
-	return engine.CcoreTestShortcutOffForTest()
+func CcoreTestWholeText() bool {
+	return engine.CcoreTestWholeText()
 }
 
 func CcoreTestQuickReparses() int64 { return engine.CcoreTestQuickReparses() }

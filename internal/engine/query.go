@@ -456,6 +456,11 @@ func (q *Query) ExecuteNode(node *Node, lang *Language, source []byte) []QueryMa
 	return q.executeNode(node, lang, source)
 }
 
+// defaultQueryMatchWorkBudget bounds the steps of the attempt to match one pattern at one node.
+// It is far above what any sensible pattern needs on a node with fewer than 64 children, and
+// ends an exponential search within a few milliseconds.
+const defaultQueryMatchWorkBudget = 1_000_000
+
 // Exec creates a streaming cursor over matches rooted at node.
 func (q *Query) Exec(node *Node, lang *Language, source []byte) *QueryCursor {
 	c := &QueryCursor{

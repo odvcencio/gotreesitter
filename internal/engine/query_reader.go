@@ -18,9 +18,6 @@ type queryNodeReader[N comparable, C any] interface {
 	Symbol(N) Symbol
 	IsNamed(N) bool
 	IsMissing(N) bool
-	// SupertypeMask returns the node\'s recorded hidden-supertype bits (see
-	// Node.supertypeMask); a store without that record returns 0.
-	SupertypeMask(N) uint32
 	Type(N, *Language) string
 	StartByte(N) uint32
 	EndByte(N) uint32
@@ -28,14 +25,9 @@ type queryNodeReader[N comparable, C any] interface {
 	Parent(N) (N, bool)
 	ChildCount(N) int
 	Child(N, int) (N, bool)
-	ChildNamed(N, int) (bool, bool)
 	ChildHasField(N, int, FieldID, *Language) bool
-	// childCanHaveLaterSiblingsWithField is can_have_later_siblings_with_this_field of
-	// C's tree cursor for the child (C/tree_cursor.c:506-621); true when the reader cannot tell.
-	childCanHaveLaterSiblingsWithField(N, int) bool
 	HasChildWithField(N, FieldID, *Language) bool
 
-	NewCapture(string, N) C
 	CaptureName(C) string
 	CaptureNode(C) N
 	CaptureTextOverride(C) string
@@ -72,7 +64,6 @@ type publicQueryReader struct{}
 func (publicQueryReader) IsNil(node *Node) bool                  { return node == nil }
 func (publicQueryReader) Symbol(node *Node) Symbol               { return node.Symbol() }
 func (publicQueryReader) IsNamed(node *Node) bool                { return node.IsNamed() }
-func (publicQueryReader) SupertypeMask(node *Node) uint32        { return node.supertypeMask() }
 func (publicQueryReader) IsMissing(node *Node) bool              { return node.IsMissing() }
 func (publicQueryReader) Type(node *Node, lang *Language) string { return node.Type(lang) }
 func (publicQueryReader) StartByte(node *Node) uint32            { return node.StartByte() }
@@ -98,10 +89,6 @@ func (publicQueryReader) Child(node *Node, index int) (*Node, bool) {
 	}
 	child := nodeChildAtForReason(node, index, materializeForQuery)
 	return child, child != nil
-}
-func (publicQueryReader) ChildNamed(node *Node, index int) (bool, bool) {
-	entry, ok := nodeChildEntryAtNoMaterialize(node, index)
-	return ok && stackEntryNodeIsNamed(entry), ok
 }
 func (publicQueryReader) ChildHasField(parent *Node, index int, field FieldID, lang *Language) bool {
 	if field == 0 {
@@ -143,10 +130,6 @@ func queryChildCanHaveLaterSiblingsWithField(parent *Node, index int) bool {
 	return !ok || later
 }
 
-func (publicQueryReader) childCanHaveLaterSiblingsWithField(parent *Node, index int) bool {
-	return queryChildCanHaveLaterSiblingsWithField(parent, index)
-}
-
 func (r publicQueryReader) HasChildWithField(parent *Node, field FieldID, lang *Language) bool {
 	if parent == nil {
 		return false
@@ -160,9 +143,6 @@ func (r publicQueryReader) HasChildWithField(parent *Node, field FieldID, lang *
 		}
 	}
 	return false
-}
-func (publicQueryReader) NewCapture(name string, node *Node) QueryCapture {
-	return QueryCapture{CaptureName: name, Node: node}
 }
 func (publicQueryReader) CaptureName(capture QueryCapture) string { return capture.CaptureName }
 func (publicQueryReader) CaptureNode(capture QueryCapture) *Node  { return capture.Node }

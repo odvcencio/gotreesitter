@@ -774,7 +774,7 @@ func TestV1InvariantGateR4EditSession(t *testing.T) {
 // them pinned C has confirmed, and the allocations of a reparse without an edit.
 func v1InvariantSession(t *testing.T, languageName string, lang *gts.Language, source []byte, wholeText bool) (int, int, float64) {
 	t.Helper()
-	defer bind.ShortcutOff(bind.ShortcutOff(wholeText))
+	defer bind.WholeText(bind.WholeText(wholeText))
 	parser := gts.NewParser(lang)
 	tree, err := parser.Parse(source)
 	if err != nil {

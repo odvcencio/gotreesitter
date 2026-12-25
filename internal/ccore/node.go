@@ -560,46 +560,6 @@ func (r NodeReader) laterAtLevel(lv fieldLevel, field *uint16) bool {
 	return false
 }
 
-// VisitFieldStops visits visible children for which C/tree_cursor.c:506-621
-// gives a field and no later sibling with that field. It walks the raw child
-// lists once so materialization can preserve the answer after flattening.
-func (r NodeReader) VisitFieldStops(self Node, ledger *Ledger, visit func(uint32) bool) bool {
-	type frame struct {
-		it    childIter
-		level fieldLevel // this hidden node's entry in its parent's child list
-	}
-	var inline [16]frame
-	frames := append(inline[:0], frame{it: r.iterate(self, 0)})
-	var i uint32
-	for len(frames) > 0 {
-		top := &frames[len(frames)-1]
-		var child Node
-		if !top.it.next(&child) {
-			frames = frames[:len(frames)-1]
-			continue
-		}
-		level := fieldLevel{top.it.prod, int(top.it.structural) - 1, r.S.extra(child.H)}
-		if r.relevant(&child, true) {
-			var field uint16
-			later := r.laterAtLevel(level, &field)
-			for j := len(frames) - 1; j > 0 && !later; j-- {
-				later = r.laterAtLevel(frames[j].level, &field)
-			}
-			if field != 0 && !later && !visit(i) {
-				return false
-			}
-			i++
-		} else if r.relevantCount(&child, true) > 0 {
-			var ok bool
-			frames, ok = Push(ledger, frames, frame{it: r.iterate(child, 0), level: level})
-			if !ok {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 // Child is C ts_node_child (C/node.c:593): the child at index i among the visible children.
 func (r NodeReader) Child(n Node, i uint32) (Node, bool) { return r.child(n, i, true) }
 
