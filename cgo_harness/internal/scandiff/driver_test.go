@@ -51,7 +51,26 @@ func sdTestCall(t *testing.T, d *Driver, mask []bool, state []byte) Record {
 	}
 }
 
-func sdTestMask() []bool { return []bool{true} }
+func sdTestMask() []bool { return []bool{true, true} }
+
+// TestDriverGivesARowOfTheTable: the runtime passes a pointer into the table
+// of valid tokens, so a scanner that reads one entry too many sees the next
+// row. Behind a mask that is no row there are zeros.
+func TestDriverGivesARowOfTheTable(t *testing.T) {
+	d := sdTestNewDriver(t)
+	if n := d.RowCount(); n != 3 {
+		t.Fatalf("RowCount = %d, want 3", n)
+	}
+	d.SetSource([]byte("abcdef"))
+	fakeSetModeForTest(4, 0)
+	defer fakeSetModeForTest(0, 0)
+	if r := sdTestCall(t, d, []bool{true, true}, nil); !r.Found {
+		t.Error("the entry behind row 1 is not set, want the first entry of row 2")
+	}
+	if r := sdTestCall(t, d, []bool{false, true}, nil); r.Found {
+		t.Error("the entry behind a mask that is no row is set, want zero")
+	}
+}
 
 // TestDriverRejectsOversizedState: a state longer than the serialization
 // contract (C/parser.h:14, 1,024 bytes; C/parser.c:409) must be rejected

@@ -60,8 +60,10 @@ typedef struct {
   uint32_t zero_payload; // bytes to clear right after create() (0: leave the scanner's own create() result)
   int rg_set;
   TSRange rg;
+  uint32_t rows; // rows of the table external_scanner.states
   // The scanner gets copies of the mask and the saved state in zero-filled buffers, so a read past their end
-  // sees zeros: the same on every run, not whatever follows a Go slice in memory.
+  // sees zeros: the same on every run, not whatever follows a Go slice in memory. A mask that is a row of the
+  // table is not copied (sd_mask).
   bool mbuf[512];
   char stbuf[TREE_SITTER_SERIALIZATION_BUFFER_SIZE];
   char dbg[TREE_SITTER_SERIALIZATION_BUFFER_SIZE]; // the lexer's serialization buffer, kept across calls as in a parse
@@ -175,9 +177,20 @@ static const char *sd_read(void *payload, uint32_t byte, TSPoint pos, uint32_t *
   return d->src + byte;
 }
 
+// sd_row_count is one more than the largest external lex state any parse state uses.
+static uint32_t sd_row_count(const TSLanguage *lang) {
+  uint32_t max = 0;
+  for (uint32_t s = 0; s < lang->state_count; s++) {
+    TSLexerMode m = ts_language_lex_mode_for_state(lang, s);
+    if (m.external_lex_state > max) max = m.external_lex_state;
+  }
+  return max + 1;
+}
+
 static sd_driver *sd_new(const void *lang) {
   sd_driver *d = calloc(1, sizeof *d);
   d->lang = (const TSLanguage *)lang;
+  d->rows = d->lang->external_scanner.states ? sd_row_count(d->lang) : 0;
   d->create = d->lang->external_scanner.create;
   d->destroy = d->lang->external_scanner.destroy;
   d->scan = d->lang->external_scanner.scan;
@@ -250,6 +263,21 @@ static void sd_close_payload(sd_driver *d) {
   d->payload_made = 0;
 }
 
+// sd_mask returns the mask as the scanner gets it. The runtime passes a pointer to a row of the table
+// (C/language.h:213), so a scanner that reads one entry too many reads the next row; Nushell's does. For a mask
+// that is a row the scanner gets that row, and for any other mask a copy with zeros behind it. Row 0 is never
+// used for a scan.
+static const bool *sd_mask(sd_driver *d, const bool *mask) {
+  uint32_t n = d->lang->external_token_count;
+  for (uint32_t i = 1; i < d->rows; i++) {
+    const bool *row = d->lang->external_scanner.states + (size_t)i * n;
+    if (memcmp(row, mask, n * sizeof *mask) == 0) return row;
+  }
+  memset(d->mbuf, 0, sizeof d->mbuf);
+  memcpy(d->mbuf, mask, n < sizeof d->mbuf ? n : sizeof d->mbuf);
+  return d->mbuf;
+}
+
 // sd_call is one external lex step. mask has external_token_count entries.
 static void sd_call(sd_driver *d, uint32_t off, uint32_t row, uint32_t col,
                     const bool *mask, const char *state, uint32_t state_len, sd_out *out) {
@@ -277,8 +305,7 @@ static void sd_call(sd_driver *d, uint32_t off, uint32_t row, uint32_t col,
   Length pos = {off, {row, col}};
   ts_lexer_reset(&d->lexer, pos);
 
-  memset(d->mbuf, 0, sizeof d->mbuf);
-  memcpy(d->mbuf, mask, d->lang->external_token_count < sizeof d->mbuf ? d->lang->external_token_count : sizeof d->mbuf);
+  const bool *valid = sd_mask(d, mask);
   memset(d->stbuf, 0, sizeof d->stbuf);
   if (state_len > 0) memcpy(d->stbuf, state, state_len);
   // The jump target is made valid (sigsetjmp) before the handler is exposed,
@@ -310,7 +337,7 @@ static void sd_call(sd_driver *d, uint32_t off, uint32_t row, uint32_t col,
   // C passes data=NULL, length=0 when there is no previous external token.
   d->deserialize(d->payload, state_len ? d->stbuf : NULL, state_len);
   sd_phase = 3;
-  bool found = d->scan(d->payload, &d->lexer.data, d->mbuf);
+  bool found = d->scan(d->payload, &d->lexer.data, valid);
   out->did_get_column = d->lexer.did_get_column;
   uint32_t look = 0;
   ts_lexer_finish(&d->lexer, &look);
@@ -334,15 +361,6 @@ static void sd_call(sd_driver *d, uint32_t off, uint32_t row, uint32_t col,
   sd_jmp = NULL;
 }
 
-// sd_row_count is one more than the largest external lex state any parse state uses.
-static uint32_t sd_row_count(sd_driver *d) {
-  uint32_t max = 0;
-  for (uint32_t s = 0; s < d->lang->state_count; s++) {
-    TSLexerMode m = ts_language_lex_mode_for_state(d->lang, s);
-    if (m.external_lex_state > max) max = m.external_lex_state;
-  }
-  return max + 1;
-}
 static uint32_t sd_external_count(sd_driver *d) { return d->lang->external_token_count; }
 static const bool *sd_states(sd_driver *d) { return d->lang->external_scanner.states; }
 static const char *sd_lang_name(sd_driver *d) { return d->lang->name; }
@@ -506,7 +524,7 @@ func (x *Driver) LangName() string {
 }
 
 // RowCount is the number of external lex states of the loaded language (rows of C's table, row 0 included).
-func (x *Driver) RowCount() int { return int(C.sd_row_count(x.d)) }
+func (x *Driver) RowCount() int { return int(x.d.rows) }
 
 // ExternalCount is the number of external tokens.
 func (x *Driver) ExternalCount() int { return int(C.sd_external_count(x.d)) }

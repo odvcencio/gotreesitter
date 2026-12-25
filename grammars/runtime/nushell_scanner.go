@@ -143,6 +143,14 @@ func (sc nushellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalL
 
 	s := payload.(*nushellScannerState)
 
+	// scanner.c:116-118 returns when valid_symbols[ERROR_SENTINEL] is set. The grammar has only three
+	// external tokens, so C reads the first entry of the next row there. That entry is set only
+	// behind the row of error recovery, in which all three tokens are valid.
+	if nushellValid(validSymbols, nushellTokRawStringBegin) && nushellValid(validSymbols, nushellTokRawStringContent) &&
+		nushellValid(validSymbols, nushellTokRawStringEnd) {
+		return false
+	}
+
 	// RAW_STRING_BEGIN: r#+'
 	if nushellValid(validSymbols, nushellTokRawStringBegin) && s.level == 0 {
 		// Skip whitespace
