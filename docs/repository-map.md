@@ -146,6 +146,7 @@ ordinary cleanup.
 
 ## Related documentation
 
+- [from-cgo-bindings.md](from-cgo-bindings.md) — Switching from the official Go binding or smacker's
 - [v1-migration.md](v1-migration.md) — Upgrade guide from `v0.59.0` to `v1.0`
 - [versioning.md](versioning.md) — `v1.x` semantic versioning and compatibility policy
 - [grammar-format-v1.md](grammar-format-v1.md) — Grammar Format v1 wire specification
