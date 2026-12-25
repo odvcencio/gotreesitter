@@ -15,7 +15,7 @@ target):
 | --- | --- | --- |
 | 650 | External tests move into `roottest/`, and benchmark helpers move into `internal/benchfixtures`. | Done |
 | 550 | Regression-test folder under `roottest/` and corpus store exist; codename tests removed per language. | Done |
-| 550 | Generated grammar shims merged by build constraint and subset registration generated. The `grammars/` part (at most 60 top-level files) is not met: `grammars/` holds more than 900 top-level files. | Root part done |
+| 550 | Generated grammar shims merged by build constraint and subset registration generated. The `grammars/` part (at most 60 top-level files) is not met: `grammars/` holds 832 top-level files. | Root part done |
 | 500 | First engine subsystem moved into `internal/` with its supporting root files. | Done |
 | 120 | Legacy engine files and their tests deleted ([#1929](https://github.com/odvcencio/gotreesitter/pull/1929), [#1930](https://github.com/odvcencio/gotreesitter/pull/1930)). | Done |
 | 25 (now **12**) | Root keeps only the generated `cmd/facadegen` facade and contract/race stubs (fact extractors moved to `m31labs.dev/canopy/pkg/facts`); engine lives in `internal/engine`, scanner leaf in `internal/scanner`, and diagnostics in `internal/diag`. | Done (`12/12`) |
