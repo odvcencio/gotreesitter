@@ -696,3 +696,5 @@
 - NewExternalSymbolResolver: removed	#2205	read Language.ExternalSymbols and Language.SymbolNames
 - RunExternalScanner: removed	#2205	call lang.ExternalScanner.Scan
 - Token.ExternalScannerStartByte: removed	#2205	always 0 since v1.0.0-rc.1
+- (*Node).Edit: removed	#2203	delete the call: Tree.Edit also moves the nodes that you hold
+- NewTree: removed	#2203	parse the text with Parser.Parse; the constructors of nodes went in v1.0.0-rc.1

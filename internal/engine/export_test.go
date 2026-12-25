@@ -356,15 +356,6 @@ func CcoreTestBreakLink(t *Tree) { t.ccoreOwnerOf().edits-- }
 // CcoreTestStripCore removes the core tree from a public tree (a tree from the present engine).
 func CcoreTestStripCore(t *Tree) { t.ccoreOwnerOf().releaseCore() }
 
-// CcoreTestOwnerOverlayActive reports whether t currently serves edits through
-// a public edit overlay (e.g. after a refused or unrepresentable Tree.Edit).
-func CcoreTestOwnerOverlayActive(t *Tree) bool {
-	if o := t.ccoreOwnerOf(); o != nil {
-		return o.hasEditOverlay()
-	}
-	return false
-}
-
 // CcoreTestEditsDescribe is ccoreEditsDescribe.
 func CcoreTestEditsDescribe(oldSrc, newSrc []byte, edits []InputEdit) bool {
 	return ccoreEditsDescribe(oldSrc, newSrc, edits)
@@ -392,19 +383,16 @@ func CcoreTestStoreLiveSlots(t *Tree) int {
 // CcoreTestCoreWalk reads a core tree through the core's reader: the end byte of its root (0 for a released tree).
 func CcoreTestCoreWalk(ct *ccore.Tree) int { return int((&ccore.Parser{}).RootEnd(ct)) }
 
-// These helpers expose ccoreEdit
-// (reports whether the core tree took the edit), ccoreRoot (the core root after
-// the edit) and ccoreLink.
-func CcoreTestSeamEdit(t *Tree, e InputEdit) bool { return t.ccoreEdit(e) }
+// CcoreTestSeamRoot is ccoreRoot, the core root after the edits, and CcoreTestSeamLink is ccoreLink.
 func CcoreTestSeamRoot(t *Tree) (root uint32, ok bool) {
 	h, ok := t.ccoreRoot()
 	return uint32(h), ok
 }
 func CcoreTestSeamLink(t *Tree) *ccore.Tree { return t.ccoreLink() }
 
-// CcoreTestEditBudget sets the budget that Tree.Edit charges the pages of an edit against
-// (the budget of the request that built the tree) and returns the page bytes the tree's
-// core store holds now.
+// CcoreTestEditBudget sets the budget of the parse that built the tree and returns the page
+// bytes that the tree's core store holds now. An edit that brings the store to the budget
+// makes the next parse a fresh one.
 func CcoreTestEditBudget(t *Tree, budget int64) (pageBytes int) {
 	st := t.ccoreOwnerOf()
 	st.budget = budget
@@ -479,13 +467,6 @@ func CcoreTestViewHeaders(t *Tree) (int64, bool) {
 // the highlight apart.
 func HighlighterTestTree(h *Highlighter, tree *Tree) []HighlightRange {
 	return h.highlightTree(tree, tree.Source())
-}
-
-// CcoreTestSparseOff makes Tree.Edit on a tree with exposed nodes below the root
-// fall back to the public edit overlay until the returned function runs.
-func CcoreTestSparseOff() func() {
-	prev := ccoreTestSparseOff.Swap(true)
-	return func() { ccoreTestSparseOff.Store(prev) }
 }
 
 // CcoreTestViewTable counts the nodes below the root that exist.
@@ -634,10 +615,6 @@ func CcoreTestEager(t *Tree) *Tree {
 		if rd.HasChanges(v) {
 			s.flags |= nodeFlagDirty
 		}
-		s.flags |= nodeFlagExtendAtEndBoundary
-		if rd.S.DependsOnColumn(v.H) {
-			s.flags |= nodeFlagDependsOnColumn
-		}
 		return &Node{owner: newSyntheticOwner(s)}
 	}
 	rootNode := makeNode(rootVal, true)
@@ -710,6 +687,75 @@ func CcoreTestEager(t *Tree) *Tree {
 		out.edits = append([]InputEdit(nil), t.edits...)
 	}
 	return out
+}
+
+type syntheticFieldWork struct {
+	val ccore.Node
+	n   *Node
+}
+
+// populateSyntheticFieldLookups computes FieldPath overrides bottom-up where C
+// ts_node_child_by_field_id differs from direct-child fieldIDs (inherited fields
+// into visible/hidden subtrees).
+func populateSyntheticFieldLookups(rd ccore.NodeReader, post []syntheticFieldWork) {
+	if rd.S == nil || rd.T == nil {
+		return
+	}
+	for i := len(post) - 1; i >= 0; i-- {
+		cur := post[i]
+		s := cur.n.owner.synthetic
+		prod := rd.S.ProductionID(cur.val.H)
+		var cand [16]FieldID
+		cands := cand[:0]
+		addCand := func(f FieldID) {
+			if f == 0 {
+				return
+			}
+			for _, x := range cands {
+				if x == f {
+					return
+				}
+			}
+			cands = append(cands, f)
+		}
+		if int(prod) < len(rd.T.FieldSlices) {
+			sl := rd.T.FieldSlices[prod]
+			if end := int(sl[0]) + int(sl[1]); end <= len(rd.T.FieldEntries) {
+				for _, e := range rd.T.FieldEntries[sl[0]:end] {
+					addCand(FieldID(e.FieldID))
+				}
+			}
+		}
+		for _, f := range s.fieldIDs {
+			addCand(f)
+		}
+		for _, fid := range cands {
+			var direct *Node
+			for ci, f := range s.fieldIDs {
+				if f == fid && ci < len(s.children) {
+					direct = s.children[ci]
+					break
+				}
+			}
+			var want *Node
+			if path, ok := rd.FieldPath(cur.val, uint16(fid)); ok {
+				target := cur.n
+				for _, step := range path {
+					target = target.Child(int(step))
+					if target == nil {
+						break
+					}
+				}
+				want = target
+			}
+			if want != direct {
+				if s.fieldLookup == nil {
+					s.fieldLookup = make(map[FieldID]*Node, 2)
+				}
+				s.fieldLookup[fid] = want
+			}
+		}
+	}
 }
 
 func CcoreTestMaxDepth() int { return ccoreMaxDepth }

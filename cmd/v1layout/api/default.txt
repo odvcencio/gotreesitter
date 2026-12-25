@@ -108,7 +108,6 @@ func *Node.Children() []*Node
 func *Node.DescendantCount() int
 func *Node.DescendantForByteRange(startByte uint32, endByte uint32) *Node
 func *Node.DescendantForPointRange(startPoint Point, endPoint Point) *Node
-func *Node.Edit(edit InputEdit)
 func *Node.EndByte() uint32
 func *Node.EndPoint() Point
 func *Node.FieldNameForChild(i int, lang *Language) string
@@ -323,7 +322,6 @@ func NewQuery(source string, lang *Language) (*Query, error)
 func NewQueryWithOptions(source string, lang *Language, opts ...QueryOption) (*Query, error)
 func NewRewriter(source []byte) *Rewriter
 func NewTagger(lang *Language, tagsQuery string, opts ...TaggerOption) (*Tagger, error)
-func NewTree(root *Node, source []byte, lang *Language) *Tree
 func NewTreeCursor(node *Node, tree *Tree) *TreeCursor
 func NewTreeCursorFromTree(tree *Tree) *TreeCursor
 func OutlineReport.Candidates() int

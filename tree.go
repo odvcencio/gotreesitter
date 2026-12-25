@@ -219,13 +219,6 @@ func (n *Node) DescendantForPointRange(startPoint Point, endPoint Point) *Node {
 	return (*Node)(unsafe.Pointer(r0))
 }
 
-// Edit adjusts this node's byte/point span for a source edit.
-// Unlike Tree.Edit, Node.Edit ignores trivial no-op edits and does not append
-// to Tree.Edits(), while dropping core incremental reuse on core-backed trees.
-func (n *Node) Edit(edit InputEdit) {
-	(*engine.Node)(unsafe.Pointer(n)).Edit(valueCast[InputEdit, engine.InputEdit](edit))
-}
-
 // EndByte returns the byte offset where this node ends (exclusive).
 func (n *Node) EndByte() uint32 {
 	r0 := (*engine.Node)(unsafe.Pointer(n)).EndByte()
@@ -527,8 +520,13 @@ func (t *Tree) DescendantForUTF16Range(startCodeUnit uint32, endCodeUnit uint32)
 	return (*Node)(unsafe.Pointer(r0))
 }
 
-// Edit records an edit on this tree. Call this before ParseIncremental to
-// inform the parser which regions changed.
+// Edit tells the tree about an edit of its text. Call it for each edit before
+// ParseIncremental. The nodes of the tree, also those that the caller holds, move with
+// the text.
+//
+// An edit may reach past the end of the text, as in C. An edit that ends before it starts,
+// or that makes the text longer than 4 GiB, is recorded but does not move the nodes, and
+// the next parse does not use the tree.
 func (t *Tree) Edit(edit InputEdit) {
 	(*engine.Tree)(unsafe.Pointer(t)).Edit(valueCast[InputEdit, engine.InputEdit](edit))
 }
@@ -999,14 +997,6 @@ func IncludedRangesForUTF16(source []uint16, ranges []UTF16Range) ([]Range, bool
 func NewRewriter(source []byte) *Rewriter {
 	r0 := engine.NewRewriter(source)
 	return (*Rewriter)(unsafe.Pointer(r0))
-}
-
-// NewTree creates a new Tree.
-//
-// Deprecated: NewTree wraps a hand-built pointer tree. Parse source with a Parser to get a Tree instead.
-func NewTree(root *Node, source []byte, lang *Language) *Tree {
-	r0 := engine.NewTree((*engine.Node)(unsafe.Pointer(root)), source, lang.engine())
-	return (*Tree)(unsafe.Pointer(r0))
 }
 
 // NewTreeCursor creates a cursor starting at the given node.

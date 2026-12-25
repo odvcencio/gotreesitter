@@ -35,15 +35,15 @@ func TestStoppedTreeLifecycleAndConcurrency(t *testing.T) {
 	if sz := rd.Size(tr.Root()); sz.Bytes() != 0 || sz.Row() != 0 || sz.Col() != 0 {
 		t.Fatalf("stopped error record size = %+v, want zero", sz)
 	}
-	if hash, rows := p.Records(tr, io.Discard); rows != 1 || hash == 0 {
+	hash, rows := p.Records(tr, io.Discard)
+	if rows != 1 || hash == 0 {
 		t.Fatalf("Records() = (%x, %d), want 1 row", hash, rows)
 	}
 
-	// Edit and EditWithin are safe no-ops on the static stopped tree.
+	// Edit is a safe no-op on the static stopped tree.
 	tr.Edit(Edit{StartByte: 0, OldEndByte: 0, NewEndByte: 1})
-	var led Ledger
-	if tr.EditWithin(Edit{StartByte: 0, OldEndByte: 0, NewEndByte: 1}, &led) {
-		t.Fatal("EditWithin succeeded on static stopped tree, want false")
+	if after, _ := p.Records(tr, io.Discard); after != hash {
+		t.Fatal("an edit changed the static stopped tree")
 	}
 
 	// Concurrent Copy, Records, and Release must be race-free.
