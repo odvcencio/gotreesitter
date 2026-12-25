@@ -47,12 +47,23 @@ func compareTreeEdits(t *testing.T, name string, exact bool) {
 		if err := cParser.SetLanguage(cLang); err != nil {
 			t.Fatal(err)
 		}
-		if random.Intn(3) == 0 { // parse a part of the text only
-			from := random.Intn(len(sample))
-			to := from + 1 + random.Intn(len(sample)-from)
-			a, b := editPoint(sample, from), editPoint(sample, to)
-			goParser.SetIncludedRanges([]gotreesitter.Range{{StartByte: uint32(from), EndByte: uint32(to), StartPoint: a, EndPoint: b}})
-			if err := cParser.SetIncludedRanges([]sitter.Range{{StartByte: uint(from), EndByte: uint(to), StartPoint: editPointOfC(a), EndPoint: editPointOfC(b)}}); err != nil {
+		if random.Intn(3) == 0 { // parse parts of the text only; they can touch, and be empty
+			ends := make([]int, 2*(1+random.Intn(3)))
+			for i := range ends {
+				if ends[i] = random.Intn(len(sample) + 1); i > 0 && random.Intn(3) == 0 {
+					ends[i] = ends[i-1]
+				}
+			}
+			slices.Sort(ends)
+			var goRanges []gotreesitter.Range
+			var cRanges []sitter.Range
+			for ; len(ends) > 0; ends = ends[2:] {
+				a, b := editPoint(sample, ends[0]), editPoint(sample, ends[1])
+				goRanges = append(goRanges, gotreesitter.Range{StartByte: uint32(ends[0]), EndByte: uint32(ends[1]), StartPoint: a, EndPoint: b})
+				cRanges = append(cRanges, sitter.Range{StartByte: uint(ends[0]), EndByte: uint(ends[1]), StartPoint: editPointOfC(a), EndPoint: editPointOfC(b)})
+			}
+			goParser.SetIncludedRanges(goRanges)
+			if err := cParser.SetIncludedRanges(cRanges); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -62,6 +73,9 @@ func compareTreeEdits(t *testing.T, name string, exact bool) {
 		}
 		cTree := cParser.Parse(sample, nil)
 		cParser.Close()
+		if d := differentAfterEdit(goTree.RootNode(), cTree.RootNode(), exact); d != "" {
+			t.Fatalf("%d bytes, included ranges %v: %s", len(sample), goParser.IncludedRanges(), d)
+		}
 
 		text, edits := slices.Clone(sample), ""
 		for range 1 + random.Intn(3) {

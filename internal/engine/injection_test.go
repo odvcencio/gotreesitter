@@ -837,8 +837,11 @@ func TestIncludedRangesMatchTreeEmptyStored(t *testing.T) {
 	if includedRangesMatchTree(empty, nil) {
 		t.Fatal("empty stored range must differ from unrestricted parsing")
 	}
-	if !includedRangesMatchTree(empty, []Range{{StartByte: 3, EndByte: 3}}) {
-		t.Fatal("empty stored range must match an empty parser range")
+	if !includedRangesMatchTree(empty, []Range{{StartByte: 5, EndByte: 5}}) {
+		t.Fatal("the same empty range must match")
+	}
+	if includedRangesMatchTree(&Tree{}, []Range{{StartByte: 5, EndByte: 5}}) {
+		t.Fatal("unrestricted parsing must differ from an empty parser range")
 	}
 	if !includedRangesMatchTree(&Tree{}, nil) {
 		t.Fatal("no ranges on either side must match")

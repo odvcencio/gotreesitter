@@ -268,7 +268,7 @@ func (p *Parser) CancellationFlag() *uint32 {
 	return r0
 }
 
-// IncludedRanges returns a copy of the configured include ranges.
+// IncludedRanges returns the parts of the text that the parser reads, or nil if it reads all of it.
 func (p *Parser) IncludedRanges() []Range {
 	r0 := (*engine.Parser)(unsafe.Pointer(p)).IncludedRanges()
 	return sliceCast[engine.Range, Range](r0)
@@ -413,8 +413,10 @@ func (p *Parser) SetCancellationFlag(flag *uint32) {
 	(*engine.Parser)(unsafe.Pointer(p)).SetCancellationFlag(flag)
 }
 
-// SetIncludedRanges configures parser include ranges.
-// Tokens outside these ranges are skipped.
+// SetIncludedRanges makes the parser read only these parts of the text, or all of it if there are
+// none. The ranges come in order and do not overlap, but they can touch, and they can be empty: a
+// parser with nothing but empty ranges reads nothing (C ts_parser_set_included_ranges). C refuses
+// other ranges. This method sorts them, and joins those that overlap.
 func (p *Parser) SetIncludedRanges(ranges []Range) {
 	(*engine.Parser)(unsafe.Pointer(p)).SetIncludedRanges(sliceCast[Range, engine.Range](ranges))
 }

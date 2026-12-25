@@ -2,9 +2,10 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/odvcencio/gotreesitter/internal/ccore"
@@ -359,25 +360,16 @@ func (p *Parser) CancellationFlag() *uint32 {
 	return p.cancellationFlag
 }
 
-// SetIncludedRanges configures parser include ranges.
-// Tokens outside these ranges are skipped.
+// SetIncludedRanges makes the parser read only these parts of the text, or all of it if there are
+// none. The ranges come in order and do not overlap, but they can touch, and they can be empty: a
+// parser with nothing but empty ranges reads nothing (C ts_parser_set_included_ranges). C refuses
+// other ranges. This method sorts them, and joins those that overlap.
 func (p *Parser) SetIncludedRanges(ranges []Range) {
-	if p == nil {
+	if p == nil || slices.Equal(p.included, ranges) {
 		return
 	}
-	if len(ranges) == 0 {
-		if len(p.included) == 0 && len(p.ccoreIncluded) == 0 {
-			return
-		}
-		p.included = nil
-		p.ccoreIncluded = nil
-		return
-	}
-	if len(p.included) > 0 && p.ccoreIncludedMatches(ranges) {
-		return
-	}
-	p.included = normalizeIncludedRanges(ranges)
-	p.setCcoreIncludedRanges(ranges)
+	p.included = orderedRanges(ranges)
+	p.ccoreIncluded = ccoreRangesOf(p.included)
 }
 
 // SetIncludedUTF16Ranges configures parser include ranges from UTF-16
@@ -392,14 +384,12 @@ func (p *Parser) SetIncludedUTF16Ranges(source []uint16, ranges []UTF16Range) bo
 	return true
 }
 
-// IncludedRanges returns a copy of the configured include ranges.
+// IncludedRanges returns the parts of the text that the parser reads, or nil if it reads all of it.
 func (p *Parser) IncludedRanges() []Range {
-	if p == nil || len(p.included) == 0 {
+	if p == nil {
 		return nil
 	}
-	out := make([]Range, len(p.included))
-	copy(out, p.included)
-	return out
+	return slices.Clone(p.included)
 }
 
 // TokenSource provides tokens to the parser.
@@ -442,10 +432,6 @@ type closeableTokenSource interface {
 
 type resettableTokenSource interface {
 	Reset(source []byte)
-}
-
-type includedRangeAwareTokenSource interface {
-	setIncludedRanges([]Range) bool
 }
 
 // errorSymbol is the well-known symbol ID used for error nodes.
@@ -1063,7 +1049,7 @@ func canReuseUnchangedTree(source []byte, oldTree *Tree, lang *Language, include
 	if oldTree == nil || oldTree.language != lang || len(oldTree.edits) != 0 {
 		return false
 	}
-	if (len(oldTree.includedRanges) != 0 || len(included) != 0) && !includedRangesMatchTree(oldTree, included) {
+	if !includedRangesMatchTree(oldTree, included) {
 		return false
 	}
 	oldSource := oldTree.source
@@ -1079,40 +1065,12 @@ func canReuseUnchangedTree(source []byte, oldTree *Tree, lang *Language, include
 	return bytes.Equal(oldSource, source)
 }
 
-func allRangesEmpty(ranges []Range) bool {
-	for _, r := range ranges {
-		if r.EndByte > r.StartByte {
-			return false
-		}
-	}
-	return true
-}
-
 func includedRangesMatchTree(oldTree *Tree, included []Range) bool {
 	var old []Range
 	if oldTree != nil {
 		old = oldTree.includedRanges
 	}
-	if len(old) != 0 && len(included) == 0 && allRangesEmpty(old) {
-		return false
-	}
-	i, j := 0, 0
-	for {
-		for i < len(old) && old[i].EndByte <= old[i].StartByte {
-			i++
-		}
-		for j < len(included) && included[j].EndByte <= included[j].StartByte {
-			j++
-		}
-		if i == len(old) || j == len(included) {
-			return i == len(old) && j == len(included)
-		}
-		if old[i] != included[j] {
-			return false
-		}
-		i++
-		j++
-	}
+	return slices.Equal(old, included)
 }
 
 func markTruncatedTreeHasError(rt ParseRuntime, root *Node) {
@@ -1174,52 +1132,36 @@ func parserTailAllowsCleanAcceptance(source []byte, start, end uint32, included 
 	return true
 }
 
-func normalizeIncludedRanges(ranges []Range) []Range {
+// orderedRanges returns a copy of ranges that the core takes: in order, without an overlap
+// (C/lexer.c:478 ts_lexer_set_included_ranges). Ranges that touch stay apart, because a scanner can
+// ask whether one starts at its place (C/lexer.c:360). A range that ends before it starts is empty.
+func orderedRanges(ranges []Range) []Range {
 	if len(ranges) == 0 {
 		return nil
 	}
-	tmp := make([]Range, 0, len(ranges))
-	for _, r := range ranges {
-		if r.EndByte <= r.StartByte {
-			continue
+	out := slices.Clone(ranges)
+	for i := range out {
+		if r := &out[i]; r.EndByte < r.StartByte {
+			r.EndByte, r.EndPoint = r.StartByte, r.StartPoint
 		}
-		tmp = append(tmp, r)
 	}
-	if len(tmp) == 0 {
-		return nil
-	}
-	sort.Slice(tmp, func(i, j int) bool {
-		if tmp[i].StartByte != tmp[j].StartByte {
-			return tmp[i].StartByte < tmp[j].StartByte
-		}
-		return tmp[i].EndByte < tmp[j].EndByte
+	slices.SortFunc(out, func(a, b Range) int {
+		return cmp.Or(cmp.Compare(a.StartByte, b.StartByte), cmp.Compare(a.EndByte, b.EndByte))
 	})
-	out := make([]Range, 0, len(tmp))
-	cur := tmp[0]
-	for i := 1; i < len(tmp); i++ {
-		r := tmp[i]
-		if r.StartByte <= cur.EndByte {
-			if r.EndByte > cur.EndByte {
-				cur.EndByte = r.EndByte
-				cur.EndPoint = r.EndPoint
-			}
-			continue
+	n := 0
+	for _, r := range out {
+		if n == 0 || r.StartByte >= out[n-1].EndByte {
+			out[n] = r
+			n++
+		} else if last := &out[n-1]; r.EndByte > last.EndByte {
+			last.EndByte, last.EndPoint = r.EndByte, r.EndPoint
 		}
-		out = append(out, cur)
-		cur = r
 	}
-	out = append(out, cur)
-	return out
+	return out[:n]
 }
 
 func (p *Parser) wrapIncludedRanges(ts TokenSource) TokenSource {
 	if p == nil || ts == nil {
-		return ts
-	}
-	if aware, ok := ts.(includedRangeAwareTokenSource); ok && aware.setIncludedRanges(p.included) {
-		return ts
-	}
-	if len(p.included) == 0 {
 		return ts
 	}
 	return newIncludedRangeTokenSource(ts, p.included)
@@ -1235,10 +1177,7 @@ func newIncludedRangeTokenSource(base TokenSource, ranges []Range) TokenSource {
 	if base == nil || len(ranges) == 0 {
 		return base
 	}
-	ranges = normalizeIncludedRanges(ranges)
-	if len(ranges) == 0 {
-		return base
-	}
+	ranges = slices.DeleteFunc(slices.Clone(ranges), func(r Range) bool { return r.StartByte == r.EndByte })
 	return &includedRangeTokenSource{base: base, ranges: ranges}
 }
 

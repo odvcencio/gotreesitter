@@ -1,6 +1,9 @@
 package engine
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 // ParserPoolOption configures a ParserPool.
 type ParserPoolOption func(*parserPoolConfig)
@@ -45,7 +48,7 @@ func WithParserPoolTimeoutMicros(timeoutMicros uint64) ParserPoolOption {
 // WithParserPoolIncludedRanges sets default include ranges for pooled parsers.
 func WithParserPoolIncludedRanges(ranges []Range) ParserPoolOption {
 	return func(cfg *parserPoolConfig) {
-		cfg.included = normalizeIncludedRanges(ranges)
+		cfg.included = slices.Clone(ranges)
 	}
 }
 
