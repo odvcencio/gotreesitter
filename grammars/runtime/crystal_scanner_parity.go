@@ -246,18 +246,29 @@ func cryDeserializeExact(s *cryScannerState, buf []byte) {
 		if offset+3 > len(buf) {
 			return
 		}
-		hd := cryHeredoc{
-			allowEscapes: buf[offset] != 0,
-			started:      buf[offset+1] != 0,
-		}
+		allowEscapes := buf[offset] != 0
+		started := buf[offset+1] != 0
 		idLen := int(buf[offset+2])
 		offset += 3
 		if offset+idLen > len(buf) {
 			return
 		}
-		hd.identifier = append([]byte(nil), buf[offset:offset+idLen]...)
+		src := buf[offset : offset+idLen]
 		offset += idLen
-		s.heredocs = append(s.heredocs, hd)
+		n := len(s.heredocs)
+		if n < cap(s.heredocs) {
+			s.heredocs = s.heredocs[:n+1]
+			slot := &s.heredocs[n]
+			slot.allowEscapes = allowEscapes
+			slot.started = started
+			slot.identifier = append(slot.identifier[:0], src...)
+		} else {
+			s.heredocs = append(s.heredocs, cryHeredoc{
+				allowEscapes: allowEscapes,
+				started:      started,
+				identifier:   append([]byte(nil), src...),
+			})
+		}
 	}
 }
 
@@ -317,11 +328,19 @@ func (e *cryExactScan) heredocCurrentBufferSize() int {
 	return bytes
 }
 
-// popHeredoc ports pop_heredoc (C/src/scanner.c:205-213).
+// popHeredoc ports pop_heredoc (C/src/scanner.c:205-213), swap-rotating the
+// popped identifier buffer into the tail spare slot to retain capacity without
+// aliasing live entries.
 func (e *cryExactScan) popHeredoc() {
-	if len(e.st.heredocs) > 0 {
-		e.st.heredocs = append(e.st.heredocs[:0], e.st.heredocs[1:]...)
+	n := len(e.st.heredocs)
+	if n == 0 {
+		return
 	}
+	last := n - 1
+	popped := e.st.heredocs[0].identifier[:0]
+	copy(e.st.heredocs[:last], e.st.heredocs[1:])
+	e.st.heredocs[last].identifier = popped
+	e.st.heredocs = e.st.heredocs[:last]
 }
 
 // hasRoomForHeredoc ports has_room_for_heredoc (C/src/scanner.c:216-223).
@@ -332,7 +351,9 @@ func (e *cryExactScan) hasRoomForHeredoc(hd cryHeredoc) bool {
 	return e.heredocCurrentBufferSize()+len(hd.identifier) <= cryHeredocBufferSize
 }
 
-// pushHeredoc ports push_heredoc (C/src/scanner.c:228-245).
+// pushHeredoc ports push_heredoc (C/src/scanner.c:228-245), reusing spare
+// slice capacity when available so caller-borrowed identifier buffers stay
+// disjoint across shifts.
 func (e *cryExactScan) pushHeredoc(hd cryHeredoc) {
 	if e.hasActiveHeredoc() {
 		idx := 0
@@ -341,11 +362,22 @@ func (e *cryExactScan) pushHeredoc(hd cryHeredoc) {
 				break
 			}
 		}
-		e.st.heredocs = append(e.st.heredocs, cryHeredoc{})
-		copy(e.st.heredocs[idx+1:], e.st.heredocs[idx:])
+		n := len(e.st.heredocs)
+		if n < cap(e.st.heredocs) {
+			e.st.heredocs = e.st.heredocs[:n+1]
+		} else {
+			e.st.heredocs = append(e.st.heredocs, cryHeredoc{})
+		}
+		copy(e.st.heredocs[idx+1:], e.st.heredocs[idx:n])
 		e.st.heredocs[idx] = hd
 	} else {
-		e.st.heredocs = append(e.st.heredocs, hd)
+		n := len(e.st.heredocs)
+		if n < cap(e.st.heredocs) {
+			e.st.heredocs = e.st.heredocs[:n+1]
+			e.st.heredocs[n] = hd
+		} else {
+			e.st.heredocs = append(e.st.heredocs, hd)
+		}
 	}
 }
 
@@ -1133,13 +1165,18 @@ func cryScanExact(st *cryScannerState, lexer *gotreesitter.ExternalLexer, validS
 					if quoted && !gotEndQuote {
 						return false
 					}
+					if len(e.st.heredocs) >= cryMaxHeredocCount || e.heredocCurrentBufferSize()+wordLen > cryHeredocBufferSize {
+						return false
+					}
 					hd := cryHeredoc{
 						allowEscapes: !quoted,
 						started:      false,
-						identifier:   append([]byte(nil), word[:wordLen]...),
 					}
-					if !e.hasRoomForHeredoc(hd) {
-						return false
+					if n := len(e.st.heredocs); n < cap(e.st.heredocs) {
+						dst := e.st.heredocs[:n+1][n].identifier[:0]
+						hd.identifier = append(dst, word[:wordLen]...)
+					} else {
+						hd.identifier = append([]byte(nil), word[:wordLen]...)
 					}
 					e.pushHeredoc(hd)
 					e.setRes(cryExactHeredocStart)

@@ -214,9 +214,10 @@ func (phpExternalScanner) Deserialize(payload any, buf []byte) {
 	s.serializationIncomplete = false
 	// common/scanner.h:88-90: C empties the word of every entry it holds but keeps
 	// the entries, so the stack keeps its size (and serializes the empty entries)
-	// until the new state is longer.
+	// until the new state is longer. Reuse the word backing slices.
 	for i := range s.heredocs {
-		s.heredocs[i] = phpHeredoc{}
+		s.heredocs[i].endWordIndentAllowed = false
+		s.heredocs[i].word = s.heredocs[i].word[:0]
 	}
 
 	if len(buf) == 0 {
@@ -238,15 +239,27 @@ func (phpExternalScanner) Deserialize(payload any, buf []byte) {
 		if max := (len(buf) - size) / 4; wordLen > max {
 			wordLen = max
 		}
+		var dst []rune
+		if i < len(s.heredocs) {
+			dst = s.heredocs[i].word[:0]
+		} else if i < cap(s.heredocs) {
+			dst = s.heredocs[:i+1][i].word[:0]
+		}
 		if wordLen > 0 {
-			hd.word = make([]rune, 0, wordLen)
+			if cap(dst) < wordLen {
+				dst = make([]rune, 0, wordLen)
+			}
 			for j := 0; j < wordLen; j++ {
-				hd.word = append(hd.word, rune(int32(binary.LittleEndian.Uint32(buf[size:]))))
+				dst = append(dst, rune(int32(binary.LittleEndian.Uint32(buf[size:]))))
 				size += 4
 			}
 		}
+		hd.word = dst
 		if i < len(s.heredocs) {
 			s.heredocs[i] = hd // common/scanner.h:99-100 reuses the entry
+		} else if i < cap(s.heredocs) {
+			s.heredocs = s.heredocs[:i+1]
+			s.heredocs[i] = hd
 		} else {
 			s.heredocs = append(s.heredocs, hd) // common/scanner.h:102-104
 		}
@@ -315,7 +328,8 @@ func (s phpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 			lexer.Advance(true)
 		}
 
-		word := phpScanHeredocWord(lexer)
+		var wordBuf [32]rune
+		word := phpScanHeredocWordInto(lexer, wordBuf[:0])
 		if !phpRuneSliceEqual(word, hd.word) {
 			return false
 		}
@@ -336,19 +350,27 @@ func (s phpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer,
 
 	if isValid(phpTokHeredocStart) {
 		lexer.SetResultSymbol(syms[phpTokHeredocStart])
-		hd := phpHeredoc{}
-
 		for cIsSpace(phpLA(lexer)) {
 			lexer.Advance(true)
 		}
-
-		hd.word = phpScanHeredocWord(lexer)
-		if len(hd.word) == 0 {
+		var wordBuf [32]rune
+		word := phpScanHeredocWordInto(lexer, wordBuf[:0])
+		if len(word) == 0 {
 			return false
 		}
 		lexer.MarkEnd()
 
-		state.heredocs = append(state.heredocs, hd)
+		n := len(state.heredocs)
+		if n < cap(state.heredocs) {
+			state.heredocs = state.heredocs[:n+1]
+			slot := &state.heredocs[n]
+			slot.endWordIndentAllowed = false
+			slot.word = append(slot.word[:0], word...)
+		} else {
+			hd := phpHeredoc{word: make([]rune, len(word))}
+			copy(hd.word, word)
+			state.heredocs = append(state.heredocs, hd)
+		}
 		return true
 	}
 
@@ -410,8 +432,8 @@ func phpSkipWhitespace(lexer *gotreesitter.ExternalLexer) bool {
 	}
 }
 
-func phpScanHeredocWord(lexer *gotreesitter.ExternalLexer) []rune {
-	var result []rune
+func phpScanHeredocWordInto(lexer *gotreesitter.ExternalLexer, dst []rune) []rune {
+	result := dst[:0]
 	for phpIsValidNameChar(lexer) {
 		result = append(result, phpLA(lexer))
 		lexer.Advance(false)

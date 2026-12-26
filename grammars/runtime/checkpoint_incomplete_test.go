@@ -214,12 +214,12 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 			normal: func(p any) {
 				s := p.(*sqlScannerState)
 				s.started = true
-				s.tag = "tag"
+				s.tag = []byte("tag")
 			},
 			overflow: func(p any) {
 				s := p.(*sqlScannerState)
 				s.started = true
-				s.tag = strings.Repeat("a", sqlSerializationBufferSize-1)
+				s.tag = []byte(strings.Repeat("a", sqlSerializationBufferSize-1))
 			},
 			wantLength: 0,
 		},

@@ -89,6 +89,42 @@ func buildDockerfileBytes(inHeredoc, stripping bool, delims ...string) []byte {
 	return b
 }
 
+func buildCrystalHeredocBytes(ids ...string) []byte {
+	var b []byte
+	b = append(b, 0, 0, 0) // hasLeadingWhitespace, previousLineContinued, nLit
+	b = append(b, byte(len(ids)))
+	for i, id := range ids {
+		b = append(b, 1, byte(i&1), byte(len(id))) // allowEscapes, started, idLen
+		b = append(b, id...)
+	}
+	return b
+}
+
+func buildPhpHeredocBytes(words ...string) []byte {
+	var b []byte
+	b = append(b, byte(len(words)))
+	for _, w := range words {
+		b = append(b, 1) // endWordIndentAllowed
+		b = binary.LittleEndian.AppendUint32(b, uint32(len(w)))
+		for _, r := range w {
+			b = binary.LittleEndian.AppendUint32(b, uint32(r))
+		}
+	}
+	return b
+}
+
+func serdeFixtureCrystal() []byte {
+	return buildCrystalHeredocBytes("EOF_OUTER", "INNER_DOC")
+}
+
+func serdeFixturePhp() []byte {
+	return buildPhpHeredocBytes("EOF_OUTER", "INNER_DOC")
+}
+
+func serdeFixtureSql() []byte {
+	return []byte("\x01$body_tag$")
+}
+
 func serdeFixtureTlaplus() []byte {
 	ctx0 := buildTlaContextBytes([][2]int{{0, 2}, {1, 6}}, []int32{1, 2}, 2, true)
 	ctx1 := buildTlaContextBytes([][2]int{{0, 4}}, []int32{1}, 1, false)
@@ -118,6 +154,9 @@ func TestScannerSerdeRoundTripAndZeroAlloc(t *testing.T) {
 		{name: "ruby", scanner: rubyExternalScanner{}, fixture: serdeFixtureRuby()},
 		{name: "hcl", scanner: hclExternalScanner{}, fixture: serdeFixtureHcl()},
 		{name: "dockerfile", scanner: dockerfileExternalScanner{}, fixture: serdeFixtureDockerfile()},
+		{name: "crystal", scanner: crystalExternalScanner{}, fixture: serdeFixtureCrystal()},
+		{name: "php", scanner: phpExternalScanner{}, fixture: serdeFixturePhp()},
+		{name: "sql", scanner: sqlExternalScanner{}, fixture: serdeFixtureSql()},
 	}
 
 	for _, tc := range cases {
@@ -454,6 +493,190 @@ func TestScannerSerdeEdgeCasesAndScanReuse(t *testing.T) {
 			t.Fatalf("dockerfile steady-state cycle allocs = %.2f, want 0", allocs)
 		}
 	})
+
+	t.Run("crystal_pop_rotate_no_aliasing_and_cycle", func(t *testing.T) {
+		sc := crystalExternalScanner{}
+		state := sc.Create()
+		defer sc.Destroy(state)
+		buf := make([]byte, 1024)
+
+		initial := buildCrystalHeredocBytes("AAA", "BBBBB", "CCC")
+		sc.Deserialize(state, initial)
+
+		// Pop AAA via cryExactScan.
+		st := state.(*cryScannerState)
+		e := cryExactScan{st: st}
+		e.popHeredoc()
+		validStart := make([]bool, cryTokenCount)
+		validStart[cryExactHeredocStart] = true
+		openSrc := []byte("<<-DDDDDDD\n")
+		lex := newPortParityLexer(openSrc, 0, 0, 0)
+		raw := scanner.UnwrapHostLexer(lex)
+		if !sc.Scan(state, lex, validStart) {
+			t.Fatal("expected crystal heredoc start")
+		}
+		n := sc.Serialize(state, buf)
+		// pushHeredoc inserts unstarted DDDDDDD before active (started=true) BBBBB,
+		// yielding [DDDDDDD, BBBBB, CCC] with no aliasing.
+		want := []byte{0, 0, 0, 3, 1, 0, 7, 'D', 'D', 'D', 'D', 'D', 'D', 'D', 1, 1, 5, 'B', 'B', 'B', 'B', 'B', 1, 0, 3, 'C', 'C', 'C'}
+		if !bytes.Equal(buf[:n], want) {
+			t.Fatalf("crystal rotate mismatch:\ngot:  %x\nwant: %x", buf[:n], want)
+		}
+
+		// Steady-state deserialize + pop + push allocates nothing.
+		allocs := testing.AllocsPerRun(100, func() {
+			sc.Deserialize(state, initial)
+			e.popHeredoc()
+			raw.Reset(openSrc, 0, 0, 0)
+			if !sc.Scan(state, lex, validStart) {
+				t.Fatal("crystal heredoc start failed")
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("crystal steady-state cycle allocs = %.2f, want 0", allocs)
+		}
+	})
+
+	t.Run("php_stale_entries_and_heredoc_cycle", func(t *testing.T) {
+		sc := phpExternalScanner{}
+		state := sc.Create()
+		defer sc.Destroy(state)
+		buf := make([]byte, 1024)
+
+		initial := buildPhpHeredocBytes("AAA", "BBBBB")
+		sc.Deserialize(state, initial)
+
+		validEnd := make([]bool, phpTokenCount)
+		validEnd[phpTokHeredocEnd] = true
+		validStart := make([]bool, phpTokenCount)
+		validStart[phpTokHeredocStart] = true
+		endSrc := []byte("BBBBB;")
+		startSrc := []byte("CCCCCC\n")
+		lex := newPortParityLexer(endSrc, 0, 0, 0)
+		raw := scanner.UnwrapHostLexer(lex)
+
+		// Warm up.
+		if !sc.Scan(state, lex, validEnd) {
+			t.Fatal("php heredoc end warmup failed")
+		}
+		raw.Reset(startSrc, 0, 0, 0)
+		if !sc.Scan(state, lex, validStart) {
+			t.Fatal("php heredoc start warmup failed")
+		}
+		n := sc.Serialize(state, buf)
+		if !bytes.Contains(buf[:n], []byte{'C', 0, 0, 0}) || !bytes.Contains(buf[:n], []byte{'A', 0, 0, 0}) {
+			t.Fatalf("php cycle corrupted heredoc stack: %x", buf[:n])
+		}
+
+		allocs := testing.AllocsPerRun(100, func() {
+			sc.Deserialize(state, initial)
+			raw.Reset(endSrc, 0, 0, 0)
+			if !sc.Scan(state, lex, validEnd) {
+				t.Fatal("php heredoc end failed")
+			}
+			raw.Reset(startSrc, 0, 0, 0)
+			if !sc.Scan(state, lex, validStart) {
+				t.Fatal("php heredoc start failed")
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("php steady-state cycle allocs = %.2f, want 0", allocs)
+		}
+	})
+
+	t.Run("sql_tag_scan_reuse_and_failure_preserves_state", func(t *testing.T) {
+		sc := sqlExternalScanner{}
+		state := sc.Create()
+		defer sc.Destroy(state)
+
+		validStart := make([]bool, sqlTokDollarTagEnd+1)
+		validStart[sqlTokDollarTagStart] = true
+		validEnd := make([]bool, sqlTokDollarTagEnd+1)
+		validEnd[sqlTokDollarTagEnd] = true
+		startSrc := []byte("$body$")
+		failSrc := []byte("$unclosed")
+		lex := newPortParityLexer(startSrc, 0, 0, 0)
+		raw := scanner.UnwrapHostLexer(lex)
+		buf := make([]byte, 128)
+
+		// Warm up.
+		if !sc.Scan(state, lex, validStart) {
+			t.Fatal("sql start warmup failed")
+		}
+		raw.Reset(startSrc, 0, 0, 0)
+		if !sc.Scan(state, lex, validEnd) {
+			t.Fatal("sql end warmup failed")
+		}
+		// Failed start scan must preserve previous tag.
+		raw.Reset(failSrc, 0, 0, 0)
+		if sc.Scan(state, lex, validStart) {
+			t.Fatal("expected unclosed dollar tag scan to fail")
+		}
+		if got := string(state.(*sqlScannerState).tag); got != "$body$" {
+			t.Fatalf("failed start scan mutated tag to %q, want $body$", got)
+		}
+
+		// >64B tag still succeeds for full parse.
+		longTag := "$" + strings.Repeat("a", 80) + "$"
+		raw.Reset([]byte(longTag), 0, 0, 0)
+		if !sc.Scan(state, lex, validStart) {
+			t.Fatal("long sql dollar tag failed")
+		}
+		if got := string(state.(*sqlScannerState).tag); got != longTag {
+			t.Fatalf("long tag mismatch: got %q, want %q", got, longTag)
+		}
+
+		// Reset to short tag and verify zero-alloc steady-state cycle.
+		sc.Deserialize(state, []byte{0})
+		raw.Reset(startSrc, 0, 0, 0)
+		if !sc.Scan(state, lex, validStart) {
+			t.Fatal("sql start reset failed")
+		}
+		raw.Reset(startSrc, 0, 0, 0)
+		if !sc.Scan(state, lex, validEnd) {
+			t.Fatal("sql end reset failed")
+		}
+		allocs := testing.AllocsPerRun(100, func() {
+			sc.Deserialize(state, []byte{0})
+			raw.Reset(startSrc, 0, 0, 0)
+			if !sc.Scan(state, lex, validStart) {
+				t.Fatal("sql start failed")
+			}
+			_ = sc.Serialize(state, buf)
+			raw.Reset(startSrc, 0, 0, 0)
+			if !sc.Scan(state, lex, validEnd) {
+				t.Fatal("sql end failed")
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("sql steady-state cycle allocs = %.2f, want 0", allocs)
+		}
+	})
+
+	t.Run("templ_switch_element_scan_zero_alloc", func(t *testing.T) {
+		sc := templExternalScanner{}
+		state := sc.Create()
+		defer sc.Destroy(state)
+
+		validSwitch := make([]bool, templTokenCount)
+		validSwitch[templTokSwitchElemText] = true
+		src := []byte("hello world case 1:")
+		lex := newPortParityLexer(src, 0, 0, 0)
+		raw := scanner.UnwrapHostLexer(lex)
+
+		if !sc.Scan(state, lex, validSwitch) {
+			t.Fatal("templ switch element warmup failed")
+		}
+		allocs := testing.AllocsPerRun(100, func() {
+			raw.Reset(src, 0, 0, 0)
+			if !sc.Scan(state, lex, validSwitch) {
+				t.Fatal("templ switch element scan failed")
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("templ switch element scan allocs = %.2f, want 0", allocs)
+		}
+	})
 }
 
 func BenchmarkScannerSerde(b *testing.B) {
@@ -466,6 +689,9 @@ func BenchmarkScannerSerde(b *testing.B) {
 		{name: "ruby", scanner: rubyExternalScanner{}, fixture: serdeFixtureRuby()},
 		{name: "hcl", scanner: hclExternalScanner{}, fixture: serdeFixtureHcl()},
 		{name: "dockerfile", scanner: dockerfileExternalScanner{}, fixture: serdeFixtureDockerfile()},
+		{name: "crystal", scanner: crystalExternalScanner{}, fixture: serdeFixtureCrystal()},
+		{name: "php", scanner: phpExternalScanner{}, fixture: serdeFixturePhp()},
+		{name: "sql", scanner: sqlExternalScanner{}, fixture: serdeFixtureSql()},
 	}
 
 	for _, tc := range cases {

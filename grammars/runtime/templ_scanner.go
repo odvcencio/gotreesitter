@@ -61,7 +61,9 @@ var templStatementKeywords = []string{
 	"//", "/*",
 	"if ", "else ", "for ", "switch ",
 }
-var templSwitchKeywords = []string{
+var templSwitchAllKeywords = []string{
+	"//", "/*",
+	"if ", "else ", "for ", "switch ",
 	"case ", "default:",
 }
 
@@ -221,10 +223,11 @@ func templScanElementTextC(s *templState, lexer *gotreesitter.ExternalLexer, sym
 	lexer.SetResultSymbol(sym)
 	keywords := templStatementKeywords
 	if inSwitch {
-		keywords = append(append([]string{}, templStatementKeywords...), templSwitchKeywords...)
+		keywords = templSwitchAllKeywords
 	}
 	lexer.MarkEnd()
-	var buf []rune
+	var bufArr [32]rune
+	buf := bufArr[:0]
 	hasMarked := false
 	count := 0
 	if lexer.EOF() {
@@ -232,14 +235,20 @@ func templScanElementTextC(s *templState, lexer *gotreesitter.ExternalLexer, sym
 	}
 	done := false
 	for _, kw := range keywords {
-		if templFindKeywordC(&buf, lexer, kw) {
+		var ok bool
+		buf, ok = templFindKeywordC(buf, lexer, kw)
+		if ok {
 			done = true
 			break
 		}
 	}
-	if !done && templFindKeywordC(&buf, lexer, "@") {
-		s.sawAtSymbol = true
-		done = true
+	if !done {
+		var ok bool
+		buf, ok = templFindKeywordC(buf, lexer, "@")
+		if ok {
+			s.sawAtSymbol = true
+			done = true
+		}
 	}
 	if !done {
 		for _, ch := range buf {
@@ -282,30 +291,30 @@ func templScanElementTextC(s *templState, lexer *gotreesitter.ExternalLexer, sym
 }
 
 // templFindKeywordC is lookahead_buffer_find_keyword (scanner.c:42-73).
-func templFindKeywordC(buf *[]rune, lexer *gotreesitter.ExternalLexer, str string) bool {
-	runes := []rune(str)
-	length := len(runes)
-	for i := 0; i < len(*buf) && i < length; i++ {
-		if (*buf)[i] != runes[i] {
-			return false
+func templFindKeywordC(buf []rune, lexer *gotreesitter.ExternalLexer, str string) ([]rune, bool) {
+	// All keyword literals passed here are ASCII.
+	length := len(str)
+	for i := 0; i < len(buf) && i < length; i++ {
+		if buf[i] != rune(str[i]) {
+			return buf, false
 		}
 		length--
 	}
 	// C reads str[write_pos]; past the end of the keyword that is the NUL
 	// terminator, which no lookahead of a normal character equals.
-	start := len(*buf) // C: str_remaining = &str[write_pos], taken before the loop
+	start := len(buf) // C: str_remaining = &str[write_pos], taken before the loop
 	for i := 0; i < length; i++ {
 		var want rune
-		if idx := start + i; idx < len(runes) {
-			want = runes[idx]
+		if idx := start + i; idx < len(str) {
+			want = rune(str[idx])
 		}
 		if lexer.EOF() || lexer.Lookahead() != want {
-			return false
+			return buf, false
 		}
-		*buf = append(*buf, lexer.Lookahead())
+		buf = append(buf, lexer.Lookahead())
 		lexer.Advance(false)
 	}
-	return true
+	return buf, true
 }
 
 func templIsElemTextTerminator(ch rune) bool {
