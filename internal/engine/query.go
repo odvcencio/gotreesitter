@@ -25,8 +25,11 @@ type Query struct {
 	source   string
 	lang     *Language
 	core     *query.Query // source, compiled for lang
-	captures []string     // capture name by index
+	captures []string // capture name by index
 	patterns []queryPattern
+
+	highlightPriorities      []int32
+	highlightPrioritiesReady bool
 
 	disabledPatterns    []uint32
 	disabledCaptureName map[string]struct{}

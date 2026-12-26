@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -1078,4 +1079,79 @@ func TestHighlighterCapturePolicyPainter(t *testing.T) {
 			t.Fatalf("round %d\nadded: %+v\ngot  %+v\nwant %+v", round, added, got, want)
 		}
 	}
+}
+
+func TestHighlighterReuseNoTierLeakage(t *testing.T) {
+	lang := buildArithmeticLanguage()
+	querySrc := `
+(NUMBER) @number
+((expression) @expr_high (#set! priority 120))
+("+" @op_low (#set! priority 80))
+((NUMBER) @num_mid (#set! priority 110))
+`
+	reused, err := NewHighlighter(lang, querySrc)
+	if err != nil {
+		t.Fatalf("NewHighlighter: %v", err)
+	}
+	inputs := []string{
+		"1+2+3",
+		"42",
+		"",
+		"7+8",
+		"   ",
+		"1",
+		"10+20+30+40",
+		"",
+		"99+100",
+	}
+	for i, src := range inputs {
+		got := reused.Highlight([]byte(src))
+		fresh, err := NewHighlighter(lang, querySrc)
+		if err != nil {
+			t.Fatalf("step %d NewHighlighter: %v", i, err)
+		}
+		want := fresh.Highlight([]byte(src))
+		if !slices.Equal(got, want) {
+			t.Fatalf("step %d (%q):\ngot  %+v\nwant %+v", i, src, got, want)
+		}
+	}
+}
+
+func TestHighlightPatternPrioritiesConcurrent(t *testing.T) {
+	lang := buildArithmeticLanguage()
+	querySrc := `
+(NUMBER) @number
+((expression) @expr_high (#set! priority 120))
+("+" @op_low (#set! priority 80))
+`
+	q, err := NewQuery(querySrc, lang)
+	if err != nil {
+		t.Fatalf("NewQuery: %v", err)
+	}
+	tree, err := NewParser(lang).Parse([]byte("1+2+3"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	defer tree.Release()
+
+	want := []int32{100, 120, 80}
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				got := highlightPatternPriorities(q)
+				if !slices.Equal(got, want) {
+					t.Errorf("priorities = %v, want %v", got, want)
+					return
+				}
+				if matches := q.Execute(tree); len(matches) == 0 {
+					t.Errorf("Execute returned 0 matches")
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
