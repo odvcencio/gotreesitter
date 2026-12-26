@@ -142,6 +142,11 @@ func (haxeExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure is true because Deserialize sets justSawBrace for
+// both empty and non-empty buffers and Scan mutates it only immediately before
+// returning true.
+func (haxeExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (sc haxeExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*haxeState)
 

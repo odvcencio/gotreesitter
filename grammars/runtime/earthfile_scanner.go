@@ -136,6 +136,11 @@ func (earthfileExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure is true because Deserialize resets full state
+// (including empty buffers) and Scan/earthfileHandleEof mutate prevIndent and
+// hasSeenEof only immediately before returning true (C/src/scanner.c:110-131).
+func (earthfileExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (sc earthfileExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*earthfileState)
 

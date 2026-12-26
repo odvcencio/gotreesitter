@@ -156,6 +156,11 @@ func (firrtlExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure is true because Deserialize resets full state
+// (including empty buffers) and Scan mutates indents only immediately before
+// returning true.
+func (firrtlExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (sc firrtlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*firrtlState)
 

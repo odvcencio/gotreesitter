@@ -155,6 +155,11 @@ func (pugExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure is true because Deserialize resets full state
+// (including empty buffers, src/scanner.c:76-89) and Scan mutates indents only
+// immediately before returning true (src/scanner.c:98-143).
+func (pugExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 // Scan mirrors tree-sitter-pug src/scanner.c:98-143.
 func (sc pugExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, pugTokenCount)
