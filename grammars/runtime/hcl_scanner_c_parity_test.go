@@ -21,14 +21,14 @@ func TestHclSerializeRefusesAtBufferSizeLikeC(t *testing.T) {
 		s := &hclState{}
 		sum := 4
 		for i := 0; i < 7; i++ {
-			s.contextStack = append(s.contextStack, hclContext{ctxType: hclCtxHeredocTemplate, heredocIdentifier: strings.Repeat("a", 119)})
+			s.contextStack = append(s.contextStack, hclContext{ctxType: hclCtxHeredocTemplate, heredocIdentifier: []byte(strings.Repeat("a", 119))})
 			sum += 8 + 119
 		}
 		last := total - sum - 8
 		if last < 0 || last > 127 {
 			t.Fatalf("test setup: identifier of %d bytes", last)
 		}
-		s.contextStack = append(s.contextStack, hclContext{ctxType: hclCtxHeredocTemplate, heredocIdentifier: strings.Repeat("a", last)})
+		s.contextStack = append(s.contextStack, hclContext{ctxType: hclCtxHeredocTemplate, heredocIdentifier: []byte(strings.Repeat("a", last))})
 		return s
 	}
 	buf := make([]byte, 4096)
@@ -59,7 +59,7 @@ func TestHclCharMaxIs127OnEveryTarget(t *testing.T) {
 	scanner := hclExternalScanner{}
 	s := &hclState{}
 	for _, id := range []int{127, 128} {
-		s.contextStack = []hclContext{{ctxType: hclCtxHeredocTemplate, heredocIdentifier: strings.Repeat("a", id)}}
+		s.contextStack = []hclContext{{ctxType: hclCtxHeredocTemplate, heredocIdentifier: []byte(strings.Repeat("a", id))}}
 		n := scanner.Serialize(s, make([]byte, 4096))
 		if id == 127 && n != 4+8+id {
 			t.Errorf("identifier of %d bytes: serialized %d bytes, want %d", id, n, 4+8+id)
