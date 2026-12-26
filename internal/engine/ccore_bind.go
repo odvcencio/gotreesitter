@@ -3724,7 +3724,8 @@ func (o *treeOwner) highlightMatches(
 	priorities := highlightPatternPriorities(q)
 	hasDisabledCaps := len(q.disabledCaptureName) > 0
 	nodes := newCaptureNodes(o, cur, root)
-	var scratchCaps []QueryCapture
+	var scratchCapsBuf [8]QueryCapture
+	scratchCaps := scratchCapsBuf[:0]
 
 	var nm query.NodeMatch
 	for cur.Next(&nm) {

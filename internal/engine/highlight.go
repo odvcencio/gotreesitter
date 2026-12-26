@@ -58,6 +58,9 @@ type Highlighter struct {
 	execBuffer         queryExecBuffer
 	rangeBuffer        []HighlightRange
 	resolvedBuffer     []HighlightRange
+	otherTiers         []highlightTier
+	tierLayerBuffer    []HighlightRange
+	tierSpareBuffer    []HighlightRange
 }
 
 // HighlighterOption configures a Highlighter.
@@ -320,12 +323,13 @@ func (s highlightSpan) inside(offset, size uint32) highlightSpan {
 }
 
 func (h *Highlighter) highlightTreeRanges(tree *Tree, source []byte, span highlightSpan, strict bool) ([]HighlightRange, error) {
-	tiers := highlightTiers{base: h.rangeBuffer[:0]}
+	tiers := highlightTiers{base: h.rangeBuffer[:0], others: h.otherTiers[:0]}
 	usedCore := false
 	if o := ccoreDirectOwnerOf(tree.RootNode()); o != nil {
 		if h.execBuffer.coreCursor, usedCore = o.highlightMatches(h.query, tree.RootNode(), tree.Language(), source, h.execBuffer.coreCursor, span, &tiers); usedCore {
 			if tiers.empty() && h.injections == nil {
 				h.rangeBuffer = tiers.base[:0]
+				h.otherTiers = tiers.others[:0]
 				return nil, nil
 			}
 		}
@@ -333,6 +337,8 @@ func (h *Highlighter) highlightTreeRanges(tree *Tree, source []byte, span highli
 	if !usedCore {
 		matches := h.query.executeNodeIntoBuffer(tree.RootNode(), tree.Language(), source, &h.execBuffer)
 		if len(matches) == 0 && h.injections == nil {
+			h.rangeBuffer = tiers.base[:0]
+			h.otherTiers = tiers.others[:0]
 			return nil, nil
 		}
 		// Most highlight patterns have exactly one capture per match, so pre-sizing
@@ -344,12 +350,15 @@ func (h *Highlighter) highlightTreeRanges(tree *Tree, source []byte, span highli
 	}
 	err := h.appendInjectedRanges(tree, source, span, &tiers, strict)
 	h.rangeBuffer = tiers.base[:0]
+	h.otherTiers = tiers.others[:0]
 
 	if err != nil || tiers.empty() {
 		return nil, err
 	}
-	resolved := tiers.resolve(h.resolvedBuffer[:0])
+	resolved, layer, spare := tiers.resolveWithScratch(h.resolvedBuffer[:0], h.tierLayerBuffer[:0], h.tierSpareBuffer[:0])
 	h.resolvedBuffer = resolved[:0]
+	h.tierLayerBuffer = layer[:0]
+	h.tierSpareBuffer = spare[:0]
 
 	return visibleHighlights(resolved, span), nil
 }
@@ -422,13 +431,24 @@ func disableNonHighlightCaptures(q *Query) {
 
 // highlightPatternPriorities returns the priority of each pattern of q, or nil
 // when no pattern sets one. The last (#set! priority N) directive of a pattern
-// decides; a value that is not an integer leaves the default.
+// decides; a value that is not an integer leaves the default. The returned slice
+// is strictly read-only.
 func highlightPatternPriorities(q *Query) []int32 {
+	if q == nil {
+		return nil
+	}
+	if q.highlightPrioritiesReady {
+		return q.highlightPriorities
+	}
+	return computeHighlightPatternPriorities(q.patterns)
+}
+
+func computeHighlightPatternPriorities(patterns []queryPattern) []int32 {
 	var priorities []int32
-	for pattern := range q.patterns {
+	for pattern := range patterns {
 		priority, set := int32(defaultHighlightPriority), false
-		for i := range q.patterns[pattern].predicates {
-			pred := &q.patterns[pattern].predicates[i]
+		for i := range patterns[pattern].predicates {
+			pred := &patterns[pattern].predicates[i]
 			if pred.kind != predicateSet || pred.leftCapture != "" || pred.literal != "priority" || len(pred.values) == 0 {
 				continue
 			}
@@ -442,7 +462,7 @@ func highlightPatternPriorities(q *Query) []int32 {
 			continue
 		}
 		if priorities == nil {
-			priorities = make([]int32, len(q.patterns))
+			priorities = make([]int32, len(patterns))
 			for j := range priorities {
 				priorities[j] = defaultHighlightPriority
 			}
@@ -488,6 +508,12 @@ func (t *highlightTiers) add(priority int32, r HighlightRange) {
 			t.others[i].ranges = append(t.others[i].ranges, r)
 			return
 		}
+	}
+	n := len(t.others)
+	if n < cap(t.others) {
+		buf := t.others[:n+1][n].ranges[:0]
+		t.others = append(t.others, highlightTier{priority: priority, ranges: append(buf, r)})
+		return
 	}
 	t.others = append(t.others, highlightTier{priority: priority, ranges: []HighlightRange{r}})
 }
@@ -595,10 +621,19 @@ func highlightRangesWithin(ranges []HighlightRange, parts []Range) []HighlightRa
 // lower priority, which shows through it. scratch is reusable space for the
 // result, which may still hold resets.
 func (t *highlightTiers) resolve(scratch []HighlightRange) []HighlightRange {
+	resolved, _, _ := t.resolveWithScratch(scratch, nil, nil)
+	return resolved
+}
+
+func (t *highlightTiers) resolveWithScratch(scratch, layerScratch, spareScratch []HighlightRange) (resolved, layer, spare []HighlightRange) {
 	if len(t.others) == 0 {
-		return resolveOverlapsInto(t.base, scratch)
+		return resolveOverlapsInto(t.base, scratch), layerScratch, spareScratch
 	}
-	tiers := make([]highlightTier, 0, len(t.others)+1)
+	var tiersBuf [8]highlightTier
+	tiers := tiersBuf[:0]
+	if need := len(t.others) + 1; need > cap(tiers) {
+		tiers = make([]highlightTier, 0, need)
+	}
 	tiers = append(tiers, highlightTier{priority: defaultHighlightPriority, ranges: t.base})
 	tiers = append(tiers, t.others...)
 	slices.SortFunc(tiers, func(a, b highlightTier) int { return cmp.Compare(a.priority, b.priority) })
@@ -610,11 +645,13 @@ func (t *highlightTiers) resolve(scratch []HighlightRange) []HighlightRange {
 	// resolved and spare, so with an odd number of overlays the first tier starts
 	// in a fresh buffer. The last overlay then lands in scratch, which the caller
 	// keeps. A buffer too small for a later tier is replaced by a larger one.
-	var resolved, layer, spare []HighlightRange
+	layer = layerScratch[:0]
 	if len(tiers)%2 == 1 {
-		resolved = scratch
+		resolved = scratch[:0]
+		spare = spareScratch[:0]
 	} else {
-		spare = scratch
+		spare = scratch[:0]
+		resolved = spareScratch[:0]
 	}
 	resolved = resolveOverlapsInto(tiers[0].ranges, resolved)
 	for _, tier := range tiers[1:] {
@@ -622,7 +659,7 @@ func (t *highlightTiers) resolve(scratch []HighlightRange) []HighlightRange {
 		overlaid := overlayHighlightRangesInto(resolved, layer, spare)
 		resolved, spare = overlaid, resolved
 	}
-	return resolved
+	return resolved, layer, spare
 }
 
 // overlayHighlightRangesInto returns lower with every byte that upper covers given
@@ -692,13 +729,14 @@ func resolveOverlapsInto(ranges []HighlightRange, dst []HighlightRange) []Highli
 
 	sorted := compactNonEmptyHighlightRanges(ranges)
 	if len(sorted) == 0 {
-		return nil
+		return dst[:0]
 	}
 	sortHighlightRanges(sorted)
 
+	var stackBuf [16]HighlightRange
 	resolver := highlightOverlapResolver{
 		ranges: sorted,
-		stack:  make([]HighlightRange, 0, 8),
+		stack:  stackBuf[:0],
 		result: prepareHighlightResult(dst, len(sorted)),
 		curPos: sorted[0].StartByte,
 	}

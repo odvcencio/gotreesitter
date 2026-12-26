@@ -60,6 +60,8 @@ func compileQuery(source string, lang *Language, opts queryCompileOptions) (*Que
 			return nil, fmt.Errorf("query: %w in the pattern at line %d", err, line)
 		}
 	}
+	q.highlightPriorities = computeHighlightPatternPriorities(q.patterns)
+	q.highlightPrioritiesReady = true
 	return q, nil
 }
 
