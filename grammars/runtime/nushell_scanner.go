@@ -137,6 +137,10 @@ func (nushellExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure is true because level is only written immediately
+// before returning true in raw_string_begin and raw_string_end.
+func (nushellExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (sc nushellExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, nushellTokenCount)
 	syms := sc.symbolTable()

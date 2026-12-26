@@ -163,6 +163,11 @@ func (rustExternalScanner) SupportsIncrementalReuse() bool { return true }
 // hash count before it resumes scanning after a reused subtree.
 func (rustExternalScanner) UsesExternalScannerCheckpoints() bool { return true }
 
+// PreservesStateOnScanFailure is true because rustScanRawStringStartC
+// (tree-sitter-rust src/scanner.c:83) only writes openingHashCount immediately
+// before returning true.
+func (rustExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (scanner rustExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	return scanner.scanC(payload, lexer, validSymbols)
 }
