@@ -938,6 +938,11 @@ func (nimExternalScanner) Deserialize(payload any, buf []byte) {
 	s.layoutStack = append(s.layoutStack, buf...)
 }
 
+// PreservesStateOnScanFailure is true because Deserialize resets layoutStack
+// (including empty buffers) and Scan mutates it only immediately before
+// returning ctx.finish(...) (true).
+func (nimExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (sc nimExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 
 	s := payload.(*nimState)

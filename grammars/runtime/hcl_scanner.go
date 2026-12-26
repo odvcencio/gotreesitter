@@ -286,6 +286,11 @@ func (hclExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure is true because Deserialize resets contextStack
+// (including empty buffers) and Scan pushes/pops only immediately before
+// returning true.
+func (hclExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (scanner hclExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*hclState)
 
