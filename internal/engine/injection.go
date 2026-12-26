@@ -680,29 +680,62 @@ type combinedInjection struct {
 // span, without parsing them, in the order of their first matches. The tree is of the language
 // self, which is embedded in the language outer; outer is empty for the document itself.
 func (q *Query) injections(tree *Tree, lang *Language, source []byte, outer, self string, span highlightSpan) []Injection {
-	found, combined := q.injectionsIn(tree, lang, source, outer, self, span)
-	if len(combined) > 0 && (span.start > 0 || uint64(span.end) < uint64(len(source))) {
-		// The text of a combined document outside of span counts too.
-		all, places := q.injectionsIn(tree, lang, source, outer, self, wholeDocument)
-		for name, i := range combined {
-			if j, ok := places[name]; ok {
-				found[i] = all[j]
-			}
-		}
-	}
+	_, found := q.injectionsReuse(tree, lang, source, outer, self, span, nil, nil)
 	return found
 }
 
-// injectionsIn returns the injections as far as their matches touch span, and the places of
-// the combined ones among them.
-func (q *Query) injectionsIn(tree *Tree, lang *Language, source []byte, outer, self string, span highlightSpan) ([]Injection, map[combinedInjection]int) {
+// injectionsReuse is injections backed by a caller-owned QueryCursor and scratch
+// slice. Found injections are appended to dst; the returned second slice aliases
+// the newly appended tail so recursive callers that pass the updated dst and
+// slice back to their own start offset never overwrite an outer frame's matches.
+func (q *Query) injectionsReuse(tree *Tree, lang *Language, source []byte, outer, self string, span highlightSpan, cursor *QueryCursor, dst []Injection) ([]Injection, []Injection) {
+	if cursor == nil {
+		var local QueryCursor
+		cursor = &local
+	}
+	start := len(dst)
+	var combined map[combinedInjection]int
+	dst, combined = q.injectionsInReuse(tree, lang, source, outer, self, span, cursor, dst)
+	if len(combined) > 0 && (span.start > 0 || uint64(span.end) < uint64(len(source))) {
+		// The text of a combined document outside of span counts too.
+		allStart := len(dst)
+		var places map[combinedInjection]int
+		dst, places = q.injectionsInReuse(tree, lang, source, outer, self, wholeDocument, cursor, dst)
+		for name, i := range combined {
+			if j, ok := places[name]; ok {
+				dst[start+i] = dst[allStart+j]
+			}
+		}
+		clear(dst[allStart:])
+		dst = dst[:allStart]
+	}
+	return dst, dst[start:]
+}
+
+// injectionsInReuse appends the injections as far as their matches touch span to
+// dst, returning the updated slice and the positions of combined injections
+// relative to the start of this call's appended segment.
+func (q *Query) injectionsInReuse(tree *Tree, lang *Language, source []byte, outer, self string, span highlightSpan, cursor *QueryCursor, dst []Injection) ([]Injection, map[combinedInjection]int) {
 	root := tree.RootNode()
 	if root == nil {
-		return nil, nil
+		return dst, nil
 	}
-	var found []Injection
+	start := len(dst)
 	var combined map[combinedInjection]int
-	cursor := q.Exec(root, lang, source)
+	cursor.resetForExec(q, root, lang, source)
+	defer func() {
+		if cursor.coreCursor != nil {
+			cursor.endCore()
+		}
+		cursor.coreNodeCursor = nil
+		clear(cursor.coreCapSlab)
+		clear(cursor.captureScratch)
+		clear(cursor.directiveScratch.caps)
+		cursor.coreCapSlab = cursor.coreCapSlab[:0]
+		cursor.captureScratch = cursor.captureScratch[:0]
+		cursor.directiveScratch.caps = cursor.directiveScratch.caps[:0]
+		cursor.directiveScratch.pos = cursor.directiveScratch.pos[:0]
+	}()
 	cursor.SetByteRange(span.start, span.end)
 	for {
 		match, ok := cursor.NextMatch()
@@ -716,20 +749,20 @@ func (q *Query) injectionsIn(tree *Tree, lang *Language, source []byte, outer, s
 		if match.setDirective(q, "injection.combined") != nil {
 			name := combinedInjection{match.PatternIndex, inj.Language}
 			if i, ok := combined[name]; ok {
-				found[i].Ranges = append(found[i].Ranges, inj.Ranges...)
+				dst[start+i].Ranges = append(dst[start+i].Ranges, inj.Ranges...)
 				continue
 			}
 			if combined == nil {
 				combined = make(map[combinedInjection]int)
 			}
-			combined[name] = len(found)
+			combined[name] = len(dst) - start
 		}
-		found = append(found, inj)
+		dst = append(dst, inj)
 	}
 	for _, i := range combined {
-		found[i].Ranges = joinRanges(found[i].Ranges)
+		dst[start+i].Ranges = joinRanges(dst[start+i].Ranges)
 	}
-	return found, combined
+	return dst, combined
 }
 
 // injection returns what a match of an injection query injects, or false for nothing.

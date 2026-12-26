@@ -173,3 +173,56 @@ func BenchmarkHighlightIncremental(b *testing.B) {
 	}
 	tree.Release()
 }
+
+// makeMarkdownBenchmarkSource returns a multi-section Markdown document with
+// repeated fenced Go, Python, JSON, and Bash code blocks, comparable in scale
+// to BenchmarkHighlightDiff.
+func makeMarkdownBenchmarkSource(sectionCount int) []byte {
+	var sb strings.Builder
+	sb.Grow(sectionCount * 420)
+	for i := 0; i < sectionCount; i++ {
+		fmt.Fprintf(&sb, "# Section %d\n\nParagraph with `inline` text.\n\n", i)
+		fmt.Fprintf(&sb, "```go\npackage p\nfunc f%d(x int) int {\n\treturn x + %d\n}\n```\n\n", i, i)
+		fmt.Fprintf(&sb, "```python\ndef py_%d(x):\n    return {\"id\": %d, \"val\": x}\n```\n\n", i, i)
+		fmt.Fprintf(&sb, "```json\n{\"section\": %d, \"ok\": true, \"tags\": [\"a\", \"b\"]}\n```\n\n", i)
+		fmt.Fprintf(&sb, "```bash\necho \"section %d\"\nif [ -n \"$HOME\" ]; then ls -la; fi\n```\n\n", i)
+	}
+	return []byte(sb.String())
+}
+
+// BenchmarkHighlightMarkdown measures highlighting a multi-section Markdown
+// document with fenced Go, Python, JSON, and Bash injections.
+func BenchmarkHighlightMarkdown(b *testing.B) {
+	entry := grammars.DetectLanguageByName("markdown")
+	if entry == nil {
+		b.Skip("markdown grammar not available")
+	}
+
+	lang := entry.Language()
+	sections := max(1, benchmarkFuncCount(b)/10)
+	src := makeMarkdownBenchmarkSource(sections)
+
+	var opts []gotreesitter.HighlighterOption
+	if entry.TokenSourceFactory != nil {
+		factory := entry.TokenSourceFactory
+		opts = append(opts, gotreesitter.WithTokenSourceFactory(func(s []byte) gotreesitter.TokenSource {
+			return factory(s, lang)
+		}))
+	}
+
+	hl, err := gotreesitter.NewHighlighter(lang, entry.HighlightQuery, opts...)
+	if err != nil {
+		b.Fatalf("NewHighlighter failed: %v", err)
+	}
+
+	b.ReportAllocs()
+	b.SetBytes(int64(len(src)))
+	b.ResetTimer()
+
+	for i := 0; i < b.N; i++ {
+		ranges := hl.Highlight(src)
+		if len(ranges) == 0 {
+			b.Fatal("highlight returned no ranges")
+		}
+	}
+}
