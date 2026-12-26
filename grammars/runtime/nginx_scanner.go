@@ -159,6 +159,11 @@ func (nginxExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure is true because Deserialize resets full state
+// (including empty buffers, C/src/scanner.c:75-87) and Scan mutates indents
+// only immediately before returning true.
+func (nginxExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (sc nginxExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	syms := sc.symbolTable()
 

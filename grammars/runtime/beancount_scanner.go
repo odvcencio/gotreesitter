@@ -189,6 +189,11 @@ func (beancountExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure is true because Deserialize resets full state
+// (including empty buffers) and Scan mutates eofReturned and orgSectionStack
+// only immediately before returning true.
+func (beancountExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (s beancountExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, s.externalToToken, beancountTokenCount)
 	symbols := s.symbolTable()
