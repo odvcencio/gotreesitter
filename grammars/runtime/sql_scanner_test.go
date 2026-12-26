@@ -17,14 +17,14 @@ func TestSQLScannerCheckpointRoundTrip(t *testing.T) {
 
 	for _, tag := range []string{"", "$$", "$named_42$", "$" + strings.Repeat("x", sqlMaxDollarTagBytes-2) + "$"} {
 		t.Run(checkpointTagName(tag), func(t *testing.T) {
-			original := &sqlScannerState{started: tag != "", tag: tag}
+			original := &sqlScannerState{started: tag != "", tag: []byte(tag)}
 			n := scanner.Serialize(original, buf)
 			if n == 0 {
 				t.Fatalf("reachable scanner state %q was not checkpointable", tag)
 			}
-			restored := &sqlScannerState{started: true, tag: "$stale$"}
+			restored := &sqlScannerState{started: true, tag: []byte("$stale$")}
 			scanner.Deserialize(restored, buf[:n])
-			if restored.tag != tag || restored.started != (tag != "") {
+			if string(restored.tag) != tag || restored.started != (tag != "") {
 				t.Fatalf("checkpoint round trip tag = %q, want %q", restored.tag, tag)
 			}
 		})
@@ -42,20 +42,20 @@ func TestSQLScannerAcceptsUncheckpointableDollarTagForFullParse(t *testing.T) {
 		t.Fatalf("valid uncheckpointable tag was rejected: len=%d ok=%v", len(tag), ok)
 	}
 	buf := make([]byte, 4096)
-	if n := (sqlExternalScanner{}).Serialize(&sqlScannerState{started: true, tag: tooLongTag}, buf); n != 0 {
+	if n := (sqlExternalScanner{}).Serialize(&sqlScannerState{started: true, tag: []byte(tooLongTag)}, buf); n != 0 {
 		t.Fatalf("uncheckpointable scanner state serialized as %d bytes, want absent checkpoint", n)
 	}
 }
 
 func TestSQLScannerFailedClosePreservesCheckpointState(t *testing.T) {
 	scanner := sqlExternalScanner{}
-	state := &sqlScannerState{started: true, tag: "$wanted$"}
+	state := &sqlScannerState{started: true, tag: []byte("$wanted$")}
 	valid := make([]bool, sqlTokDollarTagEnd+1)
 	valid[sqlTokDollarTagEnd] = true
 	if scanner.Scan(state, newSQLExternalLexer([]byte("$other$"), 0, 0, 0), valid) {
 		t.Fatal("mismatched close tag scanned successfully")
 	}
-	if state.tag != "$wanted$" || !state.started {
+	if string(state.tag) != "$wanted$" || !state.started {
 		t.Fatalf("failed scan mutated tag to %q", state.tag)
 	}
 }

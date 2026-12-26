@@ -78,7 +78,7 @@ func registerSqlScanner() {
 // only while started is true.
 type sqlScannerState struct {
 	started                 bool
-	tag                     string
+	tag                     []byte
 	serializationIncomplete bool
 }
 
@@ -155,13 +155,13 @@ func (sqlExternalScanner) Deserialize(payload any, buf []byte) {
 	// scanner.cc:36-38
 	if len(buf) == 0 {
 		s.started = false
-		s.tag = ""
+		s.tag = s.tag[:0]
 		return
 	}
 	// scanner.cc:40-41: any non-zero first byte is started; the rest is the tag,
 	// whatever bytes it holds.
 	s.started = buf[0] != 0
-	s.tag = string(buf[1:])
+	s.tag = append(s.tag[:0], buf[1:]...)
 }
 
 // SupportsIncrementalReuse certifies the SQL scanner for subtree reuse. Its
@@ -185,11 +185,12 @@ func (sc sqlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 	// the tag, and the parser restores the saved state before the next scan; the port
 	// leaves the state alone on failure, which no scan can tell apart.
 	if sqlValid(validSymbols, sqlTokDollarTagStart) && !s.started {
-		tag, ok := scanSqlDollarTag(lexer, true)
+		var tagBuf [64]byte
+		tag, ok := scanSqlDollarTagInto(lexer, true, tagBuf[:0])
 		if !ok {
 			return false
 		}
-		s.tag = tag
+		s.tag = append(s.tag[:0], tag...)
 		s.started = true
 		lexer.MarkEnd()
 		lexer.SetResultSymbol(syms[sqlTokDollarTagStart])
@@ -220,6 +221,15 @@ func (sc sqlExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer
 // string (including the $ delimiters). Returns ("", false) if the current
 // position doesn't start a valid dollar tag (scanner.cc:70-94).
 func scanSqlDollarTag(lexer *gotreesitter.ExternalLexer, skipWhitespace bool) (string, bool) {
+	var tagBuf [64]byte
+	tag, ok := scanSqlDollarTagInto(lexer, skipWhitespace, tagBuf[:0])
+	if !ok {
+		return "", false
+	}
+	return string(tag), true
+}
+
+func scanSqlDollarTagInto(lexer *gotreesitter.ExternalLexer, skipWhitespace bool, dst []byte) ([]byte, bool) {
 	if skipWhitespace {
 		// scanner.cc:71
 		for sqlIsScannerWhitespace(cLookahead(lexer)) {
@@ -227,11 +237,11 @@ func scanSqlDollarTag(lexer *gotreesitter.ExternalLexer, skipWhitespace bool) (s
 		}
 	}
 	if cLookahead(lexer) != '$' {
-		return "", false
+		return nil, false
 	}
 	lexer.Advance(false)
 
-	tag := []byte{'$'}
+	tag := append(dst[:0], '$')
 	// scanner.cc:81: ASCII letters only.
 	for {
 		ch := cLookahead(lexer)
@@ -244,11 +254,11 @@ func scanSqlDollarTag(lexer *gotreesitter.ExternalLexer, skipWhitespace bool) (s
 
 	// scanner.cc:86
 	if cLookahead(lexer) != '$' {
-		return "", false
+		return nil, false
 	}
 	lexer.Advance(false)
 	tag = append(tag, '$')
-	return string(tag), true
+	return tag, true
 }
 
 // scanSqlDollarContent scans the body of a dollar-quoted string (scanner.cc:45-68):
@@ -256,7 +266,7 @@ func scanSqlDollarTag(lexer *gotreesitter.ExternalLexer, skipWhitespace bool) (s
 // both end it without a token (scanner.cc:51). The tag is compared as C does,
 // against its chars (signed bytes): an empty tag reads as NUL and never matches
 // (scanner.cc:53), so the scan runs to the end.
-func scanSqlDollarContent(lexer *gotreesitter.ExternalLexer, tag string, contentSym gotreesitter.Symbol) bool {
+func scanSqlDollarContent(lexer *gotreesitter.ExternalLexer, tag []byte, contentSym gotreesitter.Symbol) bool {
 	pos := 0
 	lexer.SetResultSymbol(contentSym)
 	lexer.MarkEnd()
@@ -289,7 +299,7 @@ func scanSqlDollarContent(lexer *gotreesitter.ExternalLexer, tag string, content
 // NUL or the end of input, and reports whether they are the tag (scanner.cc:96-106).
 // C appends each lookahead to a string of chars, which keeps its low eight bits,
 // and counts characters, not bytes. An empty tag matches with nothing read.
-func scanSqlDollarEndTag(lexer *gotreesitter.ExternalLexer, tag string) bool {
+func scanSqlDollarEndTag(lexer *gotreesitter.ExternalLexer, tag []byte) bool {
 	match := true
 	for i := 0; i < len(tag); i++ {
 		ch := cLookahead(lexer)

@@ -33,11 +33,11 @@ func TestSQLScannerCParityReproducers(t *testing.T) {
 		// matches with nothing read (:98-105). :120 started ends; the saved state is one byte.
 		{name: "damaged-started-empty-tag-ends", src: "\n", pos: 1, valid: end, state: &sqlScannerState{started: true}, found: true, sym: sqlTokDollarTagEnd, endByte: 1, wantState: "\x00"},
 		// :119-120 the end tag ends started and leaves the tag in the state.
-		{name: "end-tag-keeps-tag", src: "$$", valid: end, state: &sqlScannerState{started: true, tag: "$$"}, found: true, sym: sqlTokDollarTagEnd, endByte: 2, wantState: "\x00$$"},
+		{name: "end-tag-keeps-tag", src: "$$", valid: end, state: &sqlScannerState{started: true, tag: []byte("$$")}, found: true, sym: sqlTokDollarTagEnd, endByte: 2, wantState: "\x00$$"},
 		// :102 the end tag compares chars: U+0124 keeps its low byte, '$'.
-		{name: "end-tag-low-byte", src: "ĤĤ", valid: end, state: &sqlScannerState{started: true, tag: "$$"}, found: true, sym: sqlTokDollarTagEnd, endByte: 4},
+		{name: "end-tag-low-byte", src: "ĤĤ", valid: end, state: &sqlScannerState{started: true, tag: []byte("$$")}, found: true, sym: sqlTokDollarTagEnd, endByte: 4},
 		// :53 the tag is compared as signed chars: the byte 0xFF is -1 and does not equal U+00FF.
-		{name: "content-signed-tag-byte", src: "ÿ", valid: content, state: &sqlScannerState{started: true, tag: "\xff"}, found: false},
+		{name: "content-signed-tag-byte", src: "ÿ", valid: content, state: &sqlScannerState{started: true, tag: []byte("\xff")}, found: false},
 		// :53, :65 an empty tag reads as NUL and never matches: the scan advances to the end.
 		{name: "content-empty-tag-runs-on", src: "ab", valid: content, state: &sqlScannerState{started: true}, pos: 0, found: false},
 		// :81 C reads only ASCII letters in a tag name.
@@ -92,9 +92,9 @@ func TestSQLScannerCParityDeserialize(t *testing.T) {
 		{"\xff\xff\xff\xff", true, "\xff\xff\xff"},
 		{"\x01a\x00b", true, "a\x00b"},
 	} {
-		s := &sqlScannerState{started: true, tag: "stale"}
+		s := &sqlScannerState{started: true, tag: []byte("stale")}
 		sc.Deserialize(s, []byte(c.state))
-		if s.started != c.started || s.tag != c.tag {
+		if s.started != c.started || string(s.tag) != c.tag {
 			t.Errorf("Deserialize(%q) = started %v tag %q, want started %v tag %q", c.state, s.started, s.tag, c.started, c.tag)
 		}
 	}

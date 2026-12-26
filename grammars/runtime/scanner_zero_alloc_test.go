@@ -72,21 +72,22 @@ func TestScannerZeroAlloc(t *testing.T) {
 		matchSrc := []byte("tag$rest")
 		mismatchSrc := []byte("txg$rest")
 		nulSrc := []byte{'t', 0, 'g'}
+		tagBytes := []byte("tag")
 		if allocs := testing.AllocsPerRun(100, func() {
 			raw.Reset(matchSrc, 0, 0, 0)
-			if !scanSqlDollarEndTag(lx, "tag") {
+			if !scanSqlDollarEndTag(lx, tagBytes) {
 				t.Fatal("expected match")
 			}
 			raw.Reset(mismatchSrc, 0, 0, 0)
-			if scanSqlDollarEndTag(lx, "tag") {
+			if scanSqlDollarEndTag(lx, tagBytes) {
 				t.Fatal("expected mismatch")
 			}
 			raw.Reset(matchSrc, 0, 0, 0)
-			if !scanSqlDollarEndTag(lx, "") {
+			if !scanSqlDollarEndTag(lx, nil) {
 				t.Fatal("expected empty tag match")
 			}
 			raw.Reset(nulSrc, 0, 0, 0)
-			if scanSqlDollarEndTag(lx, "tag") {
+			if scanSqlDollarEndTag(lx, tagBytes) {
 				t.Fatal("expected NUL early stop")
 			}
 		}); allocs != 0 {
@@ -95,21 +96,21 @@ func TestScannerZeroAlloc(t *testing.T) {
 
 		// Verify exact lexer advancement on mismatch, empty, and NUL early stop.
 		raw.Reset(mismatchSrc, 0, 0, 0)
-		if scanSqlDollarEndTag(lx, "tag") {
+		if scanSqlDollarEndTag(lx, tagBytes) {
 			t.Fatal("expected mismatch")
 		}
 		if got := lx.Lookahead(); got != '$' {
 			t.Fatalf("after mismatch lookahead = %q, want '$' (advanced all len(tag) chars)", got)
 		}
 		raw.Reset(matchSrc, 0, 0, 0)
-		if !scanSqlDollarEndTag(lx, "") {
+		if !scanSqlDollarEndTag(lx, nil) {
 			t.Fatal("expected empty tag match")
 		}
 		if got := lx.Lookahead(); got != 't' {
 			t.Fatalf("after empty tag lookahead = %q, want 't'", got)
 		}
 		raw.Reset(nulSrc, 0, 0, 0)
-		if scanSqlDollarEndTag(lx, "tag") {
+		if scanSqlDollarEndTag(lx, tagBytes) {
 			t.Fatal("expected NUL early stop")
 		}
 		if got := lx.Lookahead(); got != 0 {
