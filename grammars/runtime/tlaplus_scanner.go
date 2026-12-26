@@ -391,7 +391,13 @@ func (s *tlaScanner) reset() {
 	s.haveSeenProofKeyword = false
 }
 
-func (s *tlaScanner) serialize() []byte {
+func (s *tlaScanner) serializedSize() int {
+	jlistDepth := int16(len(s.jlists))
+	proofDepth := int16(len(s.proofs))
+	return 2 + int(jlistDepth)*3 + 2 + int(proofDepth)*4 + 4 + 1
+}
+
+func (s *tlaScanner) serializeInto(buf []byte) int {
 	// Layout:
 	//   int16: jlist_depth
 	//   for each jlist: uint8(type) + int16(alignment_column)
@@ -402,8 +408,6 @@ func (s *tlaScanner) serialize() []byte {
 	jlistDepth := int16(len(s.jlists))
 	proofDepth := int16(len(s.proofs))
 
-	size := 2 + int(jlistDepth)*3 + 2 + int(proofDepth)*4 + 4 + 1
-	buf := make([]byte, size)
 	offset := 0
 
 	binary.LittleEndian.PutUint16(buf[offset:], uint16(jlistDepth))
@@ -430,8 +434,9 @@ func (s *tlaScanner) serialize() []byte {
 	} else {
 		buf[offset] = 0
 	}
+	offset++
 
-	return buf
+	return offset
 }
 
 // deserialize ports scanner_deserialize (C/src/scanner.c:1016-1061) with bounds
@@ -1951,24 +1956,24 @@ func newTlaNestedScanner() *tlaNestedScanner {
 	}
 }
 
-func (ns *tlaNestedScanner) serialize() []byte {
+func (ns *tlaNestedScanner) serializedSize() int {
+	totalSize := 2 + (len(ns.enclosingContexts)+1)*4
+	for _, ctx := range ns.enclosingContexts {
+		totalSize += len(ctx)
+	}
+	totalSize += ns.currentContext.serializedSize()
+	return totalSize
+}
+
+func (ns *tlaNestedScanner) serializeInto(buf []byte) int {
 	// Layout:
 	//   int16: context_depth (= len(enclosingContexts) + 1)
 	//   N * uint32: sizes of all contexts (N-1 enclosing + 1 current)
 	//   raw bytes of each enclosing context
 	//   raw bytes of current context
 	contextDepth := int16(len(ns.enclosingContexts) + 1)
-	currentBytes := ns.currentContext.serialize()
+	currentSize := ns.currentContext.serializedSize()
 
-	// Pre-compute total size
-	totalSize := 2                     // context_depth
-	totalSize += int(contextDepth) * 4 // context sizes (uint32 each, matching C's unsigned)
-	for _, ctx := range ns.enclosingContexts {
-		totalSize += len(ctx)
-	}
-	totalSize += len(currentBytes)
-
-	buf := make([]byte, totalSize)
 	offset := 0
 
 	// Write context depth
@@ -1982,25 +1987,24 @@ func (ns *tlaNestedScanner) serialize() []byte {
 	}
 
 	// Write size of current context
-	binary.LittleEndian.PutUint32(buf[offset:], uint32(len(currentBytes)))
+	binary.LittleEndian.PutUint32(buf[offset:], uint32(currentSize))
 	offset += 4
 
 	// Write N-1 enclosing contexts
 	for _, ctx := range ns.enclosingContexts {
-		copy(buf[offset:], ctx)
-		offset += len(ctx)
+		offset += copy(buf[offset:], ctx)
 	}
 
 	// Write current context
-	copy(buf[offset:], currentBytes)
+	offset += ns.currentContext.serializeInto(buf[offset:])
 
-	return buf
+	return offset
 }
 
 // deserialize ports nested_scanner_deserialize (C/src/scanner.c:1888-1934) with
 // bounds checks so truncated or malformed buffers reset cleanly instead of panicking.
 func (ns *tlaNestedScanner) deserialize(data []byte) {
-	ns.enclosingContexts = nil
+	ns.enclosingContexts = ns.enclosingContexts[:0]
 	ns.currentContext.reset()
 
 	if len(data) == 0 {
@@ -2018,8 +2022,14 @@ func (ns *tlaNestedScanner) deserialize(data []byte) {
 		return
 	}
 
-	// Read N context sizes
-	contextSizes := make([]uint32, contextDepth)
+	// Read N context sizes using stack buffer for typical depths.
+	var sizesBuf [8]uint32
+	var contextSizes []uint32
+	if contextDepth <= len(sizesBuf) {
+		contextSizes = sizesBuf[:contextDepth]
+	} else {
+		contextSizes = make([]uint32, contextDepth)
+	}
 	var totalBytes uint64
 	for i := 0; i < contextDepth; i++ {
 		sz := binary.LittleEndian.Uint32(data[offset:])
@@ -2031,10 +2041,18 @@ func (ns *tlaNestedScanner) deserialize(data []byte) {
 		return
 	}
 
-	// Deserialize N-1 enclosing contexts (stored as raw bytes)
+	// Deserialize N-1 enclosing contexts (stored as raw bytes), reusing slot buffers.
 	for i := 0; i < contextDepth-1; i++ {
 		sz := int(contextSizes[i])
-		ctx := make([]byte, sz)
+		var ctx []byte
+		if i < cap(ns.enclosingContexts) {
+			ctx = ns.enclosingContexts[:i+1][i]
+		}
+		if cap(ctx) >= sz {
+			ctx = ctx[:sz]
+		} else {
+			ctx = make([]byte, sz)
+		}
 		copy(ctx, data[offset:offset+sz])
 		offset += sz
 		ns.enclosingContexts = append(ns.enclosingContexts, ctx)
@@ -2054,9 +2072,19 @@ func (ns *tlaNestedScanner) scan(
 	}
 
 	if validSymbols[tlaTokPcalStart] {
-		// Entering PlusCal block: push current context, then clear
-		serialized := ns.currentContext.serialize()
-		ns.enclosingContexts = append(ns.enclosingContexts, serialized)
+		// Entering PlusCal block: push current context, then clear (reusing spare slot buffer).
+		sz := ns.currentContext.serializedSize()
+		var ctx []byte
+		if n := len(ns.enclosingContexts); n < cap(ns.enclosingContexts) {
+			ctx = ns.enclosingContexts[:n+1][n]
+		}
+		if cap(ctx) >= sz {
+			ctx = ctx[:sz]
+		} else {
+			ctx = make([]byte, sz)
+		}
+		ns.currentContext.serializeInto(ctx)
+		ns.enclosingContexts = append(ns.enclosingContexts, ctx)
 		ns.currentContext.reset()
 		lexer.SetResultSymbol(ns.syms[tlaTokPcalStart])
 		return true
@@ -2121,13 +2149,12 @@ func (tlaplusExternalScanner) Destroy(payload any) {}
 func (tlaplusExternalScanner) Serialize(payload any, buf []byte) int {
 	ns := payload.(*tlaNestedScanner)
 	ns.serializationIncomplete = false
-	data := ns.serialize()
-	if len(data) > len(buf) {
+	total := ns.serializedSize()
+	if total > len(buf) {
 		ns.serializationIncomplete = true
 		return 0
 	}
-	copy(buf, data)
-	return len(data)
+	return ns.serializeInto(buf)
 }
 
 func (tlaplusExternalScanner) Deserialize(payload any, buf []byte) {

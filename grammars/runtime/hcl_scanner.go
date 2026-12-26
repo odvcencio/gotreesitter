@@ -96,7 +96,7 @@ const (
 // hclContext represents one frame on the context stack.
 type hclContext struct {
 	ctxType           hclContextType
-	heredocIdentifier string // non-empty only when ctxType == hclCtxHeredocTemplate
+	heredocIdentifier []byte // non-empty only when ctxType == hclCtxHeredocTemplate
 }
 
 // hclState holds scanner state across parse calls.
@@ -123,6 +123,17 @@ func (s *hclState) back() *hclContext {
 
 func (s *hclState) push(ctx hclContext) {
 	s.contextStack = append(s.contextStack, ctx)
+}
+
+func (s *hclState) pushType(ct hclContextType) {
+	var id []byte
+	if n := len(s.contextStack); n < cap(s.contextStack) {
+		id = s.contextStack[:n+1][n].heredocIdentifier[:0]
+	}
+	s.contextStack = append(s.contextStack, hclContext{
+		ctxType:           ct,
+		heredocIdentifier: id,
+	})
 }
 
 func (s *hclState) pop() {
@@ -251,12 +262,21 @@ func (hclExternalScanner) Deserialize(payload any, buf []byte) {
 		idLen := binary.LittleEndian.Uint32(buf[size:])
 		size += 4
 
-		var id string
+		n := len(s.contextStack)
+		var id []byte
+		if n < cap(s.contextStack) {
+			id = s.contextStack[:n+1][n].heredocIdentifier[:0]
+		}
 		if idLen > 0 {
 			if size+int(idLen) > len(buf) {
 				return
 			}
-			id = string(buf[size : size+int(idLen)])
+			if cap(id) >= int(idLen) {
+				id = id[:int(idLen)]
+			} else {
+				id = make([]byte, idLen)
+			}
+			copy(id, buf[size:size+int(idLen)])
 			size += int(idLen)
 		}
 		s.contextStack = append(s.contextStack, hclContext{
@@ -287,7 +307,7 @@ func (scanner hclExternalScanner) Scan(payload any, lexer *gotreesitter.External
 
 	// ---- Quoted template context ----
 	if hclValid(validSymbols, hclTokQuotedTemplateStart) && !s.inQuotedContext() && lexer.Lookahead() == '"' {
-		s.push(hclContext{ctxType: hclCtxQuotedTemplate})
+		s.pushType(hclCtxQuotedTemplate)
 		lexer.Advance(false)
 		lexer.SetResultSymbol(symbols[hclTokQuotedTemplateStart])
 		return true
@@ -306,7 +326,7 @@ func (scanner hclExternalScanner) Scan(payload any, lexer *gotreesitter.External
 
 		lexer.Advance(false)
 		if lexer.Lookahead() == '{' {
-			s.push(hclContext{ctxType: hclCtxTemplateInterpolation})
+			s.pushType(hclCtxTemplateInterpolation)
 			lexer.Advance(false)
 			lexer.SetResultSymbol(symbols[hclTokTemplateInterpolationStart])
 			return true
@@ -337,7 +357,7 @@ func (scanner hclExternalScanner) Scan(payload any, lexer *gotreesitter.External
 
 		lexer.Advance(false)
 		if lexer.Lookahead() == '{' {
-			s.push(hclContext{ctxType: hclCtxTemplateDirective})
+			s.pushType(hclCtxTemplateDirective)
 			lexer.Advance(false)
 			lexer.SetResultSymbol(symbols[hclTokTemplateDirectiveStart])
 			return true
@@ -364,14 +384,25 @@ func (scanner hclExternalScanner) Scan(payload any, lexer *gotreesitter.External
 	// ---- Heredoc identifier ----
 	if hclValid(validSymbols, hclTokHeredocIdentifier) && !s.inHeredocContext() {
 		// Scan a new heredoc identifier.
-		var ident []byte
+		var identBuf [64]byte
+		ident := identBuf[:0]
 		for s.identChar(lexer.Lookahead()) {
 			ident = append(ident, byte(lexer.Lookahead()))
 			lexer.Advance(false)
 		}
+		var dst []byte
+		if n := len(s.contextStack); n < cap(s.contextStack) {
+			dst = s.contextStack[:n+1][n].heredocIdentifier[:0]
+		}
+		if cap(dst) >= len(ident) {
+			dst = dst[:len(ident)]
+		} else {
+			dst = make([]byte, len(ident))
+		}
+		copy(dst, ident)
 		s.push(hclContext{
 			ctxType:           hclCtxHeredocTemplate,
-			heredocIdentifier: string(ident),
+			heredocIdentifier: dst,
 		})
 		lexer.SetResultSymbol(symbols[hclTokHeredocIdentifier])
 		return true

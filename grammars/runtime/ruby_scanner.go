@@ -375,8 +375,18 @@ func (rubyExternalScanner) Deserialize(payload any, buf []byte) {
 		if wordLen > uint64(len(buf)-size) {
 			break
 		}
-		hd.word = make([]byte, wordLen)
-		copy(hd.word, buf[size:size+int(wordLen)])
+		n := len(s.openHeredocs)
+		var word []byte
+		if n < cap(s.openHeredocs) {
+			word = s.openHeredocs[:n+1][n].word[:0]
+		}
+		if cap(word) >= int(wordLen) {
+			word = word[:int(wordLen)]
+		} else {
+			word = make([]byte, wordLen)
+		}
+		copy(word, buf[size:size+int(wordLen)])
+		hd.word = word
 		size += int(wordLen)
 		s.openHeredocs = append(s.openHeredocs, hd)
 	}
@@ -717,7 +727,7 @@ func rbyScanOpenDelimiter(s *rbyScannerState, lexer *gotreesitter.ExternalLexer,
 // ---------- scan_heredoc_word ----------
 
 func rbyScanHeredocWord(lexer *gotreesitter.ExternalLexer, heredoc *rbyHeredoc) {
-	var word []byte
+	word := heredoc.word[:0]
 	var quote rune
 
 	switch lexer.Lookahead() {
@@ -877,6 +887,17 @@ func rbyScanWhitespace(s *rbyScannerState, lexer *gotreesitter.ExternalLexer, va
 
 // ---------- scan_heredoc_content ----------
 
+// rbyPopOpenHeredoc removes s.openHeredocs[0] while keeping the slice capacity
+// and swap-rotating its word buffer into the vacated tail slot so steady-state
+// heredoc open/close cycles stay allocation-free and pairwise-disjoint.
+func rbyPopOpenHeredoc(s *rbyScannerState) {
+	last := len(s.openHeredocs) - 1
+	popped := s.openHeredocs[0].word[:0]
+	copy(s.openHeredocs, s.openHeredocs[1:])
+	s.openHeredocs[last] = rbyHeredoc{word: popped}
+	s.openHeredocs = s.openHeredocs[:last]
+}
+
 func rbyScanHeredocContent(s *rbyScannerState, lexer *gotreesitter.ExternalLexer, syms *[rbyTokenCount]gotreesitter.Symbol) bool {
 	heredoc := &s.openHeredocs[0]
 	positionInWord := 0
@@ -895,7 +916,7 @@ func rbyScanHeredocContent(s *rbyScannerState, lexer *gotreesitter.ExternalLexer
 				if hasContent {
 					rbySetResult(lexer, rbyTokHeredocContent, syms)
 				} else {
-					s.openHeredocs = s.openHeredocs[1:]
+					rbyPopOpenHeredoc(s)
 					rbySetResult(lexer, rbyTokHeredocBodyEnd, syms)
 				}
 				return true
@@ -909,7 +930,7 @@ func rbyScanHeredocContent(s *rbyScannerState, lexer *gotreesitter.ExternalLexer
 			if hasContent {
 				rbySetResult(lexer, rbyTokHeredocContent, syms)
 			} else {
-				s.openHeredocs = s.openHeredocs[1:]
+				rbyPopOpenHeredoc(s)
 				rbySetResult(lexer, rbyTokHeredocBodyEnd, syms)
 			}
 			return true
@@ -1265,6 +1286,9 @@ func rbyScan(s *rbyScannerState, lexer *gotreesitter.ExternalLexer, validSymbols
 			rbyAdvance(lexer)
 
 			heredoc := rbyHeredoc{}
+			if n := len(s.openHeredocs); n < cap(s.openHeredocs) {
+				heredoc.word = s.openHeredocs[:n+1][n].word[:0]
+			}
 			if lexer.Lookahead() == '-' || lexer.Lookahead() == '~' {
 				rbyAdvance(lexer)
 				heredoc.endWordIndentationAllowed = true

@@ -128,7 +128,8 @@ func TestWave2ScannerCheckpointIncompleteAndShortBuffers(t *testing.T) {
 		if !nrs.CheckpointIncomplete() {
 			t.Fatal("norg incomplete expected")
 		}
-		dfs := &dockerfileScannerState{heredocs: []string{"EOF"}}
+		dfs := &dockerfileScannerState{heredocCount: 1}
+		dfs.heredocs[0] = []byte("EOF")
 		_ = (dockerfileExternalScanner{}).Serialize(dfs, make([]byte, 3))
 		if !dfs.CheckpointIncomplete() {
 			t.Fatal("dockerfile incomplete expected")

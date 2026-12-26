@@ -117,11 +117,11 @@ func TestScannerCheckpointIncomplete(t *testing.T) {
 			scanner: hclExternalScanner{},
 			normal: func(p any) {
 				s := p.(*hclState)
-				s.contextStack = []hclContext{{ctxType: 1, heredocIdentifier: "EOF"}}
+				s.contextStack = []hclContext{{ctxType: 1, heredocIdentifier: []byte("EOF")}}
 			},
 			overflow: func(p any) {
 				s := p.(*hclState)
-				s.contextStack = []hclContext{{ctxType: 1, heredocIdentifier: strings.Repeat("a", hclCharMax+1)}}
+				s.contextStack = []hclContext{{ctxType: 1, heredocIdentifier: []byte(strings.Repeat("a", hclCharMax+1))}}
 			},
 			wantLength: 0,
 		},

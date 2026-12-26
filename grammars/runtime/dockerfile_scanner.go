@@ -83,8 +83,9 @@ const dockerfileMaxHeredocs = 10
 // dockerfileScannerState manages the heredoc delimiter stack.
 type dockerfileScannerState struct {
 	inHeredoc               bool
-	stripping               bool     // <<- mode (strip leading tabs)
-	heredocs                []string // stack of delimiter strings
+	stripping               bool                         // <<- mode (strip leading tabs)
+	heredocs                [dockerfileMaxHeredocs][]byte // stack of delimiter buffers
+	heredocCount            int
 	serializationIncomplete bool
 }
 
@@ -164,7 +165,8 @@ func (dockerfileExternalScanner) Serialize(payload any, buf []byte) int {
 	pos++
 
 	// Write heredoc delimiters as null-terminated strings.
-	for _, delim := range s.heredocs {
+	for i := 0; i < s.heredocCount; i++ {
+		delim := s.heredocs[i]
 		dlen := len(delim) + 1 // include null terminator
 		if pos+dlen+1 > len(buf) {
 			s.serializationIncomplete = true
@@ -191,7 +193,7 @@ func (dockerfileExternalScanner) Deserialize(payload any, buf []byte) {
 	s.serializationIncomplete = false
 	s.inHeredoc = false
 	s.stripping = false
-	s.heredocs = s.heredocs[:0]
+	s.heredocCount = 0
 
 	if len(buf) == 0 {
 		return
@@ -207,7 +209,7 @@ func (dockerfileExternalScanner) Deserialize(payload any, buf []byte) {
 	pos++
 
 	// Read null-terminated delimiter strings until double-null.
-	for pos < len(buf) && len(s.heredocs) < dockerfileMaxHeredocs {
+	for pos < len(buf) && s.heredocCount < dockerfileMaxHeredocs {
 		// Find end of this string.
 		start := pos
 		for pos < len(buf) && buf[pos] != 0 {
@@ -216,7 +218,16 @@ func (dockerfileExternalScanner) Deserialize(payload any, buf []byte) {
 		if pos == start {
 			break // empty string = end of list
 		}
-		s.heredocs = append(s.heredocs, string(buf[start:pos]))
+		dlen := pos - start
+		dst := s.heredocs[s.heredocCount][:0]
+		if cap(dst) >= dlen {
+			dst = dst[:dlen]
+		} else {
+			dst = make([]byte, dlen)
+		}
+		copy(dst, buf[start:pos])
+		s.heredocs[s.heredocCount] = dst
+		s.heredocCount++
 		if pos < len(buf) {
 			pos++ // skip null terminator
 		}
@@ -239,7 +250,7 @@ func (sc dockerfileExternalScanner) Scan(payload any, lexer *gotreesitter.Extern
 
 	// Heredoc newline.
 	if dockerfileValid(validSymbols, dockerfileTokNL) {
-		if len(s.heredocs) > 0 && lexer.Lookahead() == '\n' {
+		if s.heredocCount > 0 && lexer.Lookahead() == '\n' {
 			lexer.Advance(false)
 			lexer.MarkEnd()
 			lexer.SetResultSymbol(syms[dockerfileTokNL])
@@ -288,7 +299,9 @@ func dockerfileScanMarker(s *dockerfileScannerState, lexer *gotreesitter.Externa
 		quote = lexer.Lookahead()
 		lexer.Advance(false)
 	}
-	delim := []byte{' '}
+	var delimBuf [64]byte
+	delim := delimBuf[:1]
+	delim[0] = ' '
 	if stripping {
 		delim[0] = '-'
 	}
@@ -314,8 +327,8 @@ func dockerfileScanMarker(s *dockerfileScannerState, lexer *gotreesitter.Externa
 		}
 		lexer.Advance(false)
 	}
-	if !overflow && len(s.heredocs) < dockerfileMaxHeredocs {
-		if len(s.heredocs) == 0 {
+	if !overflow && s.heredocCount < dockerfileMaxHeredocs {
+		if s.heredocCount == 0 {
 			s.stripping = stripping
 		}
 		// C keeps the delimiter as a C string (src/scanner.c:55 strlen, :234
@@ -324,7 +337,15 @@ func dockerfileScanMarker(s *dockerfileScannerState, lexer *gotreesitter.Externa
 		if i := bytes.IndexByte(delim, 0); i >= 0 {
 			delim = delim[:i]
 		}
-		s.heredocs = append(s.heredocs, string(delim))
+		dst := s.heredocs[s.heredocCount][:0]
+		if cap(dst) >= len(delim) {
+			dst = dst[:len(delim)]
+		} else {
+			dst = make([]byte, len(delim))
+		}
+		copy(dst, delim)
+		s.heredocs[s.heredocCount] = dst
+		s.heredocCount++
 	}
 	lexer.SetResultSymbol(syms[dockerfileTokMarker])
 	return true
@@ -332,7 +353,7 @@ func dockerfileScanMarker(s *dockerfileScannerState, lexer *gotreesitter.Externa
 
 // dockerfileScanContent follows C src/scanner.c:206-281.
 func dockerfileScanContent(s *dockerfileScannerState, lexer *gotreesitter.ExternalLexer, validSymbols []bool, syms *[dockerfileTokenCount]gotreesitter.Symbol) bool {
-	if len(s.heredocs) == 0 {
+	if s.heredocCount == 0 {
 		s.inHeredoc = false
 		return false
 	}
@@ -349,8 +370,14 @@ func dockerfileScanContent(s *dockerfileScannerState, lexer *gotreesitter.Extern
 		}
 		if i == len(delim) {
 			lexer.SetResultSymbol(syms[dockerfileTokEnd])
-			s.heredocs = s.heredocs[1:]
-			if len(s.heredocs) > 0 {
+			popped := s.heredocs[0][:0]
+			last := s.heredocCount - 1
+			for j := 0; j < last; j++ {
+				s.heredocs[j] = s.heredocs[j+1]
+			}
+			s.heredocs[last] = popped
+			s.heredocCount = last
+			if s.heredocCount > 0 {
 				s.stripping = s.heredocs[0][0] == '-'
 			} else {
 				s.inHeredoc = false
