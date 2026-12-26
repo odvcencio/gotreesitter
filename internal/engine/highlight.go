@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/odvcencio/gotreesitter/internal/query"
 )
 
 // HighlightRange represents a styled range of source code, mapping a byte span
@@ -52,9 +54,13 @@ type Highlighter struct {
 	tokenSourceFactory func(source []byte) TokenSource
 	injections         *highlightInjections               // in the text of lang; nil for none
 	innerInjections    map[*Language]*highlightInjections // in the text of embedded languages
-	childQueries       map[childQueryKey]*Query
-	injectedLayers     map[injectedLayerKey]*injectedLayer
-	injectedCalls      uint
+	childQueries            map[childQueryKey]*Query
+	injectedLayers          map[injectedLayerKey]*injectedLayer
+	injectedParsers         map[*Language]*Parser
+	injectedHighlightCursor *query.Cursor
+	injectionQueryCursor    QueryCursor
+	injectionScratch        []Injection
+	injectedCalls           uint
 	execBuffer         queryExecBuffer
 	rangeBuffer        []HighlightRange
 	resolvedBuffer     []HighlightRange

@@ -275,3 +275,137 @@ func TestRangesWithin(t *testing.T) {
 		}
 	}
 }
+
+func TestHighlighterInjectionReuseMatchesFresh(t *testing.T) {
+	outerLang := buildContainerLanguage()
+	outerLang.StandaloneFields().LanguageName = "reuse_outer_container"
+	midLang := buildArithmeticLanguage()
+	midLang.StandaloneFields().LanguageName = "reuse_mid_arith"
+	leafLang := buildArithmeticLanguage()
+	leafLang.StandaloneFields().LanguageName = "reuse_leaf_arith"
+
+	RegisterHighlighterInjection(outerLang.langName(), HighlighterInjectionSpec{
+		Query: `((content) @injection.content (#set! injection.language "mid") (#set! injection.include-children))`,
+		ResolveLanguage: func(hint string) (*Language, string, func([]byte) TokenSource, bool) {
+			if hint == "mid" {
+				return midLang, `(NUMBER) @mid`, nil, true
+			}
+			return nil, "", nil, false
+		},
+	})
+	RegisterHighlighterInjection(midLang.langName(), HighlighterInjectionSpec{
+		Query: `((NUMBER) @injection.content (#set! injection.language "leaf"))`,
+		ResolveLanguage: func(hint string) (*Language, string, func([]byte) TokenSource, bool) {
+			if hint == "leaf" {
+				return leafLang, `(NUMBER) @number`, nil, true
+			}
+			return nil, "", nil, false
+		},
+	})
+
+	// Also exercise combined injections and range clearing (parts != nil -> nil).
+	combinedOuter := buildContainerLanguage()
+	combinedOuter.StandaloneFields().LanguageName = "reuse_combined_container"
+	RegisterHighlighterInjection(combinedOuter.langName(), HighlighterInjectionSpec{
+		Query: `((content) @injection.content (#set! injection.language "leaf") (#set! injection.include-children) (#set! injection.combined))`,
+		ResolveLanguage: func(hint string) (*Language, string, func([]byte) TokenSource, bool) {
+			if hint == "leaf" {
+				return leafLang, `(NUMBER) @number`, nil, true
+			}
+			return nil, "", nil, false
+		},
+	})
+
+	compareFresh := func(t *testing.T, h *Highlighter, lang *Language, query string, src []byte, start, end uint32) {
+		t.Helper()
+		fresh, err := NewHighlighter(lang, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, want []HighlightRange
+		if start == 0 && end == uint32(len(src)) {
+			got = slices.Clone(h.Highlight(src))
+			want = fresh.Highlight(src)
+		} else {
+			tree := h.parse(src, nil)
+			defer tree.Release()
+			got = slices.Clone(h.HighlightTreeRange(tree, start, end))
+			ftree := fresh.parse(src, nil)
+			defer ftree.Release()
+			want = fresh.HighlightTreeRange(ftree, start, end)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("range [%d,%d) of %q:\ngot:  %v\nwant: %v", start, end, src, formatHighlightRanges(got), formatHighlightRanges(want))
+		}
+	}
+
+	h, err := NewHighlighter(outerLang, `(document) @doc`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nestedInputs := [][]byte{
+		[]byte("[1+2]"),
+		[]byte("[10+20]"),
+		[]byte("[3+4+5+6]"),
+		[]byte("[7+8]"),
+	}
+	var cachedMid, cachedLeaf *Parser
+	for i, src := range nestedInputs {
+		compareFresh(t, h, outerLang, `(document) @doc`, src, 0, uint32(len(src)))
+		if i == 0 {
+			cachedMid = h.injectedParsers[midLang]
+			cachedLeaf = h.injectedParsers[leafLang]
+			if cachedMid == nil || cachedLeaf == nil {
+				t.Fatalf("expected cached injected parsers for mid and leaf, got mid=%v leaf=%v", cachedMid, cachedLeaf)
+			}
+			if h.injectedHighlightCursor == nil {
+				t.Fatal("expected injectedHighlightCursor to be populated after nested highlight")
+			}
+		} else {
+			if h.injectedParsers[midLang] != cachedMid || h.injectedParsers[leafLang] != cachedLeaf {
+				t.Fatal("injected parser was recreated instead of reused")
+			}
+		}
+		if h.injectionQueryCursor.coreCursor != nil || h.injectionQueryCursor.coreNodeCursor != nil {
+			t.Fatal("injectionQueryCursor retained active core/node cursor after Highlight returned")
+		}
+		if len(h.injectionScratch) != 0 {
+			t.Fatalf("injectionScratch length = %d after Highlight returned, want 0", len(h.injectionScratch))
+		}
+	}
+
+	// Partial range highlight exercises combined injections + recursive scratch slicing.
+	hc, err := NewHighlighter(combinedOuter, `(document) @doc`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	combSrc := []byte("[1+2]")
+	compareFresh(t, hc, combinedOuter, `(document) @doc`, combSrc, 1, 3)
+	compareFresh(t, hc, combinedOuter, `(document) @doc`, combSrc, 0, uint32(len(combSrc)))
+	// Switch to a non-combined leaf parse after multi-range parse so IncludedRanges resets to nil.
+	combSrc2 := []byte("[99+100]")
+	compareFresh(t, hc, combinedOuter, `(document) @doc`, combSrc2, 0, uint32(len(combSrc2)))
+	// Verify dynamic limit updates propagate to an already-cached injected parser.
+	hc.parser.SetTimeoutMicros(1)
+	hc.parser.SetParseWorkLimits(ParseWorkLimits{IterationLimit: 17, NodeLimit: 29})
+	hc.parser.SetMemoryBudgetBytes(1 << 20)
+	var cancel uint32 = 1
+	hc.parser.SetCancellationFlag(&cancel)
+	gotParser := hc.injectedParser(leafLang)
+	if gotParser.TimeoutMicros() != 1 || gotParser.CancellationFlag() != &cancel ||
+		gotParser.ParseWorkLimits() != (ParseWorkLimits{IterationLimit: 17, NodeLimit: 29}) ||
+		gotParser.MemoryBudgetBytes() != 1<<20 {
+		t.Fatalf("cached injected parser did not sync updated parent parser limits: timeout=%d cancel=%v limits=%+v mem=%d",
+			gotParser.TimeoutMicros(), gotParser.CancellationFlag(), gotParser.ParseWorkLimits(), gotParser.MemoryBudgetBytes())
+	}
+	// Reset limits back to zero and verify IncludedRanges(nil) works on the cached parser.
+	hc.parser.SetTimeoutMicros(0)
+	hc.parser.SetCancellationFlag(nil)
+	hc.parser.SetParseWorkLimits(ParseWorkLimits{})
+	hc.parser.SetMemoryBudgetBytes(0)
+	childTree, err := hc.parseInjectedTree(leafLang, nil, []byte("12+34"), nil)
+	if err != nil || childTree == nil || childTree.ParseStoppedEarly() {
+		t.Fatalf("cached parser failed to clear limits/ranges: tree=%v err=%v", childTree, err)
+	}
+	childTree.Release()
+}

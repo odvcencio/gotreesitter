@@ -422,6 +422,41 @@ func (q *Query) Exec(node *Node, lang *Language, source []byte) *QueryCursor {
 	return c
 }
 
+// resetForExec resets c to match a fresh q.Exec(node, lang, source) cursor while
+// retaining backing capacity of its scratch slices. Any active core cursor is
+// returned to the pool and any node cursor reference is cleared so dead trees
+// are never retained.
+func (c *QueryCursor) resetForExec(q *Query, node *Node, lang *Language, source []byte) {
+	if c.coreCursor != nil {
+		c.endCore()
+	}
+	c.coreNodeCursor = nil
+	clear(c.coreCapSlab)
+	clear(c.captureScratch)
+	clear(c.directiveScratch.caps)
+	capSlab := c.coreCapSlab[:0]
+	capScratch := c.captureScratch[:0]
+	dirScratch := directiveCaptureScratch{
+		caps: c.directiveScratch.caps[:0],
+		pos:  c.directiveScratch.pos[:0],
+	}
+	*c = QueryCursor{
+		query:            q,
+		lang:             lang,
+		source:           source,
+		workBudget:       defaultQueryMatchWorkBudget,
+		coreStartNode:    node,
+		coreCapSlab:      capSlab,
+		captureScratch:   capScratch,
+		directiveScratch: dirScratch,
+	}
+	if node != nil {
+		if o := ccoreDirectOwnerOf(node); o != nil && o.lang == lang {
+			c.coreOwner = o
+		}
+	}
+}
+
 // SetByteRange restricts matches to nodes that intersect [startByte, endByte).
 // As in tree-sitter C, endByte == 0 is the unbounded-end sentinel. It returns
 // false, and leaves the cursor as it was, when endByte lies before startByte.

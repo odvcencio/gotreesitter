@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/odvcencio/gotreesitter/internal/query"
 )
 
 // highlightInjections finds the documents that are embedded in the text of a language.
@@ -75,7 +77,14 @@ func (h *Highlighter) appendInnerLayers(doc highlightDocument, span highlightSpa
 	}
 	whole = true
 	self := doc.lang.langName()
-	for _, inj := range doc.injections.query.injections(doc.tree, doc.lang, doc.source, doc.outer, self, span) {
+	start := len(h.injectionScratch)
+	var found []Injection
+	h.injectionScratch, found = doc.injections.query.injectionsReuse(doc.tree, doc.lang, doc.source, doc.outer, self, span, &h.injectionQueryCursor, h.injectionScratch)
+	defer func() {
+		clear(h.injectionScratch[start:])
+		h.injectionScratch = h.injectionScratch[:start]
+	}()
+	for _, inj := range found {
 		ctx, ok := doc.injections.context(inj, doc.source)
 		if !ok {
 			continue
@@ -238,7 +247,7 @@ func (h *Highlighter) collectInjectedLayer(ctx injectedHighlightContext, layer *
 		}
 	}()
 	complete := !layer.tree.ParseStoppedEarly() && ctx.tokenSourceFactory == nil
-	layer.tiers = collectHighlightTiers(query, layer.tree, span)
+	layer.tiers = h.collectHighlightTiers(query, layer.tree, span)
 	from, size := uint32(0), uint32(len(ctx.source))
 	fragment := wrappable && layer.tiers.empty() && (wrap.except == "" || !bytes.HasPrefix(bytes.TrimSpace(ctx.source), []byte(wrap.except)))
 	if fragment {
@@ -248,7 +257,7 @@ func (h *Highlighter) collectInjectedLayer(ctx injectedHighlightContext, layer *
 			return layer, false, err
 		}
 		complete = complete && !layer.tree.ParseStoppedEarly()
-		layer.tiers = collectHighlightTiers(query, layer.tree, span)
+		layer.tiers = h.collectHighlightTiers(query, layer.tree, span)
 	}
 	if ctx.parts != nil {
 		layer.tiers.keepWithin(ctx.parts)
@@ -321,7 +330,7 @@ func (h *Highlighter) parseHighlightInjection(ctx injectedHighlightContext, stri
 }
 
 func (h *Highlighter) parseInjectedTree(lang *Language, tokenSourceFactory func(source []byte) TokenSource, source []byte, parts []Range) (*Tree, error) {
-	childParser := h.newInjectedParser(lang)
+	childParser := h.injectedParser(lang)
 	childParser.SetIncludedRanges(parts)
 	if tokenSourceFactory != nil {
 		return childParser.ParseWithTokenSource(source, tokenSourceFactory(source))
@@ -329,29 +338,58 @@ func (h *Highlighter) parseInjectedTree(lang *Language, tokenSourceFactory func(
 	return childParser.Parse(source)
 }
 
-func (h *Highlighter) newInjectedParser(lang *Language) *Parser {
-	childParser := NewParser(lang)
-	// Injected parses must inherit the document parser's timeout and
-	// cancellation flag; otherwise a large injected block ignores the
-	// caller's configured bound and can run unbounded.
+func (h *Highlighter) injectedParser(lang *Language) *Parser {
+	if h == nil {
+		return NewParser(lang)
+	}
+	childParser := h.injectedParsers[lang]
+	if childParser == nil {
+		childParser = NewParser(lang)
+		if h.injectedParsers == nil {
+			h.injectedParsers = make(map[*Language]*Parser)
+		}
+		h.injectedParsers[lang] = childParser
+	}
+	h.syncInjectedParserLimits(childParser)
+	return childParser
+}
+
+func (h *Highlighter) syncInjectedParserLimits(childParser *Parser) {
+	// Injected parses must inherit the document parser's timeout,
+	// cancellation flag, work limits, and memory budget; otherwise a large
+	// injected block ignores the caller's configured bound and can run unbounded.
 	if h != nil && h.parser != nil {
 		childParser.SetTimeoutMicros(h.parser.TimeoutMicros())
 		childParser.SetCancellationFlag(h.parser.CancellationFlag())
 		childParser.SetParseWorkLimits(h.parser.ParseWorkLimits())
 		childParser.SetMemoryBudgetBytes(h.parser.MemoryBudgetBytes())
 	}
+}
+
+func (h *Highlighter) newInjectedParser(lang *Language) *Parser {
+	childParser := NewParser(lang)
+	h.syncInjectedParserLimits(childParser)
 	return childParser
 }
 
 // collectHighlightTiers runs a child highlight query over the nodes of an injected tree
-// that touch span.
-func collectHighlightTiers(q *Query, tree *Tree, span highlightSpan) highlightTiers {
+// that touch span, reusing h.injectedHighlightCursor across calls.
+func (h *Highlighter) collectHighlightTiers(q *Query, tree *Tree, span highlightSpan) highlightTiers {
 	var tiers highlightTiers
 	if q == nil || tree == nil {
 		return tiers
 	}
 	if o := ccoreDirectOwnerOf(tree.RootNode()); o != nil {
-		if _, ok := o.highlightMatches(q, tree.RootNode(), tree.Language(), tree.Source(), nil, span, &tiers); ok {
+		var cur *query.Cursor
+		if h != nil {
+			cur = h.injectedHighlightCursor
+		}
+		var ok bool
+		cur, ok = o.highlightMatches(q, tree.RootNode(), tree.Language(), tree.Source(), cur, span, &tiers)
+		if h != nil {
+			h.injectedHighlightCursor = cur
+		}
+		if ok {
 			return tiers
 		}
 	}
