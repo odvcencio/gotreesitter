@@ -234,6 +234,11 @@ func (gdscriptExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure is true because Create and Deserialize seed
+// indents with [0] and reset delimiters (including empty buffers), and Scan
+// mutates delimiters/indents only on paths that return true.
+func (gdscriptExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (sc gdscriptExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*gdscriptState)
 	if len(s.indents) == 0 {

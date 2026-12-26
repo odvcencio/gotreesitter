@@ -207,6 +207,11 @@ func (cSharpExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure is true because Deserialize resets quoteCount and
+// interpolationStack (including empty buffers) and csScan mutates them only
+// on paths that return true.
+func (cSharpExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (s cSharpExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	state := payload.(*csState)
 	validSymbols = validByToken(validSymbols, s.externalToToken, csTokenCount)

@@ -186,6 +186,11 @@ func (kotlinExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure is true because Deserialize resets delimiters
+// (including empty buffers) and Scan mutates delimiters only on paths that
+// return true.
+func (kotlinExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (k kotlinExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	s := payload.(*kotlinScannerState)
 	symbols := k.symbolTable()

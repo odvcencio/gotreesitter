@@ -151,6 +151,11 @@ func (jsonnetExternalScanner) Deserialize(payload any, buf []byte) {
 	}
 }
 
+// PreservesStateOnScanFailure is true because Deserialize resets full state
+// (including empty buffers) and Scan/jsonnetScanStringStart mutate state only
+// immediately before returning true (C/src/scanner.c:36-40).
+func (jsonnetExternalScanner) PreservesStateOnScanFailure() bool { return true }
+
 func (sc jsonnetExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLexer, validSymbols []bool) bool {
 	validSymbols = validByToken(validSymbols, sc.externalToToken, jsonnetTokenCount)
 	s := payload.(*jsonnetState)
