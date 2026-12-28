@@ -33,6 +33,9 @@ expected_owner() {
     internal/ccore/certified/gen.go)
       printf '%s\n' 'cmd/ccorecert from testdata/ccore_certificates.json'
       ;;
+    internal/ccore/ccore_amd64.go|internal/ccore/ccore_generic.go|internal/ccore/ccore_mir_purego.go|internal/ccore/ccore_types.go)
+      printf '%s\n' 'Kuda `--target=gopkg`'
+      ;;
     grammargen/fortran_grammar.go|grammargen/go_grammar.go|grammargen/javascript_grammar.go|grammargen/kotlin_grammar.go|grammargen/swift_grammar.go|grammargen/typescript_grammar.go)
       printf '%s\n' 'cmd/grammargen emit'
       ;;
@@ -61,6 +64,9 @@ owner_exists() {
       ;;
     'cmd/ccorecert from testdata/ccore_certificates.json')
       [[ -d cmd/ccorecert && -f testdata/ccore_certificates.json ]]
+      ;;
+    'Kuda `--target=gopkg`')
+      [[ -f internal/ccore/lexascii.kd ]]
       ;;
     cmd/tsquery)
       [[ -d cmd/tsquery ]]
