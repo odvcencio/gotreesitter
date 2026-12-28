@@ -46,6 +46,9 @@ func (p *Parser) scanWithImmediate(lexState uint32, pos int, row, col uint32, di
 		return p.scanProv.Scan(lexState, pos, row, col, out, &p.fail)
 	}
 	if len(p.t.lexStates) != 0 && len(p.t.LexAscii16) == len(p.t.lexStates) {
+		if p.scanLine(lexState, pos, row, col, out) {
+			return true
+		}
 		return scanDFA16WithImmediate(p.t.lexStates, p.t.LexStates, p.t.LexAscii16, p.src, lexState, pos, row, col, p.t.ImmediateTokens, disallowImmediate, out, &p.fail)
 	}
 	return scanDFAWithImmediate(p.t.LexStates, p.t.LexAscii, p.src, lexState, pos, row, col, p.t.ImmediateTokens, disallowImmediate, out, &p.fail)

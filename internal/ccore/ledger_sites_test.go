@@ -15,7 +15,7 @@ import (
 // servedFiles are the files of this package whose code runs while a served request parses.
 // Every other non-test file must be listed in notServedFiles with the reason, so that a new
 // file cannot add an allocation to the served path without being scanned.
-var servedFiles = []string{"parser.go", "subtree.go", "stack.go", "stack_summary.go", "recover.go", "lexer.go", "lexdfa.go", "lexset.go", "included_lexer.go", "scanner.go", "reduce_linear.go", "reuse.go", "local.go", "local_tree.go", "local_list.go", "local_notes.go", "store.go", "lifetime.go", "edit.go", "tree.go", "api.go", "store_ledger.go", "scanprovider.go", "runtime_std.go", "runtime_tinygo.go"}
+var servedFiles = []string{"parser.go", "subtree.go", "stack.go", "stack_summary.go", "recover.go", "lexer.go", "lexdfa.go", "lexset.go", "included_lexer.go", "scanner.go", "reduce_linear.go", "burst.go", "reuse.go", "local.go", "local_tree.go", "local_list.go", "local_notes.go", "store.go", "lifetime.go", "edit.go", "tree.go", "api.go", "store_ledger.go", "scanprovider.go", "runtime_std.go", "runtime_tinygo.go", "ccore_amd64.go", "ccore_generic.go", "ccore_mir_purego.go", "ccore_types.go"}
 
 var notServedFiles = map[string]string{
 	"changed_ranges.go": "compares finished trees outside a parse request",

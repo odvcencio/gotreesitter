@@ -1,0 +1,153 @@
+pkg ccore
+
+// C/parser.c:505, :937, :1598. Plan deterministic shifts on one stack.
+// Regenerate with kuda build --target=gopkg -pkg ccore -march=x86-64
+// --no-cache -o <output directory> internal/ccore/lexascii.kd and copy
+// the five ccore_* source files into internal/ccore.
+//
+// table: keyword DFA row, parse width, 2046 mode rows (0 means stop),
+// 8192 actions (slot zero holds the state count), flat parse rows, then
+// 128-entry DFA rows. Bit 15 ends a lex step. Bit 14 selects SKIP on a
+// transition or a keyword check at accept.
+//
+// w[0] holds the incoming stack top, then the outgoing command cursor.
+// w[1..256] holds the state stack. Each step emits the token, zero or
+// more reductions (bit 31, goto in bits 16..30, action index below),
+// then the shift state. Only the final shift commits the step. The caller
+// can trim an unfinished step because only shift states fit in 15 bits.
+// This avoids carrying a second cursor through the loops.
+//
+// Stops: 1 input boundary, 2 unsupported lex, 3 full output, 4 non-linear
+// action, 5 full stack, 6 unsupported pop/goto, 7 invalid input.
+@assert_fact(allocates == none)
+@export("lr_burst")
+func lr_burst(src: []u8, table: []u16, w: []mut u32) -> u32 {
+    if w.len < 1024 || table.len < 10240 || src.len > 1024 {return 7}
+    var top = w[0] as usize
+    let floor: usize = 1
+    if top < floor || top >= 256 {return 7}
+    var outPos: usize = 256
+    var i: usize = 0
+    var curState = w[top] as usize
+    while i < src.len {
+        if curState >= 2046 {w[0] = outPos as u32; return 7}
+        var lex = table[2 + curState] as usize
+        if lex == 0 {w[0] = outPos as u32; return 2}
+        var tokStart = i
+        while true {
+            if i >= src.len {w[0] = outPos as u32; return 1}
+            let c = src[i]
+            let slot = (lex << 7) + (c as usize)
+            if c >= 128 || slot >= table.len {w[0] = outPos as u32; return 1}
+            let step = table[slot] as usize
+            if step >= 32768 {
+                if step == 32768 || i == (tokStart & 1023) {w[0] = outPos as u32; return 2}
+                // Reuse the lex register for (end:10, newline:1, start:10,
+                // keyword:1, symbol:8). The lookahead proves end < 1024.
+                lex = (step & 255) | (i << 20) | (tokStart << 9)
+                if step >= 49152 {
+                    // All bytes through the lookahead were already checked
+                    // for ASCII. Stop at that offset even for a keyword prefix.
+                    tokStart = tokStart & 1023
+                    var kw = table[0] as usize
+                    while true {
+                        let key = (kw << 7) + (src[tokStart] as usize)
+                        if key >= table.len {w[0] = outPos as u32; return 1}
+                        let word = table[key] as usize
+                        if word == 32768 {break}
+                        if word >= 32768 {
+                            if tokStart != (lex >> 20) || word == 65535 {w[0] = outPos as u32; return 2}
+                            lex = (lex & 0x7ffffe00) | (word & 255) | 256
+                            break
+                        }
+                        if tokStart >= (lex >> 20) {w[0] = outPos as u32; return 2}
+                        tokStart = tokStart + 1
+                        kw = word
+                    }
+                }
+                break
+            }
+            i = i + 1
+            // Bit 10 is sticky across skipped and ordinary newlines.
+            // Replay counts rows separately in the padding and the token.
+            if step >= 16384 {tokStart = (tokStart & 1024) | i}
+            if c == 10 {tokStart = tokStart | 1024}
+            lex = step & 16383
+        }
+        if outPos >= 1023 {w[0] = outPos as u32; return 3}
+        w[outPos] = lex as u32
+        outPos = outPos + 1
+        // Reload the stack state once after lexing to keep it out of
+        // the keyword loop. Subsequent reductions carry it in state.
+        var state = w[top] as usize
+        while true {
+            if outPos >= 1024 {w[0] = outPos as u32; return 3}
+            let width = table[1] as usize
+            let sym = lex & 255
+            let idxslot = 10240 + (state * width) + sym
+            if idxslot >= table.len {w[0] = outPos as u32; return 7}
+            let idx = table[idxslot]
+            if idx == 0 || idx >= 8192 {w[0] = outPos as u32; return 4}
+            let act = table[2048 + (idx as usize)]
+            if act == 0 {w[0] = outPos as u32; return 4}
+            if act < 32768 {
+                if top >= 255 {w[0] = outPos as u32; return 5}
+                top = top + 1
+                curState = act as usize
+                w[top] = act as u32
+                w[outPos] = act as u32
+                outPos = outPos + 1
+                break
+            }
+            // Store the action index before computing the goto to free
+            // its register. The cursor advances only after a valid goto.
+            w[outPos] = (idx as u32) | 0x80000000
+            let count = ((act >> 8) & 127) as usize
+            if top <= count {w[0] = outPos as u32; return 6}
+            top = top - count
+            if top >= 255 {w[0] = outPos as u32; return 6}
+            let nextslot = 10240 + ((w[top] as usize) * width) + ((act & 255) as usize)
+            if nextslot >= table.len {w[0] = outPos as u32; return 7}
+            let next = table[nextslot] as u32
+            let states = table[2048] as u32
+            if next == 0 || next >= states {w[0] = outPos as u32; return 6}
+            top = top + 1
+            state = next as usize
+            w[top] = next
+            w[outPos] = w[outPos] | (next << 16)
+            outPos = outPos + 1
+        }
+        i = lex >> 20
+    }
+    w[0] = outPos as u32
+    return 0
+}
+
+// C/parser.c:505, ts_parser__lex. Follow the generated ADVANCE and SKIP
+// steps on one ASCII line. A no-match reports (state, last SKIP end, end)
+// in three 16-bit fields. The caller bounds src to 256 bytes and checks
+// whether this state wins. Zero asks Go to restart the full scan.
+@assert_fact(allocates == none)
+@export("scan_ascii_line")
+func scan_ascii_line(src: []u8, rows: []i16, initial: u32) -> u64 {
+    var state = initial
+    var start: usize = 0
+    for i in 0..src.len {
+        let c = src[i]
+        if c >= 128 || (state as usize) >= (rows.len >> 7) {
+            return 0
+        }
+        let step = rows[((state as usize) << 7) + (c as usize)]
+        if step == 32767 {
+            return ((state as u64) << 32) | ((start as u64) << 16) | (i as u64)
+        }
+        if c == 10 {
+            return 0
+        }
+        if step < 0 {
+            start = i + 1
+        }
+        state = (step as u32) & 32767
+    }
+    return 0
+}

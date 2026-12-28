@@ -25,6 +25,7 @@ package ccore
 import (
 	"bytes"
 	"unicode/utf8"
+	"unsafe"
 )
 
 // Values of the ASCII fast-path tables: for int32, next state in bits 0-30,
@@ -43,6 +44,7 @@ const (
 	lexFlagSkip uint8 = 1 << iota
 	lexFlagAcceptEOF
 	lexFlagAcceptEnd
+	lexFlagLineAccept // a final no-match here wins over every earlier accept
 )
 
 const (
@@ -672,6 +674,37 @@ func scanKeywordAscii16(states []lexState, ascii [][128]int16, src []byte, start
 		return 0, 0, true
 	}
 	return acceptSym, uint32(acceptPos), true
+}
+
+// scanLine handles the single-line case of C/parser.c:505 ts_parser__lex.
+// Only a final, highest-priority ordinary accept without a default step can
+// decide the token without tracking earlier accepts. Leave EOF, immediate
+// tokens, line changes and ambiguous results to the complete scan.
+func (p *Parser) scanLine(state uint32, pos int, row, col uint32, out *Token) bool {
+	t := p.t
+	if len(t.ImmediateTokens) != 0 || uint(pos) >= uint(len(p.src)) || uint64(len(p.src)) > 1<<32-1 {
+		return false
+	}
+	// Each row is an array of 128 consecutive int16s. The kernel checks
+	// both indices before reading the flat view and never retains it.
+	rows := unsafe.Slice(&t.LexAscii16[0][0], len(t.LexAscii16)*128)
+	src := p.src[pos:]
+	r := ScanAsciiLine(src[:min(len(src), 256)], rows, state)
+	if r == 0 {
+		return false
+	}
+	st := &t.lexStates[r>>32]
+	if st.flags&lexFlagLineAccept == 0 {
+		return false
+	}
+	start, end := uint32(uint16(r>>16)), uint32(uint16(r))
+	*out = Token{
+		Symbol:    st.acceptToken,
+		StartByte: uint32(pos) + start, EndByte: uint32(pos) + end,
+		StartRow: row, StartCol: col + start, EndRow: row, EndCol: col + end,
+		LookaheadEnd: uint32(pos) + end + 1,
+	}
+	return true
 }
 
 // scanDFA16 is scanDFA over the compact states and the compact 16-bit ASCII

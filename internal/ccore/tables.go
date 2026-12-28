@@ -126,6 +126,7 @@ type Tables struct {
 	prodHasAlias       []bool      `json:"-"` // productionID has at least one non-zero symbol in Alias[productionID]
 	hiddenAlias        bool        `json:"-"` // an alias in Alias is a symbol that is not visible (no generated grammar has one)
 	versionCap         int         `json:"-"` // max live GLR versions in condense (C maxVersionCount=6; wider only for grammargen multi-shift entries)
+	burstTable         []uint16    `json:"-"`
 	flatTable          []uint16    `json:"-"` // flat [state*flatCols+sym] when StateCount*cols <= flatTableMaxEntries
 	flatStates         uint32      `json:"-"`
 	flatCols           uint32      `json:"-"`
@@ -154,7 +155,6 @@ func (t *Tables) BuildAscii() {
 func (t *Tables) Prepare() {
 	t.lexLayoutSensitive, t.lexLayoutSettled = t.findLexLayoutSensitive(), true
 	t.prepareActions()
-	t.flattenParseTables()
 	t.lexStates = flattenLexStates(t.LexStates)
 	t.LexAscii16 = BuildLexAscii16(t.LexStates)
 	if t.LexAscii16 != nil {
@@ -181,6 +181,7 @@ func (t *Tables) Prepare() {
 			t.kwAsciiStartSimple = true
 		}
 	}
+	t.flattenParseTables()
 }
 
 // findLexLayoutSensitive reports whether lexing can depend on preceding
@@ -344,7 +345,7 @@ func (t *Tables) hasNonZeroAlias(productionID uint16) bool {
 const flatTableMaxEntries = 393216 // 768 KiB cap per language
 
 func (t *Tables) flattenParseTables() {
-	t.flatTable = nil
+	t.flatTable, t.burstTable = nil, nil
 	t.flatStates, t.flatCols = 0, 0
 	t.rowTable = nil
 	t.rowTableComplete = false
@@ -482,7 +483,7 @@ func (t *Tables) flattenParseTables() {
 			cols = t.TokenCount
 		}
 		if cols > 0 {
-			flat := make([]uint16, int(t.StateCount)*int(cols))
+			flat := t.makeFlatTable(cols)
 			for s := uint32(0); s < t.StateCount; s++ {
 				dst := flat[int(s)*int(cols) : int(s+1)*int(cols)]
 				if int(s) < t.DenseLimit {
@@ -575,6 +576,10 @@ func flattenLexStates(states []LexDFAState) []lexState {
 		return nil
 	}
 	out := make([]lexState, len(states))
+	best := int16(32767)
+	for i := range states {
+		best = min(best, states[i].AcceptPriority)
+	}
 	for i := range states {
 		st := &states[i]
 		var fl uint8
@@ -586,6 +591,9 @@ func flattenLexStates(states []LexDFAState) []lexState {
 		}
 		if st.AcceptEnd {
 			fl |= lexFlagAcceptEnd
+		}
+		if st.AcceptToken != 0 && fl == 0 && st.Default < 0 && st.AcceptPriority == best {
+			fl |= lexFlagLineAccept
 		}
 		end := ccNulNext(st)
 		if end < 0 {
@@ -935,4 +943,100 @@ func (p *Parser) forEachLookahead(state uint16, visit func(sym Symbol, value uin
 // 0 for the error symbols).
 func (t *Tables) NextState(state uint16, sym Symbol) uint16 {
 	return (&Parser{t: t}).nextState(state, sym)
+}
+
+// makeFlatTable packs the deterministic subset of C/language.h ts_language_next_state
+// and C/parser.c:505 ts_parser__lex. Offsets are shared with lr_burst. The
+// parse rows are the ordinary flat table, with no second retained copy.
+func (t *Tables) makeFlatTable(cols uint32) []uint16 {
+	n := int(t.StateCount) * int(cols)
+	if t.StateCount == 0 || t.StateCount > 2046 || cols > 256 ||
+		cols < t.TokenCount || t.TokenCount == 0 || t.InitialState == 0 ||
+		len(t.LargeStateGotos) != 0 || len(t.ImmediateTokens) != 0 ||
+		len(t.LexAscii16) == 0 || len(t.lexStates) != len(t.LexAscii16) ||
+		(len(t.KeywordLexStates) != 0 && !t.kwAsciiStartSimple) {
+		return make([]uint16, n)
+	}
+	// Keep lexer rows aligned for a shift by seven in lr_burst.
+	// The high two bits of an encoded step are flags.
+	const rows = 2048 + 8192
+	first := (rows + n + 127) / 128
+	kw := first + len(t.LexAscii16)
+	end := kw + len(t.KeywordLexAscii16)
+	// The shared backing array, including both DFA copies, must fit
+	// the existing 768 KiB bound. That also keeps row IDs below 1<<14.
+	if end*128 > flatTableMaxEntries || len(t.kwLexStates) != len(t.KeywordLexAscii16) {
+		return make([]uint16, n)
+	}
+	a := make([]uint16, end*128)
+	a[0], a[1], a[2048] = uint16(kw), uint16(cols), uint16(t.StateCount)
+	// A zero row stops before nativeLex must call the external scanner,
+	// even when the preceding token was a pure DFA shift.
+	for s, m := range t.LexModes {
+		if s != 0 && s < int(t.StateCount) && m.ExternalLexState == 0 && m.LexState != 0xffff && m.afterWhitespaceIndex() == 0 && m.Index < uint32(len(t.LexAscii16)) {
+			a[2+s] = uint16(first) + uint16(m.Index)
+		}
+	}
+	// Zero means return to Go. Keep the action index for replay so a
+	// repeat reduction retains its fragility flags (C/parser.c:937).
+	for i := range t.Actions[:min(8192, len(t.Actions))] {
+		e := &t.Actions[i]
+		f := e.first
+		if i == 0 || f.Extra {
+			continue
+		}
+		switch e.fastKind {
+		case actionKindSingleShift:
+			if f.State < t.StateCount {
+				a[2048+i] = uint16(f.State)
+			}
+		case actionKindSingleReduce, actionKindRepeatReduce:
+			if uint32(f.Symbol) >= t.TokenCount && uint32(f.Symbol) < cols && f.ChildCount <= 8 {
+				a[2048+i] = 0x8000 | uint16(f.ChildCount)<<8 | uint16(f.Symbol)
+			}
+		}
+	}
+	for s, row := range t.LexAscii16 {
+		st := t.lexStates[s]
+		accept := uint16(0x8000)
+		if st.flags&lexFlagLineAccept != 0 && uint32(st.acceptToken) < t.TokenCount {
+			accept |= uint16(st.acceptToken)
+			if st.acceptToken == t.KeywordCapture && len(t.KeywordLexStates) != 0 {
+				accept |= 0x4000
+			}
+		}
+		for c, v := range row {
+			step := uint16(0x8000)
+			target := int(v & 0x7fff)
+			if v == lexAscii16NoMatch {
+				step = accept
+			} else if target < len(t.LexAscii16) {
+				step = uint16(first + target)
+				if v < 0 {
+					step |= 0x4000
+				}
+			}
+			a[(first+s)*128+c] = step
+		}
+	}
+	// An earlier keyword accept can set the keyword bit even on a prefix.
+	// Leave such paths, skips, defaults and special accepts to nativeLex.
+	for s, row := range t.KeywordLexAscii16 {
+		st := t.kwLexStates[s]
+		for c, v := range row {
+			step := uint16(0xffff)
+			if v == lexAscii16NoMatch && st.def < 0 {
+				if st.acceptToken == 0 && st.flags == 0 {
+					step = 0x8000
+				} else if st.flags&lexFlagLineAccept != 0 && uint32(st.acceptToken) < t.TokenCount {
+					step = 0x8000 | uint16(st.acceptToken)
+				}
+			} else if st.acceptToken == 0 && st.flags == 0 && v >= 0 && int(v) < len(t.KeywordLexAscii16) {
+				step = uint16(kw + int(v))
+			}
+			a[(kw+s)*128+c] = step
+		}
+	}
+	t.burstTable = a
+	return a[rows : rows+n : rows+n]
 }
