@@ -26,7 +26,6 @@ func TestScanASCIILine(t *testing.T) {
 	}
 	tbl := &Tables{LexStates: states}
 	tbl.Prepare()
-	t.Logf("Kuda backend %s", BackendMode())
 	for _, tc := range []struct {
 		input string
 		state uint32
@@ -61,6 +60,57 @@ func TestScanASCIILine(t *testing.T) {
 	}
 }
 
+func TestKudaSIMDHelpers(t *testing.T) {
+	cases := []string{
+		"", "\n", "abc", "a\nb\nc\n",
+		strings.Repeat("x", 31) + "\n" + strings.Repeat("y", 33) + "\n\n",
+		" \t\n\r  abc",
+		strings.Repeat(" \t\r\n", 40) + "tok",
+		strings.Repeat("abcXYZ_0123", 20) + "!",
+		strings.Repeat("a", 256) + "é",
+	}
+	for _, s := range cases {
+		b := []byte(s)
+		if g, w := ScanNewlines(b), PureGoScanNewlines(b); g != w {
+			t.Fatalf("ScanNewlines len=%d: got %d want %d", len(b), g, w)
+		}
+		if g, w := ScanSpacesAscii(b), PureGoScanSpacesAscii(b); g != w {
+			t.Fatalf("ScanSpacesAscii len=%d: got %d want %d", len(b), g, w)
+		}
+		if g, w := ScanIdentAscii(b), PureGoScanIdentAscii(b); g != w {
+			t.Fatalf("ScanIdentAscii len=%d: got %d want %d", len(b), g, w)
+		}
+	}
+	// Multiline leading whitespace skip in scanLine.
+	states := []LexDFAState{
+		{Default: -1, EOF: -1, Trans: []LexTrans{
+			{Lo: ' ', Hi: ' ', Next: 0, Skip: true},
+			{Lo: '\t', Hi: '\t', Next: 0, Skip: true},
+			{Lo: '\n', Hi: '\n', Next: 0, Skip: true},
+			{Lo: '\r', Hi: '\r', Next: 0, Skip: true},
+			{Lo: 'a', Hi: 'z', Next: 1},
+		}},
+		{Default: -1, EOF: -1, AcceptToken: 1, Trans: []LexTrans{
+			{Lo: 'a', Hi: 'z', Next: 1},
+		}},
+	}
+	tbl := &Tables{LexStates: states}
+	tbl.Prepare()
+	src := []byte("prefix \n\n\t  hello!")
+	p := Parser{t: tbl, src: src}
+	var got, want Token
+	var fail [2]Length
+	if !p.scanLine(0, 6, 1, 2, &got) {
+		t.Fatal("expected multiline scanLine fast path to succeed")
+	}
+	if !scanDFA16WithImmediate(tbl.lexStates, states, tbl.LexAscii16, src, 0, 6, 1, 2, nil, true, &want, &fail) {
+		t.Fatal("reference scanDFA16 failed")
+	}
+	if got != want {
+		t.Fatalf("multiline scanLine mismatch: got %+v want %+v", got, want)
+	}
+}
+
 // A tiny LR table that shifts identifiers and keywords and reduces each
 // preceding word. Check the generated MIR even when the host runs assembly.
 func TestKudaBurst(t *testing.T) {
@@ -92,7 +142,7 @@ func TestKudaBurst(t *testing.T) {
 		x := LrBurst([]byte(input), tbl.burstTable, a[:])
 		y := PureGoLrBurst([]byte(input), tbl.burstTable, b[:])
 		if x != y || a != b {
-			t.Fatalf("%q: %s and MIR disagree, stops %d and %d", input, BackendMode(), x, y)
+			t.Fatalf("%q: asm and MIR disagree, stops %d and %d", input, x, y)
 		}
 		return x, a[burstOutput:burstCommitted(a[:])]
 	}

@@ -1,5 +1,7 @@
 package ccore
 
+import "bytes"
+
 // canBurst excludes paths of C/parser.c:1598 that can observe or change
 // the choice of lookahead or action. The ledger still polls at each
 // operationsPerCheck boundary, before the next step changes the store.
@@ -61,14 +63,7 @@ func (p *Parser) runBurst(last *uint32, scratch *burstScratch) bool {
 		if cmd&(1<<19) != 0 || padding >= 255 || size >= 255 {
 			h = p.newLeaf(sym, burstLength(p.src[pos:start]), burstLength(p.src[start:end]), 1, state, cmd&256 != 0, false, false)
 		} else {
-			flags := inlInline
-			vis, named := p.meta(sym)
-			if vis {
-				flags |= inlVisible
-			}
-			if named {
-				flags |= inlNamed
-			}
+			flags := p.t.leafMetaFlags[uint8(cmd)]
 			if cmd&256 != 0 {
 				flags |= inlKeyword
 			}
@@ -113,14 +108,15 @@ func burstCommitted(w []uint32) int {
 // C/length.h point_add for ASCII. A newline resets the byte column.
 func burstLength(s []byte) Length {
 	n := uint32(len(s))
-	l := Length{bytes: n, col: n}
-	for i, c := range s {
-		if c == '\n' {
-			l.row++
-			l.col = n - uint32(i) - 1
-		}
+	last := bytes.LastIndexByte(s, '\n')
+	if last < 0 {
+		return Length{bytes: n, col: n}
 	}
-	return l
+	rows := uint32(1)
+	if last > 0 {
+		rows = uint32(ScanNewlines(s[:last+1]))
+	}
+	return Length{bytes: n, row: rows, col: n - uint32(last) - 1}
 }
 
 // reduceBurst applies C/parser.c:937 to a verified chain of single-owner
@@ -165,13 +161,17 @@ func (p *Parser) reduceBurst(e *ActionEntry, next uint16) {
 	side.refs[cur.recSlot] |= flagOwned
 	m.productionID = a.ProductionID
 	r.symbol = a.Symbol
-	r.flags = 0
-	vis, named := p.meta(a.Symbol)
-	if vis {
-		r.flags |= heapVisible
-	}
-	if named {
-		r.flags |= heapNamed
+	if a.Symbol < 256 {
+		r.flags = p.t.heapMetaFlags[a.Symbol]
+	} else {
+		r.flags = 0
+		vis, named := p.meta(a.Symbol)
+		if vis {
+			r.flags |= heapVisible
+		}
+		if named {
+			r.flags |= heapNamed
+		}
 	}
 	r.childCount = uint32(n)
 	r.childrenStart = uint32(cur.kidPage)<<kidShift | uint32(cur.kidOff)

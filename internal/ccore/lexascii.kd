@@ -151,3 +151,45 @@ func scan_ascii_line(src: []u8, rows: []i16, initial: u32) -> u64 {
     }
     return 0
 }
+
+// C/length.h point_add newline counter (AVX2/SSE2 on amd64, NEON on arm64).
+@assert_fact(allocates == none)
+@export("scan_newlines")
+func scan_newlines(src: []u8) -> u64 {
+    var count: u64 = 0
+    for i in 0..src.len {
+        if src[i] == 10 {
+            count = count + 1
+        }
+    }
+    return count
+}
+
+// Advance over ASCII whitespace bytes ' ', '\t', '\n', '\r' (SIMD on amd64/arm64).
+@assert_fact(allocates == none)
+@export("scan_spaces_ascii")
+func scan_spaces_ascii(src: []u8) -> u64 {
+    for i in 0..src.len {
+        let c = src[i]
+        if c != 32 && c != 9 && c != 10 && c != 13 {
+            return i as u64
+        }
+    }
+    return src.len as u64
+}
+
+// Advance over ASCII identifier bytes [a-zA-Z0-9_] (SIMD on amd64/arm64).
+@assert_fact(allocates == none)
+@export("scan_ident_ascii")
+func scan_ident_ascii(src: []u8) -> u64 {
+    for i in 0..src.len {
+        let c = src[i]
+        let lower = c | 32
+        let is_alpha = lower >= 97 && lower <= 122
+        let is_digit = c >= 48 && c <= 57
+        if !is_alpha && !is_digit && c != 95 {
+            return i as u64
+        }
+    }
+    return src.len as u64
+}

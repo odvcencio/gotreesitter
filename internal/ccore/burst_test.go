@@ -85,7 +85,7 @@ func TestKudaParseDifferential(t *testing.T) {
 			if calls == 0 {
 				t.Fatal("no reference scans")
 			}
-			t.Logf("%s: %d inputs, %d Go reference scans", ccore.BackendMode(), len(cases), calls)
+			t.Logf("kuda-gopkg: %d inputs, %d Go reference scans", len(cases), calls)
 		})
 	}
 }

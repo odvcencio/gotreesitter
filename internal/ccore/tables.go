@@ -127,6 +127,8 @@ type Tables struct {
 	hiddenAlias        bool        `json:"-"` // an alias in Alias is a symbol that is not visible (no generated grammar has one)
 	versionCap         int         `json:"-"` // max live GLR versions in condense (C maxVersionCount=6; wider only for grammargen multi-shift entries)
 	burstTable         []uint16    `json:"-"`
+	leafMetaFlags      [256]uint64 `json:"-"` // precomputed inlInline|inlVisible|inlNamed for symbol IDs < 256
+	heapMetaFlags      [256]uint16 `json:"-"` // precomputed heapVisible|heapNamed for symbol IDs < 256
 	flatTable          []uint16    `json:"-"` // flat [state*flatCols+sym] when StateCount*cols <= flatTableMaxEntries
 	flatStates         uint32      `json:"-"`
 	flatCols           uint32      `json:"-"`
@@ -154,11 +156,13 @@ func (t *Tables) BuildAscii() {
 // binding. Call before sharing *Tables across concurrent parsers.
 func (t *Tables) Prepare() {
 	t.lexLayoutSensitive, t.lexLayoutSettled = t.findLexLayoutSensitive(), true
+	t.prepareMetaFlags()
 	t.prepareActions()
 	t.lexStates = flattenLexStates(t.LexStates)
 	t.LexAscii16 = BuildLexAscii16(t.LexStates)
 	if t.LexAscii16 != nil {
 		t.LexAscii = nil
+		computeLexSelfFlags(t.lexStates, t.LexAscii16)
 	} else if len(t.LexStates) != 0 {
 		t.LexAscii = BuildLexAscii(t.LexStates)
 	} else {
@@ -182,6 +186,81 @@ func (t *Tables) Prepare() {
 		}
 	}
 	t.flattenParseTables()
+}
+
+func computeLexSelfFlags(states []lexState, ascii [][128]int16) {
+	n := len(states)
+	if len(ascii) < n {
+		n = len(ascii)
+	}
+	for s := 0; s < n; s++ {
+		row := &ascii[s]
+		want := int16(s)
+		ident := row['_'] == want
+		if ident {
+			for c := byte('0'); c <= '9'; c++ {
+				if row[c] != want {
+					ident = false
+					break
+				}
+			}
+		}
+		if ident {
+			for c := byte('A'); c <= 'Z'; c++ {
+				if row[c] != want {
+					ident = false
+					break
+				}
+			}
+		}
+		if ident {
+			for c := byte('a'); c <= 'z'; c++ {
+				if row[c] != want {
+					ident = false
+					break
+				}
+			}
+		}
+		if ident {
+			states[s].flags |= lexFlagSelfIdent
+		}
+		if row[' '] == want && row['\t'] == want && row['\n'] == want && row['\r'] == want {
+			states[s].flags |= lexFlagSelfSpaces
+		}
+		wantSkip := int16(s) | lexAscii16SkipBit
+		if states[s].acceptToken == 0 && states[s].flags&(lexFlagSkip|lexFlagAcceptEnd) == 0 &&
+			row[' '] == wantSkip && row['\t'] == wantSkip && row['\n'] == wantSkip && row['\r'] == wantSkip {
+			states[s].flags |= lexFlagSelfSkipSpaces
+		}
+	}
+}
+
+func (t *Tables) prepareMetaFlags() {
+	var leaf [256]uint64
+	var heap [256]uint16
+	n := len(t.Meta)
+	if n > 256 {
+		n = 256
+	}
+	for s := 0; s < 256; s++ {
+		f := inlInline
+		var h uint16
+		if s < n {
+			m := t.Meta[s]
+			if m.Visible {
+				f |= inlVisible
+				h |= heapVisible
+			}
+			if m.Named {
+				f |= inlNamed
+				h |= heapNamed
+			}
+		}
+		leaf[s] = f
+		heap[s] = h
+	}
+	t.leafMetaFlags = leaf
+	t.heapMetaFlags = heap
 }
 
 // findLexLayoutSensitive reports whether lexing can depend on preceding
