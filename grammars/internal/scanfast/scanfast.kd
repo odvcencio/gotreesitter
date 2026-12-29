@@ -1,0 +1,63 @@
+// Pure-Kuda SIMD byte-scanning kernels for token sources and external scanners
+// under grammars/runtime. Compiled with:
+//   kuda build --target=gopkg -pkg scanfast -o grammars/internal/scanfast grammars/internal/scanfast/scanfast.kd
+//
+// All kernels are pure, allocation-free, and safe on empty slices, embedded
+// NUL bytes, and arbitrary non-ASCII bytes.
+pkg scanfast
+
+@export("scan_newlines")
+func scan_newlines(src: []u8) -> u64 {
+    var count: u64 = 0
+    var i: usize = 0
+    while i < src.len {
+        if src[i] == 10u8 {
+            count += 1
+        }
+        i += 1
+    }
+    return count
+}
+
+@export("scan_until_any4")
+func scan_until_any4(src: []u8, b0: u8, b1: u8, b2: u8, b3: u8) -> u64 {
+    var i: usize = 0
+    while i < src.len {
+        let c = src[i]
+        if c == b0 || c == b1 || c == b2 || c == b3 {
+            return i as u64
+        }
+        i += 1
+    }
+    return src.len as u64
+}
+
+@export("scan_spaces_ascii")
+func scan_spaces_ascii(src: []u8) -> u64 {
+    var i: usize = 0
+    while i < src.len {
+        let c = src[i]
+        if c != 32u8 && c != 9u8 && c != 10u8 && c != 13u8 {
+            return i as u64
+        }
+        i += 1
+    }
+    return src.len as u64
+}
+
+@export("scan_ident_ascii")
+func scan_ident_ascii(src: []u8) -> u64 {
+    var i: usize = 0
+    while i < src.len {
+        let c = src[i]
+        let is_under = c == 95u8
+        let is_digit = c >= 48u8 && c <= 57u8
+        let is_upper = c >= 65u8 && c <= 90u8
+        let is_lower = c >= 97u8 && c <= 122u8
+        if !is_under && !is_digit && !is_upper && !is_lower {
+            return i as u64
+        }
+        i += 1
+    }
+    return src.len as u64
+}

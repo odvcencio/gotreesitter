@@ -3,9 +3,8 @@
 package grammarruntime
 
 import (
-	"bytes"
-
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars/internal/scanfast"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
 )
 
@@ -334,7 +333,7 @@ func dockerfileScanMarker(s *dockerfileScannerState, lexer *gotreesitter.Externa
 		// C keeps the delimiter as a C string (src/scanner.c:55 strlen, :234
 		// the end test), so it ends at the first zero byte. A character whose
 		// low byte is zero, such as U+0100, puts one there.
-		if i := bytes.IndexByte(delim, 0); i >= 0 {
+		if i := scanfast.ScanUntilAny2(delim, 0, 0); i < len(delim) {
 			delim = delim[:i]
 		}
 		dst := s.heredocs[s.heredocCount][:0]
