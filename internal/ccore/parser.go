@@ -1125,6 +1125,10 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 			p.log("new_parse")
 		}
 	}
+	// Reuse the scratch stack across bursts. Every read is preceded by a
+	// write in the current burst, including after a speculative reduction.
+	var scratch burstScratch
+	burst := p.canBurst()
 	var position, lastPosition uint32
 	versionCount := 0
 	for {
@@ -1137,6 +1141,11 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 				p.maxVersions = versionCount
 			}
 			for p.heads[version].status == headActive {
+				if burst && versionCount == 1 && len(p.heads) == 1 && p.finished == 0 && !p.notes.several {
+					if !p.runBurst(&lastPosition, &scratch) {
+						return p.stop
+					}
+				}
 				if !p.advance(version, versionCount == 1, lastPosition) {
 					return p.stop
 				}

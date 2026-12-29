@@ -86,6 +86,7 @@ type scannerState struct {
 	rowsDone  bool
 	active    bool // some lex mode has an external lex state; false: every hook returns at once
 	inited    bool
+	staleDFA  bool    // a scanner mode replaced a DFA mode after Tables.Prepare
 	stateLost bool    // a scanner did not save all of its state since extReset
 	res       ExtScan // scratch for one scan
 	scans     int     // callbacks since the last forced limit check
@@ -132,10 +133,19 @@ type extResult struct {
 func (p *Parser) extReset(fresh bool) {
 	if !p.ext.inited {
 		p.ext.inited = true
-		for _, m := range p.t.LexModes {
+		for state, m := range p.t.LexModes {
 			if m.ExternalLexState != 0 {
 				p.ext.active = true
-				break
+				if len(p.t.burstTable) == 0 {
+					break
+				}
+				// A parser can bind a copy of prepared tables with new
+				// scanner modes. Check every reachable mode once, since a
+				// burst can enter a scanner state after its first shift.
+				if uint32(state) < p.t.flatStates && p.t.burstTable[2+state] != 0 {
+					p.ext.staleDFA = true
+					break
+				}
 			}
 		}
 	}

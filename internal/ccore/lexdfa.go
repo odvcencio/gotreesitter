@@ -25,6 +25,7 @@ package ccore
 import (
 	"bytes"
 	"unicode/utf8"
+	"unsafe"
 )
 
 // Values of the ASCII fast-path tables: for int32, next state in bits 0-30,
@@ -43,6 +44,10 @@ const (
 	lexFlagSkip uint8 = 1 << iota
 	lexFlagAcceptEOF
 	lexFlagAcceptEnd
+	lexFlagLineAccept     // a final no-match here wins over every earlier accept
+	lexFlagSelfIdent      // non-skip self-loop on all [a-zA-Z0-9_]
+	lexFlagSelfSpaces     // non-skip self-loop on all ' ', '\t', '\n', '\r'
+	lexFlagSelfSkipSpaces // skip self-loop on all ' ', '\t', '\n', '\r' with no accept/EOF/end flags on state
 )
 
 const (
@@ -674,6 +679,58 @@ func scanKeywordAscii16(states []lexState, ascii [][128]int16, src []byte, start
 	return acceptSym, uint32(acceptPos), true
 }
 
+// scanLine handles the single-line case (and leading multiline skipped ASCII
+// whitespace) of C/parser.c:505 ts_parser__lex. Only a final, highest-priority
+// ordinary accept without a default step can decide the token without tracking
+// earlier accepts. Leave EOF, immediate tokens, non-skipped newlines and
+// ambiguous results to the complete scan.
+func (p *Parser) scanLine(state uint32, pos int, row, col uint32, out *Token) bool {
+	t := p.t
+	if len(t.ImmediateTokens) != 0 || uint(pos) >= uint(len(p.src)) || uint64(len(p.src)) > 1<<32-1 {
+		return false
+	}
+	skipN := 0
+	if uint(state) < uint(len(t.lexStates)) && t.lexStates[state].flags&lexFlagSelfSkipSpaces != 0 {
+		if b0 := p.src[pos]; b0 == ' ' || b0 == '\t' || b0 == '\n' || b0 == '\r' {
+			skipN = int(ScanSpacesAscii(p.src[pos:]))
+			if pos+skipN >= len(p.src) {
+				return false
+			}
+		}
+	}
+	startPos := pos + skipN
+	// Each row is an array of 128 consecutive int16s. The kernel checks
+	// both indices before reading the flat view and never retains it.
+	rows := unsafe.Slice(&t.LexAscii16[0][0], len(t.LexAscii16)*128)
+	src := p.src[startPos:]
+	r := ScanAsciiLine(src[:min(len(src), 256)], rows, state)
+	if r == 0 {
+		return false
+	}
+	st := &t.lexStates[r>>32]
+	if st.flags&lexFlagLineAccept == 0 {
+		return false
+	}
+	tokRow, tokCol := row, col
+	if skipN > 0 {
+		delta := burstLength(p.src[pos:startPos])
+		tokRow += delta.row
+		if delta.row > 0 {
+			tokCol = delta.col
+		} else {
+			tokCol += delta.col
+		}
+	}
+	start, end := uint32(uint16(r>>16)), uint32(uint16(r))
+	*out = Token{
+		Symbol:    st.acceptToken,
+		StartByte: uint32(startPos) + start, EndByte: uint32(startPos) + end,
+		StartRow: tokRow, StartCol: tokCol + start, EndRow: tokRow, EndCol: tokCol + end,
+		LookaheadEnd: uint32(startPos) + end + 1,
+	}
+	return true
+}
+
 // scanDFA16 is scanDFA over the compact states and the compact 16-bit ASCII
 // fast-path table (256 bytes/state instead of 512); dfa has the transitions.
 // Precondition: len(ascii) == len(dfa) == len(states) and len(states) <= lexAscii16MaxStates.
@@ -842,11 +899,33 @@ func scanDFA16WithImmediate(states []lexState, dfa []LexDFAState, ascii [][128]i
 					scanPos += n
 				}
 			} else if b < 128 {
+				tail := src[scanPos:]
+				if len(tail) >= 16 {
+					if !skipTransition && st.flags&lexFlagSelfIdent != 0 {
+						if n := int(ScanIdentAscii(tail)); n > 0 {
+							scanPos += n
+							scanCol += uint32(n)
+							tail = src[scanPos:]
+						}
+					} else if ((skipTransition && st.flags&lexFlagSelfSkipSpaces != 0) || (!skipTransition && st.flags&lexFlagSelfSpaces != 0)) {
+						if n := int(ScanSpacesAscii(tail)); n > 0 {
+							delta := burstLength(tail[:n])
+							scanRow += delta.row
+							if delta.row > 0 {
+								scanCol = delta.col
+							} else {
+								scanCol += delta.col
+							}
+							scanPos += n
+							tail = src[scanPos:]
+						}
+					}
+				}
 				want := curState
 				if skipTransition {
 					want = int32(int16(curState) | lexAscii16SkipBit)
 				}
-				if n, nl, lastNL := scanAsciiSelfRun16(src[scanPos:], &ascii[curState], want); n > 0 {
+				if n, nl, lastNL := scanAsciiSelfRun16(tail, &ascii[curState], want); n > 0 {
 					if nl > 0 {
 						scanRow += nl
 						scanCol = uint32(n - 1 - lastNL)
