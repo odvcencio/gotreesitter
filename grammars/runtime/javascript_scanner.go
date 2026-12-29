@@ -4,7 +4,9 @@ package grammarruntime
 
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars/internal/scanfast"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // External token indexes for the javascript grammar.
@@ -361,7 +363,11 @@ func jsWhitespaceAndCommentsC(lexer *gotreesitter.ExternalLexer, scannedComment 
 	sawBlockNewline := false
 	for {
 		for cIsSpace(lexer.Lookahead()) {
-			lexer.Advance(true)
+			if lexer.Lookahead() == ' ' {
+				lexer.AdvanceSpaces(true)
+			} else {
+				lexer.Advance(true)
+			}
 		}
 		if lexer.Lookahead() != '/' {
 			return jsWhitespaceAccept
@@ -370,6 +376,13 @@ func jsWhitespaceAndCommentsC(lexer *gotreesitter.ExternalLexer, scannedComment 
 		switch lexer.Lookahead() {
 		case '/':
 			lexer.Advance(true)
+			// U+2028 and U+2029 both begin with UTF-8 lead byte 0xE2 (scanner.c:61-100).
+			if snap := scanner.SnapshotOf(lexer); !snap.HasRangeCursor && snap.Pos < len(snap.Source) {
+				rem := snap.Source[snap.Pos:]
+				if n := scanfast.ScanUntilAny3(rem, '\n', 0, 0xe2); n > 0 && (n == len(rem) || rem[n] == '\n') {
+					lexer.AdvanceUntilNewline(true)
+				}
+			}
 			for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' && lexer.Lookahead() != 0x2028 && lexer.Lookahead() != 0x2029 {
 				lexer.Advance(true)
 			}
@@ -505,6 +518,13 @@ func jsScanClosingCommentC(lexer *gotreesitter.ExternalLexer, symbols *[jsTokenC
 		}
 	default:
 		return false
+	}
+	// U+2028 and U+2029 both begin with UTF-8 lead byte 0xE2 (scanner.c).
+	if snap := scanner.SnapshotOf(lexer); !snap.HasRangeCursor && snap.Pos < len(snap.Source) {
+		rem := snap.Source[snap.Pos:]
+		if n := scanfast.ScanUntilAny3(rem, '\n', 0, 0xe2); n > 0 && (n == len(rem) || rem[n] == '\n') {
+			lexer.AdvanceUntilNewline(false)
+		}
 	}
 	for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' && lexer.Lookahead() != 0x2028 && lexer.Lookahead() != 0x2029 {
 		lexer.Advance(false)

@@ -2,6 +2,8 @@ package pythonruntime
 
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars/internal/scanfast"
+	"github.com/odvcencio/gotreesitter/internal/scanner"
 	"slices"
 )
 
@@ -307,6 +309,12 @@ func (p PythonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 					firstCommentIndentLength = int32(indentLength)
 				}
 				// C stops the comment at a NUL byte (scanner.c:243-246).
+				if snap := scanner.SnapshotOf(lexer); !snap.HasRangeCursor && snap.Pos < len(snap.Source) {
+					rem := snap.Source[snap.Pos:]
+					if n := scanfast.ScanUntilAny2(rem, '\n', 0); n > 0 && (n == len(rem) || rem[n] == '\n') {
+						lexer.AdvanceUntilNewline(true)
+					}
+				}
 				for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' {
 					lexer.Advance(true)
 				}
