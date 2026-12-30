@@ -127,6 +127,7 @@ type Tables struct {
 	hiddenAlias        bool        `json:"-"` // an alias in Alias is a symbol that is not visible (no generated grammar has one)
 	versionCap         int         `json:"-"` // max live GLR versions in condense (C maxVersionCount=6; wider only for grammargen multi-shift entries)
 	burstTable         []uint16    `json:"-"`
+	burstActMeta       []uint64    `json:"-"` // per action index: packed symbol, childCount, metaFlags, fragile, eligible, productionID, dynPrec
 	leafMetaFlags      [256]uint64 `json:"-"` // precomputed inlInline|inlVisible|inlNamed for symbol IDs < 256
 	heapMetaFlags      [256]uint16 `json:"-"` // precomputed heapVisible|heapNamed for symbol IDs < 256
 	flatTable          []uint16    `json:"-"` // flat [state*flatCols+sym] when StateCount*cols <= flatTableMaxEntries
@@ -424,7 +425,7 @@ func (t *Tables) hasNonZeroAlias(productionID uint16) bool {
 const flatTableMaxEntries = 393216 // 768 KiB cap per language
 
 func (t *Tables) flattenParseTables() {
-	t.flatTable, t.burstTable = nil, nil
+	t.flatTable, t.burstTable, t.burstActMeta = nil, nil, nil
 	t.flatStates, t.flatCols = 0, 0
 	t.rowTable = nil
 	t.rowTableComplete = false
@@ -1058,7 +1059,9 @@ func (t *Tables) makeFlatTable(cols uint32) []uint16 {
 	}
 	// Zero means return to Go. Keep the action index for replay so a
 	// repeat reduction retains its fragility flags (C/parser.c:937).
-	for i := range t.Actions[:min(8192, len(t.Actions))] {
+	actLen := min(8192, len(t.Actions))
+	actMeta := make([]uint64, actLen)
+	for i := range t.Actions[:actLen] {
 		e := &t.Actions[i]
 		f := e.first
 		if i == 0 || f.Extra {
@@ -1072,6 +1075,29 @@ func (t *Tables) makeFlatTable(cols uint32) []uint16 {
 		case actionKindSingleReduce, actionKindRepeatReduce:
 			if uint32(f.Symbol) >= t.TokenCount && uint32(f.Symbol) < cols && f.ChildCount <= 8 {
 				a[2048+i] = 0x8000 | uint16(f.ChildCount)<<8 | uint16(f.Symbol)
+				if f.ChildCount >= 1 && !t.hasNonZeroAlias(f.ProductionID) && f.Symbol != symError && f.Symbol != symErrorRepeat {
+					var mf uint64
+					if int(f.Symbol) < len(t.Meta) {
+						m := t.Meta[f.Symbol]
+						if m.Visible {
+							mf |= 1
+						}
+						if m.Named {
+							mf |= 2
+						}
+					}
+					var frag uint64
+					if e.fastKind == actionKindRepeatReduce {
+						frag = 1
+					}
+					actMeta[i] = uint64(f.Symbol) |
+						uint64(f.ChildCount)<<16 |
+						mf<<20 |
+						frag<<22 |
+						1<<23 |
+						uint64(f.ProductionID)<<32 |
+						uint64(uint16(f.DynamicPrecedence))<<48
+				}
 			}
 		}
 	}
@@ -1117,5 +1143,6 @@ func (t *Tables) makeFlatTable(cols uint32) []uint16 {
 		}
 	}
 	t.burstTable = a
+	t.burstActMeta = actMeta
 	return a[rows : rows+n : rows+n]
 }

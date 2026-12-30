@@ -1129,6 +1129,7 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 	// write in the current burst, including after a speculative reduction.
 	var scratch burstScratch
 	burst := p.canBurst()
+	burstExec := p.canBurstExec()
 	var position, lastPosition uint32
 	versionCount := 0
 	for {
@@ -1142,6 +1143,9 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 			}
 			for p.heads[version].status == headActive {
 				if burst && versionCount == 1 && len(p.heads) == 1 && p.finished == 0 && !p.notes.several {
+					if burstExec {
+						p.runBurstExec(&lastPosition)
+					}
 					if !p.runBurst(&lastPosition, &scratch) {
 						return p.stop
 					}
