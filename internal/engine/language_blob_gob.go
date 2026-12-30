@@ -1,3 +1,5 @@
+//go:build !gotreesitter_no_legacy_gob
+
 package engine
 
 import (
@@ -55,10 +57,6 @@ func unwrapLanguageBlobEnvelope(data []byte) (compressed []byte, expectsGotos bo
 		return nil, false, fmt.Errorf("unwrap language blob envelope: payload is not gzip data")
 	}
 	return payload, true, nil
-}
-
-func hasGzipHeader(data []byte) bool {
-	return len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b
 }
 
 // gobLanguage is LanguageFields with the field names of an old file, in which a

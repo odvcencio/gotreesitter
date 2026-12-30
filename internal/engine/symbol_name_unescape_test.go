@@ -72,24 +72,15 @@ func TestSymbolNamesInGrammarFiles(t *testing.T) {
 	if !slices.Equal(fields.SymbolNames, wantNames) || !slices.Equal(fields.SymbolMetadata, wantMetadata) {
 		t.Error("encoding changed the names of the language")
 	}
-	old := oldLanguage{Name: "names"}
-	for i, name := range names {
-		old.SymbolNames = append(old.SymbolNames, storedSymbolName(name))
-		old.SymbolMetadata = append(old.SymbolMetadata, oldSymbolMetadata{Name: storedSymbolName(wantMetadata[i].SymbolName), Visible: true})
+	loaded, err := LoadLanguage(blob)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for format, file := range map[string][]byte{"new": blob, "old": oldFile(t, old)} {
-		t.Run(format, func(t *testing.T) {
-			loaded, err := LoadLanguage(file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := loaded.symbolNames(); !slices.Equal(got, wantNames) {
-				t.Errorf("loaded names %q, want %q", got, wantNames)
-			}
-			if got := loaded.symbolMetadata(); !slices.Equal(got, wantMetadata) {
-				t.Errorf("loaded metadata %+v, want %+v", got, wantMetadata)
-			}
-		})
+	if got := loaded.symbolNames(); !slices.Equal(got, wantNames) {
+		t.Errorf("loaded names %q, want %q", got, wantNames)
+	}
+	if got := loaded.symbolMetadata(); !slices.Equal(got, wantMetadata) {
+		t.Errorf("loaded metadata %+v, want %+v", got, wantMetadata)
 	}
 }
 

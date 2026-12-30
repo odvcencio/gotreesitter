@@ -218,3 +218,53 @@ func TestNodeLimitIncludesAcceptRoot(t *testing.T) {
 		t.Fatalf("unlimited reparse Records() = (%x, %d), want (%x, %d)", hash, lines, wantHash, wantLines)
 	}
 }
+
+func TestNewStoppedTreeConcurrent(t *testing.T) {
+	const workers = 16
+	const iters = 32
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan string, workers)
+
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for j := 0; j < iters; j++ {
+				tr := NewStoppedTree()
+				if tr == nil {
+					errs <- "NewStoppedTree returned nil"
+					return
+				}
+				root := tr.Root()
+				if root != stoppedErrorRoot {
+					errs <- "unexpected stopped root handle"
+					return
+				}
+				rd := tr.Reader()
+				if rd.core == nil || !rd.core.static || !rd.core.poisoned.Load() {
+					errs <- "stopped store flags not initialized"
+					return
+				}
+				if got := rd.Symbol(root); got != symError {
+					errs <- "stopped root symbol is not symError"
+					return
+				}
+				if rd.ErrorCost(root) != 1 || !rd.Visible(root) || !rd.Named(root) {
+					errs <- "stopped root metadata mismatch"
+					return
+				}
+				tr.Release()
+			}
+		}()
+	}
+
+	close(start)
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Fatal(msg)
+	}
+}

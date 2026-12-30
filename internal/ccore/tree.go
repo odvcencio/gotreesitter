@@ -14,6 +14,7 @@ package ccore
 import (
 	"runtime"
 	"slices"
+	"sync"
 	"sync/atomic"
 )
 
@@ -161,27 +162,34 @@ var emptyStore Store
 const stoppedErrorRoot Handle = 1 << 1
 
 var (
-	stoppedErrorRecPage [recPageLen]rec
-	stoppedErrorRefPage recSidePage
-	stoppedErrorStore   storeCore
+	stoppedErrorOnce  sync.Once
+	stoppedErrorStore *storeCore
 )
 
-func init() {
-	stoppedErrorRecPage[1] = rec{
-		symbol:     symError,
-		parseState: stateNone,
-		flags:      heapVisible | heapNamed,
-		errorCost:  1,
-	}
-	stoppedErrorStore.recsIn[0] = &stoppedErrorRecPage
-	stoppedErrorStore.refsIn[0] = &stoppedErrorRefPage
-	stoppedErrorStore.recs = stoppedErrorStore.recsIn[:1]
-	stoppedErrorStore.refs = stoppedErrorStore.refsIn[:1]
-	stoppedErrorStore.nextRec = 1
-	stoppedErrorStore.pc = arenaCur{recPage: 0, recSlot: 2, kidPage: -1, kidOff: kidPageLen, stPage: -1, stOff: stPageLen}
-	stoppedErrorStore.ec = newArenaCur()
-	stoppedErrorStore.poisoned.Store(true)
-	stoppedErrorStore.static = true
+func initStoppedErrorStore() *storeCore {
+	stoppedErrorOnce.Do(func() {
+		recPage := new([recPageLen]rec)
+		refPage := new(recSidePage)
+		recPage[1] = rec{
+			symbol:     symError,
+			parseState: stateNone,
+			flags:      heapVisible | heapNamed,
+			errorCost:  1,
+		}
+		s := &storeCore{
+			nextRec: 1,
+			pc:      arenaCur{recPage: 0, recSlot: 2, kidPage: -1, kidOff: kidPageLen, stPage: -1, stOff: stPageLen},
+			ec:      newArenaCur(),
+			static:  true,
+		}
+		s.recsIn[0] = recPage
+		s.refsIn[0] = refPage
+		s.recs = s.recsIn[:1]
+		s.refs = s.refsIn[:1]
+		s.poisoned.Store(true)
+		stoppedErrorStore = s
+	})
+	return stoppedErrorStore
 }
 
 // NewStoppedTree returns an immutable empty ERROR tree backed by a shared
@@ -189,15 +197,16 @@ func init() {
 // budget, or work limit) where C returns NULL (C/parser.c:1581-1597).
 // It allocates no store pages and never enters the page pool.
 func NewStoppedTree() *Tree {
-	cl := &cell{store: &stoppedErrorStore}
+	s := initStoppedErrorStore()
+	cl := &cell{store: s}
 	cl.root.Store(uint64(stoppedErrorRoot))
 	return &Tree{
 		c: cl,
 		rd: Store{
-			core:  &stoppedErrorStore,
+			core:  s,
 			owner: cl,
-			recs:  stoppedErrorStore.recs,
-			refs:  stoppedErrorStore.refs,
+			recs:  s.recs,
+			refs:  s.refs,
 		},
 	}
 }

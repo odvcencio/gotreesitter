@@ -201,6 +201,16 @@ func TestEncodeDecodeV3RoundTripAllFields(t *testing.T) {
 	compareFields(t, got, fields)
 }
 
+func compareFields(t *testing.T, got, want *LanguageFields) {
+	t.Helper()
+	g, w := reflect.ValueOf(got).Elem(), reflect.ValueOf(want).Elem()
+	for i := 0; i < g.NumField(); i++ {
+		if a, b := g.Field(i).Interface(), w.Field(i).Interface(); !reflect.DeepEqual(a, b) {
+			t.Errorf("%s = %#v, want %#v", g.Type().Field(i).Name, a, b)
+		}
+	}
+}
+
 func TestEncodeDecodeV3DeterministicWithLargeStateGotos(t *testing.T) {
 	lsg := make(map[uint64]StateID, 500)
 	for i := 0; i < 500; i++ {
