@@ -45,9 +45,6 @@ pkg ccore
 // until the reduction succeeds. When a reduction commits on a lookahead whose
 // subsequent action yields, lastTokHandle/lastTokAt preserve that exact
 // lookahead for Go (ctrl[16] == ctrl[1]).
-//
-// Keeps outer-loop-live locals tight so the function stays comfortably inside
-// the amd64 NOSPLIT frame+args budget (<= 640 B).
 @assert_fact(allocates == none)
 @export("burst_exec")
 func burst_exec(
@@ -68,17 +65,19 @@ func burst_exec(
     if ctrl.len < 20 || table.len < 10240 || leafMeta.len < 256 || recs.len < 4096 || refs.len < 256 || meta.len < 768 || prevRecs.len < 4096 || prevMeta.len < 768 || kids.len < 512 {
         return 6
     }
-    var headNode = ctrl[0] as usize
+    var headNode = (ctrl[0] as u32) as usize
     var curPos = ctrl[1]
-    let recPage = ctrl[2] as usize
+    let recPage = (ctrl[2] as u32) as usize
     var prevRecPage = recPage
     if recPage > 0 {
         prevRecPage = recPage - 1
     }
-    var recSlot = ctrl[3] as usize
-    var kidOff = ctrl[6] as usize
-    var freeLen = ctrl[7] as usize
-    var nodesLen = ctrl[19] as usize
+    var recSlot = (ctrl[3] as u32) as usize
+    let recSlotLimit = (ctrl[4] as u32) as usize
+    let kidPage = (ctrl[5] as u32) as usize
+    var kidOff = (ctrl[6] as u32) as usize
+    var freeLen = (ctrl[7] as u32) as usize
+    var nodesLen = (ctrl[19] as u32) as usize
     if nodesLen > nodes.len / 12 || headNode >= nodesLen {
         ctrl[17] = 6
         return 6
@@ -138,11 +137,12 @@ func burst_exec(
                 stop = 2
                 break
             }
-            if (lex << 7) + (c as usize) >= table.len {
+            let ti = (lex << 7) + (c as usize)
+            if ti >= table.len {
                 stop = 1
                 break
             }
-            let step = table[(lex << 7) + (c as usize)] as usize
+            let step = table[ti] as usize
             if step >= 32768 {
                 if step == 32768 || i == tokStart {
                     stop = 2
@@ -155,12 +155,13 @@ func burst_exec(
                     var kw = table[0] as usize
                     var kwBad = false
                     while true {
-                        if (kw << 7) + (src[ki] as usize) >= table.len {
+                        let kti = (kw << 7) + (src[ki] as usize)
+                        if kti >= table.len {
                             stop = 1
                             kwBad = true
                             break
                         }
-                        let word = table[(kw << 7) + (src[ki] as usize)] as usize
+                        let word = table[kti] as usize
                         if word == 32768 {
                             break
                         }
@@ -219,8 +220,8 @@ func burst_exec(
         let padding = (tokStart - rel) as u64
         let size = (tokEnd - tokStart) as u64
         var leafHandle: u64 = 0
-        var leafWritten = tokRows > 0
-        if !leafWritten {
+        var leafWritten = tokRows == 0
+        if leafWritten {
             if padding >= 255 || padRows >= 16 || padCol >= 255 || size >= 255 {
                 stop = 2
                 break
@@ -234,9 +235,6 @@ func burst_exec(
                 (1 << 44) |
                 (padding << 48) |
                 (size << 56)
-            leafWritten = true
-        } else {
-            leafWritten = false
         }
 
         // 2. Single-pass action loop: validate and commit each reduction once
@@ -245,11 +243,12 @@ func burst_exec(
         var tokReds: usize = 0
         var tokShifted = false
         while true {
-            if 10240 + (curState * width) + (tokSym as usize) >= table.len {
+            let idxSlot = 10240 + (curState * width) + (tokSym as usize)
+            if idxSlot >= table.len {
                 stop = 6
                 break
             }
-            let idx = table[10240 + (curState * width) + (tokSym as usize)] as usize
+            let idx = table[idxSlot] as usize
             if idx == 0 || idx >= 8192 || idx >= actMeta.len {
                 stop = 4
                 break
@@ -265,7 +264,11 @@ func burst_exec(
                     break
                 }
                 if !leafWritten {
-                    if recSlot >= 256 || ((recPage << 8) | recSlot) > (ctrl[4] as usize) {
+                    if recSlot >= 256 {
+                        stop = 3
+                        break
+                    }
+                    if ((recPage << 8) | recSlot) > recSlotLimit {
                         stop = 3
                         break
                     }
@@ -273,25 +276,27 @@ func burst_exec(
                     if tokKw != 0 {
                         lFlags = lFlags | 512
                     }
-                    recs[recSlot * 16] = padding as u32
-                    recs[recSlot * 16 + 1] = padRows
-                    recs[recSlot * 16 + 2] = padCol
-                    recs[recSlot * 16 + 3] = size as u32
-                    recs[recSlot * 16 + 4] = tokRows
-                    recs[recSlot * 16 + 5] = tokCol
-                    recs[recSlot * 16 + 6] = 1
-                    recs[recSlot * 16 + 7] = 0
-                    recs[recSlot * 16 + 8] = 0
-                    recs[recSlot * 16 + 9] = 0
-                    recs[recSlot * 16 + 10] = 0
-                    recs[recSlot * 16 + 11] = 0
-                    recs[recSlot * 16 + 12] = 0
-                    recs[recSlot * 16 + 13] = 0
-                    recs[recSlot * 16 + 14] = (tokSym as u32) | ((stateTop as u32) << 16)
-                    recs[recSlot * 16 + 15] = lFlags
-                    meta[recSlot * 3] = 0
-                    meta[recSlot * 3 + 1] = 0
-                    meta[recSlot * 3 + 2] = 0
+                    let lrb = recSlot * 16
+                    recs[lrb] = padding as u32
+                    recs[lrb + 1] = padRows
+                    recs[lrb + 2] = padCol
+                    recs[lrb + 3] = size as u32
+                    recs[lrb + 4] = tokRows
+                    recs[lrb + 5] = tokCol
+                    recs[lrb + 6] = 1
+                    recs[lrb + 7] = 0
+                    recs[lrb + 8] = 0
+                    recs[lrb + 9] = 0
+                    recs[lrb + 10] = 0
+                    recs[lrb + 11] = 0
+                    recs[lrb + 12] = 0
+                    recs[lrb + 13] = 0
+                    recs[lrb + 14] = (tokSym as u32) | ((stateTop as u32) << 16)
+                    recs[lrb + 15] = lFlags
+                    let lmb = recSlot * 3
+                    meta[lmb] = 0
+                    meta[lmb + 1] = 0
+                    meta[lmb + 2] = 0
                     refs[recSlot] = refs[recSlot] | 1073741824
                     leafHandle = (((recPage << 8) | recSlot) as u64) << 1
                     recSlot = recSlot + 1
@@ -355,11 +360,15 @@ func burst_exec(
                 stop = 5
                 break
             }
+            if recSlot >= 256 {
+                stop = 3
+                break
+            }
             var needSlots: usize = 1
             if !leafWritten {
                 needSlots = 2
             }
-            if recSlot + needSlots > 256 || ((recPage << 8) | (recSlot + needSlots - 1)) > (ctrl[4] as usize) {
+            if recSlot + needSlots > 256 || ((recPage << 8) | (recSlot + needSlots - 1)) > recSlotLimit {
                 stop = 3
                 break
             }
@@ -381,12 +390,13 @@ func burst_exec(
                     walkOk = false
                     break
                 }
-                if ((nodes[walkId * 12 + 11] >> 16) & 255) != 1 || nodes[walkId * 12 + 6] != 1 {
+                let wb = walkId * 12
+                if ((nodes[wb + 11] >> 16) & 255) != 1 || nodes[wb + 6] != 1 {
                     stop = 5
                     walkOk = false
                     break
                 }
-                let sub = (nodes[walkId * 12] as u64) | ((nodes[walkId * 12 + 1] as u64) << 32)
+                let sub = (nodes[wb] as u64) | ((nodes[wb + 1] as u64) << 32)
                 if sub == 0 {
                     stop = 5
                     walkOk = false
@@ -426,7 +436,7 @@ func burst_exec(
                     free[freeStage] = walkId as i32
                     freeStage = freeStage + 1
                 }
-                walkId = nodes[walkId * 12 + 5] as usize
+                walkId = nodes[wb + 5] as usize
             }
             if !walkOk {
                 break
@@ -436,12 +446,14 @@ func burst_exec(
                 stop = 6
                 break
             }
-            let predState = nodes[predId * 12 + 11] & 65535
-            if 10240 + ((predState as usize) * width) + ((am & 65535) as usize) >= table.len {
+            let pb = predId * 12
+            let predState = nodes[pb + 11] & 65535
+            let nextSlot = 10240 + ((predState as usize) * width) + ((am & 65535) as usize)
+            if nextSlot >= table.len {
                 stop = 6
                 break
             }
-            let nextState = table[10240 + ((predState as usize) * width) + ((am & 65535) as usize)] as usize
+            let nextState = table[nextSlot] as usize
             if nextState == 0 || nextState >= (table[2048] as usize) {
                 stop = 4
                 break
@@ -451,25 +463,27 @@ func burst_exec(
                 if tokKw != 0 {
                     lFlags = lFlags | 512
                 }
-                recs[recSlot * 16] = padding as u32
-                recs[recSlot * 16 + 1] = padRows
-                recs[recSlot * 16 + 2] = padCol
-                recs[recSlot * 16 + 3] = size as u32
-                recs[recSlot * 16 + 4] = tokRows
-                recs[recSlot * 16 + 5] = tokCol
-                recs[recSlot * 16 + 6] = 1
-                recs[recSlot * 16 + 7] = 0
-                recs[recSlot * 16 + 8] = 0
-                recs[recSlot * 16 + 9] = 0
-                recs[recSlot * 16 + 10] = 0
-                recs[recSlot * 16 + 11] = 0
-                recs[recSlot * 16 + 12] = 0
-                recs[recSlot * 16 + 13] = 0
-                recs[recSlot * 16 + 14] = (tokSym as u32) | ((stateTop as u32) << 16)
-                recs[recSlot * 16 + 15] = lFlags
-                meta[recSlot * 3] = 0
-                meta[recSlot * 3 + 1] = 0
-                meta[recSlot * 3 + 2] = 0
+                let lrb = recSlot * 16
+                recs[lrb] = padding as u32
+                recs[lrb + 1] = padRows
+                recs[lrb + 2] = padCol
+                recs[lrb + 3] = size as u32
+                recs[lrb + 4] = tokRows
+                recs[lrb + 5] = tokCol
+                recs[lrb + 6] = 1
+                recs[lrb + 7] = 0
+                recs[lrb + 8] = 0
+                recs[lrb + 9] = 0
+                recs[lrb + 10] = 0
+                recs[lrb + 11] = 0
+                recs[lrb + 12] = 0
+                recs[lrb + 13] = 0
+                recs[lrb + 14] = (tokSym as u32) | ((stateTop as u32) << 16)
+                recs[lrb + 15] = lFlags
+                let lmb = recSlot * 3
+                meta[lmb] = 0
+                meta[lmb + 1] = 0
+                meta[lmb + 2] = 0
                 refs[recSlot] = refs[recSlot] | 1073741824
                 leafHandle = (((recPage << 8) | recSlot) as u64) << 1
                 recSlot = recSlot + 1
@@ -478,23 +492,25 @@ func burst_exec(
             }
             freeLen = freeStage
             let rb = recSlot * 16
+            let mb = recSlot * 3
             recs[rb + 6] = 0
             recs[rb + 7] = 0
             recs[rb + 8] = cnt as u32
-            recs[rb + 9] = (((ctrl[5] as usize) << 9) | kidOff) as u32
+            recs[rb + 9] = ((kidPage << 9) | kidOff) as u32
             recs[rb + 10] = 0
             recs[rb + 11] = 0
             recs[rb + 12] = 0
             recs[rb + 13] = 0
             recs[rb + 14] = 0
             recs[rb + 15] = ((am >> 20) & 3) as u32
-            meta[recSlot * 3] = ((am >> 32) & 65535) as u16
-            meta[recSlot * 3 + 1] = 0
-            meta[recSlot * 3 + 2] = 0
+            meta[mb] = ((am >> 32) & 65535) as u16
+            meta[mb + 1] = 0
+            meta[mb + 2] = 0
+            let aliasMask = (am >> 24) & 255
             var ci: usize = 0
             while ci < cnt {
                 let ch = kids[kidOff + ci]
-                let aliased = ((((am >> 24) & 255) >> (ci as u64)) & 1) != 0
+                let aliased = ((aliasMask >> (ci as u64)) & 1) != 0
                 var cpB: u32 = 0
                 var cpR: u32 = 0
                 var cpC: u32 = 0
@@ -522,8 +538,8 @@ func burst_exec(
                     }
                     if ci == 0 {
                         recs[rb + 14] = ((ch >> 8) & 255) as u32
-                        meta[recSlot * 3 + 1] = ((ch >> 8) & 255) as u16
-                        meta[recSlot * 3 + 2] = ((ch >> 16) & 65535) as u16
+                        meta[mb + 1] = ((ch >> 8) & 255) as u16
+                        meta[mb + 2] = ((ch >> 16) & 65535) as u16
                     }
                 } else {
                     let cPage = (ch >> 9) as usize
@@ -565,11 +581,11 @@ func burst_exec(
                         if ci == 0 {
                             recs[rb + 14] = recs[cb + 14] & 65535
                             if cCnt == 0 {
-                                meta[recSlot * 3 + 1] = (recs[cb + 14] & 65535) as u16
-                                meta[recSlot * 3 + 2] = (recs[cb + 14] >> 16) as u16
+                                meta[mb + 1] = (recs[cb + 14] & 65535) as u16
+                                meta[mb + 2] = (recs[cb + 14] >> 16) as u16
                             } else {
-                                meta[recSlot * 3 + 1] = meta[cs * 3 + 1]
-                                meta[recSlot * 3 + 2] = meta[cs * 3 + 2]
+                                meta[mb + 1] = meta[cs * 3 + 1]
+                                meta[mb + 2] = meta[cs * 3 + 2]
                             }
                         }
                     } else {
@@ -605,11 +621,11 @@ func burst_exec(
                         if ci == 0 {
                             recs[rb + 14] = prevRecs[cb + 14] & 65535
                             if cCnt == 0 {
-                                meta[recSlot * 3 + 1] = (prevRecs[cb + 14] & 65535) as u16
-                                meta[recSlot * 3 + 2] = (prevRecs[cb + 14] >> 16) as u16
+                                meta[mb + 1] = (prevRecs[cb + 14] & 65535) as u16
+                                meta[mb + 2] = (prevRecs[cb + 14] >> 16) as u16
                             } else {
-                                meta[recSlot * 3 + 1] = prevMeta[cs * 3 + 1]
-                                meta[recSlot * 3 + 2] = prevMeta[cs * 3 + 2]
+                                meta[mb + 1] = prevMeta[cs * 3 + 1]
+                                meta[mb + 2] = prevMeta[cs * 3 + 2]
                             }
                         }
                     }
@@ -631,7 +647,6 @@ func burst_exec(
                     recs[rb + 4] = csR
                     recs[rb + 5] = csC
                 } else {
-                    // In-place sz = lenAdd(sz, lenAdd(cp, cs)).
                     recs[rb + 3] = recs[rb + 3] + cpB + csB
                     if csR > 0 {
                         recs[rb + 4] = recs[rb + 4] + cpR + csR
@@ -668,17 +683,18 @@ func burst_exec(
             if recs[rb + 3] == 0 {
                 ctrl[14] = ctrl[14] + 1
             }
-            var dstNodeCnt = nodes[predId * 12 + 8] + recs[rb + 12]
+            let db = dstId * 12
+            var dstNodeCnt = nodes[pb + 8] + recs[rb + 12]
             if ((am >> 20) & 1) != 0 {
                 dstNodeCnt = dstNodeCnt + 1
             }
-            nodes[dstId * 12] = (rHandle & 4294967295) as u32
-            nodes[dstId * 12 + 1] = (rHandle >> 32) as u32
-            nodes[dstId * 12 + 5] = predId as u32
-            nodes[dstId * 12 + 7] = nodes[predId * 12 + 7] + recs[rb + 7]
-            nodes[dstId * 12 + 8] = dstNodeCnt
-            nodes[dstId * 12 + 9] = ((nodes[predId * 12 + 9] as i32) + (recs[rb + 13] as i32)) as u32
-            nodes[dstId * 12 + 11] = (nextState as u32) | 65536
+            nodes[db] = (rHandle & 4294967295) as u32
+            nodes[db + 1] = (rHandle >> 32) as u32
+            nodes[db + 5] = predId as u32
+            nodes[db + 7] = nodes[pb + 7] + recs[rb + 7]
+            nodes[db + 8] = dstNodeCnt
+            nodes[db + 9] = ((nodes[pb + 9] as i32) + (recs[rb + 13] as i32)) as u32
+            nodes[db + 11] = (nextState as u32) | 65536
             curState = nextState
             tokReds = tokReds + 1
             ctrl[11] = ctrl[11] + 1

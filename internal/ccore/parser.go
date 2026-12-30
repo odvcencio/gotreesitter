@@ -1151,15 +1151,18 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 			}
 			for p.heads[version].status == headActive {
 				var seed Handle
-				if burst && versionCount == 1 && len(p.heads) == 1 && p.finished == 0 && !p.notes.several {
-					if burstExec {
-						var ok bool
-						seed, ok = p.runBurstExec(&lastPosition)
-						if !ok {
-							return p.stop
-						}
+				if burstExec && versionCount == 1 && len(p.heads) == 1 && p.finished == 0 && !p.notes.several {
+					var beStop uint32
+					var ok bool
+					seed, beStop, ok = p.runBurstExec(&lastPosition)
+					if !ok {
+						return p.stop
 					}
-					if seed == 0 && !p.runBurst(&lastPosition, &scratch) {
+					if seed == 0 && beStop == 0 && burst && !p.runBurst(&lastPosition, &scratch) {
+						return p.stop
+					}
+				} else if burst && versionCount == 1 && len(p.heads) == 1 && p.finished == 0 && !p.notes.several {
+					if !p.runBurst(&lastPosition, &scratch) {
 						return p.stop
 					}
 				}
