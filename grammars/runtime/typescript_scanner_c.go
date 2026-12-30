@@ -4,9 +4,7 @@ package grammarruntime
 
 import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars/internal/scanfast"
 	"github.com/odvcencio/gotreesitter/internal/scanmode"
-	"github.com/odvcencio/gotreesitter/internal/scanner"
 )
 
 // TypeScript C-faithful scanner logic: the pinned scanner's code
@@ -30,13 +28,6 @@ func tsWSAndCommentsC(lexer *gotreesitter.ExternalLexer, scannedComment *bool) b
 		switch lexer.Lookahead() {
 		case '/':
 			lexer.Advance(true)
-			// C stops the comment at NUL or '\n' (common/scanner.h:44-77).
-			if snap := scanner.SnapshotOf(lexer); !snap.HasRangeCursor && snap.Pos < len(snap.Source) {
-				rem := snap.Source[snap.Pos:]
-				if n := scanfast.ScanUntilAny2(rem, '\n', 0); n > 0 && (n == len(rem) || rem[n] == '\n') {
-					lexer.AdvanceUntilNewline(true)
-				}
-			}
 			for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' {
 				lexer.Advance(true)
 			}
@@ -208,13 +199,6 @@ func tsClosingCommentC(lexer *gotreesitter.ExternalLexer, symbols *[tsTokenCount
 		}
 	default:
 		return false
-	}
-	// U+2028 and U+2029 both begin with UTF-8 lead byte 0xE2 (common/scanner.h).
-	if snap := scanner.SnapshotOf(lexer); !snap.HasRangeCursor && snap.Pos < len(snap.Source) {
-		rem := snap.Source[snap.Pos:]
-		if n := scanfast.ScanUntilAny3(rem, '\n', 0, 0xe2); n > 0 && (n == len(rem) || rem[n] == '\n') {
-			lexer.AdvanceUntilNewline(false)
-		}
 	}
 	for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' && lexer.Lookahead() != 0x2028 && lexer.Lookahead() != 0x2029 {
 		lexer.Advance(false)
