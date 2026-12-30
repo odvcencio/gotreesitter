@@ -438,3 +438,229 @@ func TestV4RejectsLexUnsortedExpansionBomb(t *testing.T) {
 		t.Fatal("decodeLexStatesV4 accepted truncated uuSkipBytes")
 	}
 }
+
+func makeMinimalRunCopy(totalSptLen, nSecs uint64, base, gc, op, copyOff, val, rid, mp []byte) []byte {
+	var dictLen, dictSym v3Writer
+	dictLen.u(1)
+	dictLen.u(1)
+	dictSym.s(7)
+	var out v3Writer
+	out.byte(v4SmallModeRunCopy)
+	out.u(totalSptLen)
+	out.u(nSecs)
+	out.bytes(dictLen.finish())
+	out.bytes(dictSym.finish())
+	out.bytes(base)
+	out.bytes(gc)
+	out.bytes(op)
+	out.bytes(copyOff)
+	out.bytes(val)
+	out.bytes(rid)
+	out.bytes(mp)
+	return out.finish()
+}
+
+func TestV4SmallModeRunCopyRoundTripAndRejection(t *testing.T) {
+	// Section 0: gc=3, (val=10,[1]), (val=20,[2]), (val=30,[3])
+	// Section 1: gc=3, (val=10,[1]), (val=25,[2]), (val=30,[3]) -- copy 1, add 1 (skip 1), copy 1
+	// Section 2: gc=3, exact copy of section 1
+	// Section 3: gc=2, (val=10,[1]), (val=30,[3]) -- delete middle group from section 2
+	// Section 4: gc=2, (val=5,[1]), (val=30,[3]) -- negative deltaByRid (-5)
+	spt := []uint16{
+		3, 10, 1, 1, 20, 1, 2, 30, 1, 3,
+		3, 10, 1, 1, 25, 1, 2, 30, 1, 3,
+		3, 10, 1, 1, 25, 1, 2, 30, 1, 3,
+		2, 10, 1, 1, 30, 1, 3,
+		2, 5, 1, 1, 30, 1, 3,
+	}
+	sptMap := []uint32{0, 10, 20, 30, 37, 0}
+	enc := encodeSmallTablesV4(spt, sptMap)
+	if len(enc) == 0 || enc[0] != v4SmallModeRunCopy {
+		t.Fatalf("expected v4SmallModeRunCopy (%d), got %v", v4SmallModeRunCopy, enc[:min(1, len(enc))])
+	}
+	// V3 must strictly reject both V4 small modes.
+	if _, _, err := decodeSmallTablesV3(enc, newV3AllocBudget()); err == nil {
+		t.Fatal("decodeSmallTablesV3 accepted v4SmallModeRunCopy")
+	}
+	if _, _, err := decodeSmallTablesV3([]byte{v4SmallModeInterned}, newV3AllocBudget()); err == nil {
+		t.Fatal("decodeSmallTablesV3 accepted v4SmallModeInterned")
+	}
+	gotSpt, gotMap, err := decodeSmallTablesV4(enc, newV3AllocBudget())
+	if err != nil {
+		t.Fatalf("decodeSmallTablesV4(runCopy): %v", err)
+	}
+	if len(gotSpt) != len(spt) || len(gotMap) != len(sptMap) {
+		t.Fatalf("length mismatch: got spt=%d map=%d want %d/%d", len(gotSpt), len(gotMap), len(spt), len(sptMap))
+	}
+	for i := range spt {
+		if gotSpt[i] != spt[i] {
+			t.Fatalf("spt[%d] = %d, want %d", i, gotSpt[i], spt[i])
+		}
+	}
+	for i := range sptMap {
+		if gotMap[i] != sptMap[i] {
+			t.Fatalf("sptMap[%d] = %d, want %d", i, gotMap[i], sptMap[i])
+		}
+	}
+
+	// Build a valid 2-section baseline (sec 0: gc=1 (val=3,[7]), sec 1: exact copy of sec 0 => totalSptLen=8).
+	var baseS, gcS, opS, copyOffS, valS, ridS, mpS v3Writer
+	baseS.u(0)
+	baseS.u(1)
+	gcS.u(1)
+	opS.u(1)
+	opS.u(1) // copy 1
+	copyOffS.u(0)
+	valS.s(3)
+	ridS.u(0)
+	mpS.u(2)
+	mpS.s(0)
+	mpS.s(0)
+	valid := makeMinimalRunCopy(8, 2, baseS.finish(), gcS.finish(), opS.finish(), copyOffS.finish(), valS.finish(), ridS.finish(), mpS.finish())
+	if _, _, err := decodeSmallTablesV4(valid, newV3AllocBudget()); err != nil {
+		t.Fatalf("valid minimal runCopy failed: %v", err)
+	}
+	// Under/over declared totalSptLen rejected.
+	if _, _, err := decodeSmallTablesV4(makeMinimalRunCopy(7, 2, baseS.finish(), gcS.finish(), opS.finish(), copyOffS.finish(), valS.finish(), ridS.finish(), mpS.finish()), newV3AllocBudget()); err == nil {
+		t.Fatal("accepted under-declared totalSptLen")
+	}
+	if _, _, err := decodeSmallTablesV4(makeMinimalRunCopy(9, 2, baseS.finish(), gcS.finish(), opS.finish(), copyOffS.finish(), valS.finish(), ridS.finish(), mpS.finish()), newV3AllocBudget()); err == nil {
+		t.Fatal("accepted over-declared totalSptLen")
+	}
+	// base > si rejected.
+	var badBase v3Writer
+	badBase.u(0)
+	badBase.u(2)
+	if _, _, err := decodeSmallTablesV4(makeMinimalRunCopy(8, 2, badBase.finish(), gcS.finish(), opS.finish(), copyOffS.finish(), valS.finish(), ridS.finish(), mpS.finish()), newV3AllocBudget()); err == nil {
+		t.Fatal("accepted base > si")
+	}
+	// copy skip exceeding baseGC rejected.
+	var badSkip v3Writer
+	badSkip.u(1)
+	if _, _, err := decodeSmallTablesV4(makeMinimalRunCopy(8, 2, baseS.finish(), gcS.finish(), opS.finish(), badSkip.finish(), valS.finish(), ridS.finish(), mpS.finish()), newV3AllocBudget()); err == nil {
+		t.Fatal("accepted copy skip past baseGC")
+	}
+	// copy len exceeding baseGC rejected.
+	var badLenOp v3Writer
+	badLenOp.u(1)
+	badLenOp.u((1 << 1) | 1) // copy 2 from baseGC=1
+	if _, _, err := decodeSmallTablesV4(makeMinimalRunCopy(11, 2, baseS.finish(), gcS.finish(), badLenOp.finish(), copyOffS.finish(), valS.finish(), ridS.finish(), mpS.finish()), newV3AllocBudget()); err == nil {
+		t.Fatal("accepted copy length past baseGC")
+	}
+	// op length overflow (^uint64(0)) rejected.
+	var ovOp v3Writer
+	ovOp.u(1)
+	ovOp.u(^uint64(0))
+	if _, _, err := decodeSmallTablesV4(makeMinimalRunCopy(8, 2, baseS.finish(), gcS.finish(), ovOp.finish(), copyOffS.finish(), valS.finish(), ridS.finish(), mpS.finish()), newV3AllocBudget()); err == nil {
+		t.Fatal("accepted op length overflow")
+	}
+	// deltaByRid out of uint16 range rejected.
+	var badVal v3Writer
+	badVal.s(-1)
+	if _, _, err := decodeSmallTablesV4(makeMinimalRunCopy(8, 2, baseS.finish(), gcS.finish(), opS.finish(), copyOffS.finish(), badVal.finish(), ridS.finish(), mpS.finish()), newV3AllocBudget()); err == nil {
+		t.Fatal("accepted negative deltaByRid action")
+	}
+	// Tight budget exhaustion on declared totalSptLen rejected.
+	if _, _, err := decodeSmallTablesV4(valid, &v3AllocBudget{remaining: 8}); err == nil {
+		t.Fatal("accepted runCopy exceeding allocation budget")
+	}
+}
+
+func TestV4ParseTableP3WidenedWindowAndV3Unchanged(t *testing.T) {
+	const rows = 210
+	const width = 40
+	pt := make([][]uint16, rows)
+	for i := range pt {
+		r := make([]uint16, width)
+		for c := range r {
+			r[c] = uint16((i*17 + c*13) % 500)
+		}
+		pt[i] = r
+	}
+	// Make row 205 identical to row 5 (distance = 200: > 32, <= 256).
+	copy(pt[205], pt[5])
+
+	b32, ok := encodeParseTableP3V3(pt)
+	if !ok {
+		t.Fatal("encodeParseTableP3V3 failed")
+	}
+	b256, ok := encodeParseTableP3WithWindow(pt, 256)
+	if !ok {
+		t.Fatal("encodeParseTableP3WithWindow(256) failed")
+	}
+	// Read baseS from both streams and verify row 205 uses base=200 under win=256 only.
+	readBase := func(enc []byte, idx int) uint64 {
+		sr := newV3Reader(enc[1:], newV3AllocBudget())
+		_ = sr.subReader() // hdr
+		baseS := sr.subReader()
+		var last uint64
+		for i := 0; i <= idx; i++ {
+			last = baseS.u()
+		}
+		return last
+	}
+	if got := readBase(b32, 205); got > 32 {
+		t.Fatalf("P3 V3 base=%d exceeded win=32", got)
+	}
+	if got := readBase(b256, 205); got != 200 {
+		t.Fatalf("P3(256) base=%d, want 200", got)
+	}
+	dec, err := decodeParseTableV3(b256, newV3AllocBudget())
+	if err != nil {
+		t.Fatalf("decodeParseTableV3(b256): %v", err)
+	}
+	if len(dec) != rows {
+		t.Fatalf("decoded rows=%d, want %d", len(dec), rows)
+	}
+	for i := range pt {
+		for c := range pt[i] {
+			if dec[i][c] != pt[i][c] {
+				t.Fatalf("dec[%d][%d]=%d, want %d", i, c, dec[i][c], pt[i][c])
+			}
+		}
+	}
+}
+
+func TestV4RejectsLexUnsortedSpanOverflow(t *testing.T) {
+	var flagS, tokS, prioS, defS, eofS, listIDS, uuListIDS v3Writer
+	flagS.byte(8)
+	tokS.u(0)
+	prioS.s(0)
+	defS.s(-1)
+	eofS.s(-1)
+	uuListIDS.u(0)
+	var rsLenS, rsLoS, rsSpanS, ulCntS, ulTgtS, ulSkipS, ulRsIDS v3Writer
+	rsLenS.u(0)
+	ulCntS.u(0)
+	var uuCntS, uuLoS, uuSpanS, uuNextS v3Writer
+	uuCntS.u(1)
+	uuCntS.u(1)
+	uuLoS.s(0)
+	uuSpanS.s(0x100000000) // > 0xFFFFFFFF
+	uuNextS.s(0)
+	var out v3Writer
+	out.byte(v4LexModeColumnar)
+	out.u(1)
+	out.bytes(flagS.finish())
+	out.bytes(tokS.finish())
+	out.bytes(prioS.finish())
+	out.bytes(defS.finish())
+	out.bytes(eofS.finish())
+	out.bytes(listIDS.finish())
+	out.bytes(rsLenS.finish())
+	out.bytes(rsLoS.finish())
+	out.bytes(rsSpanS.finish())
+	out.bytes(ulCntS.finish())
+	out.bytes(ulTgtS.finish())
+	out.bytes(ulSkipS.finish())
+	out.bytes(ulRsIDS.finish())
+	out.bytes(uuListIDS.finish())
+	out.bytes(uuCntS.finish())
+	out.bytes(uuLoS.finish())
+	out.bytes(uuSpanS.finish())
+	out.bytes(uuNextS.finish())
+	out.bytes([]byte{0})
+	if _, err := decodeLexStatesV4(out.finish(), newV3AllocBudget()); err == nil {
+		t.Fatal("decodeLexStatesV4 accepted span64 > 0xFFFFFFFF")
+	}
+}

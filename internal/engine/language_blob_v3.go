@@ -443,6 +443,10 @@ func decodeStringsBlockV3(p []byte, budget *v3AllocBudget) ([]string, error) {
 // ---------- ParseTable P1 / P2 / P3 ----------
 
 func encodeParseTableAdaptiveV3(pt [][]uint16) []byte {
+	return encodeParseTableAdaptive(pt, 32)
+}
+
+func encodeParseTableAdaptive(pt [][]uint16, p3Win int) []byte {
 	p1 := encodeParseTableP1V3(pt)
 	if pt == nil {
 		return p1
@@ -455,7 +459,7 @@ func encodeParseTableAdaptiveV3(pt [][]uint16) []byte {
 			bestGz = gz
 		}
 	}
-	if p3, ok := encodeParseTableP3V3(pt); ok {
+	if p3, ok := encodeParseTableP3WithWindow(pt, p3Win); ok {
 		if gz := gzip9LenV3(p3); gz < bestGz {
 			best = p3
 		}
@@ -846,6 +850,10 @@ func decodeParseTableP2V3(sr *v3Reader) ([][]uint16, error) {
 }
 
 func encodeParseTableP3V3(pt [][]uint16) ([]byte, bool) {
+	return encodeParseTableP3WithWindow(pt, 32)
+}
+
+func encodeParseTableP3WithWindow(pt [][]uint16, win int) ([]byte, bool) {
 	if pt == nil {
 		return nil, false
 	}
@@ -862,7 +870,19 @@ func encodeParseTableP3V3(pt [][]uint16) ([]byte, bool) {
 	if width <= 0 {
 		return nil, false
 	}
-	const win = 32
+	if win < 0 {
+		win = 0
+	}
+	nz := make([]int, len(pt))
+	for i, row := range pt {
+		c := 0
+		for _, v := range row {
+			if v != 0 {
+				c++
+			}
+		}
+		nz[i] = c
+	}
 	var hdr, baseS, cntS, colS, valS v3Writer
 	hdr.u(uint64(len(pt)))
 	hdr.u(uint64(width))
@@ -873,15 +893,18 @@ func encodeParseTableP3V3(pt [][]uint16) ([]byte, bool) {
 		}
 		hdr.byte(1)
 		bestBase := 0
-		bestDiffs := 0
-		for _, v := range row {
-			if v != 0 {
-				bestDiffs++
-			}
-		}
+		bestDiffs := nz[i]
 		for k := 1; k <= win && i-k >= 0; k++ {
 			cand := pt[i-k]
 			if cand == nil {
+				continue
+			}
+			// |nz[i] - nz[i-k]| is an exact lower bound on differing columns.
+			dnz := nz[i] - nz[i-k]
+			if dnz < 0 {
+				dnz = -dnz
+			}
+			if dnz >= bestDiffs {
 				continue
 			}
 			diffs := 0
@@ -2278,8 +2301,12 @@ func encodeLanguageFields(l *LanguageFields, useV4 bool) []byte {
 		strSB.bytes(encodeStringsBlockV3(customNames))
 	}
 
-	// 3. ParseTable (adaptive P1/P2/P3)
-	ptEnc := encodeParseTableAdaptiveV3(l.ParseTable)
+	// 3. ParseTable (adaptive P1/P2/P3; V4 widens P3 window to 256)
+	p3Win := 32
+	if useV4 {
+		p3Win = 256
+	}
+	ptEnc := encodeParseTableAdaptive(l.ParseTable, p3Win)
 
 	// 4. SmallParseTable & SmallParseTableMap
 	var smallBytes []byte

@@ -19,7 +19,12 @@ const languageBlobV4FormatVersion uint16 = 1
 
 const (
 	v4SmallModeInterned byte = 3
+	v4SmallModeRunCopy  byte = 4
 	v4LexModeColumnar   byte = 3
+
+	v4SmallRunCopyWindow = 256
+	v4SmallRunCopyMaxPos = 16
+	v4SmallRunCopyCands  = 12
 )
 
 type v4SliceSpan struct {
@@ -147,9 +152,10 @@ func tryEncodeSmallTablesV4(spt []uint16, sptMap []uint32) ([]byte, bool) {
 	rowMap := make(map[string]int)
 	var rows [][]uint16
 	var rowCounts []int
-	groupRowIDs := make([]int, 0)
-	for _, sec := range secs {
-		for _, row := range sec.syms {
+	secRids := make([][]int, len(secs))
+	for si, sec := range secs {
+		rids := make([]int, sec.groupCount)
+		for g, row := range sec.syms {
 			key := smallSymRowKey(row)
 			id, exists := rowMap[key]
 			if !exists {
@@ -159,8 +165,9 @@ func tryEncodeSmallTablesV4(spt []uint16, sptMap []uint32) ([]byte, bool) {
 				rowCounts = append(rowCounts, 0)
 			}
 			rowCounts[id]++
-			groupRowIDs = append(groupRowIDs, id)
+			rids[g] = id
 		}
+		secRids[si] = rids
 	}
 
 	orderedRows := make([][]uint16, len(rows))
@@ -182,6 +189,18 @@ func tryEncodeSmallTablesV4(spt []uint16, sptMap []uint32) ([]byte, bool) {
 		}
 	}
 
+	secPairs := make([][]uint64, len(secs))
+	for si, sec := range secs {
+		ps := make([]uint64, sec.groupCount)
+		rids := secRids[si]
+		for g := 0; g < int(sec.groupCount); g++ {
+			rid := oldToNew[rids[g]]
+			rids[g] = rid
+			ps[g] = uint64(sec.vals[g])<<32 | uint64(uint32(rid))
+		}
+		secPairs[si] = ps
+	}
+
 	var dictLenS, dictSymS v3Writer
 	dictLenS.u(uint64(len(orderedRows)))
 	for _, row := range orderedRows {
@@ -197,21 +216,154 @@ func tryEncodeSmallTablesV4(spt []uint16, sptMap []uint32) ([]byte, bool) {
 		}
 	}
 
-	var gcS, valS, symIDS, mapS v3Writer
-	gcS.u(uint64(len(secs)))
-	gIdx := 0
-	for _, sec := range secs {
-		gcS.u(uint64(sec.groupCount))
-		var prevVal uint16
-		for g, v := range sec.vals {
-			if g == 0 {
-				valS.s(int64(v))
-			} else {
-				valS.s(int64(v) - int64(prevVal))
+	type rcOp struct {
+		isCopy bool
+		off    int
+		ln     int
+	}
+	type rcCand struct {
+		bi   int
+		hits int
+	}
+
+	var baseS, gcS, opS, copyOffS, valS, ridS, mapS v3Writer
+	pairRecent := make(map[uint64][]int)
+	prevByRid := make([]uint16, len(orderedRows))
+	candHits := make(map[int]int)
+	var cands []rcCand
+
+	for si, ps := range secPairs {
+		clear(candHits)
+		if si > 0 {
+			candHits[si-1]++
+		}
+		for _, pr := range ps {
+			list := pairRecent[pr]
+			for li := len(list) - 1; li >= 0; li-- {
+				bi := list[li]
+				if si-bi > v4SmallRunCopyWindow {
+					break
+				}
+				candHits[bi]++
 			}
-			prevVal = v
-			symIDS.u(uint64(oldToNew[groupRowIDs[gIdx]]))
-			gIdx++
+		}
+		cands = cands[:0]
+		for bi, h := range candHits {
+			cands = append(cands, rcCand{bi: bi, hits: h})
+		}
+		sort.Slice(cands, func(i, j int) bool {
+			if cands[i].hits != cands[j].hits {
+				return cands[i].hits > cands[j].hits
+			}
+			return cands[i].bi > cands[j].bi
+		})
+		if len(cands) > v4SmallRunCopyCands {
+			cands = cands[:v4SmallRunCopyCands]
+		}
+
+		bestBase, bestKept := 0, 0
+		var bestOps []rcOp
+		for _, c := range cands {
+			baseP := secPairs[c.bi]
+			bPos := make(map[uint64][]int, len(baseP))
+			for bi, bp := range baseP {
+				bPos[bp] = append(bPos[bp], bi)
+			}
+			var ops []rcOp
+			kept, oi, minBi := 0, 0, 0
+			for oi < len(ps) {
+				list := bPos[ps[oi]]
+				bestL, bestOff := 0, 0
+				for _, bi := range list {
+					// Monotonic copy offsets guarantee O(N) decode with zero backtracking.
+					if bi < minBi {
+						continue
+					}
+					l := 1
+					for oi+l < len(ps) && bi+l < len(baseP) && ps[oi+l] == baseP[bi+l] {
+						l++
+					}
+					if l > bestL {
+						bestL = l
+						bestOff = bi
+					}
+				}
+				if bestL >= 1 {
+					if len(ops) > 0 && ops[len(ops)-1].isCopy && ops[len(ops)-1].off+ops[len(ops)-1].ln == bestOff {
+						ops[len(ops)-1].ln += bestL
+					} else {
+						ops = append(ops, rcOp{isCopy: true, off: bestOff, ln: bestL})
+					}
+					kept += bestL
+					oi += bestL
+					minBi = bestOff + bestL
+				} else {
+					if len(ops) > 0 && !ops[len(ops)-1].isCopy {
+						ops[len(ops)-1].ln++
+					} else {
+						ops = append(ops, rcOp{isCopy: false, ln: 1})
+					}
+					oi++
+				}
+			}
+			cost := 2 + len(ops)*2 + (len(ps)-kept)*2
+			bestCost := len(ps) * 2
+			if bestBase > 0 {
+				bestCost = 2 + len(bestOps)*2 + (len(ps)-bestKept)*2
+			}
+			if kept > 0 && cost < bestCost {
+				bestBase = si - c.bi
+				bestKept = kept
+				bestOps = ops
+			}
+		}
+
+		for _, pr := range ps {
+			list := pairRecent[pr]
+			if len(list) == 0 || list[len(list)-1] != si {
+				if len(list) >= v4SmallRunCopyMaxPos {
+					copy(list, list[1:])
+					list[len(list)-1] = si
+				} else {
+					list = append(list, si)
+				}
+				pairRecent[pr] = list
+			}
+		}
+
+		baseS.u(uint64(bestBase))
+		rids := secRids[si]
+		vals := secs[si].vals
+		if bestBase == 0 {
+			gcS.u(uint64(len(ps)))
+			for g := range ps {
+				v := vals[g]
+				rid := rids[g]
+				valS.s(int64(v) - int64(prevByRid[rid]))
+				prevByRid[rid] = v
+				ridS.u(uint64(rid))
+			}
+		} else {
+			opS.u(uint64(len(bestOps)))
+			prevEnd, oi := 0, 0
+			for _, o := range bestOps {
+				if o.isCopy {
+					opS.u(uint64((o.ln-1)<<1) | 1)
+					copyOffS.u(uint64(o.off - prevEnd))
+					prevEnd = o.off + o.ln
+					oi += o.ln
+				} else {
+					opS.u(uint64((o.ln - 1) << 1))
+					for k := 0; k < o.ln; k++ {
+						v := vals[oi+k]
+						rid := rids[oi+k]
+						valS.s(int64(v) - int64(prevByRid[rid]))
+						prevByRid[rid] = v
+						ridS.u(uint64(rid))
+					}
+					oi += o.ln
+				}
+			}
 		}
 	}
 
@@ -228,13 +380,17 @@ func tryEncodeSmallTablesV4(spt []uint16, sptMap []uint32) ([]byte, bool) {
 	}
 
 	var out v3Writer
-	out.byte(v4SmallModeInterned)
+	out.byte(v4SmallModeRunCopy)
 	out.u(uint64(len(spt)))
+	out.u(uint64(len(secs)))
 	out.bytes(dictLenS.finish())
 	out.bytes(dictSymS.finish())
+	out.bytes(baseS.finish())
 	out.bytes(gcS.finish())
+	out.bytes(opS.finish())
+	out.bytes(copyOffS.finish())
 	out.bytes(valS.finish())
-	out.bytes(symIDS.finish())
+	out.bytes(ridS.finish())
 	out.bytes(mapS.finish())
 	return out.finish(), true
 }
@@ -259,27 +415,20 @@ func encodeSmallTablesV4(spt []uint16, sptMap []uint32) []byte {
 }
 
 func decodeSmallTablesV4(data []byte, budget *v3AllocBudget) ([]uint16, []uint32, error) {
-	if len(data) == 0 || data[0] != v4SmallModeInterned {
+	if len(data) == 0 {
 		return decodeSmallTablesV3(data, budget)
 	}
-	sr := newV3Reader(data[1:], budget)
-	totalSptLen := sr.uIntBounded(maxSaneLanguageTableCount)
-	if sr.err != nil {
-		return nil, nil, sr.err
+	switch data[0] {
+	case v4SmallModeInterned:
+		return decodeSmallTablesV4Interned(data[1:], budget)
+	case v4SmallModeRunCopy:
+		return decodeSmallTablesV4RunCopy(data[1:], budget)
+	default:
+		return decodeSmallTablesV3(data, budget)
 	}
-	dictLenS := sr.subReader()
-	dictSymS := sr.subReader()
-	gcS := sr.subReader()
-	valS := sr.subReader()
-	symIDS := sr.subReader()
-	mapS := sr.subReader()
-	if err := sr.done("small_tables v4 outer"); err != nil {
-		return nil, nil, err
-	}
-	if !sr.reserve(totalSptLen, 2) {
-		return nil, nil, sr.err
-	}
+}
 
+func decodeSmallDictV4(dictLenS, dictSymS *v3Reader) ([]v4SliceSpan, []uint16, error) {
 	nDict := dictLenS.uIntBounded(maxSaneLanguageTableCount)
 	if !dictLenS.reserve(nDict, 16) {
 		return nil, nil, dictLenS.err
@@ -329,6 +478,66 @@ func decodeSmallTablesV4(data []byte, budget *v3AllocBudget) ([]uint16, []uint32
 	if err := dictSymS.done("small_tables v4 dictSym"); err != nil {
 		return nil, nil, err
 	}
+	return dictSpans, dictData, nil
+}
+
+func decodeSmallTablesV4Map(mapS *v3Reader, secStarts []uint32) ([]uint32, error) {
+	nSecs := len(secStarts)
+	mLen := mapS.uIntBounded(maxSaneLanguageTableCount)
+	if !mapS.reserve(mLen, 4) {
+		return nil, mapS.err
+	}
+	sptMap := make([]uint32, mLen)
+	prevIdx := 0
+	for i := 0; i < mLen; i++ {
+		if nSecs == 0 {
+			return nil, fmt.Errorf("small_tables v4: empty section table")
+		}
+		var idx64 int64
+		if i == 0 {
+			idx64 = mapS.s()
+		} else {
+			idx64 = int64(prevIdx) + 1 + mapS.s()
+		}
+		if mapS.err != nil {
+			return nil, mapS.err
+		}
+		if idx64 < 0 || idx64 >= int64(nSecs) {
+			return nil, fmt.Errorf("small_tables v4: section index %d out of range [0,%d)", idx64, nSecs)
+		}
+		prevIdx = int(idx64)
+		sptMap[i] = secStarts[prevIdx]
+	}
+	if err := mapS.done("small_tables v4 map"); err != nil {
+		return nil, err
+	}
+	return sptMap, nil
+}
+
+func decodeSmallTablesV4Interned(payload []byte, budget *v3AllocBudget) ([]uint16, []uint32, error) {
+	sr := newV3Reader(payload, budget)
+	totalSptLen := sr.uIntBounded(maxSaneLanguageTableCount)
+	if sr.err != nil {
+		return nil, nil, sr.err
+	}
+	dictLenS := sr.subReader()
+	dictSymS := sr.subReader()
+	gcS := sr.subReader()
+	valS := sr.subReader()
+	symIDS := sr.subReader()
+	mapS := sr.subReader()
+	if err := sr.done("small_tables v4 outer"); err != nil {
+		return nil, nil, err
+	}
+	if !sr.reserve(totalSptLen, 2) {
+		return nil, nil, sr.err
+	}
+
+	dictSpans, dictData, err := decodeSmallDictV4(dictLenS, dictSymS)
+	if err != nil {
+		return nil, nil, err
+	}
+	nDict := len(dictSpans)
 
 	nSecs := gcS.uIntBounded(maxSaneLanguageTableCount)
 	if !gcS.reserve(nSecs, 4) {
@@ -389,32 +598,10 @@ func decodeSmallTablesV4(data []byte, budget *v3AllocBudget) ([]uint16, []uint32
 		return nil, nil, fmt.Errorf("small_tables v4: decoded length %d != declared %d", pos, totalSptLen)
 	}
 
-	mLen := mapS.uIntBounded(maxSaneLanguageTableCount)
-	if !mapS.reserve(mLen, 4) {
-		return nil, nil, mapS.err
+	sptMap, err := decodeSmallTablesV4Map(mapS, secStarts)
+	if err != nil {
+		return nil, nil, err
 	}
-	sptMap := make([]uint32, mLen)
-	prevIdx := 0
-	for i := 0; i < mLen; i++ {
-		if nSecs == 0 {
-			return nil, nil, fmt.Errorf("small_tables v4: empty section table")
-		}
-		var idx64 int64
-		if i == 0 {
-			idx64 = mapS.s()
-		} else {
-			idx64 = int64(prevIdx) + 1 + mapS.s()
-		}
-		if mapS.err != nil {
-			return nil, nil, mapS.err
-		}
-		if idx64 < 0 || idx64 >= int64(nSecs) {
-			return nil, nil, fmt.Errorf("small_tables v4: section index %d out of range [0,%d)", idx64, nSecs)
-		}
-		prevIdx = int(idx64)
-		sptMap[i] = secStarts[prevIdx]
-	}
-
 	if err := gcS.done("small_tables v4 gc"); err != nil {
 		return nil, nil, err
 	}
@@ -424,7 +611,202 @@ func decodeSmallTablesV4(data []byte, budget *v3AllocBudget) ([]uint16, []uint32
 	if err := symIDS.done("small_tables v4 symID"); err != nil {
 		return nil, nil, err
 	}
-	if err := mapS.done("small_tables v4 map"); err != nil {
+	return spt, sptMap, nil
+}
+
+func decodeSmallTablesV4RunCopy(payload []byte, budget *v3AllocBudget) ([]uint16, []uint32, error) {
+	sr := newV3Reader(payload, budget)
+	totalSptLen := sr.uIntBounded(maxSaneLanguageTableCount)
+	nSecs := sr.uIntBounded(maxSaneLanguageTableCount)
+	if sr.err != nil {
+		return nil, nil, sr.err
+	}
+	dictLenS := sr.subReader()
+	dictSymS := sr.subReader()
+	baseS := sr.subReader()
+	gcS := sr.subReader()
+	opS := sr.subReader()
+	copyOffS := sr.subReader()
+	valS := sr.subReader()
+	ridS := sr.subReader()
+	mapS := sr.subReader()
+	if err := sr.done("small_tables v4 rc outer"); err != nil {
+		return nil, nil, err
+	}
+	if !sr.reserve(totalSptLen, 2) || !sr.reserve(nSecs, 4) {
+		return nil, nil, sr.err
+	}
+
+	dictSpans, dictData, err := decodeSmallDictV4(dictLenS, dictSymS)
+	if err != nil {
+		return nil, nil, err
+	}
+	nDict := len(dictSpans)
+	if !sr.reserve(nDict, 2) {
+		return nil, nil, sr.err
+	}
+	prevByRid := make([]uint16, nDict)
+	secStarts := make([]uint32, nSecs)
+	spt := make([]uint16, totalSptLen)
+	pos := 0
+
+	decodeAdd := func() error {
+		if nDict == 0 {
+			return fmt.Errorf("small_tables v4 rc: empty symbol-row dictionary")
+		}
+		d := valS.s()
+		if valS.err != nil {
+			return valS.err
+		}
+		rid := ridS.uIntBounded(nDict - 1)
+		if ridS.err != nil {
+			return ridS.err
+		}
+		v64 := int64(prevByRid[rid]) + d
+		if v64 < 0 || v64 > 0xFFFF {
+			return fmt.Errorf("small_tables v4 rc: action %d out of uint16 range", v64)
+		}
+		v := uint16(v64)
+		prevByRid[rid] = v
+		sp := dictSpans[rid]
+		if sp.length > maxHostInt-2 || 2+sp.length > totalSptLen-pos {
+			return fmt.Errorf("small_tables v4 rc: group expands past declared length %d", totalSptLen)
+		}
+		spt[pos] = v
+		spt[pos+1] = uint16(sp.length)
+		copy(spt[pos+2:pos+2+sp.length], dictData[sp.start:sp.start+sp.length])
+		pos += 2 + sp.length
+		return nil
+	}
+
+	for si := 0; si < nSecs; si++ {
+		if totalSptLen-pos < 1 {
+			return nil, nil, fmt.Errorf("small_tables v4 rc: section %d exceeds declared length %d", si, totalSptLen)
+		}
+		hdrPos := pos
+		secStarts[si] = uint32(hdrPos)
+		pos++
+		b := baseS.uIntBounded(si)
+		if baseS.err != nil {
+			return nil, nil, baseS.err
+		}
+		if b == 0 {
+			gc := gcS.uIntBounded(0xFFFF)
+			if gcS.err != nil {
+				return nil, nil, gcS.err
+			}
+			spt[hdrPos] = uint16(gc)
+			for g := 0; g < gc; g++ {
+				if err := decodeAdd(); err != nil {
+					return nil, nil, err
+				}
+			}
+			continue
+		}
+
+		bi := si - b
+		baseStart := int(secStarts[bi])
+		baseEnd := int(secStarts[bi+1])
+		if baseStart >= baseEnd || baseEnd > hdrPos {
+			return nil, nil, fmt.Errorf("small_tables v4 rc: invalid base section %d bounds [%d,%d)", bi, baseStart, baseEnd)
+		}
+		baseGC := int(spt[baseStart])
+		srcGrp := 0
+		srcPos := baseStart + 1
+		outGroups := 0
+		nOps := opS.uIntBounded(0xFFFF)
+		if opS.err != nil {
+			return nil, nil, opS.err
+		}
+		for oi := 0; oi < nOps; oi++ {
+			op := opS.u()
+			if opS.err != nil {
+				return nil, nil, opS.err
+			}
+			if op == ^uint64(0) || (op>>1) >= 0xFFFF {
+				return nil, nil, fmt.Errorf("small_tables v4 rc: op length overflows uint16")
+			}
+			isCopy := op&1 != 0
+			ln := int((op >> 1) + 1)
+			if ln > 0xFFFF-outGroups {
+				return nil, nil, fmt.Errorf("small_tables v4 rc: section %d groupCount overflows uint16", si)
+			}
+			if isCopy {
+				skipU := copyOffS.u()
+				if copyOffS.err != nil {
+					return nil, nil, copyOffS.err
+				}
+				if skipU > uint64(baseGC-srcGrp) {
+					return nil, nil, fmt.Errorf("small_tables v4 rc: copy skip %d exceeds remaining base groups %d", skipU, baseGC-srcGrp)
+				}
+				targetGrp := srcGrp + int(skipU)
+				if ln > baseGC-targetGrp {
+					return nil, nil, fmt.Errorf("small_tables v4 rc: copy length %d exceeds base groups %d", ln, baseGC-targetGrp)
+				}
+				for srcGrp < targetGrp {
+					if baseEnd-srcPos < 2 {
+						return nil, nil, fmt.Errorf("small_tables v4 rc: corrupt base section %d", bi)
+					}
+					sc := int(spt[srcPos+1])
+					if sc > baseEnd-srcPos-2 {
+						return nil, nil, fmt.Errorf("small_tables v4 rc: corrupt base group %d", srcGrp)
+					}
+					srcPos += 2 + sc
+					srcGrp++
+				}
+				copyStart := srcPos
+				for k := 0; k < ln; k++ {
+					if baseEnd-srcPos < 2 {
+						return nil, nil, fmt.Errorf("small_tables v4 rc: corrupt base section %d", bi)
+					}
+					sc := int(spt[srcPos+1])
+					if sc > baseEnd-srcPos-2 {
+						return nil, nil, fmt.Errorf("small_tables v4 rc: corrupt base group %d", srcGrp)
+					}
+					srcPos += 2 + sc
+					srcGrp++
+				}
+				nWords := srcPos - copyStart
+				if nWords > totalSptLen-pos {
+					return nil, nil, fmt.Errorf("small_tables v4 rc: copy expands past declared length %d", totalSptLen)
+				}
+				copy(spt[pos:pos+nWords], spt[copyStart:srcPos])
+				pos += nWords
+			} else {
+				for k := 0; k < ln; k++ {
+					if err := decodeAdd(); err != nil {
+						return nil, nil, err
+					}
+				}
+			}
+			outGroups += ln
+		}
+		spt[hdrPos] = uint16(outGroups)
+	}
+	if pos != totalSptLen {
+		return nil, nil, fmt.Errorf("small_tables v4 rc: decoded length %d != declared %d", pos, totalSptLen)
+	}
+
+	sptMap, err := decodeSmallTablesV4Map(mapS, secStarts)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := baseS.done("small_tables v4 rc base"); err != nil {
+		return nil, nil, err
+	}
+	if err := gcS.done("small_tables v4 rc gc"); err != nil {
+		return nil, nil, err
+	}
+	if err := opS.done("small_tables v4 rc op"); err != nil {
+		return nil, nil, err
+	}
+	if err := copyOffS.done("small_tables v4 rc copyOff"); err != nil {
+		return nil, nil, err
+	}
+	if err := valS.done("small_tables v4 rc val"); err != nil {
+		return nil, nil, err
+	}
+	if err := ridS.done("small_tables v4 rc rid"); err != nil {
 		return nil, nil, err
 	}
 	return spt, sptMap, nil
@@ -934,6 +1316,9 @@ func decodeLexStatesV4(data []byte, budget *v3AllocBudget) ([]LexState, error) {
 			}
 			if lo64 < -0x80000000 || lo64 > 0x7FFFFFFF || next64 < -0x80000000 || next64 > 0x7FFFFFFF {
 				return nil, fmt.Errorf("lex_states v4: unsorted transition out of int32 bounds")
+			}
+			if span64 < -0xFFFFFFFF || span64 > 0xFFFFFFFF {
+				return nil, fmt.Errorf("lex_states v4: unsorted range span %d out of int32 delta bounds", span64)
 			}
 			hi64 := lo64 + span64
 			if hi64 < -0x80000000 || hi64 > 0x7FFFFFFF {
