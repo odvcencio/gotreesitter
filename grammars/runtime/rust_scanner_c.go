@@ -51,9 +51,13 @@ func (scanner rustExternalScanner) scanC(payload any, lexer *gotreesitter.Extern
 		return rustProcessLineDocContentC(lexer, symbols)
 	}
 
-	// Skip whitespace before checking remaining tokens.
+	// Skip whitespace before checking remaining tokens (src/scanner.c:335).
 	for cIsSpace(lexer.Lookahead()) {
-		lexer.Advance(true)
+		if lexer.Lookahead() == ' ' {
+			lexer.AdvanceSpaces(true)
+		} else {
+			lexer.Advance(true)
+		}
 	}
 
 	// Raw string literal start.
@@ -250,18 +254,13 @@ func rustProcessFloatLiteralC(lexer *gotreesitter.ExternalLexer, symbols *[rustT
 // rustProcessLineDocContentC follows tree-sitter-rust src/scanner.c:188.
 func rustProcessLineDocContentC(lexer *gotreesitter.ExternalLexer, symbols *[rustTokenCount]gotreesitter.Symbol) bool {
 	lexer.SetResultSymbol(symbols[rustTokDocComment])
-	for {
-		if lexer.EOF() { // C distinguishes embedded NUL from EOF
-			return true
-		}
-		if lexer.Lookahead() == '\n' {
-			// Include the newline in the doc content node.
-			// Line endings are useful for markdown injection.
-			lexer.Advance(false)
-			return true
-		}
+	lexer.AdvanceUntilNewline(false)
+	if !lexer.EOF() && lexer.Lookahead() == '\n' {
+		// Include the newline in the doc content node.
+		// Line endings are useful for markdown injection.
 		lexer.Advance(false)
 	}
+	return true
 }
 
 // ---------------------------------------------------------------------------

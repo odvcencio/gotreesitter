@@ -14,8 +14,16 @@ import (
 
 func tsWSAndCommentsC(lexer *gotreesitter.ExternalLexer, scannedComment *bool) bool {
 	for { // scanner.h:44-77
-		for cIsSpace(lexer.Lookahead()) {
-			lexer.Advance(true)
+		for {
+			ch := lexer.Lookahead()
+			if !cIsSpace(ch) {
+				break
+			}
+			if ch == ' ' {
+				lexer.AdvanceSpaces(true)
+			} else {
+				lexer.Advance(true)
+			}
 		}
 		if lexer.Lookahead() != '/' {
 			return true
@@ -24,15 +32,23 @@ func tsWSAndCommentsC(lexer *gotreesitter.ExternalLexer, scannedComment *bool) b
 		switch lexer.Lookahead() {
 		case '/':
 			lexer.Advance(true)
-			for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' {
+			for {
+				ch := lexer.Lookahead()
+				if ch == 0 || ch == '\n' {
+					break
+				}
 				lexer.Advance(true)
 			}
 			*scannedComment = true
 		case '*':
 			lexer.Advance(true)
 		block:
-			for lexer.Lookahead() != 0 {
-				if lexer.Lookahead() == '*' {
+			for {
+				ch := lexer.Lookahead()
+				if ch == 0 {
+					break
+				}
+				if ch == '*' {
 					lexer.Advance(true)
 					if lexer.Lookahead() == '/' {
 						lexer.Advance(true)
@@ -67,10 +83,16 @@ func tsAutoSemicolonC(lexer *gotreesitter.ExternalLexer, validSymbols []bool, sy
 			return true
 		}
 		if ch == '}' {
-			for { // do { skip } while (iswspace)
-				lexer.Advance(true)
-				if !cIsSpace(lexer.Lookahead()) {
+			lexer.Advance(true) // do { skip } while (iswspace)
+			for {
+				nc := lexer.Lookahead()
+				if !cIsSpace(nc) {
 					break
+				}
+				if nc == ' ' {
+					lexer.AdvanceSpaces(true)
+				} else {
+					lexer.Advance(true)
 				}
 			}
 			if lexer.Lookahead() == ':' {
@@ -84,7 +106,11 @@ func tsAutoSemicolonC(lexer *gotreesitter.ExternalLexer, validSymbols []bool, sy
 		if ch == '\n' {
 			break
 		}
-		lexer.Advance(true)
+		if ch == ' ' {
+			lexer.AdvanceSpaces(true)
+		} else {
+			lexer.Advance(true)
+		}
 	}
 	lexer.Advance(true)
 	if !tsWSAndCommentsC(lexer, scannedComment) {
@@ -147,25 +173,42 @@ func tsAfterNewlineC(lexer *gotreesitter.ExternalLexer, validSymbols []bool) boo
 
 // tsTernaryQmarkC is scan_ternary_qmark (scanner.h:187-228).
 func tsTernaryQmarkC(lexer *gotreesitter.ExternalLexer, symbols *[tsTokenCount]gotreesitter.Symbol) bool {
-	for cIsSpace(lexer.Lookahead()) {
-		lexer.Advance(true)
+	for {
+		ch := lexer.Lookahead()
+		if !cIsSpace(ch) {
+			break
+		}
+		if ch == ' ' {
+			lexer.AdvanceSpaces(true)
+		} else {
+			lexer.Advance(true)
+		}
 	}
 	if lexer.Lookahead() != '?' {
 		return false
 	}
 	lexer.Advance(false)
-	if lexer.Lookahead() == '?' || lexer.Lookahead() == '.' {
+	if ch := lexer.Lookahead(); ch == '?' || ch == '.' {
 		return false
 	}
 	lexer.MarkEnd()
 	lexer.SetResultSymbol(symbols[tsTokTernaryQmark])
-	for cIsSpace(lexer.Lookahead()) {
-		lexer.Advance(false)
+	for {
+		ch := lexer.Lookahead()
+		if !cIsSpace(ch) {
+			break
+		}
+		if ch == ' ' {
+			lexer.AdvanceSpaces(false)
+		} else {
+			lexer.Advance(false)
+		}
 	}
-	if lexer.Lookahead() == ':' || lexer.Lookahead() == ')' || lexer.Lookahead() == ',' {
+	ch := lexer.Lookahead()
+	if ch == ':' || ch == ')' || ch == ',' {
 		return false
 	}
-	if lexer.Lookahead() == '.' {
+	if ch == '.' {
 		lexer.Advance(false)
 		return cIsDigit(lexer.Lookahead())
 	}
@@ -207,13 +250,15 @@ func tsClosingCommentC(lexer *gotreesitter.ExternalLexer, symbols *[tsTokenCount
 // tsJsxTextC is scan_jsx_text (scanner.h:271-310).
 func tsJsxTextC(lexer *gotreesitter.ExternalLexer, symbols *[tsTokenCount]gotreesitter.Symbol) bool {
 	sawText, atNewline := false, false
-	for lexer.Lookahead() != 0 && lexer.Lookahead() != '<' && lexer.Lookahead() != '>' && lexer.Lookahead() != '{' &&
-		lexer.Lookahead() != '}' && lexer.Lookahead() != '&' {
-		isWspace := cIsSpace(lexer.Lookahead())
-		if lexer.Lookahead() == '\n' {
+	for {
+		ch := lexer.Lookahead()
+		if ch == 0 || ch == '<' || ch == '>' || ch == '{' || ch == '}' || ch == '&' {
+			break
+		}
+		if ch == '\n' {
 			atNewline = true
 		} else {
-			atNewline = atNewline && isWspace
+			atNewline = atNewline && cIsSpace(ch)
 			if !atNewline {
 				sawText = true
 			}

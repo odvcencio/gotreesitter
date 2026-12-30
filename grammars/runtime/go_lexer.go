@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars/internal/scanfast"
 	"github.com/odvcencio/gotreesitter/internal/engine"
 	"github.com/odvcencio/gotreesitter/internal/langtables"
 )
@@ -688,6 +689,23 @@ func (ts *GoTokenSource) offsetToPoint(offset int) gotreesitter.Point {
 	i := ts.lastOffset
 	row := ts.lastRow
 	col := ts.lastCol
+	if offset > len(ts.src) {
+		offset = len(ts.src)
+	}
+	if i < offset && offset-i >= 32 && ts.src[offset-1] < utf8.RuneSelf {
+		span := ts.src[i:offset]
+		if nl := scanfast.ScanNewlines(span); nl > 0 {
+			row += uint32(nl)
+			last := len(span) - 1
+			for last >= 0 && span[last] != '\n' {
+				last--
+			}
+			col = uint32(len(span) - 1 - last)
+		} else {
+			col += uint32(len(span))
+		}
+		i = offset
+	}
 	for i < offset && i < len(ts.src) {
 		b := ts.src[i]
 		if b < utf8.RuneSelf {

@@ -130,7 +130,7 @@ func (typeScriptExternalScanner) SupportsIncrementalReuse() bool        { return
 // back to the pinned defaults when Scan is invoked on an unbound scanner
 // value (s.symbols is still its zero value).
 func (s typeScriptExternalScanner) symbolTable() *[tsTokenCount]gotreesitter.Symbol {
-	if s.symbols == ([tsTokenCount]gotreesitter.Symbol{}) {
+	if s.symbols[0] == 0 && s.symbols == ([tsTokenCount]gotreesitter.Symbol{}) {
 		return &tsDefaultSymTable
 	}
 	return &s.symbols
@@ -146,7 +146,8 @@ func tsScanTemplateChars(lexer *gotreesitter.ExternalLexer, symbols *[tsTokenCou
 	hasContent := false
 	for {
 		lexer.MarkEnd()
-		switch lexer.Lookahead() {
+		ch := lexer.Lookahead()
+		switch ch {
 		case '`':
 			return hasContent
 		case 0:

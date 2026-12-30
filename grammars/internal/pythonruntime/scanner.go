@@ -56,6 +56,19 @@ var pyDefaultSymTable = [pyTokenCount]gotreesitter.Symbol{
 type PythonExternalScanner struct {
 	symbols         [pyTokenCount]gotreesitter.Symbol
 	externalToToken []int
+	identityMap     bool
+}
+
+func isIdentityMapping(m []int) bool {
+	if len(m) != pyTokenCount {
+		return false
+	}
+	for i, v := range m {
+		if v != i {
+			return false
+		}
+	}
+	return true
 }
 
 // Snapshot copies scanner configuration and returns the parts used to identify it.
@@ -79,6 +92,7 @@ func Bind(lang *gotreesitter.Language, bind func(*gotreesitter.Language, func(in
 	s.externalToToken = bind(lang, func(tokenIdx int, sym gotreesitter.Symbol) {
 		s.symbols[tokenIdx] = sym
 	})
+	s.identityMap = isIdentityMapping(s.externalToToken)
 	return s
 }
 
@@ -129,10 +143,14 @@ func (PythonExternalScanner) UsesExternalScannerCheckpoints() bool { return true
 func (PythonExternalScanner) PreservesStateOnScanFailure() bool { return true }
 
 func (p PythonExternalScanner) symbolTable() *[pyTokenCount]gotreesitter.Symbol {
-	if p.symbols == ([pyTokenCount]gotreesitter.Symbol{}) {
+	if p.symbols[0] == 0 && p.symbols == ([pyTokenCount]gotreesitter.Symbol{}) {
 		return &pyDefaultSymTable
 	}
 	return &p.symbols
+}
+
+func pyValid(validSymbols []bool, idx int) bool {
+	return idx >= 0 && idx < len(validSymbols) && validSymbols[idx]
 }
 
 func (p PythonExternalScanner) remapValidSymbols(validSymbols []bool, semanticValid *[pyTokenCount]bool) []bool {
@@ -158,28 +176,26 @@ func (p PythonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 		s.Indents = append(s.Indents, 0)
 	}
 	symbols := p.symbolTable()
-	if len(p.externalToToken) > 0 {
+	if len(p.externalToToken) > 0 && !p.identityMap {
 		var semanticValid [pyTokenCount]bool
 		validSymbols = p.remapValidSymbols(validSymbols, &semanticValid)
 	}
 
-	isValid := func(idx int) bool {
-		return idx >= 0 && idx < len(validSymbols) && validSymbols[idx]
-	}
-
-	errorRecoveryMode := isValid(pyTokStringContent) && isValid(pyTokIndent)
-	withinBrackets := isValid(pyTokCloseBrace) || isValid(pyTokCloseParen) || isValid(pyTokCloseBracket)
+	errorRecoveryMode := pyValid(validSymbols, pyTokStringContent) && pyValid(validSymbols, pyTokIndent)
+	withinBrackets := pyValid(validSymbols, pyTokCloseBrace) || pyValid(validSymbols, pyTokCloseParen) || pyValid(validSymbols, pyTokCloseBracket)
 
 	advancedOnce := false
-	if isValid(pyTokEscapeInterpolation) && len(s.Delimiters) > 0 &&
-		(lexer.Lookahead() == '{' || lexer.Lookahead() == '}') && !errorRecoveryMode {
+	la := lexer.Lookahead()
+	if pyValid(validSymbols, pyTokEscapeInterpolation) && len(s.Delimiters) > 0 &&
+		(la == '{' || la == '}') && !errorRecoveryMode {
 		delimiter := s.Delimiters[len(s.Delimiters)-1]
 		if delimiter.IsFormat() {
 			lexer.MarkEnd()
-			isLeftBrace := lexer.Lookahead() == '{'
+			isLeftBrace := la == '{'
 			lexer.Advance(false)
 			advancedOnce = true
-			if (lexer.Lookahead() == '{' && isLeftBrace) || (lexer.Lookahead() == '}' && !isLeftBrace) {
+			la = lexer.Lookahead()
+			if (la == '{' && isLeftBrace) || (la == '}' && !isLeftBrace) {
 				lexer.Advance(false)
 				lexer.MarkEnd()
 				lexer.SetResultSymbol(symbols[pyTokEscapeInterpolation])
@@ -189,30 +205,36 @@ func (p PythonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 		}
 	}
 
-	if isValid(pyTokStringContent) && len(s.Delimiters) > 0 && !errorRecoveryMode {
+	if pyValid(validSymbols, pyTokStringContent) && len(s.Delimiters) > 0 && !errorRecoveryMode {
 		delimiter := s.Delimiters[len(s.Delimiters)-1]
 		EndChar := delimiter.EndChar()
 		hasContent := advancedOnce
 
-		for lexer.Lookahead() != 0 {
-			if (advancedOnce || lexer.Lookahead() == '{' || lexer.Lookahead() == '}') && delimiter.IsFormat() {
+		for {
+			ch := lexer.Lookahead()
+			if ch == 0 {
+				break
+			}
+			if (advancedOnce || ch == '{' || ch == '}') && delimiter.IsFormat() {
 				lexer.MarkEnd()
 				lexer.SetResultSymbol(symbols[pyTokStringContent])
 				return hasContent
 			}
 
-			if lexer.Lookahead() == '\\' {
+			if ch == '\\' {
 				if delimiter.IsRaw() {
 					lexer.Advance(false)
-					if lexer.Lookahead() == EndChar || lexer.Lookahead() == '\\' {
+					ch = lexer.Lookahead()
+					if ch == EndChar || ch == '\\' {
 						lexer.Advance(false)
+						ch = lexer.Lookahead()
 					}
-					if lexer.Lookahead() == '\r' {
+					if ch == '\r' {
 						lexer.Advance(false)
 						if lexer.Lookahead() == '\n' {
 							lexer.Advance(false)
 						}
-					} else if lexer.Lookahead() == '\n' {
+					} else if ch == '\n' {
 						lexer.Advance(false)
 					}
 					continue
@@ -221,7 +243,8 @@ func (p PythonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 				if delimiter.IsBytes() {
 					lexer.MarkEnd()
 					lexer.Advance(false)
-					if lexer.Lookahead() == 'N' || lexer.Lookahead() == 'u' || lexer.Lookahead() == 'U' {
+					ch = lexer.Lookahead()
+					if ch == 'N' || ch == 'u' || ch == 'U' {
 						lexer.Advance(false)
 					} else {
 						lexer.SetResultSymbol(symbols[pyTokStringContent])
@@ -232,7 +255,7 @@ func (p PythonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 					lexer.SetResultSymbol(symbols[pyTokStringContent])
 					return hasContent
 				}
-			} else if lexer.Lookahead() == EndChar {
+			} else if ch == EndChar {
 				if delimiter.IsTriple() {
 					lexer.MarkEnd()
 					lexer.Advance(false)
@@ -269,7 +292,7 @@ func (p PythonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 				}
 				lexer.MarkEnd()
 				return true
-			} else if lexer.Lookahead() == '\n' && hasContent && !delimiter.IsTriple() {
+			} else if ch == '\n' && hasContent && !delimiter.IsTriple() {
 				return false
 			}
 
@@ -285,7 +308,7 @@ func (p PythonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 	firstCommentIndentLength := int32(-1)
 
 	for {
-		switch lexer.Lookahead() {
+		switch ch := lexer.Lookahead(); ch {
 		case '\n':
 			foundEndOfLine = true
 			indentLength = 0
@@ -299,7 +322,7 @@ func (p PythonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 			indentLength += 8
 			lexer.Advance(true)
 		case '#':
-			if isValid(pyTokIndent) || isValid(pyTokDedent) || isValid(pyTokNewline) || isValid(pyTokExcept) {
+			if pyValid(validSymbols, pyTokIndent) || pyValid(validSymbols, pyTokDedent) || pyValid(validSymbols, pyTokNewline) || pyValid(validSymbols, pyTokExcept) {
 				if !foundEndOfLine {
 					return false
 				}
@@ -307,7 +330,11 @@ func (p PythonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 					firstCommentIndentLength = int32(indentLength)
 				}
 				// C stops the comment at a NUL byte (scanner.c:243-246).
-				for lexer.Lookahead() != 0 && lexer.Lookahead() != '\n' {
+				for {
+					c := lexer.Lookahead()
+					if c == 0 || c == '\n' {
+						break
+					}
 					lexer.Advance(true)
 				}
 				lexer.Advance(true)
@@ -317,10 +344,12 @@ func (p PythonExternalScanner) Scan(payload any, lexer *gotreesitter.ExternalLex
 			goto afterIndentLoop
 		case '\\':
 			lexer.Advance(true)
-			if lexer.Lookahead() == '\r' {
+			c := lexer.Lookahead()
+			if c == '\r' {
 				lexer.Advance(true)
+				c = lexer.Lookahead()
 			}
-			if lexer.Lookahead() == '\n' || lexer.Lookahead() == 0 && lexer.EOF() {
+			if c == '\n' || (c == 0 && lexer.EOF()) {
 				lexer.Advance(true)
 			} else {
 				return false
@@ -341,15 +370,16 @@ afterIndentLoop:
 	if foundEndOfLine {
 		currentIndent := s.Indents[len(s.Indents)-1]
 
-		if isValid(pyTokIndent) && indentLength > currentIndent {
+		if pyValid(validSymbols, pyTokIndent) && indentLength > currentIndent {
 			s.Indents = append(s.Indents, indentLength)
 			lexer.SetResultSymbol(symbols[pyTokIndent])
 			return true
 		}
 
-		nextTokIsStringStart := lexer.Lookahead() == '"' || lexer.Lookahead() == '\'' || lexer.Lookahead() == '`'
-		if (isValid(pyTokDedent) ||
-			(!isValid(pyTokNewline) && !(isValid(pyTokStringStart) && nextTokIsStringStart) && !withinBrackets)) &&
+		afterLA := lexer.Lookahead()
+		nextTokIsStringStart := afterLA == '"' || afterLA == '\'' || afterLA == '`'
+		if (pyValid(validSymbols, pyTokDedent) ||
+			(!pyValid(validSymbols, pyTokNewline) && !(pyValid(validSymbols, pyTokStringStart) && nextTokIsStringStart) && !withinBrackets)) &&
 			indentLength < currentIndent &&
 			!s.InsideInterpolatedString &&
 			firstCommentIndentLength < int32(currentIndent) {
@@ -358,18 +388,22 @@ afterIndentLoop:
 			return true
 		}
 
-		if isValid(pyTokNewline) && !errorRecoveryMode {
+		if pyValid(validSymbols, pyTokNewline) && !errorRecoveryMode {
 			lexer.SetResultSymbol(symbols[pyTokNewline])
 			return true
 		}
 	}
 
-	if firstCommentIndentLength == -1 && isValid(pyTokStringStart) {
+	if firstCommentIndentLength == -1 && pyValid(validSymbols, pyTokStringStart) {
 		var delimiter Delimiter
 		hasFlags := false
 
-		for lexer.Lookahead() != 0 {
-			switch lexer.Lookahead() {
+		for {
+			ch := lexer.Lookahead()
+			if ch == 0 {
+				break
+			}
+			switch ch {
 			case 'f', 'F', 't', 'T':
 				delimiter |= DelimiterFormat
 			case 'r', 'R':

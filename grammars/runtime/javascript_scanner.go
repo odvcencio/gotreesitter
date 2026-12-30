@@ -361,7 +361,11 @@ func jsWhitespaceAndCommentsC(lexer *gotreesitter.ExternalLexer, scannedComment 
 	sawBlockNewline := false
 	for {
 		for cIsSpace(lexer.Lookahead()) {
-			lexer.Advance(true)
+			if lexer.Lookahead() == ' ' {
+				lexer.AdvanceSpaces(true)
+			} else {
+				lexer.Advance(true)
+			}
 		}
 		if lexer.Lookahead() != '/' {
 			return jsWhitespaceAccept

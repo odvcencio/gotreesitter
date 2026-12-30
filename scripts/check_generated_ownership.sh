@@ -36,6 +36,9 @@ expected_owner() {
     grammargen/fortran_grammar.go|grammargen/go_grammar.go|grammargen/javascript_grammar.go|grammargen/kotlin_grammar.go|grammargen/swift_grammar.go|grammargen/typescript_grammar.go)
       printf '%s\n' 'cmd/grammargen emit'
       ;;
+    grammars/internal/scanfast/scanfast_amd64.go|grammars/internal/scanfast/scanfast_arm64.go|grammars/internal/scanfast/scanfast_generic.go|grammars/internal/scanfast/scanfast_mir_purego.go|grammars/internal/scanfast/scanfast_types.go)
+      printf '%s\n' 'Kuda --target=gopkg'
+      ;;
     external.go|highlight.go|language.go|lexer.go|load_language.go|parser_api.go|parser_config.go|query.go|tree.go)
       printf '%s\n' 'cmd/facadegen'
       ;;
@@ -64,6 +67,9 @@ owner_exists() {
       ;;
     cmd/tsquery)
       [[ -d cmd/tsquery ]]
+      ;;
+    'Kuda --target=gopkg')
+      [[ -f grammars/internal/scanfast/scanfast.kd ]]
       ;;
     scripts/gen_haskell_unicode_tables.sh)
       [[ -f "$1" ]]
