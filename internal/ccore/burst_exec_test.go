@@ -221,6 +221,30 @@ func TestKudaBurstExec(t *testing.T) {
 		}
 	}
 
+	// Verify inline leaf with inlDependsOnColumn (128) yields cleanly with stop=5.
+	{
+		var r2 [recPageLen]rec
+		var s2 recSidePage
+		var k2 [kidPageLen]Handle
+		colLeaf := Handle(inlInline|inlVisible|inlNamed|inlDependsOnColumn) | (1 << 8) | (1 << 16) | (1 << 44) | (2 << 56)
+		n2 := make([]stackNode, 4)
+		n2[0] = stackNode{refCount: 1, state: 1}
+		n2[1] = stackNode{refCount: 1, state: 2, linkCount: 1, link0Node: 0, link0Sub: colLeaf, position: Length{bytes: 2, col: 2}, nodeCount: 1}
+		n2[2] = stackNode{refCount: 1, state: 3, linkCount: 1, link0Node: 1, link0Sub: colLeaf, position: Length{bytes: 4, col: 4}, nodeCount: 2}
+		f2 := make([]int32, 0, 4)
+		var c2 [20]uint64
+		c2[0], c2[1], c2[3], c2[4], c2[7], c2[18], c2[19] = 2, 4, 1, recLimit, 0, 4, 3
+		r2U := unsafe.Slice((*uint32)(unsafe.Pointer(&r2[0])), recPageLen*16)
+		m2U := unsafe.Slice((*uint16)(unsafe.Pointer(&s2.meta[0])), recPageLen*3)
+		k2U := unsafe.Slice((*uint64)(unsafe.Pointer(&k2[0])), kidPageLen)
+		n2U := unsafe.Slice((*uint32)(unsafe.Pointer(&n2[0])), cap(n2)*12)
+		stop := BurstExec([]byte("ab!"), tbl.burstTable, tbl.burstActMeta, tbl.leafMetaFlags[:],
+			r2U, s2.refs[:], m2U, r2U, m2U, k2U, n2U, f2[:cap(f2)], c2[:])
+		if stop != 5 || c2[10] != 0 || c2[11] != 0 {
+			t.Fatalf("inlDependsOnColumn should yield stop=5 without mutating, got stop=%d shifts=%d reds=%d", stop, c2[10], c2[11])
+		}
+	}
+
 	// Verify yielding on non-ASCII, padding>=255, size>=255, and no_free+no_nodesCap without mutation.
 	for _, tc := range []struct {
 		name     string

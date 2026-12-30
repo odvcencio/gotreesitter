@@ -306,7 +306,7 @@ func burst_exec(
                 var newId: usize = 0
                 if freeLen > 0 {
                     freeLen = freeLen - 1
-                    newId = free[freeLen] as usize
+                    newId = (free[freeLen] as u32) as usize
                 } else {
                     newId = nodesLen
                     nodesLen = nodesLen + 1
@@ -403,7 +403,8 @@ func burst_exec(
                     break
                 }
                 if (sub & 1) != 0 {
-                    if (sub & 40) != 0 {
+                    // Reject inline extra(8), missing(32), depends_on_column(128).
+                    if (sub & 168) != 0 {
                         stop = 5
                         walkOk = false
                         break
@@ -489,6 +490,12 @@ func burst_exec(
                 recSlot = recSlot + 1
                 ctrl[12] = ctrl[12] + 1
                 leafWritten = true
+            }
+            // Dominant proof guard (unreachable after needSlots check above) so BCE
+            // eliminates recs[rb+...], meta[mb+...], and refs[recSlot] checks below.
+            if recSlot >= 256 {
+                stop = 3
+                break
             }
             freeLen = freeStage
             let rb = recSlot * 16

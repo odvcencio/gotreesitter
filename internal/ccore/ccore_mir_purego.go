@@ -762,7 +762,7 @@ func burst_exec(l9 []uint8, l10 []uint16, l11 []uint64, l12 []uint64, l13 []uint
 				l111 = uint64(0)
 				if (l71 > uint64(0)) {
 					l71 = (l71 - uint64(1))
-					l111 = uint64(l20[int(l71)])
+					l111 = uint64(uint32(l20[int(l71)]))
 				} else {
 					l111 = l72
 					l72 = (l72 + uint64(1))
@@ -859,7 +859,7 @@ func burst_exec(l9 []uint8, l10 []uint16, l11 []uint64, l12 []uint64, l13 []uint
 					break
 				}
 				if ((l126 & uint64(1)) != uint64(0)) {
-					if ((l126 & uint64(40)) != uint64(0)) {
+					if ((l126 & uint64(168)) != uint64(0)) {
 						l73 = uint32(5)
 						l124 = false
 						break
@@ -945,6 +945,10 @@ func burst_exec(l9 []uint8, l10 []uint16, l11 []uint64, l12 []uint64, l13 []uint
 				l67 = (l67 + uint64(1))
 				l21[12] = (l21[12] + uint64(1))
 				l101 = true
+			}
+			if (l67 >= uint64(256)) {
+				l73 = uint32(3)
+				break
 			}
 			l71 = l123
 			l139 = (l67 << (uint64(uint64(4)) & 63))
