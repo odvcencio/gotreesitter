@@ -35,7 +35,7 @@ func ScanIdentAscii(p0 []uint8) uint64 {
 	return kudaAsmScanIdentAscii(p0)
 }
 
-func BurstExec(p0 []uint8, p1 []uint16, p2 []uint64, p3 []uint64, p4 []uint32, p5 []uint32, p6 []uint16, p7 []uint64, p8 []uint32, p9 []int32, p10 []uint64) uint32 {
-	return PureGoBurstExec(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10)
+func BurstExec(p0 []uint8, p1 []uint16, p2 []uint64, p3 []uint64, p4 []uint32, p5 []uint32, p6 []uint16, p7 []uint32, p8 []uint16, p9 []uint64, p10 []uint32, p11 []int32, p12 []uint64) uint32 {
+	return PureGoBurstExec(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12)
 }
 

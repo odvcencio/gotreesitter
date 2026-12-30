@@ -2,10 +2,6 @@
 package ccore
 
 func lr_burst(l0 []uint8, l1 []uint16, l2 []uint32) uint32 {
-	var l20 uint64
-	_ = l20
-	var l21 uint64
-	_ = l21
 	var l22 uint64
 	_ = l22
 	var l23 uint64
@@ -16,11 +12,11 @@ func lr_burst(l0 []uint8, l1 []uint16, l2 []uint32) uint32 {
 	_ = l25
 	var l26 uint64
 	_ = l26
-	var l27 uint8
+	var l27 uint64
 	_ = l27
 	var l28 uint64
 	_ = l28
-	var l29 uint64
+	var l29 uint8
 	_ = l29
 	var l30 uint64
 	_ = l30
@@ -36,170 +32,174 @@ func lr_burst(l0 []uint8, l1 []uint16, l2 []uint32) uint32 {
 	_ = l35
 	var l36 uint64
 	_ = l36
-	var l37 uint16
+	var l37 uint64
 	_ = l37
-	var l38 uint16
+	var l38 uint64
 	_ = l38
-	var l39 uint64
+	var l39 uint16
 	_ = l39
-	var l40 uint64
+	var l40 uint16
 	_ = l40
-	var l41 uint32
+	var l41 uint64
 	_ = l41
-	var l42 uint32
+	var l42 uint64
 	_ = l42
+	var l43 uint32
+	_ = l43
+	var l44 uint32
+	_ = l44
 	if (((uint64(len(l2)) < uint64(1024)) || (uint64(len(l1)) < uint64(10240))) || (uint64(len(l0)) > uint64(1024))) {
 		return uint32(7)
 	}
-	l20 = uint64(l2[0])
-	l21 = uint64(1)
-	if ((l20 < l21) || (l20 >= uint64(256))) {
+	l22 = uint64(l2[0])
+	l23 = uint64(1)
+	if ((l22 < l23) || (l22 >= uint64(256))) {
 		return uint32(7)
 	}
-	l22 = uint64(256)
-	l23 = uint64(0)
-	l24 = uint64(l2[int(l20)])
-	for (l23 < uint64(len(l0))) {
-		if (l24 >= uint64(2046)) {
-			l2[0] = uint32(l22)
+	l24 = uint64(256)
+	l25 = uint64(0)
+	l26 = uint64(l2[int(l22)])
+	for (l25 < uint64(len(l0))) {
+		if (l26 >= uint64(2046)) {
+			l2[0] = uint32(l24)
 			return uint32(7)
 		}
-		l25 = uint64(l1[int((uint64(2) + l24))])
-		if (l25 == uint64(0)) {
-			l2[0] = uint32(l22)
+		l27 = uint64(l1[int((uint64(2) + l26))])
+		if (l27 == uint64(0)) {
+			l2[0] = uint32(l24)
 			return uint32(2)
 		}
-		l26 = l23
+		l28 = l25
 		for true {
-			if (l23 >= uint64(len(l0))) {
-				l2[0] = uint32(l22)
+			if (l25 >= uint64(len(l0))) {
+				l2[0] = uint32(l24)
 				return uint32(1)
 			}
-			l27 = l0[int(l23)]
-			l28 = ((l25 << (uint64(uint64(7)) & 63)) + uint64(l27))
-			if ((l27 >= uint8(128)) || (l28 >= uint64(len(l1)))) {
-				l2[0] = uint32(l22)
+			l29 = l0[int(l25)]
+			l30 = ((l27 << (uint64(uint64(7)) & 63)) + uint64(l29))
+			if ((l29 >= uint8(128)) || (l30 >= uint64(len(l1)))) {
+				l2[0] = uint32(l24)
 				return uint32(1)
 			}
-			l29 = uint64(l1[int(l28)])
-			if (l29 >= uint64(32768)) {
-				if ((l29 == uint64(32768)) || (l23 == (l26 & uint64(1023)))) {
-					l2[0] = uint32(l22)
+			l31 = uint64(l1[int(l30)])
+			if (l31 >= uint64(32768)) {
+				if ((l31 == uint64(32768)) || (l25 == (l28 & uint64(1023)))) {
+					l2[0] = uint32(l24)
 					return uint32(2)
 				}
-				l25 = (((l29 & uint64(255)) | (l23 << (uint64(uint64(20)) & 63))) | (l26 << (uint64(uint64(9)) & 63)))
-				if (l29 >= uint64(49152)) {
-					l26 = (l26 & uint64(1023))
-					l30 = uint64(l1[0])
+				l27 = (((l31 & uint64(255)) | (l25 << (uint64(uint64(20)) & 63))) | (l28 << (uint64(uint64(9)) & 63)))
+				if (l31 >= uint64(49152)) {
+					l28 = (l28 & uint64(1023))
+					l32 = uint64(l1[0])
 					for true {
-						l31 = ((l30 << (uint64(uint64(7)) & 63)) + uint64(l0[int(l26)]))
-						if (l31 >= uint64(len(l1))) {
-							l2[0] = uint32(l22)
+						l33 = ((l32 << (uint64(uint64(7)) & 63)) + uint64(l0[int(l28)]))
+						if (l33 >= uint64(len(l1))) {
+							l2[0] = uint32(l24)
 							return uint32(1)
 						}
-						l32 = uint64(l1[int(l31)])
-						if (l32 == uint64(32768)) {
+						l34 = uint64(l1[int(l33)])
+						if (l34 == uint64(32768)) {
 							break
 						}
-						if (l32 >= uint64(32768)) {
-							if ((l26 != (l25 >> (uint64(uint64(20)) & 63))) || (l32 == uint64(65535))) {
-								l2[0] = uint32(l22)
+						if (l34 >= uint64(32768)) {
+							if ((l28 != (l27 >> (uint64(uint64(20)) & 63))) || (l34 == uint64(65535))) {
+								l2[0] = uint32(l24)
 								return uint32(2)
 							}
-							l25 = (((l25 & uint64(2147483136)) | (l32 & uint64(255))) | uint64(256))
+							l27 = (((l27 & uint64(2147483136)) | (l34 & uint64(255))) | uint64(256))
 							break
 						}
-						if (l26 >= (l25 >> (uint64(uint64(20)) & 63))) {
-							l2[0] = uint32(l22)
+						if (l28 >= (l27 >> (uint64(uint64(20)) & 63))) {
+							l2[0] = uint32(l24)
 							return uint32(2)
 						}
-						l26 = (l26 + uint64(1))
-						l30 = l32
+						l28 = (l28 + uint64(1))
+						l32 = l34
 					}
 				}
 				break
 			}
-			l23 = (l23 + uint64(1))
-			if (l29 >= uint64(16384)) {
-				l26 = ((l26 & uint64(1024)) | l23)
+			l25 = (l25 + uint64(1))
+			if (l31 >= uint64(16384)) {
+				l28 = ((l28 & uint64(1024)) | l25)
 			}
-			if (l27 == uint8(10)) {
-				l26 = (l26 | uint64(1024))
+			if (l29 == uint8(10)) {
+				l28 = (l28 | uint64(1024))
 			}
-			l25 = (l29 & uint64(16383))
+			l27 = (l31 & uint64(16383))
 		}
-		if (l22 >= uint64(1023)) {
-			l2[0] = uint32(l22)
+		if (l24 >= uint64(1023)) {
+			l2[0] = uint32(l24)
 			return uint32(3)
 		}
-		l2[int(l22)] = uint32(l25)
-		l22 = (l22 + uint64(1))
-		l33 = uint64(l2[int(l20)])
+		l2[int(l24)] = uint32(l27)
+		l24 = (l24 + uint64(1))
+		l35 = uint64(l2[int(l22)])
 		for true {
-			if (l22 >= uint64(1024)) {
-				l2[0] = uint32(l22)
+			if (l24 >= uint64(1024)) {
+				l2[0] = uint32(l24)
 				return uint32(3)
 			}
-			l34 = uint64(l1[1])
-			l35 = (l25 & uint64(255))
-			l36 = ((uint64(10240) + (l33 * l34)) + l35)
-			if (l36 >= uint64(len(l1))) {
-				l2[0] = uint32(l22)
+			l36 = uint64(l1[1])
+			l37 = (l27 & uint64(255))
+			l38 = ((uint64(10240) + (l35 * l36)) + l37)
+			if (l38 >= uint64(len(l1))) {
+				l2[0] = uint32(l24)
 				return uint32(7)
 			}
-			l37 = l1[int(l36)]
-			if ((l37 == uint16(0)) || (l37 >= uint16(8192))) {
-				l2[0] = uint32(l22)
+			l39 = l1[int(l38)]
+			if ((l39 == uint16(0)) || (l39 >= uint16(8192))) {
+				l2[0] = uint32(l24)
 				return uint32(4)
 			}
-			l38 = l1[int((uint64(2048) + uint64(l37)))]
-			if (l38 == uint16(0)) {
-				l2[0] = uint32(l22)
+			l40 = l1[int((uint64(2048) + uint64(l39)))]
+			if (l40 == uint16(0)) {
+				l2[0] = uint32(l24)
 				return uint32(4)
 			}
-			if (l38 < uint16(32768)) {
-				if (l20 >= uint64(255)) {
-					l2[0] = uint32(l22)
+			if (l40 < uint16(32768)) {
+				if (l22 >= uint64(255)) {
+					l2[0] = uint32(l24)
 					return uint32(5)
 				}
-				l20 = (l20 + uint64(1))
-				l24 = uint64(l38)
-				l2[int(l20)] = uint32(l38)
-				l2[int(l22)] = uint32(l38)
 				l22 = (l22 + uint64(1))
+				l26 = uint64(l40)
+				l2[int(l22)] = uint32(l40)
+				l2[int(l24)] = uint32(l40)
+				l24 = (l24 + uint64(1))
 				break
 			}
-			l2[int(l22)] = (uint32(l37) | uint32(2147483648))
-			l39 = uint64(((l38 >> (uint64(uint16(8)) & 31)) & uint16(127)))
-			if (l20 <= l39) {
-				l2[0] = uint32(l22)
+			l2[int(l24)] = (uint32(l39) | uint32(2147483648))
+			l41 = uint64(((l40 >> (uint64(uint16(8)) & 31)) & uint16(127)))
+			if (l22 <= l41) {
+				l2[0] = uint32(l24)
 				return uint32(6)
 			}
-			l20 = (l20 - l39)
-			if (l20 >= uint64(255)) {
-				l2[0] = uint32(l22)
+			l22 = (l22 - l41)
+			if (l22 >= uint64(255)) {
+				l2[0] = uint32(l24)
 				return uint32(6)
 			}
-			l40 = ((uint64(10240) + (uint64(l2[int(l20)]) * l34)) + uint64((l38 & uint16(255))))
-			if (l40 >= uint64(len(l1))) {
-				l2[0] = uint32(l22)
+			l42 = ((uint64(10240) + (uint64(l2[int(l22)]) * l36)) + uint64((l40 & uint16(255))))
+			if (l42 >= uint64(len(l1))) {
+				l2[0] = uint32(l24)
 				return uint32(7)
 			}
-			l41 = uint32(l1[int(l40)])
-			l42 = uint32(l1[2048])
-			if ((l41 == uint32(0)) || (l41 >= l42)) {
-				l2[0] = uint32(l22)
+			l43 = uint32(l1[int(l42)])
+			l44 = uint32(l1[2048])
+			if ((l43 == uint32(0)) || (l43 >= l44)) {
+				l2[0] = uint32(l24)
 				return uint32(6)
 			}
-			l20 = (l20 + uint64(1))
-			l33 = uint64(l41)
-			l2[int(l20)] = l41
-			l2[int(l22)] = (l2[int(l22)] | (l41 << (uint64(uint32(16)) & 31)))
 			l22 = (l22 + uint64(1))
+			l35 = uint64(l43)
+			l2[int(l22)] = l43
+			l2[int(l24)] = (l2[int(l24)] | (l43 << (uint64(uint32(16)) & 31)))
+			l24 = (l24 + uint64(1))
 		}
-		l23 = (l25 >> (uint64(uint64(20)) & 63))
+		l25 = (l27 >> (uint64(uint64(20)) & 63))
 	}
-	l2[0] = uint32(l22)
+	l2[0] = uint32(l24)
 	return uint32(0)
 }
 
@@ -209,39 +209,39 @@ func PureGoLrBurst(p0 []uint8, p1 []uint16, p2 []uint32) uint32 {
 }
 
 func scan_ascii_line(l3 []uint8, l4 []int16, l5 uint32) uint64 {
-	var l43 uint32
-	_ = l43
-	var l44 uint64
-	_ = l44
-	var l45 int64
+	var l45 uint32
 	_ = l45
-	var l46 int64
+	var l46 uint64
 	_ = l46
-	var l47 uint8
+	var l47 int64
 	_ = l47
-	var l48 int16
+	var l48 int64
 	_ = l48
-	l43 = l5
-	l44 = uint64(0)
-	l45 = int64(0)
-	l46 = int64(uint64(len(l3)))
-	for (l45 < l46) {
-		l47 = l3[int(l45)]
-		if ((l47 >= uint8(128)) || (uint64(l43) >= (uint64(len(l4)) >> (uint64(uint64(7)) & 63)))) {
+	var l49 uint8
+	_ = l49
+	var l50 int16
+	_ = l50
+	l45 = l5
+	l46 = uint64(0)
+	l47 = int64(0)
+	l48 = int64(uint64(len(l3)))
+	for (l47 < l48) {
+		l49 = l3[int(l47)]
+		if ((l49 >= uint8(128)) || (uint64(l45) >= (uint64(len(l4)) >> (uint64(uint64(7)) & 63)))) {
 			return uint64(0)
 		}
-		l48 = l4[int(((uint64(l43) << (uint64(uint64(7)) & 63)) + uint64(l47)))]
-		if (l48 == int16(32767)) {
-			return (((uint64(l43) << (uint64(uint64(32)) & 63)) | (l44 << (uint64(uint64(16)) & 63))) | uint64(l45))
+		l50 = l4[int(((uint64(l45) << (uint64(uint64(7)) & 63)) + uint64(l49)))]
+		if (l50 == int16(32767)) {
+			return (((uint64(l45) << (uint64(uint64(32)) & 63)) | (l46 << (uint64(uint64(16)) & 63))) | uint64(l47))
 		}
-		if (l47 == uint8(10)) {
+		if (l49 == uint8(10)) {
 			return uint64(0)
 		}
-		if (l48 < int16(0)) {
-			l44 = uint64((l45 + int64(1)))
+		if (l50 < int16(0)) {
+			l46 = uint64((l47 + int64(1)))
 		}
-		l43 = (uint32(l48) & uint32(32767))
-		l45 = (l45 + int64(1))
+		l45 = (uint32(l50) & uint32(32767))
+		l47 = (l47 + int64(1))
 	}
 	return uint64(0)
 }
@@ -252,22 +252,22 @@ func PureGoScanAsciiLine(p0 []uint8, p1 []int16, p2 uint32) uint64 {
 }
 
 func scan_newlines(l6 []uint8) uint64 {
-	var l49 uint64
-	_ = l49
-	var l50 int64
-	_ = l50
-	var l51 int64
+	var l51 uint64
 	_ = l51
-	l49 = uint64(0)
-	l50 = int64(0)
-	l51 = int64(uint64(len(l6)))
-	for (l50 < l51) {
-		if (l6[int(l50)] == uint8(10)) {
-			l49 = (l49 + uint64(1))
+	var l52 int64
+	_ = l52
+	var l53 int64
+	_ = l53
+	l51 = uint64(0)
+	l52 = int64(0)
+	l53 = int64(uint64(len(l6)))
+	for (l52 < l53) {
+		if (l6[int(l52)] == uint8(10)) {
+			l51 = (l51 + uint64(1))
 		}
-		l50 = (l50 + int64(1))
+		l52 = (l52 + int64(1))
 	}
-	return l49
+	return l51
 }
 
 // PureGoScanNewlines runs the pure-Go implementation of @export("scan_newlines").
@@ -276,20 +276,20 @@ func PureGoScanNewlines(p0 []uint8) uint64 {
 }
 
 func scan_spaces_ascii(l7 []uint8) uint64 {
-	var l52 int64
-	_ = l52
-	var l53 int64
-	_ = l53
-	var l54 uint8
+	var l54 int64
 	_ = l54
-	l52 = int64(0)
-	l53 = int64(uint64(len(l7)))
-	for (l52 < l53) {
-		l54 = l7[int(l52)]
-		if ((((l54 != uint8(32)) && (l54 != uint8(9))) && (l54 != uint8(10))) && (l54 != uint8(13))) {
-			return uint64(l52)
+	var l55 int64
+	_ = l55
+	var l56 uint8
+	_ = l56
+	l54 = int64(0)
+	l55 = int64(uint64(len(l7)))
+	for (l54 < l55) {
+		l56 = l7[int(l54)]
+		if ((((l56 != uint8(32)) && (l56 != uint8(9))) && (l56 != uint8(10))) && (l56 != uint8(13))) {
+			return uint64(l54)
 		}
-		l52 = (l52 + int64(1))
+		l54 = (l54 + int64(1))
 	}
 	return uint64(len(l7))
 }
@@ -300,29 +300,29 @@ func PureGoScanSpacesAscii(p0 []uint8) uint64 {
 }
 
 func scan_ident_ascii(l8 []uint8) uint64 {
-	var l55 int64
-	_ = l55
-	var l56 int64
-	_ = l56
-	var l57 uint8
+	var l57 int64
 	_ = l57
-	var l58 uint8
+	var l58 int64
 	_ = l58
-	var l59 bool
+	var l59 uint8
 	_ = l59
-	var l60 bool
+	var l60 uint8
 	_ = l60
-	l55 = int64(0)
-	l56 = int64(uint64(len(l8)))
-	for (l55 < l56) {
-		l57 = l8[int(l55)]
-		l58 = (l57 | uint8(32))
-		l59 = ((l58 >= uint8(97)) && (l58 <= uint8(122)))
-		l60 = ((l57 >= uint8(48)) && (l57 <= uint8(57)))
-		if (((!l59) && (!l60)) && (l57 != uint8(95))) {
-			return uint64(l55)
+	var l61 bool
+	_ = l61
+	var l62 bool
+	_ = l62
+	l57 = int64(0)
+	l58 = int64(uint64(len(l8)))
+	for (l57 < l58) {
+		l59 = l8[int(l57)]
+		l60 = (l59 | uint8(32))
+		l61 = ((l60 >= uint8(97)) && (l60 <= uint8(122)))
+		l62 = ((l59 >= uint8(48)) && (l59 <= uint8(57)))
+		if (((!l61) && (!l62)) && (l59 != uint8(95))) {
+			return uint64(l57)
 		}
-		l55 = (l55 + int64(1))
+		l57 = (l57 + int64(1))
 	}
 	return uint64(len(l8))
 }
@@ -332,11 +332,7 @@ func PureGoScanIdentAscii(p0 []uint8) uint64 {
 	return scan_ident_ascii(p0)
 }
 
-func burst_exec(l9 []uint8, l10 []uint16, l11 []uint64, l12 []uint64, l13 []uint32, l14 []uint32, l15 []uint16, l16 []uint64, l17 []uint32, l18 []int32, l19 []uint64) uint32 {
-	var l61 uint64
-	_ = l61
-	var l62 uint64
-	_ = l62
+func burst_exec(l9 []uint8, l10 []uint16, l11 []uint64, l12 []uint64, l13 []uint32, l14 []uint32, l15 []uint16, l16 []uint32, l17 []uint16, l18 []uint64, l19 []uint32, l20 []int32, l21 []uint64) uint32 {
 	var l63 uint64
 	_ = l63
 	var l64 uint64
@@ -353,7 +349,7 @@ func burst_exec(l9 []uint8, l10 []uint16, l11 []uint64, l12 []uint64, l13 []uint
 	_ = l69
 	var l70 uint64
 	_ = l70
-	var l71 uint64
+	var l71 uint32
 	_ = l71
 	var l72 uint64
 	_ = l72
@@ -367,27 +363,27 @@ func burst_exec(l9 []uint8, l10 []uint16, l11 []uint64, l12 []uint64, l13 []uint
 	_ = l76
 	var l77 uint64
 	_ = l77
-	var l78 uint64
+	var l78 uint32
 	_ = l78
 	var l79 uint32
 	_ = l79
-	var l80 uint64
+	var l80 uint32
 	_ = l80
-	var l81 uint64
+	var l81 uint32
 	_ = l81
-	var l82 uint64
+	var l82 bool
 	_ = l82
 	var l83 uint64
 	_ = l83
 	var l84 uint64
 	_ = l84
-	var l85 uint32
+	var l85 uint64
 	_ = l85
-	var l86 uint64
+	var l86 uint32
 	_ = l86
-	var l87 uint64
+	var l87 uint32
 	_ = l87
-	var l88 uint64
+	var l88 uint8
 	_ = l88
 	var l89 uint64
 	_ = l89
@@ -395,29 +391,29 @@ func burst_exec(l9 []uint8, l10 []uint16, l11 []uint64, l12 []uint64, l13 []uint
 	_ = l90
 	var l91 uint64
 	_ = l91
-	var l92 uint64
+	var l92 bool
 	_ = l92
 	var l93 uint64
 	_ = l93
-	var l94 bool
+	var l94 uint64
 	_ = l94
 	var l95 uint64
 	_ = l95
 	var l96 uint64
 	_ = l96
-	var l97 uint64
+	var l97 bool
 	_ = l97
-	var l98 uint8
+	var l98 uint64
 	_ = l98
 	var l99 uint64
 	_ = l99
-	var l100 uint64
+	var l100 bool
 	_ = l100
 	var l101 uint64
 	_ = l101
 	var l102 uint64
 	_ = l102
-	var l103 bool
+	var l103 uint32
 	_ = l103
 	var l104 uint64
 	_ = l104
@@ -425,15 +421,15 @@ func burst_exec(l9 []uint8, l10 []uint16, l11 []uint64, l12 []uint64, l13 []uint
 	_ = l105
 	var l106 uint64
 	_ = l106
-	var l107 uint64
+	var l107 uint32
 	_ = l107
-	var l108 uint64
+	var l108 uint32
 	_ = l108
-	var l109 uint64
+	var l109 uint32
 	_ = l109
 	var l110 uint64
 	_ = l110
-	var l111 bool
+	var l111 uint64
 	_ = l111
 	var l112 uint64
 	_ = l112
@@ -443,9 +439,9 @@ func burst_exec(l9 []uint8, l10 []uint16, l11 []uint64, l12 []uint64, l13 []uint
 	_ = l114
 	var l115 uint64
 	_ = l115
-	var l116 bool
+	var l116 uint64
 	_ = l116
-	var l117 uint64
+	var l117 bool
 	_ = l117
 	var l118 uint64
 	_ = l118
@@ -455,37 +451,37 @@ func burst_exec(l9 []uint8, l10 []uint16, l11 []uint64, l12 []uint64, l13 []uint
 	_ = l120
 	var l121 uint64
 	_ = l121
-	var l122 uint64
+	var l122 uint32
 	_ = l122
 	var l123 uint64
 	_ = l123
-	var l124 bool
+	var l124 uint32
 	_ = l124
 	var l125 uint64
 	_ = l125
 	var l126 uint32
 	_ = l126
-	var l127 uint32
+	var l127 uint64
 	_ = l127
-	var l128 uint32
+	var l128 uint64
 	_ = l128
 	var l129 uint64
 	_ = l129
-	var l130 uint64
+	var l130 bool
 	_ = l130
-	var l131 uint64
+	var l131 uint32
 	_ = l131
-	var l132 uint64
+	var l132 uint32
 	_ = l132
-	var l133 uint64
+	var l133 uint32
 	_ = l133
-	var l134 uint64
+	var l134 uint32
 	_ = l134
-	var l135 uint64
+	var l135 uint32
 	_ = l135
 	var l136 uint32
 	_ = l136
-	var l137 uint64
+	var l137 uint32
 	_ = l137
 	var l138 uint64
 	_ = l138
@@ -493,726 +489,657 @@ func burst_exec(l9 []uint8, l10 []uint16, l11 []uint64, l12 []uint64, l13 []uint
 	_ = l139
 	var l140 uint64
 	_ = l140
-	var l141 uint64
+	var l141 uint32
 	_ = l141
-	var l142 uint64
+	var l142 uint32
 	_ = l142
-	var l143 uint64
+	var l143 uint32
 	_ = l143
-	var l144 uint64
+	var l144 uint32
 	_ = l144
 	var l145 uint64
 	_ = l145
-	var l146 uint64
+	var l146 uint32
 	_ = l146
-	var l147 uint64
-	_ = l147
-	var l148 uint32
-	_ = l148
-	var l149 uint32
-	_ = l149
-	var l150 uint32
-	_ = l150
-	var l151 uint32
-	_ = l151
-	var l152 uint32
-	_ = l152
-	var l153 uint32
-	_ = l153
-	var l154 uint64
-	_ = l154
-	var l155 uint64
-	_ = l155
-	var l156 uint64
-	_ = l156
-	var l157 uint32
-	_ = l157
-	var l158 uint32
-	_ = l158
-	var l159 uint16
-	_ = l159
-	var l160 int16
-	_ = l160
-	var l161 uint64
-	_ = l161
-	var l162 uint64
-	_ = l162
-	var l163 uint64
-	_ = l163
-	var l164 uint64
-	_ = l164
-	var l165 uint64
-	_ = l165
-	var l166 uint64
-	_ = l166
-	var l167 uint64
-	_ = l167
-	var l168 uint64
-	_ = l168
-	var l169 uint32
-	_ = l169
-	var l170 uint32
-	_ = l170
-	var l171 uint32
-	_ = l171
-	var l172 uint32
-	_ = l172
-	var l173 uint32
-	_ = l173
-	var l174 uint32
-	_ = l174
-	var l175 uint32
-	_ = l175
-	var l176 uint32
-	_ = l176
-	var l177 uint32
-	_ = l177
-	var l178 uint32
-	_ = l178
-	var l179 int32
-	_ = l179
-	var l180 uint32
-	_ = l180
-	var l181 uint32
-	_ = l181
-	var l182 uint32
-	_ = l182
-	var l183 uint16
-	_ = l183
-	var l184 uint16
-	_ = l184
-	var l185 uint64
-	_ = l185
-	var l186 uint32
-	_ = l186
-	var l187 uint32
-	_ = l187
-	var l188 uint32
-	_ = l188
-	var l189 uint64
-	_ = l189
-	var l190 uint64
-	_ = l190
-	var l191 uint32
-	_ = l191
-	var l192 uint32
-	_ = l192
-	var l193 uint32
-	_ = l193
-	var l194 uint32
-	_ = l194
-	var l195 uint32
-	_ = l195
-	var l196 uint32
-	_ = l196
-	var l197 uint32
-	_ = l197
-	var l198 uint32
-	_ = l198
-	var l199 uint64
-	_ = l199
-	var l200 uint64
-	_ = l200
-	var l201 uint32
-	_ = l201
-	var l202 uint32
-	_ = l202
-	var l203 uint64
-	_ = l203
-	var l204 uint32
-	_ = l204
-	var l205 uint32
-	_ = l205
-	var l206 uint32
-	_ = l206
-	var l207 uint32
-	_ = l207
-	var l208 uint32
-	_ = l208
-	var l209 uint32
-	_ = l209
-	var l210 uint32
-	_ = l210
-	var l211 int32
-	_ = l211
-	var l212 uint64
-	_ = l212
-	var l213 uint64
-	_ = l213
-	var l214 uint64
-	_ = l214
-	var l215 uint32
-	_ = l215
-	if (((((((uint64(len(l19)) < uint64(20)) || (uint64(len(l10)) < uint64(10240))) || (uint64(len(l12)) < uint64(256))) || (uint64(len(l13)) < uint64(4096))) || (uint64(len(l14)) < uint64(256))) || (uint64(len(l15)) < uint64(768))) || (uint64(len(l16)) < uint64(512))) {
+	if (((((((((uint64(len(l21)) < uint64(20)) || (uint64(len(l10)) < uint64(10240))) || (uint64(len(l12)) < uint64(256))) || (uint64(len(l13)) < uint64(4096))) || (uint64(len(l14)) < uint64(256))) || (uint64(len(l15)) < uint64(768))) || (uint64(len(l16)) < uint64(4096))) || (uint64(len(l17)) < uint64(768))) || (uint64(len(l18)) < uint64(512))) {
 		return uint32(6)
 	}
-	l61 = l19[0]
-	l62 = l19[1]
-	l63 = l19[2]
-	l64 = l19[3]
-	l65 = l19[4]
-	l66 = l19[5]
-	l67 = l19[6]
-	l68 = l19[7]
-	l69 = l19[18]
-	if (((l61 * uint64(12)) + uint64(12)) > uint64(len(l17))) {
-		l19[17] = uint64(6)
+	l63 = l21[0]
+	l64 = l21[1]
+	l65 = l21[2]
+	l66 = l65
+	if (l65 > uint64(0)) {
+		l66 = (l65 - uint64(1))
+	}
+	l67 = l21[3]
+	l68 = l21[6]
+	l69 = l21[7]
+	l70 = l21[19]
+	if ((l70 > (uint64(len(l19)) / uint64(12))) || (l63 >= l70)) {
+		l21[17] = uint64(6)
 		return uint32(6)
 	}
-	l70 = uint64(0)
-	l71 = uint64(0)
-	l72 = uint64(0)
-	l73 = uint64(0)
-	l74 = uint64(0)
-	l75 = uint64(0)
-	l76 = uint64(0)
-	l77 = uint64(0)
-	l78 = uint64(0)
-	l79 = uint32(1)
-	l80 = uint64(l10[1])
-	l81 = uint64(l10[2048])
-	l82 = uint64(len(l18))
-	for (l62 >= l69) {
-		l83 = (l62 - l69)
-		if (l83 >= uint64(len(l9))) {
-			l79 = uint32(1)
+	l21[8] = uint64(0)
+	l21[9] = uint64(0)
+	l21[10] = uint64(0)
+	l21[11] = uint64(0)
+	l21[12] = uint64(0)
+	l21[13] = uint64(0)
+	l21[14] = uint64(0)
+	l21[15] = uint64(0)
+	l21[16] = uint64(0)
+	l71 = uint32(1)
+	l72 = uint64(l10[1])
+	for (l64 >= l21[18]) {
+		l73 = (l64 - l21[18])
+		if (l73 >= uint64(len(l9))) {
+			l71 = uint32(1)
 			break
 		}
-		l84 = (l61 * uint64(12))
-		if ((l84 + uint64(12)) > uint64(len(l17))) {
-			l79 = uint32(6)
+		if (((l63 * uint64(12)) + uint64(12)) > uint64(len(l19))) {
+			l71 = uint32(6)
 			break
 		}
-		l85 = l17[int((l84 + uint64(7)))]
-		l86 = uint64((l17[int((l84 + uint64(11)))] & uint32(65535)))
-		if (((l85 != uint32(0)) || (l86 == uint64(0))) || (l86 >= uint64(2046))) {
-			l79 = uint32(2)
+		l74 = uint64((l19[int(((l63 * uint64(12)) + uint64(11)))] & uint32(65535)))
+		if (((l19[int(((l63 * uint64(12)) + uint64(7)))] != uint32(0)) || (l74 == uint64(0))) || (l74 >= uint64(2046))) {
+			l71 = uint32(2)
 			break
 		}
-		l87 = uint64(l10[int((uint64(2) + l86))])
-		if (l87 == uint64(0)) {
-			l79 = uint32(2)
+		l75 = uint64(l10[int((uint64(2) + l74))])
+		if (l75 == uint64(0)) {
+			l71 = uint32(2)
 			break
 		}
-		l88 = l83
-		l89 = l83
-		l90 = uint64(0)
-		l91 = uint64(0)
-		l92 = uint64(0)
-		l93 = uint64(0)
-		l94 = false
-		l95 = l83
-		l96 = uint64(0)
-		l97 = uint64(0)
+		l76 = l73
+		l77 = l73
+		l78 = uint32(0)
+		l79 = uint32(0)
+		l80 = uint32(0)
+		l81 = uint32(0)
+		l82 = false
+		l83 = l73
+		l84 = uint64(0)
+		l85 = uint64(0)
+		l86 = uint32(0)
+		l87 = uint32(0)
 		for true {
-			if (l88 >= uint64(len(l9))) {
-				l79 = uint32(1)
+			if (l76 >= uint64(len(l9))) {
+				l71 = uint32(1)
 				break
 			}
-			l98 = l9[int(l88)]
-			if (l98 >= uint8(128)) {
-				l79 = uint32(2)
+			l88 = l9[int(l76)]
+			if (l88 >= uint8(128)) {
+				l71 = uint32(2)
 				break
 			}
-			l99 = ((l87 << (uint64(uint64(7)) & 63)) + uint64(l98))
-			if (l99 >= uint64(len(l10))) {
-				l79 = uint32(1)
+			if (((l75 << (uint64(uint64(7)) & 63)) + uint64(l88)) >= uint64(len(l10))) {
+				l71 = uint32(1)
 				break
 			}
-			l100 = uint64(l10[int(l99)])
-			if (l100 >= uint64(32768)) {
-				if ((l100 == uint64(32768)) || (l88 == l89)) {
-					l79 = uint32(2)
+			l89 = uint64(l10[int(((l75 << (uint64(uint64(7)) & 63)) + uint64(l88)))])
+			if (l89 >= uint64(32768)) {
+				if ((l89 == uint64(32768)) || (l76 == l77)) {
+					l71 = uint32(2)
 					break
 				}
-				l96 = (l100 & uint64(255))
-				l95 = l88
-				if (l100 >= uint64(49152)) {
-					l101 = l89
-					l102 = uint64(l10[0])
-					l103 = false
+				l84 = (l89 & uint64(255))
+				l83 = l76
+				if (l89 >= uint64(49152)) {
+					l90 = l77
+					l91 = uint64(l10[0])
+					l92 = false
 					for true {
-						l104 = ((l102 << (uint64(uint64(7)) & 63)) + uint64(l9[int(l101)]))
-						if (l104 >= uint64(len(l10))) {
-							l79 = uint32(1)
-							l103 = true
+						if (((l91 << (uint64(uint64(7)) & 63)) + uint64(l9[int(l90)])) >= uint64(len(l10))) {
+							l71 = uint32(1)
+							l92 = true
 							break
 						}
-						l105 = uint64(l10[int(l104)])
-						if (l105 == uint64(32768)) {
+						l93 = uint64(l10[int(((l91 << (uint64(uint64(7)) & 63)) + uint64(l9[int(l90)])))])
+						if (l93 == uint64(32768)) {
 							break
 						}
-						if (l105 >= uint64(32768)) {
-							if ((l101 != l95) || (l105 == uint64(65535))) {
-								l79 = uint32(2)
-								l103 = true
+						if (l93 >= uint64(32768)) {
+							if ((l90 != l83) || (l93 == uint64(65535))) {
+								l71 = uint32(2)
+								l92 = true
 								break
 							}
-							l96 = (l105 & uint64(255))
-							l97 = uint64(64)
+							l84 = (l93 & uint64(255))
+							l85 = uint64(64)
 							break
 						}
-						if (l101 >= l95) {
-							l79 = uint32(2)
-							l103 = true
+						if (l90 >= l83) {
+							l71 = uint32(2)
+							l92 = true
 							break
 						}
-						l101 = (l101 + uint64(1))
-						l102 = l105
+						l90 = (l90 + uint64(1))
+						l91 = l93
 					}
-					if l103 {
+					if l92 {
 						break
 					}
 				}
-				l94 = true
+				l82 = true
 				break
 			}
-			if (l100 >= uint64(16384)) {
-				l88 = (l88 + uint64(1))
-				if (l98 == uint8(10)) {
-					l92 = (l92 + uint64(1))
-					l93 = uint64(0)
-				} else {
-					l93 = (l93 + uint64(1))
-				}
-				l89 = l88
-				l90 = l92
-				l91 = l93
-				l87 = (l100 & uint64(16383))
-			} else {
-				if (l98 == uint8(10)) {
-					l79 = uint32(2)
-					break
-				}
-				l88 = (l88 + uint64(1))
-				l93 = (l93 + uint64(1))
-				l87 = (l100 & uint64(16383))
-			}
-		}
-		if (!l94) {
-			break
-		}
-		l106 = (l89 - l83)
-		l107 = (l95 - l89)
-		if ((((l106 >= uint64(255)) || (l90 >= uint64(16))) || (l91 >= uint64(255))) || (l107 >= uint64(255))) {
-			l79 = uint32(2)
-			break
-		}
-		l108 = ((((((((l12[int(l96)] | l97) | (l96 << (uint64(uint64(8)) & 63))) | (l86 << (uint64(uint64(16)) & 63))) | (l91 << (uint64(uint64(32)) & 63))) | (l90 << (uint64(uint64(40)) & 63))) | uint64(17592186044416)) | (l106 << (uint64(uint64(48)) & 63))) | (l107 << (uint64(uint64(56)) & 63)))
-		l109 = l86
-		l110 = l61
-		l111 = false
-		l112 = l64
-		l113 = l67
-		l114 = l68
-		l115 = uint64(0)
-		l116 = false
-		for true {
-			l117 = ((uint64(10240) + (l109 * l80)) + l96)
-			if (l117 >= uint64(len(l10))) {
-				l79 = uint32(6)
-				break
-			}
-			l118 = uint64(l10[int(l117)])
-			if (((l118 == uint64(0)) || (l118 >= uint64(8192))) || (l118 >= uint64(len(l11)))) {
-				l79 = uint32(4)
-				break
-			}
-			l119 = uint64(l10[int((uint64(2048) + l118))])
-			if (l119 == uint64(0)) {
-				l79 = uint32(4)
-				break
-			}
-			if (l119 < uint64(32768)) {
-				if (l114 < uint64(1)) {
-					l79 = uint32(3)
-					break
-				}
-				l116 = true
-				break
-			}
-			l120 = l11[int(l118)]
-			if ((l120 & uint64(8388608)) == uint64(0)) {
-				l79 = uint32(5)
-				break
-			}
-			l121 = ((l120 >> (uint64(uint64(16)) & 63)) & uint64(15))
-			l122 = (l120 & uint64(65535))
-			if (((l121 < uint64(1)) || (l121 > uint64(8))) || (l115 >= uint64(64))) {
-				l79 = uint32(5)
-				break
-			}
-			if ((l112 >= uint64(256)) || (((l63 << (uint64(uint64(8)) & 63)) | l112) > l65)) {
-				l79 = uint32(3)
-				break
-			}
-			if ((l113 + l121) > uint64(512)) {
-				l79 = uint32(3)
-				break
-			}
-			if ((l82 - l114) < (l121 - uint64(1))) {
-				l79 = uint32(3)
-				break
-			}
-			l123 = l121
-			if l111 {
-				l123 = (l121 - uint64(1))
-			}
-			l124 = true
-			for (l123 > uint64(0)) {
-				l125 = (l110 * uint64(12))
-				if ((l125 + uint64(12)) > uint64(len(l17))) {
-					l79 = uint32(6)
-					l124 = false
-					break
-				}
-				l126 = l17[int((l125 + uint64(11)))]
-				l127 = ((l126 >> (uint64(uint32(16)) & 31)) & uint32(255))
-				l128 = l17[int((l125 + uint64(6)))]
-				if ((l127 != uint32(1)) || (l128 != uint32(1))) {
-					l79 = uint32(5)
-					l124 = false
-					break
-				}
-				l129 = uint64(l17[int(l125)])
-				l130 = uint64(l17[int((l125 + uint64(1)))])
-				l131 = (l129 | (l130 << (uint64(uint64(32)) & 63)))
-				if (l131 == uint64(0)) {
-					l79 = uint32(5)
-					l124 = false
-					break
-				}
-				if ((l131 & uint64(1)) != uint64(0)) {
-					if ((l131 & uint64(40)) != uint64(0)) {
-						l79 = uint32(5)
-						l124 = false
-						break
-					}
-				} else {
-					l132 = (l131 >> (uint64(uint64(9)) & 63))
-					if (l132 != l63) {
-						l79 = uint32(5)
-						l124 = false
-						break
-					}
-					l133 = ((l131 >> (uint64(uint64(1)) & 63)) & uint64(255))
-					l134 = (l133 << (uint64(uint64(4)) & 63))
-					l135 = uint64((l13[int((l134 + uint64(14)))] & uint32(65535)))
-					l136 = (l13[int((l134 + uint64(15)))] & uint32(65535))
-					if (((l135 == uint64(65535)) || (l135 == uint64(65534))) || ((l136 & uint32(3524)) != uint32(0))) {
-						l79 = uint32(5)
-						l124 = false
-						break
-					}
-				}
-				l137 = uint64(l17[int((l125 + uint64(5)))])
-				l110 = l137
-				l123 = (l123 - uint64(1))
-			}
-			if (!l124) {
-				break
-			}
-			l138 = (l110 * uint64(12))
-			if ((l138 + uint64(12)) > uint64(len(l17))) {
-				l79 = uint32(6)
-				break
-			}
-			l139 = uint64((l17[int((l138 + uint64(11)))] & uint32(65535)))
-			l140 = ((uint64(10240) + (l139 * l80)) + l122)
-			if (l140 >= uint64(len(l10))) {
-				l79 = uint32(6)
-				break
-			}
-			l141 = uint64(l10[int(l140)])
-			if ((l141 == uint64(0)) || (l141 >= l81)) {
-				l79 = uint32(4)
-				break
-			}
-			l109 = l141
-			l111 = true
-			l112 = (l112 + uint64(1))
-			l113 = (l113 + l121)
-			l114 = (l114 + (l121 - uint64(1)))
-			l115 = (l115 + uint64(1))
-		}
-		if (!l116) {
-			break
-		}
-		l142 = l86
-		for true {
-			l143 = uint64(l10[int(((uint64(10240) + (l142 * l80)) + l96))])
-			l144 = uint64(l10[int((uint64(2048) + l143))])
-			if (l144 < uint64(32768)) {
-				l68 = (l68 - uint64(1))
-				l145 = uint64(l18[int(l68)])
-				l146 = (l61 * uint64(12))
-				l147 = (l145 * uint64(12))
-				l148 = l17[int((l146 + uint64(2)))]
-				l149 = l17[int((l146 + uint64(3)))]
-				l150 = l17[int((l146 + uint64(4)))]
-				l151 = l17[int((l146 + uint64(7)))]
-				l152 = l17[int((l146 + uint64(8)))]
-				l153 = l17[int((l146 + uint64(9)))]
-				l148 = (l148 + uint32((l106 + l107)))
-				if (l90 == uint64(0)) {
-					l150 = (l150 + uint32((l91 + l107)))
-				} else {
-					l149 = (l149 + uint32(l90))
-					l150 = uint32((l91 + l107))
-				}
-				if ((l108 & uint64(2)) != uint64(0)) {
-					l152 = (l152 + uint32(1))
-				}
-				l17[int(l147)] = uint32((l108 & uint64(4294967295)))
-				l17[int((l147 + uint64(1)))] = uint32((l108 >> (uint64(uint64(32)) & 63)))
-				l17[int((l147 + uint64(2)))] = l148
-				l17[int((l147 + uint64(3)))] = l149
-				l17[int((l147 + uint64(4)))] = l150
-				l17[int((l147 + uint64(5)))] = uint32(l61)
-				l17[int((l147 + uint64(6)))] = uint32(1)
-				l17[int((l147 + uint64(7)))] = l151
-				l17[int((l147 + uint64(8)))] = l152
-				l17[int((l147 + uint64(9)))] = l153
-				l17[int((l147 + uint64(10)))] = uint32(0)
-				l17[int((l147 + uint64(11)))] = (uint32(l144) | uint32(65536))
-				l61 = l145
-				l77 = l108
-				l78 = l62
-				l62 = (l69 + l95)
-				l70 = (l70 + uint64(1))
-				l71 = (l71 + uint64(1))
-				l72 = (l72 + uint64(1))
-				break
-			}
-			l154 = l11[int(l143)]
-			l155 = ((l154 >> (uint64(uint64(16)) & 63)) & uint64(15))
-			l156 = (l154 & uint64(65535))
-			l157 = uint32(((l154 >> (uint64(uint64(20)) & 63)) & uint64(3)))
-			l158 = uint32(((l154 >> (uint64(uint64(22)) & 63)) & uint64(1)))
-			l159 = uint16(((l154 >> (uint64(uint64(32)) & 63)) & uint64(65535)))
-			l160 = int16(uint16((l154 >> (uint64(uint64(48)) & 63))))
-			l161 = l61
-			l162 = (l161 * uint64(12))
-			l163 = l67
-			l16[int(((l163 + l155) - uint64(1)))] = (uint64(l17[int(l162)]) | (uint64(l17[int((l162 + uint64(1)))]) << (uint64(uint64(32)) & 63)))
-			l164 = uint64(l17[int((l162 + uint64(5)))])
-			l165 = (l155 - uint64(1))
-			for (l165 > uint64(0)) {
-				l165 = (l165 - uint64(1))
-				l166 = (l164 * uint64(12))
-				l16[int((l163 + l165))] = (uint64(l17[int(l166)]) | (uint64(l17[int((l166 + uint64(1)))]) << (uint64(uint64(32)) & 63)))
-				l18[int(l68)] = int32(l164)
-				l68 = (l68 + uint64(1))
-				l164 = uint64(l17[int((l166 + uint64(5)))])
-			}
-			l167 = l164
-			l168 = (l167 * uint64(12))
-			l169 = (l17[int((l168 + uint64(11)))] & uint32(65535))
-			l170 = uint32(l10[int(((uint64(10240) + (uint64(l169) * l80)) + l156))])
-			l171 = uint32(0)
-			l172 = uint32(0)
-			l173 = uint32(0)
-			l174 = uint32(0)
-			l175 = uint32(0)
-			l176 = uint32(0)
-			l177 = uint32(0)
-			l178 = uint32(0)
-			l179 = int32(0)
-			l180 = uint32(0)
-			l181 = uint32(0)
-			l182 = uint32(0)
-			l183 = uint16(0)
-			l184 = uint16(0)
-			l185 = uint64(0)
-			l186 = uint32(0)
-			l187 = uint32(0)
-			l188 = l157
-			l189 = uint64(0)
-			for (l189 < l155) {
-				l190 = l16[int((l163 + l189))]
-				l191 = uint32(0)
-				l192 = uint32(0)
-				l193 = uint32(0)
-				l194 = uint32(0)
-				l195 = uint32(0)
-				l196 = uint32(0)
-				l197 = uint32(0)
-				if ((l190 & uint64(1)) != uint64(0)) {
-					l191 = uint32(((l190 >> (uint64(uint64(48)) & 63)) & uint64(255)))
-					l192 = uint32(((l190 >> (uint64(uint64(40)) & 63)) & uint64(15)))
-					l193 = uint32(((l190 >> (uint64(uint64(32)) & 63)) & uint64(255)))
-					l198 = uint32(((l190 >> (uint64(uint64(56)) & 63)) & uint64(255)))
-					l194 = l198
-					l196 = l198
-					l197 = uint32(((l190 >> (uint64(uint64(44)) & 63)) & uint64(15)))
-					if ((l190 & uint64(2)) != uint64(0)) {
-						l180 = (l180 + uint32(1))
-						l181 = (l181 + uint32(1))
-						if ((l190 & uint64(4)) != uint64(0)) {
-							l182 = (l182 + uint32(1))
-						}
-					}
-					if (l189 == uint64(0)) {
-						l185 = ((l190 >> (uint64(uint64(8)) & 63)) & uint64(255))
-						l183 = uint16(l185)
-						l184 = uint16(((l190 >> (uint64(uint64(16)) & 63)) & uint64(65535)))
-					}
-				} else {
-					l199 = ((l190 >> (uint64(uint64(1)) & 63)) & uint64(255))
-					l200 = (l199 << (uint64(uint64(4)) & 63))
-					l191 = l13[int(l200)]
-					l192 = l13[int((l200 + uint64(1)))]
-					l193 = l13[int((l200 + uint64(2)))]
-					l194 = l13[int((l200 + uint64(3)))]
-					l195 = l13[int((l200 + uint64(4)))]
-					l196 = l13[int((l200 + uint64(5)))]
-					l197 = l13[int((l200 + uint64(6)))]
-					l178 = (l178 + l13[int((l200 + uint64(7)))])
-					l201 = l13[int((l200 + uint64(8)))]
-					l202 = (l13[int((l200 + uint64(15)))] & uint32(65535))
-					if (l201 > uint32(0)) {
-						l179 = (l179 + int32(l13[int((l200 + uint64(13)))]))
-						l180 = (l180 + l13[int((l200 + uint64(12)))])
-					}
-					if ((l202 & uint32(1)) != uint32(0)) {
-						l180 = (l180 + uint32(1))
-						l181 = (l181 + uint32(1))
-						if ((l202 & uint32(2)) != uint32(0)) {
-							l182 = (l182 + uint32(1))
-						}
-					} else {
-						if (l201 > uint32(0)) {
-							l181 = (l181 + l13[int((l200 + uint64(10)))])
-							l182 = (l182 + l13[int((l200 + uint64(11)))])
-						}
-					}
-					if (l189 == uint64(0)) {
-						l185 = uint64((l13[int((l200 + uint64(14)))] & uint32(65535)))
-						if (l201 == uint32(0)) {
-							l183 = uint16(l185)
-							l184 = uint16((l13[int((l200 + uint64(14)))] >> (uint64(uint32(16)) & 31)))
-						} else {
-							l203 = (l199 * uint64(3))
-							l183 = l15[int((l203 + uint64(1)))]
-							l184 = l15[int((l203 + uint64(2)))]
-						}
-						l188 = (l188 | (l202 & uint32(8)))
-						l186 = (l13[int((l200 + uint64(15)))] >> (uint64(uint32(16)) & 31))
-					}
-					if (l189 == (l155 - uint64(1))) {
-						l188 = (l188 | (l202 & uint32(16)))
-						l187 = (l13[int((l200 + uint64(15)))] >> (uint64(uint32(16)) & 31))
-					}
-				}
-				if (l189 == uint64(0)) {
-					l171 = l191
-					l172 = l192
-					l173 = l193
-					l174 = l194
-					l175 = l195
-					l176 = l196
-				} else {
-					l204 = (l191 + l194)
-					l205 = l192
-					l206 = (l193 + l196)
-					if (l195 > uint32(0)) {
-						l205 = (l192 + l195)
-						l206 = l196
-					}
-					l174 = (l174 + l204)
-					if (l205 > uint32(0)) {
-						l175 = (l175 + l205)
-						l176 = l206
-					} else {
-						l176 = (l176 + l206)
-					}
-				}
-				l207 = ((l171 + l174) + l197)
-				if (l207 > l177) {
-					l177 = l207
-				}
-				l189 = (l189 + uint64(1))
-			}
-			l208 = ((l177 - l174) - l171)
-			l209 = uint32(0)
-			if (((l155 >= uint64(2)) && (l157 == uint32(0))) && (l185 == l156)) {
-				if (l186 > l187) {
-					l209 = (l186 + uint32(1))
-				} else {
-					l209 = (l187 + uint32(1))
-				}
-			}
-			l210 = l169
-			if (l158 != uint32(0)) {
-				l188 = (l188 | uint32(24))
-				l210 = uint32(65535)
-			}
-			l211 = (l179 + int32(l160))
-			l212 = (l64 << (uint64(uint64(4)) & 63))
-			l13[int(l212)] = l171
-			l13[int((l212 + uint64(1)))] = l172
-			l13[int((l212 + uint64(2)))] = l173
-			l13[int((l212 + uint64(3)))] = l174
-			l13[int((l212 + uint64(4)))] = l175
-			l13[int((l212 + uint64(5)))] = l176
-			l13[int((l212 + uint64(6)))] = l208
-			l13[int((l212 + uint64(7)))] = l178
-			l13[int((l212 + uint64(8)))] = uint32(l155)
-			l13[int((l212 + uint64(9)))] = uint32(((l66 << (uint64(uint64(9)) & 63)) | l67))
-			l13[int((l212 + uint64(10)))] = l181
-			l13[int((l212 + uint64(11)))] = l182
-			l13[int((l212 + uint64(12)))] = l180
-			l13[int((l212 + uint64(13)))] = uint32(l211)
-			l13[int((l212 + uint64(14)))] = (uint32(l156) | (l210 << (uint64(uint32(16)) & 31)))
-			l13[int((l212 + uint64(15)))] = (l188 | (l209 << (uint64(uint32(16)) & 31)))
-			l213 = (l64 * uint64(3))
-			l15[int(l213)] = l159
-			l15[int((l213 + uint64(1)))] = l183
-			l15[int((l213 + uint64(2)))] = l184
-			l14[int(l64)] = (l14[int(l64)] | uint32(1073741824))
-			l214 = (((l63 << (uint64(uint64(8)) & 63)) | l64) << (uint64(uint64(1)) & 63))
-			l64 = (l64 + uint64(1))
-			l67 = (l67 + l155)
-			if (l174 == uint32(0)) {
+			if (l89 >= uint64(16384)) {
 				l76 = (l76 + uint64(1))
+				if (l88 == uint8(10)) {
+					l80 = (l80 + uint32(1))
+					l81 = uint32(0)
+				} else {
+					l81 = (l81 + uint32(1))
+				}
+				l77 = l76
+				l78 = l80
+				l79 = l81
+				l75 = (l89 & uint64(16383))
+			} else {
+				if (l88 == uint8(10)) {
+					l86 = (l86 + uint32(1))
+					l87 = uint32(0)
+				} else {
+					l87 = (l87 + uint32(1))
+				}
+				l76 = (l76 + uint64(1))
+				l81 = (l81 + uint32(1))
+				l75 = (l89 & uint64(16383))
 			}
-			l215 = (l17[int((l168 + uint64(8)))] + l180)
-			if ((l157 & uint32(1)) != uint32(0)) {
-				l215 = (l215 + uint32(1))
+		}
+		if (!l82) {
+			break
+		}
+		l94 = (l77 - l73)
+		l95 = (l83 - l77)
+		l96 = uint64(0)
+		l97 = (l86 > uint32(0))
+		if (!l97) {
+			if ((((l94 >= uint64(255)) || (l78 >= uint32(16))) || (l79 >= uint32(255))) || (l95 >= uint64(255))) {
+				l71 = uint32(2)
+				break
 			}
-			l17[int(l162)] = uint32((l214 & uint64(4294967295)))
-			l17[int((l162 + uint64(1)))] = uint32((l214 >> (uint64(uint64(32)) & 63)))
-			l17[int((l162 + uint64(5)))] = uint32(l167)
-			l17[int((l162 + uint64(7)))] = (l17[int((l168 + uint64(7)))] + l178)
-			l17[int((l162 + uint64(8)))] = l215
-			l17[int((l162 + uint64(9)))] = uint32((int32(l17[int((l168 + uint64(9)))]) + l211))
-			l17[int((l162 + uint64(11)))] = (l170 | uint32(65536))
-			l142 = uint64(l170)
-			l73 = (l73 + uint64(1))
-			l74 = (l74 + uint64(1))
-			l75 = (l75 + l155)
+			l96 = ((((((((l12[int(l84)] | l85) | (l84 << (uint64(uint64(8)) & 63))) | (l74 << (uint64(uint64(16)) & 63))) | (uint64(l79) << (uint64(uint64(32)) & 63))) | (uint64(l78) << (uint64(uint64(40)) & 63))) | uint64(17592186044416)) | (l94 << (uint64(uint64(48)) & 63))) | (l95 << (uint64(uint64(56)) & 63)))
+			l97 = true
+		} else {
+			l97 = false
+		}
+		l98 = l74
+		l99 = uint64(0)
+		l100 = false
+		for true {
+			if (((uint64(10240) + (l98 * l72)) + l84) >= uint64(len(l10))) {
+				l71 = uint32(6)
+				break
+			}
+			l101 = uint64(l10[int(((uint64(10240) + (l98 * l72)) + l84))])
+			if (((l101 == uint64(0)) || (l101 >= uint64(8192))) || (l101 >= uint64(len(l11)))) {
+				l71 = uint32(4)
+				break
+			}
+			l102 = uint64(l10[int((uint64(2048) + l101))])
+			if (l102 == uint64(0)) {
+				l71 = uint32(4)
+				break
+			}
+			if (l102 < uint64(32768)) {
+				if ((l69 == uint64(0)) && (l70 >= (uint64(len(l19)) / uint64(12)))) {
+					l71 = uint32(3)
+					break
+				}
+				if (!l97) {
+					if ((l67 >= uint64(256)) || (((l65 << (uint64(uint64(8)) & 63)) | l67) > l21[4])) {
+						l71 = uint32(3)
+						break
+					}
+					l103 = uint32(((l12[int(l84)] >> (uint64(uint64(1)) & 63)) & uint64(3)))
+					if (l85 != uint64(0)) {
+						l103 = (l103 | uint32(512))
+					}
+					l13[int((l67 << (uint64(uint64(4)) & 63)))] = uint32(l94)
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(1)))] = l78
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(2)))] = l79
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(3)))] = uint32(l95)
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(4)))] = l86
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(5)))] = l87
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(6)))] = uint32(1)
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(7)))] = uint32(0)
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(8)))] = uint32(0)
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(9)))] = uint32(0)
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(10)))] = uint32(0)
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(11)))] = uint32(0)
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(12)))] = uint32(0)
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(13)))] = uint32(0)
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(14)))] = (uint32(l84) | (uint32(l74) << (uint64(uint32(16)) & 31)))
+					l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(15)))] = l103
+					l15[int((l67 * uint64(3)))] = uint16(0)
+					l15[int(((l67 * uint64(3)) + uint64(1)))] = uint16(0)
+					l15[int(((l67 * uint64(3)) + uint64(2)))] = uint16(0)
+					l14[int(l67)] = (l14[int(l67)] | uint32(1073741824))
+					l96 = (((l65 << (uint64(uint64(8)) & 63)) | l67) << (uint64(uint64(1)) & 63))
+					l67 = (l67 + uint64(1))
+					l21[12] = (l21[12] + uint64(1))
+					l97 = true
+				}
+				l104 = uint64(0)
+				if (l69 > uint64(0)) {
+					l69 = (l69 - uint64(1))
+					l104 = uint64(l20[int(l69)])
+				} else {
+					l104 = l70
+					l70 = (l70 + uint64(1))
+				}
+				l105 = (l63 * uint64(12))
+				l106 = (l104 * uint64(12))
+				l107 = l19[int((l105 + uint64(3)))]
+				l108 = l19[int((l105 + uint64(4)))]
+				l109 = l19[int((l105 + uint64(8)))]
+				if ((l78 == uint32(0)) && (l86 == uint32(0))) {
+					l108 = ((l108 + l79) + uint32(l95))
+				} else {
+					if (l86 == uint32(0)) {
+						l107 = (l107 + l78)
+						l108 = (l79 + uint32(l95))
+					} else {
+						l107 = ((l107 + l78) + l86)
+						l108 = l87
+					}
+				}
+				if ((l12[int(l84)] & uint64(2)) != uint64(0)) {
+					l109 = (l109 + uint32(1))
+				}
+				l19[int(l106)] = uint32((l96 & uint64(4294967295)))
+				l19[int((l106 + uint64(1)))] = uint32((l96 >> (uint64(uint64(32)) & 63)))
+				l19[int((l106 + uint64(2)))] = (l19[int((l105 + uint64(2)))] + uint32((l94 + l95)))
+				l19[int((l106 + uint64(3)))] = l107
+				l19[int((l106 + uint64(4)))] = l108
+				l19[int((l106 + uint64(5)))] = uint32(l63)
+				l19[int((l106 + uint64(6)))] = uint32(1)
+				l19[int((l106 + uint64(7)))] = l19[int((l105 + uint64(7)))]
+				l19[int((l106 + uint64(8)))] = l109
+				l19[int((l106 + uint64(9)))] = l19[int((l105 + uint64(9)))]
+				l19[int((l106 + uint64(10)))] = uint32(0)
+				l19[int((l106 + uint64(11)))] = (uint32(l102) | uint32(65536))
+				l63 = l104
+				l21[15] = l96
+				l21[16] = l64
+				l64 = (l21[18] + l83)
+				l21[8] = (l21[8] + uint64(1))
+				l21[9] = (l21[9] + uint64(1))
+				l21[10] = (l21[10] + uint64(1))
+				l100 = true
+				break
+			}
+			l110 = l11[int(l101)]
+			if ((l110 & uint64(8388608)) == uint64(0)) {
+				l71 = uint32(5)
+				break
+			}
+			l111 = ((l110 >> (uint64(uint64(16)) & 63)) & uint64(15))
+			if (((l111 < uint64(1)) || (l111 > uint64(8))) || (l99 >= uint64(64))) {
+				l71 = uint32(5)
+				break
+			}
+			l112 = uint64(1)
+			if (!l97) {
+				l112 = uint64(2)
+			}
+			if (((l67 + l112) > uint64(256)) || (((l65 << (uint64(uint64(8)) & 63)) | ((l67 + l112) - uint64(1))) > l21[4])) {
+				l71 = uint32(3)
+				break
+			}
+			if (((l68 + l111) > uint64(512)) || ((uint64(len(l20)) - l69) < (l111 - uint64(1)))) {
+				l71 = uint32(3)
+				break
+			}
+			l113 = l63
+			l114 = l113
+			l115 = l111
+			l116 = l69
+			l117 = true
+			for (l115 > uint64(0)) {
+				l115 = (l115 - uint64(1))
+				if (((l114 * uint64(12)) + uint64(12)) > uint64(len(l19))) {
+					l71 = uint32(6)
+					l117 = false
+					break
+				}
+				if ((((l19[int(((l114 * uint64(12)) + uint64(11)))] >> (uint64(uint32(16)) & 31)) & uint32(255)) != uint32(1)) || (l19[int(((l114 * uint64(12)) + uint64(6)))] != uint32(1))) {
+					l71 = uint32(5)
+					l117 = false
+					break
+				}
+				l118 = (uint64(l19[int((l114 * uint64(12)))]) | (uint64(l19[int(((l114 * uint64(12)) + uint64(1)))]) << (uint64(uint64(32)) & 63)))
+				if (l118 == uint64(0)) {
+					l71 = uint32(5)
+					l117 = false
+					break
+				}
+				if ((l118 & uint64(1)) != uint64(0)) {
+					if ((l118 & uint64(40)) != uint64(0)) {
+						l71 = uint32(5)
+						l117 = false
+						break
+					}
+				} else {
+					l119 = (l118 >> (uint64(uint64(9)) & 63))
+					if ((l119 != l65) && (l119 != l66)) {
+						l71 = uint32(5)
+						l117 = false
+						break
+					}
+					l120 = (((l118 >> (uint64(uint64(1)) & 63)) & uint64(255)) << (uint64(uint64(4)) & 63))
+					l121 = uint64(0)
+					l122 = uint32(0)
+					if (l119 == l65) {
+						l121 = uint64((l13[int((l120 + uint64(14)))] & uint32(65535)))
+						l122 = (l13[int((l120 + uint64(15)))] & uint32(65535))
+					} else {
+						l121 = uint64((l16[int((l120 + uint64(14)))] & uint32(65535)))
+						l122 = (l16[int((l120 + uint64(15)))] & uint32(65535))
+					}
+					if (((l121 == uint64(65535)) || (l121 == uint64(65534))) || ((l122 & uint32(3524)) != uint32(0))) {
+						l71 = uint32(5)
+						l117 = false
+						break
+					}
+				}
+				l18[int((l68 + l115))] = l118
+				if (l114 != l113) {
+					l20[int(l116)] = int32(l114)
+					l116 = (l116 + uint64(1))
+				}
+				l114 = uint64(l19[int(((l114 * uint64(12)) + uint64(5)))])
+			}
+			if (!l117) {
+				break
+			}
+			l123 = l114
+			if (((l123 * uint64(12)) + uint64(12)) > uint64(len(l19))) {
+				l71 = uint32(6)
+				break
+			}
+			l124 = (l19[int(((l123 * uint64(12)) + uint64(11)))] & uint32(65535))
+			if (((uint64(10240) + (uint64(l124) * l72)) + (l110 & uint64(65535))) >= uint64(len(l10))) {
+				l71 = uint32(6)
+				break
+			}
+			l125 = uint64(l10[int(((uint64(10240) + (uint64(l124) * l72)) + (l110 & uint64(65535))))])
+			if ((l125 == uint64(0)) || (l125 >= uint64(l10[2048]))) {
+				l71 = uint32(4)
+				break
+			}
+			if (!l97) {
+				l126 = uint32(((l12[int(l84)] >> (uint64(uint64(1)) & 63)) & uint64(3)))
+				if (l85 != uint64(0)) {
+					l126 = (l126 | uint32(512))
+				}
+				l13[int((l67 << (uint64(uint64(4)) & 63)))] = uint32(l94)
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(1)))] = l78
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(2)))] = l79
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(3)))] = uint32(l95)
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(4)))] = l86
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(5)))] = l87
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(6)))] = uint32(1)
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(7)))] = uint32(0)
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(8)))] = uint32(0)
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(9)))] = uint32(0)
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(10)))] = uint32(0)
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(11)))] = uint32(0)
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(12)))] = uint32(0)
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(13)))] = uint32(0)
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(14)))] = (uint32(l84) | (uint32(l74) << (uint64(uint32(16)) & 31)))
+				l13[int(((l67 << (uint64(uint64(4)) & 63)) + uint64(15)))] = l126
+				l15[int((l67 * uint64(3)))] = uint16(0)
+				l15[int(((l67 * uint64(3)) + uint64(1)))] = uint16(0)
+				l15[int(((l67 * uint64(3)) + uint64(2)))] = uint16(0)
+				l14[int(l67)] = (l14[int(l67)] | uint32(1073741824))
+				l96 = (((l65 << (uint64(uint64(8)) & 63)) | l67) << (uint64(uint64(1)) & 63))
+				l67 = (l67 + uint64(1))
+				l21[12] = (l21[12] + uint64(1))
+				l97 = true
+			}
+			l69 = l116
+			l127 = (l67 << (uint64(uint64(4)) & 63))
+			l13[int((l127 + uint64(6)))] = uint32(0)
+			l13[int((l127 + uint64(7)))] = uint32(0)
+			l13[int((l127 + uint64(8)))] = uint32(l111)
+			l13[int((l127 + uint64(9)))] = uint32(((l21[5] << (uint64(uint64(9)) & 63)) | l68))
+			l13[int((l127 + uint64(10)))] = uint32(0)
+			l13[int((l127 + uint64(11)))] = uint32(0)
+			l13[int((l127 + uint64(12)))] = uint32(0)
+			l13[int((l127 + uint64(13)))] = uint32(0)
+			l13[int((l127 + uint64(14)))] = uint32(0)
+			l13[int((l127 + uint64(15)))] = uint32(((l110 >> (uint64(uint64(20)) & 63)) & uint64(3)))
+			l15[int((l67 * uint64(3)))] = uint16(((l110 >> (uint64(uint64(32)) & 63)) & uint64(65535)))
+			l15[int(((l67 * uint64(3)) + uint64(1)))] = uint16(0)
+			l15[int(((l67 * uint64(3)) + uint64(2)))] = uint16(0)
+			l128 = uint64(0)
+			for (l128 < l111) {
+				l129 = l18[int((l68 + l128))]
+				l130 = (((((l110 >> (uint64(uint64(24)) & 63)) & uint64(255)) >> (uint64(l128) & 63)) & uint64(1)) != uint64(0))
+				l131 = uint32(0)
+				l132 = uint32(0)
+				l133 = uint32(0)
+				l134 = uint32(0)
+				l135 = uint32(0)
+				l136 = uint32(0)
+				l137 = uint32(0)
+				if ((l129 & uint64(1)) != uint64(0)) {
+					l131 = uint32(((l129 >> (uint64(uint64(48)) & 63)) & uint64(255)))
+					l132 = uint32(((l129 >> (uint64(uint64(40)) & 63)) & uint64(15)))
+					l133 = uint32(((l129 >> (uint64(uint64(32)) & 63)) & uint64(255)))
+					l134 = uint32(((l129 >> (uint64(uint64(56)) & 63)) & uint64(255)))
+					l136 = l134
+					l137 = uint32(((l129 >> (uint64(uint64(44)) & 63)) & uint64(15)))
+					if l130 {
+						l13[int((l127 + uint64(12)))] = (l13[int((l127 + uint64(12)))] + uint32(1))
+						l13[int((l127 + uint64(10)))] = (l13[int((l127 + uint64(10)))] + uint32(1))
+						l13[int((l127 + uint64(11)))] = (l13[int((l127 + uint64(11)))] + uint32(1))
+					} else {
+						if ((l129 & uint64(2)) != uint64(0)) {
+							l13[int((l127 + uint64(12)))] = (l13[int((l127 + uint64(12)))] + uint32(1))
+							l13[int((l127 + uint64(10)))] = (l13[int((l127 + uint64(10)))] + uint32(1))
+							if ((l129 & uint64(4)) != uint64(0)) {
+								l13[int((l127 + uint64(11)))] = (l13[int((l127 + uint64(11)))] + uint32(1))
+							}
+						}
+					}
+					if (l128 == uint64(0)) {
+						l13[int((l127 + uint64(14)))] = uint32(((l129 >> (uint64(uint64(8)) & 63)) & uint64(255)))
+						l15[int(((l67 * uint64(3)) + uint64(1)))] = uint16(((l129 >> (uint64(uint64(8)) & 63)) & uint64(255)))
+						l15[int(((l67 * uint64(3)) + uint64(2)))] = uint16(((l129 >> (uint64(uint64(16)) & 63)) & uint64(65535)))
+					}
+				} else {
+					l138 = (l129 >> (uint64(uint64(9)) & 63))
+					l139 = ((l129 >> (uint64(uint64(1)) & 63)) & uint64(255))
+					l140 = (l139 << (uint64(uint64(4)) & 63))
+					l141 = uint32(0)
+					l142 = uint32(0)
+					l143 = uint32(0)
+					if (l138 == l65) {
+						l131 = l13[int(l140)]
+						l132 = l13[int((l140 + uint64(1)))]
+						l133 = l13[int((l140 + uint64(2)))]
+						l134 = l13[int((l140 + uint64(3)))]
+						l135 = l13[int((l140 + uint64(4)))]
+						l136 = l13[int((l140 + uint64(5)))]
+						l137 = l13[int((l140 + uint64(6)))]
+						l13[int((l127 + uint64(7)))] = (l13[int((l127 + uint64(7)))] + l13[int((l140 + uint64(7)))])
+						l141 = l13[int((l140 + uint64(8)))]
+						l142 = (l13[int((l140 + uint64(15)))] & uint32(65535))
+						l143 = (l13[int((l140 + uint64(15)))] >> (uint64(uint32(16)) & 31))
+						if (l141 > uint32(0)) {
+							l13[int((l127 + uint64(13)))] = uint32((int32(l13[int((l127 + uint64(13)))]) + int32(l13[int((l140 + uint64(13)))])))
+							l13[int((l127 + uint64(12)))] = (l13[int((l127 + uint64(12)))] + l13[int((l140 + uint64(12)))])
+						}
+						if l130 {
+							l13[int((l127 + uint64(12)))] = (l13[int((l127 + uint64(12)))] + uint32(1))
+							l13[int((l127 + uint64(10)))] = (l13[int((l127 + uint64(10)))] + uint32(1))
+							l13[int((l127 + uint64(11)))] = (l13[int((l127 + uint64(11)))] + uint32(1))
+						} else {
+							if ((l142 & uint32(1)) != uint32(0)) {
+								l13[int((l127 + uint64(12)))] = (l13[int((l127 + uint64(12)))] + uint32(1))
+								l13[int((l127 + uint64(10)))] = (l13[int((l127 + uint64(10)))] + uint32(1))
+								if ((l142 & uint32(2)) != uint32(0)) {
+									l13[int((l127 + uint64(11)))] = (l13[int((l127 + uint64(11)))] + uint32(1))
+								}
+							} else {
+								if (l141 > uint32(0)) {
+									l13[int((l127 + uint64(10)))] = (l13[int((l127 + uint64(10)))] + l13[int((l140 + uint64(10)))])
+									l13[int((l127 + uint64(11)))] = (l13[int((l127 + uint64(11)))] + l13[int((l140 + uint64(11)))])
+								}
+							}
+						}
+						if (l128 == uint64(0)) {
+							l13[int((l127 + uint64(14)))] = (l13[int((l140 + uint64(14)))] & uint32(65535))
+							if (l141 == uint32(0)) {
+								l15[int(((l67 * uint64(3)) + uint64(1)))] = uint16((l13[int((l140 + uint64(14)))] & uint32(65535)))
+								l15[int(((l67 * uint64(3)) + uint64(2)))] = uint16((l13[int((l140 + uint64(14)))] >> (uint64(uint32(16)) & 31)))
+							} else {
+								l15[int(((l67 * uint64(3)) + uint64(1)))] = l15[int(((l139 * uint64(3)) + uint64(1)))]
+								l15[int(((l67 * uint64(3)) + uint64(2)))] = l15[int(((l139 * uint64(3)) + uint64(2)))]
+							}
+						}
+					} else {
+						l131 = l16[int(l140)]
+						l132 = l16[int((l140 + uint64(1)))]
+						l133 = l16[int((l140 + uint64(2)))]
+						l134 = l16[int((l140 + uint64(3)))]
+						l135 = l16[int((l140 + uint64(4)))]
+						l136 = l16[int((l140 + uint64(5)))]
+						l137 = l16[int((l140 + uint64(6)))]
+						l13[int((l127 + uint64(7)))] = (l13[int((l127 + uint64(7)))] + l16[int((l140 + uint64(7)))])
+						l141 = l16[int((l140 + uint64(8)))]
+						l142 = (l16[int((l140 + uint64(15)))] & uint32(65535))
+						l143 = (l16[int((l140 + uint64(15)))] >> (uint64(uint32(16)) & 31))
+						if (l141 > uint32(0)) {
+							l13[int((l127 + uint64(13)))] = uint32((int32(l13[int((l127 + uint64(13)))]) + int32(l16[int((l140 + uint64(13)))])))
+							l13[int((l127 + uint64(12)))] = (l13[int((l127 + uint64(12)))] + l16[int((l140 + uint64(12)))])
+						}
+						if l130 {
+							l13[int((l127 + uint64(12)))] = (l13[int((l127 + uint64(12)))] + uint32(1))
+							l13[int((l127 + uint64(10)))] = (l13[int((l127 + uint64(10)))] + uint32(1))
+							l13[int((l127 + uint64(11)))] = (l13[int((l127 + uint64(11)))] + uint32(1))
+						} else {
+							if ((l142 & uint32(1)) != uint32(0)) {
+								l13[int((l127 + uint64(12)))] = (l13[int((l127 + uint64(12)))] + uint32(1))
+								l13[int((l127 + uint64(10)))] = (l13[int((l127 + uint64(10)))] + uint32(1))
+								if ((l142 & uint32(2)) != uint32(0)) {
+									l13[int((l127 + uint64(11)))] = (l13[int((l127 + uint64(11)))] + uint32(1))
+								}
+							} else {
+								if (l141 > uint32(0)) {
+									l13[int((l127 + uint64(10)))] = (l13[int((l127 + uint64(10)))] + l16[int((l140 + uint64(10)))])
+									l13[int((l127 + uint64(11)))] = (l13[int((l127 + uint64(11)))] + l16[int((l140 + uint64(11)))])
+								}
+							}
+						}
+						if (l128 == uint64(0)) {
+							l13[int((l127 + uint64(14)))] = (l16[int((l140 + uint64(14)))] & uint32(65535))
+							if (l141 == uint32(0)) {
+								l15[int(((l67 * uint64(3)) + uint64(1)))] = uint16((l16[int((l140 + uint64(14)))] & uint32(65535)))
+								l15[int(((l67 * uint64(3)) + uint64(2)))] = uint16((l16[int((l140 + uint64(14)))] >> (uint64(uint32(16)) & 31)))
+							} else {
+								l15[int(((l67 * uint64(3)) + uint64(1)))] = l17[int(((l139 * uint64(3)) + uint64(1)))]
+								l15[int(((l67 * uint64(3)) + uint64(2)))] = l17[int(((l139 * uint64(3)) + uint64(2)))]
+							}
+						}
+					}
+					if (l128 == uint64(0)) {
+						l13[int((l127 + uint64(15)))] = ((l13[int((l127 + uint64(15)))] | (l142 & uint32(8))) | (l143 << (uint64(uint32(16)) & 31)))
+					}
+					if (l128 == (l111 - uint64(1))) {
+						l13[int((l127 + uint64(15)))] = (l13[int((l127 + uint64(15)))] | (l142 & uint32(16)))
+						if (l143 > (l13[int((l127 + uint64(15)))] >> (uint64(uint32(16)) & 31))) {
+							l13[int((l127 + uint64(15)))] = ((l13[int((l127 + uint64(15)))] & uint32(65535)) | (l143 << (uint64(uint32(16)) & 31)))
+						}
+					}
+				}
+				if (l128 == uint64(0)) {
+					l13[int(l127)] = l131
+					l13[int((l127 + uint64(1)))] = l132
+					l13[int((l127 + uint64(2)))] = l133
+					l13[int((l127 + uint64(3)))] = l134
+					l13[int((l127 + uint64(4)))] = l135
+					l13[int((l127 + uint64(5)))] = l136
+				} else {
+					l13[int((l127 + uint64(3)))] = ((l13[int((l127 + uint64(3)))] + l131) + l134)
+					if (l135 > uint32(0)) {
+						l13[int((l127 + uint64(4)))] = ((l13[int((l127 + uint64(4)))] + l132) + l135)
+						l13[int((l127 + uint64(5)))] = l136
+					} else {
+						if (l132 > uint32(0)) {
+							l13[int((l127 + uint64(4)))] = (l13[int((l127 + uint64(4)))] + l132)
+							l13[int((l127 + uint64(5)))] = (l133 + l136)
+						} else {
+							l13[int((l127 + uint64(5)))] = ((l13[int((l127 + uint64(5)))] + l133) + l136)
+						}
+					}
+				}
+				if (((l13[int(l127)] + l13[int((l127 + uint64(3)))]) + l137) > l13[int((l127 + uint64(6)))]) {
+					l13[int((l127 + uint64(6)))] = ((l13[int(l127)] + l13[int((l127 + uint64(3)))]) + l137)
+				}
+				l128 = (l128 + uint64(1))
+			}
+			l13[int((l127 + uint64(6)))] = ((l13[int((l127 + uint64(6)))] - l13[int((l127 + uint64(3)))]) - l13[int(l127)])
+			l144 = uint32(0)
+			if (((l111 >= uint64(2)) && (((l110 >> (uint64(uint64(20)) & 63)) & uint64(3)) == uint64(0))) && (l13[int((l127 + uint64(14)))] == uint32((l110 & uint64(65535))))) {
+				l144 = ((l13[int((l127 + uint64(15)))] >> (uint64(uint32(16)) & 31)) + uint32(1))
+			}
+			if (((l110 >> (uint64(uint64(22)) & 63)) & uint64(1)) != uint64(0)) {
+				l13[int((l127 + uint64(15)))] = (((l13[int((l127 + uint64(15)))] & uint32(65535)) | uint32(24)) | (l144 << (uint64(uint32(16)) & 31)))
+				l13[int((l127 + uint64(14)))] = (uint32((l110 & uint64(65535))) | uint32(4294901760))
+			} else {
+				l13[int((l127 + uint64(15)))] = ((l13[int((l127 + uint64(15)))] & uint32(65535)) | (l144 << (uint64(uint32(16)) & 31)))
+				l13[int((l127 + uint64(14)))] = (uint32((l110 & uint64(65535))) | (l124 << (uint64(uint32(16)) & 31)))
+			}
+			l13[int((l127 + uint64(13)))] = uint32((int32(l13[int((l127 + uint64(13)))]) + int32(int16(uint16((l110 >> (uint64(uint64(48)) & 63)))))))
+			l14[int(l67)] = (l14[int(l67)] | uint32(1073741824))
+			l145 = (((l65 << (uint64(uint64(8)) & 63)) | l67) << (uint64(uint64(1)) & 63))
+			l67 = (l67 + uint64(1))
+			l68 = (l68 + l111)
+			if (l13[int((l127 + uint64(3)))] == uint32(0)) {
+				l21[14] = (l21[14] + uint64(1))
+			}
+			l146 = (l19[int(((l123 * uint64(12)) + uint64(8)))] + l13[int((l127 + uint64(12)))])
+			if (((l110 >> (uint64(uint64(20)) & 63)) & uint64(1)) != uint64(0)) {
+				l146 = (l146 + uint32(1))
+			}
+			l19[int((l113 * uint64(12)))] = uint32((l145 & uint64(4294967295)))
+			l19[int(((l113 * uint64(12)) + uint64(1)))] = uint32((l145 >> (uint64(uint64(32)) & 63)))
+			l19[int(((l113 * uint64(12)) + uint64(5)))] = uint32(l123)
+			l19[int(((l113 * uint64(12)) + uint64(7)))] = (l19[int(((l123 * uint64(12)) + uint64(7)))] + l13[int((l127 + uint64(7)))])
+			l19[int(((l113 * uint64(12)) + uint64(8)))] = l146
+			l19[int(((l113 * uint64(12)) + uint64(9)))] = uint32((int32(l19[int(((l123 * uint64(12)) + uint64(9)))]) + int32(l13[int((l127 + uint64(13)))])))
+			l19[int(((l113 * uint64(12)) + uint64(11)))] = (uint32(l125) | uint32(65536))
+			l98 = l125
+			l99 = (l99 + uint64(1))
+			l21[11] = (l21[11] + uint64(1))
+			l21[12] = (l21[12] + uint64(1))
+			l21[13] = (l21[13] + l111)
+		}
+		if (!l100) {
+			if (l99 > uint64(0)) {
+				l21[15] = l96
+				l21[16] = l64
+				l21[9] = (l21[9] + uint64(1))
+			}
+			break
 		}
 	}
-	l19[0] = l61
-	l19[1] = l62
-	l19[3] = l64
-	l19[6] = l67
-	l19[7] = l68
-	l19[8] = l70
-	l19[9] = l71
-	l19[10] = l72
-	l19[11] = l73
-	l19[12] = l74
-	l19[13] = l75
-	l19[14] = l76
-	l19[15] = l77
-	l19[16] = l78
-	l19[17] = uint64(l79)
-	return l79
+	l21[0] = l63
+	l21[1] = l64
+	l21[3] = l67
+	l21[6] = l68
+	l21[7] = l69
+	l21[17] = uint64(l71)
+	l21[19] = l70
+	return l71
 }
 
 // PureGoBurstExec runs the pure-Go implementation of @export("burst_exec").
-func PureGoBurstExec(p0 []uint8, p1 []uint16, p2 []uint64, p3 []uint64, p4 []uint32, p5 []uint32, p6 []uint16, p7 []uint64, p8 []uint32, p9 []int32, p10 []uint64) uint32 {
-	return burst_exec(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10)
+func PureGoBurstExec(p0 []uint8, p1 []uint16, p2 []uint64, p3 []uint64, p4 []uint32, p5 []uint32, p6 []uint16, p7 []uint32, p8 []uint16, p9 []uint64, p10 []uint32, p11 []int32, p12 []uint64) uint32 {
+	return burst_exec(p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12)
 }
 

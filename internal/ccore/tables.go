@@ -1075,7 +1075,7 @@ func (t *Tables) makeFlatTable(cols uint32) []uint16 {
 		case actionKindSingleReduce, actionKindRepeatReduce:
 			if uint32(f.Symbol) >= t.TokenCount && uint32(f.Symbol) < cols && f.ChildCount <= 8 {
 				a[2048+i] = 0x8000 | uint16(f.ChildCount)<<8 | uint16(f.Symbol)
-				if f.ChildCount >= 1 && !t.hasNonZeroAlias(f.ProductionID) && f.Symbol != symError && f.Symbol != symErrorRepeat {
+				if f.ChildCount >= 1 && f.Symbol != symError && f.Symbol != symErrorRepeat {
 					var mf uint64
 					if int(f.Symbol) < len(t.Meta) {
 						m := t.Meta[f.Symbol]
@@ -1086,17 +1086,39 @@ func (t *Tables) makeFlatTable(cols uint32) []uint16 {
 							mf |= 2
 						}
 					}
-					var frag uint64
-					if e.fastKind == actionKindRepeatReduce {
-						frag = 1
+					var aliasMask uint64
+					aliasOK := true
+					if f.ProductionID != 0 && int(f.ProductionID) < len(t.Alias) {
+						al := t.Alias[f.ProductionID]
+						for k := 0; k < int(f.ChildCount) && k < len(al); k++ {
+							if sym := al[k]; sym != 0 {
+								if int(sym) >= len(t.Meta) || !t.Meta[sym].Visible || !t.Meta[sym].Named {
+									aliasOK = false
+									break
+								}
+								aliasMask |= 1 << uint(k)
+							}
+						}
+						// Keep aliased repeat spines (childCount>=2, hidden LHS) on Go
+						// so heapRepeatSpineAlias is preserved without extra flags.
+						if aliasMask != 0 && f.ChildCount >= 2 && mf == 0 {
+							aliasOK = false
+						}
 					}
-					actMeta[i] = uint64(f.Symbol) |
-						uint64(f.ChildCount)<<16 |
-						mf<<20 |
-						frag<<22 |
-						1<<23 |
-						uint64(f.ProductionID)<<32 |
-						uint64(uint16(f.DynamicPrecedence))<<48
+					if aliasOK {
+						var frag uint64
+						if e.fastKind == actionKindRepeatReduce {
+							frag = 1
+						}
+						actMeta[i] = uint64(f.Symbol) |
+							uint64(f.ChildCount)<<16 |
+							mf<<20 |
+							frag<<22 |
+							1<<23 |
+							aliasMask<<24 |
+							uint64(f.ProductionID)<<32 |
+							uint64(uint16(f.DynamicPrecedence))<<48
+					}
 				}
 			}
 		}
