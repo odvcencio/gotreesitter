@@ -99,12 +99,13 @@ func burst_exec(
             stop = 1
             break
         }
-        if headNode * 12 + 12 > nodes.len {
+        let hTop = headNode * 12
+        if hTop + 12 > nodes.len {
             stop = 6
             break
         }
-        let stateTop = (nodes[headNode * 12 + 11] & 65535) as usize
-        if nodes[headNode * 12 + 7] != 0 || stateTop == 0 || stateTop >= 2046 {
+        let stateTop = (nodes[hTop + 11] & 65535) as usize
+        if nodes[hTop + 7] != 0 || stateTop == 0 || stateTop >= 2046 {
             stop = 2
             break
         }
@@ -115,18 +116,18 @@ func burst_exec(
         }
         // 1. Lex one ASCII token (allowing multiline skipped whitespace and
         //    multiline tokens such as '\n' statement terminators).
+        //    Track only newline byte offsets inside the inner loop; compute
+        //    padCol and tokCol once after accept.
         var i = rel
         var tokStart = rel
+        var nlEnd = rel
+        var tokNlEnd = rel
         var padRows: u32 = 0
-        var padCol: u32 = 0
-        var curRows: u32 = 0
-        var curCol: u32 = 0
+        var tokRows: u32 = 0
         var tokOk = false
         var tokEnd = rel
         var tokSym: u64 = 0
         var tokKw: u64 = 0
-        var tokRows: u32 = 0
-        var tokCol: u32 = 0
         while true {
             if i >= src.len {
                 stop = 1
@@ -190,35 +191,32 @@ func burst_exec(
                 tokOk = true
                 break
             }
+            i = i + 1
             if step >= 16384 {
-                i = i + 1
-                if c == 10 {
-                    curRows = curRows + 1
-                    curCol = 0
-                } else {
-                    curCol = curCol + 1
-                }
                 tokStart = i
-                padRows = curRows
-                padCol = curCol
-                lex = step & 16383
-            } else {
                 if c == 10 {
-                    tokRows = tokRows + 1
-                    tokCol = 0
-                } else {
-                    tokCol = tokCol + 1
+                    padRows = padRows + tokRows + 1
+                    nlEnd = i
+                    tokRows = 0
+                } else if tokRows != 0 {
+                    padRows = padRows + tokRows
+                    nlEnd = tokNlEnd
+                    tokRows = 0
                 }
-                i = i + 1
-                curCol = curCol + 1
-                lex = step & 16383
+                tokNlEnd = i
+            } else if c == 10 {
+                tokRows = tokRows + 1
+                tokNlEnd = i
             }
+            lex = step & 16383
         }
         if !tokOk {
             break
         }
         let padding = (tokStart - rel) as u64
         let size = (tokEnd - tokStart) as u64
+        let padCol = (tokStart - nlEnd) as u32
+        let tokCol = (tokEnd - tokNlEnd) as u32
         var leafHandle: u64 = 0
         var leafWritten = tokRows == 0
         if leafWritten {
@@ -312,7 +310,15 @@ func burst_exec(
                     nodesLen = nodesLen + 1
                 }
                 let hb = headNode * 12
+                if hb + 12 > nodes.len {
+                    stop = 6
+                    break
+                }
                 let nb = newId * 12
+                if nb + 12 > nodes.len {
+                    stop = 6
+                    break
+                }
                 var pRow = nodes[hb + 3]
                 var pCol = nodes[hb + 4]
                 var pNodeCnt = nodes[hb + 8]
@@ -385,12 +391,12 @@ func burst_exec(
             var walkOk = true
             while k > 0 {
                 k = k - 1
-                if walkId * 12 + 12 > nodes.len {
+                let wb = walkId * 12
+                if wb + 12 > nodes.len {
                     stop = 6
                     walkOk = false
                     break
                 }
-                let wb = walkId * 12
                 if ((nodes[wb + 11] >> 16) & 255) != 1 || nodes[wb + 6] != 1 {
                     stop = 5
                     walkOk = false
@@ -443,11 +449,11 @@ func burst_exec(
                 break
             }
             let predId = walkId
-            if predId * 12 + 12 > nodes.len {
+            let pb = predId * 12
+            if pb + 12 > nodes.len {
                 stop = 6
                 break
             }
-            let pb = predId * 12
             let predState = nodes[pb + 11] & 65535
             let nextSlot = 10240 + ((predState as usize) * width) + ((am & 65535) as usize)
             if nextSlot >= table.len {
@@ -691,6 +697,10 @@ func burst_exec(
                 ctrl[14] = ctrl[14] + 1
             }
             let db = dstId * 12
+            if db + 12 > nodes.len {
+                stop = 6
+                break
+            }
             var dstNodeCnt = nodes[pb + 8] + recs[rb + 12]
             if ((am >> 20) & 1) != 0 {
                 dstNodeCnt = dstNodeCnt + 1
