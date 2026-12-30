@@ -443,6 +443,10 @@ func decodeStringsBlockV3(p []byte, budget *v3AllocBudget) ([]string, error) {
 // ---------- ParseTable P1 / P2 / P3 ----------
 
 func encodeParseTableAdaptiveV3(pt [][]uint16) []byte {
+	return encodeParseTableAdaptive(pt, 32)
+}
+
+func encodeParseTableAdaptive(pt [][]uint16, p3Win int) []byte {
 	p1 := encodeParseTableP1V3(pt)
 	if pt == nil {
 		return p1
@@ -455,7 +459,7 @@ func encodeParseTableAdaptiveV3(pt [][]uint16) []byte {
 			bestGz = gz
 		}
 	}
-	if p3, ok := encodeParseTableP3V3(pt); ok {
+	if p3, ok := encodeParseTableP3WithWindow(pt, p3Win); ok {
 		if gz := gzip9LenV3(p3); gz < bestGz {
 			best = p3
 		}
@@ -846,6 +850,10 @@ func decodeParseTableP2V3(sr *v3Reader) ([][]uint16, error) {
 }
 
 func encodeParseTableP3V3(pt [][]uint16) ([]byte, bool) {
+	return encodeParseTableP3WithWindow(pt, 32)
+}
+
+func encodeParseTableP3WithWindow(pt [][]uint16, win int) ([]byte, bool) {
 	if pt == nil {
 		return nil, false
 	}
@@ -862,7 +870,19 @@ func encodeParseTableP3V3(pt [][]uint16) ([]byte, bool) {
 	if width <= 0 {
 		return nil, false
 	}
-	const win = 32
+	if win < 0 {
+		win = 0
+	}
+	nz := make([]int, len(pt))
+	for i, row := range pt {
+		c := 0
+		for _, v := range row {
+			if v != 0 {
+				c++
+			}
+		}
+		nz[i] = c
+	}
 	var hdr, baseS, cntS, colS, valS v3Writer
 	hdr.u(uint64(len(pt)))
 	hdr.u(uint64(width))
@@ -873,15 +893,18 @@ func encodeParseTableP3V3(pt [][]uint16) ([]byte, bool) {
 		}
 		hdr.byte(1)
 		bestBase := 0
-		bestDiffs := 0
-		for _, v := range row {
-			if v != 0 {
-				bestDiffs++
-			}
-		}
+		bestDiffs := nz[i]
 		for k := 1; k <= win && i-k >= 0; k++ {
 			cand := pt[i-k]
 			if cand == nil {
+				continue
+			}
+			// |nz[i] - nz[i-k]| is an exact lower bound on differing columns.
+			dnz := nz[i] - nz[i-k]
+			if dnz < 0 {
+				dnz = -dnz
+			}
+			if dnz >= bestDiffs {
 				continue
 			}
 			diffs := 0
@@ -1042,22 +1065,16 @@ type smallTableSectionV3 struct {
 	syms       [][]uint16
 }
 
-func tryEncodeSmallTablesV3(spt []uint16, sptMap []uint32) ([]byte, bool) {
-	if len(spt) == 0 && len(sptMap) == 0 {
-		var out v3Writer
-		out.byte(v3SmallModeEmptyOrNil)
-		out.byte(boolMask(spt == nil, sptMap == nil))
-		return out.finish(), true
-	}
+func parseSmallTableSectionsV3(spt []uint16, sptMap []uint32) ([]smallTableSectionV3, map[uint32]int, bool) {
 	if len(spt) == 0 || len(sptMap) == 0 {
-		return nil, false
+		return nil, nil, false
 	}
 
 	offSet := make(map[uint32]int, len(sptMap))
 	uniqueOffs := make([]uint32, 0, len(sptMap))
 	for _, off := range sptMap {
 		if int(off) >= len(spt) {
-			return nil, false
+			return nil, nil, false
 		}
 		if _, ok := offSet[off]; !ok {
 			offSet[off] = 0
@@ -1066,7 +1083,7 @@ func tryEncodeSmallTablesV3(spt []uint16, sptMap []uint32) ([]byte, bool) {
 	}
 	sort.Slice(uniqueOffs, func(i, j int) bool { return uniqueOffs[i] < uniqueOffs[j] })
 	if uniqueOffs[0] != 0 {
-		return nil, false
+		return nil, nil, false
 	}
 	for idx, off := range uniqueOffs {
 		offSet[off] = idx
@@ -1076,7 +1093,7 @@ func tryEncodeSmallTablesV3(spt []uint16, sptMap []uint32) ([]byte, bool) {
 	pos := 0
 	for si, off := range uniqueOffs {
 		if int(off) != pos || pos >= len(spt) {
-			return nil, false
+			return nil, nil, false
 		}
 		gc := spt[pos]
 		pos++
@@ -1087,13 +1104,13 @@ func tryEncodeSmallTablesV3(spt []uint16, sptMap []uint32) ([]byte, bool) {
 		}
 		for g := 0; g < int(gc); g++ {
 			if pos+2 > len(spt) {
-				return nil, false
+				return nil, nil, false
 			}
 			sec.vals[g] = spt[pos]
 			sc := int(spt[pos+1])
 			pos += 2
 			if pos+sc > len(spt) {
-				return nil, false
+				return nil, nil, false
 			}
 			row := make([]uint16, sc)
 			copy(row, spt[pos:pos+sc])
@@ -1103,6 +1120,20 @@ func tryEncodeSmallTablesV3(spt []uint16, sptMap []uint32) ([]byte, bool) {
 		secs[si] = sec
 	}
 	if pos != len(spt) {
+		return nil, nil, false
+	}
+	return secs, offSet, true
+}
+
+func tryEncodeSmallTablesV3(spt []uint16, sptMap []uint32) ([]byte, bool) {
+	if len(spt) == 0 && len(sptMap) == 0 {
+		var out v3Writer
+		out.byte(v3SmallModeEmptyOrNil)
+		out.byte(boolMask(spt == nil, sptMap == nil))
+		return out.finish(), true
+	}
+	secs, offSet, ok := parseSmallTableSectionsV3(spt, sptMap)
+	if !ok {
 		return nil, false
 	}
 
@@ -2218,6 +2249,10 @@ func decodeLexStatesStructuredV3(data []byte, budget *v3AllocBudget) ([]LexState
 // ---------- Top-level LanguageFields V3 Encode / Decode ----------
 
 func encodeLanguageFieldsV3(l *LanguageFields) []byte {
+	return encodeLanguageFields(l, false)
+}
+
+func encodeLanguageFields(l *LanguageFields, useV4 bool) []byte {
 	if l == nil {
 		l = &LanguageFields{}
 	}
@@ -2266,11 +2301,20 @@ func encodeLanguageFieldsV3(l *LanguageFields) []byte {
 		strSB.bytes(encodeStringsBlockV3(customNames))
 	}
 
-	// 3. ParseTable (adaptive P1/P2/P3)
-	ptEnc := encodeParseTableAdaptiveV3(l.ParseTable)
+	// 3. ParseTable (adaptive P1/P2/P3; V4 widens P3 window to 256)
+	p3Win := 32
+	if useV4 {
+		p3Win = 256
+	}
+	ptEnc := encodeParseTableAdaptive(l.ParseTable, p3Win)
 
 	// 4. SmallParseTable & SmallParseTableMap
-	smallBytes := encodeSmallTablesV3(l.SmallParseTable, l.SmallParseTableMap)
+	var smallBytes []byte
+	if useV4 {
+		smallBytes = encodeSmallTablesV4(l.SmallParseTable, l.SmallParseTableMap)
+	} else {
+		smallBytes = encodeSmallTablesV3(l.SmallParseTable, l.SmallParseTableMap)
+	}
 
 	// 5. ParseActions
 	paBytes := encodeParseActionsColV3(l.ParseActions)
@@ -2317,8 +2361,14 @@ func encodeLanguageFieldsV3(l *LanguageFields) []byte {
 	}
 
 	// 8. LexStates & KeywordLexStates
-	lexBytes := encodeLexStatesStructuredV3(l.LexStates)
-	kwBytes := encodeLexStatesStructuredV3(l.KeywordLexStates)
+	var lexBytes, kwBytes []byte
+	if useV4 {
+		lexBytes = encodeLexStatesV4(l.LexStates)
+		kwBytes = encodeLexStatesV4(l.KeywordLexStates)
+	} else {
+		lexBytes = encodeLexStatesStructuredV3(l.LexStates)
+		kwBytes = encodeLexStatesStructuredV3(l.KeywordLexStates)
+	}
 
 	// 9. Misc tables
 	var miscSB v3Writer
@@ -2442,6 +2492,10 @@ func encodeLanguageFieldsV3(l *LanguageFields) []byte {
 // decodeLanguageFieldsV3 deserializes an uncompressed GTSV3 payload into
 // LanguageFields with strict bounds and budget checks against malformed inputs.
 func decodeLanguageFieldsV3(raw []byte) (*LanguageFields, error) {
+	return decodeLanguageBlobPayload(raw, false)
+}
+
+func decodeLanguageBlobPayload(raw []byte, allowV4 bool) (*LanguageFields, error) {
 	budget := newV3AllocBudget()
 	sr := newV3Reader(raw, budget)
 	hdrSR := sr.subReader()
@@ -2564,7 +2618,11 @@ func decodeLanguageFieldsV3(raw []byte) (*LanguageFields, error) {
 	if err != nil {
 		return nil, err
 	}
-	l.SmallParseTable, l.SmallParseTableMap, err = decodeSmallTablesV3(smallSlice, budget)
+	if allowV4 {
+		l.SmallParseTable, l.SmallParseTableMap, err = decodeSmallTablesV4(smallSlice, budget)
+	} else {
+		l.SmallParseTable, l.SmallParseTableMap, err = decodeSmallTablesV3(smallSlice, budget)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -2647,11 +2705,19 @@ func decodeLanguageFieldsV3(raw []byte) (*LanguageFields, error) {
 		return nil, err
 	}
 
-	l.LexStates, err = decodeLexStatesStructuredV3(lexSlice, budget)
+	if allowV4 {
+		l.LexStates, err = decodeLexStatesV4(lexSlice, budget)
+	} else {
+		l.LexStates, err = decodeLexStatesStructuredV3(lexSlice, budget)
+	}
 	if err != nil {
 		return nil, err
 	}
-	l.KeywordLexStates, err = decodeLexStatesStructuredV3(kwSlice, budget)
+	if allowV4 {
+		l.KeywordLexStates, err = decodeLexStatesV4(kwSlice, budget)
+	} else {
+		l.KeywordLexStates, err = decodeLexStatesStructuredV3(kwSlice, budget)
+	}
 	if err != nil {
 		return nil, err
 	}

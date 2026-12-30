@@ -45,19 +45,23 @@ type hashMapReport struct {
 func main() {
 	blobsDir := flag.String("blobs-dir", "grammars/grammar_blobs", "directory containing *.bin grammar blobs")
 	extra := flag.String("extra", "", "comma-separated extra .bin paths to repack")
-	usePigz := flag.Bool("pigz", true, "compress GTSV3 payloads with deterministic single-threaded pigz -11")
+	format := flag.String("format", "v3", "target blob format (v3 or v4)")
+	usePigz := flag.Bool("pigz", true, "compress grammar payloads with deterministic single-threaded pigz -11")
 	workers := flag.Int("workers", runtime.NumCPU(), "parallel worker count")
 	hashMapOut := flag.String("hash-map-out", "", "optional output path for JSON old->new SHA-256 mapping")
 	dryRun := flag.Bool("dry-run", false, "verify round-trip conversion without overwriting files")
 	flag.Parse()
 
-	if err := run(*blobsDir, *extra, *usePigz, *workers, *hashMapOut, *dryRun); err != nil {
+	if err := run(*blobsDir, *extra, *format, *usePigz, *workers, *hashMapOut, *dryRun); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(blobsDir, extra string, usePigz bool, workers int, hashMapOut string, dryRun bool) error {
+func run(blobsDir, extra, format string, usePigz bool, workers int, hashMapOut string, dryRun bool) error {
+	if format != "v3" && format != "v4" {
+		return fmt.Errorf("unsupported -format %q (want v3 or v4)", format)
+	}
 	paths, err := collectBlobPaths(blobsDir, extra)
 	if err != nil {
 		return err
@@ -85,7 +89,7 @@ func run(blobsDir, extra string, usePigz bool, workers int, hashMapOut string, d
 		go func() {
 			defer wg.Done()
 			for idx := range ch {
-				res, err := repackFile(paths[idx], compressFn, dryRun)
+				res, err := repackFile(paths[idx], format, compressFn, dryRun)
 				if err != nil {
 					errs[idx] = fmt.Errorf("%s: %w", paths[idx], err)
 					continue
@@ -193,7 +197,10 @@ func makeCompressor(usePigz bool) func([]byte) ([]byte, error) {
 	}
 }
 
-func repackFile(path string, compressFn func([]byte) ([]byte, error), dryRun bool) (repackEntry, error) {
+func repackFile(path, format string, compressFn func([]byte) ([]byte, error), dryRun bool) (repackEntry, error) {
+	if format != "v3" && format != "v4" {
+		return repackEntry{}, fmt.Errorf("unsupported format %q (want v3 or v4)", format)
+	}
 	orig, err := os.ReadFile(path)
 	if err != nil {
 		return repackEntry{}, err
@@ -219,26 +226,31 @@ func repackFile(path string, compressFn func([]byte) ([]byte, error), dryRun boo
 		genVer = info.GeneratorVersion
 	}
 
-	newBytes, err := engine.EncodeLanguageBlobWithCompressor(engine.NewLanguage(origContent), genVer, compressFn)
+	var newBytes []byte
+	if format == "v4" {
+		newBytes, err = engine.EncodeLanguageBlobV4WithCompressor(engine.NewLanguage(origContent), genVer, compressFn)
+	} else {
+		newBytes, err = engine.EncodeLanguageBlobWithCompressor(engine.NewLanguage(origContent), genVer, compressFn)
+	}
 	if err != nil {
-		return repackEntry{}, fmt.Errorf("encode v3: %w", err)
+		return repackEntry{}, fmt.Errorf("encode %s: %w", format, err)
 	}
 
 	newContent, err := engine.DecodeLanguageBlobContent(newBytes)
 	if err != nil {
-		return repackEntry{}, fmt.Errorf("decode v3 content: %w", err)
+		return repackEntry{}, fmt.Errorf("decode %s content: %w", format, err)
 	}
 	if !reflect.DeepEqual(origContent, newContent) {
-		return repackEntry{}, fmt.Errorf("table mismatch after v3 round-trip")
+		return repackEntry{}, fmt.Errorf("table mismatch after %s round-trip", format)
 	}
 
 	newLoaded, err := gotreesitter.LoadLanguage(newBytes)
 	if err != nil {
-		return repackEntry{}, fmt.Errorf("load v3: %w", err)
+		return repackEntry{}, fmt.Errorf("load %s: %w", format, err)
 	}
 	newCfg, err := bind.ConfigHash(newLoaded)
 	if err != nil {
-		return repackEntry{}, fmt.Errorf("v3 config hash: %w", err)
+		return repackEntry{}, fmt.Errorf("%s config hash: %w", format, err)
 	}
 	if newCfg != oldCfg {
 		return repackEntry{}, fmt.Errorf("config hash changed: %x -> %x", oldCfg, newCfg)

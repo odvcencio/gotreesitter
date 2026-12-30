@@ -71,11 +71,29 @@ func decodeLanguageBlob(data []byte) (*LanguageFields, LanguageBlobInfo, error) 
 	if len(endStates) != 0 && info.MinRuntimeVersion < lexrun.BuiltinEndBlobRuntimeVersion {
 		return fail("decode language", fmt.Errorf("lexer end metadata requires blob runtime version %d", lexrun.BuiltinEndBlobRuntimeVersion))
 	}
-	compressed, isV3, err := unwrapLanguageBlobV3(payload)
-	expectsGotos := false
-	if err == nil && !isV3 {
-		compressed, expectsGotos, err = unwrapLanguageBlobEnvelope(payload)
+	compressed, isV4, err := UnwrapLanguageBlobV4(payload)
+	if err != nil {
+		return fail("decode language", err)
 	}
+	if isV4 {
+		f, err := decodeStructuredLanguageBlob(compressed, endStates, true)
+		if err != nil {
+			return fail("decode language", err)
+		}
+		return f, info, nil
+	}
+	compressed, isV3, err := unwrapLanguageBlobV3(payload)
+	if err != nil {
+		return fail("decode language", err)
+	}
+	if isV3 {
+		f, err := decodeStructuredLanguageBlob(compressed, endStates, false)
+		if err != nil {
+			return fail("decode language", err)
+		}
+		return f, info, nil
+	}
+	compressed, expectsGotos, err := unwrapLanguageBlobEnvelope(payload)
 	if err != nil {
 		return fail("decode language", err)
 	}
@@ -89,12 +107,7 @@ func decodeLanguageBlob(data []byte) (*LanguageFields, LanguageBlobInfo, error) 
 	if err != nil {
 		return fail("read gzip", err)
 	}
-	var f *LanguageFields
-	if isV3 {
-		f, err = decodeLanguageFieldsV3(raw)
-	} else {
-		f, err = decodeGobLanguage(raw, expectsGotos)
-	}
+	f, err := decodeGobLanguage(raw, expectsGotos)
 	if err != nil {
 		return fail("decode language", err)
 	}
@@ -102,6 +115,26 @@ func decodeLanguageBlob(data []byte) (*LanguageFields, LanguageBlobInfo, error) 
 		return fail("decode language", err)
 	}
 	return f, info, nil
+}
+
+func decodeStructuredLanguageBlob(compressed []byte, endStates []uint32, allowV4 bool) (*LanguageFields, error) {
+	gzr, err := acquireGzipReader(bytes.NewReader(compressed))
+	if err != nil {
+		return nil, fmt.Errorf("open gzip: %w", err)
+	}
+	defer releaseGzipReader(gzr)
+	raw, err := readAllGzipWithSizeHint(gzr, compressed)
+	if err != nil {
+		return nil, fmt.Errorf("read gzip: %w", err)
+	}
+	f, err := decodeLanguageBlobPayload(raw, allowV4)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.SetLexerEndStates(endStates); err != nil {
+		return nil, err
+	}
+	return f, nil
 }
 
 // MaxDecompressedBlobSize limits how many bytes a grammar file can unpack to in LoadLanguage.
