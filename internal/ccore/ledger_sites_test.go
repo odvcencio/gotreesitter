@@ -96,10 +96,11 @@ var exempt = map[string]string{
 	"tree.go:edit":         "Tree.Edit: one queued operation",
 	"tree.go:commitEdit":   "Tree.Edit: the queued operations of the edit",
 	// bound once
-	"lexdfa.go:BuildLexAscii": "built once per binding",
-	"lexset.go:Fold":          "folds the lists of a language when it is loaded or bound",
-	"lexset.go:Append":        "as Fold",
-	"lexset.go:set":           "a character set of a language that is loaded or bound",
+	"lexdfa.go:BuildLexAscii":       "built once per binding",
+	"lexset.go:Fold":                "folds the lists of a language when it is loaded or bound",
+	"lexset.go:Append":              "as Fold",
+	"lexset.go:set":                 "a character set of a language that is loaded or bound",
+	"tree.go:initStoppedErrorStore": "immutable singleton stopped-error store initialized once per process via sync.Once",
 }
 
 // guardedAppends recognizes an append immediately preceded by a capacity check

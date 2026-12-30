@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/constant"
 	"go/format"
 	"go/importer"
@@ -360,7 +361,13 @@ func loadPackage(root, relDir, pkgPath string, exports map[string]string, fset *
 	for _, e := range entries {
 		n := e.Name()
 		if !e.IsDir() && strings.HasSuffix(n, ".go") && !strings.HasSuffix(n, "_test.go") {
-			names = append(names, n)
+			ok, err := build.Default.MatchFile(dir, n)
+			if err != nil {
+				return nil, nil, fmt.Errorf("match %s/%s: %w", relDir, n, err)
+			}
+			if ok {
+				names = append(names, n)
+			}
 		}
 	}
 	sort.Strings(names)

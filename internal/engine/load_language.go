@@ -56,6 +56,10 @@ func DecodeLanguageBlobContent(data []byte) (*LanguageFields, error) {
 	return f, err
 }
 
+func hasGzipHeader(data []byte) bool {
+	return len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b
+}
+
 func decodeLanguageBlob(data []byte) (*LanguageFields, LanguageBlobInfo, error) {
 	fail := func(what string, err error) (*LanguageFields, LanguageBlobInfo, error) {
 		return nil, LanguageBlobInfo{}, fmt.Errorf("%s: %w", what, err)

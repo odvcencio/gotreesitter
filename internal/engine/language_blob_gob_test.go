@@ -1,3 +1,5 @@
+//go:build !gotreesitter_no_legacy_gob
+
 package engine
 
 import (
@@ -113,13 +115,31 @@ func TestOldFileKeepsEveryField(t *testing.T) {
 	}
 }
 
-func compareFields(t *testing.T, got, want *LanguageFields) {
-	t.Helper()
-	g, w := reflect.ValueOf(got).Elem(), reflect.ValueOf(want).Elem()
-	for i := 0; i < g.NumField(); i++ {
-		if a, b := g.Field(i).Interface(), w.Field(i).Interface(); !reflect.DeepEqual(a, b) {
-			t.Errorf("%s = %#v, want %#v", g.Type().Field(i).Name, a, b)
+// TestSymbolNamesInOldGrammarFile checks that legacy gob blobs unescape
+// stored \? symbol names.
+func TestSymbolNamesInOldGrammarFile(t *testing.T) {
+	old := oldLanguage{Name: "names"}
+	var wantNames []string
+	var wantMetadata []SymbolMetadata
+	for i, c := range punctuationNames {
+		meta := SymbolMetadata{SymbolName: c.name, Visible: true}
+		if i%2 == 1 {
+			meta.SymbolName = "own?" + c.name
 		}
+		wantNames = append(wantNames, c.name)
+		wantMetadata = append(wantMetadata, meta)
+		old.SymbolNames = append(old.SymbolNames, storedSymbolName(c.name))
+		old.SymbolMetadata = append(old.SymbolMetadata, oldSymbolMetadata{Name: storedSymbolName(meta.SymbolName), Visible: true})
+	}
+	loaded, err := LoadLanguage(oldFile(t, old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded.symbolNames(); !slices.Equal(got, wantNames) {
+		t.Errorf("loaded names %q, want %q", got, wantNames)
+	}
+	if got := loaded.symbolMetadata(); !slices.Equal(got, wantMetadata) {
+		t.Errorf("loaded metadata %+v, want %+v", got, wantMetadata)
 	}
 }
 
