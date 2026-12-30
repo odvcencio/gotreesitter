@@ -518,6 +518,10 @@ func (p *Parser) accept(version int, lookahead Handle) {
 
 // C/parser.c:1598 ts_parser__advance.
 func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool {
+	return p.advanceSeed(version, allowReuse, lastPosition, 0)
+}
+
+func (p *Parser) advanceSeed(version int, allowReuse bool, lastPosition uint32, seed Handle) bool {
 	n := &p.nodes[p.heads[version].node]
 	// The version count at the "process version" event, as C logs it
 	// at C/parser.c:2180-2186, counted with logging off too.
@@ -557,7 +561,11 @@ func (p *Parser) advance(version int, allowReuse bool, lastPosition uint32) bool
 	var lookahead Handle
 	var laSym Symbol
 	didReuse := false
-	if allowReuse && p.reuseActive {
+	if seed != 0 {
+		lookahead = seed
+		laSym = p.symbol(seed)
+		entry = p.tableEntry(state, laSym)
+	} else if allowReuse && p.reuseActive {
 		if p.local.first != 0 {
 			lookahead, laSym = p.local.first, p.symbol(p.local.first)
 			entry, p.local.first = p.tableEntry(state, laSym), 0
@@ -1129,6 +1137,7 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 	// write in the current burst, including after a speculative reduction.
 	var scratch burstScratch
 	burst := p.canBurst()
+	burstExec := p.canBurstExec()
 	var position, lastPosition uint32
 	versionCount := 0
 	for {
@@ -1141,12 +1150,23 @@ func (p *Parser) parseWith(src []byte, old Handle) (stop string) {
 				p.maxVersions = versionCount
 			}
 			for p.heads[version].status == headActive {
-				if burst && versionCount == 1 && len(p.heads) == 1 && p.finished == 0 && !p.notes.several {
+				var seed Handle
+				if burstExec && versionCount == 1 && len(p.heads) == 1 && p.finished == 0 && !p.notes.several {
+					var beStop uint32
+					var ok bool
+					seed, beStop, ok = p.runBurstExec(&lastPosition)
+					if !ok {
+						return p.stop
+					}
+					if seed == 0 && beStop == 0 && burst && !p.runBurst(&lastPosition, &scratch) {
+						return p.stop
+					}
+				} else if burst && versionCount == 1 && len(p.heads) == 1 && p.finished == 0 && !p.notes.several {
 					if !p.runBurst(&lastPosition, &scratch) {
 						return p.stop
 					}
 				}
-				if !p.advance(version, versionCount == 1, lastPosition) {
+				if !p.advanceSeed(version, versionCount == 1, lastPosition, seed) {
 					return p.stop
 				}
 				h := &p.heads[version]

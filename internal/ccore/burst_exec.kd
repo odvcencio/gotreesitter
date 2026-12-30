@@ -1,0 +1,738 @@
+pkg ccore
+
+// Full in-place straight-LR execution directly over Go's active slabs.
+// Ports C/parser.c:505, :937, :1598, C/subtree.c:166, and C/stack.c:504.
+//
+// Parameters:
+//   src: remaining input starting at ctrl[1]
+//   table: packed burstTable (same layout as lr_burst)
+//   actMeta: packed per-action reduction metadata (symbol, childCount, metaFlags,
+//            fragile, eligible, aliasMask, productionID, dynPrec)
+//   leafMeta: 256-entry inline leaf flags (inlInline|inlVisible|inlNamed)
+//   recs: active rec page viewed as uint32[256*16] (64 B per rec)
+//   refs: active recSidePage.refs[256]
+//   meta: active recSidePage.meta viewed as uint16[256*3] (6 B per recMeta)
+//   prevRecs: previous rec page (read-only; alias of recs when recPage == 0)
+//   prevMeta: previous recSidePage.meta (read-only; alias of meta when recPage == 0)
+//   kids: active child handle page uint64[512]
+//   nodes: backing array of stack nodes viewed as uint32[cap(nodes)*12] (48 B per stackNode)
+//   free: backing array of Parser.free (free[:cap(free)])
+//   ctrl: 20-entry uint64 control block:
+//     [0]  headNode (in/out)
+//     [1]  pos bytes (in/out)
+//     [2]  recPage (in)
+//     [3]  recSlot (in/out)
+//     [4]  recLimit (in)
+//     [5]  kidPage (in)
+//     [6]  kidOff (in/out)
+//     [7]  freeLen (in/out)
+//     [8]  ops delta (out)
+//     [9]  lexCalls/tokens delta (out)
+//     [10] shifts delta (out)
+//     [11] reductions/fastReductions delta (out)
+//     [12] nNode delta (out)
+//     [13] nKids delta (out)
+//     [14] zeroNodes delta (out)
+//     [15] lastTokHandle (out)
+//     [16] lastTokAt (out)
+//     [17] stopCode (out): 1=input/eof, 2=lex/newline/leaf, 3=page/free/nodes cap,
+//                          4=non-linear/action, 5=alias/zero/older-page/extra, 6=invalid
+//     [18] basePos (in)
+//     [19] nodesLen (in/out)
+//
+// Each individual reduction validates and commits in a single pass, using
+// unused tails kids[kidOff..] and free[freeLen..] as non-committing scratch
+// until the reduction succeeds. When a reduction commits on a lookahead whose
+// subsequent action yields, lastTokHandle/lastTokAt preserve that exact
+// lookahead for Go (ctrl[16] == ctrl[1]).
+@assert_fact(allocates == none)
+@export("burst_exec")
+func burst_exec(
+    src: []u8,
+    table: []u16,
+    actMeta: []u64,
+    leafMeta: []u64,
+    recs: []mut u32,
+    refs: []mut u32,
+    meta: []mut u16,
+    prevRecs: []u32,
+    prevMeta: []u16,
+    kids: []mut u64,
+    nodes: []mut u32,
+    free: []mut i32,
+    ctrl: []mut u64
+) -> u32 {
+    if ctrl.len < 20 || table.len < 10240 || leafMeta.len < 256 || recs.len < 4096 || refs.len < 256 || meta.len < 768 || prevRecs.len < 4096 || prevMeta.len < 768 || kids.len < 512 {
+        return 6
+    }
+    var headNode = (ctrl[0] as u32) as usize
+    var curPos = ctrl[1]
+    let recPage = (ctrl[2] as u32) as usize
+    var prevRecPage = recPage
+    if recPage > 0 {
+        prevRecPage = recPage - 1
+    }
+    var recSlot = (ctrl[3] as u32) as usize
+    let recSlotLimit = (ctrl[4] as u32) as usize
+    let kidPage = (ctrl[5] as u32) as usize
+    var kidOff = (ctrl[6] as u32) as usize
+    var freeLen = (ctrl[7] as u32) as usize
+    var nodesLen = (ctrl[19] as u32) as usize
+    if nodesLen > nodes.len / 12 || headNode >= nodesLen {
+        ctrl[17] = 6
+        return 6
+    }
+    ctrl[8] = 0
+    ctrl[9] = 0
+    ctrl[10] = 0
+    ctrl[11] = 0
+    ctrl[12] = 0
+    ctrl[13] = 0
+    ctrl[14] = 0
+    ctrl[15] = 0
+    ctrl[16] = 0
+    var stop: u32 = 1
+    let width = table[1] as usize
+    while curPos >= ctrl[18] {
+        let rel = (curPos - ctrl[18]) as usize
+        if rel >= src.len {
+            stop = 1
+            break
+        }
+        let hTop = headNode * 12
+        if hTop + 12 > nodes.len {
+            stop = 6
+            break
+        }
+        let stateTop = (nodes[hTop + 11] & 65535) as usize
+        if nodes[hTop + 7] != 0 || stateTop == 0 || stateTop >= 2046 {
+            stop = 2
+            break
+        }
+        var lex = table[2 + stateTop] as usize
+        if lex == 0 {
+            stop = 2
+            break
+        }
+        // 1. Lex one ASCII token (allowing multiline skipped whitespace and
+        //    multiline tokens such as '\n' statement terminators).
+        //    Track only newline byte offsets inside the inner loop; compute
+        //    padCol and tokCol once after accept.
+        var i = rel
+        var tokStart = rel
+        var nlEnd = rel
+        var tokNlEnd = rel
+        var padRows: u32 = 0
+        var tokRows: u32 = 0
+        var tokOk = false
+        var tokEnd = rel
+        var tokSym: u64 = 0
+        var tokKw: u64 = 0
+        while true {
+            if i >= src.len {
+                stop = 1
+                break
+            }
+            let c = src[i]
+            if c >= 128 {
+                stop = 2
+                break
+            }
+            let ti = (lex << 7) + (c as usize)
+            if ti >= table.len {
+                stop = 1
+                break
+            }
+            let step = table[ti] as usize
+            if step >= 32768 {
+                if step == 32768 || i == tokStart {
+                    stop = 2
+                    break
+                }
+                tokSym = (step & 255) as u64
+                tokEnd = i
+                if step >= 49152 {
+                    var ki = tokStart
+                    var kw = table[0] as usize
+                    var kwBad = false
+                    while true {
+                        let kti = (kw << 7) + (src[ki] as usize)
+                        if kti >= table.len {
+                            stop = 1
+                            kwBad = true
+                            break
+                        }
+                        let word = table[kti] as usize
+                        if word == 32768 {
+                            break
+                        }
+                        if word >= 32768 {
+                            if ki != tokEnd || word == 65535 {
+                                stop = 2
+                                kwBad = true
+                                break
+                            }
+                            tokSym = (word & 255) as u64
+                            tokKw = 64
+                            break
+                        }
+                        if ki >= tokEnd {
+                            stop = 2
+                            kwBad = true
+                            break
+                        }
+                        ki = ki + 1
+                        kw = word
+                    }
+                    if kwBad {
+                        break
+                    }
+                }
+                tokOk = true
+                break
+            }
+            i = i + 1
+            if step >= 16384 {
+                tokStart = i
+                if c == 10 {
+                    padRows = padRows + tokRows + 1
+                    nlEnd = i
+                    tokRows = 0
+                } else if tokRows != 0 {
+                    padRows = padRows + tokRows
+                    nlEnd = tokNlEnd
+                    tokRows = 0
+                }
+                tokNlEnd = i
+            } else if c == 10 {
+                tokRows = tokRows + 1
+                tokNlEnd = i
+            }
+            lex = step & 16383
+        }
+        if !tokOk {
+            break
+        }
+        let padding = (tokStart - rel) as u64
+        let size = (tokEnd - tokStart) as u64
+        let padCol = (tokStart - nlEnd) as u32
+        let tokCol = (tokEnd - tokNlEnd) as u32
+        var leafHandle: u64 = 0
+        var leafWritten = tokRows == 0
+        if leafWritten {
+            if padding >= 255 || padRows >= 16 || padCol >= 255 || size >= 255 {
+                stop = 2
+                break
+            }
+            leafHandle = leafMeta[tokSym as usize] |
+                tokKw |
+                (tokSym << 8) |
+                ((stateTop as u64) << 16) |
+                ((padCol as u64) << 32) |
+                ((padRows as u64) << 40) |
+                (1 << 44) |
+                (padding << 48) |
+                (size << 56)
+        }
+
+        // 2. Single-pass action loop: validate and commit each reduction once
+        //    directly into unused tails kids[kidOff..] and free[freeLen..].
+        var curState = stateTop
+        var tokReds: usize = 0
+        var tokShifted = false
+        while true {
+            let idxSlot = 10240 + (curState * width) + (tokSym as usize)
+            if idxSlot >= table.len {
+                stop = 6
+                break
+            }
+            let idx = table[idxSlot] as usize
+            if idx == 0 || idx >= 8192 || idx >= actMeta.len {
+                stop = 4
+                break
+            }
+            let act = table[2048 + idx] as usize
+            if act == 0 {
+                stop = 4
+                break
+            }
+            if act < 32768 {
+                if freeLen == 0 && nodesLen >= nodes.len / 12 {
+                    stop = 3
+                    break
+                }
+                if !leafWritten {
+                    if recSlot >= 256 {
+                        stop = 3
+                        break
+                    }
+                    if ((recPage << 8) | recSlot) > recSlotLimit {
+                        stop = 3
+                        break
+                    }
+                    var lFlags: u32 = ((leafMeta[tokSym as usize] >> 1) & 3) as u32
+                    if tokKw != 0 {
+                        lFlags = lFlags | 512
+                    }
+                    let lrb = recSlot * 16
+                    recs[lrb] = padding as u32
+                    recs[lrb + 1] = padRows
+                    recs[lrb + 2] = padCol
+                    recs[lrb + 3] = size as u32
+                    recs[lrb + 4] = tokRows
+                    recs[lrb + 5] = tokCol
+                    recs[lrb + 6] = 1
+                    recs[lrb + 7] = 0
+                    recs[lrb + 8] = 0
+                    recs[lrb + 9] = 0
+                    recs[lrb + 10] = 0
+                    recs[lrb + 11] = 0
+                    recs[lrb + 12] = 0
+                    recs[lrb + 13] = 0
+                    recs[lrb + 14] = (tokSym as u32) | ((stateTop as u32) << 16)
+                    recs[lrb + 15] = lFlags
+                    let lmb = recSlot * 3
+                    meta[lmb] = 0
+                    meta[lmb + 1] = 0
+                    meta[lmb + 2] = 0
+                    refs[recSlot] = refs[recSlot] | 1073741824
+                    leafHandle = (((recPage << 8) | recSlot) as u64) << 1
+                    recSlot = recSlot + 1
+                    ctrl[12] = ctrl[12] + 1
+                    leafWritten = true
+                }
+                var newId: usize = 0
+                if freeLen > 0 {
+                    freeLen = freeLen - 1
+                    newId = (free[freeLen] as u32) as usize
+                } else {
+                    newId = nodesLen
+                    nodesLen = nodesLen + 1
+                }
+                let hb = headNode * 12
+                if hb + 12 > nodes.len {
+                    stop = 6
+                    break
+                }
+                let nb = newId * 12
+                if nb + 12 > nodes.len {
+                    stop = 6
+                    break
+                }
+                var pRow = nodes[hb + 3]
+                var pCol = nodes[hb + 4]
+                var pNodeCnt = nodes[hb + 8]
+                if padRows == 0 && tokRows == 0 {
+                    pCol = pCol + padCol + (size as u32)
+                } else if tokRows == 0 {
+                    pRow = pRow + padRows
+                    pCol = padCol + (size as u32)
+                } else {
+                    pRow = pRow + padRows + tokRows
+                    pCol = tokCol
+                }
+                if (leafMeta[tokSym as usize] & 2) != 0 {
+                    pNodeCnt = pNodeCnt + 1
+                }
+                nodes[nb] = (leafHandle & 4294967295) as u32
+                nodes[nb + 1] = (leafHandle >> 32) as u32
+                nodes[nb + 2] = nodes[hb + 2] + ((padding + size) as u32)
+                nodes[nb + 3] = pRow
+                nodes[nb + 4] = pCol
+                nodes[nb + 5] = headNode as u32
+                nodes[nb + 6] = 1
+                nodes[nb + 7] = nodes[hb + 7]
+                nodes[nb + 8] = pNodeCnt
+                nodes[nb + 9] = nodes[hb + 9]
+                nodes[nb + 10] = 0
+                nodes[nb + 11] = (act as u32) | 65536
+                headNode = newId
+                ctrl[15] = leafHandle
+                ctrl[16] = curPos
+                curPos = ctrl[18] + (tokEnd as u64)
+                ctrl[8] = ctrl[8] + 1
+                ctrl[9] = ctrl[9] + 1
+                ctrl[10] = ctrl[10] + 1
+                tokShifted = true
+                break
+            }
+            let am = actMeta[idx]
+            if (am & 8388608) == 0 {
+                stop = 5
+                break
+            }
+            let cnt = ((am >> 16) & 15) as usize
+            if cnt < 1 || cnt > 8 || tokReds >= 64 {
+                stop = 5
+                break
+            }
+            if recSlot >= 256 {
+                stop = 3
+                break
+            }
+            var needSlots: usize = 1
+            if !leafWritten {
+                needSlots = 2
+            }
+            if recSlot + needSlots > 256 || ((recPage << 8) | (recSlot + needSlots - 1)) > recSlotLimit {
+                stop = 3
+                break
+            }
+            if kidOff + cnt > 512 || free.len - freeLen < (cnt - 1) {
+                stop = 3
+                break
+            }
+            // Validate all cnt links in one pass, staging child handles in kids[kidOff..]
+            // and recycled node IDs in free[freeLen..]. Neither index advances on failure.
+            let dstId = headNode
+            var walkId = dstId
+            var k = cnt
+            var freeStage = freeLen
+            var walkOk = true
+            while k > 0 {
+                k = k - 1
+                let wb = walkId * 12
+                if wb + 12 > nodes.len {
+                    stop = 6
+                    walkOk = false
+                    break
+                }
+                if ((nodes[wb + 11] >> 16) & 255) != 1 || nodes[wb + 6] != 1 {
+                    stop = 5
+                    walkOk = false
+                    break
+                }
+                let sub = (nodes[wb] as u64) | ((nodes[wb + 1] as u64) << 32)
+                if sub == 0 {
+                    stop = 5
+                    walkOk = false
+                    break
+                }
+                if (sub & 1) != 0 {
+                    // Reject inline extra(8), missing(32), depends_on_column(128).
+                    if (sub & 168) != 0 {
+                        stop = 5
+                        walkOk = false
+                        break
+                    }
+                } else {
+                    let cPage = (sub >> 9) as usize
+                    if cPage != recPage && cPage != prevRecPage {
+                        stop = 5
+                        walkOk = false
+                        break
+                    }
+                    let cb = (((sub >> 1) & 255) as usize) * 16
+                    var cSym: usize = 0
+                    var cFlags: u32 = 0
+                    if cPage == recPage {
+                        cSym = (recs[cb + 14] & 65535) as usize
+                        cFlags = recs[cb + 15] & 65535
+                    } else {
+                        cSym = (prevRecs[cb + 14] & 65535) as usize
+                        cFlags = prevRecs[cb + 15] & 65535
+                    }
+                    if cSym == 65535 || cSym == 65534 || (cFlags & 3524) != 0 {
+                        stop = 5
+                        walkOk = false
+                        break
+                    }
+                }
+                kids[kidOff + k] = sub
+                if walkId != dstId {
+                    free[freeStage] = walkId as i32
+                    freeStage = freeStage + 1
+                }
+                walkId = nodes[wb + 5] as usize
+            }
+            if !walkOk {
+                break
+            }
+            let predId = walkId
+            let pb = predId * 12
+            if pb + 12 > nodes.len {
+                stop = 6
+                break
+            }
+            let predState = nodes[pb + 11] & 65535
+            let nextSlot = 10240 + ((predState as usize) * width) + ((am & 65535) as usize)
+            if nextSlot >= table.len {
+                stop = 6
+                break
+            }
+            let nextState = table[nextSlot] as usize
+            if nextState == 0 || nextState >= (table[2048] as usize) {
+                stop = 4
+                break
+            }
+            if !leafWritten {
+                var lFlags: u32 = ((leafMeta[tokSym as usize] >> 1) & 3) as u32
+                if tokKw != 0 {
+                    lFlags = lFlags | 512
+                }
+                let lrb = recSlot * 16
+                recs[lrb] = padding as u32
+                recs[lrb + 1] = padRows
+                recs[lrb + 2] = padCol
+                recs[lrb + 3] = size as u32
+                recs[lrb + 4] = tokRows
+                recs[lrb + 5] = tokCol
+                recs[lrb + 6] = 1
+                recs[lrb + 7] = 0
+                recs[lrb + 8] = 0
+                recs[lrb + 9] = 0
+                recs[lrb + 10] = 0
+                recs[lrb + 11] = 0
+                recs[lrb + 12] = 0
+                recs[lrb + 13] = 0
+                recs[lrb + 14] = (tokSym as u32) | ((stateTop as u32) << 16)
+                recs[lrb + 15] = lFlags
+                let lmb = recSlot * 3
+                meta[lmb] = 0
+                meta[lmb + 1] = 0
+                meta[lmb + 2] = 0
+                refs[recSlot] = refs[recSlot] | 1073741824
+                leafHandle = (((recPage << 8) | recSlot) as u64) << 1
+                recSlot = recSlot + 1
+                ctrl[12] = ctrl[12] + 1
+                leafWritten = true
+            }
+            // Dominant proof guard (unreachable after needSlots check above) so BCE
+            // eliminates recs[rb+...], meta[mb+...], and refs[recSlot] checks below.
+            if recSlot >= 256 {
+                stop = 3
+                break
+            }
+            freeLen = freeStage
+            let rb = recSlot * 16
+            let mb = recSlot * 3
+            recs[rb + 6] = 0
+            recs[rb + 7] = 0
+            recs[rb + 8] = cnt as u32
+            recs[rb + 9] = ((kidPage << 9) | kidOff) as u32
+            recs[rb + 10] = 0
+            recs[rb + 11] = 0
+            recs[rb + 12] = 0
+            recs[rb + 13] = 0
+            recs[rb + 14] = 0
+            recs[rb + 15] = ((am >> 20) & 3) as u32
+            meta[mb] = ((am >> 32) & 65535) as u16
+            meta[mb + 1] = 0
+            meta[mb + 2] = 0
+            let aliasMask = (am >> 24) & 255
+            var ci: usize = 0
+            while ci < cnt {
+                let ch = kids[kidOff + ci]
+                let aliased = ((aliasMask >> (ci as u64)) & 1) != 0
+                var cpB: u32 = 0
+                var cpR: u32 = 0
+                var cpC: u32 = 0
+                var csB: u32 = 0
+                var csR: u32 = 0
+                var csC: u32 = 0
+                var cLook: u32 = 0
+                if (ch & 1) != 0 {
+                    cpB = ((ch >> 48) & 255) as u32
+                    cpR = ((ch >> 40) & 15) as u32
+                    cpC = ((ch >> 32) & 255) as u32
+                    csB = ((ch >> 56) & 255) as u32
+                    csC = csB
+                    cLook = ((ch >> 44) & 15) as u32
+                    if aliased {
+                        recs[rb + 12] = recs[rb + 12] + 1
+                        recs[rb + 10] = recs[rb + 10] + 1
+                        recs[rb + 11] = recs[rb + 11] + 1
+                    } else if (ch & 2) != 0 {
+                        recs[rb + 12] = recs[rb + 12] + 1
+                        recs[rb + 10] = recs[rb + 10] + 1
+                        if (ch & 4) != 0 {
+                            recs[rb + 11] = recs[rb + 11] + 1
+                        }
+                    }
+                    if ci == 0 {
+                        recs[rb + 14] = ((ch >> 8) & 255) as u32
+                        meta[mb + 1] = ((ch >> 8) & 255) as u16
+                        meta[mb + 2] = ((ch >> 16) & 65535) as u16
+                    }
+                } else {
+                    let cPage = (ch >> 9) as usize
+                    let cs = ((ch >> 1) & 255) as usize
+                    let cb = cs * 16
+                    var cCnt: u32 = 0
+                    var cFl: u32 = 0
+                    var cRep: u32 = 0
+                    if cPage == recPage {
+                        cpB = recs[cb]
+                        cpR = recs[cb + 1]
+                        cpC = recs[cb + 2]
+                        csB = recs[cb + 3]
+                        csR = recs[cb + 4]
+                        csC = recs[cb + 5]
+                        cLook = recs[cb + 6]
+                        recs[rb + 7] = recs[rb + 7] + recs[cb + 7]
+                        cCnt = recs[cb + 8]
+                        cFl = recs[cb + 15] & 65535
+                        cRep = recs[cb + 15] >> 16
+                        if cCnt > 0 {
+                            recs[rb + 13] = ((recs[rb + 13] as i32) + (recs[cb + 13] as i32)) as u32
+                            recs[rb + 12] = recs[rb + 12] + recs[cb + 12]
+                        }
+                        if aliased {
+                            recs[rb + 12] = recs[rb + 12] + 1
+                            recs[rb + 10] = recs[rb + 10] + 1
+                            recs[rb + 11] = recs[rb + 11] + 1
+                        } else if (cFl & 1) != 0 {
+                            recs[rb + 12] = recs[rb + 12] + 1
+                            recs[rb + 10] = recs[rb + 10] + 1
+                            if (cFl & 2) != 0 {
+                                recs[rb + 11] = recs[rb + 11] + 1
+                            }
+                        } else if cCnt > 0 {
+                            recs[rb + 10] = recs[rb + 10] + recs[cb + 10]
+                            recs[rb + 11] = recs[rb + 11] + recs[cb + 11]
+                        }
+                        if ci == 0 {
+                            recs[rb + 14] = recs[cb + 14] & 65535
+                            if cCnt == 0 {
+                                meta[mb + 1] = (recs[cb + 14] & 65535) as u16
+                                meta[mb + 2] = (recs[cb + 14] >> 16) as u16
+                            } else {
+                                meta[mb + 1] = meta[cs * 3 + 1]
+                                meta[mb + 2] = meta[cs * 3 + 2]
+                            }
+                        }
+                    } else {
+                        cpB = prevRecs[cb]
+                        cpR = prevRecs[cb + 1]
+                        cpC = prevRecs[cb + 2]
+                        csB = prevRecs[cb + 3]
+                        csR = prevRecs[cb + 4]
+                        csC = prevRecs[cb + 5]
+                        cLook = prevRecs[cb + 6]
+                        recs[rb + 7] = recs[rb + 7] + prevRecs[cb + 7]
+                        cCnt = prevRecs[cb + 8]
+                        cFl = prevRecs[cb + 15] & 65535
+                        cRep = prevRecs[cb + 15] >> 16
+                        if cCnt > 0 {
+                            recs[rb + 13] = ((recs[rb + 13] as i32) + (prevRecs[cb + 13] as i32)) as u32
+                            recs[rb + 12] = recs[rb + 12] + prevRecs[cb + 12]
+                        }
+                        if aliased {
+                            recs[rb + 12] = recs[rb + 12] + 1
+                            recs[rb + 10] = recs[rb + 10] + 1
+                            recs[rb + 11] = recs[rb + 11] + 1
+                        } else if (cFl & 1) != 0 {
+                            recs[rb + 12] = recs[rb + 12] + 1
+                            recs[rb + 10] = recs[rb + 10] + 1
+                            if (cFl & 2) != 0 {
+                                recs[rb + 11] = recs[rb + 11] + 1
+                            }
+                        } else if cCnt > 0 {
+                            recs[rb + 10] = recs[rb + 10] + prevRecs[cb + 10]
+                            recs[rb + 11] = recs[rb + 11] + prevRecs[cb + 11]
+                        }
+                        if ci == 0 {
+                            recs[rb + 14] = prevRecs[cb + 14] & 65535
+                            if cCnt == 0 {
+                                meta[mb + 1] = (prevRecs[cb + 14] & 65535) as u16
+                                meta[mb + 2] = (prevRecs[cb + 14] >> 16) as u16
+                            } else {
+                                meta[mb + 1] = prevMeta[cs * 3 + 1]
+                                meta[mb + 2] = prevMeta[cs * 3 + 2]
+                            }
+                        }
+                    }
+                    if ci == 0 {
+                        recs[rb + 15] = (recs[rb + 15] | (cFl & 8)) | (cRep << 16)
+                    }
+                    if ci == cnt - 1 {
+                        recs[rb + 15] = recs[rb + 15] | (cFl & 16)
+                        if cRep > (recs[rb + 15] >> 16) {
+                            recs[rb + 15] = (recs[rb + 15] & 65535) | (cRep << 16)
+                        }
+                    }
+                }
+                if ci == 0 {
+                    recs[rb] = cpB
+                    recs[rb + 1] = cpR
+                    recs[rb + 2] = cpC
+                    recs[rb + 3] = csB
+                    recs[rb + 4] = csR
+                    recs[rb + 5] = csC
+                } else {
+                    recs[rb + 3] = recs[rb + 3] + cpB + csB
+                    if csR > 0 {
+                        recs[rb + 4] = recs[rb + 4] + cpR + csR
+                        recs[rb + 5] = csC
+                    } else if cpR > 0 {
+                        recs[rb + 4] = recs[rb + 4] + cpR
+                        recs[rb + 5] = cpC + csC
+                    } else {
+                        recs[rb + 5] = recs[rb + 5] + cpC + csC
+                    }
+                }
+                if recs[rb] + recs[rb + 3] + cLook > recs[rb + 6] {
+                    recs[rb + 6] = recs[rb] + recs[rb + 3] + cLook
+                }
+                ci = ci + 1
+            }
+            recs[rb + 6] = recs[rb + 6] - recs[rb + 3] - recs[rb]
+            var repDepth: u32 = 0
+            if cnt >= 2 && ((am >> 20) & 3) == 0 && recs[rb + 14] == ((am & 65535) as u32) {
+                repDepth = (recs[rb + 15] >> 16) + 1
+            }
+            if ((am >> 22) & 1) != 0 {
+                recs[rb + 15] = ((recs[rb + 15] & 65535) | 24) | (repDepth << 16)
+                recs[rb + 14] = ((am & 65535) as u32) | (65535 << 16)
+            } else {
+                recs[rb + 15] = (recs[rb + 15] & 65535) | (repDepth << 16)
+                recs[rb + 14] = ((am & 65535) as u32) | (predState << 16)
+            }
+            recs[rb + 13] = ((recs[rb + 13] as i32) + ((((am >> 48) as u16) as i16) as i32)) as u32
+            refs[recSlot] = refs[recSlot] | 1073741824
+            let rHandle = (((recPage << 8) | recSlot) as u64) << 1
+            recSlot = recSlot + 1
+            kidOff = kidOff + cnt
+            if recs[rb + 3] == 0 {
+                ctrl[14] = ctrl[14] + 1
+            }
+            let db = dstId * 12
+            if db + 12 > nodes.len {
+                stop = 6
+                break
+            }
+            var dstNodeCnt = nodes[pb + 8] + recs[rb + 12]
+            if ((am >> 20) & 1) != 0 {
+                dstNodeCnt = dstNodeCnt + 1
+            }
+            nodes[db] = (rHandle & 4294967295) as u32
+            nodes[db + 1] = (rHandle >> 32) as u32
+            nodes[db + 5] = predId as u32
+            nodes[db + 7] = nodes[pb + 7] + recs[rb + 7]
+            nodes[db + 8] = dstNodeCnt
+            nodes[db + 9] = ((nodes[pb + 9] as i32) + (recs[rb + 13] as i32)) as u32
+            nodes[db + 11] = (nextState as u32) | 65536
+            curState = nextState
+            tokReds = tokReds + 1
+            ctrl[11] = ctrl[11] + 1
+            ctrl[12] = ctrl[12] + 1
+            ctrl[13] = ctrl[13] + (cnt as u64)
+        }
+        if !tokShifted {
+            if tokReds > 0 {
+                ctrl[15] = leafHandle
+                ctrl[16] = curPos
+                ctrl[9] = ctrl[9] + 1
+            }
+            break
+        }
+    }
+    ctrl[0] = headNode as u64
+    ctrl[1] = curPos
+    ctrl[3] = recSlot as u64
+    ctrl[6] = kidOff as u64
+    ctrl[7] = freeLen as u64
+    ctrl[17] = stop as u64
+    ctrl[19] = nodesLen as u64
+    return stop
+}
